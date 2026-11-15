@@ -1,0 +1,18 @@
+[package]
+name = "vc-ethercat"
+version = "0.0.0"
+description = "Safe wrapper over the IgH master: terminal definitions, domain, IgH I/O backend"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# Real EtherCAT bus through the IgH master. Linux target only.
+igh = ["dep:vc-igh-sys"]
+
+[dependencies]
+vc-igh-sys = { workspace = true, optional = true }
+
+[lints]
+workspace = true

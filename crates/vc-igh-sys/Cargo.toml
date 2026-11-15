@@ -1,0 +1,11 @@
+[package]
+name = "vc-igh-sys"
+version = "0.0.0"
+description = "Raw FFI bindings to the IgH EtherCAT Master userspace library (libethercat)"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true

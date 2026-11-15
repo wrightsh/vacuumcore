@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = [
+    "apps/vc-bench",
+    "crates/vc-api",
+    "crates/vc-ethercat",
+    "crates/vc-igh-sys",
+    "crates/vc-io",
+    "crates/vc-rt",
+    "xtask",
+]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.86"
+
+[workspace.dependencies]
+vc-api = { path = "crates/vc-api" }
+vc-ethercat = { path = "crates/vc-ethercat" }
+vc-igh-sys = { path = "crates/vc-igh-sys" }
+vc-io = { path = "crates/vc-io" }
+vc-rt = { path = "crates/vc-rt" }
+anyhow = "1"
+rtrb = "0.4"
+thiserror = "2"
+triple_buffer = "9"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"

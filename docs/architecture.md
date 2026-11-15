@@ -81,7 +81,7 @@ crates/
   vc-igh-sys/      raw FFI to libethercat (ecrt.h)            (Goal 1)
   vc-ethercat/     safe wrapper, terminal definitions, domain (Goal 1)
   vc-io/           process image, I/O backend trait, sim      (Goal 1)
-  vc-rt/           RT thread setup, cyclic timer, statistics  (Goal 1)
+  vc-rt/           cyclic task, RT thread setup, statistics  (Goal 1)
   vc-api/          command and snapshot types shared with UIs (Goal 1, grows in Goal 3)
   vc-bt/           behavior tree engine                       (Goal 4)
   vc-model/        device, system, tool                       (Goal 4+)
