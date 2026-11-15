@@ -21,6 +21,8 @@ vc-igh-sys = { path = "crates/vc-igh-sys" }
 vc-io = { path = "crates/vc-io" }
 vc-rt = { path = "crates/vc-rt" }
 anyhow = "1"
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui_kittest = "0.37"
 rtrb = "0.4"
 thiserror = "2"
 triple_buffer = "9"

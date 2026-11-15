@@ -1,55 +1,71 @@
-//! Bench and diagnostic panel. The egui panel arrives in Goal 1 step 1.5;
-//! until then this runs the cyclic task on the simulator for two seconds,
-//! toggling output 0 at 5 Hz with loopback, and prints what it sees.
+//! VacuumCore bench and diagnostic panel (Goal 1).
+//!
+//! Hosts the cyclic task in-process and talks to it only through the
+//! `vc-api` command queue and snapshot (decision D2).
 
 #![forbid(unsafe_code)]
 
-use std::thread;
-use std::time::Duration;
+mod app;
+mod args;
 
-use anyhow::{Context, Result, anyhow};
-use vc_api::{Command, local, toggle};
-use vc_io::{SimBackend, SimConfig};
+use anyhow::{Context, Result, anyhow, bail};
+use vc_api::local;
+use vc_io::{IoBackend, SimBackend, SimConfig};
 use vc_rt::RunnerConfig;
 
+use crate::app::BenchApp;
+use crate::args::{Args, Backend, USAGE};
+
+/// Commands in flight between the panel and the cyclic task.
+const COMMAND_CAPACITY: usize = 64;
+
 fn main() -> Result<()> {
-    let config = RunnerConfig::default();
-    let rate_hz = 1.0 / config.period.as_secs_f64();
-    let (mut client, core) = local::link(64);
-    let sim = SimBackend::new(SimConfig {
-        loopback: true,
-        ..SimConfig::default()
-    });
-    let runner = vc_rt::spawn(sim, core, config).context("starting the cyclic thread")?;
-
-    let setting = toggle::setting(5.0, rate_hz);
-    client
-        .send(Command::SetOutputMode {
-            channel: 0,
-            mode: setting.mode(),
-        })
-        .map_err(|e| anyhow!("{e}"))?;
-    println!(
-        "sim backend, {rate_hz} Hz cycle; output 0 toggling at {:.2} Hz",
-        setting.actual_hz
-    );
-
-    for _ in 0..20 {
-        thread::sleep(Duration::from_millis(100));
-        let s = client.latest();
-        println!(
-            "cycle {:>4}  out {:08b}  in {:08b}  max latency {:>6} µs  overruns {}",
-            s.cycle,
-            s.outputs,
-            s.inputs,
-            s.timing.latency_max_ns / 1000,
-            s.timing.overruns
-        );
+    let args = Args::parse(std::env::args().skip(1))?;
+    if args.help {
+        println!("{USAGE}");
+        return Ok(());
     }
 
-    runner
-        .stop()
-        .map_err(|_| anyhow!("cyclic thread panicked"))?;
-    println!("stopped; outputs {:08b}", client.latest().outputs);
-    Ok(())
+    let (backend, backend_label) = open_backend(args)?;
+    let config = RunnerConfig::default();
+    let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
+    let (client, core) = local::link(COMMAND_CAPACITY);
+    let runner = vc_rt::spawn(backend, core, config).context("starting the cyclic thread")?;
+    let app = BenchApp::new(client, Some(runner), backend_label, cycle_rate_hz);
+
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title("VacuumCore bench")
+            .with_inner_size([620.0, 460.0]),
+        ..Default::default()
+    };
+    // The app (and with it the runner) is dropped when the window closes,
+    // which runs the shutdown cycles with all outputs off.
+    eframe::run_native(
+        "VacuumCore bench",
+        options,
+        Box::new(|_cc| Ok(Box::new(app))),
+    )
+    .map_err(|e| anyhow!("panel failed: {e}"))
+}
+
+fn open_backend(args: Args) -> Result<(Box<dyn IoBackend + Send>, String)> {
+    match args.backend {
+        Backend::Sim => {
+            let sim = SimBackend::new(SimConfig {
+                loopback: args.loopback,
+                ..SimConfig::default()
+            });
+            let label = if args.loopback {
+                "sim (loopback)"
+            } else {
+                "sim"
+            };
+            Ok((Box::new(sim), label.to_owned()))
+        }
+        Backend::Igh if cfg!(feature = "igh") => {
+            bail!("the IgH backend arrives in Goal 1 step 1.6")
+        }
+        Backend::Igh => bail!("this build has no EtherCAT support; rebuild with `--features igh`"),
+    }
 }
