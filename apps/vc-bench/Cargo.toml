@@ -13,10 +13,14 @@ igh = ["dep:vc-ethercat", "vc-ethercat/igh"]
 
 [dependencies]
 anyhow.workspace = true
+eframe.workspace = true
 vc-api.workspace = true
 vc-ethercat = { workspace = true, optional = true }
 vc-io.workspace = true
 vc-rt.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
 
 [lints]
 workspace = true

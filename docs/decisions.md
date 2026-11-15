@@ -83,6 +83,13 @@ with portable `std` sleeps until step 1.7 replaces them with RT setup and
 absolute `clock_nanosleep`. When device trees arrive (Goal 4) the channel
 logic moves out of `vc-rt` and `CyclicTask` ticks the trees instead.
 
+**D15 (2026-11-15) — Bench panel details.**
+`eframe` with the `glow` renderer only (no `wgpu`), to keep the build small.
+Channels are numbered 1–8 on screen to match the terminal labels and 0–7
+in commands. Panel behaviour is tested headless with `egui_kittest` against
+a real runner on the simulator, so step 1.5's check is mostly automated;
+the manual check on a Mac remains.
+
 ## Open
 
 - **Q4 — API transport for Goal 3.** Unix socket with a compact binary
