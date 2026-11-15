@@ -1,0 +1,73 @@
+# Decisions and open questions
+
+Decisions are numbered and dated. Change one by adding a new entry that
+supersedes it, not by editing history.
+
+## Decided
+
+**D1 (2026-11-15) — Workspace layout follows SolidCraft's shape.**
+Cargo workspace with `apps/`, `crates/`, `xtask/`, `docs/`; a short
+user-facing `ROADMAP.md` (works today / in progress / next); `AGENTS.md` with
+`CLAUDE.md` pointing at it; one CI entry point, `cargo xtask ci`.
+
+**D2 (2026-11-15) — Goal 1 runs as one process with two sides.**
+The egui panel and the cyclic task share a process in Goal 1 but communicate
+only through the command queue and snapshot that later become the service
+API. Alternative considered: daemon plus GUI client from day one. Rejected
+for Goal 1 because it adds IPC design before the bus works at all.
+
+**D3 (2026-11-15) — Link to `libethercat` through our own thin FFI crate.**
+Target IgH master 1.6 (`stable-1.6`, the upstream default branch). Generate
+bindings from `ecrt.h` with bindgen and link dynamically. Alternative: the
+existing `ethercat` crate (ethercat-rs). Its last release is 0.3.1 from
+October 2023, its README points at the `stable-1.5` branch, and the kernel
+modules must match the revision it was bound against. The C library is the
+interface upstream supports. Step 1.2 of Goal 1 is a spike that confirms
+this; if the existing crate works cleanly on 1.6, revisit.
+
+**D4 (2026-11-15) — A simulated I/O backend exists from the first goal.**
+Development happens on macOS; the target is Debian. Everything above the
+backend trait must run without hardware. IgH 1.6 also ships
+`libfakeethercat` for dry runs, which is worth evaluating in Goal 2 as a
+second level of simulation on Linux.
+
+**D5 (2026-11-15) — Generic Ethernet driver first.**
+Use the IgH `generic` device module in Goal 1. It works with any NIC and is
+slower than the native drivers. Move to a native driver only if measured
+jitter requires it.
+
+**D6 (2026-11-15) — Licence intent: MIT OR Apache-2.0.**
+The IgH kernel modules are GPLv2 and the userspace library is LGPL v2.1;
+VacuumCore links the library dynamically. This is intent, not legal advice —
+confirm before the first public release.
+
+**D7 (2026-11-15) — Cycle time 1 ms for Goal 1.** *Superseded by D8.*
+Fast enough to make toggling interesting and to expose RT problems early.
+The cycle time is a config value, not a constant.
+
+**D8 (2026-11-15) — Cycle rate 100 Hz (10 ms). Supersedes D7.**
+No motion control is planned, so speed is not the priority; consistent
+timing is. The cycle time stays a config value. Consequence for Goal 1: the
+fastest toggle is 50 Hz.
+
+**D9 (2026-11-15) — Bench coupler is an EK1100.** Closes Q1.
+
+**D10 (2026-11-15) — Target NIC is a Realtek RTL8168/8411 (kernel driver
+`r8169`), used through the IgH generic driver.** Closes Q2 and confirms D5.
+At a 10 ms cycle the generic driver's extra latency is small against the
+period. IgH also carries a native `r8169` driver for some kernel versions;
+consider it only if measurements in step 1.7 call for it.
+
+**D11 (2026-11-15) — Stay on Debian 12 for now.** Closes Q3. Debian 12
+packages a PREEMPT_RT kernel (`linux-image-rt-amd64`, 6.1 series), which is
+enough for this goal. Step 1.1 confirms the IgH 1.6 modules build against
+it; upgrade to Debian 13 only if that fails or the jitter baseline is poor.
+
+## Open
+
+- **Q4 — API transport for Goal 3.** Unix socket with a compact binary
+  protocol, gRPC, or something else. Depends on what the operator
+  application is written in and whether it runs on the same machine.
+- **Q5 — Repository home and name of the operator application.**
+- **Q6 — Distributed clocks.** Not needed for simple digital terminals.
+  Revisit when a terminal that needs DC appears.
