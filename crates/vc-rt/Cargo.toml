@@ -1,0 +1,15 @@
+[package]
+name = "vc-rt"
+version = "0.0.0"
+description = "The cyclic task: per-cycle I/O logic, cyclic timer, and cycle statistics"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+vc-api.workspace = true
+vc-io.workspace = true
+
+[lints]
+workspace = true

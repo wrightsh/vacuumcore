@@ -1,0 +1,14 @@
+[package]
+name = "vc-io"
+version = "0.0.0"
+description = "I/O backend trait and the simulated backend"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+vc-api.workspace = true
+
+[lints]
+workspace = true

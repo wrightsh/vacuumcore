@@ -68,6 +68,21 @@ One licence, in `LICENSE` at the repository root; crates declare
 `license = "MIT"`. The note in D6 about linking the LGPL IgH userspace
 library dynamically still applies.
 
+**D13 (2026-11-15) — Wait-free channels from `rtrb` and `triple_buffer`.**
+Commands use `rtrb` (bounded SPSC ring buffer, MIT/Apache-2.0); snapshots
+use `triple_buffer` (latest value, MPL-2.0). Both are wait-free on both
+sides and allocate only when the link is created. Writing our own would
+need `unsafe` outside the two places AGENTS.md allows it. MPL-2.0 is
+file-level copyleft and fine as an unmodified dependency of an MIT project;
+check again with the licence review noted in D6/D12.
+
+**D14 (2026-11-15) — The per-cycle I/O logic lives in `vc-rt`.**
+`vc_rt::CyclicTask` holds the channel modes and computes outputs from the
+cycle counter; it is pure and tested cycle by cycle. `vc_rt::spawn` runs it
+with portable `std` sleeps until step 1.7 replaces them with RT setup and
+absolute `clock_nanosleep`. When device trees arrive (Goal 4) the channel
+logic moves out of `vc-rt` and `CyclicTask` ticks the trees instead.
+
 ## Open
 
 - **Q4 — API transport for Goal 3.** Unix socket with a compact binary

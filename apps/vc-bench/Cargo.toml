@@ -1,0 +1,22 @@
+[package]
+name = "vc-bench"
+version = "0.0.0"
+description = "VacuumCore bench and diagnostic panel"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# Real EtherCAT bus through the IgH master. Linux target only.
+igh = ["dep:vc-ethercat", "vc-ethercat/igh"]
+
+[dependencies]
+anyhow.workspace = true
+vc-api.workspace = true
+vc-ethercat = { workspace = true, optional = true }
+vc-io.workspace = true
+vc-rt.workspace = true
+
+[lints]
+workspace = true
