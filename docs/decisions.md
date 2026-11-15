@@ -36,7 +36,7 @@ Use the IgH `generic` device module in Goal 1. It works with any NIC and is
 slower than the native drivers. Move to a native driver only if measured
 jitter requires it.
 
-**D6 (2026-11-15) — Licence intent: MIT OR Apache-2.0.**
+**D6 (2026-11-15) — Licence intent: MIT OR Apache-2.0.** *Superseded by D12.*
 The IgH kernel modules are GPLv2 and the userspace library is LGPL v2.1;
 VacuumCore links the library dynamically. This is intent, not legal advice —
 confirm before the first public release.
@@ -62,6 +62,11 @@ consider it only if measurements in step 1.7 call for it.
 packages a PREEMPT_RT kernel (`linux-image-rt-amd64`, 6.1 series), which is
 enough for this goal. Step 1.1 confirms the IgH 1.6 modules build against
 it; upgrade to Debian 13 only if that fails or the jitter baseline is poor.
+
+**D12 (2026-11-15) — Licence is MIT. Supersedes D6.**
+One licence, in `LICENSE` at the repository root; crates declare
+`license = "MIT"`. The note in D6 about linking the LGPL IgH userspace
+library dynamically still applies.
 
 ## Open
 

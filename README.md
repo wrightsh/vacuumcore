@@ -49,4 +49,4 @@ backend; only the IgH backend needs the target platform.
 
 ## Licence
 
-Intended: dual MIT OR Apache-2.0 (see [docs/decisions.md](docs/decisions.md), D6).
+MIT. See [LICENSE](LICENSE).

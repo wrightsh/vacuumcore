@@ -160,7 +160,7 @@ hardware and can proceed in parallel with 1.1–1.2.
   and blinks output 1 at 1 Hz from a plain sleeping loop.
   *Check:* LED blinks; decision D3 confirmed or revised.
 - [ ] **1.3 Workspace skeleton.** Cargo workspace, crates from
-  `docs/architecture.md` marked Goal 1, `cargo xtask ci`, licence files, CI
+  `docs/architecture.md` marked Goal 1, `cargo xtask ci`, `license = "MIT"` in each crate, CI
   running the non-`igh` build.
   *Check:* `cargo xtask ci` passes on macOS and Linux.
 - [ ] **1.4 Core loop on the simulator.** `vc-api` types, `IoBackend`,
