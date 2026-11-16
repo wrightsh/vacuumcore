@@ -43,7 +43,7 @@ fn ci(args: &[String]) -> Result<()> {
     // Feature matrix. Each entry is checked with clippy and tested.
     let mut matrix: Vec<&[&str]> = vec![&[]];
     if with_igh {
-        matrix.push(&["--features", "vc-ethercat/igh"]);
+        matrix.push(&["--features", "vc-ethercat/igh,vc-bench/igh"]);
     }
     for features in matrix {
         let mut clippy = vec!["clippy", "--workspace", "--all-targets", "--locked"];

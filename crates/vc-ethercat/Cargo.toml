@@ -9,10 +9,13 @@ publish = false
 
 [features]
 # Real EtherCAT bus through the IgH master. Linux target only.
-igh = ["dep:vc-igh-sys", "vc-igh-sys/igh"]
+igh = ["dep:vc-igh-sys", "vc-igh-sys/igh", "dep:vc-io"]
 
 [dependencies]
+thiserror.workspace = true
+vc-api.workspace = true
 vc-igh-sys = { workspace = true, optional = true }
+vc-io = { workspace = true, optional = true }
 
 [lints]
 workspace = true

@@ -173,7 +173,7 @@ hardware and can proceed in parallel with 1.1–1.2.
   areas wired to the loop from 1.4.
   *Check:* on a Mac, with loopback on, clicking outputs lights inputs and
   toggling shows the right actual frequency.
-- [ ] **1.6 IgH backend.** `vc-ethercat` safe wrapper and `IghBackend`:
+- [x] **1.6 IgH backend.** `vc-ethercat` safe wrapper and `IghBackend`:
   discovery by product code, PDO configuration, domain registration, state
   and working-counter monitoring.
   *Check:* `vc-bench --backend igh` reaches OP and the panel drives the real
@@ -187,6 +187,9 @@ hardware and can proceed in parallel with 1.1–1.2.
   and re-plug handling (state shown in the panel, outputs resume only on
   command); watchdog test.
   *Check:* the fault acceptance criteria below.
+  Note from 1.6: `IghBackend` reports the last received inputs even when
+  the working counter is incomplete; decide here whether the panel should
+  show them as stale.
 
 ## Acceptance criteria
 

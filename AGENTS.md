@@ -45,8 +45,9 @@ These apply to everything that runs inside the cyclic task.
 ## Code conventions
 
 - Rust stable. `cargo fmt` and `cargo clippy -- -D warnings` clean.
-- `unsafe` only in the FFI crate and the RT setup module, each block with a
-  comment saying why it is sound.
+- `unsafe` only at the FFI boundary (`vc-igh-sys` and the `master` module of
+  `vc-ethercat`) and in the RT setup module, each block with a comment
+  saying why it is sound.
 - Everything except the IgH backend must build and test on macOS and
   non-RT Linux. Hardware-dependent code sits behind the `igh` feature.
 - One CI entry point: `cargo xtask ci` (fmt, clippy, tests, feature matrix).

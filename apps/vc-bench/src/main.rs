@@ -8,7 +8,7 @@
 mod app;
 mod args;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use vc_api::local;
 use vc_io::{IoBackend, SimBackend, SimConfig};
 use vc_rt::RunnerConfig;
@@ -63,9 +63,29 @@ fn open_backend(args: Args) -> Result<(Box<dyn IoBackend + Send>, String)> {
             };
             Ok((Box::new(sim), label.to_owned()))
         }
-        Backend::Igh if cfg!(feature = "igh") => {
-            bail!("the IgH backend arrives in Goal 1 step 1.6")
-        }
-        Backend::Igh => bail!("this build has no EtherCAT support; rebuild with `--features igh`"),
+        Backend::Igh => open_igh(),
     }
+}
+
+#[cfg(feature = "igh")]
+fn open_igh() -> Result<(Box<dyn IoBackend + Send>, String)> {
+    let bus = vc_ethercat::IghBackend::open(0).context("opening the EtherCAT bus")?;
+    let layout = bus.layout();
+    println!(
+        "EtherCAT: EL1008 at position {}, EL2008 at position {}",
+        layout.el1008, layout.el2008
+    );
+    for slave in &layout.unknown {
+        eprintln!(
+            "warning: unknown slave at position {} (vendor {:#010x}, product {:#010x}) \
+             is left unconfigured and will not reach OP",
+            slave.position, slave.vendor_id, slave.product_code
+        );
+    }
+    Ok((Box::new(bus), "EtherCAT".to_owned()))
+}
+
+#[cfg(not(feature = "igh"))]
+fn open_igh() -> Result<(Box<dyn IoBackend + Send>, String)> {
+    anyhow::bail!("this build has no EtherCAT support; rebuild with `--features igh`")
 }
