@@ -6,6 +6,23 @@ license = "MIT"
 edition.workspace = true
 rust-version.workspace = true
 publish = false
+links = "ethercat"
+
+[features]
+# Generate the bindings and link libethercat. Linux with the IgH master
+# installed only; needs libclang for bindgen. Without this feature the crate
+# is empty, so the workspace still builds on development machines.
+igh = ["dep:bindgen"]
+
+[build-dependencies]
+bindgen = { version = "0.72", optional = true }
+
+[dev-dependencies]
+libc = "0.2"
+
+[[example]]
+name = "blink"
+required-features = ["igh"]
 
 [lints]
 workspace = true

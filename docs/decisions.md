@@ -90,6 +90,23 @@ in commands. Panel behaviour is tested headless with `egui_kittest` against
 a real runner on the simulator, so step 1.5's check is mostly automated;
 the manual check on a Mac remains.
 
+**D16 (2026-11-15) — D3 confirmed by the step 1.2 spike.**
+`vc-igh-sys` generates bindings from the installed `ecrt.h` at build time
+and links `libethercat` dynamically; the `blink` example brought the bench
+to OP and toggled an output on IgH 1.6.13. Details that came out of it:
+the bindings sit behind an `igh` feature of `vc-igh-sys` (enabled by
+`vc-ethercat/igh`) so the workspace builds with no IgH master present;
+building with the feature needs libclang; `EC_END` is defined by hand
+because bindgen mistypes `~0U`; the crate exports `VERSION_MAGIC` so
+callers can compare header and library with `ecrt_version_magic()`.
+
+**D17 (2026-11-15) — IgH is pinned to tag 1.6.13 and built from source.**
+The bench machine came with IgH 1.5.2 from the LinuxCNC package
+repository plus a second copy under `/usr/local`. Both were removed.
+Library, tool, and modules now come from one checkout, installed by
+`docs/target-setup.sh`. Configured with `--disable-eoe`; EtherCAT access is
+through group `vacuumcore`, not a world-writable device node.
+
 ## Open
 
 - **Q4 — API transport for Goal 3.** Unix socket with a compact binary
