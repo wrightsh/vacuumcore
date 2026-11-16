@@ -36,8 +36,9 @@ Outputs drive nothing but the terminal LEDs and the loopback inputs.
 
 ## EtherCAT configuration
 
-Values from Beckhoff public documentation and the IgH examples. Confirm each
-against `ethercat slaves -v` and `ethercat cstruct` on the bench in step 1.1.
+Values from Beckhoff public documentation and the IgH examples, confirmed
+against `ethercat slaves -v` and `ethercat cstruct` on the bench in step 1.1
+(see `docs/target-setup.md`).
 
 | Terminal | Vendor ID | Product code | Sync manager | PDOs | Entries (1 bit each) |
 |---|---|---|---|---|---|
@@ -150,12 +151,12 @@ the cyclic thread.
 Each step ends with something that can be checked. Steps 1.3–1.5 need no
 hardware and can proceed in parallel with 1.1–1.2.
 
-- [ ] **1.1 Target bring-up.** Debian 12 with the RT kernel, IgH master 1.6
+- [x] **1.1 Target bring-up.** Debian 12 with the RT kernel, IgH master 1.6
   installed with the generic driver, bench wired. Fill in exact commands in
   `docs/target-setup.md`.
   *Check:* `ethercat slaves` lists the coupler and both terminals;
   `cyclictest` baseline recorded.
-- [ ] **1.2 FFI spike.** `vc-igh-sys` with bindgen over `ecrt.h`; a throwaway
+- [x] **1.2 FFI spike.** `vc-igh-sys` with bindgen over `ecrt.h`; a throwaway
   example that requests the master, configures both terminals, activates,
   and blinks output 1 at 1 Hz from a plain sleeping loop.
   *Check:* LED blinks; decision D3 confirmed or revised.
@@ -199,7 +200,9 @@ Functional:
 - A 1 Hz, 10 Hz, and 50 Hz toggle measured on a scope is within 1 % of the
   displayed actual frequency.
 
-Timing (on the target, proposed — adjust after the 1.1 baseline):
+Timing (on the target, proposed — adjust after the 1.1 baseline; that
+baseline measured a 107 µs maximum, see `docs/target-setup.md`, so the
+100 µs figure below is not yet settled):
 
 - 10 ms cycle held for 1 hour with the panel open and the machine under
   `stress-ng` load: zero overruns, maximum wake-up latency under 100 µs
