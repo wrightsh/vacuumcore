@@ -107,6 +107,28 @@ Library, tool, and modules now come from one checkout, installed by
 `docs/target-setup.sh`. Configured with `--disable-eoe`; EtherCAT access is
 through group `vacuumcore`, not a world-writable device node.
 
+**D18 (2026-11-15) — IgH backend shape (Goal 1 step 1.6).**
+- `unsafe` is allowed in one module of `vc-ethercat`, `master`, which
+  wraps `vc-igh-sys` in safe types (`Master`, `ActiveMaster`). The crate
+  is otherwise `deny(unsafe_code)`. AGENTS.md updated to say so.
+- Domains and slave configurations are handles by index into the owning
+  master, so a handle cannot reach another master's objects.
+- Terminal layouts are `static` data in `vc_ethercat::terminal`; discovery
+  and the mapping to `BusState` are pure functions, tested without
+  hardware. Goal 2 replaces the statics with a catalogue.
+- Each of the 16 channel entries is registered and read or written by its
+  own byte and bit offset, not as a whole byte, so nothing assumes how the
+  master packs the domain.
+- The EK1100 is not configured: it carries no process data and the bench
+  showed it reaching OP without a configuration. Unknown slaves are left
+  unconfigured and reported as a warning at startup, not rejected; they
+  keep the bus out of OP in the status bar.
+- Master and domain state are read every cycle (`ecrt_master_state`,
+  `ecrt_domain_state`). Both are `rt_safe` in the IgH API. Errors from the
+  cyclic calls are not returned; they show up in `BusState`.
+- Hardware tests are `#[ignore]`d integration tests in `vc-ethercat`, run
+  on the bench with `--ignored`.
+
 ## Open
 
 - **Q4 — API transport for Goal 3.** Unix socket with a compact binary

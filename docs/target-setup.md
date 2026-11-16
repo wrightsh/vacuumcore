@@ -99,6 +99,18 @@ ethercat cstruct       # PDO layout; compare with the table in the Goal 1 plan
   ```
 
   blinks EL2008 output 1 at 1 Hz for 20 s and prints the EL1008 inputs.
+- The bench panel on the real bus (step 1.6):
+
+  ```
+  cargo run -p vc-bench --features igh -- --backend igh
+  ```
+
+- Hardware test: opens the bus, waits for OP, and checks that input 1
+  follows output 1 through the loopback wiring.
+
+  ```
+  cargo test -p vc-ethercat --features igh -- --ignored --test-threads 1
+  ```
 
 ## 7. Development machines
 
