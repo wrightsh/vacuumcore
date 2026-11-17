@@ -1,12 +1,13 @@
-//! Safe wrapper over the IgH EtherCAT master and the `IghBackend`.
+//! The IgH EtherCAT master as a VacuumCore I/O backend.
 //!
-//! - [`terminal`]: vendor IDs, product codes, and PDO layouts of the Goal 1
-//!   terminals, as plain data.
-//! - [`discover`]: finds the terminals on the bus by product code.
+//! - [`check_bus`]: compares the slaves on the bus with the bus file
+//!   (decision D19); [`starter_file`] writes a bus file for `--scan`.
+//! - [`pdo`]: reading and writing a signal in the process data.
 //! - [`bus_state`]: turns master and domain state into [`vc_api::BusState`].
 //! - With the `igh` feature (Linux, IgH master installed): [`Master`] and
 //!   [`ActiveMaster`], a safe wrapper over `libethercat`, and
-//!   [`IghBackend`], the [`vc_io::goal1::IoBackend`] for the real bus.
+//!   [`IghBackend`], the [`vc_io::IoBackend`] for the real bus, built from
+//!   a [`vc_config::ResolvedBus`].
 //!
 //! Everything outside the `igh` feature builds and tests on macOS.
 //!
@@ -15,10 +16,10 @@
 
 #![deny(unsafe_code)]
 
-mod discovery;
+mod check;
 mod error;
+pub mod pdo;
 mod state;
-pub mod terminal;
 
 #[cfg(feature = "igh")]
 mod backend;
@@ -26,7 +27,7 @@ mod backend;
 #[allow(unsafe_code, reason = "FFI boundary to libethercat (decision D18)")]
 mod master;
 
-pub use discovery::{BusLayout, SlaveIdentity, discover};
+pub use check::{SlaveIdentity, check_bus, starter_file};
 pub use error::Error;
 pub use state::{MasterState, WcState, bus_state};
 

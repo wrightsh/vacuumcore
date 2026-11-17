@@ -189,6 +189,7 @@ impl<B: IoBackend> CyclicTask<B> {
         snapshot.rejected_commands = self.rejected;
         snapshot.bus_losses = self.bus_losses;
         snapshot.bus = bus;
+        self.backend.slave_states(&mut snapshot.slaves);
         snapshot.timing = timing;
         snapshot
             .raw
@@ -351,7 +352,7 @@ mod tests {
         let bus = resolve("test.toml", text, &Catalogue::builtin().unwrap()).unwrap();
         Rig {
             task: CyclicTask::new(SimBackend::new(&bus, loopback), &bus, RATE_HZ),
-            snap: Snapshot::new(bus.signals.len()),
+            snap: Snapshot::new(bus.signals.len(), bus.slaves.len()),
             bus,
         }
     }
@@ -710,7 +711,7 @@ mod tests {
             wkc_ok: false,
         };
         let mut task = CyclicTask::new(backend, &bus, RATE_HZ);
-        let mut snap = Snapshot::new(bus.signals.len());
+        let mut snap = Snapshot::new(bus.signals.len(), bus.slaves.len());
         task.step([], CycleStats::default(), &mut snap);
         for (signal, valid) in bus.signals.iter().zip(&snap.valid) {
             let is_output = signal.direction == Direction::Output;
@@ -728,7 +729,7 @@ mod tests {
             wkc_ok: true,
         };
         let task = CyclicTask::new(backend, &bus, RATE_HZ);
-        let snap = Snapshot::new(bus.signals.len());
+        let snap = Snapshot::new(bus.signals.len(), bus.slaves.len());
         (bus, task, snap)
     }
 
@@ -955,11 +956,11 @@ mod tests {
     #[test]
     fn a_snapshot_of_the_wrong_size_is_tolerated() {
         let mut r = rig(false);
-        let mut short = Snapshot::new(3);
+        let mut short = Snapshot::new(3, 0);
         let on = r.digital("do.ch2", manual(true));
         r.task.step([on], CycleStats::default(), &mut short);
         assert_eq!(&short.raw[..], [0, 1, 0]);
-        let mut long = Snapshot::new(r.bus.signals.len() + 5);
+        let mut long = Snapshot::new(r.bus.signals.len() + 5, 0);
         r.task.step([], CycleStats::default(), &mut long);
         assert_eq!(long.cycle, 1);
     }
@@ -998,7 +999,7 @@ mod tests {
             pending: Vec::new(),
         };
         let mut task = CyclicTask::new(recorder, &r.bus, RATE_HZ);
-        let mut snap = Snapshot::new(r.bus.signals.len());
+        let mut snap = Snapshot::new(r.bus.signals.len(), r.bus.slaves.len());
         let commands = [
             r.digital("do.ch1", manual(true)),
             r.analog("ao.ch1.value", 10.0),

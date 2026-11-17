@@ -1,4 +1,4 @@
-use crate::{BusState, CycleStats, OutputMode};
+use crate::{BusState, CycleStats, OutputMode, SlaveState};
 
 /// A signal on the bus: an index into [`IoDescription::signals`] and into
 /// the per-signal slices of a [`Snapshot`].
@@ -115,14 +115,18 @@ pub struct Snapshot {
     /// until commanded again.
     pub bus_losses: u64,
     pub bus: BusState,
+    /// One element per slave, indexed like [`IoDescription::slaves`].
+    /// A backend may refresh these less often than every cycle.
+    pub slaves: Box<[SlaveState]>,
     pub timing: CycleStats,
 }
 
 impl Snapshot {
-    /// An all-zero snapshot for a bus with `signals` signals. This is the
-    /// only place the slices are allocated.
-    pub fn new(signals: usize) -> Self {
+    /// An all-zero snapshot for a bus with `signals` signals and `slaves`
+    /// slaves. This is the only place the slices are allocated.
+    pub fn new(signals: usize, slaves: usize) -> Self {
         Self {
+            slaves: vec![SlaveState::default(); slaves].into(),
             raw: vec![0; signals].into(),
             eng: vec![0.0; signals].into(),
             valid: vec![false; signals].into(),

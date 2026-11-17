@@ -1,4 +1,4 @@
-//! Safe wrapper over the parts of `libethercat` Goal 1 uses.
+//! Safe wrapper over the parts of `libethercat` VacuumCore uses.
 //!
 //! The only module in this crate with `unsafe` (decision D18). The rules
 //! that make it sound:
@@ -19,12 +19,13 @@ use std::ffi::c_int;
 use std::mem::MaybeUninit;
 use std::ptr::NonNull;
 
+use vc_api::SlaveState;
+use vc_config::{Direction, ParamType, Sdo, TerminalType};
 use vc_igh_sys as ec;
 
-use crate::discovery::SlaveIdentity;
+use crate::check::SlaveIdentity;
 use crate::error::Error;
 use crate::state::{MasterState, WcState};
-use crate::terminal::{Direction, PdoEntry, Terminal};
 
 /// A process-data domain of one master.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,13 +146,15 @@ impl Master {
 
     /// Configure the slave at `position` as `terminal`, including its sync
     /// managers and PDO assignment. The master checks the identity when the
-    /// bus comes up and refuses a slave that does not match.
+    /// bus comes up and refuses a slave that does not match. A terminal
+    /// without process data (a coupler) gets a configuration too, so the
+    /// master takes it to OP.
     pub fn configure(
         &mut self,
         position: u16,
-        terminal: &Terminal,
+        terminal: &TerminalType,
     ) -> Result<SlaveConfigId, Error> {
-        let name = terminal.name;
+        let name = &terminal.name;
         // SAFETY: valid master, not yet activated.
         let raw = unsafe {
             ec::ecrt_master_slave_config(
@@ -172,7 +175,10 @@ impl Master {
             // PDOs, then sync managers, and never grow a vector after a
             // pointer into it has been taken.
             let entries: Vec<ec::ec_pdo_entry_info_t> = terminal
-                .entries()
+                .syncs
+                .iter()
+                .flat_map(|sm| &sm.pdos)
+                .flat_map(|pdo| &pdo.entries)
                 .map(|e| ec::ec_pdo_entry_info_t {
                     index: e.index,
                     subindex: e.subindex,
@@ -181,7 +187,7 @@ impl Master {
                 .collect();
             let mut pdos = Vec::new();
             let mut next_entry = 0;
-            for pdo in terminal.syncs.iter().flat_map(|sm| sm.pdos) {
+            for pdo in terminal.syncs.iter().flat_map(|sm| &sm.pdos) {
                 pdos.push(ec::ec_pdo_info_t {
                     index: pdo.index,
                     n_entries: c_count(pdo.entries.len())?,
@@ -191,7 +197,7 @@ impl Master {
             }
             let mut syncs = Vec::new();
             let mut next_pdo = 0;
-            for sm in terminal.syncs {
+            for sm in &terminal.syncs {
                 syncs.push(ec::ec_sync_info_t {
                     index: sm.index,
                     dir: match sm.direction {
@@ -220,19 +226,46 @@ impl Master {
         Ok(SlaveConfigId(self.configs.len() - 1))
     }
 
-    /// Register one PDO entry of a configured slave in a domain.
+    /// Queue a CoE write for the slave, made by the master whenever it
+    /// configures the slave (at activation and after the slave comes back).
+    pub fn sdo(&mut self, config: SlaveConfigId, sdo: &Sdo) -> Result<(), Error> {
+        let what = || {
+            format!(
+                "queueing SDO {:#06x}:{:02x} = {}",
+                sdo.index, sdo.subindex, sdo.value
+            )
+        };
+        let Some(sc) = self.configs.get(config.0) else {
+            return Err(Error::Layout(format!("{}: unknown config", what())));
+        };
+        let too_big = || Error::Layout(format!("{}: value too large", what()));
+        let (sc, index, sub) = (sc.as_ptr(), sdo.index, sdo.subindex);
+        // SAFETY: `sc` is a config of this unactivated master; the value is
+        // passed by value.
+        let code = match sdo.ty {
+            ParamType::U8 => {
+                let v = u8::try_from(sdo.value).map_err(|_| too_big())?;
+                unsafe { ec::ecrt_slave_config_sdo8(sc, index, sub, v) }
+            }
+            ParamType::U16 => {
+                let v = u16::try_from(sdo.value).map_err(|_| too_big())?;
+                unsafe { ec::ecrt_slave_config_sdo16(sc, index, sub, v) }
+            }
+            ParamType::U32 => unsafe { ec::ecrt_slave_config_sdo32(sc, index, sub, sdo.value) },
+        };
+        check(what, code)
+    }
+
+    /// Register PDO entry `index:subindex` of a configured slave in a
+    /// domain.
     pub fn register(
         &mut self,
         config: SlaveConfigId,
-        entry: &PdoEntry,
+        index: u16,
+        subindex: u8,
         domain: DomainId,
     ) -> Result<EntryOffset, Error> {
-        let what = || {
-            format!(
-                "registering entry {:#06x}:{:02x}",
-                entry.index, entry.subindex
-            )
-        };
+        let what = || format!("registering entry {index:#06x}:{subindex:02x}");
         let (Some(sc), Some(d)) = (self.configs.get(config.0), self.domains.get(domain.0)) else {
             return Err(Error::Layout(format!(
                 "{}: unknown config or domain",
@@ -245,8 +278,8 @@ impl Master {
         let offset = unsafe {
             ec::ecrt_slave_config_reg_pdo_entry(
                 sc.as_ptr(),
-                entry.index,
-                entry.subindex,
+                index,
+                subindex,
                 d.as_ptr(),
                 &raw mut bit,
             )
@@ -384,6 +417,26 @@ impl ActiveMaster {
             slaves_responding: s.slaves_responding,
             al_states: u8::try_from(s.al_states()).unwrap_or(0),
             link_up: s.link_up() != 0,
+        }
+    }
+
+    /// The state of a configured slave. Unknown (all false) if it cannot
+    /// be read.
+    pub fn slave_state(&self, config: SlaveConfigId) -> SlaveState {
+        let Some(sc) = self.master.configs.get(config.0) else {
+            return SlaveState::default();
+        };
+        let mut s = ec::ec_slave_config_state_t::default();
+        // SAFETY: the config belongs to this activated master; writable
+        // state struct.
+        let code = unsafe { ec::ecrt_slave_config_state(sc.as_ptr(), &raw mut s) };
+        if code < 0 {
+            return SlaveState::default();
+        }
+        SlaveState {
+            online: s.online() != 0,
+            operational: s.operational() != 0,
+            al_state: u8::try_from(s.al_state()).unwrap_or(0) & 0x0f,
         }
     }
 

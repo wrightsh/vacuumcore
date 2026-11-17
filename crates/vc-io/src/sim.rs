@@ -1,4 +1,4 @@
-use vc_api::BusState;
+use vc_api::{BusState, SlaveState};
 use vc_config::{Direction, ResolvedBus, Scale};
 
 use crate::IoBackend;
@@ -151,6 +151,10 @@ impl IoBackend for SimBackend {
             al_states: BusState::AL_OP,
             wkc_ok: true,
         }
+    }
+
+    fn slave_states(&self, states: &mut [SlaveState]) {
+        states.fill(SlaveState::OP);
     }
 }
 

@@ -207,10 +207,10 @@ CoE values read with `ethercat upload` in PREOP, nothing written:
 Note on the TC element: the terminal reports 1, and open channels read
 1200.0 °C, which is the top of the type J range (type K ends at 1370 °C).
 That suggests this terminal was left set to type J by an earlier user, and
-that 0 is type K and 1 is type J. The numbering is not yet confirmed
-against the EL3314 documentation. Until Goal 2 step 2.5 writes the element
-type at startup, the thermocouple on channel 1 is being read with the
-wrong curve.
+that 0 is type K and 1 is type J. Confirmed in Goal 2 step 2.5: the bench
+file writes 0 to channels 1 and 2 at startup
+(`ethercat upload -p 5 --type uint16 0x8000 0x19` reads 0), and the type K
+thermocouple on channel 1 then reads 20–21 °C, about room temperature.
 
 ### FFI spike (step 1.2)
 
@@ -311,3 +311,34 @@ On the real bus, `vc-bench --backend igh --rt`, with `do.ch1` and
 | Re-plug the cable | Bus returns to OP; LEDs stay off until switched on again |
 
 Results, 2026-11-17: all five behaved as expected.
+
+### IgH backend from the bus file (Goal 2 step 2.5)
+
+2026-11-17, on the bench:
+
+- `vc-bench --scan` printed the seven slaves at the positions and types
+  of `configs/bench.toml`.
+- `cargo test --release -p vc-ethercat --features igh -- --ignored
+  --test-threads 1` passed in 2.6 s.
+- The bench file with position 3 changed to an EL4002 (and its sim links
+  removed) was refused before activation:
+
+  ```
+  the bus does not match the bus file (1 difference):
+    pos  bus file        on the bus
+      0  coupler EK1100  EK1100      ok
+      1  do EL2008       EL2008      ok
+      2  di EL1008       EL1008      ok
+      3  ai EL4002       EL3062      wrong type
+      4  ao EL4002       EL4002      ok
+      5  tc EL3314       EL3314      ok
+      6  relay EL2624    EL2624      ok
+  ```
+
+- With `vc-bench --backend igh --rt` running, `ethercat slaves` showed
+  all seven in OP, and `ethercat upload -p 5 --type uint16 0x80n0 0x19`
+  read 0 for channels 1 and 2 (written at startup by the bench file) and
+  1 for channel 3 (left as found).
+- In the panel: every slave heading showed OP, the EL4002→EL3062
+  loopback followed, and the type K thermocouple on EL3314 channel 1 read
+  20–21 °C (room temperature), which confirms element 0 is type K.

@@ -8,8 +8,6 @@
 
 mod app;
 mod args;
-#[cfg(any(feature = "igh", test))]
-mod goal1_igh;
 
 use anyhow::{Context, Result, anyhow, bail};
 use std::time::Duration;
@@ -32,8 +30,13 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let bus = load_bus(&args)?;
-    let (backend, backend_label) = open_backend(&args, &bus)?;
+    let catalogue = load_catalogue(&args)?;
+    if args.scan {
+        print!("{}", scan(&catalogue)?);
+        return Ok(());
+    }
+    let bus = load_bus(&args, &catalogue)?;
+    let (backend, backend_label) = open_backend(&args, &bus, &catalogue)?;
     let mut config = RunnerConfig::for_bus(&bus);
     if args.rt {
         config.rt = RtConfig {
@@ -97,25 +100,33 @@ fn exit_on_signal(stopper: Stopper) -> Result<()> {
     Ok(())
 }
 
-/// The catalogue (built-in plus `--catalog`) and the bus file resolved
-/// against it.
-fn load_bus(args: &Args) -> Result<ResolvedBus> {
+/// The built-in catalogue plus every `--catalog` directory.
+fn load_catalogue(args: &Args) -> Result<Catalogue> {
     let mut catalogue = Catalogue::builtin()?;
     for dir in &args.catalogs {
         catalogue.add_dir(dir)?;
     }
+    Ok(catalogue)
+}
+
+/// The bus file resolved against the catalogue.
+fn load_bus(args: &Args, catalogue: &Catalogue) -> Result<ResolvedBus> {
     let bus = match &args.config {
         Some(path) => {
             let text = std::fs::read_to_string(path)
                 .with_context(|| format!("reading {}", path.display()))?;
-            vc_config::resolve(&path.display().to_string(), &text, &catalogue)?
+            vc_config::resolve(&path.display().to_string(), &text, catalogue)?
         }
-        None => vc_config::resolve("configs/bench.toml (built in)", BENCH_CONFIG, &catalogue)?,
+        None => vc_config::resolve("configs/bench.toml (built in)", BENCH_CONFIG, catalogue)?,
     };
     Ok(bus)
 }
 
-fn open_backend(args: &Args, bus: &ResolvedBus) -> Result<(Box<dyn IoBackend + Send>, String)> {
+fn open_backend(
+    args: &Args,
+    bus: &ResolvedBus,
+    catalogue: &Catalogue,
+) -> Result<(Box<dyn IoBackend + Send>, String)> {
     match args.backend {
         Backend::Sim => {
             let mut sim = SimBackend::new(bus, args.loopback);
@@ -135,30 +146,38 @@ fn open_backend(args: &Args, bus: &ResolvedBus) -> Result<(Box<dyn IoBackend + S
             };
             Ok((Box::new(sim), label.to_owned()))
         }
-        Backend::Igh => open_igh(bus),
+        Backend::Igh => open_igh(bus, catalogue),
     }
 }
 
 #[cfg(feature = "igh")]
-fn open_igh(bus: &ResolvedBus) -> Result<(Box<dyn IoBackend + Send>, String)> {
-    let igh = vc_ethercat::IghBackend::open(0).context("opening the EtherCAT bus")?;
-    let layout = igh.layout();
-    println!(
-        "EtherCAT: EL1008 at position {}, EL2008 at position {}",
-        layout.el1008, layout.el2008
-    );
-    eprintln!(
-        "note: until Goal 2 step 2.5 the IgH backend exchanges the EL2008 and EL1008 only; \
-         other terminals stay unconfigured and their signals are shown as invalid"
-    );
-    let adapter = goal1_igh::Goal1Adapter::new(igh, bus)?;
-    Ok((
-        Box::new(adapter),
-        "EtherCAT (EL2008 and EL1008 only)".to_owned(),
-    ))
+fn open_igh(
+    bus: &ResolvedBus,
+    catalogue: &Catalogue,
+) -> Result<(Box<dyn IoBackend + Send>, String)> {
+    let igh =
+        vc_ethercat::IghBackend::open(0, bus, catalogue).context("opening the EtherCAT bus")?;
+    println!("EtherCAT: {} slaves match the bus file", bus.slaves.len());
+    Ok((Box::new(igh), "EtherCAT".to_owned()))
 }
 
 #[cfg(not(feature = "igh"))]
-fn open_igh(_bus: &ResolvedBus) -> Result<(Box<dyn IoBackend + Send>, String)> {
+fn open_igh(
+    _bus: &ResolvedBus,
+    _catalogue: &Catalogue,
+) -> Result<(Box<dyn IoBackend + Send>, String)> {
     bail!("this build has no EtherCAT support; rebuild with `--features igh`")
+}
+
+/// A starter bus file for the slaves on the EtherCAT bus.
+#[cfg(feature = "igh")]
+fn scan(catalogue: &Catalogue) -> Result<String> {
+    let master = vc_ethercat::Master::request(0).context("opening the EtherCAT master")?;
+    let slaves = master.slaves().context("reading the slaves")?;
+    Ok(vc_ethercat::starter_file(&slaves, catalogue))
+}
+
+#[cfg(not(feature = "igh"))]
+fn scan(_catalogue: &Catalogue) -> Result<String> {
+    bail!("--scan needs EtherCAT support; rebuild with `--features igh`")
 }

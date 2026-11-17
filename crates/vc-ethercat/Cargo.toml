@@ -1,7 +1,7 @@
 [package]
 name = "vc-ethercat"
 version = "0.0.0"
-description = "Safe wrapper over the IgH master: terminal definitions, domain, IgH I/O backend"
+description = "The IgH EtherCAT master as an I/O backend, built from the bus file"
 license = "MIT"
 edition.workspace = true
 rust-version.workspace = true
@@ -14,11 +14,9 @@ igh = ["dep:vc-igh-sys", "vc-igh-sys/igh", "dep:vc-io"]
 [dependencies]
 thiserror.workspace = true
 vc-api.workspace = true
+vc-config.workspace = true
 vc-igh-sys = { workspace = true, optional = true }
 vc-io = { workspace = true, optional = true }
-
-[dev-dependencies]
-vc-config.workspace = true
 
 [lints]
 workspace = true

@@ -6,24 +6,23 @@ Later goals are sketches and will be rewritten when they become current.
 
 ## Works today
 
-Nothing yet.
-
-## In progress
-
-- **Goal 1 — Digital I/O bench panel.** 1.1–1.6 merged; 1.7 (real-time hardening)
-  and 1.8 (fault and shutdown behaviour) in review.
+- **Goal 1 — Digital I/O bench panel.** Done 2026-11-17.
   A Rust application that drives one EL2008 and reads one EL1008 through the
   IgH master, with an egui panel: on/off per output, live input display, and
   per-output toggling at a set frequency.
   Plan: [docs/goals/goal-01-digital-io.md](docs/goals/goal-01-digital-io.md)
 
-## Next (sketch, order negotiable)
+## In progress
 
 - **Goal 2 — Analog I/O and a terminal catalogue.** Add analog in/out
   terminals (e.g. EL3xxx / EL4xxx), scaling to engineering units, and a
   data-driven description of terminals so new slices do not need new code.
   The bus layout comes from a config file instead of being built in.
-  Draft plan: [docs/goals/goal-02-analog-io-and-catalogue.md](docs/goals/goal-02-analog-io-and-catalogue.md)
+  Steps 2.2–2.4 merged; 2.5 (IgH backend from the catalogue) in review.
+  Plan: [docs/goals/goal-02-analog-io-and-catalogue.md](docs/goals/goal-02-analog-io-and-catalogue.md)
+
+## Next (sketch, order negotiable)
+
 - **Goal 3 — Split into service and client.** VacuumCore becomes a headless
   daemon under systemd. The bench panel becomes a client over the same API
   the future operator application will use.

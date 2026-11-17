@@ -15,8 +15,10 @@ pub struct QueueFull(pub Command);
 /// `command_capacity` bounds the number of commands in flight.
 pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, CoreEnd) {
     let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(command_capacity);
-    let (snap_tx, snap_rx) =
-        triple_buffer::triple_buffer(&Snapshot::new(description.signals.len()));
+    let (snap_tx, snap_rx) = triple_buffer::triple_buffer(&Snapshot::new(
+        description.signals.len(),
+        description.slaves.len(),
+    ));
     (
         ClientEnd {
             description,
@@ -135,7 +137,7 @@ mod tests {
     fn snapshots_are_sized_for_the_bus_and_the_latest_wins() {
         let (mut client, mut core) = link(description(5), 1);
         assert_eq!(client.description().signal("s4"), Some(SignalId(4)));
-        assert_eq!(client.latest(), &Snapshot::new(5));
+        assert_eq!(client.latest(), &Snapshot::new(5, 0));
         for cycle in 1..=3 {
             core.exchange(|_, snapshot| {
                 assert_eq!(snapshot.raw.len(), 5);

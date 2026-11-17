@@ -1,138 +1,154 @@
-use vc_api::BusState;
-use vc_api::goal1::CHANNELS;
-use vc_io::goal1::IoBackend;
+use vc_api::{BusState, SlaveState};
+use vc_config::{Catalogue, Direction, ResolvedBus};
+use vc_io::IoBackend;
 
-use crate::discovery::{BusLayout, discover};
+use crate::check::check_bus;
 use crate::error::Error;
-use crate::master::{ActiveMaster, DomainId, EntryOffset, Master, SlaveConfigId};
+use crate::master::{ActiveMaster, DomainId, Master, SlaveConfigId};
+use crate::pdo::{self, Location};
 use crate::state::bus_state;
-use crate::terminal::{EL1008, EL2008, Terminal};
 
-/// The Goal 1 bus through the IgH master: one EL1008 and one EL2008, found
-/// by product code, both in one domain.
+/// The bus in a bus file, through the IgH master: every slave configured
+/// from its catalogue entry, every signal registered in one domain.
 ///
-/// [`open`](Self::open) does all configuration and activation; after that
-/// the [`IoBackend`] methods only touch the mapped process data and make
-/// the master's cyclic calls, with no allocation.
+/// [`open`](Self::open) does all checking, configuration, and activation.
+/// After that the [`IoBackend`] methods only touch the mapped process
+/// data and make the master's cyclic calls, with no allocation.
 #[derive(Debug)]
 pub struct IghBackend {
     master: ActiveMaster,
     domain: DomainId,
-    layout: BusLayout,
-    inputs: [EntryOffset; CHANNELS],
-    outputs: [EntryOffset; CHANNELS],
-    input_bits: u8,
-    pending_outputs: u8,
+    /// One per slave, in bus order.
+    configs: Box<[SlaveConfigId]>,
+    /// One per signal, indexed like the process image.
+    locations: Box<[Location]>,
+    is_input: Box<[bool]>,
+    /// Output values taken from the image, written at `send`.
+    pending: Box<[i32]>,
     bus: BusState,
+    slaves: Box<[SlaveState]>,
+    /// The slave whose state is read at the next `receive`. One per cycle
+    /// keeps the per-cycle cost flat; every slave is fresh within as many
+    /// cycles as there are slaves.
+    next_slave: usize,
 }
 
 impl IghBackend {
-    /// Attach to master `index`, find the terminals, configure their PDOs,
-    /// register them in a domain, and activate. Outputs start off. The
-    /// terminals reach OP over the first cycles after this returns.
-    pub fn open(index: u32) -> Result<Self, Error> {
+    /// Attach to master `index`, check the bus against `bus` (decision
+    /// D19; `catalogue` names what was found), configure every slave,
+    /// queue its startup parameters, register every signal, and activate.
+    /// Every output is at its safe value in the first frame. The slaves
+    /// reach OP over the first cycles after this returns.
+    pub fn open(index: u32, bus: &ResolvedBus, catalogue: &Catalogue) -> Result<Self, Error> {
         let mut master = Master::request(index)?;
         let (_, link_up) = master.info()?;
         if !link_up {
             return Err(Error::LinkDown);
         }
-        let layout = discover(&master.slaves()?)?;
+        check_bus(bus, &master.slaves()?, catalogue)?;
 
         let domain = master.create_domain()?;
-        let out_config = master.configure(layout.el2008, &EL2008)?;
-        let in_config = master.configure(layout.el1008, &EL1008)?;
-        let outputs = register_channels(&mut master, out_config, &EL2008, domain)?;
-        let inputs = register_channels(&mut master, in_config, &EL1008, domain)?;
+        let mut configs = Vec::with_capacity(bus.slaves.len());
+        let mut offsets = Vec::with_capacity(bus.signals.len());
+        for slave in &bus.slaves {
+            let config = master.configure(slave.position, &slave.terminal)?;
+            for sdo in &slave.sdos {
+                master.sdo(config, sdo)?;
+            }
+            for n in 0..slave.signals.len() {
+                let signal = &bus.signals[slave.signals.start + n];
+                let entry = slave.terminal.entry_of(n).ok_or_else(|| {
+                    Error::Layout(format!("{}: no PDO entry carries it", signal.name))
+                })?;
+                let at = master.register(config, entry.index, entry.subindex, domain)?;
+                offsets.push(Location {
+                    byte: at.byte,
+                    bit: at.bit,
+                    ty: signal.raw_type,
+                });
+            }
+            configs.push(config);
+        }
 
         let mut master = master.activate()?;
-        let len = master.data(domain).len();
-        if let Some(e) = inputs.iter().chain(&outputs).find(|e| e.byte >= len) {
-            return Err(Error::Layout(format!(
-                "entry at byte {} is outside the {len}-byte domain",
-                e.byte
-            )));
-        }
-        // Outputs off in the very first frame.
         let data = master.data_mut(domain);
-        for e in &outputs {
-            data[e.byte] &= !(1 << e.bit);
+        let size = data.len();
+        for (signal, at) in bus.signals.iter().zip(&offsets) {
+            if !at.fits(size) {
+                return Err(Error::Layout(format!(
+                    "{}: {} bits at byte {} bit {} do not fit the {size}-byte domain \
+                     on a byte boundary",
+                    signal.name,
+                    signal.raw_type.bits(),
+                    at.byte,
+                    at.bit
+                )));
+            }
+        }
+        // Safe values in the very first frame.
+        for (signal, at) in bus.signals.iter().zip(&offsets) {
+            if signal.direction == Direction::Output {
+                pdo::write(data, *at, signal.safe);
+            }
         }
 
         Ok(Self {
             master,
             domain,
-            layout,
-            inputs,
-            outputs,
-            input_bits: 0,
-            pending_outputs: 0,
+            configs: configs.into(),
+            is_input: bus
+                .signals
+                .iter()
+                .map(|s| s.direction == Direction::Input)
+                .collect(),
+            pending: bus.signals.iter().map(|s| s.safe).collect(),
+            locations: offsets.into(),
             bus: BusState::default(),
+            slaves: vec![SlaveState::default(); bus.slaves.len()].into(),
+            next_slave: 0,
         })
     }
-
-    /// Where the terminals were found.
-    pub fn layout(&self) -> &BusLayout {
-        &self.layout
-    }
-}
-
-/// Register the terminal's eight channel entries; entry n is channel n.
-fn register_channels(
-    master: &mut Master,
-    config: SlaveConfigId,
-    terminal: &Terminal,
-    domain: DomainId,
-) -> Result<[EntryOffset; CHANNELS], Error> {
-    let mut offsets = [EntryOffset { byte: 0, bit: 0 }; CHANNELS];
-    let mut entries = terminal.entries();
-    for (n, offset) in offsets.iter_mut().enumerate() {
-        let entry = entries.next().ok_or_else(|| {
-            Error::Layout(format!("{} has no entry for channel {n}", terminal.name))
-        })?;
-        if entry.bit_length != 1 {
-            return Err(Error::Layout(format!(
-                "{} channel {n} is {} bits wide, expected 1",
-                terminal.name, entry.bit_length
-            )));
-        }
-        *offset = master.register(config, entry, domain)?;
-    }
-    Ok(offsets)
 }
 
 impl IoBackend for IghBackend {
     fn receive(&mut self) {
         self.master.receive();
         self.master.process(self.domain);
-        let data = self.master.data(self.domain);
-        self.input_bits = self.inputs.iter().enumerate().fold(0, |bits, (n, e)| {
-            let on = data.get(e.byte).is_some_and(|b| b & (1 << e.bit) != 0);
-            bits | (u8::from(on) << n)
-        });
         self.bus = bus_state(
             self.master.master_state(),
             self.master.domain_state(self.domain),
         );
+        if let Some(config) = self.configs.get(self.next_slave) {
+            self.slaves[self.next_slave] = self.master.slave_state(*config);
+            self.next_slave = (self.next_slave + 1) % self.configs.len();
+        }
     }
 
-    fn inputs(&self) -> u8 {
-        self.input_bits
+    fn read_inputs(&self, image: &mut [i32]) {
+        let data = self.master.data(self.domain);
+        let signals = self.locations.iter().zip(&self.is_input);
+        for (slot, (at, is_input)) in image.iter_mut().zip(signals) {
+            if *is_input {
+                *slot = pdo::read(data, *at);
+            }
+        }
     }
 
-    fn set_outputs(&mut self, bits: u8) {
-        self.pending_outputs = bits;
+    fn write_outputs(&mut self, image: &[i32]) {
+        let signals = self.pending.iter_mut().zip(&self.is_input);
+        for (slot, (pending, is_input)) in image.iter().zip(signals) {
+            if !*is_input {
+                *pending = *slot;
+            }
+        }
     }
 
     fn send(&mut self) {
-        let bits = self.pending_outputs;
         let data = self.master.data_mut(self.domain);
-        for (n, e) in self.outputs.iter().enumerate() {
-            if let Some(b) = data.get_mut(e.byte) {
-                if bits & (1 << n) != 0 {
-                    *b |= 1 << e.bit;
-                } else {
-                    *b &= !(1 << e.bit);
-                }
+        let signals = self.locations.iter().zip(&self.is_input);
+        for (value, (at, is_input)) in self.pending.iter().zip(signals) {
+            if !*is_input {
+                pdo::write(data, *at, *value);
             }
         }
         self.master.queue(self.domain);
@@ -141,5 +157,11 @@ impl IoBackend for IghBackend {
 
     fn bus_state(&self) -> BusState {
         self.bus
+    }
+
+    fn slave_states(&self, states: &mut [SlaveState]) {
+        for (out, state) in states.iter_mut().zip(&self.slaves) {
+            *out = *state;
+        }
     }
 }

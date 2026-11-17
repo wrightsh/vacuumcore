@@ -1,8 +1,7 @@
 # Goal 2 — Analog I/O and a terminal catalogue
 
-Status: draft plan. Goal 1 is still current (steps 1.7 and 1.8 are open).
-Steps 2.1–2.4 below do not touch the real-time or fault paths and can start
-before Goal 1 closes; 2.5 onward builds on 1.7 and 1.8.
+Status: current. Goal 1 is done (merged 2026-11-17). Steps 2.2–2.4 are
+merged; 2.5 is in review.
 
 ## Outcome
 
@@ -117,9 +116,9 @@ Vendor ID 0x00000002 for all. Scaling:
 
 The EL3314 element type is a CoE setting per channel, 0x80n0:19. The bench
 terminal reports 1 and open channels read 1200.0 °C, the top of the type J
-range, so it appears to have been left on type J; 0 should be type K. The
-numbering has to be confirmed against the EL3314 documentation before step
-2.5 writes it.
+range, so it appears to have been left on type J; 0 should be type K.
+Confirmed on the bench in step 2.5: with 0 written at startup, the type K
+thermocouple on channel 1 reads about room temperature.
 
 The three analog terminals have a CoE mailbox; EL1008, EL2008, and EL2624
 do not.
@@ -328,13 +327,14 @@ struct Snapshot {             // every slice has one element per signal
 - A toggle request faster than a signal's `max_toggle_hz` is slowed to it
   in the cyclic task. The snapshot carries the mode in effect, so the panel
   shows the actual frequency as it does today.
-- Per-slave AL state in `BusState` is added with the IgH backend in step
-  2.5, where the data comes from.
+- Per-slave state is `Snapshot::slaves`, one `SlaveState` (online,
+  operational, AL state) per slave, filled by `IoBackend::slave_states`.
+  The IgH backend reads one slave's state per cycle, so each slave is
+  fresh within as many cycles as there are slaves (70 ms on the bench).
+  `BusState` stays bus-wide.
 
-While the panel (2.4) and the IgH backend (2.5) are still on the Goal 1
-types, those live on in `goal1` modules of `vc-api`, `vc-io`, and `vc-rt`.
-Each of those two steps moves its user across; the modules are deleted when
-the second one lands.
+The `goal1` modules that carried the Goal 1 types through 2.3 and 2.4 were
+removed in 2.5.
 
 ### IgH backend
 
@@ -377,22 +377,19 @@ terminal type.
   or names the fault bits that are set, or says "no process data". An
   invalid value is greyed.
 - Status bar as today, plus a count of rejected commands when there are
-  any. Per-slave state arrives with step 2.5.
+  any. Each slave heading shows that slave's state, highlighted when it is
+  not operational.
 
-Options: `--config <file>`, `--catalog <dir>` (may repeat), and for the
-simulator `--no-loopback` and `--sim-force <signal>=<raw>`.
-
-Until step 2.5, `--backend igh` runs the Goal 1 IgH backend behind an
-adapter in `vc-bench`: the EL2008 and EL1008 work as before, the other
-terminals stay unconfigured, and their inputs are shown as invalid.
+Options: `--config <file>`, `--catalog <dir>` (may repeat), `--scan`, and
+for the simulator `--no-loopback` and `--sim-force <signal>=<raw>`.
 
 ## Steps
 
 - [ ] **2.1 Bench bring-up.** Done on 2026-11-16: slices fitted and wired;
   identities, PDO layouts, and CoE settings read and recorded in
-  `docs/target-setup.md`. Remaining, all from Beckhoff documentation:
-  the EL3314 element-type numbering; the EL4002 watchdog modes; the
-  EL2624 switching rate (the catalogue has a placeholder of 1 Hz).
+  `docs/target-setup.md`. The EL3314 element numbering (0 = K, 1 = J)
+  was confirmed on the bench in 2.5. Remaining, from Beckhoff
+  documentation: the EL4002 watchdog modes; the EL2624 switching rate (the catalogue has a placeholder of 1 Hz).
   *Check:* all seven slaves listed in PREOP; every table in this document
   is marked as confirmed on the bench.
 - [ ] **2.2 `vc-config`.** Catalogue and bus-file types, parsing,
@@ -417,6 +414,15 @@ terminals stay unconfigured, and their inputs are shown as invalid.
   configuration, registration, startup SDOs, multi-bit packing, per-slave
   state, `--scan`. Remove the static terminal definitions and
   `discover`.
+  Code written; in review (D25). On the bench, 2026-11-17: `--scan`
+  lists the seven slaves as in `configs/bench.toml`; the ignored
+  integration test in `vc-ethercat` passes (all slaves OP, EL2008→EL1008,
+  relays→EL1008 5–8, EL4002→EL3062 at 5 V and 2.5 V); a file with an
+  EL4002 at position 3 is refused with the table; the panel starts with
+  all seven slaves in OP and the EL3314 element type written as 0 on
+  channels 1 and 2 (channel 3, not set by the file, still 1). In the
+  panel every slave showed OP, the analog loopback followed, and the
+  thermocouple on channel 1 read 20–21 °C, about room temperature.
   *Check:* `vc-bench --backend igh` brings all six terminals to OP; a
   deliberately wrong file is rejected with a readable table.
 - [ ] **2.6 Analog checks on the bench.** Work through the functional

@@ -66,9 +66,9 @@ entries = [
     { index = 0x6030, sub = 0x11, bits = 16, signal = "ch4.value" },
 ]
 
-# Thermocouple element numbering: 1 = J is consistent with the bench (see
-# docs/target-setup.md); 0 = K is still to be confirmed against the EL3314
-# documentation. Other element types are added from that documentation.
+# Thermocouple element numbering: 0 = K and 1 = J, both confirmed on the
+# bench (docs/target-setup.md). Other element types are added from the
+# EL3314 documentation.
 
 [signal."ch1.value"]
 type = "i16"

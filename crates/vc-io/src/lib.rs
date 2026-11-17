@@ -8,12 +8,11 @@
 #![forbid(unsafe_code)]
 
 mod describe;
-pub mod goal1;
 mod sim;
 
 pub use describe::describe;
 pub use sim::SimBackend;
-pub use vc_api::BusState;
+pub use vc_api::{BusState, SlaveState};
 
 /// One cycle of process-data exchange, called from the cyclic task in this
 /// order: `receive`, `read_inputs`, `write_outputs`, `send`.
@@ -37,6 +36,12 @@ pub trait IoBackend {
     /// Queue the process data for transmission.
     fn send(&mut self);
     fn bus_state(&self) -> BusState;
+    /// Copy the state of each slave, in bus order, into `states`. A
+    /// backend may refresh some slaves less often than every cycle. The
+    /// default leaves `states` as it is.
+    fn slave_states(&self, states: &mut [SlaveState]) {
+        let _ = states;
+    }
 }
 
 impl<B: IoBackend + ?Sized> IoBackend for Box<B> {
@@ -54,5 +59,8 @@ impl<B: IoBackend + ?Sized> IoBackend for Box<B> {
     }
     fn bus_state(&self) -> BusState {
         (**self).bus_state()
+    }
+    fn slave_states(&self, states: &mut [SlaveState]) {
+        (**self).slave_states(states);
     }
 }
