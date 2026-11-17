@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use vc_api::CycleStats;
 use vc_api::local::CoreEnd;
+use vc_config::ResolvedBus;
 use vc_io::IoBackend;
 
 use crate::{CyclicTask, StatsAccumulator};
@@ -11,10 +13,11 @@ use crate::{CyclicTask, StatsAccumulator};
 /// How the cyclic thread runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunnerConfig {
-    /// Cycle period. 10 ms in Goal 1 (decision D8).
+    /// Cycle period. 10 ms unless the bus file says otherwise (decision
+    /// D8).
     pub period: Duration,
-    /// Cycles run with all outputs forced off before the thread exits, so
-    /// the all-off frame reaches the terminals.
+    /// Cycles run with all outputs forced to their safe values before the
+    /// thread exits, so that frame reaches the terminals.
     pub shutdown_cycles: u32,
 }
 
@@ -23,6 +26,16 @@ impl Default for RunnerConfig {
         Self {
             period: Duration::from_millis(10),
             shutdown_cycles: 3,
+        }
+    }
+}
+
+impl RunnerConfig {
+    /// The default configuration at the cycle time of `bus`.
+    pub fn for_bus(bus: &ResolvedBus) -> Self {
+        Self {
+            period: Duration::from_millis(u64::from(bus.cycle_ms)),
+            ..Self::default()
         }
     }
 }
@@ -63,15 +76,36 @@ impl Drop for RunnerHandle {
     }
 }
 
-/// Start the cyclic task on its own thread.
-pub fn spawn<B>(backend: B, link: CoreEnd, config: RunnerConfig) -> std::io::Result<RunnerHandle>
+/// Start the cyclic task for `bus` on its own thread. `backend` and `link`
+/// must have been built for the same bus. The period comes from `config`;
+/// use [`RunnerConfig::for_bus`] to take it from the bus file.
+pub fn spawn<B>(
+    backend: B,
+    bus: &ResolvedBus,
+    mut link: CoreEnd,
+    config: RunnerConfig,
+) -> std::io::Result<RunnerHandle>
 where
     B: IoBackend + Send + 'static,
 {
+    let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
+    // Everything the loop needs is allocated here, before the thread
+    // starts. The task is dropped on the cyclic thread when the loop ends,
+    // including by panic.
+    let mut task = CyclicTask::new(backend, bus, cycle_rate_hz);
+    let mut cycle = move |shutdown: bool, timing: CycleStats| {
+        link.exchange(|commands, snapshot| {
+            if shutdown {
+                task.shutdown_step(timing, snapshot);
+            } else {
+                task.step(commands, timing, snapshot);
+            }
+        });
+    };
     let stop = Arc::new(AtomicBool::new(false));
     let thread = thread::Builder::new().name("vc-cyclic".into()).spawn({
         let stop = Arc::clone(&stop);
-        move || run(CyclicTask::new(backend), link, config, &stop)
+        move || run(config, &stop, &mut cycle)
     })?;
     Ok(RunnerHandle {
         stop,
@@ -79,13 +113,10 @@ where
     })
 }
 
-/// The cyclic loop. Nothing here allocates or blocks other than the sleep.
-fn run<B: IoBackend>(
-    mut task: CyclicTask<B>,
-    mut link: CoreEnd,
-    config: RunnerConfig,
-    stop: &AtomicBool,
-) {
+/// The cyclic loop: `cycle` once per period until `stop` is set, then
+/// `shutdown_cycles` more times with its first argument true. Nothing here
+/// allocates or blocks other than the sleep.
+fn run(config: RunnerConfig, stop: &AtomicBool, cycle: &mut impl FnMut(bool, CycleStats)) {
     let period = config.period;
     let epoch = Instant::now();
     let ns = |t: Instant| u64::try_from(t.duration_since(epoch).as_nanos()).unwrap_or(u64::MAX);
@@ -100,15 +131,14 @@ fn run<B: IoBackend>(
         if shutdown_left.is_none() && stop.load(Ordering::Acquire) {
             shutdown_left = Some(config.shutdown_cycles);
         }
-        let snapshot = match shutdown_left {
-            None => task.step(std::iter::from_fn(|| link.try_recv()), stats.current()),
+        match shutdown_left {
+            None => cycle(false, stats.current()),
             Some(0) => break,
             Some(ref mut n) => {
                 *n -= 1;
-                task.shutdown_step(stats.current())
+                cycle(true, stats.current());
             }
-        };
-        link.publish(snapshot);
+        }
 
         // Next deadline on the fixed grid; skip and count any missed ones.
         deadline += period;
@@ -130,75 +160,115 @@ fn sleep_until(deadline: Instant) {
 
 #[cfg(test)]
 mod tests {
-    use vc_api::{Command, OutputMode, Snapshot, local};
-    use vc_io::{SimBackend, SimConfig};
+    use vc_api::{Command, OutputMode, SignalId, Snapshot, local};
+    use vc_config::{BENCH_CONFIG, Catalogue, resolve};
+    use vc_io::{SimBackend, describe};
 
     use super::*;
 
-    fn wait_for(client: &mut local::ClientEnd, what: impl Fn(&Snapshot) -> bool) -> Snapshot {
-        let give_up = Instant::now() + Duration::from_secs(5);
-        loop {
-            let s = client.latest();
-            if what(&s) {
-                return s;
+    struct Rig {
+        client: local::ClientEnd,
+        runner: RunnerHandle,
+    }
+
+    fn rig(shutdown_cycles: u32) -> Rig {
+        let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
+        let (client, core) = local::link(describe(&bus), 16);
+        let config = RunnerConfig {
+            period: Duration::from_millis(1),
+            shutdown_cycles,
+        };
+        let runner = spawn(SimBackend::new(&bus, true), &bus, core, config).unwrap();
+        Rig { client, runner }
+    }
+
+    impl Rig {
+        fn id(&self, name: &str) -> SignalId {
+            self.client.description().signal(name).unwrap()
+        }
+
+        fn wait_for(&mut self, what: impl Fn(&Snapshot) -> bool) -> Snapshot {
+            let give_up = Instant::now() + Duration::from_secs(5);
+            loop {
+                let s = self.client.latest();
+                if what(s) {
+                    return s.clone();
+                }
+                assert!(Instant::now() < give_up, "timed out; last snapshot {s:?}");
+                thread::sleep(Duration::from_millis(1));
             }
-            assert!(Instant::now() < give_up, "timed out; last snapshot {s:?}");
-            thread::sleep(Duration::from_millis(1));
         }
     }
 
     #[test]
-    fn runs_commands_and_shuts_outputs_off() {
-        let (mut client, core) = local::link(16);
-        let sim = SimBackend::new(SimConfig {
-            loopback: true,
-            ..SimConfig::default()
-        });
-        let config = RunnerConfig {
-            period: Duration::from_millis(1),
-            shutdown_cycles: 2,
-        };
-        let runner = spawn(sim, core, config).unwrap();
+    fn config_takes_the_period_from_the_bus() {
+        let text = BENCH_CONFIG.replace("cycle_ms = 10", "cycle_ms = 4");
+        let bus = resolve("bench.toml", &text, &Catalogue::builtin().unwrap()).unwrap();
+        let config = RunnerConfig::for_bus(&bus);
+        assert_eq!(config.period, Duration::from_millis(4));
+        assert_eq!(
+            config.shutdown_cycles,
+            RunnerConfig::default().shutdown_cycles
+        );
+    }
 
-        client
-            .send(Command::SetOutputMode {
-                channel: 2,
-                mode: OutputMode::Manual { on: true },
+    #[test]
+    fn runs_commands_and_shuts_outputs_off() {
+        let mut rig = rig(2);
+        let (out, input) = (rig.id("do.ch1"), rig.id("di.ch1"));
+        let (ao, ai) = (rig.id("ao.ch1.value"), rig.id("ai.ch1.value"));
+        let on = OutputMode::Manual { on: true };
+        rig.client
+            .send(Command::SetDigital {
+                signal: out,
+                mode: on,
             })
             .unwrap();
-        let s = wait_for(&mut client, |s| s.inputs == 0b100);
-        assert_eq!(s.outputs, 0b100);
+        rig.client
+            .send(Command::SetAnalog {
+                signal: ao,
+                value: 5.0,
+            })
+            .unwrap();
+
+        let s = rig.wait_for(|s| s.is_on(input) && s.raw[ai.index()] != 0);
+        assert!(s.is_on(out));
+        assert_eq!(s.modes[out.index()], on);
+        assert!((s.eng[ai.index()] - 5.0).abs() < 0.001);
         assert_eq!(s.timing.nominal_period_ns, 1_000_000);
         assert!(s.bus.is_operational());
+        assert_eq!(s.rejected_commands, 0);
 
-        let before_stop = client.latest().cycle;
-        runner.stop().unwrap();
-        let last = client.latest();
-        assert_eq!(last.outputs, 0);
-        assert_eq!(last.modes, [OutputMode::Manual { on: false }; 8]);
+        let before_stop = rig.client.latest().cycle;
+        rig.runner.stop().unwrap();
+        let last = rig.client.latest();
+        assert!(!last.is_on(out));
+        assert_eq!(last.raw[ao.index()], 0);
+        assert!(
+            last.modes
+                .iter()
+                .all(|m| *m == OutputMode::Manual { on: false })
+        );
         assert!(last.cycle >= before_stop + 2);
     }
 
     #[test]
     fn dropping_the_handle_stops_the_thread() {
-        let (mut client, core) = local::link(4);
-        let runner = spawn(
-            SimBackend::new(SimConfig::default()),
-            core,
-            RunnerConfig {
-                period: Duration::from_millis(1),
-                shutdown_cycles: 1,
-            },
-        )
-        .unwrap();
+        let Rig { mut client, runner } = rig(1);
+        let out = client.description().signal("relay.ch2").unwrap();
+        let on = OutputMode::Manual { on: true };
         client
-            .send(Command::SetOutputMode {
-                channel: 0,
-                mode: OutputMode::Manual { on: true },
+            .send(Command::SetDigital {
+                signal: out,
+                mode: on,
             })
             .unwrap();
-        wait_for(&mut client, |s| s.outputs == 1);
+        let give_up = Instant::now() + Duration::from_secs(5);
+        while !client.latest().is_on(out) {
+            assert!(Instant::now() < give_up, "timed out");
+            thread::sleep(Duration::from_millis(1));
+        }
         drop(runner);
-        assert_eq!(client.latest().outputs, 0);
+        assert!(!client.latest().is_on(out));
     }
 }

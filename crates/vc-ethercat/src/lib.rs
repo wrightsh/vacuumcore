@@ -6,7 +6,7 @@
 //! - [`bus_state`]: turns master and domain state into [`vc_api::BusState`].
 //! - With the `igh` feature (Linux, IgH master installed): [`Master`] and
 //!   [`ActiveMaster`], a safe wrapper over `libethercat`, and
-//!   [`IghBackend`], the [`vc_io::IoBackend`] for the real bus.
+//!   [`IghBackend`], the [`vc_io::goal1::IoBackend`] for the real bus.
 //!
 //! Everything outside the `igh` feature builds and tests on macOS.
 //!

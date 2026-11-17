@@ -4,20 +4,22 @@
 //! triple buffer that always holds the latest one. Both are wait-free on
 //! both sides and allocate only in [`link`].
 
-use crate::{Command, Snapshot};
+use crate::{Command, IoDescription, Snapshot};
 
 /// The command queue was full; the command was not sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
 #[error("command queue full")]
 pub struct QueueFull(pub Command);
 
-/// Create a connected pair. `command_capacity` bounds the number of
-/// commands in flight.
-pub fn link(command_capacity: usize) -> (ClientEnd, CoreEnd) {
+/// Create a connected pair for the bus in `description`.
+/// `command_capacity` bounds the number of commands in flight.
+pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, CoreEnd) {
     let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(command_capacity);
-    let (snap_tx, snap_rx) = triple_buffer::triple_buffer(&Snapshot::default());
+    let (snap_tx, snap_rx) =
+        triple_buffer::triple_buffer(&Snapshot::new(description.signals.len()));
     (
         ClientEnd {
+            description,
             commands: cmd_tx,
             snapshots: snap_rx,
         },
@@ -30,11 +32,17 @@ pub fn link(command_capacity: usize) -> (ClientEnd, CoreEnd) {
 
 /// The client (UI) side.
 pub struct ClientEnd {
+    description: IoDescription,
     commands: rtrb::Producer<Command>,
     snapshots: triple_buffer::Output<Snapshot>,
 }
 
 impl ClientEnd {
+    /// The bus this link was made for.
+    pub fn description(&self) -> &IoDescription {
+        &self.description
+    }
+
     /// Queue a command for the cyclic task. Never blocks.
     pub fn send(&mut self, command: Command) -> Result<(), QueueFull> {
         self.commands
@@ -43,8 +51,19 @@ impl ClientEnd {
     }
 
     /// The most recently published snapshot. Never blocks.
-    pub fn latest(&mut self) -> Snapshot {
-        *self.snapshots.read()
+    pub fn latest(&mut self) -> &Snapshot {
+        self.snapshots.read()
+    }
+}
+
+/// The pending commands, oldest first.
+pub struct Commands<'a>(&'a mut rtrb::Consumer<Command>);
+
+impl Iterator for Commands<'_> {
+    type Item = Command;
+
+    fn next(&mut self) -> Option<Command> {
+        self.0.pop().ok()
     }
 }
 
@@ -55,50 +74,78 @@ pub struct CoreEnd {
 }
 
 impl CoreEnd {
-    /// The next pending command, if any. Never blocks.
-    pub fn try_recv(&mut self) -> Option<Command> {
-        self.commands.pop().ok()
-    }
-
-    /// Publish a snapshot, replacing any the client has not read. Never
-    /// blocks.
-    pub fn publish(&mut self, snapshot: Snapshot) {
-        self.snapshots.write(snapshot);
+    /// One cycle's exchange: `cycle` drains the pending commands and fills
+    /// the snapshot in place, and the snapshot is then published,
+    /// replacing any the client has not read. Never blocks or allocates.
+    ///
+    /// The snapshot handed to `cycle` holds stale values from an earlier
+    /// cycle; `cycle` must overwrite every field.
+    pub fn exchange(&mut self, cycle: impl FnOnce(Commands<'_>, &mut Snapshot)) {
+        cycle(
+            Commands(&mut self.commands),
+            self.snapshots.input_buffer_mut(),
+        );
+        self.snapshots.publish();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{OutputMode, SignalDescription, SignalId, SignalKind};
+
+    fn description(signals: usize) -> IoDescription {
+        IoDescription {
+            slaves: Vec::new(),
+            signals: (0..signals)
+                .map(|n| SignalDescription {
+                    name: format!("s{n}"),
+                    slave: 0,
+                    direction: crate::Direction::Output,
+                    kind: SignalKind::Digital,
+                    unit: String::new(),
+                    range: None,
+                    max_toggle_hz: None,
+                    fault: Vec::new(),
+                })
+                .collect(),
+        }
+    }
 
     #[test]
     fn commands_are_bounded_and_ordered() {
-        let (mut client, mut core) = link(2);
+        let (mut client, mut core) = link(description(4), 2);
         client.send(Command::AllOff).unwrap();
-        let set = Command::SetOutputMode {
-            channel: 3,
-            mode: crate::OutputMode::Manual { on: true },
+        let set = Command::SetDigital {
+            signal: SignalId(3),
+            mode: OutputMode::Manual { on: true },
         };
         client.send(set).unwrap();
         assert_eq!(
             client.send(Command::AllOff),
             Err(QueueFull(Command::AllOff))
         );
-        assert_eq!(core.try_recv(), Some(Command::AllOff));
-        assert_eq!(core.try_recv(), Some(set));
-        assert_eq!(core.try_recv(), None);
+        let mut seen = Vec::new();
+        core.exchange(|commands, _| seen.extend(commands));
+        assert_eq!(seen, [Command::AllOff, set]);
+        core.exchange(|mut commands, _| assert_eq!(commands.next(), None));
     }
 
     #[test]
-    fn client_sees_latest_snapshot() {
-        let (mut client, mut core) = link(1);
-        assert_eq!(client.latest(), Snapshot::default());
+    fn snapshots_are_sized_for_the_bus_and_the_latest_wins() {
+        let (mut client, mut core) = link(description(5), 1);
+        assert_eq!(client.description().signal("s4"), Some(SignalId(4)));
+        assert_eq!(client.latest(), &Snapshot::new(5));
         for cycle in 1..=3 {
-            core.publish(Snapshot {
-                cycle,
-                ..Snapshot::default()
+            core.exchange(|_, snapshot| {
+                assert_eq!(snapshot.raw.len(), 5);
+                snapshot.cycle = cycle;
+                snapshot.raw[2] = 1;
             });
         }
-        assert_eq!(client.latest().cycle, 3);
+        let latest = client.latest();
+        assert_eq!(latest.cycle, 3);
+        assert!(latest.is_on(SignalId(2)));
+        assert!(!latest.is_on(SignalId(99)));
     }
 }

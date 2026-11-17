@@ -1,13 +1,20 @@
 //! Command-line options.
 
-use anyhow::{Result, bail};
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
 
 pub const USAGE: &str = "\
-usage: vc-bench [--backend sim|igh] [--no-loopback]
+usage: vc-bench [options]
 
-  --backend sim   simulated I/O (default)
-  --backend igh   EtherCAT through the IgH master (Linux, `igh` feature)
-  --no-loopback   simulator only: inputs do not follow outputs";
+  --config <file>       bus file (default: the built-in bench description)
+  --catalog <dir>       extra terminal catalogue files (*.toml); may repeat
+  --backend sim         simulated I/O (default)
+  --backend igh         EtherCAT through the IgH master (Linux, `igh` feature)
+  --no-loopback         simulator only: ignore the bus file's sim links
+  --sim-force <signal>=<raw>
+                        simulator only: hold an input at a raw value, e.g.
+                        tc.ch3.error=1; may repeat";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
@@ -15,32 +22,54 @@ pub enum Backend {
     Igh,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
+    pub config: Option<PathBuf>,
+    pub catalogs: Vec<PathBuf>,
     pub backend: Backend,
     pub loopback: bool,
+    /// (signal name, raw value) pairs for the simulator.
+    pub sim_force: Vec<(String, i32)>,
     pub help: bool,
 }
 
 impl Args {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self> {
         let mut parsed = Args {
+            config: None,
+            catalogs: Vec::new(),
             backend: Backend::Sim,
             loopback: true,
+            sim_force: Vec::new(),
             help: false,
         };
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
+            let mut value = || match args.next() {
+                Some(v) => Ok(v),
+                None => bail!("{arg} needs a value\n\n{USAGE}"),
+            };
             match arg.as_str() {
+                "--config" => parsed.config = Some(value()?.into()),
+                "--catalog" => parsed.catalogs.push(value()?.into()),
                 "--backend" => {
-                    parsed.backend = match args.next().as_deref() {
-                        Some("sim") => Backend::Sim,
-                        Some("igh") => Backend::Igh,
-                        Some(other) => bail!("unknown backend `{other}`\n\n{USAGE}"),
-                        None => bail!("--backend needs a value\n\n{USAGE}"),
+                    parsed.backend = match value()?.as_str() {
+                        "sim" => Backend::Sim,
+                        "igh" => Backend::Igh,
+                        other => bail!("unknown backend `{other}`\n\n{USAGE}"),
                     }
                 }
                 "--no-loopback" => parsed.loopback = false,
+                "--sim-force" => {
+                    let v = value()?;
+                    let Some((signal, raw)) = v.split_once('=') else {
+                        bail!("--sim-force expects <signal>=<raw>, got `{v}`\n\n{USAGE}");
+                    };
+                    let raw = raw.parse().with_context(|| {
+                        format!("--sim-force {v}: `{raw}` is not a whole number")
+                    })?;
+                    parsed.sim_force.push((signal.to_owned(), raw));
+                }
                 "-h" | "--help" => parsed.help = true,
                 other => bail!("unknown option `{other}`\n\n{USAGE}"),
             }
@@ -58,15 +87,38 @@ mod tests {
     }
 
     #[test]
-    fn defaults_to_sim_with_loopback() {
+    fn defaults_to_the_built_in_bench_on_the_simulator() {
         let a = parse(&[]).unwrap();
         assert_eq!((a.backend, a.loopback, a.help), (Backend::Sim, true, false));
+        assert_eq!(a.config, None);
+        assert!(a.catalogs.is_empty() && a.sim_force.is_empty());
     }
 
     #[test]
     fn options() {
-        let a = parse(&["--backend", "igh", "--no-loopback"]).unwrap();
+        let a = parse(&[
+            "--backend",
+            "igh",
+            "--no-loopback",
+            "--config",
+            "my.toml",
+            "--catalog",
+            "a",
+            "--catalog",
+            "b",
+            "--sim-force",
+            "tc.ch3.error=1",
+            "--sim-force",
+            "x=-5",
+        ])
+        .unwrap();
         assert_eq!((a.backend, a.loopback), (Backend::Igh, false));
+        assert_eq!(a.config, Some("my.toml".into()));
+        assert_eq!(a.catalogs, [PathBuf::from("a"), PathBuf::from("b")]);
+        assert_eq!(
+            a.sim_force,
+            [("tc.ch3.error".to_owned(), 1), ("x".to_owned(), -5)]
+        );
         assert!(parse(&["--help"]).unwrap().help);
     }
 
@@ -74,6 +126,9 @@ mod tests {
     fn rejects_bad_input() {
         assert!(parse(&["--backend"]).is_err());
         assert!(parse(&["--backend", "usb"]).is_err());
+        assert!(parse(&["--config"]).is_err());
+        assert!(parse(&["--sim-force", "nope"]).is_err());
+        assert!(parse(&["--sim-force", "a=b"]).is_err());
         assert!(parse(&["--fast"]).is_err());
     }
 }

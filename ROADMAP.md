@@ -23,12 +23,15 @@ Nothing yet.
   terminals (e.g. EL3xxx / EL4xxx), scaling to engineering units, and a
   data-driven description of terminals so new slices do not need new code.
   The bus layout comes from a config file instead of being built in.
+  Draft plan: [docs/goals/goal-02-analog-io-and-catalogue.md](docs/goals/goal-02-analog-io-and-catalogue.md)
 - **Goal 3 — Split into service and client.** VacuumCore becomes a headless
   daemon under systemd. The bench panel becomes a client over the same API
   the future operator application will use.
 - **Goal 4 — Devices and device behavior trees.** Valve, MFC, gauge, and pump
   device types that own their I/O and run a behavior tree each. Faults and
   device state are visible over the API.
+  Note from the Goal 2 plan: I/O scaling is linear only; non-linear
+  conversions (log-scale gauges, MFC curves) belong to the device.
 - **Goal 5 — Systems and system behavior trees.** Chamber and loadlock
   systems that sequence devices (pump down, vent, transfer), plus software
   interlocks between devices.

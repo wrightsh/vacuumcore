@@ -1,29 +1,39 @@
 //! The I/O backend boundary and the simulated backend.
 //!
 //! The rest of VacuumCore drives I/O only through [`IoBackend`] and does not
-//! know whether the bus is real or simulated. The trait is deliberately
-//! narrow for Goal 1 (eight inputs, eight outputs); Goal 2 replaces the two
-//! `u8`s with a general process image.
+//! know whether the bus is real or simulated. Process data crosses the
+//! boundary as a process image: one raw `i32` per signal of the
+//! [`ResolvedBus`](vc_config::ResolvedBus), indexed like its `signals`.
 
 #![forbid(unsafe_code)]
 
+mod describe;
+pub mod goal1;
 mod sim;
 
-pub use sim::{InputPattern, SimBackend, SimConfig};
+pub use describe::describe;
+pub use sim::SimBackend;
 pub use vc_api::BusState;
 
 /// One cycle of process-data exchange, called from the cyclic task in this
-/// order: `receive`, `inputs`, `set_outputs`, `send`.
+/// order: `receive`, `read_inputs`, `write_outputs`, `send`.
+///
+/// `image` has one slot per signal on the bus. Whatever the width of a
+/// signal on the wire, its slot holds the value as an `i32`; one-bit
+/// signals are 0 or 1. An image of the wrong length is handled without
+/// panicking: slots that do not exist are skipped.
 ///
 /// Implementations must obey the real-time rules: no allocation, no
 /// blocking, no I/O other than the bus itself.
 pub trait IoBackend {
     /// Fetch the process data that arrived since the last `send`.
     fn receive(&mut self);
-    /// Bit n = input n, from the last `receive`.
-    fn inputs(&self) -> u8;
-    /// Bit n = output n, to go out with the next `send`.
-    fn set_outputs(&mut self, bits: u8);
+    /// Copy every input signal from the last `receive` into its slot.
+    /// Output slots are left alone.
+    fn read_inputs(&self, image: &mut [i32]);
+    /// Take every output signal from its slot, to go out with the next
+    /// `send`. Input slots are ignored.
+    fn write_outputs(&mut self, image: &[i32]);
     /// Queue the process data for transmission.
     fn send(&mut self);
     fn bus_state(&self) -> BusState;
@@ -33,11 +43,11 @@ impl<B: IoBackend + ?Sized> IoBackend for Box<B> {
     fn receive(&mut self) {
         (**self).receive();
     }
-    fn inputs(&self) -> u8 {
-        (**self).inputs()
+    fn read_inputs(&self, image: &mut [i32]) {
+        (**self).read_inputs(image);
     }
-    fn set_outputs(&mut self, bits: u8) {
-        (**self).set_outputs(bits);
+    fn write_outputs(&mut self, image: &[i32]) {
+        (**self).write_outputs(image);
     }
     fn send(&mut self) {
         (**self).send();

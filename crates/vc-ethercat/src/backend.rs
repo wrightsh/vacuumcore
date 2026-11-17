@@ -1,5 +1,6 @@
-use vc_api::{BusState, CHANNELS};
-use vc_io::IoBackend;
+use vc_api::BusState;
+use vc_api::goal1::CHANNELS;
+use vc_io::goal1::IoBackend;
 
 use crate::discovery::{BusLayout, discover};
 use crate::error::Error;

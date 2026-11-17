@@ -129,6 +129,74 @@ through group `vacuumcore`, not a world-writable device node.
 - Hardware tests are `#[ignore]`d integration tests in `vc-ethercat`, run
   on the bench with `--ignored`.
 
+**D19 (2026-11-16) — From Goal 2 the bus must match the configuration
+file. Supersedes the unknown-slave part of D18.**
+At startup the scanned slaves are compared with the bus file position by
+position (vendor ID and product code). Any missing, extra, or wrong-type
+slave stops startup with a table of the differences. Discovery by product
+code cannot tell two terminals of the same type apart, and a bus that
+differs from its description should not run. Takes effect in Goal 2 step
+2.5; until then the Goal 1 behaviour in D18 stands.
+
+**D20 (2026-11-16) — Catalogue and bus configuration live in `vc-config`,
+as TOML (Goal 2 step 2.2).**
+- A separate crate because both the simulator (`vc-io`) and the IgH
+  backend (`vc-ethercat`) are built from the same resolved bus, and
+  `vc-ethercat` already depends on `vc-io`.
+- TOML through `serde` and `toml` (both MIT OR Apache-2.0), used only at
+  startup. Unknown keys are errors, so a typo cannot be silently ignored.
+- One file per terminal type under `catalog/beckhoff/`, compiled into the
+  binary; more can be added from a directory at startup. PDOs are nested
+  under their sync manager and gaps are written out, so the file reads
+  like the output of `ethercat pdos`.
+- A signal's kind follows from its type: one bit is digital, anything
+  wider is analog. Direction follows from the sync manager.
+- A bus file must list every position from 0 with no gaps (D19). Signals
+  are named `<slave name>.<signal name>`; slave names contain no `.`.
+- CoE settings are named parameters defined in the catalogue. A bus file
+  cannot write an arbitrary SDO.
+- The built-in bench description is `configs/bench.toml`.
+
+**D21 (2026-11-16) — Process image, snapshot shape, and where scaling
+runs (Goal 2 step 2.3).**
+- The process image is one raw `i32` per signal of the resolved bus.
+  `IoBackend` reads inputs into it and takes outputs from it; backends do
+  the packing. Both backends and the cyclic task are built from the
+  `ResolvedBus`, so there is no separate layout type.
+- Scaling runs in the cyclic task, in `f32`. Clients command analog
+  outputs in engineering units and the snapshot carries both raw and
+  engineering values.
+- A snapshot has one element per signal in each of its slices, sized when
+  the link is made. The cyclic task fills its triple-buffer slot in place.
+  Clients get an `IoDescription` once and address signals by index.
+- Toggle limits (`max_toggle_hz`) are enforced in the cyclic task, not
+  trusted to the client.
+- The simulator converts an analog link through the two terminals'
+  catalogue scalings, not the bus file's overrides: an output rescaled to
+  another unit still puts the same voltage on the wire.
+- The Goal 1 types stay in `goal1` modules until the panel (2.4) and the
+  IgH backend (2.5) have moved, so every step leaves the workspace
+  building and the bench panel working.
+- The no-allocation test uses `assert_no_alloc` (BSD-1-Clause) as a
+  dev-dependency of `vc-rt`. Writing a counting allocator ourselves would
+  need `unsafe` outside the places AGENTS.md allows.
+
+**D22 (2026-11-16) — Generated panel (Goal 2 step 2.4). Extends D15.**
+- The panel is built from the `IoDescription` alone: one group per slave,
+  and a row type chosen by a signal's direction and kind. A new terminal
+  type needs a catalogue file and nothing in `vc-bench`.
+- The description names, for each input, the status bits that invalidate
+  it, so the panel can say why a value is greyed.
+- An analog setpoint field follows the value the cyclic task reports until
+  the operator moves it, and again after "All off".
+- Lamps are labelled `<signal name> on|off` for accessibility and tests.
+- Until step 2.5, `--backend igh` wraps the Goal 1 IgH backend in an
+  adapter (`vc-bench/src/goal1_igh.rs`) that serves the EL2008 and EL1008
+  and sets the fault bits of every input it does not read. This keeps the
+  hardware panel available for Goal 1 steps 1.7 and 1.8. The adapter, the
+  `goal1` modules of `vc-api` and `vc-io`, and the static terminal
+  definitions all go in step 2.5.
+
 ## Open
 
 - **Q4 — API transport for Goal 3.** Unix socket with a compact binary

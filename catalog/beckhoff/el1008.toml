@@ -1,0 +1,44 @@
+# Written from Beckhoff public documentation and `ethercat pdos` on the bench
+# (docs/target-setup.md).
+
+name = "EL1008"
+vendor_id = 0x00000002
+product_code = 0x03f03052
+description = "8-channel digital input, 24 V DC, 3 ms filter"
+
+[[sync]]
+index = 0
+direction = "input"
+watchdog = false
+
+[[sync.pdo]]
+index = 0x1a00
+entries = [{ index = 0x6000, sub = 0x01, bits = 1, signal = "ch1" }]
+
+[[sync.pdo]]
+index = 0x1a01
+entries = [{ index = 0x6010, sub = 0x01, bits = 1, signal = "ch2" }]
+
+[[sync.pdo]]
+index = 0x1a02
+entries = [{ index = 0x6020, sub = 0x01, bits = 1, signal = "ch3" }]
+
+[[sync.pdo]]
+index = 0x1a03
+entries = [{ index = 0x6030, sub = 0x01, bits = 1, signal = "ch4" }]
+
+[[sync.pdo]]
+index = 0x1a04
+entries = [{ index = 0x6040, sub = 0x01, bits = 1, signal = "ch5" }]
+
+[[sync.pdo]]
+index = 0x1a05
+entries = [{ index = 0x6050, sub = 0x01, bits = 1, signal = "ch6" }]
+
+[[sync.pdo]]
+index = 0x1a06
+entries = [{ index = 0x6060, sub = 0x01, bits = 1, signal = "ch7" }]
+
+[[sync.pdo]]
+index = 0x1a07
+entries = [{ index = 0x6070, sub = 0x01, bits = 1, signal = "ch8" }]
