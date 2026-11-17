@@ -270,6 +270,9 @@ simulated bench bus, 10 ms period, release build, machine otherwise idle
 | `--rt --cpu 3` (FIFO 80, memory locked, no C-state hold) | 9618 / 10000 / 10428 | 494 | 0 |
 | ordinary thread | 3559 / 10010 / 15983 | 6564 | 1 |
 | `cyclictest -m -p 80 -a 3 -i 10000`, same user, 15 s | — | 509 | — |
+| `--rt --cpu 2` after the udev rule (C-states held), 30 s | 9983 / 9999 / 10017 | 28 | 0 |
+| `vc-bench --backend igh --rt`, real bus, panel open, no `stress-ng`, 53 825 cycles (about 9 min) | 9916 / 9999 / 10083 | 96 | 0 |
+| the same, 1 213 120 cycles (about 3 h 22 min), no `stress-ng` seen | 9929 / 9999 / 10070 | 82 | 0 |
 
 Notes:
 
@@ -280,5 +283,11 @@ Notes:
   3 offers C6N (300 µs exit latency), C6S (500 µs), C7 (1.2 ms), and C7S
   (10 ms). The 107 µs baseline above was taken as root, with the hold in
   place.
-- Still to do for the step 1.7 check: install the udev rule, then run for
-  an hour with the panel open on the real bus under `stress-ng`.
+- With the udev rule installed the hold works and the maximum latency
+  drops from 494 µs to 28 µs. That run was on core 2 because the panel was
+  running on core 3 at the time, on the real bus.
+- 2026-11-17: the panel ran on the real bus for over three hours with no
+  overrun and an 82 µs maximum latency. No `stress-ng` process was seen
+  around that run, so treat it as unloaded.
+- Still to do for the step 1.7 check: the same run for an hour with
+  `stress-ng --cpu 2 --io 1 --vm 1 --timeout 3600` alongside.

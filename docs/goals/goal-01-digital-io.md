@@ -183,11 +183,11 @@ hardware and can proceed in parallel with 1.1–1.2.
   cycle statistics. Audit the loop against the real-time rules in
   `AGENTS.md`.
   Code written; in review. The cyclic thread runs `SCHED_FIFO` 80 on core
-  3 with memory locked (`vc-bench --rt`). Not yet met: a first 20 s run
-  measured a 494 µs maximum latency, because the process could not hold
-  `/dev/cpu_dma_latency` (root-only until `docs/target-setup.sh install`
-  is run again). The one-hour run is still to do. See
-  `docs/target-setup.md`.
+  3 with memory locked (`vc-bench --rt`). A 30 s run on the simulator measured a
+  28 µs maximum latency once `/dev/cpu_dma_latency` could be held (494 µs
+  before). On the real bus with the panel open, 3 h 22 min without load:
+  82 µs maximum, 0 overruns. The one-hour run under `stress-ng` is still
+  to do. See `docs/target-setup.md`.
   *Check:* the timing acceptance criteria below.
 - [ ] **1.8 Fault and shutdown behaviour.** Clean shutdown path; cable-pull
   and re-plug handling (state shown in the panel, outputs resume only on
