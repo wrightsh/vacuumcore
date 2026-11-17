@@ -12,6 +12,9 @@ vc-api.workspace = true
 vc-config.workspace = true
 vc-io.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 assert_no_alloc.workspace = true
 

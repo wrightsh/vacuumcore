@@ -14,7 +14,11 @@ usage: vc-bench [options]
   --no-loopback         simulator only: ignore the bus file's sim links
   --sim-force <signal>=<raw>
                         simulator only: hold an input at a raw value, e.g.
-                        tc.ch3.error=1; may repeat";
+                        tc.ch3.error=1; may repeat
+  --rt                  run the cyclic thread real-time: SCHED_FIFO, pinned
+                        to one CPU, memory locked (target machine only)
+  --rt-cpu <n>          CPU for --rt (default 3, the isolated core)
+  --rt-priority <n>     SCHED_FIFO priority for --rt, 1-99 (default 80)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
@@ -30,6 +34,9 @@ pub struct Args {
     pub loopback: bool,
     /// (signal name, raw value) pairs for the simulator.
     pub sim_force: Vec<(String, i32)>,
+    pub rt: bool,
+    pub rt_cpu: usize,
+    pub rt_priority: u8,
     pub help: bool,
 }
 
@@ -41,6 +48,9 @@ impl Args {
             backend: Backend::Sim,
             loopback: true,
             sim_force: Vec::new(),
+            rt: false,
+            rt_cpu: 3,
+            rt_priority: vc_rt::RtConfig::TARGET_PRIORITY,
             help: false,
         };
         let mut args = args.into_iter();
@@ -70,6 +80,20 @@ impl Args {
                     })?;
                     parsed.sim_force.push((signal.to_owned(), raw));
                 }
+                "--rt" => parsed.rt = true,
+                "--rt-cpu" => {
+                    let v = value()?;
+                    parsed.rt_cpu = v
+                        .parse()
+                        .with_context(|| format!("--rt-cpu: `{v}` is not a CPU number"))?;
+                }
+                "--rt-priority" => {
+                    let v = value()?;
+                    parsed.rt_priority = match v.parse() {
+                        Ok(p @ 1..=99) => p,
+                        _ => bail!("--rt-priority: `{v}` is not a priority from 1 to 99"),
+                    };
+                }
                 "-h" | "--help" => parsed.help = true,
                 other => bail!("unknown option `{other}`\n\n{USAGE}"),
             }
@@ -92,6 +116,7 @@ mod tests {
         assert_eq!((a.backend, a.loopback, a.help), (Backend::Sim, true, false));
         assert_eq!(a.config, None);
         assert!(a.catalogs.is_empty() && a.sim_force.is_empty());
+        assert_eq!((a.rt, a.rt_cpu, a.rt_priority), (false, 3, 80));
     }
 
     #[test]
@@ -120,6 +145,8 @@ mod tests {
             [("tc.ch3.error".to_owned(), 1), ("x".to_owned(), -5)]
         );
         assert!(parse(&["--help"]).unwrap().help);
+        let a = parse(&["--rt", "--rt-cpu", "2", "--rt-priority", "60"]).unwrap();
+        assert_eq!((a.rt, a.rt_cpu, a.rt_priority), (true, 2, 60));
     }
 
     #[test]
@@ -129,6 +156,9 @@ mod tests {
         assert!(parse(&["--config"]).is_err());
         assert!(parse(&["--sim-force", "nope"]).is_err());
         assert!(parse(&["--sim-force", "a=b"]).is_err());
+        assert!(parse(&["--rt-cpu", "x"]).is_err());
+        assert!(parse(&["--rt-priority", "0"]).is_err());
+        assert!(parse(&["--rt-priority", "100"]).is_err());
         assert!(parse(&["--fast"]).is_err());
     }
 }

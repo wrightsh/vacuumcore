@@ -182,14 +182,25 @@ hardware and can proceed in parallel with 1.1–1.2.
   `SCHED_FIFO`, CPU affinity to the isolated core, absolute-time sleeps,
   cycle statistics. Audit the loop against the real-time rules in
   `AGENTS.md`.
+  Code written; in review. The cyclic thread runs `SCHED_FIFO` 80 on core
+  3 with memory locked (`vc-bench --rt`). A 30 s run on the simulator measured a
+  28 µs maximum latency once `/dev/cpu_dma_latency` could be held (494 µs
+  before). On the real bus with the panel open, 3 h 22 min without load:
+  82 µs maximum, 0 overruns. Met on 2026-11-17: one hour under
+  `stress-ng` on the real bus with the panel open, 0 overruns, 26 µs
+  maximum latency. See `docs/target-setup.md`.
   *Check:* the timing acceptance criteria below.
 - [ ] **1.8 Fault and shutdown behaviour.** Clean shutdown path; cable-pull
   and re-plug handling (state shown in the panel, outputs resume only on
   command); watchdog test.
+  Code written; in review (D24). After three cycles without complete
+  process data the cyclic task switches every output off and refuses
+  output commands until the bus is back; the panel shows the loss. Ctrl-C
+  and SIGTERM run the shutdown cycles. Inputs from an incomplete exchange
+  are shown as invalid (the note from 1.6). Bench checks passed on
+  2026-11-17: closing the panel, Ctrl-C, `kill -9`, cable pull, and
+  re-plug (see `docs/target-setup.md`).
   *Check:* the fault acceptance criteria below.
-  Note from 1.6: `IghBackend` reports the last received inputs even when
-  the working counter is incomplete; decide here whether the panel should
-  show them as stale.
 
 ## Acceptance criteria
 

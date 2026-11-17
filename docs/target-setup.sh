@@ -105,11 +105,16 @@ EOF
     cat >/etc/udev/rules.d/99-ethercat.rules <<EOF
 KERNEL=="EtherCAT[0-9]*", MODE="0660", GROUP="$GROUP"
 EOF
+    # Lets the cyclic task keep CPUs out of deep idle states (step 1.7).
+    cat >/etc/udev/rules.d/99-vacuumcore-rt.rules <<EOF
+KERNEL=="cpu_dma_latency", MODE="0660", GROUP="$GROUP"
+EOF
     cat >/etc/security/limits.d/vacuumcore.conf <<EOF
 @$GROUP  -  rtprio   95
 @$GROUP  -  memlock  unlimited
 EOF
     udevadm control --reload
+    udevadm trigger --name-match=cpu_dma_latency || true
 
     step "Start"
     systemctl daemon-reload

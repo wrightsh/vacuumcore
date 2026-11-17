@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -8,7 +9,8 @@ use vc_api::local::CoreEnd;
 use vc_config::ResolvedBus;
 use vc_io::IoBackend;
 
-use crate::{CyclicTask, StatsAccumulator};
+use crate::rt::{self, DmaLatency};
+use crate::{CyclicTask, RtConfig, RtStatus, StatsAccumulator};
 
 /// How the cyclic thread runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +21,8 @@ pub struct RunnerConfig {
     /// Cycles run with all outputs forced to their safe values before the
     /// thread exits, so that frame reaches the terminals.
     pub shutdown_cycles: u32,
+    /// Real-time settings for the cyclic thread. None by default.
+    pub rt: RtConfig,
 }
 
 impl Default for RunnerConfig {
@@ -26,6 +30,7 @@ impl Default for RunnerConfig {
         Self {
             period: Duration::from_millis(10),
             shutdown_cycles: 3,
+            rt: RtConfig::default(),
         }
     }
 }
@@ -40,11 +45,50 @@ impl RunnerConfig {
     }
 }
 
+/// Stops the cyclic thread from anywhere, for example a signal handler
+/// thread, without owning the [`RunnerHandle`]. Cloned from
+/// [`RunnerHandle::stopper`].
+#[derive(Clone, Debug)]
+pub struct Stopper {
+    stop: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
+}
+
+impl Stopper {
+    /// Ask the thread to run its shutdown cycles and exit, then wait up to
+    /// `timeout` for it to finish. Returns whether it finished: its last
+    /// frames have been sent with every output at its safe value.
+    pub fn stop_and_wait(&self, timeout: Duration) -> bool {
+        self.stop.store(true, Ordering::Release);
+        let give_up = Instant::now() + timeout;
+        while !self.finished.load(Ordering::Acquire) {
+            if Instant::now() >= give_up {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        true
+    }
+}
+
+/// Sets the flag when dropped, including during a panic unwind.
+struct SetOnDrop(Arc<AtomicBool>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
 /// Owns the cyclic thread. Dropping it stops the thread the same way as
 /// [`RunnerHandle::stop`], so outputs go off on every normal exit path.
 pub struct RunnerHandle {
     stop: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    rt: RtStatus,
+    /// Held for as long as the cyclic thread may run.
+    _dma_latency: Option<DmaLatency>,
 }
 
 impl RunnerHandle {
@@ -52,6 +96,19 @@ impl RunnerHandle {
     /// Returns `Err` if the cyclic thread panicked.
     pub fn stop(mut self) -> thread::Result<()> {
         self.stop_and_join()
+    }
+
+    /// A handle that can stop the thread from elsewhere.
+    pub fn stopper(&self) -> Stopper {
+        Stopper {
+            stop: Arc::clone(&self.stop),
+            finished: Arc::clone(&self.finished),
+        }
+    }
+
+    /// The real-time settings in effect for the cyclic thread.
+    pub fn rt_status(&self) -> &RtStatus {
+        &self.rt
     }
 
     /// The cyclic thread has exited (normally or by panic).
@@ -79,6 +136,11 @@ impl Drop for RunnerHandle {
 /// Start the cyclic task for `bus` on its own thread. `backend` and `link`
 /// must have been built for the same bus. The period comes from `config`;
 /// use [`RunnerConfig::for_bus`] to take it from the bus file.
+///
+/// Real-time settings in `config.rt` are applied before the first cycle.
+/// If memory locking, the scheduling class, or the CPU affinity cannot be
+/// set, nothing runs and the error says which and why. Not getting
+/// `/dev/cpu_dma_latency` is reported in [`RunnerHandle::rt_status`].
 pub fn spawn<B>(
     backend: B,
     bus: &ResolvedBus,
@@ -93,7 +155,7 @@ where
     // starts. The task is dropped on the cyclic thread when the loop ends,
     // including by panic.
     let mut task = CyclicTask::new(backend, bus, cycle_rate_hz);
-    let mut cycle = move |shutdown: bool, timing: CycleStats| {
+    let cycle = move |shutdown: bool, timing: CycleStats| {
         link.exchange(|commands, snapshot| {
             if shutdown {
                 task.shutdown_step(timing, snapshot);
@@ -102,14 +164,68 @@ where
             }
         });
     };
+
+    // Process-wide settings first, from this thread.
+    let mut status = RtStatus::default();
+    let dma_latency = match config.rt.cpu_dma_latency.then(DmaLatency::request) {
+        None => None,
+        Some(Ok(held)) => {
+            status.cpu_dma_latency = true;
+            Some(held)
+        }
+        Some(Err(e)) => {
+            status
+                .warnings
+                .push(format!("could not hold /dev/cpu_dma_latency at 0: {e}"));
+            None
+        }
+    };
+    if config.rt.lock_memory {
+        rt::lock_memory()?;
+        status.memory_locked = true;
+    }
+
     let stop = Arc::new(AtomicBool::new(false));
+    let finished = Arc::new(AtomicBool::new(false));
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
     let thread = thread::Builder::new().name("vc-cyclic".into()).spawn({
         let stop = Arc::clone(&stop);
-        move || run(config, &stop, &mut cycle)
+        let finished = SetOnDrop(Arc::clone(&finished));
+        move || {
+            // Locals drop in reverse order: the task inside `cycle` writes
+            // its safe outputs before `finished` is set.
+            let _finished = finished;
+            let mut cycle = cycle;
+            // Per-thread settings, then report before the loop starts.
+            let entered = rt::enter(&config.rt);
+            let ok = entered.is_ok();
+            let _ = entered_tx.send(entered);
+            if ok {
+                run(config, &stop, &mut cycle);
+            }
+        }
     })?;
+    match entered_rx.recv() {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            let _ = thread.join();
+            return Err(e);
+        }
+        Err(_) => {
+            let _ = thread.join();
+            return Err(std::io::Error::other(
+                "the cyclic thread died while starting",
+            ));
+        }
+    }
+    status.priority = config.rt.priority;
+    status.cpu = config.rt.cpu;
     Ok(RunnerHandle {
         stop,
+        finished,
         thread: Some(thread),
+        rt: status,
+        _dma_latency: dma_latency,
     })
 }
 
@@ -117,16 +233,18 @@ where
 /// `shutdown_cycles` more times with its first argument true. Nothing here
 /// allocates or blocks other than the sleep.
 fn run(config: RunnerConfig, stop: &AtomicBool, cycle: &mut impl FnMut(bool, CycleStats)) {
-    let period = config.period;
-    let epoch = Instant::now();
-    let ns = |t: Instant| u64::try_from(t.duration_since(epoch).as_nanos()).unwrap_or(u64::MAX);
-    let mut stats = StatsAccumulator::new(u64::try_from(period.as_nanos()).unwrap_or(u64::MAX));
-    let mut deadline = epoch;
+    let period_ns = u64::try_from(config.period.as_nanos())
+        .unwrap_or(u64::MAX)
+        .max(1);
+    let mut stats = StatsAccumulator::new(period_ns);
+    // Deadlines sit on a fixed grid of absolute times, so a late wake-up
+    // does not push the following cycles back.
+    let mut deadline = rt::now_ns();
     let mut shutdown_left = None;
 
     loop {
-        sleep_until(deadline);
-        stats.record_wake(ns(Instant::now()), ns(deadline));
+        rt::sleep_until(deadline);
+        stats.record_wake(rt::now_ns(), deadline);
 
         if shutdown_left.is_none() && stop.load(Ordering::Acquire) {
             shutdown_left = Some(config.shutdown_cycles);
@@ -140,26 +258,21 @@ fn run(config: RunnerConfig, stop: &AtomicBool, cycle: &mut impl FnMut(bool, Cyc
             }
         }
 
-        // Next deadline on the fixed grid; skip and count any missed ones.
-        deadline += period;
-        let now = Instant::now();
+        // Next deadline on the grid; skip and count any missed ones.
+        deadline = deadline.saturating_add(period_ns);
+        let now = rt::now_ns();
         if deadline <= now {
-            let behind = now.duration_since(deadline).as_nanos() / period.as_nanos().max(1) + 1;
-            let missed = u32::try_from(behind).unwrap_or(u32::MAX);
-            deadline += period * missed;
-            stats.record_overruns(u64::from(missed));
+            let missed = (now - deadline) / period_ns + 1;
+            deadline = deadline.saturating_add(period_ns.saturating_mul(missed));
+            stats.record_overruns(missed);
         }
-    }
-}
-
-fn sleep_until(deadline: Instant) {
-    if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
-        thread::sleep(wait);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use vc_api::{Command, OutputMode, SignalId, Snapshot, local};
     use vc_config::{BENCH_CONFIG, Catalogue, resolve};
     use vc_io::{SimBackend, describe};
@@ -177,6 +290,7 @@ mod tests {
         let config = RunnerConfig {
             period: Duration::from_millis(1),
             shutdown_cycles,
+            ..RunnerConfig::default()
         };
         let runner = spawn(SimBackend::new(&bus, true), &bus, core, config).unwrap();
         Rig { client, runner }
@@ -270,5 +384,54 @@ mod tests {
         }
         drop(runner);
         assert!(!client.latest().is_on(out));
+    }
+
+    #[test]
+    fn a_stopper_stops_the_thread_without_the_handle() {
+        let mut rig = rig(2);
+        let out = rig.id("do.ch4");
+        let on = OutputMode::Manual { on: true };
+        rig.client
+            .send(Command::SetDigital {
+                signal: out,
+                mode: on,
+            })
+            .unwrap();
+        rig.wait_for(|s| s.is_on(out));
+        let stopper = rig.runner.stopper();
+        let waiter = thread::spawn(move || stopper.stop_and_wait(Duration::from_secs(5)));
+        assert!(waiter.join().unwrap());
+        assert!(rig.runner.is_finished());
+        assert!(!rig.client.latest().is_on(out));
+        // Stopping again, or through the handle, is harmless.
+        assert!(rig.runner.stopper().stop_and_wait(Duration::ZERO));
+        rig.runner.stop().unwrap();
+    }
+
+    #[test]
+    fn without_rt_settings_the_status_says_so() {
+        let rig = rig(1);
+        assert_eq!(rig.runner.rt_status(), &RtStatus::default());
+        assert_eq!(rig.runner.rt_status().to_string(), "not real-time");
+    }
+
+    #[test]
+    fn an_rt_setting_that_cannot_be_applied_stops_the_start() {
+        let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
+        let (_client, core) = local::link(describe(&bus), 16);
+        let config = RunnerConfig {
+            rt: RtConfig {
+                cpu: Some(100_000),
+                ..RtConfig::default()
+            },
+            ..RunnerConfig::default()
+        };
+        let err = spawn(SimBackend::new(&bus, true), &bus, core, config)
+            .err()
+            .unwrap();
+        assert!(
+            err.to_string().starts_with("pinning to CPU 100000"),
+            "{err}"
+        );
     }
 }

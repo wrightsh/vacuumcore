@@ -72,7 +72,17 @@ impl BenchApp {
 
     /// Draw one frame. Separate from `eframe::App::ui` so tests can drive it.
     pub fn show(&mut self, ui: &mut Ui) {
+        let losses = self.snapshot.bus_losses;
         self.snapshot = self.client.latest().clone();
+        if self.snapshot.bus_losses > losses {
+            // The task has switched everything off; forget the setpoints
+            // so the panel does not suggest otherwise.
+            self.setpoints.fill(None);
+            self.notice = Some(
+                "process data lost: every output was switched off and stays off until commanded"
+                    .to_owned(),
+            );
+        }
         if self.runner.as_ref().is_some_and(RunnerHandle::is_finished) {
             self.notice = Some("cyclic thread stopped; outputs are off".to_owned());
         }
@@ -381,6 +391,13 @@ impl BenchApp {
             ui.label(format!("Max latency {} µs", t.latency_max_ns / 1000));
             ui.separator();
             ui.label(format!("Overruns {}", t.overruns));
+            if s.bus_losses > 0 {
+                ui.separator();
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!("Bus losses {}", s.bus_losses),
+                );
+            }
             if s.rejected_commands > 0 {
                 ui.separator();
                 ui.colored_label(
@@ -408,6 +425,16 @@ impl eframe::App for BenchApp {
         if let Some(runner) = self.runner.take() {
             let _ = runner.stop();
         }
+        // The timing of the whole run, for the record.
+        let (t, cycles) = (self.snapshot.timing, self.snapshot.cycle);
+        println!(
+            "{cycles} cycles: period min {} / mean {} / max {} µs, max latency {} µs, overruns {}",
+            t.period_min_ns / 1000,
+            t.period_mean_ns / 1000,
+            t.period_max_ns / 1000,
+            t.latency_max_ns / 1000,
+            t.overruns
+        );
     }
 }
 
@@ -796,6 +823,77 @@ mod tests {
         h.state_mut().send(bad);
         settle(&mut h, |s| s.rejected_commands == 1);
         h.get_by_label_contains("Rejected commands 1");
+    }
+
+    #[test]
+    fn a_lost_bus_is_reported_and_outputs_go_off() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use vc_api::{BusState, OutputMode};
+        use vc_io::IoBackend;
+
+        /// The simulator, with the working counter under the test's control.
+        struct Pullable {
+            sim: SimBackend,
+            plugged: Arc<AtomicBool>,
+        }
+        impl IoBackend for Pullable {
+            fn receive(&mut self) {
+                self.sim.receive();
+            }
+            fn read_inputs(&self, image: &mut [i32]) {
+                self.sim.read_inputs(image);
+            }
+            fn write_outputs(&mut self, image: &[i32]) {
+                self.sim.write_outputs(image);
+            }
+            fn send(&mut self) {
+                self.sim.send();
+            }
+            fn bus_state(&self) -> BusState {
+                let plugged = self.plugged.load(Ordering::Relaxed);
+                BusState {
+                    link_up: plugged,
+                    wkc_ok: plugged,
+                    ..self.sim.bus_state()
+                }
+            }
+        }
+
+        let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
+        let plugged = Arc::new(AtomicBool::new(true));
+        let backend = Pullable {
+            sim: SimBackend::new(&bus, true),
+            plugged: Arc::clone(&plugged),
+        };
+        let (client, core) = local::link(vc_io::describe(&bus), 64);
+        let runner = vc_rt::spawn(backend, &bus, core, RunnerConfig::for_bus(&bus)).unwrap();
+        let app = BenchApp::new(client, Some(runner), "sim".into(), RATE_HZ);
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(800.0, 1500.0))
+            .build_ui_state(|ui, app: &mut BenchApp| app.show(ui), app);
+
+        let out = id(&h, "do.ch1");
+        h.state_mut().send(Command::SetDigital {
+            signal: out,
+            mode: OutputMode::Manual { on: true },
+        });
+        settle(&mut h, |s| s.is_on(out));
+        assert!(h.query_by_label_contains("Bus losses").is_none());
+
+        plugged.store(false, Ordering::Relaxed);
+        settle(&mut h, |s| s.bus_losses == 1);
+        assert!(!h.state().snapshot.is_on(out));
+        h.get_by_label_contains("Bus: link down");
+        h.get_by_label_contains("Bus losses 1");
+        h.get_by_label_contains("every output was switched off");
+
+        // Back again: still off until commanded.
+        plugged.store(true, Ordering::Relaxed);
+        settle(&mut h, |s| s.bus.wkc_ok);
+        let cycle = h.state().snapshot.cycle;
+        settle(&mut h, |s| s.cycle > cycle + 5);
+        assert!(!h.state().snapshot.is_on(out));
     }
 
     #[test]

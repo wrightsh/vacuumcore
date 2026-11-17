@@ -30,7 +30,7 @@ they do and records what was measured.
 
 - BIOS: limit deep C-states and disable power saving on the EtherCAT NIC.
 - Kernel command line: cores 2 and 3 are isolated with `isolcpus=2,3`. The
-  cyclic task will be pinned to core 3 in step 1.7. The Debian RT kernel is
+  cyclic task is pinned to core 3 (`vc-bench --rt`). The Debian RT kernel is
   built with `CONFIG_NO_HZ_FULL` and `CONFIG_RCU_NOCB_CPU`, so `nohz_full=3
   rcu_nocbs=3` can be added if step 1.7 needs them; the baseline below was
   taken without.
@@ -77,6 +77,10 @@ they do and records what was measured.
 - `/etc/security/limits.d/vacuumcore.conf`: `rtprio 95` and
   `memlock unlimited` for the group. From Goal 3 the systemd unit sets
   `LimitRTPRIO` / `LimitMEMLOCK` instead.
+- udev rule: `/dev/cpu_dma_latency` is mode `0660`, group `vacuumcore`, so
+  the cyclic task can keep the CPUs out of deep idle states while it runs.
+  Added in step 1.7; run `sudo docs/target-setup.sh install` again on a
+  machine set up before that.
 - VacuumCore does not run as root.
 
 ## 5. Check the bus before running any of our code
@@ -99,10 +103,20 @@ ethercat cstruct       # PDO layout; compare with the table in the Goal 1 plan
   ```
 
   blinks EL2008 output 1 at 1 Hz for 20 s and prints the EL1008 inputs.
-- The bench panel on the real bus (step 1.6):
+- The bench panel on the real bus, real-time:
 
   ```
-  cargo run -p vc-bench --features igh -- --backend igh
+  cargo run --release -p vc-bench --features igh -- --backend igh --rt
+  ```
+
+  `--rt` runs the cyclic thread under `SCHED_FIFO` priority 80 on core 3
+  with all memory locked, and fails with a reason if it cannot. The status
+  bar shows what is in effect, and the timing of the run is printed when
+  the window closes.
+- Timing without a panel or a bus, on the simulator:
+
+  ```
+  cargo run --release -p vc-rt --example soak -- --seconds 3600 --rt --max-latency-us 100
   ```
 
 - Hardware test: opens the bus, waits for OP, and checks that input 1
@@ -244,3 +258,56 @@ Notes:
   to see comparable numbers.
 - This is one run and gives no histogram; it does not show how often
   the latency comes near the maximum.
+
+### Cyclic task timing (step 1.7)
+
+2026-11-16, first runs of the `soak` example: the cyclic task on the
+simulated bench bus, 10 ms period, release build, machine otherwise idle
+(no `stress-ng`), 20 s and 10 s.
+
+| Run | Period min / mean / max (µs) | Max latency (µs) | Overruns |
+|---|---|---|---|
+| `--rt --cpu 3` (FIFO 80, memory locked, no C-state hold) | 9618 / 10000 / 10428 | 494 | 0 |
+| ordinary thread | 3559 / 10010 / 15983 | 6564 | 1 |
+| `cyclictest -m -p 80 -a 3 -i 10000`, same user, 15 s | — | 509 | — |
+| `--rt --cpu 2` after the udev rule (C-states held), 30 s | 9983 / 9999 / 10017 | 28 | 0 |
+| `vc-bench --backend igh --rt`, real bus, panel open, no `stress-ng`, 53 825 cycles (about 9 min) | 9916 / 9999 / 10083 | 96 | 0 |
+| the same, 1 213 120 cycles (about 3 h 22 min), no `stress-ng` seen | 9929 / 9999 / 10070 | 82 | 0 |
+| the same, under `stress-ng --cpu 2 --io 1 --vm 1` for its full hour, 513 283 cycles (about 1 h 25 min) | 9987 / 9999 / 10006 | 26 | 0 |
+
+Notes:
+
+- The process could not open `/dev/cpu_dma_latency`: the device is
+  root-only until the udev rule above is installed. `cyclictest` run as
+  the same user has the same problem and the same result, about 500 µs,
+  so this is the CPU waking from a deep idle state and not the loop. Core
+  3 offers C6N (300 µs exit latency), C6S (500 µs), C7 (1.2 ms), and C7S
+  (10 ms). The 107 µs baseline above was taken as root, with the hold in
+  place.
+- With the udev rule installed the hold works and the maximum latency
+  drops from 494 µs to 28 µs. That run was on core 2 because the panel was
+  running on core 3 at the time, on the real bus.
+- 2026-11-17: the panel ran on the real bus for over three hours with no
+  overrun and an 82 µs maximum latency. No `stress-ng` process was seen
+  around that run, so treat it as unloaded.
+- 2026-11-17: the step 1.7 check is met. With `stress-ng --cpu 2 --io 1
+  --vm 1 --timeout 3600` running its full hour beside the panel on the
+  real bus: 0 overruns, 26 µs maximum latency. The loaded run is better
+  than the unloaded ones (82 and 96 µs). This is probably because the load
+  keeps the cores out of idle states that the C-state hold does not cover.
+  That is a guess, not measured.
+
+### Fault and shutdown checks (step 1.8)
+
+On the real bus, `vc-bench --backend igh --rt`, with `do.ch1` and
+`do.ch2` switched on (EL2008 LEDs 1 and 2 lit) before each check:
+
+| Check | Expected |
+|---|---|
+| Close the panel window | LEDs off; the timing line is printed |
+| Ctrl-C in the terminal | LEDs off; "SIGINT: outputs switched off, exiting" |
+| `kill -9 $(pidof vc-bench)` | LEDs off within the EL2008 watchdog time (about 100 ms) |
+| Pull the EtherCAT cable | Status bar shows "link down" within a second; "Bus losses 1" and the notice appear |
+| Re-plug the cable | Bus returns to OP; LEDs stay off until switched on again |
+
+Results, 2026-11-17: all five behaved as expected.

@@ -10,8 +10,8 @@ Nothing yet.
 
 ## In progress
 
-- **Goal 1 — Digital I/O bench panel.** 1.3–1.5 merged; 1.1 (target bring-up)
-  and 1.2 (FFI spike on the bench) in review; 1.6 (IgH backend) in review.
+- **Goal 1 — Digital I/O bench panel.** 1.1–1.6 merged; 1.7 (real-time hardening)
+  and 1.8 (fault and shutdown behaviour) in review.
   A Rust application that drives one EL2008 and reads one EL1008 through the
   IgH master, with an egui panel: on/off per output, live input display, and
   per-output toggling at a set frequency.

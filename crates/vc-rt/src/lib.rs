@@ -6,17 +6,19 @@
 //! - [`StatsAccumulator`] turns wake-up times into [`vc_api::CycleStats`].
 //! - [`spawn`] runs a task on its own thread at a fixed period.
 //!
-//! Real-time thread setup (`mlockall`, `SCHED_FIFO`, CPU affinity, absolute
-//! sleeps on `CLOCK_MONOTONIC`) arrives in Goal 1 step 1.7; until then the
-//! runner uses portable `std` sleeps.
+//! - [`RtConfig`] says what to ask the operating system for: memory
+//!   locking, `SCHED_FIFO`, CPU affinity. The runner always sleeps to
+//!   absolute deadlines on a monotonic clock.
 
-// Step 1.7 adds an RT setup module, the only place `unsafe` is allowed here.
+// `rt` is the only place `unsafe` is allowed here.
 #![deny(unsafe_code)]
 
+mod rt;
 mod runner;
 mod stats;
 mod task;
 
-pub use runner::{RunnerConfig, RunnerHandle, spawn};
+pub use rt::{RtConfig, RtStatus};
+pub use runner::{RunnerConfig, RunnerHandle, Stopper, spawn};
 pub use stats::StatsAccumulator;
-pub use task::CyclicTask;
+pub use task::{BUS_LOSS_CYCLES, CyclicTask};

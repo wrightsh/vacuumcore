@@ -26,8 +26,10 @@ anyhow = "1"
 assert_no_alloc = { version = "1.1", features = ["warn_debug"] }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui_kittest = "0.37"
+libc = "0.2"
 rtrb = "0.4"
 serde = { version = "1", features = ["derive"] }
+signal-hook = "0.4"
 thiserror = "2"
 toml = "1"
 triple_buffer = "9"
