@@ -143,6 +143,61 @@ SM0 as input with PDOs 0x1A00–0x1A07 mapping 0x6000:01 … 0x6070:01,
 watchdog disabled; EL2008 has SM0 as output with PDOs 0x1600–0x1607 mapping
 0x7000:01 … 0x7070:01, watchdog enabled. Every entry is one bit.
 
+### Bus with the Goal 2 terminals (step 2.1)
+
+2026-11-16, IgH 1.6.13. The EL2008 and EL1008 have swapped places since
+the listing above.
+
+```
+$ ethercat slaves
+0  0:0  PREOP  +  EK1100 EtherCAT-Koppler (2A E-Bus)
+1  0:1  PREOP  +  EL2008 8K. Dig. Ausgang 24V, 0.5A
+2  0:2  PREOP  +  EL1008 8K. Dig. Eingang 24V, 3ms
+3  0:3  PREOP  +  EL3062 2K.Ana. Eingang 0-10V
+4  0:4  PREOP  +  EL4002 2K. Ana. Ausgang 0-10V, 12bit
+5  0:5  PREOP  +  EL3314 4K. Ana. Eingang Thermoelement (TC)
+6  0:6  PREOP  +  EL2624 4K. Relais Ausgang, Schließer (125V AC / 30V DC)
+```
+
+| Position | Terminal | Product code | Revision | Mailbox | E-bus current |
+|---|---|---|---|---|---|
+| 0 | EK1100 | 0x044c2c52 | 0x00120000 | — | supplies 2000 mA |
+| 1 | EL2008 | 0x07d83052 | 0x00100000 | — | 110 mA |
+| 2 | EL1008 | 0x03f03052 | 0x00100000 | — | 90 mA |
+| 3 | EL3062 | 0x0bf63052 | 0x00100000 | CoE, FoE | 130 mA |
+| 4 | EL4002 | 0x0fa23052 | 0x00100000 | CoE, FoE | 140 mA |
+| 5 | EL3314 | 0x0cf23052 | 0x00110000 | CoE, FoE | 200 mA |
+| 6 | EL2624 | 0x0a403052 | 0x00120000 | — | 200 mA |
+
+Vendor ID 0x00000002 for all. `ethercat pdos` gave the layouts in the
+Goal 2 plan (`docs/goals/goal-02-analog-io-and-catalogue.md`); the
+catalogue files under `catalog/beckhoff/` are written from that output.
+Not in the default assignment and not used: the EL3062 compact PDOs
+0x1A01 and 0x1A03, and the EL3314 output PDOs 0x1600–0x1603 (SM2, size 0).
+
+CoE values read with `ethercat upload` in PREOP, nothing written:
+
+| Terminal | Object | Value | Meaning |
+|---|---|---|---|
+| EL3062 | 0x8000:01 user scale, :02 presentation | 0, 0 | default signed presentation, no user scaling |
+| EL3062 | 0x6000:11, 0x6010:11 | 4, 0 | EL4002 outputs at 0 V |
+| EL4002 | 0x8000:01 user scale, :02 presentation | 0, 0 | default |
+| EL4002 | 0x8000:05 watchdog, :13 default output | 0, 0 | watchdog mode 0 with a default output of 0; behaviour is tested in step 2.7 |
+| EL3314 | 0x8000:02 presentation | 0 | signed, 0.1 °C per count |
+| EL3314 | 0x8000:0C cold-junction compensation | 0 | internal |
+| EL3314 | 0x8000:19, 0x8010:19 TC element | 1, 1 | see the note below |
+| EL3314 | 0x6000:11 (type K thermocouple) | 281 | 28.1 °C, error bit 0 |
+| EL3314 | 0x6010:11 (wire link) | 338 | 33.8 °C, the terminal's own temperature, error bit 0 |
+| EL3314 | 0x6020:11, 0x6030:11 (open) | 12000 | 1200.0 °C with error bit 1 |
+
+Note on the TC element: the terminal reports 1, and open channels read
+1200.0 °C, which is the top of the type J range (type K ends at 1370 °C).
+That suggests this terminal was left set to type J by an earlier user, and
+that 0 is type K and 1 is type J. The numbering is not yet confirmed
+against the EL3314 documentation. Until Goal 2 step 2.5 writes the element
+type at startup, the thermocouple on channel 1 is being read with the
+wrong curve.
+
 ### FFI spike (step 1.2)
 
 `blink` on the bench, output 1 looped back to input 1:

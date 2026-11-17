@@ -59,6 +59,8 @@ These apply to everything that runs inside the cyclic task.
 ```
 apps/        binaries
 crates/      libraries
+catalog/     terminal type descriptions (data)
+configs/     bus configuration files
 xtask/       CI and developer tasks
 docs/        architecture, goals, setup, decisions
 ```

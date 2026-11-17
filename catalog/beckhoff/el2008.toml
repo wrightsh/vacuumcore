@@ -1,0 +1,44 @@
+# Written from Beckhoff public documentation and `ethercat pdos` on the bench
+# (docs/target-setup.md).
+
+name = "EL2008"
+vendor_id = 0x00000002
+product_code = 0x07d83052
+description = "8-channel digital output, 24 V DC, 0.5 A"
+
+[[sync]]
+index = 0
+direction = "output"
+watchdog = true
+
+[[sync.pdo]]
+index = 0x1600
+entries = [{ index = 0x7000, sub = 0x01, bits = 1, signal = "ch1" }]
+
+[[sync.pdo]]
+index = 0x1601
+entries = [{ index = 0x7010, sub = 0x01, bits = 1, signal = "ch2" }]
+
+[[sync.pdo]]
+index = 0x1602
+entries = [{ index = 0x7020, sub = 0x01, bits = 1, signal = "ch3" }]
+
+[[sync.pdo]]
+index = 0x1603
+entries = [{ index = 0x7030, sub = 0x01, bits = 1, signal = "ch4" }]
+
+[[sync.pdo]]
+index = 0x1604
+entries = [{ index = 0x7040, sub = 0x01, bits = 1, signal = "ch5" }]
+
+[[sync.pdo]]
+index = 0x1605
+entries = [{ index = 0x7050, sub = 0x01, bits = 1, signal = "ch6" }]
+
+[[sync.pdo]]
+index = 0x1606
+entries = [{ index = 0x7060, sub = 0x01, bits = 1, signal = "ch7" }]
+
+[[sync.pdo]]
+index = 0x1607
+entries = [{ index = 0x7070, sub = 0x01, bits = 1, signal = "ch8" }]

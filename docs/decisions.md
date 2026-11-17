@@ -138,6 +138,25 @@ code cannot tell two terminals of the same type apart, and a bus that
 differs from its description should not run. Takes effect in Goal 2 step
 2.5; until then the Goal 1 behaviour in D18 stands.
 
+**D20 (2026-11-16) — Catalogue and bus configuration live in `vc-config`,
+as TOML (Goal 2 step 2.2).**
+- A separate crate because both the simulator (`vc-io`) and the IgH
+  backend (`vc-ethercat`) are built from the same resolved bus, and
+  `vc-ethercat` already depends on `vc-io`.
+- TOML through `serde` and `toml` (both MIT OR Apache-2.0), used only at
+  startup. Unknown keys are errors, so a typo cannot be silently ignored.
+- One file per terminal type under `catalog/beckhoff/`, compiled into the
+  binary; more can be added from a directory at startup. PDOs are nested
+  under their sync manager and gaps are written out, so the file reads
+  like the output of `ethercat pdos`.
+- A signal's kind follows from its type: one bit is digital, anything
+  wider is analog. Direction follows from the sync manager.
+- A bus file must list every position from 0 with no gaps (D19). Signals
+  are named `<slave name>.<signal name>`; slave names contain no `.`.
+- CoE settings are named parameters defined in the catalogue. A bus file
+  cannot write an arbitrary SDO.
+- The built-in bench description is `configs/bench.toml`.
+
 ## Open
 
 - **Q4 — API transport for Goal 3.** Unix socket with a compact binary

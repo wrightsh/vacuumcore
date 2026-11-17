@@ -77,9 +77,9 @@ nothing but the loopback inputs and a meter.
 ## EtherCAT configuration
 
 Identities and PDO layouts below were read from the bench with
-`ethercat slaves -v` and `ethercat pdos` on 2026-11-16. Scaling, CoE
-parameter indices, and watchdog behaviour are still from memory of
-Beckhoff's documentation and are confirmed in step 2.1.
+`ethercat slaves -v` and `ethercat pdos` on 2026-11-16. CoE values were
+read the same day with `ethercat upload`; both are recorded in
+`docs/target-setup.md`. What is still open is listed under step 2.1.
 
 | Terminal | Product code | Process data SM | PDOs (default assignment) | Per channel *n* |
 |---|---|---|---|---|
@@ -107,13 +107,19 @@ The EL3062 reports no entry names; the names in brackets are from its
 documentation. Its second channel is PDO 0x1A02, so *m* is 0 and 2. The
 EL4002 at this revision uses 0x7000:01 and 0x7010:01, as hoped.
 
-Vendor ID 0x00000002 for all. Default scaling to confirm at the same time:
+Vendor ID 0x00000002 for all. Scaling:
 
-| Terminal | Raw | Engineering |
-|---|---|---|
-| EL3062 | 0 … 0x7FFF | 0 … 10 V |
-| EL4002 | 0 … 0x7FFF | 0 … 10 V |
-| EL3314 | 1 count | 0.1 °C (default presentation), type K by default; element type is a CoE setting per channel (0x80n0:19) |
+| Terminal | Raw | Engineering | Status |
+|---|---|---|---|
+| EL3062 | 0 … 0x7FFF | 0 … 10 V | from the documentation; presentation and user scale read as default; checked with a meter in 2.6 |
+| EL4002 | 0 … 0x7FFF | 0 … 10 V | as EL3062 |
+| EL3314 | 1 count | 0.1 °C | confirmed: the linked channel reads 338 at a terminal temperature near 34 °C |
+
+The EL3314 element type is a CoE setting per channel, 0x80n0:19. The bench
+terminal reports 1 and open channels read 1200.0 °C, the top of the type J
+range, so it appears to have been left on type J; 0 should be type K. The
+numbering has to be confirmed against the EL3314 documentation before step
+2.5 writes it.
 
 The three analog terminals have a CoE mailbox; EL1008, EL2008, and EL2624
 do not.
@@ -144,38 +150,50 @@ terminals and the EK1100 are compiled into the binary; `--catalog <dir>`
 adds or overrides types at startup. The format is VacuumCore's own, written
 from Beckhoff documentation and `ethercat pdos` output (clean-room rule).
 
-Sketch, not final syntax:
+The format, as implemented in `vc-config` (abridged from
+`catalog/beckhoff/el3062.toml`):
 
 ```toml
 name = "EL3062"
 vendor_id = 0x00000002
 product_code = 0x0bf63052
-description = "2-channel analog input, 0-10 V, 12 bit"
+description = "2-channel analog input, 0-10 V, 12 bit, single-ended"
 
 [[sync]]
 index = 3
 direction = "input"
-pdos = [0x1A00, 0x1A02]
 
-[[pdo]]
-index = 0x1A00
+[[sync.pdo]]
+index = 0x1a00
 entries = [
-  { index = 0x6000, sub = 0x01, bits = 1, signal = "ch1.underrange" },
-  { index = 0x6000, sub = 0x02, bits = 1, signal = "ch1.overrange" },
-  { index = 0x6000, sub = 0x03, bits = 2 },       # limits, not exposed
-  { index = 0x6000, sub = 0x05, bits = 2 },
-  { index = 0x6000, sub = 0x07, bits = 1, signal = "ch1.error" },
-  { bits = 6 },                                   # gap
-  { index = 0x1800, sub = 0x07, bits = 1, signal = "ch1.txpdo_state" },
-  { index = 0x1800, sub = 0x09, bits = 1 },       # toggle, not exposed
-  { bits = 1 },
-  { index = 0x6000, sub = 0x11, bits = 16, type = "i16", signal = "ch1.value" },
+    { index = 0x6000, sub = 0x01, bits = 1, signal = "ch1.underrange" },
+    { index = 0x6000, sub = 0x02, bits = 1, signal = "ch1.overrange" },
+    { index = 0x6000, sub = 0x03, bits = 2 }, # limit 1, not exposed
+    { index = 0x6000, sub = 0x05, bits = 2 }, # limit 2
+    { index = 0x6000, sub = 0x07, bits = 1, signal = "ch1.error" },
+    { bits = 1 },                             # gap
+    { bits = 5 },
+    { index = 0x1800, sub = 0x07, bits = 1, signal = "ch1.txpdo_state" },
+    { index = 0x1800, sub = 0x09, bits = 1 }, # TxPDO toggle
+    { bits = 1 },
+    { index = 0x6000, sub = 0x11, bits = 16, signal = "ch1.value" },
 ]
 
 [signal."ch1.value"]
-kind = "analog"
+type = "i16"
 scale = { raw = [0, 32767], eng = [0.0, 10.0], unit = "V" }
-fault = ["ch1.error", "ch1.txpdo_state"]   # value shown as invalid while any is set
+fault = ["ch1.error", "ch1.txpdo_state"]   # value is invalid while any is set
+```
+
+A one-bit entry with a `signal` needs no `[signal]` table. A parameter
+looks like this (from `el3314.toml`):
+
+```toml
+[param."ch1.tc_type"]
+index = 0x8000
+sub = 0x19
+type = "u16"
+values = { K = 0, J = 1 }
 ```
 
 What a catalogue entry can say:
@@ -353,17 +371,16 @@ bus order.
 
 ## Steps
 
-- [ ] **2.1 Bench bring-up.** Slices fitted and wired, identities and PDO
-  layouts read and entered above (done 2026-11-16). Remaining: record
-  `ethercat slaves -v`, `ethercat pdos`, and `ethercat sdos` in
-  `docs/target-setup.md` and update its position table; confirm scaling,
-  the EL3314 CoE parameters, and the EL4002 watchdog behaviour from the
-  object dictionaries and documentation; take the relay switching rate from
-  the EL2624 datasheet.
+- [ ] **2.1 Bench bring-up.** Done on 2026-11-16: slices fitted and wired;
+  identities, PDO layouts, and CoE settings read and recorded in
+  `docs/target-setup.md`. Remaining, all from Beckhoff documentation:
+  the EL3314 element-type numbering; the EL4002 watchdog modes; the
+  EL2624 switching rate (the catalogue has a placeholder of 1 Hz).
   *Check:* all seven slaves listed in PREOP; every table in this document
   is marked as confirmed on the bench.
 - [ ] **2.2 `vc-config`.** Catalogue and bus-file types, parsing,
   validation, the seven catalogue files, `configs/bench.toml`.
+  Code written; in review.
   *Check:* unit tests; the EL1008 and EL2008 catalogue entries resolve to
   the same layout as the statics in `vc_ethercat::terminal`; each kind of
   bad file produces a specific error.
@@ -395,9 +412,9 @@ bus order.
   `docs/decisions.md`.
 
 Decisions to record in `docs/decisions.md` as the steps land: the
-`vc-config` crate and TOML (2.2); the image and snapshot shape (2.3);
-scaling in the cyclic task (2.3). Strict bus matching is already decided
-(D19).
+the image and snapshot shape (2.3); scaling in the cyclic task (2.3).
+Already recorded: strict bus matching (D19), the `vc-config` crate and its
+file formats (D20).
 
 ## Acceptance criteria
 

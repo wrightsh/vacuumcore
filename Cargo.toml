@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "apps/vc-bench",
     "crates/vc-api",
+    "crates/vc-config",
     "crates/vc-ethercat",
     "crates/vc-igh-sys",
     "crates/vc-io",
@@ -16,6 +17,7 @@ rust-version = "1.86"
 
 [workspace.dependencies]
 vc-api = { path = "crates/vc-api" }
+vc-config = { path = "crates/vc-config" }
 vc-ethercat = { path = "crates/vc-ethercat" }
 vc-igh-sys = { path = "crates/vc-igh-sys" }
 vc-io = { path = "crates/vc-io" }
@@ -24,7 +26,9 @@ anyhow = "1"
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui_kittest = "0.37"
 rtrb = "0.4"
+serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+toml = "1"
 triple_buffer = "9"
 
 [workspace.lints.rust]

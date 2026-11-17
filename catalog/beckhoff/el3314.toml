@@ -1,0 +1,115 @@
+# Written from Beckhoff public documentation and `ethercat pdos` on the bench
+# (docs/target-setup.md).
+
+name = "EL3314"
+vendor_id = 0x00000002
+product_code = 0x0cf23052
+description = "4-channel thermocouple input, internal cold-junction compensation"
+
+[[sync]]
+index = 3
+direction = "input"
+
+[[sync.pdo]]
+index = 0x1a00
+entries = [
+    { index = 0x6000, sub = 0x01, bits = 1, signal = "ch1.underrange" },
+    { index = 0x6000, sub = 0x02, bits = 1, signal = "ch1.overrange" },
+    { index = 0x6000, sub = 0x03, bits = 2 }, # limit 1
+    { index = 0x6000, sub = 0x05, bits = 2 }, # limit 2
+    { index = 0x6000, sub = 0x07, bits = 1, signal = "ch1.error" },
+    { bits = 7 },
+    { index = 0x6000, sub = 0x0f, bits = 1, signal = "ch1.txpdo_state" },
+    { index = 0x1800, sub = 0x09, bits = 1 }, # TxPDO toggle
+    { index = 0x6000, sub = 0x11, bits = 16, signal = "ch1.value" },
+]
+
+[[sync.pdo]]
+index = 0x1a01
+entries = [
+    { index = 0x6010, sub = 0x01, bits = 1, signal = "ch2.underrange" },
+    { index = 0x6010, sub = 0x02, bits = 1, signal = "ch2.overrange" },
+    { index = 0x6010, sub = 0x03, bits = 2 }, # limit 1
+    { index = 0x6010, sub = 0x05, bits = 2 }, # limit 2
+    { index = 0x6010, sub = 0x07, bits = 1, signal = "ch2.error" },
+    { bits = 7 },
+    { index = 0x6010, sub = 0x0f, bits = 1, signal = "ch2.txpdo_state" },
+    { index = 0x1801, sub = 0x09, bits = 1 }, # TxPDO toggle
+    { index = 0x6010, sub = 0x11, bits = 16, signal = "ch2.value" },
+]
+
+[[sync.pdo]]
+index = 0x1a02
+entries = [
+    { index = 0x6020, sub = 0x01, bits = 1, signal = "ch3.underrange" },
+    { index = 0x6020, sub = 0x02, bits = 1, signal = "ch3.overrange" },
+    { index = 0x6020, sub = 0x03, bits = 2 }, # limit 1
+    { index = 0x6020, sub = 0x05, bits = 2 }, # limit 2
+    { index = 0x6020, sub = 0x07, bits = 1, signal = "ch3.error" },
+    { bits = 7 },
+    { index = 0x6020, sub = 0x0f, bits = 1, signal = "ch3.txpdo_state" },
+    { index = 0x1802, sub = 0x09, bits = 1 }, # TxPDO toggle
+    { index = 0x6020, sub = 0x11, bits = 16, signal = "ch3.value" },
+]
+
+[[sync.pdo]]
+index = 0x1a03
+entries = [
+    { index = 0x6030, sub = 0x01, bits = 1, signal = "ch4.underrange" },
+    { index = 0x6030, sub = 0x02, bits = 1, signal = "ch4.overrange" },
+    { index = 0x6030, sub = 0x03, bits = 2 }, # limit 1
+    { index = 0x6030, sub = 0x05, bits = 2 }, # limit 2
+    { index = 0x6030, sub = 0x07, bits = 1, signal = "ch4.error" },
+    { bits = 7 },
+    { index = 0x6030, sub = 0x0f, bits = 1, signal = "ch4.txpdo_state" },
+    { index = 0x1803, sub = 0x09, bits = 1 }, # TxPDO toggle
+    { index = 0x6030, sub = 0x11, bits = 16, signal = "ch4.value" },
+]
+
+# Thermocouple element numbering: 1 = J is consistent with the bench (see
+# docs/target-setup.md); 0 = K is still to be confirmed against the EL3314
+# documentation. Other element types are added from that documentation.
+
+[signal."ch1.value"]
+type = "i16"
+scale = { raw = [0, 10], eng = [0.0, 1.0], unit = "°C" }
+fault = ["ch1.error", "ch1.txpdo_state"]
+
+[param."ch1.tc_type"]
+index = 0x8000
+sub = 0x19
+type = "u16"
+values = { K = 0, J = 1 }
+
+[signal."ch2.value"]
+type = "i16"
+scale = { raw = [0, 10], eng = [0.0, 1.0], unit = "°C" }
+fault = ["ch2.error", "ch2.txpdo_state"]
+
+[param."ch2.tc_type"]
+index = 0x8010
+sub = 0x19
+type = "u16"
+values = { K = 0, J = 1 }
+
+[signal."ch3.value"]
+type = "i16"
+scale = { raw = [0, 10], eng = [0.0, 1.0], unit = "°C" }
+fault = ["ch3.error", "ch3.txpdo_state"]
+
+[param."ch3.tc_type"]
+index = 0x8020
+sub = 0x19
+type = "u16"
+values = { K = 0, J = 1 }
+
+[signal."ch4.value"]
+type = "i16"
+scale = { raw = [0, 10], eng = [0.0, 1.0], unit = "°C" }
+fault = ["ch4.error", "ch4.txpdo_state"]
+
+[param."ch4.tc_type"]
+index = 0x8030
+sub = 0x19
+type = "u16"
+values = { K = 0, J = 1 }

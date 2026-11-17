@@ -1,0 +1,43 @@
+# Written from Beckhoff public documentation and `ethercat pdos` on the bench
+# (docs/target-setup.md).
+
+name = "EL2624"
+vendor_id = 0x00000002
+product_code = 0x0a403052
+description = "4-channel relay output, make contacts, 125 V AC / 30 V DC"
+
+[[sync]]
+index = 0
+direction = "output"
+watchdog = true
+
+[[sync.pdo]]
+index = 0x1600
+entries = [{ index = 0x7000, sub = 0x01, bits = 1, signal = "ch1" }]
+
+[[sync.pdo]]
+index = 0x1601
+entries = [{ index = 0x7010, sub = 0x01, bits = 1, signal = "ch2" }]
+
+[[sync.pdo]]
+index = 0x1602
+entries = [{ index = 0x7020, sub = 0x01, bits = 1, signal = "ch3" }]
+
+[[sync.pdo]]
+index = 0x1603
+entries = [{ index = 0x7030, sub = 0x01, bits = 1, signal = "ch4" }]
+
+# Mechanical relays. Conservative limit until the figure from the EL2624
+# datasheet is entered (Goal 2 step 2.1).
+
+[signal.ch1]
+max_toggle_hz = 1.0
+
+[signal.ch2]
+max_toggle_hz = 1.0
+
+[signal.ch3]
+max_toggle_hz = 1.0
+
+[signal.ch4]
+max_toggle_hz = 1.0
