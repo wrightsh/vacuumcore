@@ -1,43 +1,116 @@
-use vc_api::{CHANNELS, Command, CycleStats, OutputMode, Snapshot};
+use vc_api::{Command, CycleStats, OutputMode, SignalId, Snapshot, toggle};
+use vc_config::{Direction, ResolvedBus, Scale, SignalKind};
 use vc_io::IoBackend;
 
-#[derive(Clone, Copy, Debug, Default)]
-struct Channel {
-    mode: OutputMode,
-    /// Cycle at which the current toggle phase started.
-    phase_origin: u64,
+/// What the task does with a signal each cycle.
+#[derive(Clone, Copy, Debug)]
+enum Role {
+    Input,
+    DigitalOutput {
+        mode: OutputMode,
+        /// Cycle at which the current toggle phase started.
+        phase_origin: u64,
+        /// Shortest half period the hardware should be asked for.
+        min_half_period_cycles: u32,
+    },
+    AnalogOutput {
+        /// The commanded raw value.
+        raw: i32,
+    },
 }
 
-impl Channel {
-    fn output(&self, cycle: u64) -> bool {
-        match self.mode {
-            OutputMode::Manual { on } => on,
-            OutputMode::Toggle { half_period_cycles } => {
+#[derive(Clone, Debug)]
+struct Signal {
+    role: Role,
+    scale: Option<Scale>,
+    /// Image slots of the status bits that mark this input invalid.
+    fault: Box<[usize]>,
+    /// Lowest and highest raw value of the signal's type.
+    range: (i32, i32),
+    /// Raw value for "all off" and shutdown.
+    safe: i32,
+}
+
+impl Signal {
+    /// The raw value to write this cycle; `None` for inputs.
+    fn output(&self, cycle: u64) -> Option<i32> {
+        match self.role {
+            Role::Input => None,
+            Role::AnalogOutput { raw } => Some(raw),
+            Role::DigitalOutput {
+                mode: OutputMode::Manual { on },
+                ..
+            } => Some(i32::from(on)),
+            Role::DigitalOutput {
+                mode: OutputMode::Toggle { half_period_cycles },
+                phase_origin,
+                ..
+            } => {
                 let half = u64::from(half_period_cycles.max(1));
-                (cycle - self.phase_origin) / half % 2 == 0
+                Some(i32::from((cycle - phase_origin) / half % 2 == 0))
             }
+        }
+    }
+
+    fn all_off(&mut self) {
+        match &mut self.role {
+            Role::Input => {}
+            Role::DigitalOutput { mode, .. } => *mode = OutputMode::Manual { on: self.safe != 0 },
+            Role::AnalogOutput { raw } => *raw = self.safe,
         }
     }
 }
 
-/// One cycle of Goal 1 I/O work over a backend.
+/// One cycle of I/O work over a backend: exchange the process image,
+/// apply commands, drive the outputs, scale to engineering units.
 ///
-/// All state is fixed-size; [`CyclicTask::step`] does not allocate or
-/// block. Dropping the task (including during a panic unwind) writes all
-/// outputs off and sends once more.
+/// All state is sized in [`CyclicTask::new`]; [`CyclicTask::step`] does
+/// not allocate or block. Dropping the task (including during a panic
+/// unwind) writes every output's safe value and sends once more.
 pub struct CyclicTask<B: IoBackend> {
     backend: B,
     cycle: u64,
-    channels: [Channel; CHANNELS],
+    signals: Box<[Signal]>,
+    /// The process image, one raw value per signal.
+    image: Box<[i32]>,
+    rejected: u64,
 }
 
 impl<B: IoBackend> CyclicTask<B> {
-    /// A task with every output off.
-    pub fn new(backend: B) -> Self {
+    /// A task for `bus` with every output at its safe value. `backend`
+    /// must have been built for the same bus. `cycle_rate_hz` is used to
+    /// turn toggle limits into cycles.
+    pub fn new(backend: B, bus: &ResolvedBus, cycle_rate_hz: f64) -> Self {
+        let signals: Box<[Signal]> = bus
+            .signals
+            .iter()
+            .map(|s| {
+                let role = match (s.direction, s.kind()) {
+                    (Direction::Input, _) => Role::Input,
+                    (Direction::Output, SignalKind::Digital) => Role::DigitalOutput {
+                        mode: OutputMode::Manual { on: s.safe != 0 },
+                        phase_origin: 0,
+                        min_half_period_cycles: s.max_toggle_hz.map_or(1, |hz| {
+                            toggle::min_half_period_cycles(f64::from(hz), cycle_rate_hz)
+                        }),
+                    },
+                    (Direction::Output, SignalKind::Analog) => Role::AnalogOutput { raw: s.safe },
+                };
+                Signal {
+                    role,
+                    scale: s.scale.clone(),
+                    fault: s.fault.clone().into(),
+                    range: s.raw_type.range(),
+                    safe: s.safe,
+                }
+            })
+            .collect();
         Self {
             backend,
             cycle: 0,
-            channels: [Channel::default(); CHANNELS],
+            image: vec![0; signals.len()].into(),
+            signals,
+            rejected: 0,
         }
     }
 
@@ -50,62 +123,134 @@ impl<B: IoBackend> CyclicTask<B> {
         &self.backend
     }
 
+    pub fn backend_mut(&mut self) -> &mut B {
+        &mut self.backend
+    }
+
     /// Run one cycle: receive, apply `commands`, read inputs, compute and
-    /// write outputs, send. Returns the snapshot for this cycle, carrying
-    /// `timing` through unchanged.
+    /// write outputs, send. Overwrites every field of `snapshot`, carrying
+    /// `timing` through unchanged. `snapshot` should have been made with
+    /// [`Snapshot::new`] for this bus; slots it lacks are skipped.
     pub fn step(
         &mut self,
         commands: impl IntoIterator<Item = Command>,
         timing: CycleStats,
-    ) -> Snapshot {
+        snapshot: &mut Snapshot,
+    ) {
         self.backend.receive();
         for command in commands {
             self.apply(command);
         }
-        let inputs = self.backend.inputs();
-        let outputs = self.compute_outputs();
-        self.backend.set_outputs(outputs);
+        self.backend.read_inputs(&mut self.image);
+        for (slot, signal) in self.image.iter_mut().zip(&self.signals) {
+            if let Some(raw) = signal.output(self.cycle) {
+                *slot = raw;
+            }
+        }
+        self.backend.write_outputs(&self.image);
         self.backend.send();
 
-        let snapshot = Snapshot {
-            cycle: self.cycle,
-            inputs,
-            outputs,
-            modes: self.channels.map(|c| c.mode),
-            bus: self.backend.bus_state(),
-            timing,
-        };
-        self.cycle += 1;
+        let bus = self.backend.bus_state();
+        snapshot.cycle = self.cycle;
+        snapshot.rejected_commands = self.rejected;
+        snapshot.bus = bus;
+        snapshot.timing = timing;
         snapshot
+            .raw
+            .iter_mut()
+            .zip(&self.image)
+            .for_each(|(s, raw)| *s = *raw);
+        let signals = self.signals.iter().zip(&self.image);
+        for (eng, (signal, raw)) in snapshot.eng.iter_mut().zip(signals.clone()) {
+            *eng = match &signal.scale {
+                Some(scale) => scale.to_eng(*raw),
+                None => *raw as f32,
+            };
+        }
+        for (valid, (signal, _)) in snapshot.valid.iter_mut().zip(signals) {
+            *valid = match signal.role {
+                Role::Input => {
+                    // A fault slot that does not exist counts as set.
+                    let fault = |slot: &usize| self.image.get(*slot) != Some(&0);
+                    bus.wkc_ok && !signal.fault.iter().any(fault)
+                }
+                _ => true,
+            };
+        }
+        for (mode, signal) in snapshot.modes.iter_mut().zip(&self.signals) {
+            *mode = match signal.role {
+                Role::DigitalOutput { mode, .. } => mode,
+                _ => OutputMode::default(),
+            };
+        }
+        self.cycle += 1;
     }
 
-    /// A cycle that ignores commands and forces every output off. Used on
-    /// the way out so the final frames carry all-off.
-    pub fn shutdown_step(&mut self, timing: CycleStats) -> Snapshot {
-        self.step([Command::AllOff], timing)
+    /// A cycle that ignores commands and forces every output to its safe
+    /// value. Used on the way out so the final frames carry it.
+    pub fn shutdown_step(&mut self, timing: CycleStats, snapshot: &mut Snapshot) {
+        self.step([Command::AllOff], timing, snapshot);
     }
 
     fn apply(&mut self, command: Command) {
-        match command {
-            Command::SetOutputMode { channel, mode } => {
-                // Out-of-range channels are ignored: no logging in the cycle.
-                if let Some(ch) = self.channels.get_mut(usize::from(channel)) {
-                    ch.mode = mode;
-                    ch.phase_origin = self.cycle;
-                }
-            }
+        // Nothing is logged in the cycle; rejected commands are counted.
+        let accepted = match command {
+            Command::SetDigital { signal, mode } => self.set_digital(signal, mode),
+            Command::SetAnalog { signal, value } => self.set_analog(signal, value),
             Command::AllOff => {
-                for ch in &mut self.channels {
-                    ch.mode = OutputMode::Manual { on: false };
-                }
+                self.signals.iter_mut().for_each(Signal::all_off);
+                true
             }
+        };
+        if !accepted {
+            self.rejected += 1;
         }
     }
 
-    fn compute_outputs(&self) -> u8 {
-        self.channels.iter().enumerate().fold(0, |bits, (n, ch)| {
-            bits | (u8::from(ch.output(self.cycle)) << n)
-        })
+    fn set_digital(&mut self, signal: SignalId, requested: OutputMode) -> bool {
+        let cycle = self.cycle;
+        let Some(Signal {
+            role:
+                Role::DigitalOutput {
+                    mode,
+                    phase_origin,
+                    min_half_period_cycles,
+                },
+            ..
+        }) = self.signals.get_mut(signal.index())
+        else {
+            return false;
+        };
+        *mode = match requested {
+            OutputMode::Manual { on } => OutputMode::Manual { on },
+            OutputMode::Toggle { half_period_cycles } => OutputMode::Toggle {
+                half_period_cycles: half_period_cycles.max(*min_half_period_cycles).max(1),
+            },
+        };
+        *phase_origin = cycle;
+        true
+    }
+
+    fn set_analog(&mut self, signal: SignalId, value: f32) -> bool {
+        let Some(Signal {
+            role: Role::AnalogOutput { raw },
+            scale,
+            range: (lo, hi),
+            ..
+        }) = self.signals.get_mut(signal.index())
+        else {
+            return false;
+        };
+        if value.is_nan() {
+            return false;
+        }
+        *raw = match scale {
+            Some(scale) => scale.to_raw(value),
+            // `as` saturates.
+            None => value.round() as i32,
+        }
+        .clamp(*lo, *hi);
+        true
     }
 }
 
@@ -113,46 +258,150 @@ impl<B: IoBackend> Drop for CyclicTask<B> {
     fn drop(&mut self) {
         // Backstop for every exit path, panics included. The clean path has
         // already run shutdown cycles; this is then a no-op on the bus.
-        self.backend.set_outputs(0);
+        for (slot, signal) in self.image.iter_mut().zip(&self.signals) {
+            if !matches!(signal.role, Role::Input) {
+                *slot = signal.safe;
+            }
+        }
+        self.backend.write_outputs(&self.image);
         self.backend.send();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use vc_api::toggle;
-    use vc_io::{InputPattern, SimBackend, SimConfig};
+    use vc_api::{BusState, toggle};
+    use vc_config::{Catalogue, resolve};
+    use vc_io::SimBackend;
 
     use super::*;
 
     const RATE_HZ: f64 = 100.0;
 
-    fn task(loopback: bool) -> CyclicTask<SimBackend> {
-        CyclicTask::new(SimBackend::new(SimConfig {
-            loopback,
-            pattern: InputPattern::None,
-        }))
+    /// The bench terminals, with every digital output looped to an input.
+    fn bus_text() -> String {
+        let mut text = String::new();
+        for (position, (ty, name)) in [
+            ("EK1100", "coupler"),
+            ("EL2008", "do"),
+            ("EL1008", "di"),
+            ("EL4002", "ao"),
+            ("EL3062", "ai"),
+            ("EL2624", "relay"),
+            ("EL3314", "tc"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            text +=
+                &format!("[[slave]]\nposition = {position}\ntype = \"{ty}\"\nname = \"{name}\"\n");
+        }
+        for n in 1..=8 {
+            text += &format!("[[sim.link]]\nfrom = \"do.ch{n}\"\nto = \"di.ch{n}\"\n");
+        }
+        for n in 1..=2 {
+            text += &format!("[[sim.link]]\nfrom = \"ao.ch{n}.value\"\nto = \"ai.ch{n}.value\"\n");
+        }
+        text
     }
 
-    fn step(t: &mut CyclicTask<SimBackend>, cmds: &[Command]) -> Snapshot {
-        t.step(cmds.iter().copied(), CycleStats::default())
+    struct Rig {
+        bus: ResolvedBus,
+        task: CyclicTask<SimBackend>,
+        snap: Snapshot,
     }
 
-    fn set(channel: u8, mode: OutputMode) -> Command {
-        Command::SetOutputMode { channel, mode }
+    fn rig_from(text: &str, loopback: bool) -> Rig {
+        let bus = resolve("test.toml", text, &Catalogue::builtin().unwrap()).unwrap();
+        Rig {
+            task: CyclicTask::new(SimBackend::new(&bus, loopback), &bus, RATE_HZ),
+            snap: Snapshot::new(bus.signals.len()),
+            bus,
+        }
+    }
+
+    fn rig(loopback: bool) -> Rig {
+        rig_from(&bus_text(), loopback)
+    }
+
+    impl Rig {
+        fn id(&self, name: &str) -> SignalId {
+            SignalId(u16::try_from(self.bus.signal(name).unwrap()).unwrap())
+        }
+
+        fn step(&mut self, commands: &[Command]) -> &Snapshot {
+            self.task.step(
+                commands.iter().copied(),
+                CycleStats::default(),
+                &mut self.snap,
+            );
+            &self.snap
+        }
+
+        fn digital(&self, name: &str, mode: OutputMode) -> Command {
+            Command::SetDigital {
+                signal: self.id(name),
+                mode,
+            }
+        }
+
+        fn analog(&self, name: &str, value: f32) -> Command {
+            Command::SetAnalog {
+                signal: self.id(name),
+                value,
+            }
+        }
+
+        fn on(&self, name: &str) -> bool {
+            self.snap.is_on(self.id(name))
+        }
+
+        fn raw(&self, name: &str) -> i32 {
+            self.snap.raw[self.id(name).index()]
+        }
+
+        fn eng(&self, name: &str) -> f32 {
+            self.snap.eng[self.id(name).index()]
+        }
+
+        fn valid(&self, name: &str) -> bool {
+            self.snap.valid[self.id(name).index()]
+        }
+
+        fn mode(&self, name: &str) -> OutputMode {
+            self.snap.modes[self.id(name).index()]
+        }
+
+        /// Names of the digital outputs that are on.
+        fn outputs_on(&self) -> Vec<&str> {
+            let on = |(n, s): &(usize, &vc_config::ResolvedSignal)| {
+                s.direction == Direction::Output
+                    && s.kind() == SignalKind::Digital
+                    && self.snap.raw[*n] != 0
+            };
+            let signals = self.bus.signals.iter().enumerate();
+            signals.filter(on).map(|(_, s)| s.name.as_str()).collect()
+        }
+
+        /// The level of output `name` over `n` cycles, starting with the
+        /// cycle that applies `command`.
+        fn trace(&mut self, command: Command, name: &str, n: usize) -> Vec<bool> {
+            self.step(&[command]);
+            let mut levels = vec![self.on(name)];
+            for _ in 1..n {
+                self.step(&[]);
+                levels.push(self.on(name));
+            }
+            levels
+        }
     }
 
     fn manual(on: bool) -> OutputMode {
         OutputMode::Manual { on }
     }
 
-    /// Bit `channel` of the outputs over `n` cycles, starting with the cycle
-    /// that applies `cmd`.
-    fn trace(cmd: Command, channel: u8, n: usize) -> Vec<bool> {
-        let mut t = task(false);
-        let mut out = vec![step(&mut t, &[cmd]).outputs & (1 << channel) != 0];
-        out.extend((1..n).map(|_| step(&mut t, &[]).outputs & (1 << channel) != 0));
-        out
+    fn toggle_at(hz: f64) -> OutputMode {
+        toggle::setting(hz, RATE_HZ).mode()
     }
 
     /// Cycle indices where the level changes.
@@ -163,22 +412,31 @@ mod tests {
     }
 
     #[test]
-    fn starts_all_off() {
-        let mut t = task(false);
-        let s = step(&mut t, &[]);
+    fn starts_with_every_output_off() {
+        let mut r = rig(false);
+        let s = r.step(&[]);
         assert_eq!(s.cycle, 0);
-        assert_eq!(s.outputs, 0);
-        assert_eq!(s.modes, [manual(false); CHANNELS]);
+        assert!(s.raw.iter().all(|raw| *raw == 0));
+        assert!(s.modes.iter().all(|m| *m == manual(false)));
         assert!(s.bus.is_operational());
+        assert_eq!(s.rejected_commands, 0);
     }
 
     #[test]
-    fn manual_on_off_each_channel() {
-        let mut t = task(false);
-        for ch in 0..8u8 {
-            assert_eq!(step(&mut t, &[set(ch, manual(true))]).outputs, 1 << ch);
-            assert_eq!(t.backend().bus_outputs(), 1 << ch);
-            assert_eq!(step(&mut t, &[set(ch, manual(false))]).outputs, 0);
+    fn manual_on_off_each_digital_output() {
+        let mut r = rig(false);
+        let names: Vec<String> = (1..=8)
+            .map(|n| format!("do.ch{n}"))
+            .chain((1..=4).map(|n| format!("relay.ch{n}")))
+            .collect();
+        for name in &names {
+            let on = r.digital(name, manual(true));
+            r.step(&[on]);
+            assert_eq!(r.outputs_on(), [name.as_str()]);
+            assert_eq!(r.task.backend().bus_output(r.id(name).index()), 1);
+            let off = r.digital(name, manual(false));
+            r.step(&[off]);
+            assert!(r.outputs_on().is_empty());
         }
     }
 
@@ -193,11 +451,13 @@ mod tests {
             (1.0, 50),
             (0.5, 100),
         ] {
-            let s = toggle::setting(hz, RATE_HZ);
-            assert_eq!(s.half_period_cycles, half, "{hz} Hz");
+            let setting = toggle::setting(hz, RATE_HZ);
+            assert_eq!(setting.half_period_cycles, half, "{hz} Hz");
 
+            let mut r = rig(false);
             let n = half as usize * 8;
-            let levels = trace(set(2, s.mode()), 2, n);
+            let command = r.digital("do.ch3", setting.mode());
+            let levels = r.trace(command, "do.ch3", n);
             // High first, for exactly `half` cycles, then alternating.
             assert!(levels[0], "{hz} Hz starts high");
             let expected: Vec<usize> = (1..8).map(|k| k * half as usize).collect();
@@ -208,175 +468,406 @@ mod tests {
     }
 
     #[test]
-    fn several_channels_toggle_independently() {
-        let mut t = task(false);
-        step(&mut t, &[set(0, toggle::setting(50.0, RATE_HZ).mode())]);
-        step(&mut t, &[]);
-        // Channel 7 enters toggle two cycles after channel 0: own phase.
-        let s = step(&mut t, &[set(7, toggle::setting(25.0, RATE_HZ).mode())]);
-        let mut ch0 = vec![s.outputs & 1 != 0];
-        let mut ch7 = vec![s.outputs & 0x80 != 0];
+    fn several_outputs_toggle_independently() {
+        let mut r = rig(false);
+        let first = r.digital("do.ch1", toggle_at(50.0));
+        r.step(&[first]);
+        r.step(&[]);
+        // Channel 8 enters toggle two cycles after channel 1: own phase.
+        let second = r.digital("do.ch8", toggle_at(25.0));
+        r.step(&[second]);
+        let (mut ch1, mut ch8) = (vec![r.on("do.ch1")], vec![r.on("do.ch8")]);
         for _ in 0..7 {
-            let s = step(&mut t, &[]);
-            ch0.push(s.outputs & 1 != 0);
-            ch7.push(s.outputs & 0x80 != 0);
+            r.step(&[]);
+            ch1.push(r.on("do.ch1"));
+            ch8.push(r.on("do.ch8"));
         }
-        assert_eq!(ch0, [true, false, true, false, true, false, true, false]);
-        assert_eq!(ch7, [true, true, false, false, true, true, false, false]);
+        assert_eq!(ch1, [true, false, true, false, true, false, true, false]);
+        assert_eq!(ch8, [true, true, false, false, true, true, false, false]);
     }
 
     #[test]
     fn reentering_toggle_restarts_phase_high() {
-        let mode = toggle::setting(10.0, RATE_HZ).mode();
-        let mut t = task(false);
-        step(&mut t, &[set(1, mode)]);
+        let mut r = rig(false);
+        let command = r.digital("do.ch2", toggle_at(10.0));
+        r.step(&[command]);
         for _ in 0..6 {
-            step(&mut t, &[]);
+            r.step(&[]);
         }
         // Cycle 7 would be low; re-entering makes it high again.
-        assert_eq!(step(&mut t, &[set(1, mode)]).outputs, 0b10);
+        r.step(&[command]);
+        assert_eq!(r.outputs_on(), ["do.ch2"]);
     }
 
     #[test]
     fn back_to_manual_off_stops_toggling() {
-        let mut t = task(false);
-        step(&mut t, &[set(4, toggle::setting(50.0, RATE_HZ).mode())]);
-        let s = step(&mut t, &[set(4, manual(false))]);
-        assert_eq!(s.outputs, 0);
-        assert_eq!(s.modes[4], manual(false));
+        let mut r = rig(false);
+        let (start, stop) = (
+            r.digital("do.ch5", toggle_at(50.0)),
+            r.digital("do.ch5", manual(false)),
+        );
+        r.step(&[start]);
+        r.step(&[stop]);
+        assert_eq!(r.mode("do.ch5"), manual(false));
         for _ in 0..10 {
-            assert_eq!(step(&mut t, &[]).outputs, 0);
+            assert!(r.outputs_on().is_empty());
+            r.step(&[]);
         }
     }
 
     #[test]
-    fn all_off_clears_every_mode() {
-        let mut t = task(false);
-        let cmds: Vec<Command> = (0..8u8)
-            .map(|ch| {
-                if ch % 2 == 0 {
-                    set(ch, manual(true))
-                } else {
-                    set(ch, toggle::setting(1.0, RATE_HZ).mode())
-                }
-            })
-            .collect();
-        assert_eq!(step(&mut t, &cmds).outputs, 0xff);
-        let s = step(&mut t, &[Command::AllOff]);
-        assert_eq!(s.outputs, 0);
-        assert_eq!(s.modes, [manual(false); CHANNELS]);
+    fn relay_toggle_is_slowed_to_its_limit() {
+        // The EL2624 catalogue entry limits toggling to 1 Hz: 50 cycles
+        // per half period at 100 Hz.
+        let mut r = rig(false);
+        let fast = r.digital("relay.ch1", toggle_at(50.0));
+        let levels = r.trace(fast, "relay.ch1", 200);
+        assert_eq!(edges(&levels), [50, 100, 150]);
+        // The snapshot shows the mode in effect, not the one requested.
+        assert_eq!(
+            r.mode("relay.ch1"),
+            OutputMode::Toggle {
+                half_period_cycles: 50
+            }
+        );
+        // A slower request is left alone, and manual switching is not
+        // limited.
+        let slow = r.digital("relay.ch1", toggle_at(0.25));
+        r.step(&[slow]);
+        assert_eq!(
+            r.mode("relay.ch1"),
+            OutputMode::Toggle {
+                half_period_cycles: 200
+            }
+        );
+        // An unlimited output keeps the fast request.
+        let fast = r.digital("do.ch1", toggle_at(50.0));
+        r.step(&[fast]);
+        assert_eq!(
+            r.mode("do.ch1"),
+            OutputMode::Toggle {
+                half_period_cycles: 1
+            }
+        );
+    }
+
+    #[test]
+    fn analog_output_is_commanded_in_engineering_units() {
+        let mut r = rig(true);
+        let command = r.analog("ao.ch1.value", 5.0);
+        r.step(&[command]);
+        assert_eq!(r.raw("ao.ch1.value"), 16384);
+        assert!((r.eng("ao.ch1.value") - 5.0).abs() < 0.001);
+        assert_eq!(
+            r.task.backend().bus_output(r.id("ao.ch1.value").index()),
+            16384
+        );
+        // The value holds, and the looped-back input reads it a cycle
+        // later, in volts.
+        assert_eq!(r.raw("ai.ch1.value"), 0);
+        r.step(&[]);
+        assert_eq!(r.raw("ao.ch1.value"), 16384);
+        assert!((r.eng("ai.ch1.value") - 5.0).abs() < 0.001);
+        assert_eq!(r.raw("ao.ch2.value"), 0);
+    }
+
+    #[test]
+    fn analog_output_is_clamped_to_its_range() {
+        let mut r = rig(false);
+        for (volts, raw) in [
+            (12.0, 32767),
+            (-3.0, 0),
+            (f32::INFINITY, 32767),
+            (10.0, 32767),
+        ] {
+            let command = r.analog("ao.ch2.value", volts);
+            r.step(&[command]);
+            assert_eq!(r.raw("ao.ch2.value"), raw, "{volts} V");
+        }
+        assert_eq!(r.snap.rejected_commands, 0);
+    }
+
+    #[test]
+    fn rescaled_output_is_commanded_in_the_new_unit() {
+        let text = bus_text().replace(
+            "name = \"ao\"\n",
+            "name = \"ao\"\n[slave.signal.\"ch1.value\"]\nname = \"flow\"\n\
+             scale = { raw = [0, 32767], eng = [0.0, 500.0], unit = \"sccm\" }\n",
+        );
+        let text = text.replace("ao.ch1.value", "ao.flow");
+        let mut r = rig_from(&text, true);
+        let command = r.analog("ao.flow", 125.0);
+        r.step(&[command]);
+        // A quarter of full scale: 2.5 V on the wire.
+        assert_eq!(r.raw("ao.flow"), 8192);
+        r.step(&[]);
+        assert!((r.eng("ao.flow") - 125.0).abs() < 0.01);
+        assert!((r.eng("ai.ch1.value") - 2.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn inputs_are_scaled() {
+        let mut r = rig(false);
+        let tc = r.id("tc.ch1.value").index();
+        r.task.backend_mut().force_input(tc, Some(281));
+        r.step(&[]);
+        assert_eq!(r.raw("tc.ch1.value"), 281);
+        assert!((r.eng("tc.ch1.value") - 28.1).abs() < 1e-3);
+        // Digital signals and status bits read the same raw and scaled.
+        assert_eq!(r.eng("tc.ch1.error"), 0.0);
+    }
+
+    #[test]
+    fn input_is_invalid_while_a_fault_bit_is_set() {
+        let mut r = rig(false);
+        r.step(&[]);
+        assert!(r.valid("tc.ch3.value"));
+        let error = r.id("tc.ch3.error").index();
+        r.task.backend_mut().force_input(error, Some(1));
+        r.step(&[]);
+        assert!(!r.valid("tc.ch3.value"));
+        // Only that channel, and the status bit itself stays valid.
+        assert!(r.valid("tc.ch4.value"));
+        assert!(r.valid("tc.ch3.error"));
+        let state = r.id("tc.ch3.txpdo_state").index();
+        r.task.backend_mut().force_input(error, None);
+        r.task.backend_mut().force_input(state, Some(1));
+        r.step(&[]);
+        assert!(!r.valid("tc.ch3.value"));
+        r.task.backend_mut().force_input(state, None);
+        r.step(&[]);
+        assert!(r.valid("tc.ch3.value"));
+    }
+
+    /// A backend whose working counter can be made incomplete.
+    struct Flaky {
+        sim: SimBackend,
+        wkc_ok: bool,
+    }
+
+    impl IoBackend for Flaky {
+        fn receive(&mut self) {
+            self.sim.receive();
+        }
+        fn read_inputs(&self, image: &mut [i32]) {
+            self.sim.read_inputs(image);
+        }
+        fn write_outputs(&mut self, image: &[i32]) {
+            self.sim.write_outputs(image);
+        }
+        fn send(&mut self) {
+            self.sim.send();
+        }
+        fn bus_state(&self) -> BusState {
+            BusState {
+                wkc_ok: self.wkc_ok,
+                ..self.sim.bus_state()
+            }
+        }
+    }
+
+    #[test]
+    fn every_input_is_invalid_without_process_data() {
+        let bus = resolve("test.toml", &bus_text(), &Catalogue::builtin().unwrap()).unwrap();
+        let backend = Flaky {
+            sim: SimBackend::new(&bus, true),
+            wkc_ok: false,
+        };
+        let mut task = CyclicTask::new(backend, &bus, RATE_HZ);
+        let mut snap = Snapshot::new(bus.signals.len());
+        task.step([], CycleStats::default(), &mut snap);
+        for (signal, valid) in bus.signals.iter().zip(&snap.valid) {
+            let is_output = signal.direction == Direction::Output;
+            assert_eq!(*valid, is_output, "{}", signal.name);
+        }
+        task.backend_mut().wkc_ok = true;
+        task.step([], CycleStats::default(), &mut snap);
+        assert!(snap.valid.iter().all(|v| *v));
+    }
+
+    #[test]
+    fn all_off_returns_every_output_to_its_safe_value() {
+        let mut r = rig(false);
+        let commands = [
+            r.digital("do.ch1", manual(true)),
+            r.digital("do.ch2", toggle_at(1.0)),
+            r.digital("relay.ch4", manual(true)),
+            r.analog("ao.ch1.value", 7.5),
+        ];
+        r.step(&commands);
+        assert_eq!(r.outputs_on(), ["do.ch1", "do.ch2", "relay.ch4"]);
+        assert_ne!(r.raw("ao.ch1.value"), 0);
+        let s = r.step(&[Command::AllOff]);
+        assert!(s.raw.iter().all(|raw| *raw == 0));
+        assert!(s.modes.iter().all(|m| *m == manual(false)));
     }
 
     #[test]
     fn commands_apply_in_order_within_a_cycle() {
-        let mut t = task(false);
-        let s = step(
-            &mut t,
-            &[set(0, manual(true)), Command::AllOff, set(1, manual(true))],
-        );
-        assert_eq!(s.outputs, 0b10);
+        let mut r = rig(false);
+        let commands = [
+            r.digital("do.ch1", manual(true)),
+            Command::AllOff,
+            r.digital("do.ch2", manual(true)),
+        ];
+        r.step(&commands);
+        assert_eq!(r.outputs_on(), ["do.ch2"]);
     }
 
     #[test]
-    fn invalid_commands_are_harmless() {
-        let mut t = task(false);
-        let s = step(
-            &mut t,
-            &[
-                set(8, manual(true)),
-                set(255, manual(true)),
-                set(
-                    3,
-                    OutputMode::Toggle {
-                        half_period_cycles: 0,
-                    },
-                ),
-            ],
-        );
-        assert_eq!(s.outputs, 0b1000);
-        // Half period 0 behaves as 1.
-        assert_eq!(step(&mut t, &[]).outputs, 0);
-        assert_eq!(step(&mut t, &[]).outputs, 0b1000);
+    fn bad_commands_are_counted_and_harmless() {
+        let mut r = rig(false);
+        let on = manual(true);
+        let commands = [
+            // Unknown signal.
+            Command::SetDigital {
+                signal: SignalId(9999),
+                mode: on,
+            },
+            Command::SetAnalog {
+                signal: SignalId(9999),
+                value: 1.0,
+            },
+            // An input.
+            r.digital("di.ch1", on),
+            r.analog("ai.ch1.value", 1.0),
+            // The wrong kind.
+            r.digital("ao.ch1.value", on),
+            r.analog("do.ch1", 1.0),
+            // Not a number.
+            r.analog("ao.ch1.value", f32::NAN),
+            // Accepted: half period 0 behaves as 1.
+            r.digital(
+                "do.ch4",
+                OutputMode::Toggle {
+                    half_period_cycles: 0,
+                },
+            ),
+        ];
+        r.step(&commands);
+        assert_eq!(r.snap.rejected_commands, 7);
+        assert_eq!(r.outputs_on(), ["do.ch4"]);
+        assert_eq!(r.raw("ao.ch1.value"), 0);
+        r.step(&[]);
+        assert!(r.outputs_on().is_empty());
+        r.step(&[]);
+        assert_eq!(r.outputs_on(), ["do.ch4"]);
+        assert_eq!(r.snap.rejected_commands, 7);
     }
 
     #[test]
     fn loopback_inputs_follow_outputs_one_cycle_late() {
-        let mut t = task(true);
-        let s = step(&mut t, &[set(5, manual(true))]);
-        assert_eq!((s.outputs, s.inputs), (0b10_0000, 0));
-        let s = step(&mut t, &[set(5, manual(false))]);
-        assert_eq!((s.outputs, s.inputs), (0, 0b10_0000));
-        assert_eq!(step(&mut t, &[]).inputs, 0);
+        let mut r = rig(true);
+        let (on, off) = (
+            r.digital("do.ch6", manual(true)),
+            r.digital("do.ch6", manual(false)),
+        );
+        r.step(&[on]);
+        assert_eq!((r.on("do.ch6"), r.on("di.ch6")), (true, false));
+        r.step(&[off]);
+        assert_eq!((r.on("do.ch6"), r.on("di.ch6")), (false, true));
+        r.step(&[]);
+        assert!(!r.on("di.ch6"));
     }
 
     #[test]
     fn loopback_follows_fastest_toggle() {
-        let mut t = task(true);
-        let first = step(&mut t, &[set(6, toggle::setting(50.0, RATE_HZ).mode())]);
-        let mut prev_out = first.outputs;
+        let mut r = rig(true);
+        let command = r.digital("do.ch7", toggle_at(50.0));
+        r.step(&[command]);
+        let mut previous = r.on("do.ch7");
         for _ in 0..10 {
-            let s = step(&mut t, &[]);
-            assert_eq!(s.inputs, prev_out);
-            prev_out = s.outputs;
+            r.step(&[]);
+            assert_eq!(r.on("di.ch7"), previous);
+            previous = r.on("do.ch7");
         }
     }
 
     #[test]
     fn shutdown_step_ignores_modes() {
-        let mut t = task(false);
-        step(
-            &mut t,
-            &[
-                set(0, manual(true)),
-                set(1, toggle::setting(50.0, RATE_HZ).mode()),
-            ],
-        );
-        let s = t.shutdown_step(CycleStats::default());
-        assert_eq!(s.outputs, 0);
-        assert_eq!(t.backend().bus_outputs(), 0);
+        let mut r = rig(false);
+        let commands = [
+            r.digital("do.ch1", manual(true)),
+            r.digital("do.ch2", toggle_at(50.0)),
+            r.analog("ao.ch2.value", 10.0),
+        ];
+        r.step(&commands);
+        r.task.shutdown_step(CycleStats::default(), &mut r.snap);
+        assert!(r.snap.raw.iter().all(|raw| *raw == 0));
+        for n in 0..r.bus.signals.len() {
+            assert_eq!(r.task.backend().bus_output(n), 0);
+        }
     }
 
     #[test]
     fn cycle_counter_and_timing_pass_through() {
-        let mut t = task(false);
+        let mut r = rig(false);
         let timing = CycleStats {
             overruns: 7,
             ..CycleStats::default()
         };
         for n in 0..3 {
-            assert_eq!(t.next_cycle(), n);
-            let s = t.step([], timing);
-            assert_eq!(s.cycle, n);
-            assert_eq!(s.timing, timing);
+            assert_eq!(r.task.next_cycle(), n);
+            r.task.step([], timing, &mut r.snap);
+            assert_eq!(r.snap.cycle, n);
+            assert_eq!(r.snap.timing, timing);
         }
     }
 
     #[test]
-    fn drop_writes_outputs_off() {
-        /// Records (number of sends, last bits sent).
-        struct Rec(std::rc::Rc<std::cell::Cell<(u8, u8)>>, u8);
-        impl IoBackend for Rec {
+    fn a_snapshot_of_the_wrong_size_is_tolerated() {
+        let mut r = rig(false);
+        let mut short = Snapshot::new(3);
+        let on = r.digital("do.ch2", manual(true));
+        r.task.step([on], CycleStats::default(), &mut short);
+        assert_eq!(&short.raw[..], [0, 1, 0]);
+        let mut long = Snapshot::new(r.bus.signals.len() + 5);
+        r.task.step([], CycleStats::default(), &mut long);
+        assert_eq!(long.cycle, 1);
+    }
+
+    #[test]
+    fn drop_writes_safe_values() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        /// Records every image sent.
+        struct Recorder {
+            sent: Rc<RefCell<Vec<Vec<i32>>>>,
+            pending: Vec<i32>,
+        }
+        impl IoBackend for Recorder {
             fn receive(&mut self) {}
-            fn inputs(&self) -> u8 {
-                0
-            }
-            fn set_outputs(&mut self, bits: u8) {
-                self.1 = bits;
+            fn read_inputs(&self, _: &mut [i32]) {}
+            fn write_outputs(&mut self, image: &[i32]) {
+                self.pending = image.to_vec();
             }
             fn send(&mut self) {
-                let (sends, _) = self.0.get();
-                self.0.set((sends + 1, self.1));
+                self.sent.borrow_mut().push(self.pending.clone());
             }
-            fn bus_state(&self) -> vc_api::BusState {
-                vc_api::BusState::default()
+            fn bus_state(&self) -> BusState {
+                BusState::default()
             }
         }
 
-        let bus = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
-        let mut t = CyclicTask::new(Rec(bus.clone(), 0));
-        t.step([set(0, manual(true))], CycleStats::default());
-        assert_eq!(bus.get(), (1, 1));
-        drop(t);
-        assert_eq!(bus.get(), (2, 0));
+        let r = rig(false);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let recorder = Recorder {
+            sent: Rc::clone(&sent),
+            pending: Vec::new(),
+        };
+        let mut task = CyclicTask::new(recorder, &r.bus, RATE_HZ);
+        let mut snap = Snapshot::new(r.bus.signals.len());
+        let commands = [
+            r.digital("do.ch1", manual(true)),
+            r.analog("ao.ch1.value", 10.0),
+        ];
+        task.step(commands, CycleStats::default(), &mut snap);
+        let (out, ao) = (r.id("do.ch1").index(), r.id("ao.ch1.value").index());
+        assert_eq!(sent.borrow().len(), 1);
+        assert_eq!((sent.borrow()[0][out], sent.borrow()[0][ao]), (1, 32767));
+        drop(task);
+        assert_eq!(sent.borrow().len(), 2);
+        assert!(sent.borrow()[1].iter().all(|raw| *raw == 0));
     }
 }

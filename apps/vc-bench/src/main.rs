@@ -9,8 +9,8 @@ mod app;
 mod args;
 
 use anyhow::{Context, Result, anyhow};
-use vc_api::local;
-use vc_io::{IoBackend, SimBackend, SimConfig};
+use vc_api::goal1::local;
+use vc_io::goal1::{IoBackend, SimBackend, SimConfig};
 use vc_rt::RunnerConfig;
 
 use crate::app::BenchApp;
@@ -30,7 +30,8 @@ fn main() -> Result<()> {
     let config = RunnerConfig::default();
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
     let (client, core) = local::link(COMMAND_CAPACITY);
-    let runner = vc_rt::spawn(backend, core, config).context("starting the cyclic thread")?;
+    let runner =
+        vc_rt::goal1::spawn(backend, core, config).context("starting the cyclic thread")?;
     let app = BenchApp::new(client, Some(runner), backend_label, cycle_rate_hz);
 
     let options = eframe::NativeOptions {

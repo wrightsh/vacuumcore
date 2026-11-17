@@ -262,60 +262,56 @@ to = "ai.ch1.value"
 
 ### Process image
 
-In `vc-io`:
+The process image is one raw `i32` per signal of the resolved bus, indexed
+like its `signals`. In `vc-io`:
 
 ```rust
-struct SignalId(u16);                     // index into the layout
-
-struct SignalInfo {
-    name: String,                         // startup-time data, never touched in the loop
-    direction: Direction,
-    raw_type: RawType,
-    scale: Option<Scale>,                 // analog only
-    fault_bits: SmallList<SignalId>,
-    limits: Limits,
-}
-
-struct ImageLayout { signals: Vec<SignalInfo> }      // built once
-struct Image { raw: Box<[i32]>, valid: Box<[bool]> } // allocated once
-
 trait IoBackend {
     fn receive(&mut self);
-    fn read_inputs(&self, image: &mut Image);
-    fn write_outputs(&mut self, image: &Image);
+    fn read_inputs(&self, image: &mut [i32]);   // fills input slots only
+    fn write_outputs(&mut self, image: &[i32]); // takes output slots only
     fn send(&mut self);
     fn bus_state(&self) -> BusState;
 }
+
+fn describe(bus: &ResolvedBus) -> IoDescription;
 ```
 
 - Every signal's raw value is held as an `i32`, whatever its width on the
   wire. The backend does the bit and byte packing.
+- There is no separate layout type: backends and the cyclic task are both
+  built from the `ResolvedBus`, and each keeps what it needs per signal.
 - Scaling is linear, two points, computed in `f32` in the cyclic task:
   inputs raw → engineering after `read_inputs`, outputs engineering → raw
-  (clamped to the raw range) before `write_outputs`. It runs in the cyclic
-  task because devices in Goal 4 will work in engineering units there.
-- An input is `valid` when the working counter is complete and none of its
+  (clamped to the scale's raw range) when the command is applied. It runs
+  in the cyclic task because devices in Goal 4 will work in engineering
+  units there.
+- An input is valid when the working counter is complete and none of its
   fault bits is set. This also settles the note left by step 1.6 about
   stale inputs: they are shown as invalid, with the last value greyed.
-- All sizes are fixed after startup. Nothing in the loop allocates.
+- All sizes are fixed after startup. Nothing in the loop allocates; a test
+  runs the cycle under an allocator that counts violations.
 
 ### API types (in `vc-api`)
 
 ```rust
+struct SignalId(u16);                     // index into the description and the snapshot
+
 enum Command {
     SetDigital { signal: SignalId, mode: OutputMode },   // Manual / Toggle as today
     SetAnalog  { signal: SignalId, value: f32 },         // engineering units, clamped
     AllOff,                                              // every output to its safe value
 }
 
-struct IoDescription { signals: Vec<SignalDescription> } // names, units, ranges, kinds; sent once
+struct IoDescription { slaves, signals }  // names, kinds, units, ranges, toggle limits; sent once
 
-struct Snapshot {
+struct Snapshot {             // every slice has one element per signal
     cycle: u64,
-    raw: Box<[i32]>,          // one per signal
-    eng: Box<[f32]>,          // analog signals; raw as f32 otherwise
+    raw: Box<[i32]>,
+    eng: Box<[f32]>,          // equal to raw where there is no scale
     valid: Box<[bool]>,
-    modes: Box<[OutputMode]>, // digital outputs
+    modes: Box<[OutputMode]>, // the mode in effect; meaningful for digital outputs
+    rejected_commands: u64,
     bus: BusState,
     timing: CycleStats,
 }
@@ -324,15 +320,21 @@ struct Snapshot {
 - The description crosses once, when the link is made; snapshots carry
   values only. This is the shape Goal 3 will put on a socket.
 - `Snapshot` is no longer `Copy`. The three `triple_buffer` slots are
-  allocated at startup and the cyclic task fills its slot in place, so
-  publishing still does not allocate. `CyclicTask::step` writes into a
-  `&mut Snapshot` instead of returning one.
-- Commands that name an unknown signal, an input, or the wrong kind are
-  ignored and counted; the count is in the snapshot.
-- `BusState` gains per-slave AL state so the panel can show which slice is
-  not in OP.
-- Toggle requests on a signal with `max_toggle_hz` are clamped, and the
-  panel shows the actual frequency as it does today.
+  allocated at startup and the cyclic task fills its slot in place
+  (`CoreEnd::exchange`), so publishing still does not allocate.
+- Commands that name an unknown signal, an input, or the wrong kind, and
+  analog values that are not a number, are ignored and counted in
+  `rejected_commands`.
+- A toggle request faster than a signal's `max_toggle_hz` is slowed to it
+  in the cyclic task. The snapshot carries the mode in effect, so the panel
+  shows the actual frequency as it does today.
+- Per-slave AL state in `BusState` is added with the IgH backend in step
+  2.5, where the data comes from.
+
+While the panel (2.4) and the IgH backend (2.5) are still on the Goal 1
+types, those live on in `goal1` modules of `vc-api`, `vc-io`, and `vc-rt`.
+Each of those two steps moves its user across; the modules are deleted when
+the second one lands.
 
 ### IgH backend
 
@@ -350,8 +352,9 @@ struct Snapshot {
 ### Simulator
 
 Built from the same resolved bus. Outputs feed inputs through the
-`[[sim.link]]` entries, digital or analog (engineering value converted
-through both scalings). Unlinked analog inputs hold a configurable constant;
+`[[sim.link]]` entries, digital or analog. An analog link converts through the two
+terminals' catalogue scalings, so it carries the voltage whatever units the
+bus file gives the signals. Unlinked analog inputs hold a configurable constant;
 a status bit can be forced from the command line to exercise the invalid
 display.
 
@@ -384,10 +387,10 @@ bus order.
   *Check:* unit tests; the EL1008 and EL2008 catalogue entries resolve to
   the same layout as the statics in `vc_ethercat::terminal`; each kind of
   bad file produces a specific error.
-- [ ] **2.3 Process image and core loop on the simulator.** `Image`,
-  `ImageLayout`, scaling, the new `IoBackend`, `Command`, `Snapshot`,
+- [ ] **2.3 Process image and core loop on the simulator.** The process
+  image, scaling, the new `IoBackend`, `Command`, `Snapshot`,
   `IoDescription`, `CyclicTask` over the image, `SimBackend` from a
-  resolved bus.
+  resolved bus. Code written; in review.
   *Check:* the Goal 1 toggle, mode, `AllOff`, and loopback tests pass in
   their new form; new tests for scaling round trips, clamping, validity,
   analog loopback, and an allocation check on `step`.
@@ -412,9 +415,9 @@ bus order.
   `docs/decisions.md`.
 
 Decisions to record in `docs/decisions.md` as the steps land: the
-the image and snapshot shape (2.3); scaling in the cyclic task (2.3).
-Already recorded: strict bus matching (D19), the `vc-config` crate and its
-file formats (D20).
+none outstanding. Already recorded: strict bus matching (D19), the
+`vc-config` crate and its file formats (D20), the process image, snapshot
+shape, and scaling in the cyclic task (D21).
 
 ## Acceptance criteria
 

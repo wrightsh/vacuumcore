@@ -1,0 +1,130 @@
+use crate::{BusState, CycleStats, OutputMode};
+
+/// A signal on the bus: an index into [`IoDescription::signals`] and into
+/// the per-signal slices of a [`Snapshot`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SignalId(pub u16);
+
+impl SignalId {
+    pub fn index(self) -> usize {
+        usize::from(self.0)
+    }
+}
+
+/// Direction of a signal, seen from VacuumCore.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Input,
+    Output,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignalKind {
+    /// On or off.
+    Digital,
+    /// A number in engineering units.
+    Analog,
+}
+
+/// What a client needs to know about one signal to show and command it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignalDescription {
+    /// `<slave name>.<signal name>`, unique on the bus.
+    pub name: String,
+    /// Index into [`IoDescription::slaves`].
+    pub slave: usize,
+    pub direction: Direction,
+    pub kind: SignalKind,
+    /// Engineering unit of an analog signal; empty when it has none.
+    pub unit: String,
+    /// Lowest and highest engineering value of an analog signal. An analog
+    /// output command outside it is clamped.
+    pub range: Option<(f32, f32)>,
+    /// Fastest toggle a digital output accepts; faster requests are
+    /// slowed to it.
+    pub max_toggle_hz: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlaveDescription {
+    /// Ring position, counting from 0 at the master.
+    pub position: u16,
+    pub name: String,
+    /// Terminal type, e.g. `EL3062`.
+    pub terminal: String,
+}
+
+/// The bus as configured. It does not change while the cyclic task runs,
+/// so it crosses to the client once.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IoDescription {
+    pub slaves: Vec<SlaveDescription>,
+    pub signals: Vec<SignalDescription>,
+}
+
+impl IoDescription {
+    /// The signal called `name`.
+    pub fn signal(&self, name: &str) -> Option<SignalId> {
+        let n = self.signals.iter().position(|s| s.name == name)?;
+        u16::try_from(n).ok().map(SignalId)
+    }
+}
+
+/// A request from a client to the cyclic task. A command that names an
+/// unknown signal, an input, or a signal of the wrong kind is ignored and
+/// counted in [`Snapshot::rejected_commands`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    /// Set the mode of a digital output. Entering toggle mode always
+    /// starts a fresh phase, high first.
+    SetDigital { signal: SignalId, mode: OutputMode },
+    /// Set an analog output, in engineering units. Clamped to the signal's
+    /// range; a value that is not a number is rejected.
+    SetAnalog { signal: SignalId, value: f32 },
+    /// Every output to its safe value.
+    AllOff,
+}
+
+/// The state of the I/O at the end of one cycle, published every cycle.
+/// Every slice has one element per signal, indexed by [`SignalId`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Snapshot {
+    /// Cycle number, counting from 0.
+    pub cycle: u64,
+    /// Raw value: as read for inputs, as written for outputs. Digital
+    /// signals are 0 or 1.
+    pub raw: Box<[i32]>,
+    /// The value in engineering units. Equal to `raw` for digital signals
+    /// and for analog signals without a scale.
+    pub eng: Box<[f32]>,
+    /// False for an input whose value should not be trusted: process data
+    /// was not exchanged this cycle, or the terminal flags the channel.
+    /// Always true for outputs.
+    pub valid: Box<[bool]>,
+    /// The mode in effect for each digital output, after any toggle limit.
+    /// `Manual { on: false }` for every other signal.
+    pub modes: Box<[OutputMode]>,
+    /// Commands ignored since the task started.
+    pub rejected_commands: u64,
+    pub bus: BusState,
+    pub timing: CycleStats,
+}
+
+impl Snapshot {
+    /// An all-zero snapshot for a bus with `signals` signals. This is the
+    /// only place the slices are allocated.
+    pub fn new(signals: usize) -> Self {
+        Self {
+            raw: vec![0; signals].into(),
+            eng: vec![0.0; signals].into(),
+            valid: vec![false; signals].into(),
+            modes: vec![OutputMode::default(); signals].into(),
+            ..Self::default()
+        }
+    }
+
+    /// The signal is a digital signal that is on.
+    pub fn is_on(&self, signal: SignalId) -> bool {
+        self.raw.get(signal.index()).is_some_and(|raw| *raw != 0)
+    }
+}

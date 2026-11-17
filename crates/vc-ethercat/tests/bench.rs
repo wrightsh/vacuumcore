@@ -11,7 +11,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use vc_ethercat::IghBackend;
-use vc_io::IoBackend;
+use vc_io::goal1::IoBackend;
 
 const CYCLE: Duration = Duration::from_millis(10);
 

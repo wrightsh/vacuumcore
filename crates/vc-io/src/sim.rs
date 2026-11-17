@@ -1,97 +1,153 @@
 use vc_api::BusState;
+use vc_config::{Direction, ResolvedBus, Scale};
 
 use crate::IoBackend;
 
-/// Inputs the simulator generates on its own, independent of loopback.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum InputPattern {
-    /// All inputs low.
-    #[default]
-    None,
-    /// A fixed bit pattern.
-    Fixed(u8),
-    /// One input high at a time, moving to the next channel every
-    /// `cycles_per_step` cycles (0 is treated as 1).
-    Walking { cycles_per_step: u32 },
+/// How a linked input follows its output.
+#[derive(Clone, Debug)]
+enum Convert {
+    /// Same raw value.
+    Copy,
+    /// Through both terminals' catalogue scalings, which say what a raw
+    /// value is electrically: the output's raw value becomes volts, and
+    /// the input terminal turns those volts into its own raw value.
+    Scaled { from: Scale, to: Scale },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SimConfig {
-    /// Output n is wired to input n, as with the bench loopback harness.
-    pub loopback: bool,
-    /// ORed with the loopback inputs.
-    pub pattern: InputPattern,
+#[derive(Clone, Debug)]
+struct Link {
+    from: usize,
+    to: usize,
+    convert: Convert,
 }
 
-/// An in-memory bus that is always operational.
+/// An in-memory bus that is always operational, built from the same
+/// resolved bus as the real one.
 ///
+/// Inputs follow outputs through the bus file's `[[sim.link]]` entries.
 /// Like the real bus, outputs written in one cycle's `send` become visible
-/// as loopback inputs at the next cycle's `receive`.
+/// at linked inputs at the next cycle's `receive`. Unlinked inputs read 0
+/// unless forced.
 #[derive(Debug)]
 pub struct SimBackend {
-    config: SimConfig,
-    receives: u64,
-    inputs: u8,
-    pending_outputs: u8,
-    bus_outputs: u8,
+    is_input: Box<[bool]>,
+    /// Lowest and highest raw value each signal's type can carry.
+    range: Box<[(i32, i32)]>,
+    links: Box<[Link]>,
+    forced: Box<[Option<i32>]>,
+    inputs: Box<[i32]>,
+    pending: Box<[i32]>,
+    on_bus: Box<[i32]>,
+    slaves: u16,
 }
 
 impl SimBackend {
-    pub fn new(config: SimConfig) -> Self {
+    /// A simulated bus with every output at 0. With `loopback` false the
+    /// bus file's links are ignored and inputs do not follow outputs.
+    pub fn new(bus: &ResolvedBus, loopback: bool) -> Self {
+        let n = bus.signals.len();
+        let links = bus.sim_links.iter().filter(|_| loopback).map(|l| {
+            // The catalogue scale, not the bus file's override: an output
+            // rescaled to sccm still puts volts on the wire.
+            let electrical = |signal: usize| {
+                let slave = &bus.slaves[bus.signals[signal].slave];
+                let def = slave.terminal.signals.get(signal - slave.signals.start);
+                def.and_then(|d| d.scale.as_ref())
+            };
+            let convert = match (electrical(l.from), electrical(l.to)) {
+                (Some(from), Some(to)) => Convert::Scaled {
+                    from: from.clone(),
+                    to: to.clone(),
+                },
+                _ => Convert::Copy,
+            };
+            Link {
+                from: l.from,
+                to: l.to,
+                convert,
+            }
+        });
         Self {
-            config,
-            receives: 0,
-            inputs: 0,
-            pending_outputs: 0,
-            bus_outputs: 0,
+            is_input: bus
+                .signals
+                .iter()
+                .map(|s| s.direction == Direction::Input)
+                .collect(),
+            range: bus.signals.iter().map(|s| s.raw_type.range()).collect(),
+            links: links.collect(),
+            forced: vec![None; n].into(),
+            inputs: vec![0; n].into(),
+            pending: vec![0; n].into(),
+            on_bus: vec![0; n].into(),
+            slaves: u16::try_from(bus.slaves.len()).unwrap_or(u16::MAX),
         }
     }
 
-    /// The outputs as last sent onto the simulated bus.
-    pub fn bus_outputs(&self) -> u8 {
-        self.bus_outputs
-    }
-
-    fn pattern_inputs(&self) -> u8 {
-        match self.config.pattern {
-            InputPattern::None => 0,
-            InputPattern::Fixed(bits) => bits,
-            InputPattern::Walking { cycles_per_step } => {
-                let step = self.receives / u64::from(cycles_per_step.max(1));
-                1 << (step % 8)
+    /// Hold input `signal` at `raw` (clamped to its type) whatever its
+    /// link says, or release it with `None`. Takes effect at the next
+    /// `receive`. Ignored for outputs and unknown signals.
+    pub fn force_input(&mut self, signal: usize, raw: Option<i32>) {
+        if self.is_input.get(signal) == Some(&true) {
+            let (lo, hi) = self.range[signal];
+            self.forced[signal] = raw.map(|r| r.clamp(lo, hi));
+            if raw.is_none() {
+                // Back to 0 unless a link sets it at the next `receive`.
+                self.inputs[signal] = 0;
             }
         }
+    }
+
+    /// The raw value of output `signal` as last sent onto the simulated
+    /// bus; 0 for inputs and unknown signals.
+    pub fn bus_output(&self, signal: usize) -> i32 {
+        self.on_bus.get(signal).copied().unwrap_or(0)
     }
 }
 
 impl IoBackend for SimBackend {
     fn receive(&mut self) {
-        let loopback = if self.config.loopback {
-            self.bus_outputs
-        } else {
-            0
-        };
-        self.inputs = self.pattern_inputs() | loopback;
-        self.receives += 1;
+        for link in &self.links {
+            let out = self.on_bus[link.from];
+            let (lo, hi) = self.range[link.to];
+            let value = match &link.convert {
+                Convert::Copy => out,
+                Convert::Scaled { from, to } => to.to_raw(from.to_eng(out)),
+            };
+            self.inputs[link.to] = value.clamp(lo, hi);
+        }
+        for (input, forced) in self.inputs.iter_mut().zip(&self.forced) {
+            if let Some(raw) = forced {
+                *input = *raw;
+            }
+        }
     }
 
-    fn inputs(&self) -> u8 {
-        self.inputs
+    fn read_inputs(&self, image: &mut [i32]) {
+        let signals = self.inputs.iter().zip(&self.is_input);
+        for (slot, (value, is_input)) in image.iter_mut().zip(signals) {
+            if *is_input {
+                *slot = *value;
+            }
+        }
     }
 
-    fn set_outputs(&mut self, bits: u8) {
-        self.pending_outputs = bits;
+    fn write_outputs(&mut self, image: &[i32]) {
+        let signals = self.pending.iter_mut().zip(&self.is_input).zip(&self.range);
+        for (slot, ((pending, is_input), (lo, hi))) in image.iter().zip(signals) {
+            if !*is_input {
+                *pending = (*slot).clamp(*lo, *hi);
+            }
+        }
     }
 
     fn send(&mut self) {
-        self.bus_outputs = self.pending_outputs;
+        self.on_bus.copy_from_slice(&self.pending);
     }
 
     fn bus_state(&self) -> BusState {
         BusState {
             link_up: true,
-            // EK1100, EL1008, EL2008
-            slaves_responding: 3,
+            slaves_responding: self.slaves,
             al_states: BusState::AL_OP,
             wkc_ok: true,
         }
@@ -100,64 +156,142 @@ impl IoBackend for SimBackend {
 
 #[cfg(test)]
 mod tests {
+    use vc_config::{BENCH_CONFIG, Catalogue, resolve};
+
     use super::*;
 
-    fn cycle(sim: &mut SimBackend, out: u8) -> u8 {
-        sim.receive();
-        let inputs = sim.inputs();
-        sim.set_outputs(out);
-        sim.send();
-        inputs
+    fn bench() -> ResolvedBus {
+        resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap()
+    }
+
+    struct Rig {
+        bus: ResolvedBus,
+        sim: SimBackend,
+        image: Vec<i32>,
+    }
+
+    impl Rig {
+        fn new(bus: ResolvedBus, loopback: bool) -> Self {
+            Self {
+                sim: SimBackend::new(&bus, loopback),
+                image: vec![0; bus.signals.len()],
+                bus,
+            }
+        }
+
+        fn id(&self, name: &str) -> usize {
+            self.bus.signal(name).unwrap()
+        }
+
+        /// One cycle that writes `outputs`; returns nothing, read inputs
+        /// with `get`.
+        fn cycle(&mut self, outputs: &[(&str, i32)]) {
+            self.sim.receive();
+            self.sim.read_inputs(&mut self.image);
+            for (name, raw) in outputs {
+                let id = self.id(name);
+                self.image[id] = *raw;
+            }
+            self.sim.write_outputs(&self.image);
+            self.sim.send();
+        }
+
+        fn get(&self, name: &str) -> i32 {
+            self.image[self.id(name)]
+        }
     }
 
     #[test]
-    fn loopback_is_one_cycle_late() {
-        let mut sim = SimBackend::new(SimConfig {
-            loopback: true,
-            pattern: InputPattern::None,
-        });
-        assert_eq!(cycle(&mut sim, 0b0000_0101), 0);
-        assert_eq!(cycle(&mut sim, 0b1000_0000), 0b0000_0101);
-        assert_eq!(cycle(&mut sim, 0), 0b1000_0000);
-        assert_eq!(cycle(&mut sim, 0), 0);
+    fn digital_loopback_is_one_cycle_late() {
+        let mut rig = Rig::new(bench(), true);
+        rig.cycle(&[("do.ch1", 1), ("relay.ch3", 1)]);
+        assert_eq!((rig.get("di.ch1"), rig.get("di.ch7")), (0, 0));
+        rig.cycle(&[("do.ch1", 0)]);
+        assert_eq!((rig.get("di.ch1"), rig.get("di.ch7")), (1, 1));
+        rig.cycle(&[]);
+        assert_eq!((rig.get("di.ch1"), rig.get("di.ch7")), (0, 1));
+        // Unlinked inputs stay 0.
+        assert_eq!(rig.get("di.ch2"), 0);
     }
 
     #[test]
-    fn outputs_reach_bus_only_on_send() {
-        let mut sim = SimBackend::new(SimConfig::default());
-        sim.set_outputs(0xff);
-        assert_eq!(sim.bus_outputs(), 0);
-        sim.send();
-        assert_eq!(sim.bus_outputs(), 0xff);
-    }
-
-    #[test]
-    fn no_loopback_means_pattern_only() {
-        let mut sim = SimBackend::new(SimConfig {
-            loopback: false,
-            pattern: InputPattern::Fixed(0x30),
-        });
-        cycle(&mut sim, 0x0f);
-        assert_eq!(cycle(&mut sim, 0x0f), 0x30);
-    }
-
-    #[test]
-    fn walking_pattern() {
-        let mut sim = SimBackend::new(SimConfig {
-            loopback: false,
-            pattern: InputPattern::Walking { cycles_per_step: 2 },
-        });
-        let seen: Vec<u8> = (0..18).map(|_| cycle(&mut sim, 0)).collect();
-        assert_eq!(&seen[..6], &[1, 1, 2, 2, 4, 4]);
-        assert_eq!(&seen[14..], &[0x80, 0x80, 1, 1]);
-    }
-
-    #[test]
-    fn always_operational() {
-        assert!(
-            SimBackend::new(SimConfig::default())
-                .bus_state()
-                .is_operational()
+    fn analog_loopback_follows_the_voltage_not_the_bus_file_scale() {
+        // Channel 1's output is rescaled to sccm in the bus file. Half of
+        // full scale is still 5 V on the wire, so the input reads 5 V.
+        let text = BENCH_CONFIG.replace(
+            "name = \"ao\"\n",
+            "name = \"ao\"\n[slave.signal.\"ch1.value\"]\n\
+             scale = { raw = [0, 32767], eng = [0.0, 500.0], unit = \"sccm\" }\n",
         );
+        let bus = resolve("bench.toml", &text, &Catalogue::builtin().unwrap()).unwrap();
+        let mut rig = Rig::new(bus, true);
+        rig.cycle(&[("ao.ch1.value", 16384), ("ao.ch2.value", 32767)]);
+        rig.cycle(&[]);
+        assert_eq!(rig.get("ai.ch1.value"), 16384);
+        assert_eq!(rig.get("ai.ch2.value"), 32767);
+    }
+
+    #[test]
+    fn outputs_reach_the_bus_only_on_send_and_are_clamped_to_their_type() {
+        let mut rig = Rig::new(bench(), true);
+        let (ao, relay) = (rig.id("ao.ch1.value"), rig.id("relay.ch1"));
+        rig.image[ao] = 100_000;
+        rig.image[relay] = 7;
+        rig.sim.write_outputs(&rig.image);
+        assert_eq!(rig.sim.bus_output(ao), 0);
+        rig.sim.send();
+        assert_eq!(rig.sim.bus_output(ao), i32::from(i16::MAX));
+        assert_eq!(rig.sim.bus_output(relay), 1);
+        assert_eq!(rig.sim.bus_output(9999), 0);
+    }
+
+    #[test]
+    fn writing_an_input_slot_does_nothing() {
+        let mut rig = Rig::new(bench(), true);
+        rig.cycle(&[("di.ch2", 1)]);
+        rig.cycle(&[]);
+        assert_eq!(rig.get("di.ch2"), 0);
+    }
+
+    #[test]
+    fn no_loopback_means_inputs_do_not_follow() {
+        let mut rig = Rig::new(bench(), false);
+        rig.cycle(&[("do.ch1", 1)]);
+        rig.cycle(&[]);
+        assert_eq!(rig.get("di.ch1"), 0);
+    }
+
+    #[test]
+    fn forced_inputs_override_links_until_released() {
+        let mut rig = Rig::new(bench(), true);
+        let (error, di1, do1) = (rig.id("tc.ch3.error"), rig.id("di.ch1"), rig.id("do.ch1"));
+        rig.sim.force_input(error, Some(5));
+        rig.sim.force_input(di1, Some(1));
+        rig.sim.force_input(do1, Some(1));
+        rig.cycle(&[]);
+        assert_eq!((rig.get("tc.ch3.error"), rig.get("di.ch1")), (1, 1));
+        assert_eq!(rig.sim.bus_output(do1), 0);
+        rig.sim.force_input(di1, None);
+        rig.sim.force_input(error, None);
+        rig.cycle(&[]);
+        assert_eq!((rig.get("tc.ch3.error"), rig.get("di.ch1")), (0, 0));
+    }
+
+    #[test]
+    fn short_images_are_tolerated() {
+        let mut sim = SimBackend::new(&bench(), true);
+        let mut image = [1; 3];
+        sim.receive();
+        sim.read_inputs(&mut image);
+        sim.write_outputs(&image);
+        sim.send();
+        assert_eq!(sim.bus_output(0), 1);
+    }
+
+    #[test]
+    fn always_operational_with_every_slave() {
+        let state = SimBackend::new(&bench(), true).bus_state();
+        assert!(state.is_operational());
+        assert_eq!(state.slaves_responding, 7);
     }
 }

@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 vc-api.workspace = true
+vc-config.workspace = true
 
 [lints]
 workspace = true

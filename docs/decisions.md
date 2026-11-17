@@ -157,6 +157,30 @@ as TOML (Goal 2 step 2.2).**
   cannot write an arbitrary SDO.
 - The built-in bench description is `configs/bench.toml`.
 
+**D21 (2026-11-16) — Process image, snapshot shape, and where scaling
+runs (Goal 2 step 2.3).**
+- The process image is one raw `i32` per signal of the resolved bus.
+  `IoBackend` reads inputs into it and takes outputs from it; backends do
+  the packing. Both backends and the cyclic task are built from the
+  `ResolvedBus`, so there is no separate layout type.
+- Scaling runs in the cyclic task, in `f32`. Clients command analog
+  outputs in engineering units and the snapshot carries both raw and
+  engineering values.
+- A snapshot has one element per signal in each of its slices, sized when
+  the link is made. The cyclic task fills its triple-buffer slot in place.
+  Clients get an `IoDescription` once and address signals by index.
+- Toggle limits (`max_toggle_hz`) are enforced in the cyclic task, not
+  trusted to the client.
+- The simulator converts an analog link through the two terminals'
+  catalogue scalings, not the bus file's overrides: an output rescaled to
+  another unit still puts the same voltage on the wire.
+- The Goal 1 types stay in `goal1` modules until the panel (2.4) and the
+  IgH backend (2.5) have moved, so every step leaves the workspace
+  building and the bench panel working.
+- The no-allocation test uses `assert_no_alloc` (BSD-1-Clause) as a
+  dev-dependency of `vc-rt`. Writing a counting allocator ourselves would
+  need `unsafe` outside the places AGENTS.md allows.
+
 ## Open
 
 - **Q4 — API transport for Goal 3.** Unix socket with a compact binary

@@ -8,8 +8,9 @@ use eframe::egui::{
     self, Align, Button, Color32, DragValue, Grid, Layout, Response, RichText, Sense, Ui, Vec2,
     WidgetInfo,
 };
-use vc_api::local::ClientEnd;
-use vc_api::{BusState, CHANNELS, Command, OutputMode, Snapshot, toggle};
+use vc_api::goal1::local::ClientEnd;
+use vc_api::goal1::{CHANNELS, Command, Snapshot};
+use vc_api::{BusState, OutputMode, toggle};
 use vc_rt::RunnerHandle;
 
 const DEFAULT_HZ: f64 = 1.0;
@@ -301,8 +302,8 @@ mod tests {
 
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use vc_api::local;
-    use vc_io::{SimBackend, SimConfig};
+    use vc_api::goal1::local;
+    use vc_io::goal1::{SimBackend, SimConfig};
     use vc_rt::RunnerConfig;
 
     use super::*;
@@ -316,7 +317,7 @@ mod tests {
             loopback: true,
             ..SimConfig::default()
         });
-        let runner = vc_rt::spawn(sim, core, RunnerConfig::default()).unwrap();
+        let runner = vc_rt::goal1::spawn(sim, core, RunnerConfig::default()).unwrap();
         let app = BenchApp::new(client, Some(runner), "sim (loopback)".into(), RATE_HZ);
         Harness::builder()
             .with_size(Vec2::new(700.0, 520.0))
