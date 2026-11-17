@@ -1,16 +1,20 @@
-//! The bench panel: outputs, inputs, status bar.
+//! The bench panel: one group per slave, generated from the bus
+//! description, and a status bar.
 //!
 //! The panel reads the latest snapshot every frame and sends commands. It
-//! never touches the backend and never waits on the cyclic thread. Channels
-//! are numbered 1–8 on screen, as on the terminals; 0–7 in commands.
+//! never touches the backend and never waits on the cyclic thread. Nothing
+//! here knows a terminal type: what is drawn for a signal follows from its
+//! direction and kind.
 
 use eframe::egui::{
-    self, Align, Button, Color32, DragValue, Grid, Layout, Response, RichText, Sense, Ui, Vec2,
-    WidgetInfo,
+    self, Align, Button, CollapsingHeader, Color32, DragValue, Grid, Layout, Response, RichText,
+    ScrollArea, Sense, Slider, Ui, Vec2, WidgetInfo,
 };
-use vc_api::goal1::local::ClientEnd;
-use vc_api::goal1::{CHANNELS, Command, Snapshot};
-use vc_api::{BusState, OutputMode, toggle};
+use vc_api::local::ClientEnd;
+use vc_api::{
+    BusState, Command, Direction, IoDescription, OutputMode, SignalDescription, SignalId,
+    SignalKind, Snapshot, toggle,
+};
 use vc_rt::RunnerHandle;
 
 const DEFAULT_HZ: f64 = 1.0;
@@ -19,12 +23,18 @@ const INPUT_ON: Color32 = Color32::from_rgb(70, 190, 90);
 
 pub struct BenchApp {
     client: ClientEnd,
-    /// Dropped with the app; dropping it runs the all-off shutdown cycles.
+    /// Dropped with the app; dropping it runs the shutdown cycles.
     runner: Option<RunnerHandle>,
     backend_label: String,
     cycle_rate_hz: f64,
-    /// Frequency entered per channel, kept while in manual mode.
-    pub requested_hz: [f64; CHANNELS],
+    description: IoDescription,
+    /// Signal indices of each slave, in bus order.
+    by_slave: Vec<Vec<usize>>,
+    /// Toggle frequency entered per signal, kept while in manual mode.
+    pub requested_hz: Vec<f64>,
+    /// Analog setpoint entered per signal. `None` follows the value the
+    /// cyclic task reports, so the field is right after "All off".
+    setpoints: Vec<Option<f32>>,
     /// The snapshot shown in the current frame.
     pub snapshot: Snapshot,
     /// Last problem worth telling the operator about.
@@ -38,40 +48,64 @@ impl BenchApp {
         backend_label: String,
         cycle_rate_hz: f64,
     ) -> Self {
+        let description = client.description().clone();
+        let signals = description.signals.len();
+        let mut by_slave = vec![Vec::new(); description.slaves.len()];
+        for (n, signal) in description.signals.iter().enumerate() {
+            if let Some(slave) = by_slave.get_mut(signal.slave) {
+                slave.push(n);
+            }
+        }
         Self {
             client,
             runner,
             backend_label,
             cycle_rate_hz,
-            requested_hz: [DEFAULT_HZ; CHANNELS],
-            snapshot: Snapshot::default(),
+            description,
+            by_slave,
+            requested_hz: vec![DEFAULT_HZ; signals],
+            setpoints: vec![None; signals],
+            snapshot: Snapshot::new(signals),
             notice: None,
         }
     }
 
     /// Draw one frame. Separate from `eframe::App::ui` so tests can drive it.
     pub fn show(&mut self, ui: &mut Ui) {
-        self.snapshot = self.client.latest();
+        self.snapshot = self.client.latest().clone();
         if self.runner.as_ref().is_some_and(RunnerHandle::is_finished) {
             self.notice = Some("cyclic thread stopped; outputs are off".to_owned());
         }
 
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("Outputs");
             if ui.button("All off").clicked() {
-                self.send(Command::AllOff);
+                self.all_off();
             }
             ui.add_space(4.0);
-            self.outputs(ui);
-            ui.add_space(12.0);
-            ui.separator();
-            ui.heading("Inputs");
-            self.inputs(ui);
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                for slave in 0..self.by_slave.len() {
+                    self.slave(ui, slave);
+                }
+            });
         });
 
         // Repaint at display rate; the snapshot changes every cycle.
         ui.ctx().request_repaint();
+    }
+
+    /// Every output to its safe value.
+    pub fn all_off(&mut self) {
+        self.setpoints.fill(None);
+        self.send(Command::AllOff);
+    }
+
+    /// Command an analog output, in engineering units.
+    pub fn set_analog(&mut self, signal: SignalId, value: f32) {
+        if let Some(setpoint) = self.setpoints.get_mut(signal.index()) {
+            *setpoint = Some(value);
+        }
+        self.send(Command::SetAnalog { signal, value });
     }
 
     fn send(&mut self, command: Command) {
@@ -80,30 +114,104 @@ impl BenchApp {
         }
     }
 
-    fn outputs(&mut self, ui: &mut Ui) {
-        Grid::new("outputs")
-            .num_columns(6)
-            .spacing([12.0, 6.0])
-            .striped(true)
-            .show(ui, |ui| {
-                for title in ["Ch", "Output", "Mode", "Frequency", "Actual", "State"] {
-                    ui.label(RichText::new(title).strong());
-                }
-                ui.end_row();
-                for ch in 0..CHANNELS {
-                    self.output_row(ui, ch);
+    /// Signals of `slave` with the given direction and kind.
+    fn signals_of(&self, slave: usize, direction: Direction, kind: SignalKind) -> Vec<usize> {
+        let matches = |n: &&usize| {
+            let s = &self.description.signals[**n];
+            s.direction == direction && s.kind == kind
+        };
+        self.by_slave[slave]
+            .iter()
+            .filter(matches)
+            .copied()
+            .collect()
+    }
+
+    /// The signal's name without its slave prefix.
+    fn short_name(&self, signal: usize) -> String {
+        let s = &self.description.signals[signal];
+        let slave = self.description.slaves.get(s.slave);
+        let prefix = slave.map(|slave| format!("{}.", slave.name));
+        let short = prefix.and_then(|p| s.name.strip_prefix(p.as_str()));
+        short.unwrap_or(&s.name).to_owned()
+    }
+
+    fn slave(&mut self, ui: &mut Ui, slave: usize) {
+        let info = &self.description.slaves[slave];
+        let title = format!("{} · {} — {}", info.position, info.name, info.terminal);
+        ui.add_space(6.0);
+        ui.label(RichText::new(title).heading());
+        if self.by_slave[slave].is_empty() {
+            ui.weak("No process data.");
+            return;
+        }
+
+        let digital_out = self.signals_of(slave, Direction::Output, SignalKind::Digital);
+        let analog_out = self.signals_of(slave, Direction::Output, SignalKind::Analog);
+        let analog_in = self.signals_of(slave, Direction::Input, SignalKind::Analog);
+        let digital_in = self.signals_of(slave, Direction::Input, SignalKind::Digital);
+
+        if !digital_out.is_empty() {
+            let titles = ["Output", "State", "Mode", "Frequency", "Actual", ""];
+            grid(ui, ("digital out", slave), &titles, |ui| {
+                for signal in &digital_out {
+                    self.digital_output_row(ui, *signal);
                     ui.end_row();
                 }
             });
+        }
+        if !analog_out.is_empty() {
+            grid(
+                ui,
+                ("analog out", slave),
+                &["Output", "Setpoint", "Actual", "Raw"],
+                |ui| {
+                    for signal in &analog_out {
+                        self.analog_output_row(ui, *signal);
+                        ui.end_row();
+                    }
+                },
+            );
+        }
+        if !analog_in.is_empty() {
+            grid(
+                ui,
+                ("analog in", slave),
+                &["Input", "Value", "Raw", "Status"],
+                |ui| {
+                    for signal in &analog_in {
+                        self.analog_input_row(ui, *signal);
+                        ui.end_row();
+                    }
+                },
+            );
+        }
+        if !digital_in.is_empty() {
+            // On a terminal with analog signals the one-bit inputs are
+            // status bits; keep them out of the way.
+            if analog_in.is_empty() && analog_out.is_empty() {
+                self.lamps(ui, &digital_in);
+            } else {
+                CollapsingHeader::new("Status bits")
+                    .id_salt(("status bits", slave))
+                    .show(ui, |ui| self.lamps(ui, &digital_in));
+            }
+        }
     }
 
-    fn output_row(&mut self, ui: &mut Ui, ch: usize) {
-        let channel = u8::try_from(ch).unwrap_or(u8::MAX);
-        let mode = self.snapshot.modes[ch];
-        let lit = self.snapshot.outputs & (1 << ch) != 0;
-        let setting = toggle::setting(self.requested_hz[ch], self.cycle_rate_hz);
+    fn digital_output_row(&mut self, ui: &mut Ui, signal: usize) {
+        let Ok(id) = u16::try_from(signal).map(SignalId) else {
+            return;
+        };
+        let info = &self.description.signals[signal];
+        let limit = info.max_toggle_hz.map(f64::from);
+        let name = info.name.clone();
+        let mode = self.snapshot.modes.get(signal).copied().unwrap_or_default();
+        let lit = self.snapshot.is_on(id);
+        let requested = self.requested_hz[signal];
+        let setting = toggle::setting_limited(requested, self.cycle_rate_hz, limit);
 
-        ui.label(format!("{}", ch + 1));
+        ui.label(self.short_name(signal));
 
         // On/off: only meaningful in manual mode.
         let manual_on = match mode {
@@ -115,8 +223,8 @@ impl BenchApp {
             Button::selectable(manual_on == Some(true), text).min_size(Vec2::new(44.0, 0.0));
         if ui.add_enabled(manual_on.is_some(), button).clicked() {
             let on = !manual_on.unwrap_or(false);
-            self.send(Command::SetOutputMode {
-                channel,
+            self.send(Command::SetDigital {
+                signal: id,
                 mode: OutputMode::Manual { on },
             });
         }
@@ -128,8 +236,8 @@ impl BenchApp {
                 .clicked()
                 && manual_on.is_none()
             {
-                self.send(Command::SetOutputMode {
-                    channel,
+                self.send(Command::SetDigital {
+                    signal: id,
                     mode: OutputMode::Manual { on: false },
                 });
             }
@@ -138,8 +246,8 @@ impl BenchApp {
                 .clicked()
                 && manual_on.is_some()
             {
-                self.send(Command::SetOutputMode {
-                    channel,
+                self.send(Command::SetDigital {
+                    signal: id,
                     mode: setting.mode(),
                 });
             }
@@ -148,36 +256,105 @@ impl BenchApp {
         // Frequency. While toggling, a change that moves the half period is
         // sent at once; one that rounds to the same half period is not, so
         // the phase is not restarted for nothing.
-        let field = DragValue::new(&mut self.requested_hz[ch])
+        let field = DragValue::new(&mut self.requested_hz[signal])
             .range(toggle::MIN_HZ..=1000.0)
             .speed(0.1)
             .max_decimals(2)
             .suffix(" Hz");
         if ui.add(field).changed() {
-            let new = toggle::setting(self.requested_hz[ch], self.cycle_rate_hz);
+            let new = toggle::setting_limited(self.requested_hz[signal], self.cycle_rate_hz, limit);
             if let OutputMode::Toggle { half_period_cycles } = mode
                 && half_period_cycles != new.half_period_cycles
             {
-                self.send(Command::SetOutputMode {
-                    channel,
+                self.send(Command::SetDigital {
+                    signal: id,
                     mode: new.mode(),
                 });
             }
         }
 
-        ui.label(actual_text(&setting, self.cycle_rate_hz));
-        lamp(ui, lit, OUTPUT_ON, &format!("Output {}", ch + 1));
+        ui.label(actual_text(&setting, requested));
+        lamp(ui, lit, OUTPUT_ON, &name);
     }
 
-    fn inputs(&self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            for ch in 0..CHANNELS {
+    fn analog_output_row(&mut self, ui: &mut Ui, signal: usize) {
+        let Ok(id) = u16::try_from(signal).map(SignalId) else {
+            return;
+        };
+        let info = &self.description.signals[signal];
+        let unit = info.unit.clone();
+        let (lo, hi) = info.range.unwrap_or((0.0, 1.0));
+        let actual = self.snapshot.eng.get(signal).copied().unwrap_or(0.0);
+        let raw = self.snapshot.raw.get(signal).copied().unwrap_or(0);
+
+        ui.label(self.short_name(signal));
+        let mut value = self.setpoints[signal].unwrap_or(actual);
+        let slider = Slider::new(&mut value, lo..=hi)
+            .suffix(suffix(&unit))
+            .max_decimals(3);
+        if ui.add(slider).changed() {
+            self.set_analog(id, value);
+        }
+        ui.label(value_text(actual, &unit));
+        ui.weak(format!("{raw}"));
+    }
+
+    fn analog_input_row(&self, ui: &mut Ui, signal: usize) {
+        let info = &self.description.signals[signal];
+        let value = self.snapshot.eng.get(signal).copied().unwrap_or(0.0);
+        let raw = self.snapshot.raw.get(signal).copied().unwrap_or(0);
+        let problem = self.problem(signal, info);
+
+        ui.label(self.short_name(signal));
+        let text = value_text(value, &info.unit);
+        match &problem {
+            // Greyed: the last value, not to be trusted.
+            Some(_) => ui.weak(text),
+            None => ui.label(text),
+        };
+        ui.weak(format!("{raw}"));
+        match problem {
+            Some(reason) => ui.colored_label(ui.visuals().warn_fg_color, reason),
+            None => ui.weak("ok"),
+        };
+    }
+
+    /// Why an input's value should not be trusted, if it should not.
+    fn problem(&self, signal: usize, info: &SignalDescription) -> Option<String> {
+        if self.snapshot.valid.get(signal).copied().unwrap_or(false) {
+            return None;
+        }
+        if !self.snapshot.bus.wkc_ok {
+            return Some("no process data".to_owned());
+        }
+        let set: Vec<String> = info
+            .fault
+            .iter()
+            .filter(|f| self.snapshot.is_on(**f))
+            .map(|f| {
+                let short = self.short_name(f.index());
+                short.rsplit('.').next().unwrap_or(&short).to_owned()
+            })
+            .collect();
+        Some(if set.is_empty() {
+            "invalid".to_owned()
+        } else {
+            set.join(", ")
+        })
+    }
+
+    fn lamps(&self, ui: &mut Ui, signals: &[usize]) {
+        ui.horizontal_wrapped(|ui| {
+            for signal in signals {
+                let Ok(id) = u16::try_from(*signal).map(SignalId) else {
+                    continue;
+                };
+                let name = &self.description.signals[*signal].name;
                 ui.vertical(|ui| {
-                    ui.set_width(36.0);
-                    ui.label(format!("{}", ch + 1));
-                    let lit = self.snapshot.inputs & (1 << ch) != 0;
-                    lamp(ui, lit, INPUT_ON, &format!("Input {}", ch + 1));
+                    ui.label(self.short_name(*signal));
+                    lamp(ui, self.snapshot.is_on(id), INPUT_ON, name);
                 });
+                ui.add_space(8.0);
             }
         });
     }
@@ -204,6 +381,13 @@ impl BenchApp {
             ui.label(format!("Max latency {} µs", t.latency_max_ns / 1000));
             ui.separator();
             ui.label(format!("Overruns {}", t.overruns));
+            if s.rejected_commands > 0 {
+                ui.separator();
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!("Rejected commands {}", s.rejected_commands),
+                );
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.monospace(format!("#{}", s.cycle));
             });
@@ -227,6 +411,21 @@ impl eframe::App for BenchApp {
     }
 }
 
+/// A striped grid with a header row.
+fn grid(ui: &mut Ui, id: (&str, usize), titles: &[&str], rows: impl FnOnce(&mut Ui)) {
+    Grid::new(id)
+        .num_columns(titles.len())
+        .spacing([12.0, 6.0])
+        .striped(true)
+        .show(ui, |ui| {
+            for title in titles {
+                ui.label(RichText::new(*title).strong());
+            }
+            ui.end_row();
+            rows(ui);
+        });
+}
+
 /// A round indicator, exposed to accessibility (and tests) as
 /// "`name` on" / "`name` off".
 fn lamp(ui: &mut Ui, on: bool, color: Color32, name: &str) -> Response {
@@ -248,11 +447,26 @@ fn lamp(ui: &mut Ui, on: bool, color: Color32, name: &str) -> Response {
     response
 }
 
-/// "16.67 Hz", with a note when the request was clamped.
-fn actual_text(setting: &toggle::ToggleSetting, cycle_rate_hz: f64) -> String {
+/// " V", or nothing for a signal without a unit.
+fn suffix(unit: &str) -> String {
+    if unit.is_empty() {
+        String::new()
+    } else {
+        format!(" {unit}")
+    }
+}
+
+/// "5.000 V".
+fn value_text(value: f32, unit: &str) -> String {
+    format!("{value:.3}{}", suffix(unit))
+}
+
+/// "16.67 Hz", with a note when the request was out of range or over the
+/// output's toggle limit.
+fn actual_text(setting: &toggle::ToggleSetting, requested_hz: f64) -> String {
     let note = if !setting.clamped {
         ""
-    } else if setting.actual_hz >= toggle::max_hz(cycle_rate_hz) {
+    } else if requested_hz > setting.actual_hz {
         " (max)"
     } else {
         " (min)"
@@ -302,26 +516,43 @@ mod tests {
 
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use vc_api::goal1::local;
-    use vc_io::goal1::{SimBackend, SimConfig};
+    use vc_api::local;
+    use vc_config::{BENCH_CONFIG, Catalogue, resolve};
+    use vc_io::SimBackend;
     use vc_rt::RunnerConfig;
 
     use super::*;
 
     const RATE_HZ: f64 = 100.0;
 
-    /// The panel over a real runner on a 10 ms simulated loopback bus.
-    fn harness() -> Harness<'static, BenchApp> {
-        let (client, core) = local::link(64);
-        let sim = SimBackend::new(SimConfig {
-            loopback: true,
-            ..SimConfig::default()
-        });
-        let runner = vc_rt::goal1::spawn(sim, core, RunnerConfig::default()).unwrap();
+    /// The panel over a real runner on a simulated bus with loopback.
+    /// `forced` holds inputs at a raw value.
+    fn harness_for(
+        text: &str,
+        catalogue: &Catalogue,
+        forced: &[(&str, i32)],
+    ) -> Harness<'static, BenchApp> {
+        let bus = resolve("test.toml", text, catalogue).unwrap();
+        let mut sim = SimBackend::new(&bus, true);
+        for (name, raw) in forced {
+            sim.force_input(bus.signal(name).unwrap(), Some(*raw));
+        }
+        let (client, core) = local::link(vc_io::describe(&bus), 64);
+        let config = RunnerConfig::for_bus(&bus);
+        let runner = vc_rt::spawn(sim, &bus, core, config).unwrap();
         let app = BenchApp::new(client, Some(runner), "sim (loopback)".into(), RATE_HZ);
         Harness::builder()
-            .with_size(Vec2::new(700.0, 520.0))
+            .with_size(Vec2::new(800.0, 1500.0))
             .build_ui_state(|ui, app: &mut BenchApp| app.show(ui), app)
+    }
+
+    /// The bench bus.
+    fn harness() -> Harness<'static, BenchApp> {
+        harness_for(BENCH_CONFIG, &Catalogue::builtin().unwrap(), &[])
+    }
+
+    fn id(h: &Harness<'static, BenchApp>, name: &str) -> SignalId {
+        h.state().description.signal(name).unwrap()
     }
 
     /// Step frames until `done` holds for the shown snapshot.
@@ -343,71 +574,208 @@ mod tests {
     }
 
     #[test]
+    fn every_slave_has_a_group() {
+        let mut h = harness();
+        settle(&mut h, |s| s.cycle > 0);
+        for title in [
+            "0 · coupler — EK1100",
+            "1 · do — EL2008",
+            "2 · di — EL1008",
+            "3 · ai — EL3062",
+            "4 · ao — EL4002",
+            "5 · tc — EL3314",
+            "6 · relay — EL2624",
+        ] {
+            h.get_by_label(title);
+        }
+        h.get_by_label("No process data.");
+        // Twelve digital outputs, all off.
+        assert_eq!(h.get_all_by_label("Off").count(), 12);
+        assert_eq!(h.get_all_by_label("Status bits").count(), 2);
+    }
+
+    #[test]
     fn clicking_an_output_lights_its_loopback_input() {
         let mut h = harness();
         settle(&mut h, |s| s.cycle > 0);
-        h.get_all_by_label("Off").nth(2).unwrap().click();
-        settle(&mut h, |s| s.inputs == 0b100);
-        assert_eq!(h.state().snapshot.outputs, 0b100);
-        h.get_by_label("Output 3 on");
-        h.get_by_label("Input 3 on");
-        h.get_by_label("Input 1 off");
+        let (di1, di6) = (id(&h, "di.ch1"), id(&h, "di.ch6"));
 
+        h.get_all_by_label("Off").next().unwrap().click();
+        settle(&mut h, |s| s.is_on(di1));
+        h.get_by_label("do.ch1 on");
+        h.get_by_label("di.ch1 on");
+        h.get_by_label("di.ch2 off");
         h.get_by_label("On").click();
-        settle(&mut h, |s| s.inputs == 0);
-        h.get_by_label("Output 3 off");
+        settle(&mut h, |s| !s.is_on(di1));
+        h.get_by_label("do.ch1 off");
+
+        // The second relay is the tenth output and is wired to input 6.
+        h.get_all_by_label("Off").nth(9).unwrap().click();
+        settle(&mut h, |s| s.is_on(di6));
+        h.get_by_label("relay.ch2 on");
+        h.get_by_label("di.ch6 on");
     }
 
     #[test]
     fn toggling_shows_actual_frequency() {
         let mut h = harness();
-        h.state_mut().requested_hz[0] = 16.7;
-        h.state_mut().requested_hz[1] = 80.0;
-        h.state_mut().requested_hz[2] = 0.001;
+        let (do1, do2, do3) = (id(&h, "do.ch1"), id(&h, "do.ch2"), id(&h, "do.ch3"));
+        let (relay1, di1) = (id(&h, "relay.ch1"), id(&h, "di.ch1"));
+        h.state_mut().requested_hz[do1.index()] = 16.7;
+        h.state_mut().requested_hz[do2.index()] = 80.0;
+        h.state_mut().requested_hz[do3.index()] = 0.001;
+        // A relay is limited to 1 Hz by its catalogue entry.
+        h.state_mut().requested_hz[relay1.index()] = 20.0;
         h.step();
         h.get_by_label("16.67 Hz");
         h.get_by_label("50.00 Hz (max)");
         h.get_by_label("0.01 Hz (min)");
+        h.get_by_label("1.00 Hz (max)");
 
         h.get_all_by_label("Toggle").next().unwrap().click();
-        settle(&mut h, |s| {
-            s.modes[0]
-                == OutputMode::Toggle {
-                    half_period_cycles: 3,
-                }
-        });
+        let toggling = OutputMode::Toggle {
+            half_period_cycles: 3,
+        };
+        settle(&mut h, |s| s.modes[do1.index()] == toggling);
         // Toggling at 16.67 Hz: the loopback input changes level.
         let mut seen = [false; 2];
         let give_up = Instant::now() + Duration::from_secs(5);
         while seen != [true, true] {
             assert!(Instant::now() < give_up, "input 1 never toggled");
             h.step();
-            seen[usize::from(h.state().snapshot.inputs & 1)] = true;
+            seen[usize::from(h.state().snapshot.is_on(di1))] = true;
             std::thread::sleep(Duration::from_millis(5));
         }
 
         // Back to manual leaves the output off.
         h.get_all_by_label("Manual").next().unwrap().click();
         settle(&mut h, |s| {
-            s.modes[0] == OutputMode::Manual { on: false } && s.outputs == 0
+            s.modes[do1.index()] == OutputMode::Manual { on: false } && !s.is_on(do1)
         });
+
+        // The relay toggles at its limit, not at the 20 Hz asked for.
+        h.get_all_by_label("Toggle").nth(8).unwrap().click();
+        let limited = OutputMode::Toggle {
+            half_period_cycles: 50,
+        };
+        settle(&mut h, |s| s.modes[relay1.index()] == limited);
+    }
+
+    #[test]
+    fn analog_output_reads_back_in_engineering_units() {
+        let mut h = harness();
+        settle(&mut h, |s| s.cycle > 0);
+        let (ao1, ai1, ai2) = (
+            id(&h, "ao.ch1.value"),
+            id(&h, "ai.ch1.value"),
+            id(&h, "ai.ch2.value"),
+        );
+        h.state_mut().set_analog(ao1, 7.5);
+        settle(&mut h, |s| (s.eng[ai1.index()] - 7.5).abs() < 0.001);
+        let s = &h.state().snapshot;
+        assert!((s.eng[ao1.index()] - 7.5).abs() < 0.001);
+        assert_eq!(s.raw[ai2.index()], 0);
+        // Shown once as the output's actual value and once as the input.
+        assert_eq!(h.get_all_by_label("7.500 V").count(), 2);
     }
 
     #[test]
     fn all_off_clears_everything() {
         let mut h = harness();
         settle(&mut h, |s| s.cycle > 0);
+        let (do1, do5, ao2) = (id(&h, "do.ch1"), id(&h, "do.ch5"), id(&h, "ao.ch2.value"));
         h.get_all_by_label("Off").next().unwrap().click();
         h.step();
         h.get_all_by_label("Toggle").nth(4).unwrap().click();
+        h.state_mut().set_analog(ao2, 10.0);
         settle(&mut h, |s| {
-            s.outputs & 1 != 0 && matches!(s.modes[4], OutputMode::Toggle { .. })
+            s.is_on(do1)
+                && matches!(s.modes[do5.index()], OutputMode::Toggle { .. })
+                && s.raw[ao2.index()] == 32767
         });
 
         h.get_by_label("All off").click();
         settle(&mut h, |s| {
-            s.outputs == 0 && s.modes == [OutputMode::Manual { on: false }; CHANNELS]
+            s.modes
+                .iter()
+                .all(|m| *m == OutputMode::Manual { on: false })
+                && !s.is_on(do1)
+                && s.raw[ao2.index()] == 0
         });
+        assert_eq!(h.state().setpoints[ao2.index()], None);
+    }
+
+    #[test]
+    fn an_input_with_a_fault_bit_set_is_shown_invalid_with_the_reason() {
+        let forced = [("tc.ch3.error", 1), ("tc.ch1.value", 281)];
+        let mut h = harness_for(BENCH_CONFIG, &Catalogue::builtin().unwrap(), &forced);
+        let (tc1, tc3) = (id(&h, "tc.ch1.value"), id(&h, "tc.ch3.value"));
+        settle(&mut h, |s| s.raw[tc1.index()] == 281);
+        assert!(h.state().snapshot.valid[tc1.index()]);
+        assert!(!h.state().snapshot.valid[tc3.index()]);
+        h.get_by_label("28.100 °C");
+        // One channel shows the fault bit's name; the other five analog
+        // inputs are fine.
+        h.get_by_label("error");
+        assert_eq!(h.get_all_by_label("ok").count(), 5);
+    }
+
+    #[test]
+    fn a_different_bus_and_a_new_terminal_type_need_no_code() {
+        // A terminal type that is not in the built-in catalogue.
+        let mut catalogue = Catalogue::builtin().unwrap();
+        let loop_card = r#"
+            name = "ACME-2AO"
+            vendor_id = 0x999
+            product_code = 0x2
+            [[sync]]
+            index = 2
+            direction = "output"
+            watchdog = true
+            [[sync.pdo]]
+            index = 0x1600
+            entries = [
+                { index = 0x7000, sub = 1, bits = 16, signal = "loop1" },
+                { index = 0x7000, sub = 2, bits = 1, signal = "enable" },
+            ]
+            [signal.loop1]
+            type = "u16"
+            scale = { raw = [0, 65535], eng = [4.0, 20.0], unit = "mA" }
+        "#;
+        catalogue.add_str("acme.toml", loop_card).unwrap();
+        let text = r#"
+            [[slave]]
+            position = 0
+            type = "EL1008"
+            name = "switches"
+            [[slave]]
+            position = 1
+            type = "ACME-2AO"
+            name = "valve"
+            [slave.signal.loop1]
+            name = "position"
+            [[sim.link]]
+            from = "valve.enable"
+            to = "switches.ch8"
+        "#;
+        let mut h = harness_for(text, &catalogue, &[]);
+        settle(&mut h, |s| s.cycle > 0);
+        h.get_by_label("0 · switches — EL1008");
+        h.get_by_label("1 · valve — ACME-2AO");
+        h.get_by_label_contains("Bus: OP, 2 slaves");
+        // The analog output rests at the bottom of its 4-20 mA range.
+        h.get_by_label("4.000 mA");
+        let position = id(&h, "valve.position");
+        h.state_mut().set_analog(position, 12.0);
+        settle(&mut h, |s| s.raw[position.index()] == 32768);
+        h.get_by_label("12.000 mA");
+
+        // Its one digital output is the only one on this bus.
+        let switch = id(&h, "switches.ch8");
+        h.get_by_label("Off").click();
+        settle(&mut h, |s| s.is_on(switch));
+        h.get_by_label("valve.enable on");
+        h.get_by_label("switches.ch8 on");
     }
 
     #[test]
@@ -415,9 +783,19 @@ mod tests {
         let mut h = harness();
         settle(&mut h, |s| s.cycle > 0);
         h.get_by_label_contains("Backend: sim (loopback)");
-        h.get_by_label_contains("Bus: OP, 3 slaves");
+        h.get_by_label_contains("Bus: OP, 7 slaves");
         h.get_by_label_contains("Cycle 10.00 ms");
         h.get_by_label_contains("Overruns");
+        assert!(h.query_by_label_contains("Rejected commands").is_none());
+
+        // A command for a signal that does not exist is counted and shown.
+        let bad = Command::SetAnalog {
+            signal: SignalId(9999),
+            value: 1.0,
+        };
+        h.state_mut().send(bad);
+        settle(&mut h, |s| s.rejected_commands == 1);
+        h.get_by_label_contains("Rejected commands 1");
     }
 
     #[test]
@@ -459,17 +837,11 @@ mod tests {
 
     #[test]
     fn actual_text_cases() {
-        assert_eq!(
-            actual_text(&toggle::setting(10.0, RATE_HZ), RATE_HZ),
-            "10.00 Hz"
-        );
-        assert_eq!(
-            actual_text(&toggle::setting(500.0, RATE_HZ), RATE_HZ),
-            "50.00 Hz (max)"
-        );
-        assert_eq!(
-            actual_text(&toggle::setting(0.0, RATE_HZ), RATE_HZ),
-            "0.01 Hz (min)"
-        );
+        let text = |hz: f64, limit| actual_text(&toggle::setting_limited(hz, RATE_HZ, limit), hz);
+        assert_eq!(text(10.0, None), "10.00 Hz");
+        assert_eq!(text(500.0, None), "50.00 Hz (max)");
+        assert_eq!(text(0.0, None), "0.01 Hz (min)");
+        assert_eq!(text(5.0, Some(1.0)), "1.00 Hz (max)");
+        assert_eq!(text(0.5, Some(1.0)), "0.50 Hz");
     }
 }

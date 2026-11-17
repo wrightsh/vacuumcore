@@ -361,16 +361,30 @@ display.
 ### GUI
 
 The panel is generated from the `IoDescription`: one group per slave, in
-bus order.
+bus order, headed by position, name, and terminal type. What is drawn for a
+signal follows from its direction and kind; nothing in the panel knows a
+terminal type.
 
-- Digital output: the Goal 1 row (button, mode, frequency, actual
-  frequency, lamp).
-- Digital input: lamp.
-- Analog output: a field and slider in engineering units over the
-  configured range, with the unit; the raw value written, small.
-- Analog input: value and unit; raw value, small; greyed with the reason
-  (error, over/underrange, bus) when invalid.
-- Status bar as today, plus per-slave state.
+- Digital output: the Goal 1 row (on/off, mode, frequency, actual
+  frequency, lamp). The actual frequency includes the signal's toggle
+  limit.
+- Digital input: lamp. On a terminal that also has analog signals the
+  one-bit inputs are status bits and sit in a collapsed "Status bits"
+  section.
+- Analog output: a slider with a number field, in engineering units over
+  the configured range; the value the cyclic task reports; the raw value.
+- Analog input: value and unit; raw value; a status column that reads "ok",
+  or names the fault bits that are set, or says "no process data". An
+  invalid value is greyed.
+- Status bar as today, plus a count of rejected commands when there are
+  any. Per-slave state arrives with step 2.5.
+
+Options: `--config <file>`, `--catalog <dir>` (may repeat), and for the
+simulator `--no-loopback` and `--sim-force <signal>=<raw>`.
+
+Until step 2.5, `--backend igh` runs the Goal 1 IgH backend behind an
+adapter in `vc-bench`: the EL2008 and EL1008 work as before, the other
+terminals stay unconfigured, and their inputs are shown as invalid.
 
 ## Steps
 
@@ -396,6 +410,7 @@ bus order.
   analog loopback, and an allocation check on `step`.
 - [ ] **2.4 Generated panel on the simulator.** Panel built from the
   description; `--config` and `--catalog` options.
+  Code written; in review.
   *Check:* `egui_kittest` runs against the bench file and against a second,
   different file with no code change between them; manual check on a Mac.
 - [ ] **2.5 IgH backend from the catalogue.** Bus-versus-file check,
@@ -417,7 +432,8 @@ bus order.
 Decisions to record in `docs/decisions.md` as the steps land: the
 none outstanding. Already recorded: strict bus matching (D19), the
 `vc-config` crate and its file formats (D20), the process image, snapshot
-shape, and scaling in the cyclic task (D21).
+shape, and scaling in the cyclic task (D21), the generated panel and the
+interim IgH adapter (D22).
 
 ## Acceptance criteria
 

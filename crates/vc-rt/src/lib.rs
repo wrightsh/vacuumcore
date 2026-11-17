@@ -13,7 +13,6 @@
 // Step 1.7 adds an RT setup module, the only place `unsafe` is allowed here.
 #![deny(unsafe_code)]
 
-pub mod goal1;
 mod runner;
 mod stats;
 mod task;

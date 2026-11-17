@@ -1,11 +1,7 @@
 //! The Goal 1 backend boundary: eight inputs and eight outputs as two
-//! `u8`s. The bench panel and the IgH backend still use it; Goal 2 steps
-//! 2.4 and 2.5 move both to the trait in the crate root and this module is
-//! removed.
+//! `u8`s. Only the IgH backend still implements it; Goal 2 step 2.5 moves
+//! that to the trait in the crate root and this module is removed.
 
-mod sim;
-
-pub use sim::{InputPattern, SimBackend, SimConfig};
 use vc_api::BusState;
 
 /// One cycle of process-data exchange, called from the cyclic task in this

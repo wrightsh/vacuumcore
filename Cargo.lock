@@ -2482,6 +2482,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "vc-api",
+ "vc-config",
  "vc-ethercat",
  "vc-io",
  "vc-rt",

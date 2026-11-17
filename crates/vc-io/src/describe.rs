@@ -1,4 +1,4 @@
-use vc_api::{Direction, IoDescription, SignalDescription, SignalKind, SlaveDescription};
+use vc_api::{Direction, IoDescription, SignalDescription, SignalId, SignalKind, SlaveDescription};
 use vc_config::ResolvedBus;
 
 /// What clients are told about a bus. Signal `n` of the description is
@@ -22,13 +22,14 @@ pub fn describe(bus: &ResolvedBus) -> IoDescription {
                     vc_config::SignalKind::Digital => SignalKind::Digital,
                     vc_config::SignalKind::Analog => SignalKind::Analog,
                 };
+                let output = s.direction == vc_config::Direction::Output;
                 let range = match (kind, &s.scale) {
-                    (SignalKind::Digital, _) => None,
-                    (SignalKind::Analog, Some(scale)) => Some(scale.eng_range()),
-                    (SignalKind::Analog, None) => {
+                    (SignalKind::Analog, Some(scale)) if output => Some(scale.eng_range()),
+                    (SignalKind::Analog, None) if output => {
                         let (lo, hi) = s.raw_type.range();
                         Some((lo as f32, hi as f32))
                     }
+                    _ => None,
                 };
                 SignalDescription {
                     name: s.name.clone(),
@@ -41,6 +42,11 @@ pub fn describe(bus: &ResolvedBus) -> IoDescription {
                     unit: s.scale.as_ref().map(|s| s.unit.clone()).unwrap_or_default(),
                     range,
                     max_toggle_hz: s.max_toggle_hz,
+                    fault: s
+                        .fault
+                        .iter()
+                        .filter_map(|f| u16::try_from(*f).ok().map(SignalId))
+                        .collect(),
                 }
             })
             .collect(),
@@ -49,7 +55,6 @@ pub fn describe(bus: &ResolvedBus) -> IoDescription {
 
 #[cfg(test)]
 mod tests {
-    use vc_api::SignalId;
     use vc_config::{BENCH_CONFIG, Catalogue, resolve};
 
     use super::*;
@@ -97,6 +102,16 @@ mod tests {
             (Direction::Input, SignalKind::Digital)
         );
         assert!(di.unit.is_empty());
+        let tc = &d.signals[d.signal("tc.ch2.value").unwrap().index()];
+        assert_eq!(
+            tc.fault,
+            [
+                d.signal("tc.ch2.error").unwrap(),
+                d.signal("tc.ch2.txpdo_state").unwrap()
+            ]
+        );
+        assert!(ao.fault.is_empty());
+        assert_eq!((tc.unit.as_str(), tc.range), ("°C", None));
         // Ids are bus indices.
         assert_eq!(d.signal("do.ch1"), Some(SignalId(0)));
         assert_eq!(d.signal("nope"), None);

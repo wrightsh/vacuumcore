@@ -106,6 +106,7 @@ mod tests {
                     unit: String::new(),
                     range: None,
                     max_toggle_hz: None,
+                    fault: Vec::new(),
                 })
                 .collect(),
         }

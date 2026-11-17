@@ -181,6 +181,22 @@ runs (Goal 2 step 2.3).**
   dev-dependency of `vc-rt`. Writing a counting allocator ourselves would
   need `unsafe` outside the places AGENTS.md allows.
 
+**D22 (2026-11-16) — Generated panel (Goal 2 step 2.4). Extends D15.**
+- The panel is built from the `IoDescription` alone: one group per slave,
+  and a row type chosen by a signal's direction and kind. A new terminal
+  type needs a catalogue file and nothing in `vc-bench`.
+- The description names, for each input, the status bits that invalidate
+  it, so the panel can say why a value is greyed.
+- An analog setpoint field follows the value the cyclic task reports until
+  the operator moves it, and again after "All off".
+- Lamps are labelled `<signal name> on|off` for accessibility and tests.
+- Until step 2.5, `--backend igh` wraps the Goal 1 IgH backend in an
+  adapter (`vc-bench/src/goal1_igh.rs`) that serves the EL2008 and EL1008
+  and sets the fault bits of every input it does not read. This keeps the
+  hardware panel available for Goal 1 steps 1.7 and 1.8. The adapter, the
+  `goal1` modules of `vc-api` and `vc-io`, and the static terminal
+  definitions all go in step 2.5.
+
 ## Open
 
 - **Q4 — API transport for Goal 3.** Unix socket with a compact binary

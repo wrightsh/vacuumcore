@@ -90,9 +90,10 @@ where
 {
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
     // Everything the loop needs is allocated here, before the thread
-    // starts.
+    // starts. The task is dropped on the cyclic thread when the loop ends,
+    // including by panic.
     let mut task = CyclicTask::new(backend, bus, cycle_rate_hz);
-    spawn_loop(config, move |shutdown, timing| {
+    let mut cycle = move |shutdown: bool, timing: CycleStats| {
         link.exchange(|commands, snapshot| {
             if shutdown {
                 task.shutdown_step(timing, snapshot);
@@ -100,17 +101,7 @@ where
                 task.step(commands, timing, snapshot);
             }
         });
-    })
-}
-
-/// Run `cycle` on a new thread once per period until the handle is stopped
-/// or dropped, then `shutdown_cycles` more times with its first argument
-/// true. `cycle` is dropped on that thread when the loop ends, including
-/// by panic.
-pub(crate) fn spawn_loop(
-    config: RunnerConfig,
-    mut cycle: impl FnMut(bool, CycleStats) + Send + 'static,
-) -> std::io::Result<RunnerHandle> {
+    };
     let stop = Arc::new(AtomicBool::new(false));
     let thread = thread::Builder::new().name("vc-cyclic".into()).spawn({
         let stop = Arc::clone(&stop);
@@ -122,7 +113,9 @@ pub(crate) fn spawn_loop(
     })
 }
 
-/// The cyclic loop. Nothing here allocates or blocks other than the sleep.
+/// The cyclic loop: `cycle` once per period until `stop` is set, then
+/// `shutdown_cycles` more times with its first argument true. Nothing here
+/// allocates or blocks other than the sleep.
 fn run(config: RunnerConfig, stop: &AtomicBool, cycle: &mut impl FnMut(bool, CycleStats)) {
     let period = config.period;
     let epoch = Instant::now();

@@ -53,6 +53,29 @@ pub fn setting(requested_hz: f64, cycle_rate_hz: f64) -> ToggleSetting {
     }
 }
 
+/// [`setting`] for an output that must not toggle faster than `limit_hz`
+/// (see [`min_half_period_cycles`]). The cyclic task applies the same
+/// limit, so this is what the output will actually do.
+pub fn setting_limited(
+    requested_hz: f64,
+    cycle_rate_hz: f64,
+    limit_hz: Option<f64>,
+) -> ToggleSetting {
+    let unlimited = setting(requested_hz, cycle_rate_hz);
+    let Some(limit) = limit_hz else {
+        return unlimited;
+    };
+    let floor = min_half_period_cycles(limit, cycle_rate_hz);
+    if unlimited.half_period_cycles >= floor {
+        return unlimited;
+    }
+    ToggleSetting {
+        half_period_cycles: floor,
+        actual_hz: actual_hz(floor, cycle_rate_hz),
+        clamped: true,
+    }
+}
+
 /// The shortest half period, in cycles, that keeps a toggle at or below
 /// `max_hz`: `ceil(cycle_rate / (2 × max_hz))`, minimum 1.
 pub fn min_half_period_cycles(max_hz: f64, cycle_rate_hz: f64) -> u32 {
@@ -123,6 +146,24 @@ mod tests {
         // 100 / 6 = 16.7 → 17 cycles → 2.94 Hz, not 16 → 3.125 Hz.
         assert_eq!(min_half_period_cycles(3.0, RATE), 17);
         assert_eq!(min_half_period_cycles(0.0, RATE), u32::MAX);
+    }
+
+    #[test]
+    fn limited_setting() {
+        // No limit, or a request under the limit: unchanged.
+        assert_eq!(setting_limited(10.0, RATE, None), setting(10.0, RATE));
+        assert_eq!(setting_limited(0.5, RATE, Some(1.0)), setting(0.5, RATE));
+        // Over the limit: slowed to it and marked.
+        let s = setting_limited(50.0, RATE, Some(1.0));
+        assert_eq!(
+            (s.half_period_cycles, s.actual_hz, s.clamped),
+            (50, 1.0, true)
+        );
+        // A limit above what the cycle allows changes nothing.
+        assert_eq!(
+            setting_limited(500.0, RATE, Some(1000.0)),
+            setting(500.0, RATE)
+        );
     }
 
     #[test]

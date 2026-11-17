@@ -37,12 +37,14 @@ pub struct SignalDescription {
     pub kind: SignalKind,
     /// Engineering unit of an analog signal; empty when it has none.
     pub unit: String,
-    /// Lowest and highest engineering value of an analog signal. An analog
-    /// output command outside it is clamped.
+    /// Lowest and highest engineering value an analog output can be set
+    /// to; a command outside it is clamped. `None` for every other signal.
     pub range: Option<(f32, f32)>,
     /// Fastest toggle a digital output accepts; faster requests are
     /// slowed to it.
     pub max_toggle_hz: Option<f32>,
+    /// Status bits that mark this input invalid while set.
+    pub fault: Vec<SignalId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
