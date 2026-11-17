@@ -225,6 +225,24 @@ runs (Goal 2 step 2.3).**
   allocate; the task's drop still writes safe outputs.
 - `crates/vc-rt/examples/soak.rs` measures timing without a panel or bus.
 
+**D24 (2026-11-17) — Fault and shutdown behaviour (Goal 1 step 1.8).**
+- Bus loss is decided in the cyclic task, not the backend: after
+  `BUS_LOSS_CYCLES` (3) consecutive cycles without a complete working
+  counter, every output goes to its safe value, once, and
+  `Snapshot::bus_losses` counts it. 30 ms at 10 ms is inside the 100 ms
+  sync-manager watchdog, and one lost frame does not switch anything off.
+- Outputs resume only on command: commands that set an output are
+  refused (and counted as rejected) while the working counter is
+  incomplete, so nothing queued during an outage drives the bus when it
+  returns. `AllOff` is always accepted. A bus still starting up is not
+  counted as lost.
+- Inputs from an incomplete exchange are shown as invalid ("no process
+  data"), not as stale values; this settles the note from step 1.6.
+- SIGINT, SIGTERM, SIGHUP, and SIGQUIT run the shutdown cycles and exit
+  (`signal-hook`, MIT OR Apache-2.0, in `vc-bench` only;
+  `vc_rt::Stopper`). SIGKILL and a hung process are left to the terminal
+  watchdog.
+
 ## Open
 
 - **Q4 — API transport for Goal 3.** Unix socket with a compact binary

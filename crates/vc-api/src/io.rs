@@ -74,7 +74,9 @@ impl IoDescription {
 
 /// A request from a client to the cyclic task. A command that names an
 /// unknown signal, an input, or a signal of the wrong kind is ignored and
-/// counted in [`Snapshot::rejected_commands`].
+/// counted in [`Snapshot::rejected_commands`], and so is any command that
+/// sets an output while process data is not being exchanged
+/// ([`BusState::wkc_ok`] false). [`Command::AllOff`] is always accepted.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
     /// Set the mode of a digital output. Entering toggle mode always
@@ -108,6 +110,10 @@ pub struct Snapshot {
     pub modes: Box<[OutputMode]>,
     /// Commands ignored since the task started.
     pub rejected_commands: u64,
+    /// Times the bus stopped exchanging process data long enough for the
+    /// task to switch every output to its safe value. Outputs stay at it
+    /// until commanded again.
+    pub bus_losses: u64,
     pub bus: BusState,
     pub timing: CycleStats,
 }

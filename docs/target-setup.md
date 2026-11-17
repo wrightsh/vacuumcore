@@ -273,6 +273,7 @@ simulated bench bus, 10 ms period, release build, machine otherwise idle
 | `--rt --cpu 2` after the udev rule (C-states held), 30 s | 9983 / 9999 / 10017 | 28 | 0 |
 | `vc-bench --backend igh --rt`, real bus, panel open, no `stress-ng`, 53 825 cycles (about 9 min) | 9916 / 9999 / 10083 | 96 | 0 |
 | the same, 1 213 120 cycles (about 3 h 22 min), no `stress-ng` seen | 9929 / 9999 / 10070 | 82 | 0 |
+| the same, under `stress-ng --cpu 2 --io 1 --vm 1` for its full hour, 513 283 cycles (about 1 h 25 min) | 9987 / 9999 / 10006 | 26 | 0 |
 
 Notes:
 
@@ -289,5 +290,24 @@ Notes:
 - 2026-11-17: the panel ran on the real bus for over three hours with no
   overrun and an 82 µs maximum latency. No `stress-ng` process was seen
   around that run, so treat it as unloaded.
-- Still to do for the step 1.7 check: the same run for an hour with
-  `stress-ng --cpu 2 --io 1 --vm 1 --timeout 3600` alongside.
+- 2026-11-17: the step 1.7 check is met. With `stress-ng --cpu 2 --io 1
+  --vm 1 --timeout 3600` running its full hour beside the panel on the
+  real bus: 0 overruns, 26 µs maximum latency. The loaded run is better
+  than the unloaded ones (82 and 96 µs). This is probably because the load
+  keeps the cores out of idle states that the C-state hold does not cover.
+  That is a guess, not measured.
+
+### Fault and shutdown checks (step 1.8)
+
+On the real bus, `vc-bench --backend igh --rt`, with `do.ch1` and
+`do.ch2` switched on (EL2008 LEDs 1 and 2 lit) before each check:
+
+| Check | Expected |
+|---|---|
+| Close the panel window | LEDs off; the timing line is printed |
+| Ctrl-C in the terminal | LEDs off; "SIGINT: outputs switched off, exiting" |
+| `kill -9 $(pidof vc-bench)` | LEDs off within the EL2008 watchdog time (about 100 ms) |
+| Pull the EtherCAT cable | Status bar shows "link down" within a second; "Bus losses 1" and the notice appear |
+| Re-plug the cable | Bus returns to OP; LEDs stay off until switched on again |
+
+Results, 2026-11-17: all five behaved as expected.

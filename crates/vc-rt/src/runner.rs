@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use vc_api::CycleStats;
 use vc_api::local::CoreEnd;
@@ -45,10 +45,46 @@ impl RunnerConfig {
     }
 }
 
+/// Stops the cyclic thread from anywhere, for example a signal handler
+/// thread, without owning the [`RunnerHandle`]. Cloned from
+/// [`RunnerHandle::stopper`].
+#[derive(Clone, Debug)]
+pub struct Stopper {
+    stop: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
+}
+
+impl Stopper {
+    /// Ask the thread to run its shutdown cycles and exit, then wait up to
+    /// `timeout` for it to finish. Returns whether it finished: its last
+    /// frames have been sent with every output at its safe value.
+    pub fn stop_and_wait(&self, timeout: Duration) -> bool {
+        self.stop.store(true, Ordering::Release);
+        let give_up = Instant::now() + timeout;
+        while !self.finished.load(Ordering::Acquire) {
+            if Instant::now() >= give_up {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        true
+    }
+}
+
+/// Sets the flag when dropped, including during a panic unwind.
+struct SetOnDrop(Arc<AtomicBool>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
 /// Owns the cyclic thread. Dropping it stops the thread the same way as
 /// [`RunnerHandle::stop`], so outputs go off on every normal exit path.
 pub struct RunnerHandle {
     stop: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     rt: RtStatus,
     /// Held for as long as the cyclic thread may run.
@@ -60,6 +96,14 @@ impl RunnerHandle {
     /// Returns `Err` if the cyclic thread panicked.
     pub fn stop(mut self) -> thread::Result<()> {
         self.stop_and_join()
+    }
+
+    /// A handle that can stop the thread from elsewhere.
+    pub fn stopper(&self) -> Stopper {
+        Stopper {
+            stop: Arc::clone(&self.stop),
+            finished: Arc::clone(&self.finished),
+        }
     }
 
     /// The real-time settings in effect for the cyclic thread.
@@ -111,7 +155,7 @@ where
     // starts. The task is dropped on the cyclic thread when the loop ends,
     // including by panic.
     let mut task = CyclicTask::new(backend, bus, cycle_rate_hz);
-    let mut cycle = move |shutdown: bool, timing: CycleStats| {
+    let cycle = move |shutdown: bool, timing: CycleStats| {
         link.exchange(|commands, snapshot| {
             if shutdown {
                 task.shutdown_step(timing, snapshot);
@@ -142,10 +186,16 @@ where
     }
 
     let stop = Arc::new(AtomicBool::new(false));
+    let finished = Arc::new(AtomicBool::new(false));
     let (entered_tx, entered_rx) = mpsc::sync_channel(1);
     let thread = thread::Builder::new().name("vc-cyclic".into()).spawn({
         let stop = Arc::clone(&stop);
+        let finished = SetOnDrop(Arc::clone(&finished));
         move || {
+            // Locals drop in reverse order: the task inside `cycle` writes
+            // its safe outputs before `finished` is set.
+            let _finished = finished;
+            let mut cycle = cycle;
             // Per-thread settings, then report before the loop starts.
             let entered = rt::enter(&config.rt);
             let ok = entered.is_ok();
@@ -172,6 +222,7 @@ where
     status.cpu = config.rt.cpu;
     Ok(RunnerHandle {
         stop,
+        finished,
         thread: Some(thread),
         rt: status,
         _dma_latency: dma_latency,
@@ -333,6 +384,28 @@ mod tests {
         }
         drop(runner);
         assert!(!client.latest().is_on(out));
+    }
+
+    #[test]
+    fn a_stopper_stops_the_thread_without_the_handle() {
+        let mut rig = rig(2);
+        let out = rig.id("do.ch4");
+        let on = OutputMode::Manual { on: true };
+        rig.client
+            .send(Command::SetDigital {
+                signal: out,
+                mode: on,
+            })
+            .unwrap();
+        rig.wait_for(|s| s.is_on(out));
+        let stopper = rig.runner.stopper();
+        let waiter = thread::spawn(move || stopper.stop_and_wait(Duration::from_secs(5)));
+        assert!(waiter.join().unwrap());
+        assert!(rig.runner.is_finished());
+        assert!(!rig.client.latest().is_on(out));
+        // Stopping again, or through the handle, is harmless.
+        assert!(rig.runner.stopper().stop_and_wait(Duration::ZERO));
+        rig.runner.stop().unwrap();
     }
 
     #[test]

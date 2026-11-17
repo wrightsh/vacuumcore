@@ -61,11 +61,24 @@ impl Signal {
     }
 }
 
+/// Consecutive cycles without complete process data after which the bus
+/// counts as lost and every output is switched to its safe value: 30 ms
+/// at 10 ms, well inside the 100 ms sync-manager watchdog of the output
+/// terminals. A single lost frame does not switch anything off.
+pub const BUS_LOSS_CYCLES: u32 = 3;
+
 /// One cycle of I/O work over a backend: exchange the process image,
 /// apply commands, drive the outputs, scale to engineering units.
 ///
 /// All state is sized in [`CyclicTask::new`]; [`CyclicTask::step`] does
-/// not allocate or block. Dropping the task (including during a panic
+/// not allocate or block.
+///
+/// Output commands are accepted only while process data is being
+/// exchanged. When it stops for [`BUS_LOSS_CYCLES`] cycles every output
+/// goes to its safe value and stays there until commanded again, so a
+/// bus that comes back (a cable re-plugged) comes back with outputs off.
+///
+/// Dropping the task (including during a panic
 /// unwind) writes every output's safe value and sends once more.
 pub struct CyclicTask<B: IoBackend> {
     backend: B,
@@ -74,6 +87,11 @@ pub struct CyclicTask<B: IoBackend> {
     /// The process image, one raw value per signal.
     image: Box<[i32]>,
     rejected: u64,
+    /// Consecutive cycles without complete process data.
+    bad_cycles: u32,
+    /// Process data has been exchanged since the start or the last loss.
+    exchanged: bool,
+    bus_losses: u64,
 }
 
 impl<B: IoBackend> CyclicTask<B> {
@@ -111,6 +129,9 @@ impl<B: IoBackend> CyclicTask<B> {
             image: vec![0; signals.len()].into(),
             signals,
             rejected: 0,
+            bad_cycles: 0,
+            exchanged: false,
+            bus_losses: 0,
         }
     }
 
@@ -138,8 +159,22 @@ impl<B: IoBackend> CyclicTask<B> {
         snapshot: &mut Snapshot,
     ) {
         self.backend.receive();
+        let bus = self.backend.bus_state();
+        if bus.wkc_ok {
+            self.bad_cycles = 0;
+            self.exchanged = true;
+        } else {
+            self.bad_cycles = self.bad_cycles.saturating_add(1);
+            // A bus still starting up is not lost: nothing could have been
+            // switched on yet.
+            if self.bad_cycles == BUS_LOSS_CYCLES && self.exchanged {
+                self.exchanged = false;
+                self.signals.iter_mut().for_each(Signal::all_off);
+                self.bus_losses += 1;
+            }
+        }
         for command in commands {
-            self.apply(command);
+            self.apply(command, bus.wkc_ok);
         }
         self.backend.read_inputs(&mut self.image);
         for (slot, signal) in self.image.iter_mut().zip(&self.signals) {
@@ -150,9 +185,9 @@ impl<B: IoBackend> CyclicTask<B> {
         self.backend.write_outputs(&self.image);
         self.backend.send();
 
-        let bus = self.backend.bus_state();
         snapshot.cycle = self.cycle;
         snapshot.rejected_commands = self.rejected;
+        snapshot.bus_losses = self.bus_losses;
         snapshot.bus = bus;
         snapshot.timing = timing;
         snapshot
@@ -192,11 +227,12 @@ impl<B: IoBackend> CyclicTask<B> {
         self.step([Command::AllOff], timing, snapshot);
     }
 
-    fn apply(&mut self, command: Command) {
+    /// `exchanging`: process data came back complete this cycle.
+    fn apply(&mut self, command: Command, exchanging: bool) {
         // Nothing is logged in the cycle; rejected commands are counted.
         let accepted = match command {
-            Command::SetDigital { signal, mode } => self.set_digital(signal, mode),
-            Command::SetAnalog { signal, value } => self.set_analog(signal, value),
+            Command::SetDigital { signal, mode } => exchanging && self.set_digital(signal, mode),
+            Command::SetAnalog { signal, value } => exchanging && self.set_analog(signal, value),
             Command::AllOff => {
                 self.signals.iter_mut().for_each(Signal::all_off);
                 true
@@ -685,6 +721,108 @@ mod tests {
         assert!(snap.valid.iter().all(|v| *v));
     }
 
+    fn flaky_rig() -> (ResolvedBus, CyclicTask<Flaky>, Snapshot) {
+        let bus = resolve("test.toml", &bus_text(), &Catalogue::builtin().unwrap()).unwrap();
+        let backend = Flaky {
+            sim: SimBackend::new(&bus, false),
+            wkc_ok: true,
+        };
+        let task = CyclicTask::new(backend, &bus, RATE_HZ);
+        let snap = Snapshot::new(bus.signals.len());
+        (bus, task, snap)
+    }
+
+    #[test]
+    fn losing_the_bus_switches_outputs_off_until_commanded() {
+        let (bus, mut task, mut snap) = flaky_rig();
+        let id = |name: &str| SignalId(u16::try_from(bus.signal(name).unwrap()).unwrap());
+        let (out, blink, ao) = (id("do.ch1"), id("do.ch2"), id("ao.ch1.value"));
+        let commands = [
+            Command::SetDigital {
+                signal: out,
+                mode: manual(true),
+            },
+            Command::SetDigital {
+                signal: blink,
+                mode: toggle_at(1.0),
+            },
+            Command::SetAnalog {
+                signal: ao,
+                value: 5.0,
+            },
+        ];
+        let t = CycleStats::default();
+        task.step(commands, t, &mut snap);
+        assert!(snap.is_on(out) && snap.is_on(blink));
+
+        // Short of the limit, outputs hold.
+        task.backend_mut().wkc_ok = false;
+        for _ in 1..BUS_LOSS_CYCLES {
+            task.step([], t, &mut snap);
+            assert!(snap.is_on(out));
+            assert_eq!(snap.bus_losses, 0);
+        }
+        task.backend_mut().wkc_ok = true;
+        task.step([], t, &mut snap);
+
+        // At the limit everything goes to its safe value, once.
+        task.backend_mut().wkc_ok = false;
+        for n in 1..=BUS_LOSS_CYCLES + 5 {
+            task.step([], t, &mut snap);
+            let lost = n >= BUS_LOSS_CYCLES;
+            assert_eq!(snap.is_on(out), !lost, "cycle {n}");
+            assert_eq!(snap.bus_losses, u64::from(lost));
+        }
+        assert!(snap.raw.iter().all(|raw| *raw == 0));
+        assert!(snap.modes.iter().all(|m| *m == manual(false)));
+
+        // While down, output commands are refused; all-off is not.
+        let rejected = snap.rejected_commands;
+        task.step(commands, t, &mut snap);
+        assert_eq!(snap.rejected_commands, rejected + 3);
+        task.step([Command::AllOff], t, &mut snap);
+        assert_eq!(snap.rejected_commands, rejected + 3);
+        assert!(snap.raw.iter().all(|raw| *raw == 0));
+
+        // Back up: outputs stay off until commanded.
+        task.backend_mut().wkc_ok = true;
+        for _ in 0..10 {
+            task.step([], t, &mut snap);
+            assert!(snap.raw.iter().all(|raw| *raw == 0));
+        }
+        task.step(commands, t, &mut snap);
+        assert!(snap.is_on(out));
+        assert_eq!(snap.bus_losses, 1);
+
+        // A second outage counts again.
+        task.backend_mut().wkc_ok = false;
+        for _ in 0..BUS_LOSS_CYCLES {
+            task.step([], t, &mut snap);
+        }
+        assert_eq!(snap.bus_losses, 2);
+        assert!(!snap.is_on(out));
+    }
+
+    #[test]
+    fn a_bus_still_starting_up_is_not_lost() {
+        let (bus, mut task, mut snap) = flaky_rig();
+        let out = SignalId(u16::try_from(bus.signal("do.ch1").unwrap()).unwrap());
+        let on = Command::SetDigital {
+            signal: out,
+            mode: manual(true),
+        };
+        task.backend_mut().wkc_ok = false;
+        for _ in 0..BUS_LOSS_CYCLES * 4 {
+            task.step([on], CycleStats::default(), &mut snap);
+        }
+        assert_eq!(snap.bus_losses, 0);
+        assert!(snap.raw.iter().all(|raw| *raw == 0));
+        assert_eq!(snap.rejected_commands, u64::from(BUS_LOSS_CYCLES * 4));
+        task.backend_mut().wkc_ok = true;
+        task.step([on], CycleStats::default(), &mut snap);
+        assert!(snap.is_on(out));
+    }
+
     #[test]
     fn all_off_returns_every_output_to_its_safe_value() {
         let mut r = rig(false);
@@ -846,7 +984,10 @@ mod tests {
                 self.sent.borrow_mut().push(self.pending.clone());
             }
             fn bus_state(&self) -> BusState {
-                BusState::default()
+                BusState {
+                    wkc_ok: true,
+                    ..BusState::default()
+                }
             }
         }
 

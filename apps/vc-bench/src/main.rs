@@ -12,10 +12,12 @@ mod args;
 mod goal1_igh;
 
 use anyhow::{Context, Result, anyhow, bail};
+use std::time::Duration;
 use vc_api::local;
 use vc_config::{BENCH_CONFIG, Catalogue, ResolvedBus};
 use vc_io::{IoBackend, SimBackend};
-use vc_rt::{RtConfig, RunnerConfig};
+
+use vc_rt::{RtConfig, RunnerConfig, Stopper};
 
 use crate::app::BenchApp;
 use crate::args::{Args, Backend, USAGE};
@@ -42,6 +44,7 @@ fn main() -> Result<()> {
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
     let (client, core) = local::link(vc_io::describe(&bus), COMMAND_CAPACITY);
     let runner = vc_rt::spawn(backend, &bus, core, config).context("starting the cyclic thread")?;
+    exit_on_signal(runner.stopper())?;
     for warning in &runner.rt_status().warnings {
         eprintln!("warning: {warning}");
     }
@@ -62,6 +65,36 @@ fn main() -> Result<()> {
         Box::new(|_cc| Ok(Box::new(app))),
     )
     .map_err(|e| anyhow!("panel failed: {e}"))
+}
+
+/// On SIGINT (Ctrl-C), SIGTERM, SIGHUP, or SIGQUIT: run the shutdown
+/// cycles so the last frames carry safe outputs, then exit. Without this
+/// the process would die with outputs as they were, and only the terminal
+/// watchdog would switch them off. SIGKILL cannot be caught; that case is
+/// the watchdog's.
+fn exit_on_signal(stopper: Stopper) -> Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+
+    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP, SIGQUIT])
+        .context("installing signal handlers")?;
+    std::thread::Builder::new()
+        .name("vc-signals".into())
+        .spawn(move || {
+            if let Some(number) = signals.forever().next() {
+                let signal = signal_hook::low_level::signal_name(number).unwrap_or("signal");
+                if stopper.stop_and_wait(Duration::from_secs(1)) {
+                    eprintln!("signal {signal}: outputs switched off, exiting");
+                } else {
+                    eprintln!(
+                        "signal {signal}: the cyclic thread did not stop within 1 s; exiting, \
+                         the terminal watchdog switches the outputs off"
+                    );
+                }
+                std::process::exit(128 + number);
+            }
+        })
+        .context("starting the signal thread")?;
+    Ok(())
 }
 
 /// The catalogue (built-in plus `--catalog`) and the bus file resolved

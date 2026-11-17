@@ -19,6 +19,6 @@ mod stats;
 mod task;
 
 pub use rt::{RtConfig, RtStatus};
-pub use runner::{RunnerConfig, RunnerHandle, spawn};
+pub use runner::{RunnerConfig, RunnerHandle, Stopper, spawn};
 pub use stats::StatsAccumulator;
-pub use task::CyclicTask;
+pub use task::{BUS_LOSS_CYCLES, CyclicTask};

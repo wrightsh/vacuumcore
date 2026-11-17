@@ -29,6 +29,7 @@ egui_kittest = "0.37"
 libc = "0.2"
 rtrb = "0.4"
 serde = { version = "1", features = ["derive"] }
+signal-hook = "0.4"
 thiserror = "2"
 toml = "1"
 triple_buffer = "9"
