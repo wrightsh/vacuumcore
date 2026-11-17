@@ -30,7 +30,7 @@ they do and records what was measured.
 
 - BIOS: limit deep C-states and disable power saving on the EtherCAT NIC.
 - Kernel command line: cores 2 and 3 are isolated with `isolcpus=2,3`. The
-  cyclic task will be pinned to core 3 in step 1.7. The Debian RT kernel is
+  cyclic task is pinned to core 3 (`vc-bench --rt`). The Debian RT kernel is
   built with `CONFIG_NO_HZ_FULL` and `CONFIG_RCU_NOCB_CPU`, so `nohz_full=3
   rcu_nocbs=3` can be added if step 1.7 needs them; the baseline below was
   taken without.
@@ -77,6 +77,10 @@ they do and records what was measured.
 - `/etc/security/limits.d/vacuumcore.conf`: `rtprio 95` and
   `memlock unlimited` for the group. From Goal 3 the systemd unit sets
   `LimitRTPRIO` / `LimitMEMLOCK` instead.
+- udev rule: `/dev/cpu_dma_latency` is mode `0660`, group `vacuumcore`, so
+  the cyclic task can keep the CPUs out of deep idle states while it runs.
+  Added in step 1.7; run `sudo docs/target-setup.sh install` again on a
+  machine set up before that.
 - VacuumCore does not run as root.
 
 ## 5. Check the bus before running any of our code
@@ -99,10 +103,20 @@ ethercat cstruct       # PDO layout; compare with the table in the Goal 1 plan
   ```
 
   blinks EL2008 output 1 at 1 Hz for 20 s and prints the EL1008 inputs.
-- The bench panel on the real bus (step 1.6):
+- The bench panel on the real bus, real-time:
 
   ```
-  cargo run -p vc-bench --features igh -- --backend igh
+  cargo run --release -p vc-bench --features igh -- --backend igh --rt
+  ```
+
+  `--rt` runs the cyclic thread under `SCHED_FIFO` priority 80 on core 3
+  with all memory locked, and fails with a reason if it cannot. The status
+  bar shows what is in effect, and the timing of the run is printed when
+  the window closes.
+- Timing without a panel or a bus, on the simulator:
+
+  ```
+  cargo run --release -p vc-rt --example soak -- --seconds 3600 --rt --max-latency-us 100
   ```
 
 - Hardware test: opens the bus, waits for OP, and checks that input 1
@@ -244,3 +258,27 @@ Notes:
   to see comparable numbers.
 - This is one run and gives no histogram; it does not show how often
   the latency comes near the maximum.
+
+### Cyclic task timing (step 1.7)
+
+2026-11-16, first runs of the `soak` example: the cyclic task on the
+simulated bench bus, 10 ms period, release build, machine otherwise idle
+(no `stress-ng`), 20 s and 10 s.
+
+| Run | Period min / mean / max (µs) | Max latency (µs) | Overruns |
+|---|---|---|---|
+| `--rt --cpu 3` (FIFO 80, memory locked, no C-state hold) | 9618 / 10000 / 10428 | 494 | 0 |
+| ordinary thread | 3559 / 10010 / 15983 | 6564 | 1 |
+| `cyclictest -m -p 80 -a 3 -i 10000`, same user, 15 s | — | 509 | — |
+
+Notes:
+
+- The process could not open `/dev/cpu_dma_latency`: the device is
+  root-only until the udev rule above is installed. `cyclictest` run as
+  the same user has the same problem and the same result, about 500 µs,
+  so this is the CPU waking from a deep idle state and not the loop. Core
+  3 offers C6N (300 µs exit latency), C6S (500 µs), C7 (1.2 ms), and C7S
+  (10 ms). The 107 µs baseline above was taken as root, with the hold in
+  place.
+- Still to do for the step 1.7 check: install the udev rule, then run for
+  an hour with the panel open on the real bus under `stress-ng`.

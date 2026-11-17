@@ -2529,6 +2529,7 @@ name = "vc-rt"
 version = "0.0.0"
 dependencies = [
  "assert_no_alloc",
+ "libc",
  "vc-api",
  "vc-config",
  "vc-io",

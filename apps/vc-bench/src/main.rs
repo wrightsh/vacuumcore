@@ -15,7 +15,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use vc_api::local;
 use vc_config::{BENCH_CONFIG, Catalogue, ResolvedBus};
 use vc_io::{IoBackend, SimBackend};
-use vc_rt::RunnerConfig;
+use vc_rt::{RtConfig, RunnerConfig};
 
 use crate::app::BenchApp;
 use crate::args::{Args, Backend, USAGE};
@@ -32,10 +32,20 @@ fn main() -> Result<()> {
 
     let bus = load_bus(&args)?;
     let (backend, backend_label) = open_backend(&args, &bus)?;
-    let config = RunnerConfig::for_bus(&bus);
+    let mut config = RunnerConfig::for_bus(&bus);
+    if args.rt {
+        config.rt = RtConfig {
+            priority: Some(args.rt_priority),
+            ..RtConfig::target(args.rt_cpu)
+        };
+    }
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
     let (client, core) = local::link(vc_io::describe(&bus), COMMAND_CAPACITY);
     let runner = vc_rt::spawn(backend, &bus, core, config).context("starting the cyclic thread")?;
+    for warning in &runner.rt_status().warnings {
+        eprintln!("warning: {warning}");
+    }
+    let backend_label = format!("{backend_label}, {}", runner.rt_status());
     let app = BenchApp::new(client, Some(runner), backend_label, cycle_rate_hz);
 
     let options = eframe::NativeOptions {

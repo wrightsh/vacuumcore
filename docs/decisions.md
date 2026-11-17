@@ -197,6 +197,34 @@ runs (Goal 2 step 2.3).**
   `goal1` modules of `vc-api` and `vc-io`, and the static terminal
   definitions all go in step 2.5.
 
+**D23 (2026-11-16) — Real-time setup (Goal 1 step 1.7).**
+- `vc_rt::rt` is the RT setup module AGENTS.md allows `unsafe` in. It
+  calls `mlockall`, `sched_setaffinity`, `sched_setscheduler`,
+  `clock_gettime`, and `clock_nanosleep` through the `libc` crate (MIT OR
+  Apache-2.0), on Linux only. Elsewhere the clock falls back to `std` and
+  asking for a real-time setting is an error.
+- Real-time settings are opt-in (`RtConfig`, `vc-bench --rt`), so tests
+  and development machines run as ordinary threads. On the target:
+  `SCHED_FIFO` priority 80 (above the kernel's threaded interrupt
+  handlers at 50), pinned to isolated core 3, all memory locked, stack
+  pre-faulted.
+- If memory locking, the scheduling class, or the affinity cannot be set,
+  the cyclic thread does not start. Not being able to hold
+  `/dev/cpu_dma_latency` at 0 is a warning, because it needs a udev rule
+  that older installations lack.
+- The loop sleeps to absolute deadlines on `CLOCK_MONOTONIC`
+  (`clock_nanosleep` with `TIMER_ABSTIME`); a late wake-up does not move
+  the grid.
+- Audit of the cyclic path against the real-time rules: no allocation
+  (the `assert_no_alloc` test covers the task and the link; the runner
+  loop and the IgH backend's cyclic methods were read and use only fixed
+  storage); no locks (one atomic load per cycle; the start-up channel is
+  used once before the loop); no file, socket, or logging calls; commands
+  in and snapshots out through the wait-free link only. One thing outside
+  the rules by nature: a panic in the loop unwinds, and unwinding may
+  allocate; the task's drop still writes safe outputs.
+- `crates/vc-rt/examples/soak.rs` measures timing without a panel or bus.
+
 ## Open
 
 - **Q4 — API transport for Goal 3.** Unix socket with a compact binary

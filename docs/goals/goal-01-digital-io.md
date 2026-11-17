@@ -182,6 +182,12 @@ hardware and can proceed in parallel with 1.1–1.2.
   `SCHED_FIFO`, CPU affinity to the isolated core, absolute-time sleeps,
   cycle statistics. Audit the loop against the real-time rules in
   `AGENTS.md`.
+  Code written; in review. The cyclic thread runs `SCHED_FIFO` 80 on core
+  3 with memory locked (`vc-bench --rt`). Not yet met: a first 20 s run
+  measured a 494 µs maximum latency, because the process could not hold
+  `/dev/cpu_dma_latency` (root-only until `docs/target-setup.sh install`
+  is run again). The one-hour run is still to do. See
+  `docs/target-setup.md`.
   *Check:* the timing acceptance criteria below.
 - [ ] **1.8 Fault and shutdown behaviour.** Clean shutdown path; cable-pull
   and re-plug handling (state shown in the panel, outputs resume only on
