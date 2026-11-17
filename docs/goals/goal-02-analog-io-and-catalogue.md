@@ -1,0 +1,459 @@
+# Goal 2 — Analog I/O and a terminal catalogue
+
+Status: draft plan. Goal 1 is still current (steps 1.7 and 1.8 are open).
+Steps 2.1–2.4 below do not touch the real-time or fault paths and can start
+before Goal 1 closes; 2.5 onward builds on 1.7 and 1.8.
+
+## Outcome
+
+`vc-bench` drives a bus that is described in a file, not in code:
+
+1. A **terminal catalogue** (data files) describes each terminal type:
+   identity, sync managers, PDOs, the signals they carry, default scaling,
+   and settable parameters. Adding a terminal type of a kind already
+   supported means adding a catalogue file, not Rust code.
+2. A **bus configuration file** lists which terminal sits at which position,
+   names its signals, and overrides scaling and parameters per channel.
+3. The process image, the commands, the snapshot, and the panel are all
+   built from those two at startup. Analog values are shown and commanded
+   in engineering units.
+4. The bench runs all six slices: EL1008, EL2008, EL3062, EL4002, EL3314,
+   EL2624.
+
+The same configuration runs on a development machine against the simulator.
+
+## Not in this goal
+
+Devices, systems, behavior trees, interlocks (Goal 4+). A separate daemon or
+IPC (Goal 3). Logging to disk and trends (Goal 6). Output ramps and
+waveforms other than the existing digital toggle. Non-linear conversions
+(log-scale gauges, MFC curves) — these belong to the device that owns the
+signal. Importing Beckhoff ESI XML. Distributed clocks (Q6: none of the six
+terminals needs them). Changing PDO assignments at runtime, hot-plug, more
+than one master or domain.
+
+## Bench hardware
+
+| Item | Notes |
+|---|---|
+| EK1100, EL1008, EL2008, EL9011, 24 V supply, PC | As in Goal 1 |
+| EL3062 | 2-channel analog input, 0–10 V, 12 bit, single-ended |
+| EL4002 | 2-channel analog output, 0–10 V, 12 bit |
+| EL3314 | 4-channel thermocouple input, internal cold-junction compensation |
+| EL2624 | 4-channel relay output, potential-free make contacts |
+| Type K thermocouple | On EL3314 channel 1 |
+| Multimeter | For the analog output check |
+
+Slice order as built (read from the bus on 2026-11-16):
+
+| Position | Terminal | Revision | E-bus current |
+|---|---|---|---|
+| 0 | EK1100 | 0x00120000 | supplies 2000 mA |
+| 1 | EL2008 | 0x00100000 | 110 mA |
+| 2 | EL1008 | 0x00100000 | 90 mA |
+| 3 | EL3062 | 0x00100000 | 130 mA |
+| 4 | EL4002 | 0x00100000 | 140 mA |
+| 5 | EL3314 | 0x00110000 | 200 mA |
+| 6 | EL2624 | 0x00120000 | 200 mA |
+
+E-bus load is 870 mA of the coupler's 2000 mA. The EL2008 and EL1008 have
+swapped places since the table in `docs/target-setup.md` was written; Goal 1
+finds them by product code, so it is unaffected, but that table needs
+updating in step 2.1.
+
+Wiring as built:
+
+- EL4002 output 1 → EL3062 input 1, output 2 → input 2.
+- EL2008 output 1 → EL1008 input 1.
+- 24 V feeds one side of all four EL2624 relay contacts; the other side of
+  relay *n* goes to EL1008 input 4 + *n*. Input 5–8 follows relay 1–4.
+- EL3314: type K thermocouple on channel 1, a wire link across channel 2
+  (reads the terminal temperature), channels 3 and 4 open (exercises the
+  open-circuit status).
+
+The safety rule still holds: the relays and the analog outputs drive
+nothing but the loopback inputs and a meter.
+
+## EtherCAT configuration
+
+Identities and PDO layouts below were read from the bench with
+`ethercat slaves -v` and `ethercat pdos` on 2026-11-16. Scaling, CoE
+parameter indices, and watchdog behaviour are still from memory of
+Beckhoff's documentation and are confirmed in step 2.1.
+
+| Terminal | Product code | Process data SM | PDOs (default assignment) | Per channel *n* |
+|---|---|---|---|---|
+| EL3062 | 0x0bf63052 | SM3, input, 8 bytes | 0x1A00, 0x1A02 | 4 bytes, see below; value 16 bit at 0x60n0:11 |
+| EL4002 | 0x0fa23052 | SM2, output, 4 bytes | 0x1600, 0x1601 | value 16 bit at 0x70n0:01 |
+| EL3314 | 0x0cf23052 | SM3, input, 16 bytes | 0x1A00–0x1A03 | 4 bytes, see below; value 16 bit at 0x60n0:11 |
+| EL2624 | 0x0a403052 | SM0, output, watchdog on | 0x1600–0x1603 | 1 bit at 0x70n0:01 |
+
+Bit layout of one analog input channel, in PDO order:
+
+| Bits | EL3062 | EL3314 |
+|---|---|---|
+| 1 | 0x60n0:01 (underrange) | 0x60n0:01 Underrange |
+| 1 | 0x60n0:02 (overrange) | 0x60n0:02 Overrange |
+| 2 | 0x60n0:03 (limit 1) | 0x60n0:03 Limit 1 |
+| 2 | 0x60n0:05 (limit 2) | 0x60n0:05 Limit 2 |
+| 1 | 0x60n0:07 (error) | 0x60n0:07 Error |
+| — | gap, 6 bits | gap, 7 bits |
+| 1 | 0x180*m*:07 (TxPDO state) | 0x60n0:0F TxPDO State |
+| 1 | 0x180*m*:09 (TxPDO toggle) | 0x180*n*:09 (TxPDO toggle) |
+| — | gap, 1 bit | — |
+| 16 | 0x60n0:11 (value) | 0x60n0:11 Value |
+
+The EL3062 reports no entry names; the names in brackets are from its
+documentation. Its second channel is PDO 0x1A02, so *m* is 0 and 2. The
+EL4002 at this revision uses 0x7000:01 and 0x7010:01, as hoped.
+
+Vendor ID 0x00000002 for all. Default scaling to confirm at the same time:
+
+| Terminal | Raw | Engineering |
+|---|---|---|
+| EL3062 | 0 … 0x7FFF | 0 … 10 V |
+| EL4002 | 0 … 0x7FFF | 0 … 10 V |
+| EL3314 | 1 count | 0.1 °C (default presentation), type K by default; element type is a CoE setting per channel (0x80n0:19) |
+
+The three analog terminals have a CoE mailbox; EL1008, EL2008, and EL2624
+do not.
+
+## Design for this goal
+
+### Where things live
+
+A new crate, `vc-config`, holds the catalogue and bus-configuration types,
+their parsing, and their validation. It has no `unsafe` and no EtherCAT
+dependency, so both `vc-io` (simulator) and `vc-ethercat` (IgH backend)
+build from the same resolved description. `docs/architecture.md` gains the
+crate in step 2.2. New dependencies: `serde` and `toml`, used only at
+startup.
+
+```
+catalogue files ─┐
+                 ├─> vc-config: ResolvedBus ─┬─> vc-io: ImageLayout, SimBackend
+bus config file ─┘   (validated, non-RT)     └─> vc-ethercat: PDO config, offsets, SDOs
+                                                       │
+                              vc-rt CyclicTask over Image ──> vc-api Snapshot
+```
+
+### Catalogue
+
+One TOML file per terminal type under `catalog/beckhoff/`. The six bench
+terminals and the EK1100 are compiled into the binary; `--catalog <dir>`
+adds or overrides types at startup. The format is VacuumCore's own, written
+from Beckhoff documentation and `ethercat pdos` output (clean-room rule).
+
+Sketch, not final syntax:
+
+```toml
+name = "EL3062"
+vendor_id = 0x00000002
+product_code = 0x0bf63052
+description = "2-channel analog input, 0-10 V, 12 bit"
+
+[[sync]]
+index = 3
+direction = "input"
+pdos = [0x1A00, 0x1A02]
+
+[[pdo]]
+index = 0x1A00
+entries = [
+  { index = 0x6000, sub = 0x01, bits = 1, signal = "ch1.underrange" },
+  { index = 0x6000, sub = 0x02, bits = 1, signal = "ch1.overrange" },
+  { index = 0x6000, sub = 0x03, bits = 2 },       # limits, not exposed
+  { index = 0x6000, sub = 0x05, bits = 2 },
+  { index = 0x6000, sub = 0x07, bits = 1, signal = "ch1.error" },
+  { bits = 6 },                                   # gap
+  { index = 0x1800, sub = 0x07, bits = 1, signal = "ch1.txpdo_state" },
+  { index = 0x1800, sub = 0x09, bits = 1 },       # toggle, not exposed
+  { bits = 1 },
+  { index = 0x6000, sub = 0x11, bits = 16, type = "i16", signal = "ch1.value" },
+]
+
+[signal."ch1.value"]
+kind = "analog"
+scale = { raw = [0, 32767], eng = [0.0, 10.0], unit = "V" }
+fault = ["ch1.error", "ch1.txpdo_state"]   # value shown as invalid while any is set
+```
+
+What a catalogue entry can say:
+
+- **Identity** — vendor ID, product code, name, description.
+- **Layout** — sync managers (index, direction, watchdog) and PDOs with
+  their entries, including unexposed gaps so bit positions are explicit.
+- **Signals** — a name, a kind (`digital` or `analog`), a raw type (`bool`,
+  `u8`, `i16`, `u16`, `i32`), default scaling for analog signals, and which
+  status bits mark the value invalid.
+- **Limits** — e.g. `max_toggle_hz` on the EL2624 so a relay cannot be
+  toggled at 50 Hz. The value comes from the datasheet in step 2.1.
+- **Parameters** — named CoE settings with index, subindex, size, and
+  allowed values, e.g. `tc_type` on the EL3314 (`K`, `J`, `T`, …). They are
+  written with `ecrt_slave_config_sdo*` before activation.
+- **Output safe value** — what `AllOff` and shutdown write (0 for
+  everything on this bench).
+
+"A kind already supported" means: bit and integer signals in
+cyclically exchanged PDOs, linear scaling, startup SDOs. A terminal that
+needs something else (distributed clocks, multiplexed data, mailbox traffic
+at runtime) needs code and is a later goal.
+
+### Bus configuration
+
+```toml
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+
+[[slave]]
+position = 4
+type = "EL4002"
+name = "ao"
+[slave.signal."ch1.value"]
+name = "setpoint_a"                       # optional rename
+scale = { raw = [0, 32767], eng = [0.0, 500.0], unit = "sccm" }   # optional override
+
+[[slave]]
+position = 5
+type = "EL3314"
+name = "tc"
+[slave.param]
+"ch1.tc_type" = "K"
+
+[[sim.link]]                              # simulator only
+from = "ao.setpoint_a"
+to = "ai.ch1.value"
+```
+
+- Signals are addressed as `<slave name>.<signal name>`. Names are unique;
+  this is checked at load.
+- **The bus must match the file.** At startup the scanned slaves are
+  compared with the file position by position (vendor ID and product code).
+  Any difference — missing, extra, or wrong type — is reported as a table
+  and the program exits. This replaces discovery by product code, which
+  cannot tell two terminals of the same type apart, and it supersedes the
+  "unknown slaves are tolerated" part of D18.
+- `vc-bench --scan` prints a starter file for the bus it finds, using the
+  catalogue for type names.
+- With no `--config`, `vc-bench` uses a built-in `configs/bench.toml` that
+  describes the bench above.
+- All validation errors name the file, the slave, and the signal.
+
+### Process image
+
+In `vc-io`:
+
+```rust
+struct SignalId(u16);                     // index into the layout
+
+struct SignalInfo {
+    name: String,                         // startup-time data, never touched in the loop
+    direction: Direction,
+    raw_type: RawType,
+    scale: Option<Scale>,                 // analog only
+    fault_bits: SmallList<SignalId>,
+    limits: Limits,
+}
+
+struct ImageLayout { signals: Vec<SignalInfo> }      // built once
+struct Image { raw: Box<[i32]>, valid: Box<[bool]> } // allocated once
+
+trait IoBackend {
+    fn receive(&mut self);
+    fn read_inputs(&self, image: &mut Image);
+    fn write_outputs(&mut self, image: &Image);
+    fn send(&mut self);
+    fn bus_state(&self) -> BusState;
+}
+```
+
+- Every signal's raw value is held as an `i32`, whatever its width on the
+  wire. The backend does the bit and byte packing.
+- Scaling is linear, two points, computed in `f32` in the cyclic task:
+  inputs raw → engineering after `read_inputs`, outputs engineering → raw
+  (clamped to the raw range) before `write_outputs`. It runs in the cyclic
+  task because devices in Goal 4 will work in engineering units there.
+- An input is `valid` when the working counter is complete and none of its
+  fault bits is set. This also settles the note left by step 1.6 about
+  stale inputs: they are shown as invalid, with the last value greyed.
+- All sizes are fixed after startup. Nothing in the loop allocates.
+
+### API types (in `vc-api`)
+
+```rust
+enum Command {
+    SetDigital { signal: SignalId, mode: OutputMode },   // Manual / Toggle as today
+    SetAnalog  { signal: SignalId, value: f32 },         // engineering units, clamped
+    AllOff,                                              // every output to its safe value
+}
+
+struct IoDescription { signals: Vec<SignalDescription> } // names, units, ranges, kinds; sent once
+
+struct Snapshot {
+    cycle: u64,
+    raw: Box<[i32]>,          // one per signal
+    eng: Box<[f32]>,          // analog signals; raw as f32 otherwise
+    valid: Box<[bool]>,
+    modes: Box<[OutputMode]>, // digital outputs
+    bus: BusState,
+    timing: CycleStats,
+}
+```
+
+- The description crosses once, when the link is made; snapshots carry
+  values only. This is the shape Goal 3 will put on a socket.
+- `Snapshot` is no longer `Copy`. The three `triple_buffer` slots are
+  allocated at startup and the cyclic task fills its slot in place, so
+  publishing still does not allocate. `CyclicTask::step` writes into a
+  `&mut Snapshot` instead of returning one.
+- Commands that name an unknown signal, an input, or the wrong kind are
+  ignored and counted; the count is in the snapshot.
+- `BusState` gains per-slave AL state so the panel can show which slice is
+  not in OP.
+- Toggle requests on a signal with `max_toggle_hz` are clamped, and the
+  panel shows the actual frequency as it does today.
+
+### IgH backend
+
+- Configure every slave in the file from its catalogue entry; register
+  every exposed entry and keep its byte and bit offset (as D18 does for the
+  sixteen bits today).
+- Multi-bit values are read and written little-endian at the registered
+  offset. A multi-bit entry that is not byte-aligned is a startup error,
+  not something to handle in the loop.
+- Startup parameters are queued with `ecrt_slave_config_sdo8/16/32` before
+  activation. New wrappers in the `master` module; no `unsafe` elsewhere.
+- All output entries are written with their safe value before the first
+  frame and on every exit path.
+
+### Simulator
+
+Built from the same resolved bus. Outputs feed inputs through the
+`[[sim.link]]` entries, digital or analog (engineering value converted
+through both scalings). Unlinked analog inputs hold a configurable constant;
+a status bit can be forced from the command line to exercise the invalid
+display.
+
+### GUI
+
+The panel is generated from the `IoDescription`: one group per slave, in
+bus order.
+
+- Digital output: the Goal 1 row (button, mode, frequency, actual
+  frequency, lamp).
+- Digital input: lamp.
+- Analog output: a field and slider in engineering units over the
+  configured range, with the unit; the raw value written, small.
+- Analog input: value and unit; raw value, small; greyed with the reason
+  (error, over/underrange, bus) when invalid.
+- Status bar as today, plus per-slave state.
+
+## Steps
+
+- [ ] **2.1 Bench bring-up.** Slices fitted and wired, identities and PDO
+  layouts read and entered above (done 2026-11-16). Remaining: record
+  `ethercat slaves -v`, `ethercat pdos`, and `ethercat sdos` in
+  `docs/target-setup.md` and update its position table; confirm scaling,
+  the EL3314 CoE parameters, and the EL4002 watchdog behaviour from the
+  object dictionaries and documentation; take the relay switching rate from
+  the EL2624 datasheet.
+  *Check:* all seven slaves listed in PREOP; every table in this document
+  is marked as confirmed on the bench.
+- [ ] **2.2 `vc-config`.** Catalogue and bus-file types, parsing,
+  validation, the seven catalogue files, `configs/bench.toml`.
+  *Check:* unit tests; the EL1008 and EL2008 catalogue entries resolve to
+  the same layout as the statics in `vc_ethercat::terminal`; each kind of
+  bad file produces a specific error.
+- [ ] **2.3 Process image and core loop on the simulator.** `Image`,
+  `ImageLayout`, scaling, the new `IoBackend`, `Command`, `Snapshot`,
+  `IoDescription`, `CyclicTask` over the image, `SimBackend` from a
+  resolved bus.
+  *Check:* the Goal 1 toggle, mode, `AllOff`, and loopback tests pass in
+  their new form; new tests for scaling round trips, clamping, validity,
+  analog loopback, and an allocation check on `step`.
+- [ ] **2.4 Generated panel on the simulator.** Panel built from the
+  description; `--config` and `--catalog` options.
+  *Check:* `egui_kittest` runs against the bench file and against a second,
+  different file with no code change between them; manual check on a Mac.
+- [ ] **2.5 IgH backend from the catalogue.** Bus-versus-file check,
+  configuration, registration, startup SDOs, multi-bit packing, per-slave
+  state, `--scan`. Remove the static terminal definitions and
+  `discover`.
+  *Check:* `vc-bench --backend igh` brings all six terminals to OP; a
+  deliberately wrong file is rejected with a readable table.
+- [ ] **2.6 Analog checks on the bench.** Work through the functional
+  acceptance criteria with a meter and the loopback.
+  *Check:* the functional criteria below.
+- [ ] **2.7 Faults with the new outputs.** Repeat the Goal 1 fault tests
+  for the EL4002 and EL2624.
+  *Check:* the fault criteria below.
+- [ ] **2.8 (optional) `libfakeethercat`.** Evaluate it as a second level
+  of simulation on Linux, as D4 suggests; write the result into
+  `docs/decisions.md`.
+
+Decisions to record in `docs/decisions.md` as the steps land: the
+`vc-config` crate and TOML (2.2); the image and snapshot shape (2.3);
+scaling in the cyclic task (2.3). Strict bus matching is already decided
+(D19).
+
+## Acceptance criteria
+
+Tolerances are proposals; settle them in 2.1 from the datasheet accuracy
+figures.
+
+Functional:
+
+- Everything in Goal 1 still works, now driven by `configs/bench.toml`.
+- Each EL2624 relay switches from the panel and EL1008 input 4 + *n*
+  follows relay *n*. A toggle request above the relay limit is clamped and shown as
+  such.
+- An EL4002 output set to 0, 2.5, 5, 7.5, and 10 V reads within ±0.05 V on
+  a meter, and the looped-back EL3062 channel shows the same within
+  ±0.05 V.
+- With the EL4002 channel rescaled in the file to another unit and range,
+  the panel commands in that unit and the meter reads the corresponding
+  voltage, with no rebuild.
+- EL3314: the linked channel 2 reads within a few °C of a reference
+  thermometer; the thermocouple on channel 1 reads close to it at rest and
+  rises when the junction is warmed; the open channels 3 and 4 are shown
+  as invalid with the reason.
+- Changing `tc_type` in the file changes the CoE setting on the terminal
+  (`ethercat upload` shows it).
+- Swapping two slices on the rail without editing the file stops startup
+  with a message that names both positions. Editing the file to match makes
+  it run again, with no rebuild.
+- A catalogue file for a terminal type not on this bench, plus a matching
+  bus file, runs on the simulator with no code change.
+
+Timing:
+
+- The Goal 1 timing criteria still hold with the larger process image.
+
+Faults:
+
+- Closing the panel sets the EL4002 outputs to 0 V and opens all relays
+  before the process exits.
+- `kill -9` does the same within the terminal watchdog time.
+- Cable pull: analog inputs are shown invalid within one second; on re-plug
+  the bus returns to OP with relays open and analog outputs at 0 V.
+
+Portability:
+
+- The same panel and `configs/bench.toml` run on macOS against the
+  simulator.
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Scaling or CoE values above are wrong for this hardware revision | Identities and PDO layouts are already confirmed; the rest is confirmed in 2.1 before it is coded |
+| The catalogue format grows into a second ESI | Only what the six terminals need; anything else needs a terminal that needs it |
+| A variable-size snapshot allocates in the loop | Buffers sized at startup, filled in place; an allocation-counting test on `step` |
+| Scaling or signal naming chosen here does not fit devices in Goal 4 | Keep scaling linear and names flat; device-level meaning stays out |
+| EL4002 does not drop to 0 V on watchdog by default | Read the documentation in 2.1; if it holds the last value by default, set the watchdog behaviour through a catalogue parameter and test it in 2.7 |
+| EL3314 updates much more slowly than the 10 ms cycle | Expected; the value simply repeats between conversions. Note the measured update rate in 2.6 |
+| Relay wear from toggle mode | `max_toggle_hz` in the catalogue, enforced in the cyclic task |
+| Goal 1 steps 1.7 and 1.8 still open | 2.1–2.4 are independent of them; do not start 2.5 until both are merged |

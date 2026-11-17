@@ -129,6 +129,15 @@ through group `vacuumcore`, not a world-writable device node.
 - Hardware tests are `#[ignore]`d integration tests in `vc-ethercat`, run
   on the bench with `--ignored`.
 
+**D19 (2026-11-16) — From Goal 2 the bus must match the configuration
+file. Supersedes the unknown-slave part of D18.**
+At startup the scanned slaves are compared with the bus file position by
+position (vendor ID and product code). Any missing, extra, or wrong-type
+slave stops startup with a table of the differences. Discovery by product
+code cannot tell two terminals of the same type apart, and a bus that
+differs from its description should not run. Takes effect in Goal 2 step
+2.5; until then the Goal 1 behaviour in D18 stands.
+
 ## Open
 
 - **Q4 — API transport for Goal 3.** Unix socket with a compact binary
