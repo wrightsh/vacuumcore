@@ -11,6 +11,8 @@ usage: vc-bench [options]
   --catalog <dir>       extra terminal catalogue files (*.toml); may repeat
   --backend sim         simulated I/O (default)
   --backend igh         EtherCAT through the IgH master (Linux, `igh` feature)
+  --scan                print a bus file for the EtherCAT bus as found, and
+                        exit (Linux, `igh` feature)
   --no-loopback         simulator only: ignore the bus file's sim links
   --sim-force <signal>=<raw>
                         simulator only: hold an input at a raw value, e.g.
@@ -37,6 +39,7 @@ pub struct Args {
     pub rt: bool,
     pub rt_cpu: usize,
     pub rt_priority: u8,
+    pub scan: bool,
     pub help: bool,
 }
 
@@ -51,6 +54,7 @@ impl Args {
             rt: false,
             rt_cpu: 3,
             rt_priority: vc_rt::RtConfig::TARGET_PRIORITY,
+            scan: false,
             help: false,
         };
         let mut args = args.into_iter();
@@ -94,6 +98,7 @@ impl Args {
                         _ => bail!("--rt-priority: `{v}` is not a priority from 1 to 99"),
                     };
                 }
+                "--scan" => parsed.scan = true,
                 "-h" | "--help" => parsed.help = true,
                 other => bail!("unknown option `{other}`\n\n{USAGE}"),
             }
@@ -117,6 +122,7 @@ mod tests {
         assert_eq!(a.config, None);
         assert!(a.catalogs.is_empty() && a.sim_force.is_empty());
         assert_eq!((a.rt, a.rt_cpu, a.rt_priority), (false, 3, 80));
+        assert!(!a.scan);
     }
 
     #[test]
@@ -145,6 +151,7 @@ mod tests {
             [("tc.ch3.error".to_owned(), 1), ("x".to_owned(), -5)]
         );
         assert!(parse(&["--help"]).unwrap().help);
+        assert!(parse(&["--scan"]).unwrap().scan);
         let a = parse(&["--rt", "--rt-cpu", "2", "--rt-priority", "60"]).unwrap();
         assert_eq!((a.rt, a.rt_cpu, a.rt_priority), (true, 2, 60));
     }

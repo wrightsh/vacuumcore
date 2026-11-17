@@ -20,17 +20,10 @@ pub enum Error {
     LinkDown,
 
     #[error(
-        "expected exactly one {terminal} on the bus, found {} ({slaves} slaves on the bus)",
-        match positions.len() {
-            0 => "none".to_owned(),
-            n => format!("{n} at positions {positions:?}"),
-        }
+        "the bus does not match the bus file ({differences} difference{}):\n{table}",
+        if *differences == 1 { "" } else { "s" }
     )]
-    TerminalCount {
-        terminal: &'static str,
-        positions: Vec<u16>,
-        slaves: usize,
-    },
+    BusMismatch { differences: usize, table: String },
 
     #[error("{call} failed: {}", std::io::Error::from_raw_os_error(-code))]
     Call { call: String, code: i32 },

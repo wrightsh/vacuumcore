@@ -136,7 +136,8 @@ position (vendor ID and product code). Any missing, extra, or wrong-type
 slave stops startup with a table of the differences. Discovery by product
 code cannot tell two terminals of the same type apart, and a bus that
 differs from its description should not run. Takes effect in Goal 2 step
-2.5; until then the Goal 1 behaviour in D18 stands.
+2.5; until then the Goal 1 behaviour in D18 stands. In effect from step
+2.5 (D25).
 
 **D20 (2026-11-16) — Catalogue and bus configuration live in `vc-config`,
 as TOML (Goal 2 step 2.2).**
@@ -242,6 +243,30 @@ runs (Goal 2 step 2.3).**
   (`signal-hook`, MIT OR Apache-2.0, in `vc-bench` only;
   `vc_rt::Stopper`). SIGKILL and a hung process are left to the terminal
   watchdog.
+
+**D25 (2026-11-17) — IgH backend from the bus file (Goal 2 step 2.5).
+Supersedes the static layouts and discovery in D18, and the interim
+adapter in D22.**
+- `IghBackend::open(index, bus, catalogue)` checks the bus against the
+  file (D19), configures every slave from its catalogue entry (couplers
+  too, so the master takes them to OP), queues its startup SDOs with
+  `ecrt_slave_config_sdo8/16/32`, registers every signal in one domain,
+  and activates. It implements the process-image `IoBackend` directly.
+- A mismatch stops startup with one table of every position: what the
+  file says, what is on the bus (by catalogue name where known), and
+  `ok`, `wrong type`, `missing`, or `not in the file`.
+- Signals are read and written by `vc_ethercat::pdo`, little-endian. A
+  value wider than one bit must start on a byte boundary and fit in the
+  domain; anything else is a startup error. Output values are clamped to
+  their type when written.
+- Every output is written with its safe value into the domain before the
+  first frame.
+- Per-slave state comes from `ecrt_slave_config_state`, one slave per
+  cycle, and reaches the panel as `Snapshot::slaves`.
+- `vc-bench --scan` prints a bus file for the slaves found. Terminals not
+  in the catalogue are left as comments.
+- Removed: `vc_ethercat::terminal`, `discover`, the `goal1` modules of
+  `vc-api` and `vc-io`, and `vc-bench/src/goal1_igh.rs`.
 
 ## Open
 

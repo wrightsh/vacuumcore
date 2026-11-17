@@ -7,7 +7,6 @@
 
 #![forbid(unsafe_code)]
 
-pub mod goal1;
 mod io;
 pub mod local;
 pub mod toggle;
@@ -59,6 +58,26 @@ impl BusState {
     pub fn is_operational(&self) -> bool {
         self.link_up && self.slaves_responding > 0 && self.al_states == Self::AL_OP && self.wkc_ok
     }
+}
+
+/// The state of one slave as the master sees it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlaveState {
+    /// The slave answers on the bus.
+    pub online: bool,
+    /// The slave is in OP and its configuration has been applied.
+    pub operational: bool,
+    /// AL state: one of the `BusState::AL_*` values, 0 when unknown.
+    pub al_state: u8,
+}
+
+impl SlaveState {
+    /// A slave in OP, as the simulator reports every slave.
+    pub const OP: Self = Self {
+        online: true,
+        operational: true,
+        al_state: BusState::AL_OP,
+    };
 }
 
 /// Timing of the cyclic task since it started. All values in nanoseconds.

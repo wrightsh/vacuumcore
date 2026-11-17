@@ -13,7 +13,7 @@ use eframe::egui::{
 use vc_api::local::ClientEnd;
 use vc_api::{
     BusState, Command, Direction, IoDescription, OutputMode, SignalDescription, SignalId,
-    SignalKind, Snapshot, toggle,
+    SignalKind, SlaveState, Snapshot, toggle,
 };
 use vc_rt::RunnerHandle;
 
@@ -50,6 +50,7 @@ impl BenchApp {
     ) -> Self {
         let description = client.description().clone();
         let signals = description.signals.len();
+        let slaves = description.slaves.len();
         let mut by_slave = vec![Vec::new(); description.slaves.len()];
         for (n, signal) in description.signals.iter().enumerate() {
             if let Some(slave) = by_slave.get_mut(signal.slave) {
@@ -65,7 +66,7 @@ impl BenchApp {
             by_slave,
             requested_hz: vec![DEFAULT_HZ; signals],
             setpoints: vec![None; signals],
-            snapshot: Snapshot::new(signals),
+            snapshot: Snapshot::new(signals, slaves),
             notice: None,
         }
     }
@@ -150,7 +151,16 @@ impl BenchApp {
         let info = &self.description.slaves[slave];
         let title = format!("{} · {} — {}", info.position, info.name, info.terminal);
         ui.add_space(6.0);
-        ui.label(RichText::new(title).heading());
+        let state = self.snapshot.slaves.get(slave).copied().unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).heading());
+            let text = slave_text(&state);
+            if state.operational {
+                ui.weak(text);
+            } else {
+                ui.colored_label(ui.visuals().warn_fg_color, text);
+            }
+        });
         if self.by_slave[slave].is_empty() {
             ui.weak("No process data.");
             return;
@@ -499,6 +509,25 @@ fn actual_text(setting: &toggle::ToggleSetting, requested_hz: f64) -> String {
         " (min)"
     };
     format!("{:.2} Hz{note}", setting.actual_hz)
+}
+
+/// Short state of one slave for its heading.
+pub fn slave_text(state: &SlaveState) -> String {
+    if !state.online {
+        return "offline".to_owned();
+    }
+    let al = match state.al_state {
+        BusState::AL_INIT => "INIT",
+        BusState::AL_PREOP => "PREOP",
+        BusState::AL_SAFEOP => "SAFEOP",
+        BusState::AL_OP => "OP",
+        _ => "unknown state",
+    };
+    if state.operational {
+        al.to_owned()
+    } else {
+        format!("{al}, not operational")
+    }
 }
 
 /// Short bus description for the status bar.
@@ -894,6 +923,24 @@ mod tests {
         let cycle = h.state().snapshot.cycle;
         settle(&mut h, |s| s.cycle > cycle + 5);
         assert!(!h.state().snapshot.is_on(out));
+    }
+
+    #[test]
+    fn slave_headings_show_their_state() {
+        let mut h = harness();
+        settle(&mut h, |s| s.slaves.iter().all(|s| s.operational));
+        h.get_by_label_contains("5 · tc — EL3314");
+        assert!(h.query_by_label_contains("not operational").is_none());
+
+        let op = SlaveState::OP;
+        assert_eq!(slave_text(&op), "OP");
+        assert_eq!(slave_text(&SlaveState::default()), "offline");
+        let preop = SlaveState {
+            operational: false,
+            al_state: BusState::AL_PREOP,
+            ..op
+        };
+        assert_eq!(slave_text(&preop), "PREOP, not operational");
     }
 
     #[test]
