@@ -128,8 +128,10 @@ ethercat cstruct       # PDO layout; compare with the table in the Goal 1 plan
 
 ## 7. Development machines
 
-No setup beyond a Rust toolchain. Build without the `igh` feature and the
-simulated backend is used.
+No EtherCAT or real-time setup. Build without the `igh` feature and the
+simulated backend is used. The packages and toolchain for a fresh Debian
+install are in the README, under "Setting up a new machine", which also
+walks through this file's steps for a new bench target.
 
 ## Measurements
 

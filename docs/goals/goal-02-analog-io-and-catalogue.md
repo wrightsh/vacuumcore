@@ -385,11 +385,12 @@ for the simulator `--no-loopback` and `--sim-force <signal>=<raw>`.
 
 ## Steps
 
-- [ ] **2.1 Bench bring-up.** Done on 2026-11-16: slices fitted and wired;
+- [x] **2.1 Bench bring-up.** Done on 2026-11-16: slices fitted and wired;
   identities, PDO layouts, and CoE settings read and recorded in
   `docs/target-setup.md`. The EL3314 element numbering (0 = K, 1 = J)
-  was confirmed on the bench in 2.5. Remaining, from Beckhoff
-  documentation: the EL2624 switching rate (the catalogue has a placeholder of 1 Hz).
+  was confirmed on the bench in 2.5 and the EL4002 watchdog modes in 2.7.
+  The EL2624 toggle limit stays at 1 Hz by choice (2026-11-17), so the
+  datasheet switching rate is no longer needed.
   *Check:* all seven slaves listed in PREOP; every table in this document
   is marked as confirmed on the bench.
 - [x] **2.2 `vc-config`.** Catalogue and bus-file types, parsing,
