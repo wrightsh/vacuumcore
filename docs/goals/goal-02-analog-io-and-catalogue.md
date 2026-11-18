@@ -1,7 +1,7 @@
 # Goal 2 — Analog I/O and a terminal catalogue
 
-Status: current. Goal 1 is done (merged 2026-11-17). Steps 2.2–2.4 are
-merged; 2.5 is in review.
+Status: current. Goal 1 is done (merged 2026-11-17). Steps 2.2–2.5 are
+merged; 2.6 is in review.
 
 ## Outcome
 
@@ -414,7 +414,7 @@ for the simulator `--no-loopback` and `--sim-force <signal>=<raw>`.
   configuration, registration, startup SDOs, multi-bit packing, per-slave
   state, `--scan`. Remove the static terminal definitions and
   `discover`.
-  Code written; in review (D25). On the bench, 2026-11-17: `--scan`
+  Merged 2026-11-17 (D25). On the bench, 2026-11-17: `--scan`
   lists the seven slaves as in `configs/bench.toml`; the ignored
   integration test in `vc-ethercat` passes (all slaves OP, EL2008→EL1008,
   relays→EL1008 5–8, EL4002→EL3062 at 5 V and 2.5 V); a file with an
@@ -425,8 +425,20 @@ for the simulator `--no-loopback` and `--sim-force <signal>=<raw>`.
   thermocouple on channel 1 read 20–21 °C, about room temperature.
   *Check:* `vc-bench --backend igh` brings all six terminals to OP; a
   deliberately wrong file is rejected with a readable table.
-- [ ] **2.6 Analog checks on the bench.** Work through the functional
+- [x] **2.6 Analog checks on the bench.** Work through the functional
   acceptance criteria with a meter and the loopback.
+  Done 2026-11-17, in review. EL4002 outputs checked with a DMM and the
+  looped-back EL3062 channels agree; reported as good, readings not
+  recorded. The relays with their 1 Hz toggle limit and the rescaled
+  output (`configs/bench-sccm.toml`) also checked, the EL3314 channels
+  (98 °C in near-boiling water on channel 1), and a slice swap and an
+  extra slice on the rail, and `tc_type` from the file reaching the
+  terminal in both directions (`configs/bench-tc-j.toml`), and the
+  timing: one hour under `stress-ng` with all seven slaves exchanged, 0
+  overruns, 27 µs maximum latency. Details and the gaps (DMM readings not
+  written down, "edit the file to match" not tried) in
+  `docs/target-setup.md`. Open issue found along the way: a rare segfault
+  at panel startup, also there.
   *Check:* the functional criteria below.
 - [ ] **2.7 Faults with the new outputs.** Repeat the Goal 1 fault tests
   for the EL4002 and EL2624.

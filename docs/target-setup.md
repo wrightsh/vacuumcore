@@ -342,3 +342,91 @@ Results, 2026-11-17: all five behaved as expected.
 - In the panel: every slave heading showed OP, the EL4002→EL3062
   loopback followed, and the type K thermocouple on EL3314 channel 1 read
   20–21 °C (room temperature), which confirms element 0 is type K.
+
+### Analog checks (Goal 2 step 2.6)
+
+2026-11-17: the EL4002 outputs were measured with a DMM and the EL3062
+loopback agreed with them. Reported as good, but the individual readings
+were not written down. Fill in the table on the next pass.
+
+| EL4002 set (V) | DMM ch1 | EL3062 ch1 | DMM ch2 | EL3062 ch2 |
+|---|---|---|---|---|
+| 0 | | | | |
+| 2.5 | | | | |
+| 5 | | | | |
+| 7.5 | | | | |
+| 10 | | | | |
+
+2.6 checks still to do (acceptance criteria in the Goal 2 plan):
+
+- [x] Relays 1–4 switch from the panel and EL1008 inputs 5–8 follow. A
+  toggle request above 1 Hz runs at 1 Hz and the panel shows 1 Hz as the
+  actual frequency. 2026-11-17.
+- [x] EL4002 channel rescaled in a bus file: with
+  `--config configs/bench-sccm.toml` (channel 1 as `ao.flow`, 0–500 sccm
+  over 0–10 V), the panel commands in sccm and the meter and the
+  looped-back EL3062 channel read the matching voltage. Same binary as
+  for `configs/bench.toml`. 2026-11-17; individual readings not
+  recorded.
+- [x] EL3314 channels 3 and 4 (open) are shown invalid with the reason
+  "error". 2026-11-17.
+- [x] EL3314 channel 1 (type K) rises when the junction is warmed: 20–21 °C
+  in room air, 31 °C held near the terminal's wiring, 98 °C in water
+  shortly off the boil. 2026-11-17.
+- [x] EL3314 channel 2 (wire link): 37.5 °C, against 31 °C from the
+  channel 1 thermocouple held near the wiring. A shorted input reads the
+  terminal's own cold-junction temperature, measured inside the housing,
+  so it can sit above the air at the connector. Accepted as checked
+  2026-11-17 without a reference thermometer.
+- [x] Changing `tc_type` in the file changes 0x80n0:19 on the terminal.
+  With `configs/bench-tc-j.toml` running, `ethercat upload -p 5 --type
+  uint16 0x8000 0x19` read 1 (channel 2 stayed 0); after a run with
+  `configs/bench.toml` it read 0 again. The value stays on the terminal
+  after the program exits. 2026-11-17.
+- [x] Two slices swapped on the rail stop startup with both positions
+  named: with the EL3314 and EL2624 swapped, positions 5 and 6 were
+  reported as "wrong type". A spare EL2008 added at the end was reported
+  as "not in the file". 2026-11-17. Not tried: editing the file to match
+  and running again (the file check in step 2.5 covers the same code
+  path from the other side).
+- [x] A catalogue file for a terminal not on the bench runs on the
+  simulator with no code change: the panel test
+  `a_different_bus_and_a_new_terminal_type_need_no_code` in
+  `apps/vc-bench/src/app.rs` adds an invented terminal type from catalogue
+  text and drives its panel. Runs in CI.
+- [x] The Goal 1 timing criteria with the larger process image: all seven
+  slaves exchanged, panel open, `stress-ng --cpu 2 --io 1 --vm 1` for its
+  full hour (3603 s): 366 869 cycles, period 9985 / 9999 / 10009 µs, 26–27
+  µs maximum latency, 0 overruns. No crash, no core file. 2026-11-17.
+
+### Open issue: rare segfault at panel startup
+
+2026-11-17: `vc-bench --backend igh --rt` crashed with "Segmentation
+fault" right after "EtherCAT: 7 slaves match the bus file", before the
+window appeared. The bus check had passed, so the bus was about to be
+activated or had just been. Nothing was left behind: core dumps were off
+and the kernel log was not readable. Starts on the 17th:
+
+| Setup | Starts | Crashes |
+|---|---|---|
+| Real bus, panel, `--rt` (about 10 by hand, 170 in loops of 4 s each) | about 180 | 2 |
+| Real bus, panel, `--rt`, under gdb | 41 | 0 |
+| Real bus, `--rt`, no panel (a throwaway probe) | 41 | 0 |
+| Simulator, panel, `--rt` | 30 | 0 |
+
+So about 1 start in 100, seen only with the real bus and the panel
+together. The counts are too small to rule out the other setups. The
+crash comes before any output can be switched on, and the terminals'
+watchdogs hold the outputs off, so it does not leave anything driven.
+Read-through of the code that runs at that point found nothing: the IgH
+calls added in step 2.5 match the 1.6.13 library source, and the RT
+setup touches only its own arguments.
+
+To catch it, run the panel from a shell with core dumps enabled; a crash
+leaves `core` in the current directory (ignored by git):
+
+```
+ulimit -c unlimited
+cargo run --release -p vc-bench --features igh -- --backend igh --rt
+gdb -batch -ex "thread apply all bt" target/release/vc-bench core
+```

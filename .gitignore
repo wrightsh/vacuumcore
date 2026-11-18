@@ -1,2 +1,5 @@
 .DS_Store
 /target/
+# Core dumps from `ulimit -c unlimited` runs (see docs/target-setup.md).
+/core
+/core.*
