@@ -8,7 +8,8 @@ real-time control loop, and executes the behavior trees that drive the tool.
 The operator-facing application is a separate project that talks to VacuumCore
 over an API.
 
-> Status: planning. Nothing here runs yet. See [ROADMAP.md](ROADMAP.md).
+> Status: Goal 1 (digital I/O bench panel) is done; Goal 2 (analog I/O and
+> a terminal catalogue) is nearly done. See [ROADMAP.md](ROADMAP.md).
 
 ## The model
 
@@ -36,6 +37,136 @@ Tool                      e.g. an RIE
 Development on macOS or non-RT Linux is supported through a simulated I/O
 backend; only the IgH backend needs the target platform.
 
+## Setting up a new machine
+
+Two kinds of machine:
+
+- **Development:** any Debian desktop. Builds everything and runs the bench
+  panel against the simulated bus. No EtherCAT, no real-time kernel.
+- **Bench target:** a dedicated Debian 12 machine with a PREEMPT_RT kernel,
+  the IgH EtherCAT master, and an Ethernet port for the bus only. This is
+  what runs the real terminals. [docs/target-setup.md](docs/target-setup.md)
+  explains each step and records the measurements.
+
+Tested on Debian 12 (bookworm). Debian 13 should work for development; the
+target setup has only been run on 12.
+
+### Development machine
+
+1. Packages. The libraries in the second line are what the panel window
+   loads at run time; a Debian desktop normally has them already.
+
+   ```bash
+   sudo apt update
+   sudo apt install build-essential pkg-config git curl \
+       libgl1 libegl1 libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 libwayland-client0
+   ```
+
+2. Rust, from rustup rather than Debian's packages, which are too old (the
+   workspace needs Rust 1.86 and edition 2024):
+
+   ```bash
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   source ~/.cargo/env
+   rustup component add rustfmt clippy
+   ```
+
+3. The repository. Over SSH, add a key to your GitHub account first; or
+   use the `https://` URL.
+
+   ```bash
+   git clone git@github.com:wrightsh/vacuumcore.git
+   cd vacuumcore
+   ```
+
+4. Check it builds and passes, then open the panel on the simulator:
+
+   ```bash
+   cargo xtask ci
+   cargo run --release -p vc-bench
+   ```
+
+   `cargo xtask ci` runs formatting, clippy, and every test, as the GitHub
+   workflow does. The panel shows the bench bus from
+   `configs/bench.toml` with its outputs looped back to its inputs.
+
+### Bench target
+
+Do the development steps first, then:
+
+1. **Real-time kernel.** Install it and reboot into it:
+
+   ```bash
+   sudo apt install linux-image-rt-amd64 linux-headers-rt-amd64
+   sudo reboot
+   uname -v          # must contain PREEMPT_RT
+   ```
+
+2. **Isolate two cores** for the cyclic task. In `/etc/default/grub`, add
+   `isolcpus=2,3` to `GRUB_CMDLINE_LINUX_DEFAULT`, for example
+   `GRUB_CMDLINE_LINUX_DEFAULT="quiet isolcpus=2,3"`, then:
+
+   ```bash
+   sudo update-grub
+   sudo reboot
+   cat /sys/devices/system/cpu/isolated     # 2-3
+   ```
+
+   The bench used a 4-core CPU. On a machine with more cores, isolate the
+   last two instead, and pass the core you want to `vc-bench --rt-cpu` and
+   to the setup script as `RT_CPU` (the default is core 3).
+
+3. **BIOS:** limit deep C-states and turn off power saving on the EtherCAT
+   port, if the firmware has those settings.
+
+4. **Find the EtherCAT port.** Plug the cable from the EK1100 into the port
+   you will use for the bus and nothing else, and note its name:
+
+   ```bash
+   ip -br link
+   ```
+
+5. **IgH master, permissions, and limits.** The script builds IgH 1.6.13
+   from source into `~/src/ethercat`, removes any packaged IgH, configures
+   master 0 on that port, keeps NetworkManager off it, and creates the
+   `vacuumcore` group with real-time limits. Replace `enp1s0` with your
+   port's name:
+
+   ```bash
+   sudo ETHERCAT_IFACE=enp1s0 docs/target-setup.sh install
+   ```
+
+   Log out and back in afterwards so you are in the `vacuumcore` group
+   (`id` lists it).
+
+6. **Check the bus** before running any VacuumCore code. All slaves should
+   be listed, in PREOP:
+
+   ```bash
+   ethercat master
+   ethercat slaves
+   ```
+
+7. **Build with EtherCAT and check against the bench.** These need the
+   terminals and wiring described in the Goal 2 plan; `--scan` prints a bus
+   file for whatever is on the rail if it differs from
+   `configs/bench.toml`.
+
+   ```bash
+   cargo xtask ci --igh
+   cargo run --release -p vc-bench --features igh -- --scan
+   cargo test --release -p vc-ethercat --features igh -- --ignored --test-threads 1
+   cargo run --release -p vc-bench --features igh -- --backend igh --rt
+   ```
+
+8. **Optional tools** for timing and crash hunting (`stress-ng` and
+   `cyclictest` are already installed by the script):
+
+   ```bash
+   sudo apt install gdb
+   sudo docs/target-setup.sh baseline     # cyclictest under load, 1 hour
+   ```
+
 ## Documents
 
 | File | What it covers |
@@ -43,7 +174,7 @@ backend; only the IgH backend needs the target platform.
 | [ROADMAP.md](ROADMAP.md) | What works, what is in progress, what is next |
 | [docs/architecture.md](docs/architecture.md) | Long-term structure and the rules that hold across goals |
 | [docs/goals/goal-01-digital-io.md](docs/goals/goal-01-digital-io.md) | Goal 1: EL1008 / EL2008 bench panel |
-| [docs/goals/goal-02-analog-io-and-catalogue.md](docs/goals/goal-02-analog-io-and-catalogue.md) | Goal 2 (draft): analog I/O and the terminal catalogue |
+| [docs/goals/goal-02-analog-io-and-catalogue.md](docs/goals/goal-02-analog-io-and-catalogue.md) | Goal 2: analog I/O and the terminal catalogue |
 | [docs/target-setup.md](docs/target-setup.md) | Debian, PREEMPT_RT, and IgH master setup |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and questions still open |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and coding agents |
