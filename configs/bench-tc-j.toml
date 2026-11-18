@@ -1,0 +1,76 @@
+# The VacuumCore bench with EL3314 channel 1 set to type J, for the Goal 2
+# step 2.6 check that a parameter in the bus file reaches the terminal:
+# with this file `ethercat upload -p 5 --type uint16 0x8000 0x19` reads 1
+# (type J); with configs/bench.toml it reads 0 (type K). The type K
+# thermocouple on channel 1 reads wrong under this file. Everything else is
+# as in configs/bench.toml.
+
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[slave]]
+position = 3
+type = "EL3062"
+name = "ai"
+
+[[slave]]
+position = 4
+type = "EL4002"
+name = "ao"
+
+[[slave]]
+position = 5
+type = "EL3314"
+name = "tc"
+
+[slave.param]
+"ch1.tc_type" = "J"
+"ch2.tc_type" = "K"
+
+[[slave]]
+position = 6
+type = "EL2624"
+name = "relay"
+
+# Simulator only: the bench loopback wiring.
+[[sim.link]]
+from = "do.ch1"
+to = "di.ch1"
+
+[[sim.link]]
+from = "relay.ch1"
+to = "di.ch5"
+
+[[sim.link]]
+from = "relay.ch2"
+to = "di.ch6"
+
+[[sim.link]]
+from = "relay.ch3"
+to = "di.ch7"
+
+[[sim.link]]
+from = "relay.ch4"
+to = "di.ch8"
+
+[[sim.link]]
+from = "ao.ch1.value"
+to = "ai.ch1.value"
+
+[[sim.link]]
+from = "ao.ch2.value"
+to = "ai.ch2.value"

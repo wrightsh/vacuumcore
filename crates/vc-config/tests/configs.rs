@@ -1,0 +1,83 @@
+//! Every bus file in `configs/` resolves against the built-in catalogue.
+
+use std::path::Path;
+
+use vc_config::{Catalogue, Direction, resolve};
+
+fn load(name: &str) -> vc_config::ResolvedBus {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../configs")
+        .join(name);
+    let text = std::fs::read_to_string(&path).expect("read the bus file");
+    let catalogue = Catalogue::builtin().expect("built-in catalogue");
+    resolve(name, &text, &catalogue).expect("bus file resolves")
+}
+
+#[test]
+fn every_file_resolves() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs");
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .expect("configs directory")
+        .map(|e| {
+            e.expect("directory entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|n| n.ends_with(".toml"))
+        .collect();
+    names.sort();
+    assert!(names.len() >= 2, "{names:?}");
+    for name in &names {
+        load(name);
+    }
+}
+
+#[test]
+fn the_sccm_file_differs_from_the_bench_only_in_the_rescaled_output() {
+    let (bench, sccm) = (load("bench.toml"), load("bench-sccm.toml"));
+    assert_eq!(bench.signals.len(), sccm.signals.len());
+    let flow = sccm.signal("ao.flow").expect("ao.flow");
+    assert_eq!(sccm.signal("ao.ch1.value"), None);
+    assert_eq!(bench.signal("ao.ch1.value"), Some(flow));
+    assert_eq!(sccm.signals[flow].direction, Direction::Output);
+
+    let scale = sccm.signals[flow].scale.as_ref().expect("scaled");
+    assert_eq!(scale.unit, "sccm");
+    // 125 sccm is a quarter of full scale: 2.5 V on the wire.
+    assert_eq!(scale.to_raw(125.0), 8192);
+    assert_eq!(scale.to_raw(500.0), 32767);
+    assert_eq!(scale.eng_range(), (0.0, 500.0));
+
+    // The loopback still runs from that output to the EL3062.
+    let ai = sccm.signal("ai.ch1.value").expect("ai.ch1.value");
+    assert!(sccm.sim_links.iter().any(|l| l.from == flow && l.to == ai));
+
+    // Nothing else changed.
+    for (n, (a, b)) in bench.signals.iter().zip(&sccm.signals).enumerate() {
+        if n != flow {
+            assert_eq!(a, b);
+        }
+    }
+}
+
+#[test]
+fn the_type_j_file_differs_from_the_bench_only_in_one_startup_write() {
+    let (bench, j) = (load("bench.toml"), load("bench-tc-j.toml"));
+    assert_eq!(bench.signals, j.signals);
+    let (tc_bench, tc_j) = (&bench.slaves[5], &j.slaves[5]);
+    assert_eq!(tc_j.terminal.name, "EL3314");
+    let ch1 = |sdos: &[vc_config::Sdo]| {
+        sdos.iter()
+            .find(|s| (s.index, s.subindex) == (0x8000, 0x19))
+            .map(|s| s.value)
+    };
+    assert_eq!(ch1(&tc_bench.sdos), Some(0));
+    assert_eq!(ch1(&tc_j.sdos), Some(1));
+    assert_eq!(tc_bench.sdos.len(), tc_j.sdos.len());
+    for (a, b) in bench.slaves.iter().zip(&j.slaves) {
+        if a.position != 5 {
+            assert_eq!(a, b);
+        }
+    }
+}

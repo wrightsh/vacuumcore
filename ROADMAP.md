@@ -18,7 +18,7 @@ Later goals are sketches and will be rewritten when they become current.
   terminals (e.g. EL3xxx / EL4xxx), scaling to engineering units, and a
   data-driven description of terminals so new slices do not need new code.
   The bus layout comes from a config file instead of being built in.
-  Steps 2.2–2.4 merged; 2.5 (IgH backend from the catalogue) in review.
+  Steps 2.2–2.5 merged; 2.6 (analog checks on the bench) in review.
   Plan: [docs/goals/goal-02-analog-io-and-catalogue.md](docs/goals/goal-02-analog-io-and-catalogue.md)
 
 ## Next (sketch, order negotiable)
