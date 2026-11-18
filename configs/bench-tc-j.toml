@@ -32,6 +32,13 @@ position = 4
 type = "EL4002"
 name = "ao"
 
+[slave.param]
+# Outputs to 0 V if process data stops (Goal 2 step 2.7).
+"ch1.watchdog" = "default_output"
+"ch2.watchdog" = "default_output"
+"ch1.default_output" = 0
+"ch2.default_output" = 0
+
 [[slave]]
 position = 5
 type = "EL3314"

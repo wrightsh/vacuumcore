@@ -1,7 +1,7 @@
 # Goal 2 — Analog I/O and a terminal catalogue
 
-Status: current. Goal 1 is done (merged 2026-11-17). Steps 2.2–2.5 are
-merged; 2.6 is in review.
+Status: current. Goal 1 is done (merged 2026-11-17). Steps 2.2–2.6 are
+merged; 2.7 is in review.
 
 ## Outcome
 
@@ -389,28 +389,28 @@ for the simulator `--no-loopback` and `--sim-force <signal>=<raw>`.
   identities, PDO layouts, and CoE settings read and recorded in
   `docs/target-setup.md`. The EL3314 element numbering (0 = K, 1 = J)
   was confirmed on the bench in 2.5. Remaining, from Beckhoff
-  documentation: the EL4002 watchdog modes; the EL2624 switching rate (the catalogue has a placeholder of 1 Hz).
+  documentation: the EL2624 switching rate (the catalogue has a placeholder of 1 Hz).
   *Check:* all seven slaves listed in PREOP; every table in this document
   is marked as confirmed on the bench.
-- [ ] **2.2 `vc-config`.** Catalogue and bus-file types, parsing,
+- [x] **2.2 `vc-config`.** Catalogue and bus-file types, parsing,
   validation, the seven catalogue files, `configs/bench.toml`.
-  Code written; in review.
+  Merged (PR 5).
   *Check:* unit tests; the EL1008 and EL2008 catalogue entries resolve to
   the same layout as the statics in `vc_ethercat::terminal`; each kind of
   bad file produces a specific error.
-- [ ] **2.3 Process image and core loop on the simulator.** The process
+- [x] **2.3 Process image and core loop on the simulator.** The process
   image, scaling, the new `IoBackend`, `Command`, `Snapshot`,
   `IoDescription`, `CyclicTask` over the image, `SimBackend` from a
-  resolved bus. Code written; in review.
+  resolved bus. Merged (PR 5).
   *Check:* the Goal 1 toggle, mode, `AllOff`, and loopback tests pass in
   their new form; new tests for scaling round trips, clamping, validity,
   analog loopback, and an allocation check on `step`.
-- [ ] **2.4 Generated panel on the simulator.** Panel built from the
+- [x] **2.4 Generated panel on the simulator.** Panel built from the
   description; `--config` and `--catalog` options.
-  Code written; in review.
+  Merged (PR 5).
   *Check:* `egui_kittest` runs against the bench file and against a second,
   different file with no code change between them; manual check on a Mac.
-- [ ] **2.5 IgH backend from the catalogue.** Bus-versus-file check,
+- [x] **2.5 IgH backend from the catalogue.** Bus-versus-file check,
   configuration, registration, startup SDOs, multi-bit packing, per-slave
   state, `--scan`. Remove the static terminal definitions and
   `discover`.
@@ -427,7 +427,7 @@ for the simulator `--no-loopback` and `--sim-force <signal>=<raw>`.
   deliberately wrong file is rejected with a readable table.
 - [x] **2.6 Analog checks on the bench.** Work through the functional
   acceptance criteria with a meter and the loopback.
-  Done 2026-11-17, in review. EL4002 outputs checked with a DMM and the
+  Done and merged 2026-11-17. EL4002 outputs checked with a DMM and the
   looped-back EL3062 channels agree; reported as good, readings not
   recorded. The relays with their 1 Hz toggle limit and the rescaled
   output (`configs/bench-sccm.toml`) also checked, the EL3314 channels
@@ -440,8 +440,16 @@ for the simulator `--no-loopback` and `--sim-force <signal>=<raw>`.
   `docs/target-setup.md`. Open issue found along the way: a rare segfault
   at panel startup, also there.
   *Check:* the functional criteria below.
-- [ ] **2.7 Faults with the new outputs.** Repeat the Goal 1 fault tests
+- [x] **2.7 Faults with the new outputs.** Repeat the Goal 1 fault tests
   for the EL4002 and EL2624.
+  Done 2026-11-17, in review. The EL4002 watchdog behaviour is now a
+  catalogue parameter, set to "0 V on watchdog" in every bench file.
+  Closing the panel, `kill -9`, a cable pull, and a re-plug all left the
+  EL4002 at 0 V and the relays open; the bus took 10–20 s to come back
+  after the re-plug. The "hold last value" setting was also checked
+  (`configs/bench-ao-hold.toml`): on `kill -9` and a cable pull the EL4002
+  held its value, and closing the panel still gave 0 V. Details in
+  `docs/target-setup.md`.
   *Check:* the fault criteria below.
 - [ ] **2.8 (optional) `libfakeethercat`.** Evaluate it as a second level
   of simulation on Linux, as D4 suggests; write the result into

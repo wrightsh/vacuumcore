@@ -399,6 +399,51 @@ were not written down. Fill in the table on the next pass.
   full hour (3603 s): 366 869 cycles, period 9985 / 9999 / 10009 µs, 26–27
   µs maximum latency, 0 overruns. No crash, no core file. 2026-11-17.
 
+### Fault checks with the analog and relay outputs (Goal 2 step 2.7)
+
+The bus files now set the EL4002 watchdog explicitly: `chN.watchdog =
+"default_output"` and `chN.default_output = 0` (objects 0x80n0:05 and
+0x80n0:13), so a channel goes to 0 V when process data stops, whatever an
+earlier user left on the terminal. Before this the terminal already read
+0 and 0. A one-byte write to the 2-bit watchdog object is accepted
+(`ethercat download -p 4 --type uint8 0x8000 0x05 0`), and the bus
+reaches OP with the new startup writes.
+
+Before each check, on the real bus (`vc-bench --backend igh --rt`), with a
+meter on EL4002 channel 2: set `ao.ch1.value` to 5 V and `ao.ch2.value`
+to 7.5 V, and switch on relays 1–4 (EL1008 inputs 5–8 lit).
+
+| Check | Expected | Result |
+|---|---|---|
+| Close the panel window | Meter 0 V, relays open (inputs 5–8 off), before the process exits | Pass |
+| `kill -9 $(pidof vc-bench)` | The same within the watchdog time (about 100 ms) | Pass |
+| Pull the EtherCAT cable | Analog inputs shown as "no process data" within a second; meter 0 V and relays open (terminal watchdogs); "Bus losses 1" | Pass |
+| Re-plug the cable | Bus back to OP; relays open and 0 V until commanded again | Pass, after 10–20 s |
+
+Results 2026-11-17: all four as expected. After a re-plug the bus took
+10–20 s to exchange process data again. Most of that is the master's own
+recovery: it rescans the bus, reads each slave's SII, and reconfigures
+all seven, including the CoE startup writes to the three analog
+terminals. Nothing in VacuumCore waits on it. Outputs stayed off
+throughout, as required. Not timed in Goal 1 for comparison; worth
+measuring if a shorter recovery is ever needed.
+
+Hold-last-value check, 2026-11-17, with `configs/bench-ao-hold.toml`
+(`chN.watchdog = "hold_last"`, 0x80n0:05 = 2). After the run both
+channels read 2 on the terminal; a run with `configs/bench.toml` put them
+back to 0.
+
+| Check | Expected | Result |
+|---|---|---|
+| Close the panel window | 0 V (VacuumCore's own shutdown) | Pass |
+| `kill -9` | EL4002 holds its last value; relays open | Pass |
+| Pull the cable | EL4002 holds its last value; relays open | Pass |
+| Re-plug the cable | 0 V once the bus is back (VacuumCore switched outputs off on the loss) | Pass |
+
+So the EL4002 watchdog numbering in the catalogue is confirmed on the
+bench: 0 = default output, 2 = hold last value. 1 (ramp) is from the
+documentation and not tested.
+
 ### Open issue: rare segfault at panel startup
 
 2026-11-17: `vc-bench --backend igh --rt` crashed with "Segmentation
