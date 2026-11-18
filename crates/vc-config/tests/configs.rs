@@ -81,3 +81,53 @@ fn the_type_j_file_differs_from_the_bench_only_in_one_startup_write() {
         }
     }
 }
+
+#[test]
+fn every_bench_file_sets_the_el4002_watchdog_to_zero_volts() {
+    for name in ["bench.toml", "bench-sccm.toml", "bench-tc-j.toml"] {
+        let bus = load(name);
+        let ao = bus
+            .slaves
+            .iter()
+            .find(|s| s.terminal.name == "EL4002")
+            .expect("an EL4002");
+        let mut writes: Vec<(u16, u8, u32)> = ao
+            .sdos
+            .iter()
+            .map(|s| (s.index, s.subindex, s.value))
+            .collect();
+        writes.sort_unstable();
+        assert_eq!(
+            writes,
+            [
+                (0x8000, 0x05, 0),
+                (0x8000, 0x13, 0),
+                (0x8010, 0x05, 0),
+                (0x8010, 0x13, 0)
+            ],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_hold_file_differs_from_the_bench_only_in_the_el4002_watchdog_mode() {
+    let (bench, hold) = (load("bench.toml"), load("bench-ao-hold.toml"));
+    assert_eq!(bench.signals, hold.signals);
+    for (a, b) in bench.slaves.iter().zip(&hold.slaves) {
+        if a.terminal.name != "EL4002" {
+            assert_eq!(a, b);
+            continue;
+        }
+        assert_eq!(a.sdos.len(), b.sdos.len());
+        for (x, y) in a.sdos.iter().zip(&b.sdos) {
+            assert_eq!((x.index, x.subindex), (y.index, y.subindex));
+            if y.subindex == 0x05 {
+                // "hold_last".
+                assert_eq!((x.value, y.value), (0, 2));
+            } else {
+                assert_eq!(x, y);
+            }
+        }
+    }
+}

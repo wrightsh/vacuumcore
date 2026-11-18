@@ -26,3 +26,32 @@ scale = { raw = [0, 32767], eng = [0.0, 10.0], unit = "V" }
 [signal."ch2.value"]
 type = "i16"
 scale = { raw = [0, 32767], eng = [0.0, 10.0], unit = "V" }
+
+# What a channel does when its sync-manager watchdog expires (process data
+# stopped arriving): drive "default_output", ramp to it, or hold the last
+# value. Names and indices read from the terminal's object dictionary
+# (`ethercat sdos -p 4`). 0 and 2 confirmed on the bench in Goal 2 step
+# 2.7; 1 (ramp) is from Beckhoff documentation and not tested.
+[param."ch1.watchdog"]
+index = 0x8000
+sub = 0x05
+type = "u8"
+values = { default_output = 0, ramp = 1, hold_last = 2 }
+
+[param."ch2.watchdog"]
+index = 0x8010
+sub = 0x05
+type = "u8"
+values = { default_output = 0, ramp = 1, hold_last = 2 }
+
+# The raw value driven on watchdog with `watchdog = "default_output"`, on
+# the same 0-32767 scale as `chN.value` (0 = 0 V). Non-negative only.
+[param."ch1.default_output"]
+index = 0x8000
+sub = 0x13
+type = "u16"
+
+[param."ch2.default_output"]
+index = 0x8010
+sub = 0x13
+type = "u16"
