@@ -40,6 +40,14 @@ install() {
         echo "not running a PREEMPT_RT kernel; install linux-image-rt-amd64 and reboot" >&2
         exit 1
     }
+    # Secure Boot turns on kernel lockdown, which rejects the unsigned IgH
+    # modules this script builds ("Key was rejected by service").
+    if ! grep -q '\[none\]' /sys/kernel/security/lockdown 2>/dev/null &&
+        [[ -e /sys/kernel/security/lockdown ]]; then
+        echo "kernel lockdown is on (usually Secure Boot); the IgH modules will not load." >&2
+        echo "turn Secure Boot off in the firmware settings and reboot" >&2
+        exit 1
+    fi
     local mac
     mac=$(cat "/sys/class/net/$ETHERCAT_IFACE/address")
 
@@ -47,6 +55,7 @@ install() {
     apt-get update
     apt-get install -y \
         build-essential autoconf automake libtool pkg-config git \
+        systemd-dev \
         "linux-headers-$(uname -r)" \
         clang libclang-dev \
         rt-tests stress-ng
@@ -76,6 +85,7 @@ install() {
         && { [[ -x configure ]] || ./bootstrap; } \
         && ./configure --prefix=/usr/local --sysconfdir=/etc \
                --enable-generic --disable-eoe --disable-initd \
+               --with-systemdsystemunitdir=yes \
         && make -j\"\$(nproc)\" all modules"
 
     step "Install"
