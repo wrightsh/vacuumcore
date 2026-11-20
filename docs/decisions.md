@@ -58,9 +58,9 @@ At a 10 ms cycle the generic driver's extra latency is small against the
 period. IgH also carries a native `r8169` driver for some kernel versions;
 consider it only if measurements in step 1.7 call for it.
 
-**D11 (2026-11-15) — Stay on Debian 12 for now.** Closes Q3. Debian 12
-packages a PREEMPT_RT kernel (`linux-image-rt-amd64`, 6.1 series), which is
-enough for this goal. Step 1.1 confirms the IgH 1.6 modules build against
+**D11 (2026-11-15) — Stay on Debian 12 for now.** Closes Q3. *Superseded
+by D26.* Debian 12 packages a PREEMPT_RT kernel (`linux-image-rt-amd64`,
+6.1 series), which is enough for this goal. Step 1.1 confirms the IgH 1.6 modules build against
 it; upgrade to Debian 13 only if that fails or the jitter baseline is poor.
 
 **D12 (2026-11-15) — Licence is MIT. Supersedes D6.**
@@ -267,6 +267,21 @@ adapter in D22.**
   in the catalogue are left as comments.
 - Removed: `vc_ethercat::terminal`, `discover`, the `goal1` modules of
   `vc-api` and `vc-io`, and `vc-bench/src/goal1_igh.rs`.
+
+**D26 (2026-11-19) — The bench target runs Debian 13. Supersedes D11.**
+The target moved to a new machine with Debian 13 (trixie) and its packaged
+PREEMPT_RT kernel (`linux-image-rt-amd64`, 6.12 series). IgH stays pinned
+at 1.6.13 (D17) and is built the same way. One packaging difference:
+systemd's pkg-config file is in `systemd-dev` on Debian 13, and without it
+IgH's configure skips `ethercat.service`. The setup script installs
+`systemd-dev` and passes `--with-systemdsystemunitdir=yes` so the gap shows
+up at configure time. Secure Boot is off on the target: the IgH modules
+are built locally and unsigned, and signing them would have to be redone
+after every IgH build and kernel update. The cyclic task runs on core 2,
+with its hyper-thread sibling 8 also isolated (`isolcpus=2,8`). The
+cyclictest baseline has been repeated on the new machine; the other timing
+measurements in `docs/target-setup.md` are from the Debian 12 machine and
+are repeated before they are relied on.
 
 ## Open
 

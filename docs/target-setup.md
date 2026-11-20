@@ -6,7 +6,23 @@ they do and records what was measured.
 
 ## Bench machine
 
+The bench moved to Debian 13 (decision D26):
+
 | Item | Value |
+|---|---|
+| CPU | Intel Core i5-10505, 6 cores, 12 threads |
+| RAM | 8 GB |
+| OS | Debian 13 (trixie) |
+| Kernel | `6.12.117+deb13-rt-amd64` (`linux-image-rt-amd64`, `PREEMPT_RT`) |
+| EtherCAT port | `enp1s0`, Intel I210, driver `igb` |
+| Second port | `enp0s31f6`, Intel I219-LM, normal network |
+| Kernel command line | `isolcpus=2,8` (CPUs 2 and 8 are the two threads of one physical core) |
+| Firmware | Secure Boot off |
+
+Except for the second cyclictest baseline, the measurements in this file
+were taken on the Goal 1 machine below, running Debian 12.
+
+| Item | Value (Goal 1 machine) |
 |---|---|
 | CPU | Intel Celeron J1900, 4 cores, no hyper-threading |
 | RAM | 2 GB |
@@ -18,7 +34,8 @@ they do and records what was measured.
 
 ## 1. Operating system
 
-- Debian 12 on x86-64 (decision D11) with a desktop for the bench panel.
+- Debian 13 on x86-64 (decision D26) with a desktop for the bench panel.
+  Debian 12 also works; the script handles both.
 - Install the packaged real-time kernel and matching headers, and boot it:
 
   ```
@@ -29,6 +46,16 @@ they do and records what was measured.
 ## 2. Real-time tuning
 
 - BIOS: limit deep C-states and disable power saving on the EtherCAT NIC.
+- Secure Boot off. With it on, Debian turns on kernel lockdown and the
+  self-built IgH modules are rejected (`modprobe: ERROR: could not insert
+  'ec_master': Key was rejected by service`). Signing the modules with an
+  enrolled MOK would also work but has to be redone after every IgH build
+  and kernel update. The setup script stops early if lockdown is on.
+- Hyper-threading: isolate both threads of a physical core, or the
+  sibling thread runs other work on the same core as the cyclic task.
+  `/sys/devices/system/cpu/cpuN/topology/thread_siblings_list` names the
+  pair. On the Debian 13 machine that is `isolcpus=2,8`, with the cyclic
+  task on core 2 (`vc-bench --rt-cpu 2`, `RT_CPU=2` for the baseline).
 - Kernel command line: cores 2 and 3 are isolated with `isolcpus=2,3`. The
   cyclic task is pinned to core 3 (`vc-bench --rt`). The Debian RT kernel is
   built with `CONFIG_NO_HZ_FULL` and `CONFIG_RCU_NOCB_CPU`, so `nohz_full=3
@@ -47,8 +74,12 @@ they do and records what was measured.
   tool, and kernel modules are built from this one checkout so they cannot
   drift apart.
 - Configure: `--prefix=/usr/local --sysconfdir=/etc --enable-generic
-  --disable-eoe --disable-initd`. Only the generic driver is built
-  (decision D5); Ethernet over EtherCAT is not used.
+  --disable-eoe --disable-initd --with-systemdsystemunitdir=yes`. Only the
+  generic driver is built (decision D5); Ethernet over EtherCAT is not used.
+  The unit directory comes from systemd's pkg-config file, which Debian 13
+  ships in `systemd-dev` (Debian 12 had it in `systemd`). Without it,
+  configure used to succeed and `make install` silently skipped
+  `ethercat.service`; `=yes` makes configure stop instead.
 - Any earlier IgH installation is removed first, both distribution packages
   (`ethercat-master`, `ethercat-dkms`, `libethercat`, `libethercat-dev`,
   and `linuxcnc-ethercat`, which depends on them) and an earlier
@@ -260,6 +291,36 @@ Notes:
   to see comparable numbers.
 - This is one run and gives no histogram; it does not show how often
   the latency comes near the maximum.
+
+#### Debian 13 machine
+
+2026-11-19, `sudo RT_CPU=2 docs/target-setup.sh baseline`: one hour,
+priority 90, 1 ms interval, pinned to core 2, `stress-ng --cpu 12 --io 1
+--vm 1` on the ten non-isolated CPUs. Kernel command line `isolcpus=2,8`
+only (core 2 and its hyper-thread sibling), Secure Boot off, no other
+tuning.
+
+```
+T: 0 ( 2205) P:90 I:1000 C:3600000 Min:      0 Act:    2 Avg:    1 Max:     138
+```
+
+| Latency | µs |
+|---|---|
+| Minimum | 0 |
+| Average | 1 |
+| Maximum | 138 |
+
+Notes:
+
+- Typical latency is about ten times lower than on the J1900, but the
+  maximum is higher, and above the 100 µs in the Goal 1 timing criteria.
+  A rare spike against a low average usually comes from outside the
+  scheduler: firmware SMIs, or interrupts and kernel housekeeping still
+  landing on core 2. Not investigated yet. Candidates are
+  `nohz_full=2,8 rcu_nocbs=2,8`, `irqaffinity` away from 2 and 8, and the
+  BIOS C-state, turbo and power-management settings.
+- At the 10 ms cycle (D8) 138 µs is 1.4 % of the period.
+- One run, no histogram, as above.
 
 ### Cyclic task timing (step 1.7)
 

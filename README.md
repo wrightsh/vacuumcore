@@ -43,13 +43,13 @@ Two kinds of machine:
 
 - **Development:** any Debian desktop. Builds everything and runs the bench
   panel against the simulated bus. No EtherCAT, no real-time kernel.
-- **Bench target:** a dedicated Debian 12 machine with a PREEMPT_RT kernel,
+- **Bench target:** a dedicated Debian 13 machine with a PREEMPT_RT kernel,
   the IgH EtherCAT master, and an Ethernet port for the bus only. This is
   what runs the real terminals. [docs/target-setup.md](docs/target-setup.md)
   explains each step and records the measurements.
 
-Tested on Debian 12 (bookworm). Debian 13 should work for development; the
-target setup has only been run on 12.
+The bench target runs Debian 13 (trixie) (decision D26). The target setup
+was first done on Debian 12 (bookworm); the script works on both.
 
 ### Development machine
 
@@ -90,6 +90,14 @@ target setup has only been run on 12.
    workflow does. The panel shows the bench bus from
    `configs/bench.toml` with its outputs looped back to its inputs.
 
+   On a HiDPI screen under X11, the panel takes its scale from `Xft.dpi`,
+   not from XFCE's or GNOME's window scaling, which only GTK apps read.
+   Set the scale for the session in `~/.xsessionrc`, then log in again:
+
+   ```bash
+   export WINIT_X11_SCALE_FACTOR=2
+   ```
+
 ### Bench target
 
 Do the development steps first, then:
@@ -112,12 +120,15 @@ Do the development steps first, then:
    cat /sys/devices/system/cpu/isolated     # 2-3
    ```
 
-   The bench used a 4-core CPU. On a machine with more cores, isolate the
-   last two instead, and pass the core you want to `vc-bench --rt-cpu` and
-   to the setup script as `RT_CPU` (the default is core 3).
+   On a CPU with hyper-threading, isolate both threads of a physical core
+   instead (`cat /sys/devices/system/cpu/cpu2/topology/thread_siblings_list`
+   names the pair; the current bench uses `isolcpus=2,8`). Pass the core you
+   run on to `vc-bench --rt-cpu` and to the setup script as `RT_CPU` (the
+   default is core 3).
 
-3. **BIOS:** limit deep C-states and turn off power saving on the EtherCAT
-   port, if the firmware has those settings.
+3. **BIOS:** turn Secure Boot off (the self-built IgH modules are unsigned
+   and the kernel rejects them otherwise). Limit deep C-states and turn off
+   power saving on the EtherCAT port, if the firmware has those settings.
 
 4. **Find the EtherCAT port.** Plug the cable from the EK1100 into the port
    you will use for the bus and nothing else, and note its name:
