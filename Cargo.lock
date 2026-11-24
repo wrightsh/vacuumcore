@@ -2520,13 +2520,13 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "eframe",
- "egui_kittest",
- "signal-hook",
  "vc-api",
  "vc-config",
  "vc-device",
  "vc-ethercat",
+ "vc-host",
  "vc-io",
+ "vc-panel",
  "vc-rt",
 ]
 
@@ -2556,6 +2556,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "vc-host"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "signal-hook",
+ "vc-config",
+ "vc-ethercat",
+ "vc-io",
+ "vc-rt",
+]
+
+[[package]]
 name = "vc-igh-sys"
 version = "0.0.0"
 dependencies = [
@@ -2570,6 +2582,37 @@ dependencies = [
  "vc-api",
  "vc-config",
  "vc-device",
+]
+
+[[package]]
+name = "vc-operator"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "eframe",
+ "egui_kittest",
+ "serde_json",
+ "vc-api",
+ "vc-config",
+ "vc-device",
+ "vc-host",
+ "vc-io",
+ "vc-panel",
+ "vc-rt",
+ "vc-theme",
+]
+
+[[package]]
+name = "vc-panel"
+version = "0.0.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "vc-api",
+ "vc-config",
+ "vc-device",
+ "vc-io",
+ "vc-rt",
 ]
 
 [[package]]

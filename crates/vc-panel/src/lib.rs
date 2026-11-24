@@ -1,0 +1,13 @@
+//! The bench panel: one group per slave, generated from the bus description,
+//! a Devices section, and a status bar. It is drawn by `vc-bench` as its
+//! whole window and by `vc-operator` as its Maintenance tab.
+//!
+//! The panel reads the latest snapshot and sends commands, and nothing
+//! else: it never touches the backend and never waits on the cyclic thread.
+
+#![forbid(unsafe_code)]
+
+mod devices;
+mod panel;
+
+pub use panel::{Panel, bus_text, slave_text};

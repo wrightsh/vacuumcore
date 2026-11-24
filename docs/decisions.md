@@ -429,6 +429,29 @@ device-file changes.
 - `apply` sets both of egui's light and dark style slots, so the result
   does not follow the system theme.
 
+**D36 (2026-11-23) — Shared crates for the two applications (Goal 4
+step 4.3).**
+- `vc-host` holds what both applications do at startup: the common
+  arguments (each application adds its own through a list of extra
+  options), loading the catalogue, bus file and device file, opening the
+  backend, the runner configuration, and the signal handling that switches
+  outputs off. It carries the `igh` feature; `vc-bench/igh` and
+  `vc-operator/igh` forward it.
+- `vc-panel` holds the bench panel: the Devices section, the group per
+  slave, and the status bar, as a `Panel` that owns no client. The caller
+  refreshes it from a `ClientEnd`, draws it, and flushes its commands.
+  `vc-bench` draws it as its whole window and `vc-operator` as the
+  Maintenance tab; each application hosts the cyclic task and the
+  `eframe` plumbing itself.
+- The operator application keeps its settings (the theme choice) in
+  `operator.json` in the per-user configuration directory, and never fails
+  to start because of them. Start-up order for the theme: `--theme`, then
+  the saved choice, then dark.
+- The literal check in `cargo xtask ci` is line-based and approximate: it
+  rejects `Color32::` and `Rgba`, and numeric arguments to a few size and
+  spacing calls, in `apps/vc-operator/src` outside test code. Window sizes
+  are not checked.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

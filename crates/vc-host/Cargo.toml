@@ -1,0 +1,23 @@
+[package]
+name = "vc-host"
+version = "0.0.0"
+description = "Startup shared by the VacuumCore applications: arguments, configuration, backend, signals"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# Real EtherCAT bus through the IgH master. Linux target only.
+igh = ["dep:vc-ethercat", "vc-ethercat/igh"]
+
+[dependencies]
+anyhow.workspace = true
+signal-hook.workspace = true
+vc-config.workspace = true
+vc-ethercat = { workspace = true, optional = true }
+vc-io.workspace = true
+vc-rt.workspace = true
+
+[lints]
+workspace = true

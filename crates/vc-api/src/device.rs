@@ -71,6 +71,14 @@ pub enum DeviceStatus {
 }
 
 impl DeviceStatus {
+    /// The device is in `Fault`.
+    pub fn is_fault(&self) -> bool {
+        match self {
+            DeviceStatus::TwoPosition(s) => s.fault.is_some(),
+            DeviceStatus::Valve(s) => s.fault.is_some(),
+        }
+    }
+
     /// What a snapshot holds for a device before the first cycle.
     pub fn initial(kind: DeviceKind) -> Self {
         use vc_device::{TwoPositionState, ValveState};

@@ -1,0 +1,69 @@
+//! What the application remembers between runs.
+
+use std::path::{Path, PathBuf};
+
+/// The per-user configuration directory for VacuumCore.
+pub fn config_dir() -> Option<PathBuf> {
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    };
+    base.map(|b| b.join("vacuumcore"))
+}
+
+/// The settings file in the configuration directory.
+pub fn default_path() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("operator.json"))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    /// The id of the theme last chosen.
+    pub theme: Option<String>,
+}
+
+impl Settings {
+    /// Read `path`. A missing or unreadable file gives the defaults: the
+    /// application never fails to start because of its settings.
+    pub fn load(path: &Path) -> Settings {
+        let theme = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|v| v.get("theme")?.as_str().map(str::to_owned));
+        Settings { theme }
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = serde_json::json!({ "theme": self.theme });
+        std::fs::write(path, format!("{text:#}\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_round_trip_and_bad_files_give_defaults() {
+        let dir = std::env::temp_dir().join(format!("vc-operator-settings-{}", std::process::id()));
+        let path = dir.join("nested").join("operator.json");
+        assert_eq!(Settings::load(&path), Settings::default());
+        let settings = Settings {
+            theme: Some("light".into()),
+        };
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), settings);
+        std::fs::write(&path, "not json").unwrap();
+        assert_eq!(Settings::load(&path), Settings::default());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

@@ -544,7 +544,8 @@ goal.
   errors, the contrast rule, the mapping onto `egui::Style`.
   *Check:* unit tests as listed under Tests; a partial theme that sets
   only an accent seed resolves to a complete theme.
-- [ ] **4.3 Application shell.** `apps/vc-operator`: the five tabs
+- [x] **4.3 Application shell.** Done 2026-11-23, apart from the manual
+  check on a development machine. `apps/vc-operator`: the five tabs
   (Maintenance embeds the raw I/O panel, which moves out of `vc-bench` into
   a shared crate, `vc-panel`, so both applications draw the same panel),
   the status bar, the cyclic task hosted in-process on the simulator, the
