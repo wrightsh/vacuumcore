@@ -1,14 +1,16 @@
 //! The application shell: tabs, status bar, settings, theme.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use eframe::egui::{self, Align, Button, Layout, RichText, Ui};
+use eframe::egui::{self, Align, Button, Layout, RadioButton, RichText, Ui};
 use vc_api::Snapshot;
 use vc_api::local::ClientEnd;
 use vc_panel::Panel;
 use vc_rt::RunnerHandle;
+use vc_theme::{ExportForm, Origin};
 
-use crate::settings::Settings;
+use crate::settings::{Settings, Storage};
 use crate::themes::ThemeState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +53,13 @@ impl Tab {
     }
 }
 
+/// What an open file dialog was opened for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DialogPurpose {
+    Import,
+    Export { id: String, form: ExportForm },
+}
+
 pub struct OperatorApp {
     client: ClientEnd,
     /// Dropped with the app; dropping it runs the shutdown cycles.
@@ -66,6 +75,8 @@ pub struct OperatorApp {
     applied: u64,
     settings_path: Option<PathBuf>,
     notice: Option<String>,
+    /// A file dialog open on its own thread, so the screen keeps updating.
+    dialog: Option<(DialogPurpose, Receiver<Option<PathBuf>>)>,
 }
 
 impl OperatorApp {
@@ -75,16 +86,20 @@ impl OperatorApp {
         tool_name: String,
         backend_label: String,
         cycle_rate_hz: f64,
-        settings_path: Option<PathBuf>,
+        storage: Storage,
         requested_theme: Option<&str>,
     ) -> Self {
+        let Storage {
+            settings: settings_path,
+            themes: themes_dir,
+        } = storage;
         // `--theme` first, then what was saved, then the fallback.
         let saved = settings_path
             .as_deref()
             .map(Settings::load)
             .unwrap_or_default();
         let wanted = requested_theme.map(str::to_owned).or(saved.theme);
-        let (themes, notice) = ThemeState::new(wanted.as_deref());
+        let (themes, notice) = ThemeState::new(themes_dir.as_deref(), wanted.as_deref());
         let snapshot = Snapshot::for_description(client.description());
         OperatorApp {
             maintenance: Panel::new(client.description().clone(), cycle_rate_hz),
@@ -99,6 +114,7 @@ impl OperatorApp {
             applied: 0,
             settings_path,
             notice,
+            dialog: None,
         }
     }
 
@@ -106,9 +122,10 @@ impl OperatorApp {
     pub fn select_theme(&mut self, id: &str) {
         match self.themes.select(id) {
             Ok(()) => {
+                self.notice = None;
                 if let Some(path) = &self.settings_path {
                     let settings = Settings {
-                        theme: Some(id.to_owned()),
+                        theme: Some(self.themes.current_id().to_owned()),
                     };
                     if let Err(e) = settings.save(path) {
                         self.notice = Some(format!("could not save the theme choice: {e}"));
@@ -116,6 +133,82 @@ impl OperatorApp {
                 }
             }
             Err(e) => self.notice = Some(format!("theme `{id}` not applied: {e}")),
+        }
+    }
+
+    /// Read the themes directory again.
+    pub fn reload_themes(&mut self) {
+        self.notice = self.themes.reload();
+    }
+
+    /// Check a theme file and copy it into the themes directory.
+    pub fn import_theme(&mut self, path: &Path) {
+        self.notice = Some(match self.themes.import(path) {
+            Ok(id) => format!("theme `{id}` imported"),
+            Err(e) => format!("not imported: {e}"),
+        });
+    }
+
+    /// Write theme `id` to `path`.
+    pub fn export_theme(&mut self, id: &str, form: ExportForm, path: &Path) {
+        self.notice = Some(match self.themes.export(id, form, path) {
+            Ok(()) => format!("theme `{id}` exported to {}", path.display()),
+            Err(e) => format!("not exported: {e}"),
+        });
+    }
+
+    /// Open a file dialog without stopping the frame loop.
+    fn open_dialog(&mut self, purpose: DialogPurpose) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let dialog = rfd::AsyncFileDialog::new().add_filter("Theme", &["json"]);
+        let (tx, rx) = mpsc::channel();
+        let spawned = match &purpose {
+            DialogPurpose::Import => {
+                let picked = dialog.set_title("Import theme").pick_file();
+                std::thread::Builder::new()
+                    .name("vc-file-dialog".into())
+                    .spawn(move || {
+                        let path = pollster::block_on(picked).map(|f| f.path().to_path_buf());
+                        let _ = tx.send(path);
+                    })
+            }
+            DialogPurpose::Export { id, .. } => {
+                let file = vc_theme::file_name_for(id);
+                let picked = dialog
+                    .set_title("Export theme")
+                    .set_file_name(file)
+                    .save_file();
+                std::thread::Builder::new()
+                    .name("vc-file-dialog".into())
+                    .spawn(move || {
+                        let path = pollster::block_on(picked).map(|f| f.path().to_path_buf());
+                        let _ = tx.send(path);
+                    })
+            }
+        };
+        match spawned {
+            Ok(_) => self.dialog = Some((purpose, rx)),
+            Err(e) => self.notice = Some(format!("could not open a file dialog: {e}")),
+        }
+    }
+
+    /// Act on a file dialog that has closed.
+    fn poll_dialog(&mut self) {
+        let Some((purpose, rx)) = self.dialog.take() else {
+            return;
+        };
+        match rx.try_recv() {
+            Err(TryRecvError::Empty) => self.dialog = Some((purpose, rx)),
+            Err(TryRecvError::Disconnected) => {
+                self.notice = Some("the file dialog failed".to_owned());
+            }
+            Ok(None) => {}
+            Ok(Some(path)) => match purpose {
+                DialogPurpose::Import => self.import_theme(&path),
+                DialogPurpose::Export { id, form } => self.export_theme(&id, form, &path),
+            },
         }
     }
 
@@ -130,6 +223,7 @@ impl OperatorApp {
 
     /// Draw one frame. Separate from `eframe::App::ui` so tests can drive it.
     pub fn show(&mut self, ui: &mut Ui) {
+        self.poll_dialog();
         if self.applied != self.themes.generation() {
             vc_theme::apply(ui.ctx(), self.themes.theme());
             self.applied = self.themes.generation();
@@ -178,16 +272,53 @@ impl OperatorApp {
     }
 
     fn settings_menu(&mut self, ui: &mut Ui) {
+        let theme = self.themes.theme();
+        let (error, width) = (theme.color.error.text, theme.size.tray_width);
+        ui.set_max_width(width);
         ui.label(RichText::new("Theme").strong());
         let mut chosen = None;
-        for entry in self.themes.entries() {
+        let entries = self.themes.entries();
+        let user_from = entries.iter().position(|e| e.origin == Origin::User);
+        for (n, entry) in entries.iter().enumerate() {
+            if user_from == Some(n) {
+                ui.separator();
+            }
             let selected = entry.id == self.themes.current_id();
-            if ui.radio(selected, &entry.label).clicked() && !selected {
+            let label = match (&entry.problem, entry.replaces_builtin) {
+                (Some(_), _) => format!("{} (unavailable)", entry.label),
+                (None, true) => format!("{} (replaces built-in)", entry.label),
+                (None, false) => entry.label.clone(),
+            };
+            let radio = ui.add_enabled(entry.problem.is_none(), RadioButton::new(selected, label));
+            if radio.clicked() && !selected {
                 chosen = Some(entry.id.clone());
+            }
+            if let Some(problem) = &entry.problem {
+                ui.colored_label(error, problem);
+            } else if !entry.warnings.is_empty() {
+                radio.on_hover_text(entry.warnings.join("\n"));
             }
         }
         if let Some(id) = chosen {
             self.select_theme(&id);
+        }
+
+        ui.separator();
+        if ui.button("Reload themes").clicked() {
+            self.reload_themes();
+        }
+        let idle = self.dialog.is_none();
+        if ui.add_enabled(idle, Button::new("Import…")).clicked() {
+            self.open_dialog(DialogPurpose::Import);
+        }
+        for (text, form) in [
+            ("Export as written…", ExportForm::AsWritten),
+            ("Export standalone…", ExportForm::Standalone),
+        ] {
+            if ui.add_enabled(idle, Button::new(text)).clicked() {
+                let id = self.themes.current_id().to_owned();
+                self.open_dialog(DialogPurpose::Export { id, form });
+            }
         }
     }
 
@@ -289,7 +420,10 @@ mod tests {
             "bench".into(),
             "sim".into(),
             RATE_HZ,
-            settings,
+            Storage {
+                settings,
+                themes: None,
+            },
             theme,
         )
     }
@@ -315,6 +449,14 @@ mod tests {
 
     fn button<'h>(h: &'h Harness<'static, OperatorApp>, label: &'h str) -> egui_kittest::Node<'h> {
         h.get_by_role_and_label(egui::Role::Button, label)
+    }
+
+    /// Open the Settings menu and let its size and position settle.
+    fn open_settings(h: &mut Harness<'static, OperatorApp>) {
+        button(h, "Settings").click();
+        for _ in 0..4 {
+            h.step();
+        }
     }
 
     fn panel_fill(h: &Harness<'static, OperatorApp>) -> egui::Color32 {
@@ -392,9 +534,7 @@ mod tests {
         let cycle = h.state().snapshot.cycle;
         button(&h, "Open").click();
         h.step();
-        button(&h, "Settings").click();
-        h.step();
-        h.step();
+        open_settings(&mut h);
         h.get_by_label("Light").click();
         h.step();
         h.step();
@@ -415,9 +555,7 @@ mod tests {
             let mut h = harness(app(Some(path.clone()), None));
             settle(&mut h, |a| a.snapshot.cycle > 0);
             assert_eq!(h.state().themes.current_id(), "dark");
-            button(&h, "Settings").click();
-            h.step();
-            h.step();
+            open_settings(&mut h);
             h.get_by_label("Light").click();
             h.step();
             h.step();
@@ -430,6 +568,38 @@ mod tests {
         let h2 = harness(app(Some(path.clone()), Some("dark")));
         assert_eq!(h2.state().themes.current_id(), "dark");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_picker_lists_user_themes_and_broken_ones_with_a_reason() {
+        let root = temp_settings("picker");
+        let themes = root.parent().unwrap().join("themes");
+        std::fs::create_dir_all(&themes).unwrap();
+        std::fs::write(
+            themes.join("amber.json"),
+            r##"{"name": "Amber", "base": "dark", "accent": {"seed": "#ffb000"}}"##,
+        )
+        .unwrap();
+        std::fs::write(
+            themes.join("bad.json"),
+            r##"{"name": "Bad", "base": "dark", "color": {"text": {"primary": "red"}}}"##,
+        )
+        .unwrap();
+        let mut a = app(None, Some("dark"));
+        (a.themes, _) = ThemeState::new(Some(&themes), Some("dark"));
+        let mut h = harness(a);
+        settle(&mut h, |a| a.snapshot.cycle > 0);
+        open_settings(&mut h);
+        h.get_by_label("Bad (unavailable)");
+        h.get_by_label_contains("text.primary");
+        h.get_by_label("Reload themes");
+        h.get_by_label("Export standalone…");
+        h.get_by_label("Amber").click();
+        h.step();
+        h.step();
+        assert_eq!(h.state().themes.current_id(), "amber");
+        h.get_by_label_contains("Theme: Amber");
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
     }
 
     #[test]

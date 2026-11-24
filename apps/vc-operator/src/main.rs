@@ -19,7 +19,7 @@ use crate::app::OperatorApp;
 /// Commands in flight between the application and the cyclic task.
 const COMMAND_CAPACITY: usize = 64;
 
-const USAGE: &str = "usage: vc-operator [options]\n\n  --theme <name>        start in this theme (light or dark) instead of the\n                        saved choice\n";
+const USAGE: &str = "usage: vc-operator [options]\n\n  --theme <name>        start in this theme (by name) instead of the\n                        saved choice\n";
 
 fn usage() -> String {
     format!("{USAGE}{COMMON_USAGE}")
@@ -61,7 +61,7 @@ fn main() -> Result<()> {
         tool.name,
         backend_label,
         cycle_rate_hz,
-        settings::default_path(),
+        settings::Storage::per_user(),
         requested_theme.as_deref(),
     );
 

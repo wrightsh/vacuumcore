@@ -66,8 +66,17 @@ pub fn resolve(
             }
         }
     }
-    // The root must be a built-in: a theme with no base that is not one
-    // cannot be complete in general, and is caught below as a missing token.
+    if !chain[chain.len() - 1].builtin {
+        let root = &chain[chain.len() - 1];
+        return Err(ThemeError::new(
+            &root.file,
+            Some("base"),
+            format!(
+                "`{}` has no base: the chain of bases must end at a built-in theme",
+                root.name
+            ),
+        ));
+    }
     chain.reverse();
 
     let mut colors: BTreeMap<&str, (&str, &str)> = BTreeMap::new(); // path -> (text, file)

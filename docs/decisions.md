@@ -452,6 +452,25 @@ step 4.3).**
   spacing calls, in `apps/vc-operator/src` outside test code. Window sizes
   are not checked.
 
+**D37 (2026-11-23) — User themes (Goal 4 step 4.4).**
+- `vc_theme::Library` holds the built-in themes plus one JSON file each
+  from `themes/` in the per-user configuration directory, read at startup
+  and on "Reload themes".
+- A theme's id is its lower-case name. A user theme with a built-in's name
+  replaces it in the picker only if it resolves, so a broken file can never
+  take away the fallback. When something names `light` or `dark` as a base
+  it always means the built-in. Of two files with one name, the first by
+  file name wins and the other is listed as unavailable.
+- A chain of bases must now end at a built-in, as the plan says, even if a
+  file with no base gives every token.
+- Import never overwrites: a theme whose name is taken is refused, and file
+  names are derived from the theme name so they stay inside the directory.
+- If the active theme's file stops loading on reload, the theme stays on
+  screen and the reason is shown.
+- File dialogs use `rfd` (MIT) with its default XDG portal backend, which
+  adds no GTK build dependency, and `pollster` to wait for them. They run on
+  their own thread so the screen keeps updating while one is open.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

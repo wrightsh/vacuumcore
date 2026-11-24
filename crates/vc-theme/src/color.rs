@@ -150,6 +150,17 @@ mod tests {
     }
 
     #[test]
+    fn every_translucent_colour_survives_being_written_and_read() {
+        for a in 1..=255u16 {
+            for p in 0..=a {
+                let (a, p) = (a as u8, p as u8);
+                let color = Color32::from_rgba_premultiplied(p, p, p, a);
+                assert_eq!(parse_hex(&format_hex(color)), Some(color), "{color:?}");
+            }
+        }
+    }
+
+    #[test]
     fn contrast_extremes() {
         let (black, white) = (Color32::BLACK, Color32::WHITE);
         assert!((contrast_ratio(black, white) - 21.0).abs() < 0.01);

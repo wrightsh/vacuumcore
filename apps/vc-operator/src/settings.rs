@@ -22,6 +22,23 @@ pub fn default_path() -> Option<PathBuf> {
     config_dir().map(|d| d.join("operator.json"))
 }
 
+/// Where the application keeps its files. `None`: it does not.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Storage {
+    pub settings: Option<PathBuf>,
+    pub themes: Option<PathBuf>,
+}
+
+impl Storage {
+    /// The per-user locations.
+    pub fn per_user() -> Self {
+        Storage {
+            settings: default_path(),
+            themes: config_dir().map(|d| d.join("themes")),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     /// The id of the theme last chosen.

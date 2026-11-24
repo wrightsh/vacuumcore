@@ -301,7 +301,8 @@ theme file ─> ThemeSource (partial, as written)
   themes"; files are not watched.
 - **Import** takes a JSON file from a file dialog, checks that it
   resolves, and copies it into that directory. A file that does not
-  resolve is not copied, and the reason is shown.
+  resolve is not copied, and the reason is shown. An existing user theme
+  of the same name is never overwritten: the import is refused.
 - **Export** writes a theme to a chosen path in one of two forms:
   *as written* (the partial file, still depending on its base) or
   *standalone* (every token, concrete, with `base` set to the nearest
@@ -554,11 +555,15 @@ goal.
   *Check:* `egui_kittest`: every tab opens; switching theme changes the
   style in the next frame with the task still running; the choice is
   restored on restart. Manual check on a development machine.
-- [ ] **4.4 User themes.** The themes directory, reload, import, export
+- [x] **4.4 User themes.** The themes directory, reload, import, export
   in both forms, the unavailable-theme listing.
   *Check:* tests against a temporary directory: a partial theme appears
   in the picker and applies; a broken one is listed with its reason; an
   exported standalone theme imports and resolves to the same values.
+  *Result (2026-11-23):* the tests above pass. Import, both exports, and
+  cancelling a dialog were checked by hand on the target (X11, XFCE, with
+  `xdg-desktop-portal-gtk`). Not checked: the dialogs under a Wayland
+  session, because the target runs X11.
 - [ ] **4.5 Systems, layout, and the demo tool.** `[[system]]` in the
   device file, the layout file, `SystemDescription`, `configs/demo-tool/`
   with a chamber and a gas box using the Goal 3 valves.

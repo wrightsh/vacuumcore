@@ -26,6 +26,8 @@ pub struct RampSource {
 pub struct ThemeSource {
     /// Where it came from, for messages.
     pub file: String,
+    /// One of the themes compiled into the binary. Never set from a file.
+    pub builtin: bool,
     pub name: String,
     /// The theme this one inherits from.
     pub base: Option<String>,

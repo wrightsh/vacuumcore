@@ -20,6 +20,7 @@ mod apply;
 mod color;
 mod error;
 mod export;
+mod library;
 mod resolve;
 mod source;
 mod tokens;
@@ -27,6 +28,7 @@ mod tokens;
 pub use apply::apply;
 pub use color::{contrast_ratio, format_hex, parse_hex, ramp_from_seed};
 pub use error::ThemeError;
+pub use library::{Entry, ExportForm, Library, LibraryError, Origin, file_name_for};
 pub use resolve::{Resolved, resolve, resolve_builtin};
 pub use source::{FORMAT, ThemeSource};
 pub use tokens::{
@@ -50,7 +52,9 @@ pub fn builtin_source(name: &str) -> Option<ThemeSource> {
     };
     // The built-in files are tested; failing to parse one is a build error
     // caught by `cargo test`.
-    ThemeSource::parse(file, text).ok()
+    let mut source = ThemeSource::parse(file, text).ok()?;
+    source.builtin = true;
+    Some(source)
 }
 
 #[cfg(test)]
@@ -266,9 +270,13 @@ mod tests {
         let e = resolve(&a, &find).unwrap_err();
         assert!(e.problem.contains("base loop: a -> b -> a"), "{e}");
 
-        // Not ending at a built-in leaves tokens missing.
+        // A chain must end at a built-in, even if the file is complete.
         let e = error(r#"{"name": "x"}"#);
-        assert!(e.problem.contains("missing"), "{e}");
+        assert_eq!(e.token.as_deref(), Some("base"));
+        assert!(e.problem.contains("must end at a built-in"), "{e}");
+        let mut complete = builtin_source("dark").unwrap();
+        complete.builtin = false;
+        assert!(resolve_builtin(&complete).is_err());
     }
 
     #[test]
