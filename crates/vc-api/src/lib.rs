@@ -2,7 +2,7 @@
 //!
 //! A client receives one [`IoDescription`] when the link is made, then
 //! sends [`Command`]s and reads [`Snapshot`]s. In Goal 2 both sides live in
-//! one process and are connected by [`local::link`]; in Goal 3 the same
+//! one process and are connected by [`local::link`]; in Goal 7 the same
 //! types move onto a socket.
 
 #![forbid(unsafe_code)]
