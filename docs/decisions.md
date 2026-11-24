@@ -365,6 +365,36 @@ identical chambers can each have a `foreline` valve. Neither name contains
 `.`. Systems are only a label until Goal 4 declares them with `[[system]]`
 entries, which is where system names get checked for uniqueness.
 
+**D33 (2026-11-23) — Devices in the cyclic task (Goal 3 step 3.5).**
+- Cycle order: receive, read `bus_time`, apply commands, read inputs, step
+  devices, compute unowned outputs, write, send, fill the snapshot.
+  `IoBackend::bus_time()` is a required method returning `BusTime`:
+  exchanges so far minus one, times the cycle period, so the first cycle
+  is 0. Both backends count `receive` calls.
+- A signal a device owns is written only by the device; a raw
+  `SetDigital` for it is rejected and counted. `SignalDescription::owner`
+  tells clients.
+- While process data is missing for fewer than `BUS_LOSS_CYCLES` cycles,
+  and while the bus is still starting up, devices are not stepped and
+  their outputs stay as they were. Once the bus is declared lost every
+  device is stepped with invalid inputs and the bus-lost flag, so it
+  faults `IoInvalid` with its output off. When process data returns the
+  devices stay in `Fault` until `Reset`.
+- A device holds one pending command per cycle; a second one in the same
+  cycle is rejected and counted. `AllOff` is separate: it switches every
+  device output off at once, tells each machine to come to its
+  de-energised position, and clears the output of a device in `Fault`
+  (which stays in `Fault`). It does not count as a rejected command.
+- The simulator's actuator is `[[sim.actuator]]` in the bus file
+  (`output`, `actuated_input`, `rest_input`, `travel_ms`), moving one cycle
+  of travel per cycle. It drives the same inputs a `[[sim.link]]` would, so
+  the two cannot share an input. `configs/bench.toml` therefore has the
+  actuator for the bench valve and not the earlier `do.ch2`/`do.ch3`
+  links; on the real bench the switches are played by hand through those
+  outputs.
+- `CyclicTask::with_devices` and `spawn_with_devices` add devices;
+  `CyclicTask::new` and `spawn` are the no-device forms.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

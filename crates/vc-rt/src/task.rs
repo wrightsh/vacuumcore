@@ -1,6 +1,145 @@
-use vc_api::{Command, CycleStats, OutputMode, SignalId, Snapshot, toggle};
-use vc_config::{Direction, ResolvedBus, Scale, SignalKind};
+use vc_api::{
+    Command, CycleStats, DeviceCommand, DeviceId, DeviceKind, DeviceStatus, OutputMode, SignalId,
+    Snapshot, toggle,
+};
+use vc_config::{DeviceSpec, Direction, ResolvedBus, ResolvedDevices, Scale, SignalKind};
+use vc_device::{
+    BusTime, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
+};
 use vc_io::IoBackend;
+
+/// A device state machine.
+enum Machine {
+    TwoPosition(TwoPosition),
+    Valve(Valve),
+}
+
+/// What a device does at its next step.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pending {
+    Nothing,
+    Command(DeviceCommand),
+    /// "All off": leave the output off.
+    AllOff,
+}
+
+/// A state machine and its connection to the process image.
+struct Device {
+    machine: Machine,
+    kind: DeviceKind,
+    /// Image slot of the output.
+    output: usize,
+    /// Image slots of the two position inputs, `None` for one the device
+    /// lacks. Rest then actuated for a two-position device; open then
+    /// closed for a valve.
+    inputs: [Option<usize>; 2],
+    pending: Pending,
+    /// The output level the device last asked for.
+    level: bool,
+}
+
+impl Device {
+    fn new(spec: &DeviceSpec) -> Self {
+        match spec {
+            DeviceSpec::TwoPosition {
+                config,
+                output,
+                rest_input,
+                actuated_input,
+            } => Device {
+                machine: Machine::TwoPosition(TwoPosition::new(*config)),
+                kind: DeviceKind::TwoPosition,
+                output: *output,
+                inputs: [*rest_input, *actuated_input],
+                pending: Pending::Nothing,
+                level: false,
+            },
+            DeviceSpec::Valve {
+                config,
+                output,
+                open_input,
+                closed_input,
+            } => Device {
+                machine: Machine::Valve(Valve::new(*config)),
+                kind: DeviceKind::Valve,
+                output: *output,
+                inputs: [*open_input, *closed_input],
+                pending: Pending::Nothing,
+                level: false,
+            },
+        }
+    }
+
+    /// The output goes off now; the machine follows at its next step.
+    fn all_off(&mut self) {
+        self.level = false;
+        self.pending = Pending::AllOff;
+        match &mut self.machine {
+            Machine::TwoPosition(m) => m.clear_output(),
+            Machine::Valve(m) => m.clear_output(),
+        }
+    }
+
+    fn status(&self, now: BusTime) -> DeviceStatus {
+        match &self.machine {
+            Machine::TwoPosition(m) => DeviceStatus::TwoPosition(m.status(now)),
+            Machine::Valve(m) => DeviceStatus::Valve(m.status(now)),
+        }
+    }
+
+    /// One step. Returns whether a command was rejected.
+    fn step(&mut self, now: BusTime, image: &[i32], valid: bool, bus_lost: bool) -> bool {
+        let input = |n: usize| {
+            self.inputs[n]
+                .and_then(|slot| image.get(slot))
+                .is_some_and(|v| *v != 0)
+        };
+        let (first, second) = (input(0), input(1));
+        let pending = std::mem::replace(&mut self.pending, Pending::Nothing);
+        let (level, rejected) = match &mut self.machine {
+            Machine::TwoPosition(m) => {
+                let command = match pending {
+                    Pending::AllOff | Pending::Command(DeviceCommand::Return) => {
+                        Some(TwoPositionCommand::Return)
+                    }
+                    Pending::Command(DeviceCommand::Actuate) => Some(TwoPositionCommand::Actuate),
+                    Pending::Command(DeviceCommand::Reset) => Some(TwoPositionCommand::Reset),
+                    // Commands of other kinds never get this far.
+                    Pending::Nothing | Pending::Command(_) => None,
+                };
+                let inputs = TwoPositionInputs {
+                    rest: first,
+                    actuated: second,
+                    valid,
+                    bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                (r.output, r.command_rejected)
+            }
+            Machine::Valve(m) => {
+                let command = match pending {
+                    Pending::AllOff => Some(m.rest_command()),
+                    Pending::Command(DeviceCommand::Open) => Some(ValveCommand::Open),
+                    Pending::Command(DeviceCommand::Close) => Some(ValveCommand::Close),
+                    Pending::Command(DeviceCommand::Reset) => Some(ValveCommand::Reset),
+                    Pending::Nothing | Pending::Command(_) => None,
+                };
+                let inputs = ValveInputs {
+                    open: first,
+                    closed: second,
+                    valid,
+                    bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                (r.output, r.command_rejected)
+            }
+        };
+        self.level = level;
+        // "All off" asks a device in `Fault` to return; that is not a
+        // mistake to count.
+        rejected && pending != Pending::AllOff
+    }
+}
 
 /// What the task does with a signal each cycle.
 #[derive(Clone, Copy, Debug)]
@@ -29,6 +168,8 @@ struct Signal {
     range: (i32, i32),
     /// Raw value for "all off" and shutdown.
     safe: i32,
+    /// A device owns this signal and is its only writer.
+    owned: bool,
 }
 
 impl Signal {
@@ -92,17 +233,32 @@ pub struct CyclicTask<B: IoBackend> {
     /// Process data has been exchanged since the start or the last loss.
     exchanged: bool,
     bus_losses: u64,
+    /// The bus was declared lost and process data has not come back.
+    bus_lost: bool,
+    devices: Box<[Device]>,
 }
 
 impl<B: IoBackend> CyclicTask<B> {
-    /// A task for `bus` with every output at its safe value. `backend`
-    /// must have been built for the same bus. `cycle_rate_hz` is used to
-    /// turn toggle limits into cycles.
+    /// A task for `bus` with no devices and every output at its safe value.
+    /// `backend` must have been built for the same bus. `cycle_rate_hz` is
+    /// used to turn toggle limits into cycles.
     pub fn new(backend: B, bus: &ResolvedBus, cycle_rate_hz: f64) -> Self {
+        Self::with_devices(backend, bus, &ResolvedDevices::default(), cycle_rate_hz)
+    }
+
+    /// [`new`](Self::new), with `devices` stepped every cycle. Device `n`
+    /// is [`DeviceId`]`(n)`. Signals a device owns are written only by it.
+    pub fn with_devices(
+        backend: B,
+        bus: &ResolvedBus,
+        devices: &ResolvedDevices,
+        cycle_rate_hz: f64,
+    ) -> Self {
         let signals: Box<[Signal]> = bus
             .signals
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(index, s)| {
                 let role = match (s.direction, s.kind()) {
                     (Direction::Input, _) => Role::Input,
                     (Direction::Output, SignalKind::Digital) => Role::DigitalOutput {
@@ -120,6 +276,7 @@ impl<B: IoBackend> CyclicTask<B> {
                     fault: s.fault.clone().into(),
                     range: s.raw_type.range(),
                     safe: s.safe,
+                    owned: devices.owner(index).is_some(),
                 }
             })
             .collect();
@@ -132,6 +289,12 @@ impl<B: IoBackend> CyclicTask<B> {
             bad_cycles: 0,
             exchanged: false,
             bus_losses: 0,
+            bus_lost: false,
+            devices: devices
+                .devices
+                .iter()
+                .map(|d| Device::new(&d.spec))
+                .collect(),
         }
     }
 
@@ -159,8 +322,10 @@ impl<B: IoBackend> CyclicTask<B> {
         snapshot: &mut Snapshot,
     ) {
         self.backend.receive();
+        let now = self.backend.bus_time();
         let bus = self.backend.bus_state();
         if bus.wkc_ok {
+            self.bus_lost = false;
             self.bad_cycles = 0;
             self.exchanged = true;
         } else {
@@ -169,6 +334,7 @@ impl<B: IoBackend> CyclicTask<B> {
             // switched on yet.
             if self.bad_cycles == BUS_LOSS_CYCLES && self.exchanged {
                 self.exchanged = false;
+                self.bus_lost = true;
                 self.signals.iter_mut().for_each(Signal::all_off);
                 self.bus_losses += 1;
             }
@@ -177,7 +343,34 @@ impl<B: IoBackend> CyclicTask<B> {
             self.apply(command, bus.wkc_ok);
         }
         self.backend.read_inputs(&mut self.image);
+
+        // Devices: inputs from the image, outputs back into it. Not while
+        // process data is briefly missing or the bus is still starting up;
+        // their outputs then stay as they were. A lost bus faults them.
+        if bus.wkc_ok || self.bus_lost {
+            let (signals, image) = (&self.signals, &self.image);
+            let input_ok = |slot: usize| {
+                let fault = |f: &usize| image.get(*f) != Some(&0);
+                signals
+                    .get(slot)
+                    .is_some_and(|s| bus.wkc_ok && !s.fault.iter().any(fault))
+            };
+            for device in self.devices.iter_mut() {
+                let valid = device.inputs.iter().flatten().all(|slot| input_ok(*slot));
+                if device.step(now, image, valid, !bus.wkc_ok) {
+                    self.rejected += 1;
+                }
+            }
+        }
+        for device in &self.devices {
+            if let Some(slot) = self.image.get_mut(device.output) {
+                *slot = i32::from(device.level);
+            }
+        }
         for (slot, signal) in self.image.iter_mut().zip(&self.signals) {
+            if signal.owned {
+                continue;
+            }
             if let Some(raw) = signal.output(self.cycle) {
                 *slot = raw;
             }
@@ -187,6 +380,9 @@ impl<B: IoBackend> CyclicTask<B> {
 
         snapshot.cycle = self.cycle;
         snapshot.rejected_commands = self.rejected;
+        for (status, device) in snapshot.devices.iter_mut().zip(&self.devices) {
+            *status = device.status(now);
+        }
         snapshot.bus_losses = self.bus_losses;
         snapshot.bus = bus;
         self.backend.slave_states(&mut snapshot.slaves);
@@ -234,13 +430,27 @@ impl<B: IoBackend> CyclicTask<B> {
         let accepted = match command {
             Command::SetDigital { signal, mode } => exchanging && self.set_digital(signal, mode),
             Command::SetAnalog { signal, value } => exchanging && self.set_analog(signal, value),
+            Command::Device { device, command } => {
+                exchanging && self.device_command(device, command)
+            }
             Command::AllOff => {
                 self.signals.iter_mut().for_each(Signal::all_off);
+                self.devices.iter_mut().for_each(Device::all_off);
                 true
             }
         };
         if !accepted {
             self.rejected += 1;
+        }
+    }
+
+    fn device_command(&mut self, device: DeviceId, command: DeviceCommand) -> bool {
+        match self.devices.get_mut(device.index()) {
+            Some(d) if d.kind.accepts(command) && d.pending == Pending::Nothing => {
+                d.pending = Pending::Command(command);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -253,6 +463,7 @@ impl<B: IoBackend> CyclicTask<B> {
                     phase_origin,
                     min_half_period_cycles,
                 },
+            owned: false,
             ..
         }) = self.signals.get_mut(signal.index())
         else {
@@ -701,6 +912,9 @@ mod tests {
                 ..self.sim.bus_state()
             }
         }
+        fn bus_time(&self) -> vc_io::BusTime {
+            self.sim.bus_time()
+        }
     }
 
     #[test]
@@ -989,6 +1203,9 @@ mod tests {
                     wkc_ok: true,
                     ..BusState::default()
                 }
+            }
+            fn bus_time(&self) -> vc_io::BusTime {
+                vc_io::BusTime(0)
             }
         }
 

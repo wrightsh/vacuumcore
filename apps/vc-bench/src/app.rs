@@ -887,6 +887,9 @@ mod tests {
                     ..self.sim.bus_state()
                 }
             }
+            fn bus_time(&self) -> vc_io::BusTime {
+                self.sim.bus_time()
+            }
         }
 
         let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();

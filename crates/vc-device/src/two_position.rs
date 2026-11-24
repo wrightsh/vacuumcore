@@ -217,6 +217,15 @@ impl TwoPosition {
         }
     }
 
+    /// Switch the output off without changing the state. For "all off": a
+    /// device in `Fault` with `on_fault` on or hold must not keep driving.
+    /// `Reset` afterwards takes the state from the (now off) output.
+    pub fn clear_output(&mut self) {
+        if self.state == TwoPositionState::Fault {
+            self.output = false;
+        }
+    }
+
     pub fn status(&self, now: BusTime) -> TwoPositionStatus {
         use TwoPositionState as S;
         let (elapsed, timeout) = match self.state {

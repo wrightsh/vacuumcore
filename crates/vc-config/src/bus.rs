@@ -66,6 +66,18 @@ pub struct SimLink {
     pub to: usize,
 }
 
+/// Simulator model of a two-position actuator on a digital output. While
+/// the output is on it moves toward actuated, while off toward rest, in
+/// `travel_ms` of bus time end to end. An input is on only at its end of
+/// travel. Indices are into [`ResolvedBus::signals`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SimActuator {
+    pub output: usize,
+    pub actuated_input: usize,
+    pub rest_input: usize,
+    pub travel_ms: u32,
+}
+
 /// A bus file checked against a catalogue.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedBus {
@@ -75,6 +87,7 @@ pub struct ResolvedBus {
     /// Every signal on the bus, slave by slave.
     pub signals: Vec<ResolvedSignal>,
     pub sim_links: Vec<SimLink>,
+    pub sim_actuators: Vec<SimActuator>,
 }
 
 impl ResolvedBus {
@@ -124,6 +137,17 @@ struct RawOverride {
 struct RawSim {
     #[serde(default)]
     link: Vec<RawLink>,
+    #[serde(default)]
+    actuator: Vec<RawActuator>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawActuator {
+    output: String,
+    actuated_input: String,
+    rest_input: String,
+    travel_ms: u32,
 }
 
 #[derive(Deserialize)]
@@ -173,6 +197,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         slaves: Vec::new(),
         signals: Vec::new(),
         sim_links: Vec::new(),
+        sim_actuators: Vec::new(),
     };
 
     for (n, s) in raw.slave.into_iter().enumerate() {
@@ -313,6 +338,53 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         bus.sim_links.push(SimLink { from, to });
     }
 
+    for a in raw.sim.actuator {
+        let at = format!("sim actuator on `{}`", a.output);
+        let find = |key: &str, name: &str, dir: Direction| {
+            let idx = bus
+                .signal(name)
+                .ok_or_else(|| format!("{at}: `{key}`: there is no signal `{name}`"))?;
+            let sig = &bus.signals[idx];
+            if sig.kind() != SignalKind::Digital || sig.direction != dir {
+                let want = if dir == Direction::Output {
+                    "output"
+                } else {
+                    "input"
+                };
+                return Err(format!("{at}: `{key}`: `{name}` must be a digital {want}"));
+            }
+            Ok(idx)
+        };
+        let output = find("output", &a.output, Direction::Output)?;
+        let actuated_input = find("actuated_input", &a.actuated_input, Direction::Input)?;
+        let rest_input = find("rest_input", &a.rest_input, Direction::Input)?;
+        if a.travel_ms == 0 {
+            return Err(format!("{at}: `travel_ms` must be at least 1"));
+        }
+        if actuated_input == rest_input {
+            return Err(format!("{at}: the two inputs must differ"));
+        }
+        for input in [actuated_input, rest_input] {
+            let taken = bus.sim_links.iter().any(|l| l.to == input)
+                || bus
+                    .sim_actuators
+                    .iter()
+                    .any(|o| o.actuated_input == input || o.rest_input == input);
+            if taken {
+                return Err(format!(
+                    "{at}: `{}` already has a source",
+                    bus.signals[input].name
+                ));
+            }
+        }
+        bus.sim_actuators.push(SimActuator {
+            output,
+            actuated_input,
+            rest_input,
+            travel_ms: a.travel_ms,
+        });
+    }
+
     Ok(bus)
 }
 
@@ -356,6 +428,11 @@ mod tests {
                 (6, "relay", "EL2624"),
             ]
         );
+        let act = bus.sim_actuators[0];
+        assert_eq!(bus.signals[act.output].name, "do.ch1");
+        assert_eq!(bus.signals[act.actuated_input].name, "di.ch2");
+        assert_eq!(bus.signals[act.rest_input].name, "di.ch3");
+        assert_eq!(act.travel_ms, 300);
         // 8 + 8 + 2×5 + 2 + 4×5 + 4: an analog input channel is a value
         // and four status bits.
         assert_eq!(bus.signals.len(), 52);
@@ -404,8 +481,6 @@ mod tests {
             links,
             [
                 ("do.ch1", "di.ch1"),
-                ("do.ch2", "di.ch2"),
-                ("do.ch3", "di.ch3"),
                 ("relay.ch1", "di.ch5"),
                 ("relay.ch2", "di.ch6"),
                 ("relay.ch3", "di.ch7"),

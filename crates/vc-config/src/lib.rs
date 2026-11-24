@@ -16,7 +16,7 @@ mod devices;
 mod error;
 mod scale;
 
-pub use bus::{ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimLink, resolve};
+pub use bus::{ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimLink, resolve};
 pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, RawType, SignalDef, SignalKind,
     SyncManager, TerminalType,

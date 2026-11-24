@@ -2492,6 +2492,7 @@ dependencies = [
  "rtrb",
  "thiserror 2.0.21",
  "triple_buffer",
+ "vc-device",
 ]
 
 [[package]]
@@ -2548,6 +2549,7 @@ version = "0.0.0"
 dependencies = [
  "vc-api",
  "vc-config",
+ "vc-device",
 ]
 
 [[package]]
@@ -2558,6 +2560,7 @@ dependencies = [
  "libc",
  "vc-api",
  "vc-config",
+ "vc-device",
  "vc-io",
 ]
 

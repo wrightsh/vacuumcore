@@ -150,6 +150,20 @@ impl Valve {
         }
     }
 
+    /// The command that leaves the output off: `Close` for a normally
+    /// closed valve, `Open` for a normally open one.
+    pub fn rest_command(&self) -> ValveCommand {
+        match self.normally {
+            Normally::Closed => ValveCommand::Close,
+            Normally::Open => ValveCommand::Open,
+        }
+    }
+
+    /// See [`TwoPosition::clear_output`].
+    pub fn clear_output(&mut self) {
+        self.inner.clear_output();
+    }
+
     pub fn status(&self, now: BusTime) -> ValveStatus {
         let s: TwoPositionStatus = self.inner.status(now);
         let closed_normally = self.normally == Normally::Closed;

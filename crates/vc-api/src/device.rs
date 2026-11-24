@@ -1,0 +1,98 @@
+use vc_device::{TwoPositionStatus, ValveStatus};
+
+use crate::SignalId;
+
+/// A device: an index into [`IoDescription::devices`](crate::IoDescription)
+/// and into [`Snapshot::devices`](crate::Snapshot).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DeviceId(pub u16);
+
+impl DeviceId {
+    pub fn index(self) -> usize {
+        usize::from(self.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceKind {
+    TwoPosition,
+    Valve,
+}
+
+/// What a client may ask of a device. Each kind accepts some of these; see
+/// [`DeviceKind::accepts`]. Goal 4 adds commands for the other device types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceCommand {
+    Actuate,
+    Return,
+    Open,
+    Close,
+    Reset,
+}
+
+impl DeviceKind {
+    /// The commands this kind accepts, in the order a panel shows them.
+    pub fn commands(self) -> &'static [DeviceCommand] {
+        match self {
+            DeviceKind::TwoPosition => &[
+                DeviceCommand::Actuate,
+                DeviceCommand::Return,
+                DeviceCommand::Reset,
+            ],
+            DeviceKind::Valve => &[
+                DeviceCommand::Open,
+                DeviceCommand::Close,
+                DeviceCommand::Reset,
+            ],
+        }
+    }
+
+    pub fn accepts(self, command: DeviceCommand) -> bool {
+        self.commands().contains(&command)
+    }
+}
+
+/// Sent once, with the bus description.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeviceDescription {
+    /// `<system>.<name>`, or `<name>` for a device with no system.
+    pub name: String,
+    pub kind: DeviceKind,
+    pub commands: Vec<DeviceCommand>,
+    /// Role name to signal, e.g. `("open_input", di.ch2)`.
+    pub signals: Vec<(String, SignalId)>,
+}
+
+/// One per device in every snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceStatus {
+    TwoPosition(TwoPositionStatus),
+    Valve(ValveStatus),
+}
+
+impl DeviceStatus {
+    /// What a snapshot holds for a device before the first cycle.
+    pub fn initial(kind: DeviceKind) -> Self {
+        use vc_device::{TwoPositionState, ValveState};
+        match kind {
+            DeviceKind::TwoPosition => DeviceStatus::TwoPosition(TwoPositionStatus {
+                state: TwoPositionState::Rest,
+                fault: None,
+                output: false,
+                elapsed: None,
+                timeout: None,
+                last_actuate: None,
+                last_return: None,
+            }),
+            DeviceKind::Valve => DeviceStatus::Valve(ValveStatus {
+                state: ValveState::Closed,
+                fault: None,
+                output: false,
+                elapsed: None,
+                timeout: None,
+                last_open: None,
+                last_close: None,
+            }),
+        }
+    }
+}

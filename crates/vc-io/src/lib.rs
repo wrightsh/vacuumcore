@@ -10,9 +10,10 @@
 mod describe;
 mod sim;
 
-pub use describe::describe;
+pub use describe::{describe, describe_with_devices};
 pub use sim::SimBackend;
 pub use vc_api::{BusState, SlaveState};
+pub use vc_device::BusTime;
 
 /// One cycle of process-data exchange, called from the cyclic task in this
 /// order: `receive`, `read_inputs`, `write_outputs`, `send`.
@@ -36,6 +37,12 @@ pub trait IoBackend {
     /// Queue the process data for transmission.
     fn send(&mut self);
     fn bus_state(&self) -> BusState;
+    /// Time on the bus: the number of process-data exchanges before this
+    /// cycle's, times the cycle period, so the first cycle is 0. It does
+    /// not come from the wall clock, advances by exactly one period per
+    /// cycle, and is the same for every device within a cycle. Valid after
+    /// `receive`.
+    fn bus_time(&self) -> BusTime;
     /// Copy the state of each slave, in bus order, into `states`. A
     /// backend may refresh some slaves less often than every cycle. The
     /// default leaves `states` as it is.
@@ -59,6 +66,9 @@ impl<B: IoBackend + ?Sized> IoBackend for Box<B> {
     }
     fn bus_state(&self) -> BusState {
         (**self).bus_state()
+    }
+    fn bus_time(&self) -> BusTime {
+        (**self).bus_time()
     }
     fn slave_states(&self, states: &mut [SlaveState]) {
         (**self).slave_states(states);

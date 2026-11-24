@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use vc_api::CycleStats;
 use vc_api::local::CoreEnd;
-use vc_config::ResolvedBus;
+use vc_config::{ResolvedBus, ResolvedDevices};
 use vc_io::IoBackend;
 
 use crate::rt::{self, DmaLatency};
@@ -144,6 +144,21 @@ impl Drop for RunnerHandle {
 pub fn spawn<B>(
     backend: B,
     bus: &ResolvedBus,
+    link: CoreEnd,
+    config: RunnerConfig,
+) -> std::io::Result<RunnerHandle>
+where
+    B: IoBackend + Send + 'static,
+{
+    spawn_with_devices(backend, bus, &ResolvedDevices::default(), link, config)
+}
+
+/// [`spawn`], with `devices` stepped every cycle. `link` must have been
+/// made from a description that includes the same devices.
+pub fn spawn_with_devices<B>(
+    backend: B,
+    bus: &ResolvedBus,
+    devices: &ResolvedDevices,
     mut link: CoreEnd,
     config: RunnerConfig,
 ) -> std::io::Result<RunnerHandle>
@@ -154,7 +169,7 @@ where
     // Everything the loop needs is allocated here, before the thread
     // starts. The task is dropped on the cyclic thread when the loop ends,
     // including by panic.
-    let mut task = CyclicTask::new(backend, bus, cycle_rate_hz);
+    let mut task = CyclicTask::with_devices(backend, bus, devices, cycle_rate_hz);
     let cycle = move |shutdown: bool, timing: CycleStats| {
         link.exchange(|commands, snapshot| {
             if shutdown {

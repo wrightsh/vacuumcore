@@ -1,10 +1,41 @@
-use vc_api::{Direction, IoDescription, SignalDescription, SignalId, SignalKind, SlaveDescription};
-use vc_config::ResolvedBus;
+use vc_api::{
+    DeviceDescription, DeviceId, DeviceKind, Direction, IoDescription, SignalDescription, SignalId,
+    SignalKind, SlaveDescription,
+};
+use vc_config::{DeviceSpec, ResolvedBus, ResolvedDevices};
 
 /// What clients are told about a bus. Signal `n` of the description is
 /// signal `n` of `bus` and slot `n` of the process image.
 pub fn describe(bus: &ResolvedBus) -> IoDescription {
+    describe_with_devices(bus, &ResolvedDevices::default())
+}
+
+/// [`describe`], with the devices of `devices` and the owner of each
+/// signal. Device `n` of the description is device `n` of `devices`.
+pub fn describe_with_devices(bus: &ResolvedBus, devices: &ResolvedDevices) -> IoDescription {
     IoDescription {
+        devices: devices
+            .devices
+            .iter()
+            .map(|d| {
+                let kind = match d.spec {
+                    DeviceSpec::TwoPosition { .. } => DeviceKind::TwoPosition,
+                    DeviceSpec::Valve { .. } => DeviceKind::Valve,
+                };
+                DeviceDescription {
+                    name: d.full_name(),
+                    kind,
+                    commands: kind.commands().to_vec(),
+                    signals: d
+                        .signals()
+                        .into_iter()
+                        .filter_map(|(role, s)| {
+                            Some((role.to_owned(), SignalId(u16::try_from(s).ok()?)))
+                        })
+                        .collect(),
+                }
+            })
+            .collect(),
         slaves: bus
             .slaves
             .iter()
@@ -17,7 +48,8 @@ pub fn describe(bus: &ResolvedBus) -> IoDescription {
         signals: bus
             .signals
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(index, s)| {
                 let kind = match s.kind() {
                     vc_config::SignalKind::Digital => SignalKind::Digital,
                     vc_config::SignalKind::Analog => SignalKind::Analog,
@@ -47,6 +79,9 @@ pub fn describe(bus: &ResolvedBus) -> IoDescription {
                         .iter()
                         .filter_map(|f| u16::try_from(*f).ok().map(SignalId))
                         .collect(),
+                    owner: devices
+                        .owner(index)
+                        .and_then(|d| u16::try_from(d).ok().map(DeviceId)),
                 }
             })
             .collect(),

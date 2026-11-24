@@ -1,6 +1,6 @@
 use vc_api::{BusState, SlaveState};
 use vc_config::{Catalogue, Direction, ResolvedBus};
-use vc_io::IoBackend;
+use vc_io::{BusTime, IoBackend};
 
 use crate::check::check_bus;
 use crate::error::Error;
@@ -31,6 +31,9 @@ pub struct IghBackend {
     /// keeps the per-cycle cost flat; every slave is fresh within as many
     /// cycles as there are slaves.
     next_slave: usize,
+    /// Process-data exchanges so far; the source of `bus_time`.
+    exchanges: u64,
+    cycle_ns: u64,
 }
 
 impl IghBackend {
@@ -106,12 +109,15 @@ impl IghBackend {
             bus: BusState::default(),
             slaves: vec![SlaveState::default(); bus.slaves.len()].into(),
             next_slave: 0,
+            exchanges: 0,
+            cycle_ns: u64::from(bus.cycle_ms) * 1_000_000,
         })
     }
 }
 
 impl IoBackend for IghBackend {
     fn receive(&mut self) {
+        self.exchanges += 1;
         self.master.receive();
         self.master.process(self.domain);
         self.bus = bus_state(
@@ -157,6 +163,14 @@ impl IoBackend for IghBackend {
 
     fn bus_state(&self) -> BusState {
         self.bus
+    }
+
+    fn bus_time(&self) -> BusTime {
+        BusTime(
+            self.exchanges
+                .saturating_sub(1)
+                .saturating_mul(self.cycle_ns),
+        )
     }
 
     fn slave_states(&self, states: &mut [SlaveState]) {

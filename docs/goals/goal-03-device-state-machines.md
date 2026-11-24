@@ -1,6 +1,6 @@
 # Goal 3 — Device state machines
 
-Status: current. Steps 3.2 to 3.4 done; 3.1 waits on the two bench wires.
+Status: current. Steps 3.2 to 3.5 done; 3.1 waits on the two bench wires.
 
 ## Outcome
 
@@ -412,8 +412,10 @@ This is a diagnostic view. The graphical Manual tab is Goal 4.
   decisions in `docs/decisions.md` as they are made.
   *Check:* in the Goal 2 panel, `do.ch2` lights `di.ch2` and `do.ch3`
   lights `di.ch3`.
-  *Progress:* the `[[sim.link]]` entries and D31 are in. The two physical
-  wires still have to be fitted and checked on the bench.
+  *Progress:* D31 is in. The two `[[sim.link]]` entries were replaced in
+  3.5 by the simulator actuator (D33), since the actuator drives `di.ch2`
+  and `di.ch3` in the simulator. The two physical wires still have to be
+  fitted and checked on the bench.
 - [x] **3.2 `vc-device` and the two-position state machine.** The crate,
   `BusTime` and `BusDuration`, `TwoPosition` with its configuration,
   inputs, commands, status, and fault causes.
@@ -439,7 +441,7 @@ This is a diagnostic view. The graphical Manual tab is Goal 4.
   *Check:* unit tests; each kind of bad file gives a specific error
   (unknown signal, wrong direction, analog signal, signal used twice,
   duplicate name, missing timeout, both an input and a travel time).
-- [ ] **3.5 Devices in the cyclic task, on the simulator.**
+- [x] **3.5 Devices in the cyclic task, on the simulator.**
   `IoBackend::bus_time`, the new cycle order, `Command::Device`,
   `DeviceDescription`, `DeviceStatus` in the snapshot, ownership of
   outputs, `AllOff`, bus loss, the simulator's actuator model.
