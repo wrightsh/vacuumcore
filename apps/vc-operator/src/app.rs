@@ -239,6 +239,9 @@ impl OperatorApp {
             Some(text) => {
                 ui.heading(self.tab.title());
                 ui.label(text);
+                if self.tab == Tab::Manual {
+                    self.system_list(ui);
+                }
             }
             None => {
                 self.maintenance.refresh(&mut self.client);
@@ -249,6 +252,20 @@ impl OperatorApp {
 
         // Repaint at display rate; the snapshot changes every cycle.
         ui.ctx().request_repaint();
+    }
+
+    /// The systems and their devices, as text until the canvas (step 4.6).
+    fn system_list(&self, ui: &mut Ui) {
+        let description = self.client.description();
+        for system in &description.systems {
+            let names: Vec<&str> = system
+                .devices
+                .iter()
+                .filter_map(|d| description.devices.get(d.index()))
+                .map(|d| d.name.as_str())
+                .collect();
+            ui.label(format!("{}: {}", system.title, names.join(", ")));
+        }
     }
 
     fn tab_bar(&mut self, ui: &mut Ui) {
@@ -468,6 +485,57 @@ mod tests {
             Some(DeviceStatus::Valve(v)) => Some(v.state),
             _ => None,
         }
+    }
+
+    /// The demo tool with `devices` as its device file.
+    fn demo_app(devices: &str) -> OperatorApp {
+        let catalogue = Catalogue::builtin().unwrap();
+        let bus = resolve("bus.toml", vc_config::DEMO_BUS, &catalogue).unwrap();
+        let devices = resolve_devices("devices.toml", devices, &bus).unwrap();
+        vc_config::resolve_layout("layout.toml", vc_config::DEMO_LAYOUT, &devices).unwrap();
+        let (client, core) = local::link(vc_io::describe_with_devices(&bus, &devices), 64);
+        let runner = vc_rt::spawn_with_devices(
+            SimBackend::new(&bus, true),
+            &bus,
+            &devices,
+            core,
+            RunnerConfig::for_bus(&bus),
+        )
+        .unwrap();
+        OperatorApp::new(
+            client,
+            Some(runner),
+            "demo-tool".into(),
+            "sim".into(),
+            RATE_HZ,
+            Storage::default(),
+            None,
+        )
+    }
+
+    #[test]
+    fn the_demo_tool_starts_on_the_simulator_with_its_systems() {
+        let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
+        settle(&mut h, |a| {
+            a.snapshot.cycle > 0 && valve(a) == Some(ValveState::Closed)
+        });
+        h.get_by_label_contains("Tool: demo-tool");
+        h.get_by_label("Chamber: chamber.v_rough, chamber.v_gate");
+        h.get_by_label("Gas box: gasbox.v_ar, gasbox.v_o2");
+        assert_eq!(h.state().faults(), 0);
+    }
+
+    #[test]
+    fn a_device_moved_in_the_file_appears_under_the_other_system() {
+        let moved = vc_config::DEMO_DEVICES.replacen(
+            "name = \"v_gate\"\nsystem = \"chamber\"",
+            "name = \"v_gate\"\nsystem = \"gasbox\"",
+            1,
+        );
+        let mut h = harness(demo_app(&moved));
+        settle(&mut h, |a| a.snapshot.cycle > 0);
+        h.get_by_label("Chamber: chamber.v_rough");
+        h.get_by_label("Gas box: gasbox.v_gate, gasbox.v_ar, gasbox.v_o2");
     }
 
     #[test]

@@ -1,0 +1,39 @@
+# The demo tool: a chamber and a gas box, entirely on the simulator.
+# `vc-operator` starts on it when no configuration is named.
+
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+# Simulator only: each valve with switches is an actuator. The oxygen valve
+# (do.ch4) has no switches, so it needs no model.
+[[sim.actuator]]
+output = "do.ch1"
+actuated_input = "di.ch1"
+rest_input = "di.ch2"
+travel_ms = 400
+
+[[sim.actuator]]
+output = "do.ch2"
+actuated_input = "di.ch3"
+rest_input = "di.ch4"
+travel_ms = 800
+
+[[sim.actuator]]
+output = "do.ch3"
+actuated_input = "di.ch5"
+rest_input = "di.ch6"
+travel_ms = 200

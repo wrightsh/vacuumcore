@@ -37,7 +37,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     // The bench panel starts with no devices unless a file is named.
-    let tool = vc_host::load_tool(&args, None)?;
+    let tool = vc_host::load_tool(&args, None, None)?;
     let (backend, backend_label) = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
     let config = vc_host::runner_config(&args, &tool.bus);
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();

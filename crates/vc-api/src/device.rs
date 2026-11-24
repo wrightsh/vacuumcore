@@ -63,6 +63,15 @@ pub struct DeviceDescription {
     pub signals: Vec<(String, SignalId)>,
 }
 
+/// A named group of devices. It has no behaviour until Goal 5.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SystemDescription {
+    /// Empty for the implicit group of a file that declares no systems.
+    pub name: String,
+    pub title: String,
+    pub devices: Vec<DeviceId>,
+}
+
 /// One per device in every snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceStatus {

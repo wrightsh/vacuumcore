@@ -471,6 +471,24 @@ step 4.3).**
   adds no GTK build dependency, and `pollster` to wait for them. They run on
   their own thread so the screen keeps updating while one is open.
 
+**D38 (2026-11-23) — Systems, layout, and the demo tool (Goal 4 step 4.5).**
+- `[[system]]` declares a name and a title. A device joins through its
+  `system` key (D32, D34). Once any system is declared, every device must
+  name a declared one. A file with none still loads: devices are grouped by
+  their label, and those with no label form an implicit group with an empty
+  name, titled "Tool".
+- The layout is `vc_config::resolve_layout`, read by the GUI only. Unknown
+  keys, bad cells, and bad shapes stop startup like the other files. A
+  stale entry for a device no longer in that system is a warning, so
+  moving a device needs only the device file; the device then appears
+  along the bottom of its new system until it is given a place.
+- A system with no layout entry, or a tool with no layout file, is a plain
+  grid of icons.
+- `configs/demo-tool/` is compiled into the binary. `vc-operator` uses it on
+  the simulator when neither `--config` nor `--devices` is given. On the
+  real bus the default stays the bench and its valve, so the demo can never
+  be started against hardware by default.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

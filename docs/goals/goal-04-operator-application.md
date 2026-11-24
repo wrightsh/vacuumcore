@@ -373,7 +373,9 @@ points = [[4, 6], [9, 6]]
 - The format is VacuumCore's own (clean-room rule).
 - A device in a system with no place in the layout is put in a row along
   the bottom of the canvas and reported once at startup, so a missing
-  layout entry never hides a device.
+  layout entry never hides a device. A layout entry for a device that is
+  not in that system is ignored with the same report, so moving a device
+  to another system needs a change to the device file only.
 - With no layout file at all, every system is drawn as a plain grid of
   icons. The application is usable before anyone draws anything.
 
@@ -564,7 +566,7 @@ goal.
   cancelling a dialog were checked by hand on the target (X11, XFCE, with
   `xdg-desktop-portal-gtk`). Not checked: the dialogs under a Wayland
   session, because the target runs X11.
-- [ ] **4.5 Systems, layout, and the demo tool.** `[[system]]` in the
+- [x] **4.5 Systems, layout, and the demo tool.** `[[system]]` in the
   device file, the layout file, `SystemDescription`, `configs/demo-tool/`
   with a chamber and a gas box using the Goal 3 valves.
   *Check:* unit tests for each kind of bad file; a Goal 3 device file

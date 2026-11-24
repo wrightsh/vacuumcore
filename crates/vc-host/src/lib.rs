@@ -13,7 +13,7 @@ mod signals;
 
 pub use args::{Backend, COMMON_USAGE, CommonArgs};
 pub use backend::open_backend;
-pub use load::{Tool, load_catalogue, load_tool};
+pub use load::{BuiltInTool, Tool, load_catalogue, load_tool};
 pub use signals::exit_on_signal;
 
 use vc_config::ResolvedBus;

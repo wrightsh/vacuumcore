@@ -21,11 +21,43 @@ pub struct Tool {
     pub name: String,
 }
 
-/// Load the bus file and the device file named by `args`. With no
-/// `--config` the built-in bench description is used; with no `--devices`
-/// the device file `default_devices` (a name and its text), or none.
-pub fn load_tool(args: &CommonArgs, default_devices: Option<(&str, &str)>) -> Result<Tool> {
+/// A configuration compiled into the binary.
+#[derive(Clone, Copy, Debug)]
+pub struct BuiltInTool<'a> {
+    /// What the tool is called in the status bar.
+    pub name: &'a str,
+    pub bus: &'a str,
+    pub devices: &'a str,
+}
+
+/// Load the bus file and the device file named by `args`. With neither,
+/// `built_in` is used if given. Otherwise a missing `--config` means the
+/// built-in bench description, and a missing `--devices` means
+/// `default_devices` (a name and its text) with that description, or none.
+pub fn load_tool(
+    args: &CommonArgs,
+    built_in: Option<BuiltInTool<'_>>,
+    default_devices: Option<(&str, &str)>,
+) -> Result<Tool> {
     let catalogue = load_catalogue(args)?;
+    if let (None, None, Some(tool)) = (&args.config, &args.devices, built_in) {
+        let bus = vc_config::resolve(
+            &format!("{} bus (built in)", tool.name),
+            tool.bus,
+            &catalogue,
+        )?;
+        let devices = vc_config::resolve_devices(
+            &format!("{} devices (built in)", tool.name),
+            tool.devices,
+            &bus,
+        )?;
+        return Ok(Tool {
+            catalogue,
+            bus,
+            devices,
+            name: tool.name.to_owned(),
+        });
+    }
     let (bus, bus_name) = match &args.config {
         Some(path) => {
             let text = std::fs::read_to_string(path)

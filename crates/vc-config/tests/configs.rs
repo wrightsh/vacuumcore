@@ -34,6 +34,22 @@ fn every_file_resolves() {
 }
 
 #[test]
+fn the_demo_tool_files_on_disk_resolve() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs/demo-tool");
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).expect("read a demo file");
+    let catalogue = Catalogue::builtin().expect("built-in catalogue");
+    let bus = resolve("bus.toml", &read("bus.toml"), &catalogue).expect("bus");
+    let devices =
+        vc_config::resolve_devices("devices.toml", &read("devices.toml"), &bus).expect("devices");
+    let layout =
+        vc_config::resolve_layout("layout.toml", &read("layout.toml"), &devices).expect("layout");
+    let titles: Vec<_> = devices.systems.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["Chamber", "Gas box"]);
+    assert_eq!(devices.devices.len(), 4);
+    assert!(layout.warnings.is_empty());
+}
+
+#[test]
 fn the_sccm_file_differs_from_the_bench_only_in_the_rescaled_output() {
     let (bench, sccm) = (load("bench.toml"), load("bench-sccm.toml"));
     assert_eq!(bench.signals.len(), sccm.signals.len());

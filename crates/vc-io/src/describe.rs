@@ -1,6 +1,6 @@
 use vc_api::{
     DeviceDescription, DeviceId, DeviceKind, Direction, IoDescription, SignalDescription, SignalId,
-    SignalKind, SlaveDescription,
+    SignalKind, SlaveDescription, SystemDescription,
 };
 use vc_config::{DeviceSpec, ResolvedBus, ResolvedDevices};
 
@@ -14,6 +14,19 @@ pub fn describe(bus: &ResolvedBus) -> IoDescription {
 /// signal. Device `n` of the description is device `n` of `devices`.
 pub fn describe_with_devices(bus: &ResolvedBus, devices: &ResolvedDevices) -> IoDescription {
     IoDescription {
+        systems: devices
+            .systems
+            .iter()
+            .map(|s| SystemDescription {
+                name: s.name.clone(),
+                title: s.title.clone(),
+                devices: s
+                    .devices
+                    .iter()
+                    .filter_map(|d| u16::try_from(*d).ok().map(DeviceId))
+                    .collect(),
+            })
+            .collect(),
         devices: devices
             .devices
             .iter()

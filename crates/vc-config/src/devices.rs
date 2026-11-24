@@ -73,10 +73,24 @@ impl ResolvedDevice {
     }
 }
 
+/// A named group of devices. It has no behaviour until Goal 5.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedSystem {
+    /// Empty for the implicit group of devices with no `system` key, in a
+    /// file that declares no systems.
+    pub name: String,
+    pub title: String,
+    /// Indices into [`ResolvedDevices::devices`], in file order.
+    pub devices: Vec<usize>,
+}
+
 /// A device file checked against a bus.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResolvedDevices {
     pub devices: Vec<ResolvedDevice>,
+    /// Every device is in exactly one. In `[[system]]` order; with none
+    /// declared, in order of first use.
+    pub systems: Vec<ResolvedSystem>,
 }
 
 impl ResolvedDevices {
@@ -92,7 +106,16 @@ impl ResolvedDevices {
 #[serde(deny_unknown_fields)]
 struct RawFile {
     #[serde(default)]
+    system: Vec<RawSystem>,
+    #[serde(default)]
     device: Vec<RawDevice>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSystem {
+    name: String,
+    title: Option<String>,
 }
 
 /// All keys of every device type; which ones apply depends on `type`.
@@ -254,6 +277,23 @@ impl Ctx<'_> {
 fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
     let mut out = ResolvedDevices::default();
     let mut claimed = Vec::new();
+    for s in &raw.system {
+        if s.name.is_empty() || s.name.contains('.') {
+            return Err(format!(
+                "system `{}`: a system name must be non-empty and contain no `.`",
+                s.name
+            ));
+        }
+        if out.systems.iter().any(|o| o.name == s.name) {
+            return Err(format!("system `{}`: the name is used twice", s.name));
+        }
+        out.systems.push(ResolvedSystem {
+            name: s.name.clone(),
+            title: s.title.clone().unwrap_or_else(|| s.name.clone()),
+            devices: Vec::new(),
+        });
+    }
+    let declared = !raw.system.is_empty();
     for d in raw.device {
         if d.name.is_empty() || d.name.contains('.') {
             return Err(format!(
@@ -268,6 +308,24 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
                 "device `{}`, key `system`: a system name must be non-empty and contain no `.`",
                 d.name
             ));
+        }
+        if declared {
+            match &d.system {
+                None => {
+                    return Err(format!(
+                        "device `{}`, key `system`: missing; this file declares systems, so \
+                         every device names one",
+                        d.name
+                    ));
+                }
+                Some(sys) if !out.systems.iter().any(|s| s.name == *sys) => {
+                    return Err(format!(
+                        "device `{}`, key `system`: there is no [[system]] called `{sys}`",
+                        d.name
+                    ));
+                }
+                Some(_) => {}
+            }
         }
         let full = match &d.system {
             Some(sys) => format!("{sys}.{}", d.name),
@@ -432,6 +490,21 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
                 ));
             }
         };
+        // Join the system, creating it if the file declares none.
+        let group = d.system.clone().unwrap_or_default();
+        let index = out.devices.len();
+        match out.systems.iter_mut().find(|s| s.name == group) {
+            Some(system) => system.devices.push(index),
+            None => out.systems.push(ResolvedSystem {
+                title: if group.is_empty() {
+                    "Tool".to_owned()
+                } else {
+                    group.clone()
+                },
+                name: group,
+                devices: vec![index],
+            }),
+        }
         out.devices.push(ResolvedDevice {
             system: d.system,
             name: d.name,
@@ -648,6 +721,81 @@ mod tests {
             one("chamber_a", "do.ch2").replace("system = \"chamber_a\"\n", "")
         );
         resolve_devices("d.toml", &text, &bus()).unwrap();
+    }
+
+    const SYSTEMS: &str = "[[system]]\nname = \"chamber\"\ntitle = \"Chamber\"\n\
+                           [[system]]\nname = \"gasbox\"\n";
+
+    fn in_system(name: &str, system: &str, output: &str) -> String {
+        format!(
+            "[[device]]\nname = \"{name}\"\nsystem = \"{system}\"\ntype = \"valve\"\n\
+             normally = \"closed\"\noutput = \"{output}\"\nopen_travel_ms = 100\n\
+             close_travel_ms = 100\non_fault = \"off\"\n"
+        )
+    }
+
+    #[test]
+    fn declared_systems_keep_their_order_and_collect_their_devices() {
+        // Devices listed in the other order, and an empty system stays.
+        let text = format!(
+            "{SYSTEMS}[[system]]\nname = \"empty\"\n{}{}{}",
+            in_system("a", "gasbox", "do.ch1"),
+            in_system("b", "chamber", "do.ch2"),
+            in_system("a", "chamber", "do.ch3"),
+        );
+        let d = resolve_devices("d.toml", &text, &bus()).unwrap();
+        let shape: Vec<_> = d
+            .systems
+            .iter()
+            .map(|s| (s.name.as_str(), s.title.as_str(), s.devices.clone()))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("chamber", "Chamber", vec![1, 2]),
+                ("gasbox", "gasbox", vec![0]),
+                ("empty", "empty", vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_with_no_systems_still_loads_and_groups_by_label() {
+        let d = resolve_devices("d.toml", BENCH_DEVICES, &bus()).unwrap();
+        assert_eq!(d.systems.len(), 1);
+        assert_eq!(
+            (d.systems[0].name.as_str(), d.systems[0].title.as_str()),
+            ("", "Tool")
+        );
+        assert_eq!(d.systems[0].devices, [0]);
+
+        let text = format!(
+            "{}{}",
+            in_system("a", "left", "do.ch1"),
+            VALVE
+                .replace("name = \"v1\"", "name = \"a\"")
+                .replace("do.ch1", "do.ch2")
+        );
+        let d = resolve_devices("d.toml", &text, &bus()).unwrap();
+        let names: Vec<_> = d.systems.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(names, ["left", "Tool"]);
+    }
+
+    #[test]
+    fn bad_systems_say_what_is_wrong() {
+        let dup = "[[system]]\nname = \"a\"\n[[system]]\nname = \"a\"\n";
+        assert!(problem(dup).contains("`a`: the name is used twice"));
+        assert!(problem("[[system]]\nname = \"a.b\"\n").contains("no `.`"));
+        assert!(problem("[[system]]\nname = \"\"\n").contains("non-empty"));
+        assert!(problem("[[system]]\nname = \"a\"\ndevices = []\n").contains("devices"));
+
+        let undeclared = format!("{SYSTEMS}{}", in_system("v", "nowhere", "do.ch1"));
+        let p = problem(&undeclared);
+        assert!(p.contains("key `system`") && p.contains("`nowhere`"), "{p}");
+
+        let unnamed = format!("{SYSTEMS}{VALVE}");
+        let p = problem(&unnamed);
+        assert!(p.contains("device `v1`, key `system`: missing"), "{p}");
     }
 
     #[test]

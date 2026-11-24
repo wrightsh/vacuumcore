@@ -1,0 +1,61 @@
+# How the demo tool is drawn. Read by the GUI only.
+
+[system.chamber]
+grid = [24, 14]
+
+[[system.chamber.shape]]
+kind = "rect"
+from = [10, 3]
+to = [16, 9]
+label = "Chamber"
+
+[[system.chamber.shape]]
+kind = "line"
+points = [[2, 6], [10, 6]]
+
+[[system.chamber.shape]]
+kind = "line"
+points = [[16, 6], [22, 6]]
+
+[[system.chamber.shape]]
+kind = "text"
+at = [2, 5]
+label = "To roughing pump"
+
+[[system.chamber.device]]
+name = "v_rough"
+at = [6, 6]
+
+[[system.chamber.device]]
+name = "v_gate"
+at = [19, 6]
+rotate = 90
+
+[system.gasbox]
+grid = [20, 12]
+
+[[system.gasbox.shape]]
+kind = "line"
+points = [[2, 4], [16, 4], [16, 8]]
+
+[[system.gasbox.shape]]
+kind = "line"
+points = [[2, 8], [16, 8], [18, 8]]
+
+[[system.gasbox.shape]]
+kind = "text"
+at = [2, 3]
+label = "Argon"
+
+[[system.gasbox.shape]]
+kind = "text"
+at = [2, 7]
+label = "Oxygen"
+
+[[system.gasbox.device]]
+name = "v_ar"
+at = [9, 4]
+
+[[system.gasbox.device]]
+name = "v_o2"
+at = [9, 8]
