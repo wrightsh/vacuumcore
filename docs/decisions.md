@@ -283,11 +283,44 @@ cyclictest baseline has been repeated on the new machine; the other timing
 measurements in `docs/target-setup.md` are from the Debian 12 machine and
 are repeated before they are relied on.
 
+**D27 (2026-11-23) — Tool → System → Device; systems run behavior trees,
+devices run state machines.** Supersedes the "device behavior tree" wording
+in `docs/architecture.md` and in D14.
+A device has a small, fixed set of states and commands (a valve: Open,
+Closed, Opening, Closing, Fault), which a state machine states directly and
+which can be tested exhaustively. Sequencing, where behavior trees earn
+their keep, happens one level up, in systems. Device state machines live in
+`vc-device`, which depends on no I/O crate, so they are tested with no bus.
+The channel logic D14 expected to move out of `vc-rt` stays for signals no
+device owns; `CyclicTask` steps devices as well.
+
+**D28 (2026-11-23) — Goal order from Goal 3, and the operator application
+is in this repository, in Rust and egui.** Closes Q5; narrows Q4.
+Goal 3 is device state machines and their connection to I/O. Goal 4 is the
+operator application (`apps/vc-operator`; the name is provisional) with
+Run, Manual, Recipe, and Alarms tabs. Goal 5 is systems and behavior
+trees, Goal 6 whole-tool configuration, alarms, and recipes, Goal 7 the
+split into service and client. The split moves from Goal 3 to Goal 7
+because devices and a usable operator screen are worth more now than IPC,
+and D2's boundary (clients use only `vc-api`) keeps the split cheap later.
+Until then the operator application hosts the cyclic task in-process, so
+closing it stops control; the rule in `docs/architecture.md` that a client
+crash never affects control holds from Goal 7.
+
+**D29 (2026-11-23) — Devices and trees measure time in EtherCAT bus time.**
+`IoBackend::bus_time()` returns nanoseconds since the cyclic task started,
+advanced by one cycle period per bus cycle. State machines are handed this
+value and never read a clock, which makes them deterministic under test.
+Timeouts and reported transition times therefore have a resolution of one
+cycle (10 ms on the bench). Alternative considered: the distributed-clock
+reference time. Not used yet because DC is not enabled (Q6); if it is, the
+IgH backend returns the reference clock's time from the same method.
+
 ## Open
 
-- **Q4 — API transport for Goal 3.** Unix socket with a compact binary
-  protocol, gRPC, or something else. Depends on what the operator
-  application is written in and whether it runs on the same machine.
-- **Q5 — Repository home and name of the operator application.**
+- **Q4 — API transport for Goal 7.** Unix socket with a compact binary
+  protocol, gRPC, or something else. The operator application is Rust
+  (D28), so it can share the `vc-api` types; whether it runs on the same
+  machine is still open.
 - **Q6 — Distributed clocks.** Not needed for simple digital terminals.
   Revisit when a terminal that needs DC appears.

@@ -106,7 +106,7 @@ were taken on the Goal 1 machine below, running Debian 12.
   again afterwards.
 - udev rule: `/dev/EtherCAT0` is mode `0660`, group `vacuumcore`.
 - `/etc/security/limits.d/vacuumcore.conf`: `rtprio 95` and
-  `memlock unlimited` for the group. From Goal 3 the systemd unit sets
+  `memlock unlimited` for the group. From Goal 7 the systemd unit sets
   `LimitRTPRIO` / `LimitMEMLOCK` instead.
 - udev rule: `/dev/cpu_dma_latency` is mode `0660`, group `vacuumcore`, so
   the cyclic task can keep the CPUs out of deep idle states while it runs.

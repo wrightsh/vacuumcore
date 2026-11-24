@@ -23,8 +23,8 @@ The same configuration runs on a development machine against the simulator.
 
 ## Not in this goal
 
-Devices, systems, behavior trees, interlocks (Goal 4+). A separate daemon or
-IPC (Goal 3). Logging to disk and trends (Goal 6). Output ramps and
+Devices (Goal 3), systems, behavior trees, interlocks (Goal 5). A separate
+daemon or IPC (Goal 7). Logging to disk and trends (Goal 6). Output ramps and
 waveforms other than the existing digital toggle. Non-linear conversions
 (log-scale gauges, MFC curves) — these belong to the device that owns the
 signal. Importing Beckhoff ESI XML. Distributed clocks (Q6: none of the six
@@ -283,7 +283,7 @@ fn describe(bus: &ResolvedBus) -> IoDescription;
 - Scaling is linear, two points, computed in `f32` in the cyclic task:
   inputs raw → engineering after `read_inputs`, outputs engineering → raw
   (clamped to the scale's raw range) when the command is applied. It runs
-  in the cyclic task because devices in Goal 4 will work in engineering
+  in the cyclic task because devices in Goal 3 will work in engineering
   units there.
 - An input is valid when the working counter is complete and none of its
   fault bits is set. This also settles the note left by step 1.6 about
@@ -317,7 +317,7 @@ struct Snapshot {             // every slice has one element per signal
 ```
 
 - The description crosses once, when the link is made; snapshots carry
-  values only. This is the shape Goal 3 will put on a socket.
+  values only. This is the shape Goal 7 will put on a socket.
 - `Snapshot` is no longer `Copy`. The three `triple_buffer` slots are
   allocated at startup and the cyclic task fills its slot in place
   (`CoreEnd::exchange`), so publishing still does not allocate.
@@ -515,7 +515,7 @@ Portability:
 | Scaling or CoE values above are wrong for this hardware revision | Identities and PDO layouts are already confirmed; the rest is confirmed in 2.1 before it is coded |
 | The catalogue format grows into a second ESI | Only what the six terminals need; anything else needs a terminal that needs it |
 | A variable-size snapshot allocates in the loop | Buffers sized at startup, filled in place; an allocation-counting test on `step` |
-| Scaling or signal naming chosen here does not fit devices in Goal 4 | Keep scaling linear and names flat; device-level meaning stays out |
+| Scaling or signal naming chosen here does not fit devices in Goal 3 | Keep scaling linear and names flat; device-level meaning stays out |
 | EL4002 does not drop to 0 V on watchdog by default | Read the documentation in 2.1; if it holds the last value by default, set the watchdog behaviour through a catalogue parameter and test it in 2.7 |
 | EL3314 updates much more slowly than the 10 ms cycle | Expected; the value simply repeats between conversions. Note the measured update rate in 2.6 |
 | Relay wear from toggle mode | `max_toggle_hz` in the catalogue, enforced in the cyclic task |

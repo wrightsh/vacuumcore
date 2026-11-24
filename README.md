@@ -4,9 +4,9 @@ Open-source control core for vacuum process equipment common to the
 semiconductor industry: RIE, PECVD, sputter, and similar tools.
 
 VacuumCore is the **background service**. It owns the fieldbus, runs the
-real-time control loop, and executes the behavior trees that drive the tool.
-The operator-facing application is a separate project that talks to VacuumCore
-over an API.
+real-time control loop, and executes the state machines and behavior trees
+that drive the tool. The operator-facing application is a second program in
+this repository that talks to VacuumCore over an API.
 
 > Status: Goal 1 (digital I/O bench panel) is done; Goal 2 (analog I/O and
 > a terminal catalogue) is nearly done. See [ROADMAP.md](ROADMAP.md).
@@ -24,7 +24,7 @@ Tool                      e.g. an RIE
 
 - **I/O** is Beckhoff EtherCAT terminals, reached through the
   [IgH EtherCAT Master](https://gitlab.com/etherlab.org/ethercat).
-- **Devices** run behavior trees that control their I/O.
+- **Devices** run state machines that control their I/O.
 - **Systems** run behavior trees that control their devices.
 
 ## Platform
@@ -186,6 +186,7 @@ Do the development steps first, then:
 | [docs/architecture.md](docs/architecture.md) | Long-term structure and the rules that hold across goals |
 | [docs/goals/goal-01-digital-io.md](docs/goals/goal-01-digital-io.md) | Goal 1: EL1008 / EL2008 bench panel |
 | [docs/goals/goal-02-analog-io-and-catalogue.md](docs/goals/goal-02-analog-io-and-catalogue.md) | Goal 2: analog I/O and the terminal catalogue |
+| [docs/goals/goal-03-device-state-machines.md](docs/goals/goal-03-device-state-machines.md) | Goal 3 (planned): device state machines, the valve, and their I/O |
 | [docs/target-setup.md](docs/target-setup.md) | Debian, PREEMPT_RT, and IgH master setup |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and questions still open |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and coding agents |
