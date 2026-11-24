@@ -37,7 +37,8 @@ devices run state machines.
 
 - **Goal 4 — Operator application.** The main GUI, in this repository, in
   Rust and egui like the bench panel.
-  - Tabs: **Run**, **Manual**, **Recipe**, **Alarms**. Manual is built out
+  - Tabs: **Run**, **Manual**, **Recipe**, **Alarms**, **Maintenance** (the
+    raw I/O panel). Manual is built out
     in this goal and Alarms lists current device faults; Run and Recipe
     are placeholders until the goals that fill them.
   - **Manual** is a graphic of the tool. Each system has its own subtab or

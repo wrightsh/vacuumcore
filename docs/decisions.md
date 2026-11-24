@@ -395,6 +395,19 @@ entries, which is where system names get checked for uniqueness.
 - `CyclicTask::with_devices` and `spawn_with_devices` add devices;
   `CyclicTask::new` and `spawn` are the no-device forms.
 
+**D34 (2026-11-23) — Goal 4 plan settled (step 4.1).**
+`vc-operator` stays the application's name. It gets a fifth tab,
+Maintenance, which reuses the bench panel (moved into a shared crate in step
+4.3) so unowned signals can be driven from it. Built-in themes show an open
+device in the success colour, closed in a sunken neutral, fault in the error
+colour, with a different shape for each. System pop-out windows stay in
+scope until 4.11. Systems are declared with `[[system]]` entries while
+membership stays on each device's `system` key. The RF generator's
+interface is taken from the Advanced Energy RFG 1251 user manual, with the
+1250 on the same 25-pin interface per Advanced Energy's retrofit data sheet;
+its state machine is written against signal roles, so differences are
+device-file changes.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

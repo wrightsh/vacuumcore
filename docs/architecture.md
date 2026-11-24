@@ -123,7 +123,7 @@ xtask/             cargo xtask ci
 
 `vc-bench` is a bench and diagnostic tool: it shows raw I/O and, from Goal
 3, a plain list of devices. `vc-operator` (Goal 4) is the operator
-application: Run, Manual, Recipe, and Alarms tabs, with the Manual tab a
+application: Run, Manual, Recipe, Alarms, and Maintenance tabs, with the Manual tab a
 graphic of the tool. It is drawn entirely from a theme (D30): code names
 semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 7 and
 both use only the command queue and snapshot types from `vc-api`. In Goal 7
