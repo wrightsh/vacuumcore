@@ -404,6 +404,8 @@ mod tests {
             links,
             [
                 ("do.ch1", "di.ch1"),
+                ("do.ch2", "di.ch2"),
+                ("do.ch3", "di.ch3"),
                 ("relay.ch1", "di.ch5"),
                 ("relay.ch2", "di.ch6"),
                 ("relay.ch3", "di.ch7"),

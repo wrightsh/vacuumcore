@@ -49,10 +49,19 @@ position = 6
 type = "EL2624"
 name = "relay"
 
-# Simulator only: the bench loopback wiring.
+# Simulator only: the bench loopback wiring. do.ch2 and do.ch3 stand in for
+# a valve's open and closed switches in Goal 3.
 [[sim.link]]
 from = "do.ch1"
 to = "di.ch1"
+
+[[sim.link]]
+from = "do.ch2"
+to = "di.ch2"
+
+[[sim.link]]
+from = "do.ch3"
+to = "di.ch3"
 
 [[sim.link]]
 from = "relay.ch1"

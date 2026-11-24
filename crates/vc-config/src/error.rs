@@ -8,6 +8,9 @@ pub enum Error {
     #[error("bus file {file}: {problem}")]
     Bus { file: String, problem: String },
 
+    #[error("device file {file}: {problem}")]
+    Devices { file: String, problem: String },
+
     #[error("could not read {path}: {source}")]
     Io {
         path: String,

@@ -2516,7 +2516,12 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "toml",
+ "vc-device",
 ]
+
+[[package]]
+name = "vc-device"
+version = "0.0.0"
 
 [[package]]
 name = "vc-ethercat"
