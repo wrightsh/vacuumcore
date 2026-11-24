@@ -1,0 +1,17 @@
+# The devices on the VacuumCore bench, as built for Goal 3
+# (docs/goals/goal-03-device-state-machines.md).
+#
+# The valve is not a real valve: its output is an LED, and the two limit
+# switches are played by hand (or by a test) through do.ch2 and do.ch3.
+
+[[device]]
+name = "v1"
+type = "valve"
+normally = "closed"
+output = "do.ch1"
+open_input = "di.ch2"
+closed_input = "di.ch3"
+open_timeout_ms = 2000
+close_timeout_ms = 2000
+on_fault = "off"
+# input_filter_ms = 50

@@ -15,10 +15,7 @@ pub struct QueueFull(pub Command);
 /// `command_capacity` bounds the number of commands in flight.
 pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, CoreEnd) {
     let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(command_capacity);
-    let (snap_tx, snap_rx) = triple_buffer::triple_buffer(&Snapshot::new(
-        description.signals.len(),
-        description.slaves.len(),
-    ));
+    let (snap_tx, snap_rx) = triple_buffer::triple_buffer(&Snapshot::for_description(&description));
     (
         ClientEnd {
             description,
@@ -99,6 +96,7 @@ mod tests {
     fn description(signals: usize) -> IoDescription {
         IoDescription {
             slaves: Vec::new(),
+            devices: Vec::new(),
             signals: (0..signals)
                 .map(|n| SignalDescription {
                     name: format!("s{n}"),
@@ -109,6 +107,7 @@ mod tests {
                     range: None,
                     max_toggle_hz: None,
                     fault: Vec::new(),
+                    owner: None,
                 })
                 .collect(),
         }

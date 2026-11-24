@@ -4,6 +4,7 @@ members = [
     "apps/vc-bench",
     "crates/vc-api",
     "crates/vc-config",
+    "crates/vc-device",
     "crates/vc-ethercat",
     "crates/vc-igh-sys",
     "crates/vc-io",
@@ -18,6 +19,7 @@ rust-version = "1.86"
 [workspace.dependencies]
 vc-api = { path = "crates/vc-api" }
 vc-config = { path = "crates/vc-config" }
+vc-device = { path = "crates/vc-device" }
 vc-ethercat = { path = "crates/vc-ethercat" }
 vc-igh-sys = { path = "crates/vc-igh-sys" }
 vc-io = { path = "crates/vc-io" }

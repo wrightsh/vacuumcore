@@ -24,7 +24,7 @@ fn every_file_resolves() {
                 .to_string_lossy()
                 .into_owned()
         })
-        .filter(|n| n.ends_with(".toml"))
+        .filter(|n| n.ends_with(".toml") && !n.ends_with("-devices.toml"))
         .collect();
     names.sort();
     assert!(names.len() >= 2, "{names:?}");
@@ -130,4 +130,14 @@ fn the_hold_file_differs_from_the_bench_only_in_the_el4002_watchdog_mode() {
             }
         }
     }
+}
+
+#[test]
+fn the_bench_device_file_resolves_against_the_bench() {
+    let bus = load("bench.toml");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs/bench-devices.toml");
+    let text = std::fs::read_to_string(path).expect("read the device file");
+    let devices = vc_config::resolve_devices("bench-devices.toml", &text, &bus).expect("resolves");
+    assert_eq!(devices.devices.len(), 1);
+    assert_eq!(devices.devices[0].name, "v1");
 }

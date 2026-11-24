@@ -12,6 +12,15 @@ Later goals are sketches and will be rewritten when they become current.
   per-output toggling at a set frequency.
   Plan: [docs/goals/goal-01-digital-io.md](docs/goals/goal-01-digital-io.md)
 
+- **Goal 3 — Device state machines.** Done 2026-11-23.
+  Devices are state machines in `vc-device`, tested with no bus: a generic
+  two-position device and a valve (Open, Closed, Opening, Closing, Fault;
+  commands Open, Close, Reset). A device file names each device, its system,
+  timeouts, fault behaviour, and bus signals. The cyclic task steps them
+  every cycle, each timed transition reports its time in bus time, and
+  `vc-bench --devices` shows and commands them.
+  Plan: [docs/goals/goal-03-device-state-machines.md](docs/goals/goal-03-device-state-machines.md)
+
 ## In progress
 
 - **Goal 2 — Analog I/O and a terminal catalogue.** Add analog in/out
@@ -26,45 +35,29 @@ Later goals are sketches and will be rewritten when they become current.
 The tool is a tree, Tool → System → Device. Systems run behavior trees;
 devices run state machines.
 
-- **Goal 3 — Device state machines.** Devices as state machines that are
-  tested on their own, with no bus, and then connected to named I/O signals
-  through a device file. The first is a generic two-position device (one
-  digital output, two digital inputs, a timeout each way, a fault state);
-  a valve (Open, Closed, Opening, Closing, Fault; commands Open, Close,
-  Reset) is built on it. Every timed transition reports how long it took,
-  in EtherCAT bus time. The bench panel shows and commands the devices.
-  Plan: [docs/goals/goal-03-device-state-machines.md](docs/goals/goal-03-device-state-machines.md)
+- **Goal 4 — Operator application.** The main GUI, in this repository, in
+  Rust and egui like the bench panel.
+  - Tabs: **Run**, **Manual**, **Recipe**, **Alarms**. Manual is built out
+    in this goal and Alarms lists current device faults; Run and Recipe
+    are placeholders until the goals that fill them.
+  - **Manual** is a graphic of the tool. Each system has its own subtab or
+    window. Each device is one clickable icon that changes with its state.
+    Clicking it opens a tray on the right with the device's commands, its
+    state, and its timing.
+  - **Themes.** The application is drawn from semantic design tokens:
+    built-in light and dark themes, named user themes in JSON that
+    override part of a base theme, accent colour ramps, spacing, radius,
+    and size tokens, switching at runtime, import and export.
+  - Device types, each a state machine with its own tests, then an icon
+    and a tray: valve with open and closed inputs, valve with no inputs,
+    pressure gauge, MFC, turbo pump, RF generator (Advanced Energy
+    RFG 1250 as the first example).
+  - A system is a named group of devices with a drawing. It gets
+    behaviour in Goal 5.
+  Plan: [docs/goals/goal-04-operator-application.md](docs/goals/goal-04-operator-application.md)
 
 ## Later (sketch, order negotiable)
 
-- **Goal 4 — Operator application.** The main GUI, in this repository, in
-  Rust and egui like the bench panel.
-  - Tabs: **Run**, **Manual**, **Recipe**, **Alarms**. Manual is the one
-    built out in this goal; the other three are placeholders until the
-    goals that fill them.
-  - **Manual** is a graphic of the tool. Each system has its own subtab or
-    window. Each device in a system is one clickable icon, and the icon
-    changes with the device's state.
-  - Clicking a device opens a tray on the right with the commands that
-    device accepts, its current state, and its timing. A valve shows Open
-    and Close, and Reset when it is faulted, with the elapsed time and
-    timeout while moving and the last open and close times.
-  - A system exists here only as a named group of devices with a drawing.
-    It gets behaviour in Goal 5.
-  - Device types, each added as a state machine with its own tests (the
-    Goal 3 pattern), then an icon and a tray:
-    - valve with open and closed inputs (from Goal 3)
-    - valve with no digital inputs (from Goal 3)
-    - MFC: analog setpoint out, analog readback in
-    - pressure gauge: one analog input
-    - turbo pump: start/stop digital output, digital inputs for At Speed
-      and Accelerating
-    - RF generator: the Advanced Energy RFG 1250 as the first example,
-      with its signal list taken from the public user manual
-  - Note from the Goal 2 plan: I/O scaling is linear only; non-linear
-    conversions (log-scale gauges, MFC curves) belong to the device.
-  - The application hosts the cyclic task in-process, as `vc-bench` does,
-    and talks to it only through `vc-api`.
 - **Goal 5 — Systems and behavior trees.** Chamber and loadlock systems
   that sequence their devices (pump down, vent, transfer) with a behavior
   tree each, plus software interlocks between devices. Fills the Run tab.

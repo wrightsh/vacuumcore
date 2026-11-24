@@ -1,4 +1,7 @@
-use crate::{BusState, CycleStats, OutputMode, SlaveState};
+use crate::{
+    BusState, CycleStats, DeviceCommand, DeviceDescription, DeviceId, DeviceStatus, OutputMode,
+    SlaveState,
+};
 
 /// A signal on the bus: an index into [`IoDescription::signals`] and into
 /// the per-signal slices of a [`Snapshot`].
@@ -45,6 +48,9 @@ pub struct SignalDescription {
     pub max_toggle_hz: Option<f32>,
     /// Status bits that mark this input invalid while set.
     pub fault: Vec<SignalId>,
+    /// The device that owns this signal. Only the device writes an owned
+    /// output; a client shows it read-only.
+    pub owner: Option<DeviceId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +68,7 @@ pub struct SlaveDescription {
 pub struct IoDescription {
     pub slaves: Vec<SlaveDescription>,
     pub signals: Vec<SignalDescription>,
+    pub devices: Vec<DeviceDescription>,
 }
 
 impl IoDescription {
@@ -85,8 +92,16 @@ pub enum Command {
     /// Set an analog output, in engineering units. Clamped to the signal's
     /// range; a value that is not a number is rejected.
     SetAnalog { signal: SignalId, value: f32 },
-    /// Every output to its safe value.
+    /// Every output to its safe value. Every device is told to return, or
+    /// has its output cleared if it is in `Fault`.
     AllOff,
+    /// Command a device. Rejected and counted if the device does not exist,
+    /// does not accept the command, has a command already waiting this
+    /// cycle, or process data is not being exchanged.
+    Device {
+        device: DeviceId,
+        command: DeviceCommand,
+    },
 }
 
 /// The state of the I/O at the end of one cycle, published every cycle.
@@ -115,6 +130,8 @@ pub struct Snapshot {
     /// until commanded again.
     pub bus_losses: u64,
     pub bus: BusState,
+    /// One status per device, indexed like [`IoDescription::devices`].
+    pub devices: Box<[DeviceStatus]>,
     /// One element per slave, indexed like [`IoDescription::slaves`].
     /// A backend may refresh these less often than every cycle.
     pub slaves: Box<[SlaveState]>,
@@ -133,6 +150,18 @@ impl Snapshot {
             modes: vec![OutputMode::default(); signals].into(),
             ..Self::default()
         }
+    }
+
+    /// A snapshot sized for everything in `description`, with each device
+    /// at its initial status.
+    pub fn for_description(description: &IoDescription) -> Self {
+        let mut s = Self::new(description.signals.len(), description.slaves.len());
+        s.devices = description
+            .devices
+            .iter()
+            .map(|d| DeviceStatus::initial(d.kind))
+            .collect();
+        s
     }
 
     /// The signal is a digital signal that is on.

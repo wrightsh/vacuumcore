@@ -12,10 +12,12 @@ use eframe::egui::{
 };
 use vc_api::local::ClientEnd;
 use vc_api::{
-    BusState, Command, Direction, IoDescription, OutputMode, SignalDescription, SignalId,
+    BusState, Command, DeviceId, Direction, IoDescription, OutputMode, SignalDescription, SignalId,
     SignalKind, SlaveState, Snapshot, toggle,
 };
 use vc_rt::RunnerHandle;
+
+use crate::devices;
 
 const DEFAULT_HZ: f64 = 1.0;
 const OUTPUT_ON: Color32 = Color32::from_rgb(230, 160, 40);
@@ -50,7 +52,7 @@ impl BenchApp {
     ) -> Self {
         let description = client.description().clone();
         let signals = description.signals.len();
-        let slaves = description.slaves.len();
+        let snapshot = Snapshot::for_description(&description);
         let mut by_slave = vec![Vec::new(); description.slaves.len()];
         for (n, signal) in description.signals.iter().enumerate() {
             if let Some(slave) = by_slave.get_mut(signal.slave) {
@@ -66,7 +68,7 @@ impl BenchApp {
             by_slave,
             requested_hz: vec![DEFAULT_HZ; signals],
             setpoints: vec![None; signals],
-            snapshot: Snapshot::new(signals, slaves),
+            snapshot,
             notice: None,
         }
     }
@@ -95,6 +97,7 @@ impl BenchApp {
             }
             ui.add_space(4.0);
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                self.devices_section(ui);
                 for slave in 0..self.by_slave.len() {
                     self.slave(ui, slave);
                 }
@@ -109,6 +112,70 @@ impl BenchApp {
     pub fn all_off(&mut self) {
         self.setpoints.fill(None);
         self.send(Command::AllOff);
+    }
+
+    /// Command a device.
+    pub fn device_command(&mut self, device: DeviceId, command: vc_api::DeviceCommand) {
+        self.send(Command::Device { device, command });
+    }
+
+    /// The device that owns `signal`, by name.
+    fn owner_name(&self, signal: usize) -> Option<&str> {
+        let owner = self.description.signals.get(signal)?.owner?;
+        self.description
+            .devices
+            .get(owner.index())
+            .map(|d| d.name.as_str())
+    }
+
+    /// One row per device: state, timing, and a button per command. A
+    /// diagnostic view; the Manual tab of the operator application is
+    /// Goal 4.
+    fn devices_section(&mut self, ui: &mut Ui) {
+        if self.description.devices.is_empty() {
+            return;
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new("Devices").heading());
+        let mut commands = Vec::new();
+        grid(
+            ui,
+            ("devices", 0),
+            &["Device", "State", "Timing", "Last", "Commands"],
+            |ui| {
+                for (n, info) in self.description.devices.iter().enumerate() {
+                    let Some(status) = self.snapshot.devices.get(n) else {
+                        continue;
+                    };
+                    let text = devices::text(status);
+                    ui.label(format!("{} ({})", info.name, kind_text(info.kind)));
+                    match &text.fault {
+                        Some(cause) => ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            format!("{}: {cause}", text.state),
+                        ),
+                        None => ui.label(&text.state),
+                    };
+                    ui.label(&text.timing);
+                    ui.weak(&text.last);
+                    ui.horizontal(|ui| {
+                        for command in &info.commands {
+                            let enabled = devices::command_enabled(*command, text.faulted);
+                            let button = Button::new(devices::command_label(*command));
+                            if ui.add_enabled(enabled, button).clicked()
+                                && let Ok(id) = u16::try_from(n)
+                            {
+                                commands.push((DeviceId(id), *command));
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
+            },
+        );
+        for (device, command) in commands {
+            self.device_command(device, command);
+        }
     }
 
     /// Command an analog output, in engineering units.
@@ -232,6 +299,17 @@ impl BenchApp {
         let setting = toggle::setting_limited(requested, self.cycle_rate_hz, limit);
 
         ui.label(self.short_name(signal));
+
+        // A device owns this output: it is the only writer, so show it
+        // read-only with the owner's name.
+        if let Some(owner) = self.owner_name(signal) {
+            ui.weak(format!("owned by {owner}"));
+            ui.label("");
+            ui.label("");
+            ui.label("");
+            lamp(ui, lit, OUTPUT_ON, &name);
+            return;
+        }
 
         // On/off: only meaningful in manual mode.
         let manual_on = match mode {
@@ -373,6 +451,9 @@ impl BenchApp {
                 ui.vertical(|ui| {
                     ui.label(self.short_name(*signal));
                     lamp(ui, self.snapshot.is_on(id), INPUT_ON, name);
+                    if let Some(owner) = self.owner_name(*signal) {
+                        ui.weak(owner);
+                    }
                 });
                 ui.add_space(8.0);
             }
@@ -484,6 +565,13 @@ fn lamp(ui: &mut Ui, on: bool, color: Color32, name: &str) -> Response {
     response
 }
 
+fn kind_text(kind: vc_api::DeviceKind) -> &'static str {
+    match kind {
+        vc_api::DeviceKind::TwoPosition => "two-position",
+        vc_api::DeviceKind::Valve => "valve",
+    }
+}
+
 /// " V", or nothing for a signal without a unit.
 fn suffix(unit: &str) -> String {
     if unit.is_empty() {
@@ -571,7 +659,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use vc_api::local;
     use vc_config::{BENCH_CONFIG, Catalogue, resolve};
     use vc_io::SimBackend;
@@ -887,6 +975,9 @@ mod tests {
                     ..self.sim.bus_state()
                 }
             }
+            fn bus_time(&self) -> vc_io::BusTime {
+                self.sim.bus_time()
+            }
         }
 
         let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
@@ -988,5 +1079,156 @@ mod tests {
         assert_eq!(text(0.0, None), "0.01 Hz (min)");
         assert_eq!(text(5.0, Some(1.0)), "1.00 Hz (max)");
         assert_eq!(text(0.5, Some(1.0)), "0.50 Hz");
+    }
+
+    // --- devices ---
+
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use vc_config::BENCH_DEVICES;
+    use vc_io::IoBackend;
+
+    /// The simulator, with `signal` held at 0 while `hold` is set.
+    struct Held {
+        sim: SimBackend,
+        signal: usize,
+        hold: Arc<AtomicBool>,
+    }
+
+    impl IoBackend for Held {
+        fn receive(&mut self) {
+            let hold = self.hold.load(Ordering::Relaxed);
+            self.sim.force_input(self.signal, hold.then_some(0));
+            self.sim.receive();
+        }
+        fn read_inputs(&self, image: &mut [i32]) {
+            self.sim.read_inputs(image);
+        }
+        fn write_outputs(&mut self, image: &[i32]) {
+            self.sim.write_outputs(image);
+        }
+        fn send(&mut self) {
+            self.sim.send();
+        }
+        fn bus_state(&self) -> BusState {
+            self.sim.bus_state()
+        }
+        fn bus_time(&self) -> vc_io::BusTime {
+            self.sim.bus_time()
+        }
+    }
+
+    /// The bench with its valve. `hold` holds the open switch off.
+    fn device_harness(open_timeout_ms: u32) -> (Harness<'static, BenchApp>, Arc<AtomicBool>) {
+        let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
+        let text = BENCH_DEVICES.replace(
+            "open_timeout_ms = 2000",
+            &format!("open_timeout_ms = {open_timeout_ms}"),
+        );
+        let devices = vc_config::resolve_devices("devices.toml", &text, &bus).unwrap();
+        let hold = Arc::new(AtomicBool::new(false));
+        let backend = Held {
+            sim: SimBackend::new(&bus, true),
+            signal: bus.signal("di.ch2").unwrap(),
+            hold: Arc::clone(&hold),
+        };
+        let (client, core) = local::link(vc_io::describe_with_devices(&bus, &devices), 64);
+        let runner =
+            vc_rt::spawn_with_devices(backend, &bus, &devices, core, RunnerConfig::for_bus(&bus))
+                .unwrap();
+        let app = BenchApp::new(client, Some(runner), "sim".into(), RATE_HZ);
+        let h = Harness::builder()
+            .with_size(Vec2::new(1200.0, 1500.0))
+            .build_ui_state(|ui, app: &mut BenchApp| app.show(ui), app);
+        (h, hold)
+    }
+
+    fn valve_state(s: &Snapshot) -> Option<vc_device::ValveState> {
+        match s.devices.first() {
+            Some(vc_api::DeviceStatus::Valve(v)) => Some(v.state),
+            _ => None,
+        }
+    }
+
+    fn button<'h>(h: &'h Harness<'static, BenchApp>, label: &'h str) -> egui_kittest::Node<'h> {
+        h.get_by_role_and_label(egui::Role::Button, label)
+    }
+
+    fn state_label<'h>(
+        h: &'h Harness<'static, BenchApp>,
+        label: &'h str,
+    ) -> egui_kittest::Node<'h> {
+        h.get_by_role_and_label(egui::Role::Label, label)
+    }
+
+    #[test]
+    fn clicking_open_shows_opening_then_open_with_a_time() {
+        use vc_device::ValveState;
+        let (mut h, _hold) = device_harness(2000);
+        settle(&mut h, |s| s.cycle > 0);
+        h.get_by_label("Devices");
+        h.get_by_label("v1 (valve)");
+        state_label(&h, "Closed");
+        // Only the commands the valve takes, Reset not yet usable.
+        assert!(!button(&h, "Open").accesskit_node().is_disabled());
+        assert!(button(&h, "Reset").accesskit_node().is_disabled());
+
+        button(&h, "Open").click();
+        settle(&mut h, |s| valve_state(s) == Some(ValveState::Opening));
+        state_label(&h, "Opening");
+        h.get_by_label_contains(" / 2.00 s");
+        settle(&mut h, |s| valve_state(s) == Some(ValveState::Open));
+        state_label(&h, "Open");
+        h.get_by_label_contains("open 0.30 s");
+        // The simulated switch lamps follow.
+        h.get_by_label("di.ch2 on");
+        h.get_by_label("di.ch3 off");
+
+        button(&h, "Close").click();
+        settle(&mut h, |s| valve_state(s) == Some(ValveState::Closed));
+        h.get_by_label_contains("open 0.30 s · close 0.30 s");
+    }
+
+    #[test]
+    fn a_held_switch_shows_the_fault_and_only_reset_works() {
+        use vc_device::ValveState;
+        let (mut h, hold) = device_harness(200);
+        settle(&mut h, |s| s.cycle > 0);
+        hold.store(true, Ordering::Relaxed);
+
+        button(&h, "Open").click();
+        settle(&mut h, |s| valve_state(s) == Some(ValveState::Fault));
+        state_label(&h, "Fault: OpenTimeout");
+        h.get_by_label_contains("timed out after 0.20 s");
+        assert!(button(&h, "Open").accesskit_node().is_disabled());
+        assert!(button(&h, "Close").accesskit_node().is_disabled());
+        assert!(!button(&h, "Reset").accesskit_node().is_disabled());
+
+        // Switch released: Reset returns the valve to service.
+        hold.store(false, Ordering::Relaxed);
+        button(&h, "Reset").click();
+        settle(&mut h, |s| valve_state(s) == Some(ValveState::Closed));
+        assert!(!button(&h, "Open").accesskit_node().is_disabled());
+        assert!(button(&h, "Reset").accesskit_node().is_disabled());
+    }
+
+    #[test]
+    fn a_devices_signals_are_read_only_with_the_owners_name() {
+        let (mut h, _hold) = device_harness(2000);
+        settle(&mut h, |s| s.cycle > 0);
+        h.get_by_label("owned by v1");
+        // Twelve output rows, one of them owned: eleven have an On/Off button.
+        assert_eq!(h.get_all_by_label("Off").count(), 11);
+        // The two switch lamps name their owner.
+        assert_eq!(h.get_all_by_label("v1").count(), 2);
+        h.get_by_label("do.ch1 off");
+    }
+
+    #[test]
+    fn without_devices_there_is_no_devices_section() {
+        let mut h = harness();
+        settle(&mut h, |s| s.cycle > 0);
+        assert!(h.query_by_label("Devices").is_none());
+        assert!(h.query_by_label_contains("owned by").is_none());
     }
 }

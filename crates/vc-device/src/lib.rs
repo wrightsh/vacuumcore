@@ -1,0 +1,26 @@
+//! Device state machines.
+//!
+//! A device is plain data and one `step` function. It is handed the bus
+//! time, its input values, and at most one command, and it returns the output
+//! level to write. It never reads a clock, touches the bus, or allocates
+//! after construction, so every behaviour is testable by calling `step` with
+//! whatever times and inputs the test likes.
+//!
+//! Faults and `on_fault` settings here are equipment protection and process
+//! correctness. They are not safety functions.
+
+#![forbid(unsafe_code)]
+
+mod time;
+mod two_position;
+mod valve;
+
+pub use time::{BusDuration, BusTime};
+pub use two_position::{
+    FaultCause, OnFault, StepResult, TwoPosition, TwoPositionCommand, TwoPositionConfig,
+    TwoPositionInputs, TwoPositionState, TwoPositionStatus,
+};
+pub use valve::{
+    Normally, Valve, ValveCommand, ValveConfig, ValveFault, ValveInputs, ValveState, ValveStatus,
+    ValveStep,
+};

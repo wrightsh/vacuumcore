@@ -187,6 +187,7 @@ Do the development steps first, then:
 | [docs/goals/goal-01-digital-io.md](docs/goals/goal-01-digital-io.md) | Goal 1: EL1008 / EL2008 bench panel |
 | [docs/goals/goal-02-analog-io-and-catalogue.md](docs/goals/goal-02-analog-io-and-catalogue.md) | Goal 2: analog I/O and the terminal catalogue |
 | [docs/goals/goal-03-device-state-machines.md](docs/goals/goal-03-device-state-machines.md) | Goal 3 (planned): device state machines, the valve, and their I/O |
+| [docs/goals/goal-04-operator-application.md](docs/goals/goal-04-operator-application.md) | Goal 4 (planned): the operator application, its themes, and more device types |
 | [docs/target-setup.md](docs/target-setup.md) | Debian, PREEMPT_RT, and IgH master setup |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and questions still open |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and coding agents |

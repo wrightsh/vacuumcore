@@ -1,0 +1,13 @@
+[package]
+name = "vc-device"
+version = "0.0.0"
+description = "Device state machines: plain Rust with no bus, clock, or I/O"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

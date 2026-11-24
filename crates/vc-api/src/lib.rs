@@ -7,10 +7,12 @@
 
 #![forbid(unsafe_code)]
 
+mod device;
 mod io;
 pub mod local;
 pub mod toggle;
 
+pub use device::{DeviceCommand, DeviceDescription, DeviceId, DeviceKind, DeviceStatus};
 pub use io::{
     Command, Direction, IoDescription, SignalDescription, SignalId, SignalKind, SlaveDescription,
     Snapshot,

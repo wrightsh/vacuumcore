@@ -54,3 +54,58 @@ fn a_cycle_does_not_allocate() {
     assert_no_alloc(|| drop(std::hint::black_box(Box::new(1u8))));
     assert!(violation_count() > before);
 }
+
+/// The same, with the bench valve in the cycle: commands, timeouts, a held
+/// input, reset, and "all off".
+#[test]
+fn a_cycle_with_devices_does_not_allocate() {
+    use vc_api::{DeviceCommand, DeviceId};
+    use vc_config::{BENCH_DEVICES, resolve_devices};
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bench.toml", BENCH_CONFIG, &catalogue).unwrap();
+    let devices = resolve_devices("bench-devices.toml", BENCH_DEVICES, &bus).unwrap();
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let held = bus.signal("di.ch2").unwrap();
+
+    let before = violation_count();
+    for cycle in 0..800u32 {
+        // Hold the open switch off for a while to run into a timeout.
+        if cycle == 300 {
+            task.backend_mut().force_input(held, Some(0));
+        }
+        if cycle == 600 {
+            task.backend_mut().force_input(held, None);
+        }
+        let command = match cycle % 150 {
+            0 => Some(DeviceCommand::Open),
+            50 => Some(DeviceCommand::Close),
+            100 => Some(DeviceCommand::Reset),
+            _ => None,
+        };
+        if let Some(command) = command {
+            client
+                .send(Command::Device {
+                    device: DeviceId(0),
+                    command,
+                })
+                .unwrap();
+        }
+        if cycle % 220 == 219 {
+            client.send(Command::AllOff).unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|commands, snapshot| {
+                if cycle == 799 {
+                    task.shutdown_step(CycleStats::default(), snapshot);
+                } else {
+                    task.step(commands, CycleStats::default(), snapshot);
+                }
+            });
+        });
+        assert_eq!(client.latest().devices.len(), 1);
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+}

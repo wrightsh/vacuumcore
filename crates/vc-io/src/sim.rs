@@ -1,7 +1,7 @@
 use vc_api::{BusState, SlaveState};
 use vc_config::{Direction, ResolvedBus, Scale};
 
-use crate::IoBackend;
+use crate::{BusTime, IoBackend};
 
 /// How a linked input follows its output.
 #[derive(Clone, Debug)]
@@ -21,6 +21,16 @@ struct Link {
     convert: Convert,
 }
 
+/// Where an actuator is, in milliseconds of travel from rest.
+#[derive(Clone, Copy, Debug)]
+struct Actuator {
+    output: usize,
+    actuated_input: usize,
+    rest_input: usize,
+    travel_ms: u32,
+    position_ms: u32,
+}
+
 /// An in-memory bus that is always operational, built from the same
 /// resolved bus as the real one.
 ///
@@ -38,12 +48,17 @@ pub struct SimBackend {
     inputs: Box<[i32]>,
     pending: Box<[i32]>,
     on_bus: Box<[i32]>,
+    actuators: Box<[Actuator]>,
     slaves: u16,
+    cycle_ms: u32,
+    /// Process-data exchanges so far (`receive` calls).
+    exchanges: u64,
 }
 
 impl SimBackend {
     /// A simulated bus with every output at 0. With `loopback` false the
-    /// bus file's links are ignored and inputs do not follow outputs.
+    /// bus file's links and actuators are ignored and inputs do not follow
+    /// outputs.
     pub fn new(bus: &ResolvedBus, loopback: bool) -> Self {
         let n = bus.signals.len();
         let links = bus.sim_links.iter().filter(|_| loopback).map(|l| {
@@ -79,7 +94,21 @@ impl SimBackend {
             inputs: vec![0; n].into(),
             pending: vec![0; n].into(),
             on_bus: vec![0; n].into(),
+            actuators: bus
+                .sim_actuators
+                .iter()
+                .filter(|_| loopback)
+                .map(|a| Actuator {
+                    output: a.output,
+                    actuated_input: a.actuated_input,
+                    rest_input: a.rest_input,
+                    travel_ms: a.travel_ms,
+                    position_ms: 0,
+                })
+                .collect(),
             slaves: u16::try_from(bus.slaves.len()).unwrap_or(u16::MAX),
+            cycle_ms: bus.cycle_ms,
+            exchanges: 0,
         }
     }
 
@@ -106,6 +135,18 @@ impl SimBackend {
 
 impl IoBackend for SimBackend {
     fn receive(&mut self) {
+        self.exchanges += 1;
+        // An actuator moves one cycle's worth toward where the output sent
+        // last cycle points it. Its inputs are on only at the ends.
+        for a in &mut self.actuators {
+            if self.on_bus[a.output] != 0 {
+                a.position_ms = a.position_ms.saturating_add(self.cycle_ms).min(a.travel_ms);
+            } else {
+                a.position_ms = a.position_ms.saturating_sub(self.cycle_ms);
+            }
+            self.inputs[a.actuated_input] = i32::from(a.position_ms == a.travel_ms);
+            self.inputs[a.rest_input] = i32::from(a.position_ms == 0);
+        }
         for link in &self.links {
             let out = self.on_bus[link.from];
             let (lo, hi) = self.range[link.to];
@@ -151,6 +192,11 @@ impl IoBackend for SimBackend {
             al_states: BusState::AL_OP,
             wkc_ok: true,
         }
+    }
+
+    fn bus_time(&self) -> BusTime {
+        let cycles = self.exchanges.saturating_sub(1);
+        BusTime(cycles.saturating_mul(u64::from(self.cycle_ms)) * 1_000_000)
     }
 
     fn slave_states(&self, states: &mut [SlaveState]) {

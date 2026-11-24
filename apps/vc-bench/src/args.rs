@@ -8,12 +8,14 @@ pub const USAGE: &str = "\
 usage: vc-bench [options]
 
   --config <file>       bus file (default: the built-in bench description)
+  --devices <file>      device file: the devices on the bus (default: none)
   --catalog <dir>       extra terminal catalogue files (*.toml); may repeat
   --backend sim         simulated I/O (default)
   --backend igh         EtherCAT through the IgH master (Linux, `igh` feature)
   --scan                print a bus file for the EtherCAT bus as found, and
                         exit (Linux, `igh` feature)
-  --no-loopback         simulator only: ignore the bus file's sim links
+  --no-loopback         simulator only: ignore the bus file's sim links and
+                        actuators
   --sim-force <signal>=<raw>
                         simulator only: hold an input at a raw value, e.g.
                         tc.ch3.error=1; may repeat
@@ -31,6 +33,7 @@ pub enum Backend {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
     pub config: Option<PathBuf>,
+    pub devices: Option<PathBuf>,
     pub catalogs: Vec<PathBuf>,
     pub backend: Backend,
     pub loopback: bool,
@@ -47,6 +50,7 @@ impl Args {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self> {
         let mut parsed = Args {
             config: None,
+            devices: None,
             catalogs: Vec::new(),
             backend: Backend::Sim,
             loopback: true,
@@ -65,6 +69,7 @@ impl Args {
             };
             match arg.as_str() {
                 "--config" => parsed.config = Some(value()?.into()),
+                "--devices" => parsed.devices = Some(value()?.into()),
                 "--catalog" => parsed.catalogs.push(value()?.into()),
                 "--backend" => {
                     parsed.backend = match value()?.as_str() {
@@ -119,7 +124,7 @@ mod tests {
     fn defaults_to_the_built_in_bench_on_the_simulator() {
         let a = parse(&[]).unwrap();
         assert_eq!((a.backend, a.loopback, a.help), (Backend::Sim, true, false));
-        assert_eq!(a.config, None);
+        assert_eq!((a.config, a.devices), (None, None));
         assert!(a.catalogs.is_empty() && a.sim_force.is_empty());
         assert_eq!((a.rt, a.rt_cpu, a.rt_priority), (false, 3, 80));
         assert!(!a.scan);
@@ -133,6 +138,8 @@ mod tests {
             "--no-loopback",
             "--config",
             "my.toml",
+            "--devices",
+            "d.toml",
             "--catalog",
             "a",
             "--catalog",
@@ -145,6 +152,7 @@ mod tests {
         .unwrap();
         assert_eq!((a.backend, a.loopback), (Backend::Igh, false));
         assert_eq!(a.config, Some("my.toml".into()));
+        assert_eq!(a.devices, Some("d.toml".into()));
         assert_eq!(a.catalogs, [PathBuf::from("a"), PathBuf::from("b")]);
         assert_eq!(
             a.sim_force,
@@ -161,6 +169,7 @@ mod tests {
         assert!(parse(&["--backend"]).is_err());
         assert!(parse(&["--backend", "usb"]).is_err());
         assert!(parse(&["--config"]).is_err());
+        assert!(parse(&["--devices"]).is_err());
         assert!(parse(&["--sim-force", "nope"]).is_err());
         assert!(parse(&["--sim-force", "a=b"]).is_err());
         assert!(parse(&["--rt-cpu", "x"]).is_err());

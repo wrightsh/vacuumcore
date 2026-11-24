@@ -1,0 +1,611 @@
+# Goal 4 — Operator application
+
+Status: planned (written 2026-11-23). Becomes current when Goal 3 closes.
+The design below will be revised then, against what Goal 3 actually built.
+
+## Outcome
+
+`vc-operator`, the main GUI, exists and can operate every device on a tool
+by hand.
+
+1. A Rust and egui application with four tabs: **Run**, **Manual**,
+   **Recipe**, **Alarms**.
+2. **Manual** is a graphic of the tool. Each system has its own subtab.
+   Each device is one clickable icon that changes with the device's state.
+3. Clicking a device opens a **tray** on the right with the commands the
+   device accepts, its current state, and its timing.
+4. The whole application is drawn from a **theme**: a set of semantic
+   design tokens loaded from JSON, with built-in light and dark themes,
+   user themes that override part of a base theme, switching at runtime,
+   and import and export.
+5. Six device types work end to end, state machine to icon:
+   valve with open and closed inputs, valve with no inputs, pressure
+   gauge, MFC, turbo pump, RF generator.
+6. A **demo tool**, described entirely in configuration files, runs on the
+   simulator on any development machine.
+
+## Not in this goal
+
+Behavior trees and anything a system does on its own (Goal 5). Interlocks
+between devices (Goal 5). The contents of the Run and Recipe tabs; alarm
+history and acknowledgement; logging and trends (Goal 6). A separate
+daemon or IPC (Goal 7). User accounts and access levels. Translations. A
+graphical editor for layouts or themes: both are files. A raw I/O page in
+the operator application (see Open questions).
+
+## Bench hardware
+
+No new hardware. The bench has two analog outputs and two analog inputs,
+which is not enough for every device type at once, so each type is checked
+on the bench with its own small device file, and the full set runs on the
+simulator.
+
+| Device | Bench signals | Other side played by |
+|---|---|---|
+| Valve, two inputs | as Goal 3 | hardware test, through `do.ch2` and `do.ch3` |
+| Valve, no inputs | `do.ch1` | nothing needed |
+| Pressure gauge | `ai.ch2` | hardware test, through `ao.ch2` |
+| MFC | `ao.ch1` → `ai.ch1` | the existing loopback wire |
+| Turbo pump | start `do.ch4`; at speed `di.ch6`; accelerating `di.ch7` | hardware test, through `relay.ch2` and `relay.ch3` (already wired to those inputs) |
+| RF generator | settled in step 4.1 | hardware test |
+
+The safety rule still holds: outputs drive LEDs, loopback inputs, and a
+meter. No real pump, MFC, or generator is connected in this goal.
+
+## Design for this goal
+
+### Where things live
+
+```
+apps/vc-operator        the application: tabs, Manual canvas, tray, icons
+crates/vc-theme         tokens, theme files, resolution, mapping onto egui
+crates/vc-device        + gauge, MFC, turbo pump, RF generator state machines
+crates/vc-config        + systems in the device file; the layout file
+crates/vc-api           + system descriptions; more device commands and statuses
+crates/vc-io            + simulator models for the new device types
+configs/demo-tool/      bus.toml, devices.toml, layout.toml
+themes/                 light.json, dark.json (compiled into the binary)
+```
+
+- `vc-operator` hosts the cyclic task in-process, as `vc-bench` does, and
+  reaches it only through `vc-api` (D28). Startup code that both
+  applications need (arguments, backend choice, signal handling) moves
+  from `vc-bench` into a shared module when the second user appears, not
+  before.
+- `vc-theme` depends on `egui`, `serde`, and `serde_json` and on no other
+  VacuumCore crate, so `vc-bench` can use it later.
+- The layout file is read by the GUI only. The cyclic task never sees it.
+
+### Application shell
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│  Run │ Manual │ Recipe │ Alarms (2)                        ⚙ Settings │
+├──────────────────────────────────────────────────────┬───────────────┤
+│  Chamber │ Loadlock │ Gas box                        │  V1           │
+│                                                      │  Valve        │
+│        ┌─────────┐                                   │  Opening      │
+│   ──⋈──┤ chamber ├──⋈──◎── ...                       │  0.42 / 2.00 s│
+│    V1  └────┬────┘  V2  TP1                          │               │
+│             ⊙ G1                                     │  [Open][Close]│
+│                                                      │  [Reset]      │
+├──────────────────────────────────────────────────────┴───────────────┤
+│  Bus OP · 100 Hz · 0 overruns · demo-tool · theme: Dark              │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+- **Tab bar.** Run, Manual, Recipe, Alarms. The Alarms tab carries the
+  count of devices currently in fault.
+- **Status bar.** Bus state, cycle rate, overruns, rejected commands, the
+  tool's name, the active theme.
+- **Settings.** Theme picker, import, export, reload.
+- **Run** and **Recipe** are placeholders in this goal: the tab exists and
+  says which goal fills it.
+- **Alarms** lists the devices that are in `Fault` right now: device,
+  system, cause, time in fault, and a Reset button. It is a live view of
+  the snapshot. History and acknowledgement are Goal 6.
+
+### Manual tab
+
+- One subtab per system, in the order the device file lists them. A
+  system can be popped out into its own window (step 4.11).
+- The canvas is a grid. The layout file places device icons on it, plus
+  static drawing: lines for pipes, rectangles for vessels, text labels.
+  The canvas scales to fit the space; it does not scroll.
+- One icon per device. Icons are drawn with the egui painter from theme
+  tokens, not loaded from image files, so they scale cleanly and follow
+  the theme.
+- An icon shows the device's state by shape and by colour, never by
+  colour alone: an open valve and a closed valve differ in outline as
+  well as fill. Each icon also carries the device name and, for analog
+  devices, its main value.
+- Clicking an icon selects it and opens the tray. Clicking the empty
+  canvas closes the tray. The selection survives a change of subtab and
+  back.
+- Every icon has an accessible label, `<name> <state>`, which is also
+  what the tests look for.
+
+Icon states:
+
+| Device | States shown |
+|---|---|
+| Valve | open, closed, opening, closing, fault |
+| Pressure gauge | value and unit; under range, over range, invalid |
+| MFC | idle, settling, controlling, fault; setpoint and flow |
+| Turbo pump | stopped, accelerating, at speed, decelerating, fault |
+| RF generator | off, ramping, on, fault; forward power |
+
+### Tray
+
+The tray is built from the device's description and status, like the
+bench panel's rows. Top to bottom:
+
+1. Name, kind, system.
+2. State, and the fault cause when faulted.
+3. Timing. While a timed state is running: elapsed and timeout, with a
+   progress bar. Otherwise the last transition times.
+4. Values, for analog devices: setpoint, readback, unit.
+5. Commands. One button per command the device accepts. A command that
+   takes a value has a number field beside its button and is sent on the
+   button or Enter, never while typing.
+6. The signals the device owns, with their live values, collapsed by
+   default.
+
+A valve shows Open and Close, and Reset when it is in fault. Buttons that
+the state machine would reject in the current state are disabled, with
+the reason as hover text. The rule lives in `vc-device`
+(`accepts(command)`), not in the GUI, so the two cannot disagree.
+
+### Theme system
+
+Nothing in `vc-operator` names a colour, a spacing, or a size directly.
+It names a token, and the active theme says what the token is.
+
+#### Tokens
+
+Three layers:
+
+1. **Ramps** — raw colour scales. The accent ramp has ten steps, `50` to
+   `900`, and there is a neutral ramp of the same shape.
+2. **Semantic colours** — what the application asks for. They usually
+   refer to a ramp step.
+3. **Metrics** — spacing, border radius, and sizes.
+
+Semantic colours:
+
+| Group | Tokens |
+|---|---|
+| `panel` | `background`, `raised`, `sunken`, `overlay` |
+| `text` | `primary`, `secondary`, `disabled`, `on_accent` |
+| `border` | `default`, `strong`, `focus` |
+| `control` | `background`, `hovered`, `pressed`, `disabled`, `text` |
+| `accent` | `default`, `hovered`, `pressed`, `subtle` |
+| `selection` | `background`, `text`, `border` |
+| `error` | `text`, `background`, `border` |
+| `warning` | `text`, `background`, `border` |
+| `success` | `text`, `background`, `border` |
+| `viewport` | `background`, `grid`, `line`, `label`, and the device colours below |
+
+The **viewport** is the Manual canvas. Its device colours are separate
+tokens so a theme can follow a site's convention for what colour "open"
+is, and by default they refer to the semantic colours:
+
+| Token | Default |
+|---|---|
+| `viewport.device.outline` | `{text.primary}` |
+| `viewport.device.inactive` | `{panel.sunken}` |
+| `viewport.device.active` | `{success.text}` |
+| `viewport.device.moving` | `{warning.text}` |
+| `viewport.device.fault` | `{error.text}` |
+| `viewport.device.selected` | `{selection.border}` |
+
+Metrics:
+
+| Group | Tokens |
+|---|---|
+| `space` | `xs`, `s`, `m`, `l`, `xl` |
+| `radius` | `none`, `s`, `m`, `l` |
+| `size` | `control_height`, `icon`, `device_icon`, `tab_height`, `tray_width`, `border_width`, `focus_width` |
+| `font` | `small`, `body`, `heading`, `value` |
+
+Sizes are tokens so that a theme can suit a touch screen: a "Touch" theme
+is the dark theme with a larger `control_height` and `space`.
+
+#### Theme files
+
+A theme is one JSON file.
+
+```json
+{
+  "format": 1,
+  "name": "Fab Amber",
+  "base": "dark",
+  "accent": { "seed": "#ffb000" },
+  "color": {
+    "panel": { "background": "#101214" },
+    "selection": { "background": "{accent.700}" },
+    "viewport": { "device": { "active": "#00c060" } }
+  },
+  "size": { "control_height": 40 }
+}
+```
+
+- `base` names the theme this one inherits from: `light`, `dark`, or any
+  other theme by name. **Any token a theme does not give comes from its
+  base**, and so on down the chain. The chain must end at a built-in
+  theme. A loop or a missing base is an error.
+- A colour is `#rrggbb`, `#rrggbbaa`, or a reference to another colour
+  token in braces, `{accent.500}` or `{text.primary}`. References are
+  resolved after inheritance, so a theme that changes only the accent
+  changes everything that refers to it.
+- **Accent ramp.** Either all ten steps, `"accent": { "50": "#...", ... }`,
+  or one `seed` colour from which the ten steps are computed: same hue,
+  lightness stepped evenly in OKLCH, chroma reduced at the ends. A theme
+  may give a seed and then override single steps.
+- Metrics are numbers, in egui points.
+- The built-in light and dark themes are files in this same format,
+  compiled into the binary, with every token present. A test fails if a
+  token is added to the code and not to both.
+- An unknown key is a warning, not an error, so a theme written for a
+  newer version still loads. This is deliberately different from the bus
+  and device files, where an unknown key stops startup.
+- `format` lets the layout change later. A file with a higher format than
+  the program knows is refused with that reason.
+
+#### Resolution
+
+```
+theme file ─> ThemeSource (partial, as written)
+                 │  merge onto base chain, then resolve references and the ramp
+                 v
+              Theme (every token a concrete value) ─> egui Style + custom widgets
+```
+
+- `Theme` is a plain struct with one field per token. Code reads
+  `theme.color.panel.raised`; a misspelt token does not compile.
+- Resolution is a pure function with specific errors: bad colour, unknown
+  reference, reference loop, base loop, base not found, wrong type,
+  format too new. Every error names the file and the token.
+- A theme that fails is not applied. It is listed in the picker as
+  unavailable, with the reason. The application never fails to start
+  because of a theme: it falls back to the built-in dark theme.
+- Built-in themes must meet a contrast ratio of 4.5:1 for each `text`
+  token on each `panel` token, and for `control.text` on the control
+  backgrounds; a test checks it. A user theme that falls short loads,
+  with a warning in the picker.
+
+#### Applying a theme
+
+- Standard egui widgets are themed by mapping tokens onto `egui::Style`:
+  panel and window fills, the five widget states, selection, text
+  colours, error and warning colours, spacing, corner radius, and text
+  sizes. One function does this, and it is the only place that knows
+  egui's style structure.
+- Custom drawing (canvas, icons, tray, status bar) reads the `Theme`
+  directly.
+- **Switching at runtime.** Choosing a theme resolves it, stores the
+  result, and sets the egui style; the next frame is drawn with it.
+  Nothing is restarted and the cyclic task is not involved. The choice is
+  saved and restored at the next start.
+- The picker lists built-in themes first, then user themes by name. Two
+  themes with the same name: the user's wins and the picker says so.
+- No colour or size literal appears outside `vc-theme`. `cargo xtask ci`
+  gains a check that fails on `Color32::from_*`, named `Color32`
+  constants, and bare numeric spacings in `apps/vc-operator`.
+
+#### User themes, import, export
+
+- User themes live in the per-user configuration directory
+  (`~/.config/vacuumcore/themes/` on Linux, the platform equivalent
+  elsewhere), one file each. They are read at startup and by "Reload
+  themes"; files are not watched.
+- **Import** takes a JSON file from a file dialog, checks that it
+  resolves, and copies it into that directory. A file that does not
+  resolve is not copied, and the reason is shown.
+- **Export** writes a theme to a chosen path in one of two forms:
+  *as written* (the partial file, still depending on its base) or
+  *standalone* (every token, concrete, with `base` set to the nearest
+  built-in so it loads anywhere). Exporting a built-in theme standalone
+  is how a user gets a complete template to edit.
+- New dependencies, to be recorded in `docs/decisions.md` in 4.2 and 4.4:
+  `serde_json` for theme files, a file-dialog crate (`rfd` is the
+  candidate; check that it works under both X11 and Wayland on the
+  target), and either `directories` or a few lines reading
+  `XDG_CONFIG_HOME`.
+
+### Systems and layout
+
+Goal 3's device file is a flat list of devices. Goal 4 adds systems to it
+as named groups; existing device entries do not change.
+
+```toml
+# configs/demo-tool/devices.toml
+[[system]]
+name = "chamber"
+title = "Chamber"
+devices = ["v_rough", "v_gate", "tp1", "g_chamber", "rf1"]
+
+[[system]]
+name = "gasbox"
+title = "Gas box"
+devices = ["mfc_ar", "mfc_o2", "v_ar", "v_o2"]
+```
+
+Checked at load: every device belongs to exactly one system; system names
+are unique. A file with devices and no systems gets one system holding
+all of them, so Goal 3 files still load.
+
+A system has no behaviour in this goal. It is a group and a drawing.
+
+```toml
+# configs/demo-tool/layout.toml
+[system.chamber]
+grid = [24, 14]
+
+[[system.chamber.device]]
+name = "v_gate"
+at = [9, 6]
+rotate = 90                       # 0, 90, 180, 270
+
+[[system.chamber.shape]]
+kind = "rect"                     # rect | line | text
+from = [10, 3]
+to = [16, 9]
+label = "Chamber"
+
+[[system.chamber.shape]]
+kind = "line"
+points = [[4, 6], [9, 6]]
+```
+
+- The format is VacuumCore's own (clean-room rule).
+- A device in a system with no place in the layout is put in a row along
+  the bottom of the canvas and reported once at startup, so a missing
+  layout entry never hides a device.
+- With no layout file at all, every system is drawn as a plain grid of
+  icons. The application is usable before anyone draws anything.
+
+### Device types
+
+Each type follows the Goal 3 pattern: a state machine in `vc-device` with
+its own tests and no bus, a section of the device file, a simulator
+model, then an icon and a tray. Any state with a timeout reports how long
+the transition took.
+
+**Valve with open and closed inputs; valve with no inputs.** From Goal 3.
+This goal adds their icons. A valve without inputs is drawn with a marker
+that its position is assumed, not sensed.
+
+**Pressure gauge.** One analog input.
+
+- No commands. States: `Ok`, `UnderRange`, `OverRange`, `Invalid`.
+- Converts the input to pressure. Either the linear scale from the bus
+  file, or a log conversion in the device (`volts_per_decade`,
+  `offset_v`), which is where Goal 2 said non-linear conversions belong.
+- Status: pressure, unit, state.
+- The icon shows the value. Pressures are formatted in scientific
+  notation with the unit from the configuration.
+
+**MFC.** Analog setpoint out, analog readback in.
+
+- Commands: `SetFlow(value)`, `Reset`. A setpoint of zero is off.
+- States: `Idle`, `Settling`, `Controlling`, `Fault`.
+- `Settling` is timed. It ends when the readback has been within
+  `tolerance` of the setpoint for `settle_ms`, and the device reports the
+  settling time. `settle_timeout_ms` without that is `SettleTimeout`.
+- In `Controlling`, a readback outside tolerance for longer than
+  `deviation_ms` is a `Deviation` fault.
+- `on_fault`: `"zero"` or `"hold"`.
+- Config: signals, full scale and unit, tolerance, the three times.
+
+**Turbo pump.** One digital output (start), two digital inputs (at speed,
+accelerating).
+
+- Commands: `Start`, `Stop`, `Reset`.
+- States: `Stopped`, `Accelerating`, `AtSpeed`, `Decelerating`, `Fault`.
+- `Accelerating` is timed by `accel_timeout_ms` and reports the time to
+  reach speed. There is no input for "stopped", so `Decelerating` lasts a
+  configured `rundown_ms`, the same way a valve with no inputs travels.
+- Faults: `AccelTimeout`; `SpeedLost` (at speed drops while `AtSpeed`);
+  `InputConflict` (both inputs on); `IoInvalid`.
+- `on_fault`: `"off"` or `"hold"`.
+
+**RF generator.** The Advanced Energy RFG 1250 is the first example. Its
+signal list comes from the public user manual and is written into this
+document in step 4.1, before any code. The shape expected, to be
+confirmed there: an RF-on output, an analog power setpoint, analog
+forward and reflected power readbacks, and one or more status inputs.
+
+- Commands: `SetPower(value)`, `RfOn`, `RfOff`, `Reset`.
+- States: `Off`, `Ramping`, `On`, `Fault`.
+- `Ramping` is timed: forward power within tolerance of the setpoint
+  inside `ramp_timeout_ms`, and the time is reported.
+- Faults: `RampTimeout`; `ReflectedHigh` (reflected power above a limit
+  for longer than a set time); a status input reporting not ready;
+  `IoInvalid`.
+- A fault always switches RF off. There is no `"hold"` or `"on"` for this
+  device.
+- The state machine is written against the signal roles, not the model
+  number, so another generator with the same kind of interface is a
+  device-file entry.
+
+### API types (in `vc-api`)
+
+```rust
+enum DeviceCommand {
+    // Goal 3: Actuate, Return, Open, Close, Reset
+    Start, Stop,
+    SetFlow(f32),
+    SetPower(f32), RfOn, RfOff,
+}
+
+enum DeviceKind { TwoPosition, Valve, Gauge, Mfc, TurboPump, RfGenerator }
+
+enum DeviceStatus {            // still Copy and fixed size
+    // Goal 3: TwoPosition(..), Valve(..)
+    Gauge(GaugeStatus), Mfc(MfcStatus), TurboPump(TurboStatus), RfGenerator(RfStatus),
+}
+
+struct SystemDescription { name: String, title: String, devices: Vec<DeviceId> }
+```
+
+- `DeviceDescription` gains, for commands that take a value, the unit and
+  the allowed range, so the tray can label and limit its number field.
+  The cyclic task clamps the value regardless.
+- A value that is not a number is rejected and counted, as for
+  `SetAnalog`.
+- The descriptions cross once at startup. The layout does not cross: it
+  is a GUI file.
+
+### Simulator
+
+One model per device type, configured next to the existing links, so the
+demo tool behaves plausibly with no hardware:
+
+- valve: the Goal 3 actuator model
+- MFC: readback follows setpoint with a first-order lag
+- turbo pump: accelerating on while spinning up, at speed after a set time
+- RF generator: forward follows setpoint while RF is on; reflected is a
+  set fraction of forward
+- gauge: a value set from the command line or a test
+
+Each model has a way to be held or broken so every fault can be produced
+without hardware. There is no model of the vacuum itself: opening a valve
+does not change a gauge. That needs a chamber model and is not in this
+goal.
+
+### Tests
+
+- State machines: unit tests in `vc-device`, as in Goal 3.
+- Theme: unit tests for parsing, inheritance, references, the ramp,
+  every error, and the contrast rule. A round-trip test: export
+  standalone, import, resolve, and compare with the original.
+- Application: `egui_kittest` against the demo tool on the simulator,
+  through accessible labels. Each test runs under both built-in themes.
+- No image snapshot tests: they need the `wgpu` renderer, which D15
+  leaves out. Revisit if visual regressions become a problem.
+
+## Steps
+
+- [ ] **4.1 Decisions and the RF generator's signals.** Read the RFG 1250
+  user manual; write its signal list, levels, and scaling into this
+  document and choose its bench signals. Settle the open questions below.
+  Revise this plan against Goal 3 as built.
+  *Check:* this document has no "to be confirmed" left in it.
+- [ ] **4.2 `vc-theme`.** Tokens, the file format, the built-in light and
+  dark themes, inheritance, references, the accent ramp, resolution
+  errors, the contrast rule, the mapping onto `egui::Style`.
+  *Check:* unit tests as listed under Tests; a partial theme that sets
+  only an accent seed resolves to a complete theme.
+- [ ] **4.3 Application shell.** `apps/vc-operator`: the four tabs, the
+  status bar, the cyclic task hosted in-process on the simulator, the
+  theme applied everywhere, the theme picker, the saved choice. The
+  literal check in `cargo xtask ci`.
+  *Check:* `egui_kittest`: every tab opens; switching theme changes the
+  style in the next frame with the task still running; the choice is
+  restored on restart. Manual check on a development machine.
+- [ ] **4.4 User themes.** The themes directory, reload, import, export
+  in both forms, the unavailable-theme listing.
+  *Check:* tests against a temporary directory: a partial theme appears
+  in the picker and applies; a broken one is listed with its reason; an
+  exported standalone theme imports and resolves to the same values.
+- [ ] **4.5 Systems, layout, and the demo tool.** `[[system]]` in the
+  device file, the layout file, `SystemDescription`, `configs/demo-tool/`
+  with a chamber and a gas box using the Goal 3 valves.
+  *Check:* unit tests for each kind of bad file; a Goal 3 device file
+  still loads; the demo tool starts on the simulator.
+- [ ] **4.6 Manual tab, tray, and valves.** The canvas, subtabs, static
+  shapes, the valve icons, selection, the tray, the Alarms list.
+  *Check:* `egui_kittest`: clicking a valve opens the tray with Open and
+  Close; Open shows Opening with elapsed and timeout, then Open with a
+  time; a forced fault shows on the icon, in the tray with Reset, and in
+  Alarms; Reset clears all three.
+- [ ] **4.7 Pressure gauge.** State machine and tests, config, simulator
+  model, icon, tray.
+  *Check:* unit tests including the log conversion at known points;
+  the icon follows a simulated value; bench check through `ao.ch2`.
+- [ ] **4.8 MFC.** As 4.7.
+  *Check:* unit tests for settling, the reported settling time, both
+  faults, and both `on_fault` settings; setpoint entry from the tray;
+  bench check on the loopback with a meter on the output.
+- [ ] **4.9 Turbo pump.** As 4.7.
+  *Check:* unit tests for every state and fault and the reported
+  acceleration time; bench check with the hardware test playing the two
+  inputs through the relays.
+- [ ] **4.10 RF generator.** As 4.7, against the signal list from 4.1.
+  *Check:* unit tests for every state and fault; RF is off in every
+  fault and on every exit path; bench check.
+- [ ] **4.11 On the target.** Run `vc-operator` on the bench machine with
+  `--rt`. Pop a system out into its own window. Results into
+  `docs/target-setup.md`.
+  *Check:* the acceptance criteria below.
+
+## Acceptance criteria
+
+Application:
+
+- `vc-operator` starts on the simulator with the demo tool on macOS and
+  Linux, with no hardware and no configuration beyond the files in
+  `configs/demo-tool/`.
+- The four tabs are present. Manual shows one subtab per system and one
+  icon per device.
+- Clicking any device opens a tray showing its state and exactly the
+  commands that device accepts. A valve shows Open and Close, and Reset
+  when it is in fault.
+- A valve commanded open shows Opening with elapsed time against its
+  timeout, then Open with the time it took. Its icon changes at each
+  step.
+- Every device type can be driven through each of its states and each of
+  its faults on the simulator, and recovers with Reset.
+- A device moved from one system to another in the device file appears
+  under the other subtab with no rebuild.
+
+Theme:
+
+- Light and dark themes are built in and selectable.
+- Switching theme takes effect on the next frame, with the cyclic task
+  running and no command lost.
+- A JSON file that sets only `name`, `base`, and an accent seed gives a
+  complete, usable theme.
+- A JSON file with an error is listed with a reason that names the token,
+  and the application keeps running on the previous theme.
+- A theme exported from one machine and imported on another looks the
+  same.
+- The check in `cargo xtask ci` finds no colour or size literal in
+  `apps/vc-operator`.
+
+Timing and faults:
+
+- The Goal 1 timing criteria hold on the target with `vc-operator`
+  running and the Manual tab visible.
+- Closing the application, `kill -9`, and a cable pull leave every output
+  off, as in Goals 2 and 3.
+
+## Open questions
+
+Settle in step 4.1.
+
+- **The application's name.** `vc-operator` is provisional (D28).
+- **A raw I/O page.** The operator application has no way to drive a
+  signal that no device owns. On the bench the hardware tests play that
+  part. A maintenance page that reuses the `vc-bench` panel would be easy
+  to add; it is left out because the tab list does not include it.
+- **What colour "open" is.** The defaults make an active device the
+  success colour and a fault the error colour. Sites differ on this, which
+  is why they are tokens, but the built-in themes need one answer.
+- **Pop-out windows.** egui can show a system in a second native window.
+  Whether that is wanted on a single-screen tool is a usability question
+  for 4.11.
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| The RFG 1250 interface differs from the shape assumed here | Nothing about it is coded before step 4.1 writes the real signal list down |
+| Theme tokens multiply until nobody can write a theme | Three layers only; a new token needs a use in the application; a partial theme with one seed colour must stay enough |
+| egui's style does not expose something a token wants to control | The mapping is one function; anything it cannot reach is drawn as a custom widget or the token is dropped |
+| A user theme makes a fault hard to see | State is shown by shape as well as colour; the contrast warning; the Alarms tab does not depend on the canvas |
+| The GUI disturbs the cyclic task | Same separation as `vc-bench`, which has soaked clean; measured again in 4.11 |
+| Six device types make the goal too large | Each of 4.7–4.10 is independent and can move to a later goal without touching the others |
+| The layout format grows into a drawing program | Three shape kinds; anything more needs a tool that needs it |
+| Closing the operator application stops control | Known and accepted until Goal 7 (D28); the status bar says the task is hosted in this process |

@@ -316,6 +316,85 @@ cycle (10 ms on the bench). Alternative considered: the distributed-clock
 reference time. Not used yet because DC is not enabled (Q6); if it is, the
 IgH backend returns the reference clock's time from the same method.
 
+**D30 (2026-11-23) — The operator application is themed through semantic
+design tokens.**
+Code in `vc-operator` names tokens, never colours or sizes. Tokens are in
+three layers: colour ramps (an accent ramp of ten steps), semantic colours
+(panel, text, border, control, accent, selection, error, warning, success,
+viewport), and metrics (spacing, radius, sizes). A theme is a JSON file. It
+names a base theme and gives only the tokens it changes; the rest are
+inherited. Light and dark are built in, complete, and in the same format.
+Users pick a theme by name, switch at runtime with no restart, and import
+and export theme files. The code is a separate crate, `vc-theme`. Themes
+are JSON, not TOML like the bus and device files, because they are
+exchanged between users and tools rather than written by hand next to a
+tool's configuration; and an unknown key in a theme is a warning, not an
+error, because a theme never affects control. Details in
+`docs/goals/goal-04-operator-application.md`.
+
+**D31 (2026-11-23) — `vc-device` shape (Goal 3 steps 3.2 and 3.3).**
+- The crate has no dependencies, `forbid(unsafe_code)`, and no allocation
+  after construction. `BusTime` and `BusDuration` are nanosecond newtypes.
+- `TwoPositionInputs` carries `bus_lost` as well as `valid`. The plan
+  needs the difference: bus loss forces the output off whatever `on_fault`
+  says, while a single flagged input follows `on_fault`.
+- A missing position input is `rest_travel` / `actuated_travel` in
+  `TwoPositionConfig` (`open_travel` / `close_travel` on the valve). That
+  direction completes after the travel time, ignores its input, and cannot
+  time out.
+- Boundary rules, so tests and the cyclic task agree: a timeout fires when
+  `elapsed >= timeout`; arrival on that same step wins; an input anomaly
+  faults when it has lasted *more than* `input_filter`; `Reset` into a
+  position already reached, and a reversed move, record no transition time.
+- A `Reset` whose cause is still present faults again in the same step,
+  applying `on_fault` (or bus loss) afresh, so output may change on a step
+  that stays in `Fault`.
+
+**D32 (2026-11-23) — Device file resolution (Goal 3 step 3.4).**
+`vc_config::resolve_devices(file, text, &ResolvedBus)` returns
+`ResolvedDevices`; `vc-config` depends on `vc-device` for the configuration
+types, so a resolved device carries a ready `ValveConfig` or
+`TwoPositionConfig` plus signal indices into the bus. Device files are named
+`*-devices.toml` in `configs/`. `on_fault` is required, not defaulted, so a
+file always states what the output does in a fault. A timeout given
+alongside a travel time (or the reverse) is an error rather than ignored.
+Travel times follow the two-cycle minimum too.
+Device names are unique within a system, not across the tool: a device has
+an optional `system` key and its full name is `<system>.<name>`, so
+identical chambers can each have a `foreline` valve. Neither name contains
+`.`. Systems are only a label until Goal 4 declares them with `[[system]]`
+entries, which is where system names get checked for uniqueness.
+
+**D33 (2026-11-23) — Devices in the cyclic task (Goal 3 step 3.5).**
+- Cycle order: receive, read `bus_time`, apply commands, read inputs, step
+  devices, compute unowned outputs, write, send, fill the snapshot.
+  `IoBackend::bus_time()` is a required method returning `BusTime`:
+  exchanges so far minus one, times the cycle period, so the first cycle
+  is 0. Both backends count `receive` calls.
+- A signal a device owns is written only by the device; a raw
+  `SetDigital` for it is rejected and counted. `SignalDescription::owner`
+  tells clients.
+- While process data is missing for fewer than `BUS_LOSS_CYCLES` cycles,
+  and while the bus is still starting up, devices are not stepped and
+  their outputs stay as they were. Once the bus is declared lost every
+  device is stepped with invalid inputs and the bus-lost flag, so it
+  faults `IoInvalid` with its output off. When process data returns the
+  devices stay in `Fault` until `Reset`.
+- A device holds one pending command per cycle; a second one in the same
+  cycle is rejected and counted. `AllOff` is separate: it switches every
+  device output off at once, tells each machine to come to its
+  de-energised position, and clears the output of a device in `Fault`
+  (which stays in `Fault`). It does not count as a rejected command.
+- The simulator's actuator is `[[sim.actuator]]` in the bus file
+  (`output`, `actuated_input`, `rest_input`, `travel_ms`), moving one cycle
+  of travel per cycle. It drives the same inputs a `[[sim.link]]` would, so
+  the two cannot share an input. `configs/bench.toml` therefore has the
+  actuator for the bench valve and not the earlier `do.ch2`/`do.ch3`
+  links; on the real bench the switches are played by hand through those
+  outputs.
+- `CyclicTask::with_devices` and `spawn_with_devices` add devices;
+  `CyclicTask::new` and `spawn` are the no-device forms.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

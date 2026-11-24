@@ -507,6 +507,47 @@ So the EL4002 watchdog numbering in the catalogue is confirmed on the
 bench: 0 = default output, 2 = hold last value. 1 (ramp) is from the
 documentation and not tested.
 
+### Bench valve (Goal 3 step 3.7)
+
+Date 2026-11-23, Debian 13 machine. Wiring added: EL2008 output 2 to EL1008
+input 2, output 3 to input 3. `do.ch1` is the valve output (an LED); the
+test plays the limit switches through `do.ch2` (open) and `do.ch3`
+(closed). Run with:
+
+```
+cargo test --release -p vc-bench --features igh --test bench_valve \
+    -- --ignored --test-threads 1 --nocapture
+```
+
+| Check | Result |
+|---|---|
+| Open switches `do.ch1` on, and its loopback `di.ch1` follows | pass |
+| Open switch played 290 ms after the command shows Open and a time | 0.300 s |
+| 100 played operations (50 open, 50 close), switch played 29 cycles after the command | min 310 / mean 310.0 / max 310 ms |
+| Switch not played: `OpenTimeout`, output off (`on_fault = off`) | after 2.000 s |
+| Closed switch back, then Reset: valve returns to Closed | pass |
+| Raw command to `do.ch1` is rejected and counted; the output stays off | pass |
+
+The 310 ms is the 290 ms played delay plus the bus round trip and the
+EL1008's 3 ms filter, which the resolution of one cycle turns into one
+extra cycle at the 10 ms period. It was the same on all 100 operations. The
+suite passed on two consecutive runs.
+
+Finding: opening the master straight after another session's master was
+released can cost a few cycles of working counter, from cycle 26 to 42
+after the first one (the slaves are still in OP and are reconfigured). The
+cyclic task counts that as a bus loss after three bad cycles, and the valve
+faults `IoInvalid` with its output off. That is the specified behaviour; the
+test waits for 100 quiet cycles and resets before it starts. A panel
+started right after another run may therefore start with the valve in
+Fault until Reset.
+
+Checked by hand on the bench (2026-11-23): the panel with the Devices
+section looks as intended, and a cable pull with the valve open gives Fault.
+
+`kill -9` of the panel with the valve faulted left `do.ch1` off for each
+`on_fault` setting (`off`, `on`, `hold`).
+
 ### Open issue: rare segfault at panel startup
 
 2026-11-17: `vc-bench --backend igh --rt` crashed with "Segmentation

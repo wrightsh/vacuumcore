@@ -2492,6 +2492,7 @@ dependencies = [
  "rtrb",
  "thiserror 2.0.21",
  "triple_buffer",
+ "vc-device",
 ]
 
 [[package]]
@@ -2504,6 +2505,7 @@ dependencies = [
  "signal-hook",
  "vc-api",
  "vc-config",
+ "vc-device",
  "vc-ethercat",
  "vc-io",
  "vc-rt",
@@ -2516,7 +2518,12 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "toml",
+ "vc-device",
 ]
+
+[[package]]
+name = "vc-device"
+version = "0.0.0"
 
 [[package]]
 name = "vc-ethercat"
@@ -2543,6 +2550,7 @@ version = "0.0.0"
 dependencies = [
  "vc-api",
  "vc-config",
+ "vc-device",
 ]
 
 [[package]]
@@ -2553,6 +2561,7 @@ dependencies = [
  "libc",
  "vc-api",
  "vc-config",
+ "vc-device",
  "vc-io",
 ]
 

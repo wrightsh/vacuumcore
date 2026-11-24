@@ -17,6 +17,7 @@ eframe.workspace = true
 signal-hook.workspace = true
 vc-api.workspace = true
 vc-config.workspace = true
+vc-device.workspace = true
 vc-ethercat = { workspace = true, optional = true }
 vc-io.workspace = true
 vc-rt.workspace = true

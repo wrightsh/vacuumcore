@@ -113,6 +113,7 @@ crates/
   vc-rt/           cyclic task, RT thread setup, statistics  (Goal 1)
   vc-api/          command and snapshot types shared with UIs (Goal 1, grows each goal)
   vc-device/       device state machines, no I/O              (Goal 3)
+  vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 5)
   vc-system/       systems and the tool                       (Goal 5+)
 xtask/             cargo xtask ci
@@ -123,7 +124,8 @@ xtask/             cargo xtask ci
 `vc-bench` is a bench and diagnostic tool: it shows raw I/O and, from Goal
 3, a plain list of devices. `vc-operator` (Goal 4) is the operator
 application: Run, Manual, Recipe, and Alarms tabs, with the Manual tab a
-graphic of the tool. Both host the cyclic task in-process until Goal 7 and
+graphic of the tool. It is drawn entirely from a theme (D30): code names
+semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 7 and
 both use only the command queue and snapshot types from `vc-api`. In Goal 7
 that boundary moves onto a socket, the cyclic task moves into
 `vacuumcored`, and both become clients with no change to their panels.

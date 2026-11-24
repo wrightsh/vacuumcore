@@ -12,16 +12,20 @@
 
 mod bus;
 mod catalogue;
+mod devices;
 mod error;
 mod scale;
 
-pub use bus::{ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimLink, resolve};
+pub use bus::{ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimLink, resolve};
 pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, RawType, SignalDef, SignalKind,
     SyncManager, TerminalType,
 };
+pub use devices::{DeviceSpec, ResolvedDevice, ResolvedDevices, resolve_devices};
 pub use error::Error;
 pub use scale::Scale;
 
 /// The bus file for the VacuumCore bench, used when no `--config` is given.
 pub const BENCH_CONFIG: &str = include_str!("../../../configs/bench.toml");
+/// The device file for the VacuumCore bench.
+pub const BENCH_DEVICES: &str = include_str!("../../../configs/bench-devices.toml");

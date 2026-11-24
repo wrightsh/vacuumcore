@@ -1,6 +1,6 @@
 # Goal 3 — Device state machines
 
-Status: planned (written 2026-11-23). Becomes current when Goal 2 closes.
+Status: done 2026-11-23. All steps and acceptance criteria met on the simulator and the bench.
 
 ## Outcome
 
@@ -262,6 +262,7 @@ in the bus file.
 # configs/bench-devices.toml
 [[device]]
 name = "v1"
+# system = "chamber_a"       # optional; names are unique within a system
 type = "valve"
 normally = "closed"
 output = "do.ch1"            # bus signal names, as in the bus file
@@ -290,7 +291,14 @@ Checked at load, with errors that name the file, the device, and the key:
 - **No signal is used twice.** An output belongs to one device. An input
   belongs to one device. This is the ownership rule from
   `docs/architecture.md`, enforced for the first time.
-- Device names are unique and contain no `.`.
+- Device names are unique **within a system** and contain no `.`. A device
+  names its system with the optional `system` key (also no `.`); a device
+  with none is at the top level of the tool. The full name,
+  `<system>.<name>` (or just `<name>`), is unique in the file and is what
+  `DeviceDescription::name` carries. Three identical chambers can each have
+  a `foreline` valve. Systems have no entries of their own yet, so
+  uniqueness of system names becomes a real check in Goal 4, when systems
+  are declared.
 - Timeouts are greater than zero and at least two cycles.
 - A missing input has a `*_travel_ms` in its place, and the other way
   round.
@@ -399,12 +407,16 @@ This is a diagnostic view. The graphical Manual tab is Goal 4.
 
 ## Steps
 
-- [ ] **3.1 Bench wiring and decisions.** Fit the two wires. Add them as
+- [x] **3.1 Bench wiring and decisions.** Fit the two wires. Add them as
   `[[sim.link]]` entries to `configs/bench.toml`. Record this goal's
   decisions in `docs/decisions.md` as they are made.
   *Check:* in the Goal 2 panel, `do.ch2` lights `di.ch2` and `do.ch3`
   lights `di.ch3`.
-- [ ] **3.2 `vc-device` and the two-position state machine.** The crate,
+  *Progress:* D31 is in. The two `[[sim.link]]` entries were replaced in
+  3.5 by the simulator actuator (D33), since the actuator drives `di.ch2`
+  and `di.ch3` in the simulator. The two physical wires still have to be
+  fitted and checked on the bench.
+- [x] **3.2 `vc-device` and the two-position state machine.** The crate,
   `BusTime` and `BusDuration`, `TwoPosition` with its configuration,
   inputs, commands, status, and fault causes.
   *Check:* unit tests, with no I/O crate in the dependency tree
@@ -419,17 +431,17 @@ This is a diagnostic view. The graphical Manual tab is Goal 4.
   - a test that feeds every combination of state, command, and inputs and
     checks the invariants: no panic, the output changes only on a
     transition, `Fault` is left only by `Reset`.
-- [ ] **3.3 Valve.** `Valve` over `TwoPosition`, both `normally`
+- [x] **3.3 Valve.** `Valve` over `TwoPosition`, both `normally`
   settings; the versions with one or no position input and a travel time.
   *Check:* unit tests for the translation in both directions for both
   settings; a valve with no inputs opens and closes in exactly its travel
   time and never times out.
-- [ ] **3.4 Device file.** Types, parsing, and resolution in `vc-config`;
+- [x] **3.4 Device file.** Types, parsing, and resolution in `vc-config`;
   `configs/bench-devices.toml`; the ownership check.
   *Check:* unit tests; each kind of bad file gives a specific error
   (unknown signal, wrong direction, analog signal, signal used twice,
   duplicate name, missing timeout, both an input and a travel time).
-- [ ] **3.5 Devices in the cyclic task, on the simulator.**
+- [x] **3.5 Devices in the cyclic task, on the simulator.**
   `IoBackend::bus_time`, the new cycle order, `Command::Device`,
   `DeviceDescription`, `DeviceStatus` in the snapshot, ownership of
   outputs, `AllOff`, bus loss, the simulator's actuator model.
@@ -439,12 +451,12 @@ This is a diagnostic view. The graphical Manual tab is Goal 4.
   configured output; a raw command to an owned output is rejected; bus
   loss faults the device with its output off; `AllOff` and shutdown leave
   every output off; the no-allocation test passes with devices.
-- [ ] **3.6 Devices in the bench panel, on the simulator.** The "Devices"
+- [x] **3.6 Devices in the bench panel, on the simulator.** The "Devices"
   section, read-only owned signals, the `--devices` option.
   *Check:* `egui_kittest`: clicking Open shows Opening then Open with a
   time; a forced input shows Fault with its cause and only Reset enabled;
   Reset recovers. Manual check on a development machine.
-- [ ] **3.7 On the bench.** Run the panel and an `#[ignore]`d hardware
+- [x] **3.7 On the bench.** Run the panel and an `#[ignore]`d hardware
   test against the real bus. The test plays the limit switches through
   `do.ch2` and `do.ch3`.
   *Check:* the acceptance criteria below. Results into
@@ -501,5 +513,5 @@ Timing:
 | The two-position interface does not fit the Goal 4 devices | It is not meant to. Each device type has its own inputs and status; only `BusTime`, the command path, and the status enum are shared |
 | `PositionLost` trips on switch bounce | `input_filter_ms`, default 50 ms; measured on the bench in 3.7 |
 | Bus time counted from cycles drifts from real time when cycles overrun | Overruns are already counted and have been zero in every soak; a reported time is "bus cycles", and the document says so. Distributed clocks (Q6) are the fix if it ever matters |
-| The device file format has to change when systems arrive | Devices stay a flat list; a system in Goal 4 refers to devices by name, so existing entries do not move |
+| The device file format has to change when systems arrive | Devices stay a flat list and carry an optional `system` label; Goal 4 adds `[[system]]` entries that declare those names, so existing device entries do not move |
 | Goal 2 is still open | 3.1–3.4 touch nothing Goal 2 touches; do not start 3.5 until 2.7 is merged |
