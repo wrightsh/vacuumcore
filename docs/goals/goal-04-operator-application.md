@@ -268,9 +268,10 @@ theme file ─> ThemeSource (partial, as written)
 - A theme that fails is not applied. It is listed in the picker as
   unavailable, with the reason. The application never fails to start
   because of a theme: it falls back to the built-in dark theme.
-- Built-in themes must meet a contrast ratio of 4.5:1 for each `text`
-  token on each `panel` token, and for `control.text` on the control
-  backgrounds; a test checks it. A user theme that falls short loads,
+- Built-in themes must meet a contrast ratio of 4.5:1 for `text.primary`
+  and `text.secondary` on each `panel` token, for `text.on_accent` on the
+  accent colours, and for `control.text` on the control backgrounds
+  (`text.disabled` is exempt by convention); a test checks it. A user theme that falls short loads,
   with a warning in the picker.
 
 #### Applying a theme
@@ -538,7 +539,7 @@ goal.
   The RF interface and bench mapping are written above, the open questions
   are settled (decision D34), and the plan is revised against Goal 3.
   *Check:* this document leaves no signal, scaling, or decision open.
-- [ ] **4.2 `vc-theme`.** Tokens, the file format, the built-in light and
+- [x] **4.2 `vc-theme`.** Done 2026-11-23. Tokens, the file format, the built-in light and
   dark themes, inheritance, references, the accent ramp, resolution
   errors, the contrast rule, the mapping onto `egui::Style`.
   *Check:* unit tests as listed under Tests; a partial theme that sets

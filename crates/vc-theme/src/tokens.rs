@@ -1,0 +1,362 @@
+//! The token set: one field per token, so a misspelt token does not compile.
+
+use egui::Color32;
+
+/// The steps of a ramp, as named in theme files.
+pub const RAMP_STEPS: [u16; 10] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900];
+
+/// A ten-step colour scale, `50` (lightest) to `900` (darkest).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ramp(pub [Color32; 10]);
+
+impl Ramp {
+    /// The colour of step `n` (50, 100, 200, … 900); `None` for any other.
+    pub fn step(&self, n: u16) -> Option<Color32> {
+        RAMP_STEPS.iter().position(|s| *s == n).map(|i| self.0[i])
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Panel {
+    pub background: Color32,
+    pub raised: Color32,
+    pub sunken: Color32,
+    pub overlay: Color32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Text {
+    pub primary: Color32,
+    pub secondary: Color32,
+    pub disabled: Color32,
+    pub on_accent: Color32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Border {
+    pub default: Color32,
+    pub strong: Color32,
+    pub focus: Color32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Control {
+    pub background: Color32,
+    pub hovered: Color32,
+    pub pressed: Color32,
+    pub disabled: Color32,
+    pub text: Color32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Accent {
+    pub default: Color32,
+    pub hovered: Color32,
+    pub pressed: Color32,
+    pub subtle: Color32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Selection {
+    pub background: Color32,
+    pub text: Color32,
+    pub border: Color32,
+}
+
+/// `error`, `warning`, and `success` share this shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Semantic {
+    pub text: Color32,
+    pub background: Color32,
+    pub border: Color32,
+}
+
+/// How the Manual canvas draws a device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Device {
+    pub outline: Color32,
+    pub inactive: Color32,
+    pub active: Color32,
+    pub moving: Color32,
+    pub fault: Color32,
+    pub selected: Color32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Viewport {
+    pub background: Color32,
+    pub grid: Color32,
+    pub line: Color32,
+    pub label: Color32,
+    pub device: Device,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Colors {
+    pub panel: Panel,
+    pub text: Text,
+    pub border: Border,
+    pub control: Control,
+    pub accent: Accent,
+    pub selection: Selection,
+    pub error: Semantic,
+    pub warning: Semantic,
+    pub success: Semantic,
+    pub viewport: Viewport,
+}
+
+/// Spacing, in egui points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Space {
+    pub xs: f32,
+    pub s: f32,
+    pub m: f32,
+    pub l: f32,
+    pub xl: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Radius {
+    pub none: f32,
+    pub s: f32,
+    pub m: f32,
+    pub l: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Size {
+    pub control_height: f32,
+    pub icon: f32,
+    pub device_icon: f32,
+    pub tab_height: f32,
+    pub tray_width: f32,
+    pub border_width: f32,
+    pub focus_width: f32,
+}
+
+/// Text sizes, in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Font {
+    pub small: f32,
+    pub body: f32,
+    pub heading: f32,
+    pub value: f32,
+}
+
+/// A theme with every token a concrete value.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Theme {
+    pub name: String,
+    pub accent: Ramp,
+    pub neutral: Ramp,
+    pub color: Colors,
+    pub space: Space,
+    pub radius: Radius,
+    pub size: Size,
+    pub font: Font,
+}
+
+/// Defines `COLOR_TOKENS` and the access by token path from one list, so the
+/// file format and the struct cannot disagree.
+macro_rules! colors {
+    ($($path:literal => $($field:ident).+),+ $(,)?) => {
+        /// Every colour token, by the dotted path used in theme files and in
+        /// `{reference}`s (without the leading `color.`).
+        pub const COLOR_TOKENS: &[&str] = &[$($path),+];
+
+        impl Theme {
+            pub(crate) fn color_slot(&mut self, path: &str) -> Option<&mut Color32> {
+                match path {
+                    $($path => Some(&mut self.color.$($field).+),)+
+                    _ => None,
+                }
+            }
+
+            /// The colour token at `path`, if there is one.
+            pub fn color_at(&self, path: &str) -> Option<Color32> {
+                match path {
+                    $($path => Some(self.color.$($field).+),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+colors! {
+    "panel.background" => panel.background,
+    "panel.raised" => panel.raised,
+    "panel.sunken" => panel.sunken,
+    "panel.overlay" => panel.overlay,
+    "text.primary" => text.primary,
+    "text.secondary" => text.secondary,
+    "text.disabled" => text.disabled,
+    "text.on_accent" => text.on_accent,
+    "border.default" => border.default,
+    "border.strong" => border.strong,
+    "border.focus" => border.focus,
+    "control.background" => control.background,
+    "control.hovered" => control.hovered,
+    "control.pressed" => control.pressed,
+    "control.disabled" => control.disabled,
+    "control.text" => control.text,
+    "accent.default" => accent.default,
+    "accent.hovered" => accent.hovered,
+    "accent.pressed" => accent.pressed,
+    "accent.subtle" => accent.subtle,
+    "selection.background" => selection.background,
+    "selection.text" => selection.text,
+    "selection.border" => selection.border,
+    "error.text" => error.text,
+    "error.background" => error.background,
+    "error.border" => error.border,
+    "warning.text" => warning.text,
+    "warning.background" => warning.background,
+    "warning.border" => warning.border,
+    "success.text" => success.text,
+    "success.background" => success.background,
+    "success.border" => success.border,
+    "viewport.background" => viewport.background,
+    "viewport.grid" => viewport.grid,
+    "viewport.line" => viewport.line,
+    "viewport.label" => viewport.label,
+    "viewport.device.outline" => viewport.device.outline,
+    "viewport.device.inactive" => viewport.device.inactive,
+    "viewport.device.active" => viewport.device.active,
+    "viewport.device.moving" => viewport.device.moving,
+    "viewport.device.fault" => viewport.device.fault,
+    "viewport.device.selected" => viewport.device.selected,
+}
+
+macro_rules! metrics {
+    ($($path:literal => $field:ident . $leaf:ident),+ $(,)?) => {
+        /// Every metric token, by dotted path (`space.m`, `size.tray_width`).
+        pub const METRIC_TOKENS: &[&str] = &[$($path),+];
+
+        impl Theme {
+            pub(crate) fn metric_slot(&mut self, path: &str) -> Option<&mut f32> {
+                match path {
+                    $($path => Some(&mut self.$field.$leaf),)+
+                    _ => None,
+                }
+            }
+
+            /// The metric token at `path`, if there is one.
+            pub fn metric_at(&self, path: &str) -> Option<f32> {
+                match path {
+                    $($path => Some(self.$field.$leaf),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+metrics! {
+    "space.xs" => space.xs,
+    "space.s" => space.s,
+    "space.m" => space.m,
+    "space.l" => space.l,
+    "space.xl" => space.xl,
+    "radius.none" => radius.none,
+    "radius.s" => radius.s,
+    "radius.m" => radius.m,
+    "radius.l" => radius.l,
+    "size.control_height" => size.control_height,
+    "size.icon" => size.icon,
+    "size.device_icon" => size.device_icon,
+    "size.tab_height" => size.tab_height,
+    "size.tray_width" => size.tray_width,
+    "size.border_width" => size.border_width,
+    "size.focus_width" => size.focus_width,
+    "font.small" => font.small,
+    "font.body" => font.body,
+    "font.heading" => font.heading,
+    "font.value" => font.value,
+}
+
+impl Theme {
+    /// Contrast problems: each `text.primary` and `text.secondary` on each
+    /// `panel` token, `text.on_accent` on the accent colours, and
+    /// `control.text` on the control backgrounds, all of which must reach
+    /// 4.5:1. `text.disabled` is exempt by convention. Built-in themes have
+    /// none; a user theme that has some still loads, with these as warnings.
+    pub fn contrast_warnings(&self) -> Vec<String> {
+        use crate::contrast_ratio;
+        let c = &self.color;
+        let mut out = Vec::new();
+        let mut check = |fg_name: &str, fg: Color32, bg_name: &str, bg: Color32| {
+            let ratio = contrast_ratio(fg, bg);
+            if ratio < 4.5 {
+                out.push(format!(
+                    "contrast {ratio:.1}:1 of `{fg_name}` on `{bg_name}` is below 4.5:1"
+                ));
+            }
+        };
+        let panels = [
+            ("panel.background", c.panel.background),
+            ("panel.raised", c.panel.raised),
+            ("panel.sunken", c.panel.sunken),
+            ("panel.overlay", c.panel.overlay),
+        ];
+        for (fg_name, fg) in [
+            ("text.primary", c.text.primary),
+            ("text.secondary", c.text.secondary),
+        ] {
+            for (bg_name, bg) in panels {
+                check(fg_name, fg, bg_name, bg);
+            }
+        }
+        for (bg_name, bg) in [
+            ("accent.default", c.accent.default),
+            ("accent.hovered", c.accent.hovered),
+            ("accent.pressed", c.accent.pressed),
+        ] {
+            check("text.on_accent", c.text.on_accent, bg_name, bg);
+        }
+        for (bg_name, bg) in [
+            ("control.background", c.control.background),
+            ("control.hovered", c.control.hovered),
+            ("control.pressed", c.control.pressed),
+        ] {
+            check("control.text", c.control.text, bg_name, bg);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_token_has_a_slot_and_no_two_share_one() {
+        let mut t = Theme::default();
+        let mut seen = Vec::new();
+        for (n, path) in COLOR_TOKENS.iter().enumerate() {
+            let value = Color32::from_rgb(n as u8 + 1, 0, 0);
+            *t.color_slot(path).unwrap() = value;
+            assert_eq!(t.color_at(path), Some(value));
+            seen.push(value);
+        }
+        // Setting one token did not disturb another.
+        for (path, value) in COLOR_TOKENS.iter().zip(&seen) {
+            assert_eq!(t.color_at(path), Some(*value), "{path}");
+        }
+        for (n, path) in METRIC_TOKENS.iter().enumerate() {
+            *t.metric_slot(path).unwrap() = n as f32 + 1.0;
+        }
+        for (n, path) in METRIC_TOKENS.iter().enumerate() {
+            assert_eq!(t.metric_at(path), Some(n as f32 + 1.0), "{path}");
+        }
+        assert_eq!(t.color_at("panel.nonsense"), None);
+    }
+
+    #[test]
+    fn the_ramp_is_indexed_by_step_name() {
+        let ramp = Ramp(std::array::from_fn(|i| Color32::from_rgb(i as u8, 0, 0)));
+        assert_eq!(ramp.step(50), Some(Color32::from_rgb(0, 0, 0)));
+        assert_eq!(ramp.step(900), Some(Color32::from_rgb(9, 0, 0)));
+        assert_eq!(ramp.step(450), None);
+    }
+}

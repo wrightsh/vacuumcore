@@ -1,0 +1,104 @@
+{
+  "format": 1,
+  "name": "light",
+  "accent": {
+    "seed": "#2f7de1"
+  },
+  "neutral": {
+    "seed": "#8a929c"
+  },
+  "color": {
+    "panel": {
+      "background": "{neutral.50}",
+      "raised": "#ffffff",
+      "sunken": "{neutral.100}",
+      "overlay": "#ffffff"
+    },
+    "text": {
+      "primary": "{neutral.900}",
+      "secondary": "{neutral.700}",
+      "disabled": "{neutral.400}",
+      "on_accent": "#ffffff"
+    },
+    "border": {
+      "default": "{neutral.200}",
+      "strong": "{neutral.400}",
+      "focus": "{accent.500}"
+    },
+    "control": {
+      "background": "{neutral.100}",
+      "hovered": "{neutral.200}",
+      "pressed": "{neutral.300}",
+      "disabled": "{neutral.100}",
+      "text": "{neutral.900}"
+    },
+    "accent": {
+      "default": "{accent.700}",
+      "hovered": "{accent.800}",
+      "pressed": "{accent.900}",
+      "subtle": "{accent.100}"
+    },
+    "selection": {
+      "background": "{accent.200}",
+      "text": "{neutral.900}",
+      "border": "{accent.700}"
+    },
+    "error": {
+      "text": "#b3261e",
+      "background": "#fde7e5",
+      "border": "#e46962"
+    },
+    "warning": {
+      "text": "#8a5a00",
+      "background": "#fff1d6",
+      "border": "#e0a030"
+    },
+    "success": {
+      "text": "#1b7a3a",
+      "background": "#e0f4e6",
+      "border": "#5bb677"
+    },
+    "viewport": {
+      "background": "{panel.background}",
+      "grid": "{border.default}",
+      "line": "{text.secondary}",
+      "label": "{text.primary}",
+      "device": {
+        "outline": "{text.primary}",
+        "inactive": "{panel.sunken}",
+        "active": "{success.text}",
+        "moving": "{warning.text}",
+        "fault": "{error.text}",
+        "selected": "{selection.border}"
+      }
+    }
+  },
+  "space": {
+    "xs": 2,
+    "s": 4,
+    "m": 8,
+    "l": 12,
+    "xl": 16
+  },
+  "radius": {
+    "none": 0,
+    "s": 2,
+    "m": 4,
+    "l": 8
+  },
+  "size": {
+    "control_height": 28,
+    "icon": 16,
+    "device_icon": 48,
+    "tab_height": 32,
+    "tray_width": 280,
+    "border_width": 1,
+    "focus_width": 2
+  },
+  "font": {
+    "small": 11,
+    "body": 14,
+    "heading": 18,
+    "value": 16
+  }
+}

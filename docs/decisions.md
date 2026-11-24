@@ -408,6 +408,27 @@ interface is taken from the Advanced Energy RFG 1251 user manual, with the
 its state machine is written against signal roles, so differences are
 device-file changes.
 
+**D35 (2026-11-23) — `vc-theme` (Goal 4 step 4.2).**
+- Dependencies: `egui` (default features off, the version `eframe` uses),
+  `serde_json` for theme files, and `thiserror`. Theme files are read as a
+  generic JSON tree, so unknown keys can be warnings; no `serde` derive.
+- The token set is one struct, `Theme`, plus two macro-generated lists
+  (`COLOR_TOKENS`, `METRIC_TOKENS`) that give each token its dotted path
+  and its field, so the file format and the struct cannot disagree. Tests
+  check that both built-in files carry every token and nothing else.
+- The accent and neutral ramps come from a seed in OKLCH: ten steps with
+  lightness 0.97 down to 0.22 and chroma reduced to 35 % at both ends, the
+  hue kept, out-of-gamut chroma reduced to fit. Step 500 is therefore not
+  the seed itself.
+- A theme named like a built-in (an exported template) may be a base's
+  child but never shadows the built-in when something names it as a base.
+- Contrast rule: `text.primary` and `text.secondary` on every `panel`
+  token, `text.on_accent` on the accent colours, `control.text` on the
+  control backgrounds, each 4.5:1. Built-in themes pass; a user theme that
+  does not loads with warnings. `text.disabled` is exempt.
+- `apply` sets both of egui's light and dark style slots, so the result
+  does not follow the system theme.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

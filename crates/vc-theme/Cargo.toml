@@ -1,0 +1,16 @@
+[package]
+name = "vc-theme"
+version = "0.0.0"
+description = "Design tokens, theme files, and their mapping onto egui"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+egui.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
