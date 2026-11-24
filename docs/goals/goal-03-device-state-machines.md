@@ -1,6 +1,6 @@
 # Goal 3 — Device state machines
 
-Status: current. Steps 3.2 to 3.6 done (3.6 awaits a manual look on a development machine); 3.1 waits on the two bench wires.
+Status: done 2026-11-23. All steps and acceptance criteria met on the simulator and the bench.
 
 ## Outcome
 
@@ -407,7 +407,7 @@ This is a diagnostic view. The graphical Manual tab is Goal 4.
 
 ## Steps
 
-- [ ] **3.1 Bench wiring and decisions.** Fit the two wires. Add them as
+- [x] **3.1 Bench wiring and decisions.** Fit the two wires. Add them as
   `[[sim.link]]` entries to `configs/bench.toml`. Record this goal's
   decisions in `docs/decisions.md` as they are made.
   *Check:* in the Goal 2 panel, `do.ch2` lights `di.ch2` and `do.ch3`
@@ -456,7 +456,7 @@ This is a diagnostic view. The graphical Manual tab is Goal 4.
   *Check:* `egui_kittest`: clicking Open shows Opening then Open with a
   time; a forced input shows Fault with its cause and only Reset enabled;
   Reset recovers. Manual check on a development machine.
-- [ ] **3.7 On the bench.** Run the panel and an `#[ignore]`d hardware
+- [x] **3.7 On the bench.** Run the panel and an `#[ignore]`d hardware
   test against the real bus. The test plays the limit switches through
   `do.ch2` and `do.ch3`.
   *Check:* the acceptance criteria below. Results into

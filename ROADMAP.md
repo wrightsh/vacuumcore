@@ -12,6 +12,15 @@ Later goals are sketches and will be rewritten when they become current.
   per-output toggling at a set frequency.
   Plan: [docs/goals/goal-01-digital-io.md](docs/goals/goal-01-digital-io.md)
 
+- **Goal 3 — Device state machines.** Done 2026-11-23.
+  Devices are state machines in `vc-device`, tested with no bus: a generic
+  two-position device and a valve (Open, Closed, Opening, Closing, Fault;
+  commands Open, Close, Reset). A device file names each device, its system,
+  timeouts, fault behaviour, and bus signals. The cyclic task steps them
+  every cycle, each timed transition reports its time in bus time, and
+  `vc-bench --devices` shows and commands them.
+  Plan: [docs/goals/goal-03-device-state-machines.md](docs/goals/goal-03-device-state-machines.md)
+
 ## In progress
 
 - **Goal 2 — Analog I/O and a terminal catalogue.** Add analog in/out
@@ -25,15 +34,6 @@ Later goals are sketches and will be rewritten when they become current.
 
 The tool is a tree, Tool → System → Device. Systems run behavior trees;
 devices run state machines.
-
-- **Goal 3 — Device state machines.** Devices as state machines that are
-  tested on their own, with no bus, and then connected to named I/O signals
-  through a device file. The first is a generic two-position device (one
-  digital output, two digital inputs, a timeout each way, a fault state);
-  a valve (Open, Closed, Opening, Closing, Fault; commands Open, Close,
-  Reset) is built on it. Every timed transition reports how long it took,
-  in EtherCAT bus time. The bench panel shows and commands the devices.
-  Plan: [docs/goals/goal-03-device-state-machines.md](docs/goals/goal-03-device-state-machines.md)
 
 - **Goal 4 — Operator application.** The main GUI, in this repository, in
   Rust and egui like the bench panel.
