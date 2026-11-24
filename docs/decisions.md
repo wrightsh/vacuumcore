@@ -316,6 +316,22 @@ cycle (10 ms on the bench). Alternative considered: the distributed-clock
 reference time. Not used yet because DC is not enabled (Q6); if it is, the
 IgH backend returns the reference clock's time from the same method.
 
+**D30 (2026-11-23) — The operator application is themed through semantic
+design tokens.**
+Code in `vc-operator` names tokens, never colours or sizes. Tokens are in
+three layers: colour ramps (an accent ramp of ten steps), semantic colours
+(panel, text, border, control, accent, selection, error, warning, success,
+viewport), and metrics (spacing, radius, sizes). A theme is a JSON file. It
+names a base theme and gives only the tokens it changes; the rest are
+inherited. Light and dark are built in, complete, and in the same format.
+Users pick a theme by name, switch at runtime with no restart, and import
+and export theme files. The code is a separate crate, `vc-theme`. Themes
+are JSON, not TOML like the bus and device files, because they are
+exchanged between users and tools rather than written by hand next to a
+tool's configuration; and an unknown key in a theme is a warning, not an
+error, because a theme never affects control. Details in
+`docs/goals/goal-04-operator-application.md`.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary
