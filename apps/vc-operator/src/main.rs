@@ -6,16 +6,20 @@
 
 #![forbid(unsafe_code)]
 
+mod alarms;
 mod app;
+mod icons;
+mod manual;
 mod settings;
 mod themes;
+mod tray;
 
 use anyhow::{Context, Result, anyhow};
 use vc_api::local;
 use vc_config::ResolvedLayout;
 use vc_host::{Backend, BuiltInTool, COMMON_USAGE, CommonArgs, Tool};
 
-use crate::app::OperatorApp;
+use crate::app::{Host, OperatorApp};
 
 /// Commands in flight between the application and the cyclic task.
 const COMMAND_CAPACITY: usize = 64;
@@ -54,8 +58,6 @@ fn main() -> Result<()> {
             vc_config::BENCH_DEVICES,
         )),
     )?;
-    // Checked now so a bad file stops startup; the Manual tab draws it from
-    // step 4.6.
     let layout = load_layout(&args, &tool, uses_demo)?;
     for warning in &layout.warnings {
         eprintln!("warning: {warning}");
@@ -77,9 +79,12 @@ fn main() -> Result<()> {
     let app = OperatorApp::new(
         client,
         Some(runner),
-        tool.name,
-        backend_label,
-        cycle_rate_hz,
+        Host {
+            tool_name: tool.name,
+            backend_label,
+            cycle_rate_hz,
+            layout,
+        },
         settings::Storage::per_user(),
         requested_theme.as_deref(),
     );

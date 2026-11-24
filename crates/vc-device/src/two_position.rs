@@ -85,6 +85,21 @@ pub enum TwoPositionState {
     Fault,
 }
 
+impl TwoPositionState {
+    /// Why this state refuses `command`, or `None` if it accepts it. `step`
+    /// uses this rule, so a GUI that asks it cannot disagree with the device.
+    pub fn refusal(self, command: TwoPositionCommand) -> Option<&'static str> {
+        match (self, command) {
+            (Self::Fault, TwoPositionCommand::Actuate | TwoPositionCommand::Return) => {
+                Some("in fault: reset it first")
+            }
+            (Self::Fault, TwoPositionCommand::Reset) => None,
+            (_, TwoPositionCommand::Reset) => Some("not in fault"),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FaultCause {
     ActuateTimeout,
@@ -178,27 +193,19 @@ impl TwoPosition {
             self.enter_fault(now, FaultCause::IoInvalid, inputs.bus_lost);
         }
 
-        let mut rejected = false;
-        match command {
+        let rejected = command.is_some_and(|c| self.state.refusal(c).is_some());
+        match command.filter(|_| !rejected) {
             None => {}
-            Some(Cmd::Reset) => {
-                if self.state == S::Fault {
-                    self.reset(now);
-                } else {
-                    rejected = true;
-                }
-            }
+            Some(Cmd::Reset) => self.reset(now),
             Some(Cmd::Actuate) => match self.state {
-                S::Fault => rejected = true,
                 S::Rest => self.begin_move(now, S::Actuating, true),
                 S::Returning => self.begin_move(now, S::Actuating, false),
-                S::Actuating | S::Actuated => {}
+                S::Actuating | S::Actuated | S::Fault => {}
             },
             Some(Cmd::Return) => match self.state {
-                S::Fault => rejected = true,
                 S::Actuated => self.begin_move(now, S::Returning, true),
                 S::Actuating => self.begin_move(now, S::Returning, false),
-                S::Returning | S::Rest => {}
+                S::Returning | S::Rest | S::Fault => {}
             },
         }
 
@@ -975,6 +982,11 @@ mod tests {
                             let r = d.step(t(now), *i, cmd);
                             let after = d.status(t(now));
                             assert_eq!(r.output, after.output);
+                            if i.valid {
+                                let refused =
+                                    cmd.is_some_and(|c| before.state.refusal(c).is_some());
+                                assert_eq!(r.command_rejected, refused, "the rule and step agree");
+                            }
                             if r.output != before.output {
                                 // Either a transition, or a Reset that faulted again
                                 // and applied `on_fault` (or bus loss) afresh.

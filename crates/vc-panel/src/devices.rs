@@ -4,7 +4,7 @@ use vc_api::{DeviceCommand, DeviceStatus};
 use vc_device::BusDuration;
 
 /// The text for one device row, from its status.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct DeviceText {
     /// `Opening`, `Rest`, `Fault`, …
     pub state: String,
@@ -17,6 +17,8 @@ pub struct DeviceText {
     pub last: String,
     pub faulted: bool,
     pub output: bool,
+    /// Share of the timeout used, 0 to 1, while a timed state is running.
+    pub progress: Option<f32>,
 }
 
 fn secs(d: BusDuration) -> String {
@@ -58,7 +60,14 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
         (Some(e), None, false) => format!("{} s", secs(e)),
         (None, ..) => String::new(),
     };
+    let progress = match (elapsed, timeout, faulted) {
+        (Some(e), Some(t), false) if t.as_nanos() > 0 => {
+            Some((e.as_nanos() as f32 / t.as_nanos() as f32).clamp(0.0, 1.0))
+        }
+        _ => None,
+    };
     DeviceText {
+        progress,
         state,
         fault,
         timing,
@@ -77,11 +86,6 @@ pub fn command_label(command: DeviceCommand) -> &'static str {
         DeviceCommand::Close => "Close",
         DeviceCommand::Reset => "Reset",
     }
-}
-
-/// `Reset` is for a faulted device; every other command is not.
-pub fn command_enabled(command: DeviceCommand, faulted: bool) -> bool {
-    (command == DeviceCommand::Reset) == faulted
 }
 
 #[cfg(test)]
@@ -121,6 +125,7 @@ mod tests {
         let t = text(&moving);
         assert_eq!(t.state, "Opening");
         assert_eq!(t.timing, "0.42 / 2.00 s");
+        assert!((t.progress.unwrap() - 0.21).abs() < 0.001);
         assert_eq!(t.last, "open 0.31 s · close 0.29 s");
         assert!(!t.faulted);
 
@@ -134,6 +139,7 @@ mod tests {
         let t = text(&faulted);
         assert_eq!(t.fault.as_deref(), Some("OpenTimeout"));
         assert_eq!(t.timing, "timed out after 2.00 s");
+        assert_eq!(t.progress, None);
         assert!(t.faulted);
 
         let t = text(&valve(ValveState::Closed, None));
@@ -141,18 +147,5 @@ mod tests {
             (t.timing.as_str(), t.last.as_str()),
             ("", "open — · close —")
         );
-    }
-
-    #[test]
-    fn only_reset_works_in_fault() {
-        for c in [
-            DeviceCommand::Open,
-            DeviceCommand::Close,
-            DeviceCommand::Actuate,
-        ] {
-            assert!(command_enabled(c, false) && !command_enabled(c, true));
-        }
-        assert!(!command_enabled(DeviceCommand::Reset, false));
-        assert!(command_enabled(DeviceCommand::Reset, true));
     }
 }

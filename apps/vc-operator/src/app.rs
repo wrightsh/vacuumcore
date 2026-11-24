@@ -4,14 +4,18 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use eframe::egui::{self, Align, Button, Layout, RadioButton, RichText, Ui};
-use vc_api::Snapshot;
 use vc_api::local::ClientEnd;
+use vc_api::{Command, DeviceCommand, DeviceId, IoDescription, Snapshot};
+use vc_config::ResolvedLayout;
 use vc_panel::Panel;
 use vc_rt::RunnerHandle;
 use vc_theme::{ExportForm, Origin};
 
+use crate::alarms::Alarms;
+use crate::manual::Manual;
 use crate::settings::{Settings, Storage};
 use crate::themes::ThemeState;
+use crate::tray;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -46,11 +50,17 @@ impl Tab {
         match self {
             Tab::Run => Some("Run: filled by Goal 5 (systems and behavior trees)."),
             Tab::Recipe => Some("Recipe: filled by Goal 6 (recipes)."),
-            Tab::Manual => Some("Manual: the graphic of the tool arrives in step 4.6."),
-            Tab::Alarms => Some("Alarms: the list of devices in fault arrives in step 4.6."),
-            Tab::Maintenance => None,
+            Tab::Manual | Tab::Alarms | Tab::Maintenance => None,
         }
     }
+}
+
+/// What the application was started on.
+pub struct Host {
+    pub tool_name: String,
+    pub backend_label: String,
+    pub cycle_rate_hz: f64,
+    pub layout: ResolvedLayout,
 }
 
 /// What an open file dialog was opened for.
@@ -64,7 +74,10 @@ pub struct OperatorApp {
     client: ClientEnd,
     /// Dropped with the app; dropping it runs the shutdown cycles.
     runner: Option<RunnerHandle>,
+    description: IoDescription,
     maintenance: Panel,
+    manual: Manual,
+    alarms: Alarms,
     pub tab: Tab,
     tool_name: String,
     backend_label: String,
@@ -83,12 +96,16 @@ impl OperatorApp {
     pub fn new(
         client: ClientEnd,
         runner: Option<RunnerHandle>,
-        tool_name: String,
-        backend_label: String,
-        cycle_rate_hz: f64,
+        host: Host,
         storage: Storage,
         requested_theme: Option<&str>,
     ) -> Self {
+        let Host {
+            tool_name,
+            backend_label,
+            cycle_rate_hz,
+            layout,
+        } = host;
         let Storage {
             settings: settings_path,
             themes: themes_dir,
@@ -102,7 +119,10 @@ impl OperatorApp {
         let (themes, notice) = ThemeState::new(themes_dir.as_deref(), wanted.as_deref());
         let snapshot = Snapshot::for_description(client.description());
         OperatorApp {
+            description: client.description().clone(),
             maintenance: Panel::new(client.description().clone(), cycle_rate_hz),
+            manual: Manual::new(layout),
+            alarms: Alarms::new(client.description().devices.len()),
             client,
             runner,
             tab: Tab::Manual,
@@ -229,43 +249,56 @@ impl OperatorApp {
             self.applied = self.themes.generation();
         }
         self.snapshot = self.client.latest().clone();
+        self.alarms.update(&self.snapshot);
         if self.runner.as_ref().is_some_and(RunnerHandle::is_finished) {
             self.notice = Some("cyclic thread stopped; outputs are off".to_owned());
         }
 
         egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        egui::CentralPanel::default().show(ui, |ui| match self.tab.placeholder() {
-            Some(text) => {
-                ui.heading(self.tab.title());
-                ui.label(text);
-                if self.tab == Tab::Manual {
-                    self.system_list(ui);
-                }
+        let theme = self.themes.theme().clone();
+        let mut command: Option<(DeviceId, DeviceCommand)> = None;
+        if self.tab == Tab::Manual
+            && let Some(device) = self.manual.selected()
+        {
+            egui::Panel::right("tray")
+                .resizable(false)
+                .exact_size(theme.size.tray_width)
+                .show(ui, |ui| {
+                    let clicked = tray::show(ui, device, &self.description, &self.snapshot, &theme);
+                    command = clicked.map(|c| (device, c));
+                });
+        }
+        egui::CentralPanel::default().show(ui, |ui| match self.tab {
+            Tab::Manual => self
+                .manual
+                .show(ui, &self.description, &self.snapshot, &theme),
+            Tab::Alarms => {
+                command = self
+                    .alarms
+                    .show(ui, &self.description, &self.snapshot, &theme);
             }
-            None => {
+            Tab::Maintenance => {
                 self.maintenance.refresh(&mut self.client);
                 self.maintenance.body(ui);
                 self.maintenance.flush(&mut self.client);
             }
+            Tab::Run | Tab::Recipe => {
+                ui.heading(self.tab.title());
+                ui.label(self.tab.placeholder().unwrap_or_default());
+            }
         });
+        if let Some((device, command)) = command
+            && self
+                .client
+                .send(Command::Device { device, command })
+                .is_err()
+        {
+            self.notice = Some("command queue full; command dropped".to_owned());
+        }
 
         // Repaint at display rate; the snapshot changes every cycle.
         ui.ctx().request_repaint();
-    }
-
-    /// The systems and their devices, as text until the canvas (step 4.6).
-    fn system_list(&self, ui: &mut Ui) {
-        let description = self.client.description();
-        for system in &description.systems {
-            let names: Vec<&str> = system
-                .devices
-                .iter()
-                .filter_map(|d| description.devices.get(d.index()))
-                .map(|d| d.name.as_str())
-                .collect();
-            ui.label(format!("{}: {}", system.title, names.join(", ")));
-        }
     }
 
     fn tab_bar(&mut self, ui: &mut Ui) {
@@ -434,9 +467,12 @@ mod tests {
         OperatorApp::new(
             client,
             Some(runner),
-            "bench".into(),
-            "sim".into(),
-            RATE_HZ,
+            Host {
+                tool_name: "bench".into(),
+                backend_label: "sim".into(),
+                cycle_rate_hz: RATE_HZ,
+                layout: vc_config::ResolvedLayout::plain(&devices),
+            },
             Storage {
                 settings,
                 themes: None,
@@ -492,7 +528,8 @@ mod tests {
         let catalogue = Catalogue::builtin().unwrap();
         let bus = resolve("bus.toml", vc_config::DEMO_BUS, &catalogue).unwrap();
         let devices = resolve_devices("devices.toml", devices, &bus).unwrap();
-        vc_config::resolve_layout("layout.toml", vc_config::DEMO_LAYOUT, &devices).unwrap();
+        let layout =
+            vc_config::resolve_layout("layout.toml", vc_config::DEMO_LAYOUT, &devices).unwrap();
         let (client, core) = local::link(vc_io::describe_with_devices(&bus, &devices), 64);
         let runner = vc_rt::spawn_with_devices(
             SimBackend::new(&bus, true),
@@ -505,9 +542,12 @@ mod tests {
         OperatorApp::new(
             client,
             Some(runner),
-            "demo-tool".into(),
-            "sim".into(),
-            RATE_HZ,
+            Host {
+                tool_name: "demo-tool".into(),
+                backend_label: "sim".into(),
+                cycle_rate_hz: RATE_HZ,
+                layout,
+            },
             Storage::default(),
             None,
         )
@@ -520,8 +560,13 @@ mod tests {
             a.snapshot.cycle > 0 && valve(a) == Some(ValveState::Closed)
         });
         h.get_by_label_contains("Tool: demo-tool");
-        h.get_by_label("Chamber: chamber.v_rough, chamber.v_gate");
-        h.get_by_label("Gas box: gasbox.v_ar, gasbox.v_o2");
+        h.get_by_label("chamber.v_rough Closed");
+        h.get_by_label("chamber.v_gate Closed");
+        button(&h, "Gas box").click();
+        h.step();
+        h.step();
+        h.get_by_label_contains("gasbox.v_ar");
+        h.get_by_label_contains("gasbox.v_o2");
         assert_eq!(h.state().faults(), 0);
     }
 
@@ -534,8 +579,151 @@ mod tests {
         );
         let mut h = harness(demo_app(&moved));
         settle(&mut h, |a| a.snapshot.cycle > 0);
-        h.get_by_label("Chamber: chamber.v_rough");
-        h.get_by_label("Gas box: gasbox.v_gate, gasbox.v_ar, gasbox.v_o2");
+        h.get_by_label_contains("chamber.v_rough");
+        assert!(h.query_by_label_contains("v_gate").is_none());
+        button(&h, "Gas box").click();
+        h.step();
+        h.step();
+        h.get_by_label_contains("gasbox.v_gate");
+        h.get_by_label_contains("gasbox.v_ar");
+        h.get_by_label_contains("gasbox.v_o2");
+    }
+
+    /// The demo tool with the roughing valve's timeout below its 400 ms
+    /// of travel, so opening it faults.
+    fn faulting_demo(theme: &str) -> Harness<'static, OperatorApp> {
+        let text =
+            vc_config::DEMO_DEVICES.replacen("open_timeout_ms = 2000", "open_timeout_ms = 100", 1);
+        let mut a = demo_app(&text);
+        a.select_theme(theme);
+        let mut h = harness(a);
+        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        h
+    }
+
+    #[test]
+    fn clicking_a_valve_opens_the_tray_and_open_runs_with_a_time() {
+        for theme in ["dark", "light"] {
+            let mut h = harness({
+                let mut a = demo_app(vc_config::DEMO_DEVICES);
+                a.select_theme(theme);
+                a
+            });
+            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            assert!(
+                h.query_by_role_and_label(egui::Role::Button, "Open")
+                    .is_none()
+            );
+
+            h.get_by_label("chamber.v_rough Closed").click();
+            h.step();
+            h.step();
+            button(&h, "Open");
+            button(&h, "Close");
+            assert!(
+                h.query_by_role_and_label(egui::Role::Button, "Reset")
+                    .is_none(),
+                "Reset only in fault"
+            );
+            h.get_by_label("v_rough");
+            h.get_by_label("System: Chamber");
+
+            let top = button(&h, "Open").rect().top();
+            button(&h, "Open").click();
+            settle(&mut h, |a| valve(a) == Some(ValveState::Opening));
+            h.get_by_label("chamber.v_rough Opening");
+            h.get_by_label_contains(" / 2.00 s");
+            assert_eq!(
+                button(&h, "Open").rect().top(),
+                top,
+                "a running timer moves nothing"
+            );
+            settle(&mut h, |a| valve(a) == Some(ValveState::Open));
+            h.get_by_label("chamber.v_rough Open");
+            h.get_by_label_contains("open 0.40 s");
+            assert_eq!(button(&h, "Open").rect().top(), top, "nor does its end");
+        }
+    }
+
+    #[test]
+    fn the_selection_survives_a_subtab_change_and_the_canvas_closes_the_tray() {
+        let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
+        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        h.get_by_label("chamber.v_gate Closed").click();
+        h.step();
+        h.step();
+        h.get_by_label("v_gate");
+
+        button(&h, "Gas box").click();
+        h.step();
+        h.step();
+        assert!(
+            h.query_by_label("v_gate").is_none(),
+            "this system has no selection"
+        );
+        button(&h, "Chamber").click();
+        h.step();
+        h.step();
+        h.get_by_label("v_gate");
+
+        h.get_by_label("Chamber canvas").click();
+        h.step();
+        h.step();
+        assert!(h.query_by_label("v_gate").is_none(), "the tray closed");
+        assert_eq!(h.state().manual.selected(), None);
+    }
+
+    #[test]
+    fn a_fault_shows_on_the_icon_in_the_tray_and_in_alarms_and_reset_clears_all_three() {
+        for theme in ["dark", "light"] {
+            let mut h = faulting_demo(theme);
+            h.get_by_label("chamber.v_rough Closed").click();
+            h.step();
+            h.step();
+            button(&h, "Open").click();
+            settle(&mut h, |a| valve(a) == Some(ValveState::Fault));
+
+            h.get_by_label("chamber.v_rough Fault");
+            h.get_by_label("Fault: OpenTimeout");
+            button(&h, "Reset");
+            h.get_by_label("Alarms (1)");
+
+            h.get_by_label("Alarms (1)").click();
+            h.step();
+            h.step();
+            h.get_by_label("v_rough");
+            h.get_by_label("Chamber");
+            h.get_by_label("OpenTimeout");
+            h.get_by_label("Time in fault");
+
+            button(&h, "Reset").click();
+            settle(&mut h, |a| a.faults() == 0);
+            h.get_by_label("No devices in fault.");
+            assert!(h.query_by_label_contains("Alarms (").is_none());
+
+            button(&h, "Manual").click();
+            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            h.get_by_label("chamber.v_rough Closed");
+            assert!(
+                h.query_by_role_and_label(egui::Role::Button, "Reset")
+                    .is_none()
+            );
+            assert!(h.query_by_label_contains("Fault:").is_none());
+        }
+    }
+
+    #[test]
+    fn in_fault_open_and_close_are_disabled() {
+        use egui_kittest::kittest::NodeT;
+        let mut h = faulting_demo("dark");
+        h.get_by_label("chamber.v_rough Closed").click();
+        h.step();
+        h.step();
+        button(&h, "Open").click();
+        settle(&mut h, |a| valve(a) == Some(ValveState::Fault));
+        assert!(button(&h, "Open").accesskit_node().is_disabled());
+        assert!(button(&h, "Close").accesskit_node().is_disabled());
+        assert!(!button(&h, "Reset").accesskit_node().is_disabled());
     }
 
     #[test]
@@ -551,8 +739,8 @@ mod tests {
         for (tab, shows) in [
             ("Run", "Run: filled by Goal 5"),
             ("Recipe", "Recipe: filled by Goal 6"),
-            ("Alarms", "Alarms:"),
-            ("Manual", "Manual:"),
+            ("Alarms", "No devices in fault."),
+            ("Manual", "Tool canvas"),
         ] {
             button(&h, tab).click();
             h.step();

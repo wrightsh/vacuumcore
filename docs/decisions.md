@@ -489,6 +489,25 @@ step 4.3).**
   real bus the default stays the bench and its valve, so the demo can never
   be started against hardware by default.
 
+**D39 (2026-11-23) — Manual tab, tray, and Alarms (Goal 4 step 4.6).**
+- Which commands a state accepts is one rule per state machine
+  (`TwoPositionState::refusal`, `ValveState::refusal`), which `step` itself
+  uses. `DeviceStatus::refusal` exposes it, and the tray and the bench panel
+  disable buttons from it, with its text as the reason.
+- Icons are painted from theme tokens. A valve is a bowtie: open has the active
+  fill, closed the inactive fill, moving has one half filled, and fault has
+  a cross. Open and closed therefore differ by fill alone, at the operator's
+  request (a bar across the closed valve was tried and removed). A valve
+  missing a switch carries a small ring. A selected icon has a solid frame;
+  one under the pointer has a dotted frame.
+- The selection is kept per system. The tray shows Reset only in fault;
+  commands refused in the current state are shown disabled. Its timing bar
+  and lines are always present, so nothing moves when a timer starts or
+  ends.
+- "Time in fault" is counted in cycles from the first snapshot the screen
+  saw the fault in, so it can be late by up to one frame. The state machines
+  do not report when a fault began.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

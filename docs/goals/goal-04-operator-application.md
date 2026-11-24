@@ -115,8 +115,8 @@ themes/                 light.json, dark.json (compiled into the binary)
   tokens, not loaded from image files, so they scale cleanly and follow
   the theme.
 - An icon shows the device's state by shape and by colour, never by
-  colour alone: an open valve and a closed valve differ in outline as
-  well as fill. Each icon also carries the device name and, for analog
+  colour alone, with one exception: an open valve and a closed valve
+  differ by fill (D39). Each icon also carries the device name and, for analog
   devices, its main value.
 - Clicking an icon selects it and opens the tray. Clicking the empty
   canvas closes the tray. The selection survives a change of subtab and
@@ -571,7 +571,8 @@ goal.
   with a chamber and a gas box using the Goal 3 valves.
   *Check:* unit tests for each kind of bad file; a Goal 3 device file
   still loads; the demo tool starts on the simulator.
-- [ ] **4.6 Manual tab, tray, and valves.** The canvas, subtabs, static
+- [x] **4.6 Manual tab, tray, and valves.** Done 2026-11-23; checked
+  on screen on the target. The canvas, subtabs, static
   shapes, the valve icons, selection, the tray, the Alarms list.
   *Check:* `egui_kittest`: clicking a valve opens the tray with Open and
   Close; Open shows Opening with elapsed and timeout, then Open with a

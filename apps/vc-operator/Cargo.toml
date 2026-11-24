@@ -19,6 +19,7 @@ rfd.workspace = true
 serde_json.workspace = true
 vc-api.workspace = true
 vc-config.workspace = true
+vc-device.workspace = true
 vc-host.workspace = true
 vc-io.workspace = true
 vc-panel.workspace = true
@@ -27,7 +28,6 @@ vc-theme.workspace = true
 
 [dev-dependencies]
 egui_kittest.workspace = true
-vc-device.workspace = true
 
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-use vc_device::{TwoPositionStatus, ValveStatus};
+use vc_device::{TwoPositionCommand, TwoPositionStatus, ValveCommand, ValveStatus};
 
 use crate::SignalId;
 
@@ -85,6 +85,32 @@ impl DeviceStatus {
         match self {
             DeviceStatus::TwoPosition(s) => s.fault.is_some(),
             DeviceStatus::Valve(s) => s.fault.is_some(),
+        }
+    }
+
+    /// Why the device refuses `command` in its current state, or `None` if
+    /// it accepts it. The rule is the state machine's own.
+    pub fn refusal(&self, command: DeviceCommand) -> Option<&'static str> {
+        const NOT_THIS_KIND: &str = "not a command of this device";
+        match self {
+            DeviceStatus::TwoPosition(s) => {
+                let command = match command {
+                    DeviceCommand::Actuate => TwoPositionCommand::Actuate,
+                    DeviceCommand::Return => TwoPositionCommand::Return,
+                    DeviceCommand::Reset => TwoPositionCommand::Reset,
+                    DeviceCommand::Open | DeviceCommand::Close => return Some(NOT_THIS_KIND),
+                };
+                s.state.refusal(command)
+            }
+            DeviceStatus::Valve(s) => {
+                let command = match command {
+                    DeviceCommand::Open => ValveCommand::Open,
+                    DeviceCommand::Close => ValveCommand::Close,
+                    DeviceCommand::Reset => ValveCommand::Reset,
+                    DeviceCommand::Actuate | DeviceCommand::Return => return Some(NOT_THIS_KIND),
+                };
+                s.state.refusal(command)
+            }
         }
     }
 

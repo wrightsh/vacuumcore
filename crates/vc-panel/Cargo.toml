@@ -13,6 +13,7 @@ vc-api.workspace = true
 vc-device.workspace = true
 
 [dev-dependencies]
+egui = { workspace = true, features = ["default_fonts"] }
 egui_kittest.workspace = true
 vc-config.workspace = true
 vc-io.workspace = true

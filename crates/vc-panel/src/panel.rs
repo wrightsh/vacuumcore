@@ -181,7 +181,7 @@ impl Panel {
                     ui.weak(&text.last);
                     ui.horizontal(|ui| {
                         for command in &info.commands {
-                            let enabled = devices::command_enabled(*command, text.faulted);
+                            let enabled = status.refusal(*command).is_none();
                             let button = Button::new(devices::command_label(*command));
                             if ui.add_enabled(enabled, button).clicked()
                                 && let Ok(id) = u16::try_from(n)
