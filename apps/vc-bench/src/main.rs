@@ -8,11 +8,12 @@
 
 mod app;
 mod args;
+mod devices;
 
 use anyhow::{Context, Result, anyhow, bail};
 use std::time::Duration;
 use vc_api::local;
-use vc_config::{BENCH_CONFIG, Catalogue, ResolvedBus};
+use vc_config::{BENCH_CONFIG, Catalogue, ResolvedBus, ResolvedDevices};
 use vc_io::{IoBackend, SimBackend};
 
 use vc_rt::{RtConfig, RunnerConfig, Stopper};
@@ -36,6 +37,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let bus = load_bus(&args, &catalogue)?;
+    let devices = load_devices(&args, &bus)?;
     let (backend, backend_label) = open_backend(&args, &bus, &catalogue)?;
     let mut config = RunnerConfig::for_bus(&bus);
     if args.rt {
@@ -45,8 +47,12 @@ fn main() -> Result<()> {
         };
     }
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
-    let (client, core) = local::link(vc_io::describe(&bus), COMMAND_CAPACITY);
-    let runner = vc_rt::spawn(backend, &bus, core, config).context("starting the cyclic thread")?;
+    let (client, core) = local::link(
+        vc_io::describe_with_devices(&bus, &devices),
+        COMMAND_CAPACITY,
+    );
+    let runner = vc_rt::spawn_with_devices(backend, &bus, &devices, core, config)
+        .context("starting the cyclic thread")?;
     exit_on_signal(runner.stopper())?;
     for warning in &runner.rt_status().warnings {
         eprintln!("warning: {warning}");
@@ -57,7 +63,7 @@ fn main() -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("VacuumCore bench")
-            .with_inner_size([760.0, 860.0]),
+            .with_inner_size([880.0, 860.0]),
         ..Default::default()
     };
     // The app (and with it the runner) is dropped when the window closes,
@@ -120,6 +126,22 @@ fn load_bus(args: &Args, catalogue: &Catalogue) -> Result<ResolvedBus> {
         None => vc_config::resolve("configs/bench.toml (built in)", BENCH_CONFIG, catalogue)?,
     };
     Ok(bus)
+}
+
+/// The device file resolved against the bus; no devices without one.
+fn load_devices(args: &Args, bus: &ResolvedBus) -> Result<ResolvedDevices> {
+    match &args.devices {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            Ok(vc_config::resolve_devices(
+                &path.display().to_string(),
+                &text,
+                bus,
+            )?)
+        }
+        None => Ok(ResolvedDevices::default()),
+    }
 }
 
 fn open_backend(

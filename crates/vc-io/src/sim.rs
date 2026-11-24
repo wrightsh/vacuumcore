@@ -57,7 +57,8 @@ pub struct SimBackend {
 
 impl SimBackend {
     /// A simulated bus with every output at 0. With `loopback` false the
-    /// bus file's links are ignored and inputs do not follow outputs.
+    /// bus file's links and actuators are ignored and inputs do not follow
+    /// outputs.
     pub fn new(bus: &ResolvedBus, loopback: bool) -> Self {
         let n = bus.signals.len();
         let links = bus.sim_links.iter().filter(|_| loopback).map(|l| {
@@ -96,6 +97,7 @@ impl SimBackend {
             actuators: bus
                 .sim_actuators
                 .iter()
+                .filter(|_| loopback)
                 .map(|a| Actuator {
                     output: a.output,
                     actuated_input: a.actuated_input,

@@ -1,6 +1,6 @@
 # Goal 3 — Device state machines
 
-Status: current. Steps 3.2 to 3.5 done; 3.1 waits on the two bench wires.
+Status: current. Steps 3.2 to 3.6 done (3.6 awaits a manual look on a development machine); 3.1 waits on the two bench wires.
 
 ## Outcome
 
@@ -451,7 +451,7 @@ This is a diagnostic view. The graphical Manual tab is Goal 4.
   configured output; a raw command to an owned output is rejected; bus
   loss faults the device with its output off; `AllOff` and shutdown leave
   every output off; the no-allocation test passes with devices.
-- [ ] **3.6 Devices in the bench panel, on the simulator.** The "Devices"
+- [x] **3.6 Devices in the bench panel, on the simulator.** The "Devices"
   section, read-only owned signals, the `--devices` option.
   *Check:* `egui_kittest`: clicking Open shows Opening then Open with a
   time; a forced input shows Fault with its cause and only Reset enabled;

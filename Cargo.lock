@@ -2505,6 +2505,7 @@ dependencies = [
  "signal-hook",
  "vc-api",
  "vc-config",
+ "vc-device",
  "vc-ethercat",
  "vc-io",
  "vc-rt",
