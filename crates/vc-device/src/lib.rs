@@ -11,10 +11,12 @@
 
 #![forbid(unsafe_code)]
 
+mod gauge;
 mod time;
 mod two_position;
 mod valve;
 
+pub use gauge::{Gauge, GaugeConfig, GaugeConversion, GaugeInputs, GaugeState, GaugeStatus};
 pub use time::{BusDuration, BusTime};
 pub use two_position::{
     FaultCause, OnFault, StepResult, TwoPosition, TwoPositionCommand, TwoPositionConfig,

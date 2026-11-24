@@ -548,6 +548,29 @@ section looks as intended, and a cable pull with the valve open gives Fault.
 `kill -9` of the panel with the valve faulted left `do.ch1` off for each
 `on_fault` setting (`off`, `on`, `hold`).
 
+### Pressure gauge (Goal 4 step 4.7)
+
+Date 2026-11-23, Debian 13 machine. `ao.ch2` plays the gauge's output through
+the loopback wire to `ai.ch2`. Device file `configs/bench-gauge-devices.toml`:
+log conversion, 1 V per decade, 6 V at 1 mbar, range 1e-4 to 100 mbar.
+
+```
+cargo test --release -p vc-bench --features igh --test bench_gauge \
+    -- --ignored --test-threads 1 --nocapture
+```
+
+| Played | Expected | Read | State |
+|---|---|---|---|
+| 3.0 V | 1.000e-3 mbar | 9.750e-4 mbar | Ok |
+| 4.0 V | 1.000e-2 mbar | 9.676e-3 mbar | Ok |
+| 6.0 V | 1.000e0 mbar | 9.525e-1 mbar | Ok |
+| 7.0 V | 1.000e1 mbar | 9.441e0 mbar | Ok |
+| 1.0 V | below range | held at 1e-4 mbar | UnderRange |
+| 9.0 V | above range | held at 100 mbar | OverRange |
+
+The readings are 2.5 to 5.6 % low, which at one volt per decade is 11 to
+25 mV of loopback error. The test allows 0.05 V. One run.
+
 ### Open issue: rare segfault at panel startup
 
 2026-11-17: `vc-bench --backend igh --rt` crashed with "Segmentation

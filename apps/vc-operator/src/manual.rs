@@ -3,7 +3,7 @@
 use eframe::egui::{
     self, Align2, Button, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
 };
-use vc_api::{DeviceId, IoDescription, Snapshot};
+use vc_api::{DeviceId, DeviceStatus, IoDescription, Snapshot};
 use vc_config::{Cell, ResolvedLayout, Shape, SystemLayout};
 use vc_theme::Theme;
 
@@ -128,28 +128,42 @@ impl Manual {
             if response.clicked() {
                 selection = Some(id);
             }
-            icons::paint(
-                &painter,
-                center,
-                size,
-                place.rotate,
-                icons::look(status),
-                icons::position_assumed(info),
-                theme,
-            );
+            match status {
+                DeviceStatus::Gauge(gauge) => {
+                    icons::paint_gauge(&painter, center, size, gauge.state, theme);
+                }
+                _ => icons::paint(
+                    &painter,
+                    center,
+                    size,
+                    place.rotate,
+                    icons::look(status),
+                    icons::position_assumed(info),
+                    theme,
+                ),
+            }
             if selection == Some(id) {
                 icons::paint_selection(&painter, hit, theme);
             } else if response.hovered() {
                 icons::paint_hover(&painter, hit, theme);
             }
             let short = info.name.rsplit('.').next().unwrap_or(&info.name);
-            painter.text(
+            let name = painter.text(
                 center + Vec2::Y * (size / 2.0 + theme.space.xs),
                 Align2::CENTER_TOP,
                 short,
                 FontId::proportional(theme.font.small),
                 theme.color.viewport.label,
             );
+            if let Some(value) = vc_panel::value_text(status, &info.unit) {
+                painter.text(
+                    name.center_bottom(),
+                    Align2::CENTER_TOP,
+                    value,
+                    FontId::proportional(theme.font.small),
+                    theme.color.viewport.label,
+                );
+            }
         }
         if let Some(slot) = self.selected.get_mut(self.system) {
             *slot = selection;

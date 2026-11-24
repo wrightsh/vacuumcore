@@ -55,3 +55,16 @@ output = "do.ch4"
 open_travel_ms = 250
 close_travel_ms = 250
 on_fault = "off"
+
+# 1 V per decade, with 6 V at 1 mbar.
+[[device]]
+name = "g_chamber"
+system = "chamber"
+type = "gauge"
+input = "ai.ch1.value"
+conversion = "log"
+volts_per_decade = 1.0
+offset_v = 6.0
+min = 1e-6
+max = 1000.0
+unit = "mbar"

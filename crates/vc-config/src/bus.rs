@@ -78,6 +78,14 @@ pub struct SimActuator {
     pub travel_ms: u32,
 }
 
+/// Simulator only: an input with no model behind it reads this raw value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SimInput {
+    /// Index into [`ResolvedBus::signals`].
+    pub signal: usize,
+    pub raw: i32,
+}
+
 /// A bus file checked against a catalogue.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedBus {
@@ -88,6 +96,7 @@ pub struct ResolvedBus {
     pub signals: Vec<ResolvedSignal>,
     pub sim_links: Vec<SimLink>,
     pub sim_actuators: Vec<SimActuator>,
+    pub sim_inputs: Vec<SimInput>,
 }
 
 impl ResolvedBus {
@@ -139,6 +148,15 @@ struct RawSim {
     link: Vec<RawLink>,
     #[serde(default)]
     actuator: Vec<RawActuator>,
+    #[serde(default)]
+    input: Vec<RawSimInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSimInput {
+    signal: String,
+    raw: i32,
 }
 
 #[derive(Deserialize)]
@@ -198,6 +216,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         signals: Vec::new(),
         sim_links: Vec::new(),
         sim_actuators: Vec::new(),
+        sim_inputs: Vec::new(),
     };
 
     for (n, s) in raw.slave.into_iter().enumerate() {
@@ -383,6 +402,31 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
             rest_input,
             travel_ms: a.travel_ms,
         });
+    }
+
+    for i in raw.sim.input {
+        let at = format!("sim input `{}`", i.signal);
+        let signal = bus
+            .signal(&i.signal)
+            .ok_or_else(|| format!("{at}: there is no such signal"))?;
+        let info = &bus.signals[signal];
+        if info.direction != Direction::Input {
+            return Err(format!("{at}: must be an input"));
+        }
+        let (lo, hi) = info.raw_type.range();
+        if !(lo..=hi).contains(&i.raw) {
+            return Err(format!("{at}: raw {} is outside {lo} to {hi}", i.raw));
+        }
+        let driven = bus.sim_links.iter().any(|l| l.to == signal)
+            || bus
+                .sim_actuators
+                .iter()
+                .any(|a| a.actuated_input == signal || a.rest_input == signal)
+            || bus.sim_inputs.iter().any(|o| o.signal == signal);
+        if driven {
+            return Err(format!("{at}: the signal already has a source"));
+        }
+        bus.sim_inputs.push(SimInput { signal, raw: i.raw });
     }
 
     Ok(bus)

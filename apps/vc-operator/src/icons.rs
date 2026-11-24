@@ -3,7 +3,7 @@
 
 use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use vc_api::{DeviceDescription, DeviceKind, DeviceStatus};
-use vc_device::{TwoPositionState, ValveState};
+use vc_device::{GaugeState, TwoPositionState, ValveState};
 use vc_theme::Theme;
 
 /// How a two-position device looks.
@@ -22,8 +22,11 @@ pub enum Look {
 }
 
 /// The look of a device in `status`.
+///
+/// A gauge has its own icon and never reaches this.
 pub fn look(status: &DeviceStatus) -> Look {
     match status {
+        DeviceStatus::Gauge(_) => Look::Inactive,
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -47,6 +50,7 @@ pub fn position_assumed(info: &DeviceDescription) -> bool {
     match info.kind {
         DeviceKind::Valve => !(has("open_input") && has("closed_input")),
         DeviceKind::TwoPosition => !(has("rest_input") && has("actuated_input")),
+        DeviceKind::Gauge => false,
     }
 }
 
@@ -110,6 +114,50 @@ pub fn paint(
             size * MARKER,
             Stroke::new(theme.size.border_width, device.outline),
         );
+    }
+}
+
+/// Where a gauge's needle ends and how long its chevrons are, as shares of
+/// its radius.
+const NEEDLE: f32 = 0.7;
+const CHEVRON: f32 = 0.45;
+
+/// Paint a gauge: a dial whose mark shows the state.
+pub fn paint_gauge(painter: &Painter, center: Pos2, size: f32, state: GaugeState, theme: &Theme) {
+    let device = &theme.color.viewport.device;
+    let r = size / 2.0;
+    let at = |x: f32, y: f32| center + Vec2::new(x * r, y * r);
+    let color = match state {
+        GaugeState::Ok => device.outline,
+        GaugeState::UnderRange | GaugeState::OverRange => device.moving,
+        GaugeState::Invalid => device.fault,
+    };
+    let stroke = Stroke::new(theme.size.focus_width, color);
+    painter.circle(center, r, device.inactive, stroke);
+    match state {
+        GaugeState::Ok => {
+            painter.line_segment([center, at(NEEDLE, -NEEDLE)], stroke);
+        }
+        GaugeState::UnderRange => {
+            let path = vec![
+                at(-CHEVRON, -CHEVRON / 2.0),
+                at(0.0, CHEVRON),
+                at(CHEVRON, -CHEVRON / 2.0),
+            ];
+            painter.add(Shape::line(path, stroke));
+        }
+        GaugeState::OverRange => {
+            let path = vec![
+                at(-CHEVRON, CHEVRON / 2.0),
+                at(0.0, -CHEVRON),
+                at(CHEVRON, CHEVRON / 2.0),
+            ];
+            painter.add(Shape::line(path, stroke));
+        }
+        GaugeState::Invalid => {
+            painter.line_segment([at(-CHEVRON, -CHEVRON), at(CHEVRON, CHEVRON)], stroke);
+            painter.line_segment([at(-CHEVRON, CHEVRON), at(CHEVRON, -CHEVRON)], stroke);
+        }
     }
 }
 

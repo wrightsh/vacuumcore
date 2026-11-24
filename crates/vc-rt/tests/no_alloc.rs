@@ -109,3 +109,31 @@ fn a_cycle_with_devices_does_not_allocate() {
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
 }
+
+/// A gauge in the cycle, through every state.
+#[test]
+fn a_cycle_with_a_gauge_does_not_allocate() {
+    use vc_config::{BENCH_GAUGE_DEVICES, resolve_devices};
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bench.toml", BENCH_CONFIG, &catalogue).unwrap();
+    let devices = resolve_devices("gauge.toml", BENCH_GAUGE_DEVICES, &bus).unwrap();
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let out = client.description().signal("ao.ch2.value").unwrap();
+
+    let before = violation_count();
+    for cycle in 0..300u32 {
+        let value = (cycle % 11) as f32;
+        client
+            .send(Command::SetAnalog { signal: out, value })
+            .unwrap();
+        assert_no_alloc(|| {
+            core.exchange(|commands, snapshot| {
+                task.step(commands, CycleStats::default(), snapshot);
+            });
+        });
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+}

@@ -31,6 +31,14 @@ name = "v_gate"
 at = [19, 6]
 rotate = 90
 
+[[system.chamber.shape]]
+kind = "line"
+points = [[13, 9], [13, 11]]
+
+[[system.chamber.device]]
+name = "g_chamber"
+at = [13, 11]
+
 [system.gasbox]
 grid = [20, 12]
 

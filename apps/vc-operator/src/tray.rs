@@ -31,6 +31,7 @@ pub fn show(
     ui.label(match info.kind {
         DeviceKind::Valve => "Valve",
         DeviceKind::TwoPosition => "Two-position device",
+        DeviceKind::Gauge => "Pressure gauge",
     });
     if let Some(system) = system {
         ui.weak(format!("System: {}", system.title));
@@ -53,15 +54,20 @@ pub fn show(
         }
     }
 
-    // Timing. The bar and both lines are always there, so nothing below
-    // them moves when a timer starts or ends.
-    ui.add(ProgressBar::new(text.progress.unwrap_or(0.0)).fill(theme.color.accent.default));
-    ui.label(if text.timing.is_empty() {
-        " "
+    // A value for a device that has one. Otherwise timing: the bar and both
+    // lines are always there, so nothing below them moves when a timer
+    // starts or ends.
+    if let Some(value) = vc_panel::value_text(status, &info.unit) {
+        ui.label(RichText::new(value).size(theme.font.value));
     } else {
-        text.timing.as_str()
-    });
-    ui.weak(&text.last);
+        ui.add(ProgressBar::new(text.progress.unwrap_or(0.0)).fill(theme.color.accent.default));
+        ui.label(if text.timing.is_empty() {
+            " "
+        } else {
+            text.timing.as_str()
+        });
+        ui.weak(&text.last);
+    }
     ui.add_space(theme.space.m);
 
     // Commands. Reset appears only when there is something to reset.

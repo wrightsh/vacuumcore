@@ -4,7 +4,8 @@ use vc_api::{
 };
 use vc_config::{DeviceSpec, Direction, ResolvedBus, ResolvedDevices, Scale, SignalKind};
 use vc_device::{
-    BusTime, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
+    BusTime, Gauge, GaugeInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve,
+    ValveCommand, ValveInputs,
 };
 use vc_io::IoBackend;
 
@@ -12,6 +13,7 @@ use vc_io::IoBackend;
 enum Machine {
     TwoPosition(TwoPosition),
     Valve(Valve),
+    Gauge(Gauge),
 }
 
 /// What a device does at its next step.
@@ -27,19 +29,21 @@ enum Pending {
 struct Device {
     machine: Machine,
     kind: DeviceKind,
-    /// Image slot of the output.
-    output: usize,
-    /// Image slots of the two position inputs, `None` for one the device
-    /// lacks. Rest then actuated for a two-position device; open then
-    /// closed for a valve.
+    /// Image slot of the output, for a device that has one.
+    output: Option<usize>,
+    /// Image slots of the inputs, `None` for one the device lacks. Rest then
+    /// actuated for a two-position device; open then closed for a valve;
+    /// the analog input first for a gauge.
     inputs: [Option<usize>; 2],
+    /// How a gauge's raw input becomes engineering units.
+    scale: Option<Scale>,
     pending: Pending,
     /// The output level the device last asked for.
     level: bool,
 }
 
 impl Device {
-    fn new(spec: &DeviceSpec) -> Self {
+    fn new(spec: &DeviceSpec, bus: &ResolvedBus) -> Self {
         match spec {
             DeviceSpec::TwoPosition {
                 config,
@@ -49,7 +53,8 @@ impl Device {
             } => Device {
                 machine: Machine::TwoPosition(TwoPosition::new(*config)),
                 kind: DeviceKind::TwoPosition,
-                output: *output,
+                output: Some(*output),
+                scale: None,
                 inputs: [*rest_input, *actuated_input],
                 pending: Pending::Nothing,
                 level: false,
@@ -62,8 +67,18 @@ impl Device {
             } => Device {
                 machine: Machine::Valve(Valve::new(*config)),
                 kind: DeviceKind::Valve,
-                output: *output,
+                output: Some(*output),
+                scale: None,
                 inputs: [*open_input, *closed_input],
+                pending: Pending::Nothing,
+                level: false,
+            },
+            DeviceSpec::Gauge { config, input, .. } => Device {
+                machine: Machine::Gauge(Gauge::new(*config)),
+                kind: DeviceKind::Gauge,
+                output: None,
+                scale: bus.signals.get(*input).and_then(|s| s.scale.clone()),
+                inputs: [Some(*input), None],
                 pending: Pending::Nothing,
                 level: false,
             },
@@ -77,6 +92,7 @@ impl Device {
         match &mut self.machine {
             Machine::TwoPosition(m) => m.clear_output(),
             Machine::Valve(m) => m.clear_output(),
+            Machine::Gauge(_) => {}
         }
     }
 
@@ -84,6 +100,7 @@ impl Device {
         match &self.machine {
             Machine::TwoPosition(m) => DeviceStatus::TwoPosition(m.status(now)),
             Machine::Valve(m) => DeviceStatus::Valve(m.status(now)),
+            Machine::Gauge(m) => DeviceStatus::Gauge(m.status()),
         }
     }
 
@@ -95,6 +112,12 @@ impl Device {
                 .is_some_and(|v| *v != 0)
         };
         let (first, second) = (input(0), input(1));
+        let analog = self.inputs[0]
+            .and_then(|slot| image.get(slot))
+            .map_or(f32::NAN, |raw| match &self.scale {
+                Some(scale) => scale.to_eng(*raw),
+                None => *raw as f32,
+            });
         let pending = std::mem::replace(&mut self.pending, Pending::Nothing);
         let (level, rejected) = match &mut self.machine {
             Machine::TwoPosition(m) => {
@@ -132,6 +155,13 @@ impl Device {
                 };
                 let r = m.step(now, inputs, command);
                 (r.output, r.command_rejected)
+            }
+            Machine::Gauge(m) => {
+                m.step(GaugeInputs {
+                    value: analog,
+                    valid,
+                });
+                (false, false)
             }
         };
         self.level = level;
@@ -293,7 +323,7 @@ impl<B: IoBackend> CyclicTask<B> {
             devices: devices
                 .devices
                 .iter()
-                .map(|d| Device::new(&d.spec))
+                .map(|d| Device::new(&d.spec, bus))
                 .collect(),
         }
     }
@@ -363,7 +393,7 @@ impl<B: IoBackend> CyclicTask<B> {
             }
         }
         for device in &self.devices {
-            if let Some(slot) = self.image.get_mut(device.output) {
+            if let Some(slot) = device.output.and_then(|o| self.image.get_mut(o)) {
                 *slot = i32::from(device.level);
             }
         }

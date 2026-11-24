@@ -34,10 +34,16 @@ pub fn describe_with_devices(bus: &ResolvedBus, devices: &ResolvedDevices) -> Io
                 let kind = match d.spec {
                     DeviceSpec::TwoPosition { .. } => DeviceKind::TwoPosition,
                     DeviceSpec::Valve { .. } => DeviceKind::Valve,
+                    DeviceSpec::Gauge { .. } => DeviceKind::Gauge,
+                };
+                let unit = match &d.spec {
+                    DeviceSpec::Gauge { unit, .. } => unit.clone(),
+                    _ => String::new(),
                 };
                 DeviceDescription {
                     name: d.full_name(),
                     kind,
+                    unit,
                     commands: kind.commands().to_vec(),
                     signals: d
                         .signals()

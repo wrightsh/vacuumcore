@@ -1,7 +1,7 @@
 //! How a device's status reads in the "Devices" section.
 
 use vc_api::{DeviceCommand, DeviceStatus};
-use vc_device::BusDuration;
+use vc_device::{BusDuration, GaugeState};
 
 /// The text for one device row, from its status.
 #[derive(Debug, PartialEq)]
@@ -53,6 +53,15 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
             s.output,
             last(("open", s.last_open), ("close", s.last_close)),
         ),
+        DeviceStatus::Gauge(s) => (
+            format!("{:?}", s.state),
+            None,
+            None,
+            None,
+            false,
+            false,
+            String::new(),
+        ),
     };
     let timing = match (elapsed, timeout, faulted) {
         (Some(e), _, true) => format!("timed out after {} s", secs(e)),
@@ -75,6 +84,27 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
         faulted,
         output,
     }
+}
+
+/// A device's main value with its unit, for a device that has one:
+/// `1.00e-3 mbar`, `< 1.00e-4 mbar` under range, `—` when invalid.
+pub fn value_text(status: &DeviceStatus, unit: &str) -> Option<String> {
+    let DeviceStatus::Gauge(s) = status else {
+        return None;
+    };
+    let Some(pressure) = s.pressure else {
+        return Some("—".to_owned());
+    };
+    let prefix = match s.state {
+        GaugeState::UnderRange => "< ",
+        GaugeState::OverRange => "> ",
+        GaugeState::Ok | GaugeState::Invalid => "",
+    };
+    Some(
+        format!("{prefix}{pressure:.2e} {unit}")
+            .trim_end()
+            .to_owned(),
+    )
 }
 
 /// The button text for a command.
@@ -108,6 +138,24 @@ mod tests {
             last_open: None,
             last_close: None,
         })
+    }
+
+    #[test]
+    fn a_gauge_reads_in_scientific_notation_with_its_range() {
+        use vc_device::GaugeStatus;
+        let show = |state, pressure| {
+            value_text(
+                &DeviceStatus::Gauge(GaugeStatus { state, pressure }),
+                "mbar",
+            )
+            .unwrap()
+        };
+        assert_eq!(show(GaugeState::Ok, Some(1e-3)), "1.00e-3 mbar");
+        assert_eq!(show(GaugeState::Ok, Some(250.0)), "2.50e2 mbar");
+        assert_eq!(show(GaugeState::UnderRange, Some(1e-4)), "< 1.00e-4 mbar");
+        assert_eq!(show(GaugeState::OverRange, Some(100.0)), "> 1.00e2 mbar");
+        assert_eq!(show(GaugeState::Invalid, None), "—");
+        assert_eq!(value_text(&valve(ValveState::Open, None), "x"), None);
     }
 
     #[test]

@@ -17,7 +17,9 @@ mod error;
 mod layout;
 mod scale;
 
-pub use bus::{ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimLink, resolve};
+pub use bus::{
+    ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimInput, SimLink, resolve,
+};
 pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, RawType, SignalDef, SignalKind,
     SyncManager, TerminalType,
@@ -31,6 +33,9 @@ pub use scale::Scale;
 pub const BENCH_CONFIG: &str = include_str!("../../../configs/bench.toml");
 /// The device file for the VacuumCore bench.
 pub const BENCH_DEVICES: &str = include_str!("../../../configs/bench-devices.toml");
+
+/// A pressure gauge on the bench, played through `ao.ch2`.
+pub const BENCH_GAUGE_DEVICES: &str = include_str!("../../../configs/bench-gauge-devices.toml");
 
 /// The demo tool, which runs on the simulator with no other files.
 pub const DEMO_BUS: &str = include_str!("../../../configs/demo-tool/bus.toml");

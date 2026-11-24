@@ -177,7 +177,10 @@ impl Panel {
                         ),
                         None => ui.label(&text.state),
                     };
-                    ui.label(&text.timing);
+                    match devices::value_text(status, &info.unit) {
+                        Some(value) => ui.label(value),
+                        None => ui.label(&text.timing),
+                    };
                     ui.weak(&text.last);
                     ui.horizontal(|ui| {
                         for command in &info.commands {
@@ -567,6 +570,7 @@ fn kind_text(kind: vc_api::DeviceKind) -> &'static str {
     match kind {
         vc_api::DeviceKind::TwoPosition => "two-position",
         vc_api::DeviceKind::Valve => "valve",
+        vc_api::DeviceKind::Gauge => "gauge",
     }
 }
 

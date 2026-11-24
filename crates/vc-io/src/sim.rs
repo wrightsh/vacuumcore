@@ -36,8 +36,8 @@ struct Actuator {
 ///
 /// Inputs follow outputs through the bus file's `[[sim.link]]` entries.
 /// Like the real bus, outputs written in one cycle's `send` become visible
-/// at linked inputs at the next cycle's `receive`. Unlinked inputs read 0
-/// unless forced.
+/// at linked inputs at the next cycle's `receive`. Unlinked inputs read
+/// their `[[sim.input]]` value, or 0, unless forced.
 #[derive(Debug)]
 pub struct SimBackend {
     is_input: Box<[bool]>,
@@ -45,6 +45,8 @@ pub struct SimBackend {
     range: Box<[(i32, i32)]>,
     links: Box<[Link]>,
     forced: Box<[Option<i32>]>,
+    /// What each input reads with nothing driving it.
+    presets: Box<[i32]>,
     inputs: Box<[i32]>,
     pending: Box<[i32]>,
     on_bus: Box<[i32]>,
@@ -82,6 +84,12 @@ impl SimBackend {
                 convert,
             }
         });
+        let mut presets = vec![0; n];
+        if loopback {
+            for input in &bus.sim_inputs {
+                presets[input.signal] = input.raw;
+            }
+        }
         Self {
             is_input: bus
                 .signals
@@ -91,7 +99,8 @@ impl SimBackend {
             range: bus.signals.iter().map(|s| s.raw_type.range()).collect(),
             links: links.collect(),
             forced: vec![None; n].into(),
-            inputs: vec![0; n].into(),
+            inputs: presets.clone().into(),
+            presets: presets.into(),
             pending: vec![0; n].into(),
             on_bus: vec![0; n].into(),
             actuators: bus
@@ -120,8 +129,9 @@ impl SimBackend {
             let (lo, hi) = self.range[signal];
             self.forced[signal] = raw.map(|r| r.clamp(lo, hi));
             if raw.is_none() {
-                // Back to 0 unless a link sets it at the next `receive`.
-                self.inputs[signal] = 0;
+                // Back to its preset unless a link sets it at the next
+                // `receive`.
+                self.inputs[signal] = self.presets[signal];
             }
         }
     }

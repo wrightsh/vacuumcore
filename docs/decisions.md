@@ -508,6 +508,21 @@ step 4.3).**
   saw the fault in, so it can be late by up to one frame. The state machines
   do not report when a fault began.
 
+**D40 (2026-11-23) — Pressure gauge (Goal 4 step 4.7).**
+- `Gauge` has no commands, no output, and no latched fault. `Invalid`,
+  `UnderRange`, and `OverRange` are readings: it follows its input and
+  recovers by itself, so it needs no Reset and does not appear in Alarms.
+- Out of range, the status holds the limit, shown as `< 1.00e-4 mbar` or
+  `> 1.00e2 mbar`. Invalid has no pressure at all, so a stale value cannot be
+  read as current.
+- The device file takes `input`, `min`, `max`, and `conversion` (`linear`,
+  the default, or `log` with `volts_per_decade`, `offset_v`, and a required
+  `unit`). A log conversion needs an input scaled in V.
+- A device may now have no output, and `DeviceStatus` is no longer `Eq`.
+  `DeviceDescription` carries the unit, because a status must stay `Copy`.
+- The simulator's `[[sim.input]]` gives an input with no model a fixed raw
+  value, which `--sim-force` can override.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

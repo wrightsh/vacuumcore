@@ -525,20 +525,24 @@ mod tests {
 
     /// The demo tool with `devices` as its device file.
     fn demo_app(devices: &str) -> OperatorApp {
+        demo_app_forced(devices, &[])
+    }
+
+    /// The same, with inputs held at a raw value.
+    fn demo_app_forced(devices: &str, forced: &[(&str, i32)]) -> OperatorApp {
         let catalogue = Catalogue::builtin().unwrap();
         let bus = resolve("bus.toml", vc_config::DEMO_BUS, &catalogue).unwrap();
         let devices = resolve_devices("devices.toml", devices, &bus).unwrap();
         let layout =
             vc_config::resolve_layout("layout.toml", vc_config::DEMO_LAYOUT, &devices).unwrap();
         let (client, core) = local::link(vc_io::describe_with_devices(&bus, &devices), 64);
-        let runner = vc_rt::spawn_with_devices(
-            SimBackend::new(&bus, true),
-            &bus,
-            &devices,
-            core,
-            RunnerConfig::for_bus(&bus),
-        )
-        .unwrap();
+        let mut sim = SimBackend::new(&bus, true);
+        for (name, raw) in forced {
+            sim.force_input(bus.signal(name).unwrap(), Some(*raw));
+        }
+        let runner =
+            vc_rt::spawn_with_devices(sim, &bus, &devices, core, RunnerConfig::for_bus(&bus))
+                .unwrap();
         OperatorApp::new(
             client,
             Some(runner),
@@ -724,6 +728,49 @@ mod tests {
         assert!(button(&h, "Open").accesskit_node().is_disabled());
         assert!(button(&h, "Close").accesskit_node().is_disabled());
         assert!(!button(&h, "Reset").accesskit_node().is_disabled());
+    }
+
+    #[test]
+    fn a_gauge_shows_its_value_on_the_icon_and_in_a_tray_with_no_commands() {
+        for theme in ["dark", "light"] {
+            let mut a = demo_app(vc_config::DEMO_DEVICES);
+            a.select_theme(theme);
+            let mut h = harness(a);
+            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            h.get_by_label("chamber.g_chamber Ok").click();
+            h.step();
+            h.step();
+            h.get_by_label("Pressure gauge");
+            h.get_by_label("1.00e-3 mbar");
+            for command in ["Open", "Close", "Reset"] {
+                assert!(
+                    h.query_by_role_and_label(egui::Role::Button, command)
+                        .is_none()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_gauge_icon_follows_a_simulated_value() {
+        // 10 V is 1e4 mbar, above the gauge's 1000.
+        let forced = [("ai.ch1.value", 32767)];
+        let mut h = harness(demo_app_forced(vc_config::DEMO_DEVICES, &forced));
+        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        h.get_by_label("chamber.g_chamber OverRange").click();
+        h.step();
+        h.step();
+        h.get_by_label("> 1.00e3 mbar");
+
+        // A channel the terminal flags reads as invalid, with no value.
+        let forced = [("ai.ch1.error", 1)];
+        let mut h = harness(demo_app_forced(vc_config::DEMO_DEVICES, &forced));
+        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        h.get_by_label("chamber.g_chamber Invalid").click();
+        h.step();
+        h.step();
+        h.get_by_label("—");
+        assert_eq!(h.state().faults(), 0, "a reading, not an alarm");
     }
 
     #[test]

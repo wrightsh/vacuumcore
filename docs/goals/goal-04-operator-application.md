@@ -578,7 +578,9 @@ goal.
   Close; Open shows Opening with elapsed and timeout, then Open with a
   time; a forced fault shows on the icon, in the tray with Reset, and in
   Alarms; Reset clears all three.
-- [ ] **4.7 Pressure gauge.** State machine and tests, config, simulator
+- [ ] **4.7 Pressure gauge.** Built and bench-checked 2026-11-23. Open:
+  more details to settle, including the icon and whether an invalid gauge
+  raises an alarm (D40 says it does not). State machine and tests, config, simulator
   model, icon, tray.
   *Check:* unit tests including the log conversion at known points;
   the icon follows a simulated value; bench check through `ao.ch2`.

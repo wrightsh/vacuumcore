@@ -1,4 +1,6 @@
-use vc_device::{TwoPositionCommand, TwoPositionStatus, ValveCommand, ValveStatus};
+use vc_device::{
+    GaugeState, GaugeStatus, TwoPositionCommand, TwoPositionStatus, ValveCommand, ValveStatus,
+};
 
 use crate::SignalId;
 
@@ -17,6 +19,7 @@ impl DeviceId {
 pub enum DeviceKind {
     TwoPosition,
     Valve,
+    Gauge,
 }
 
 /// What a client may ask of a device. Each kind accepts some of these; see
@@ -44,6 +47,7 @@ impl DeviceKind {
                 DeviceCommand::Close,
                 DeviceCommand::Reset,
             ],
+            DeviceKind::Gauge => &[],
         }
     }
 
@@ -61,6 +65,8 @@ pub struct DeviceDescription {
     pub commands: Vec<DeviceCommand>,
     /// Role name to signal, e.g. `("open_input", di.ch2)`.
     pub signals: Vec<(String, SignalId)>,
+    /// The unit of the device's main value; empty when it has none.
+    pub unit: String,
 }
 
 /// A named group of devices. It has no behaviour until Goal 5.
@@ -73,10 +79,11 @@ pub struct SystemDescription {
 }
 
 /// One per device in every snapshot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DeviceStatus {
     TwoPosition(TwoPositionStatus),
     Valve(ValveStatus),
+    Gauge(GaugeStatus),
 }
 
 impl DeviceStatus {
@@ -85,6 +92,8 @@ impl DeviceStatus {
         match self {
             DeviceStatus::TwoPosition(s) => s.fault.is_some(),
             DeviceStatus::Valve(s) => s.fault.is_some(),
+            // Invalid or out of range is a reading, not a latched fault.
+            DeviceStatus::Gauge(_) => false,
         }
     }
 
@@ -111,6 +120,7 @@ impl DeviceStatus {
                 };
                 s.state.refusal(command)
             }
+            DeviceStatus::Gauge(_) => Some(NOT_THIS_KIND),
         }
     }
 
@@ -135,6 +145,10 @@ impl DeviceStatus {
                 timeout: None,
                 last_open: None,
                 last_close: None,
+            }),
+            DeviceKind::Gauge => DeviceStatus::Gauge(GaugeStatus {
+                state: GaugeState::Invalid,
+                pressure: None,
             }),
         }
     }

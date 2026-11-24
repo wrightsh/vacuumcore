@@ -10,5 +10,5 @@
 mod devices;
 mod panel;
 
-pub use devices::{DeviceText, command_label, text as device_text};
+pub use devices::{DeviceText, command_label, text as device_text, value_text};
 pub use panel::{Panel, bus_text, slave_text};
