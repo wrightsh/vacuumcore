@@ -39,6 +39,10 @@ points = [[13, 9], [13, 11]]
 name = "g_chamber"
 at = [13, 11]
 
+[[system.chamber.device]]
+name = "tmp"
+at = [22, 6]
+
 [system.gasbox]
 grid = [20, 12]
 

@@ -60,6 +60,18 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
             false,
             String::new(),
         ),
+        DeviceStatus::TurboPump(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| format!("{f:?}")),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.output,
+            match s.last_accel {
+                Some(d) => format!("reached speed in {} s", secs(d)),
+                None => "reached speed in —".to_owned(),
+            },
+        ),
         DeviceStatus::Mfc(s) => (
             format!("{:?}", s.state),
             s.fault.map(|f| format!("{f:?}")),
@@ -221,6 +233,8 @@ pub fn command_label(command: DeviceCommand) -> &'static str {
         DeviceCommand::Close => "Close",
         DeviceCommand::Reset => "Reset",
         DeviceCommand::SetFlow(_) => "Set flow",
+        DeviceCommand::Start => "Start",
+        DeviceCommand::Stop => "Stop",
     }
 }
 

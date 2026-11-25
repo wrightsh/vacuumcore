@@ -45,7 +45,7 @@ fn the_demo_tool_files_on_disk_resolve() {
         vc_config::resolve_layout("layout.toml", &read("layout.toml"), &devices).expect("layout");
     let titles: Vec<_> = devices.systems.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(titles, ["Chamber", "Gas box"]);
-    assert_eq!(devices.devices.len(), 7);
+    assert_eq!(devices.devices.len(), 8);
     assert!(layout.warnings.is_empty());
 }
 

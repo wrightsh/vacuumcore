@@ -3,7 +3,7 @@
 
 use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use vc_api::{DeviceDescription, DeviceKind, DeviceStatus};
-use vc_device::{GaugeState, MfcState, TwoPositionState, ValveState};
+use vc_device::{GaugeState, MfcState, TurboState, TwoPositionState, ValveState};
 use vc_theme::Theme;
 
 /// How a two-position device looks.
@@ -23,10 +23,13 @@ pub enum Look {
 
 /// The look of a device in `status`.
 ///
-/// A gauge and an MFC have their own icons and never reach this.
+/// A gauge, an MFC, and a turbo pump have their own icons and never reach
+/// this.
 pub fn look(status: &DeviceStatus) -> Look {
     match status {
-        DeviceStatus::Gauge(_) | DeviceStatus::Mfc(_) => Look::Inactive,
+        DeviceStatus::Gauge(_) | DeviceStatus::Mfc(_) | DeviceStatus::TurboPump(_) => {
+            Look::Inactive
+        }
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -50,7 +53,7 @@ pub fn position_assumed(info: &DeviceDescription) -> bool {
     match info.kind {
         DeviceKind::Valve => !(has("open_input") && has("closed_input")),
         DeviceKind::TwoPosition => !(has("rest_input") && has("actuated_input")),
-        DeviceKind::Gauge | DeviceKind::Mfc => false,
+        DeviceKind::Gauge | DeviceKind::Mfc | DeviceKind::TurboPump => false,
     }
 }
 
@@ -156,6 +159,55 @@ pub fn paint_mfc(
     if state == MfcState::Fault {
         painter.line_segment([at(-CROSS, -CROSS), at(CROSS, CROSS)], stroke);
         painter.line_segment([at(-CROSS, CROSS), at(CROSS, -CROSS)], stroke);
+    }
+}
+
+/// A turbo pump's lines, after the OpenToolController turbo pump icon: a
+/// line on each side from low on the circle up to its side, and two
+/// circles at the centre. Points are shares of the radius from the centre;
+/// both ends are on the circle.
+const FOOT_X: f32 = 0.3976;
+const FOOT_Y: f32 = 0.9174;
+const SHOULDER_X: f32 = 0.8988;
+const SHOULDER_Y: f32 = -0.4385;
+const FOOT: Vec2 = Vec2::new(FOOT_X, FOOT_Y);
+const SHOULDER: Vec2 = Vec2::new(SHOULDER_X, SHOULDER_Y);
+const ROTOR: f32 = 0.432;
+const HUB: f32 = 0.192;
+
+/// Paint a turbo pump: a circle with its two side lines and two circles at
+/// the centre. Stopped has the inactive fill; at speed the active fill;
+/// accelerating fills the rotor circle and decelerating leaves it hollow,
+/// both in the moving colour; fault adds a cross.
+pub fn paint_turbo(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    state: TurboState,
+    theme: &Theme,
+) {
+    let device = &theme.color.viewport.device;
+    let r = size / 2.0;
+    let at = |v: Vec2| center + turn(v * r, rotate);
+    let (outline, fill, rotor) = match state {
+        TurboState::Stopped => (device.outline, device.inactive, device.inactive),
+        TurboState::Accelerating => (device.moving, device.inactive, device.moving),
+        TurboState::AtSpeed => (device.outline, device.active, device.active),
+        TurboState::Decelerating => (device.moving, device.inactive, device.inactive),
+        TurboState::Fault => (device.fault, device.inactive, device.inactive),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    painter.circle(center, r, fill, stroke);
+    let mirror = |v: Vec2| Vec2::new(-v.x, v.y);
+    painter.line_segment([at(FOOT), at(SHOULDER)], stroke);
+    painter.line_segment([at(mirror(FOOT)), at(mirror(SHOULDER))], stroke);
+    painter.circle(center, r * ROTOR, rotor, stroke);
+    painter.circle(center, r * HUB, fill, stroke);
+    if state == TurboState::Fault {
+        let cross = Vec2::splat(CROSS);
+        painter.line_segment([at(-cross), at(cross)], stroke);
+        painter.line_segment([at(mirror(cross)), at(-mirror(cross))], stroke);
     }
 }
 

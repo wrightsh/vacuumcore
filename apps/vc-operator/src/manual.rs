@@ -143,6 +143,9 @@ impl Manual {
                 DeviceStatus::Mfc(mfc) => {
                     icons::paint_mfc(&painter, center, size, place.rotate, mfc.state, theme);
                 }
+                DeviceStatus::TurboPump(pump) => {
+                    icons::paint_turbo(&painter, center, size, place.rotate, pump.state, theme);
+                }
                 _ => icons::paint(
                     &painter,
                     center,

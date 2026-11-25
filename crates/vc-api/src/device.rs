@@ -1,6 +1,6 @@
 use vc_device::{
-    GaugeState, GaugeStatus, MfcCommand, MfcStatus, TwoPositionCommand, TwoPositionStatus,
-    ValveCommand, ValveStatus,
+    GaugeState, GaugeStatus, MfcCommand, MfcStatus, TurboCommand, TurboStatus, TwoPositionCommand,
+    TwoPositionStatus, ValveCommand, ValveStatus,
 };
 
 use crate::SignalId;
@@ -22,6 +22,7 @@ pub enum DeviceKind {
     Valve,
     Gauge,
     Mfc,
+    TurboPump,
 }
 
 /// What a client may ask of a device. Each kind accepts some of these; see
@@ -36,6 +37,8 @@ pub enum DeviceCommand {
     /// Flow in the device's unit; zero is off. Clamped to the device's
     /// range by the cyclic task; not a finite number is rejected.
     SetFlow(f32),
+    Start,
+    Stop,
 }
 
 impl DeviceKind {
@@ -55,6 +58,11 @@ impl DeviceKind {
             DeviceKind::Gauge => &[],
             // The value of a command in this list means nothing.
             DeviceKind::Mfc => &[DeviceCommand::SetFlow(0.0), DeviceCommand::Reset],
+            DeviceKind::TurboPump => &[
+                DeviceCommand::Start,
+                DeviceCommand::Stop,
+                DeviceCommand::Reset,
+            ],
         }
     }
 
@@ -99,6 +107,7 @@ pub enum DeviceStatus {
     Valve(ValveStatus),
     Gauge(GaugeStatus),
     Mfc(MfcStatus),
+    TurboPump(TurboStatus),
 }
 
 impl DeviceStatus {
@@ -110,6 +119,7 @@ impl DeviceStatus {
             // Invalid or out of range is a reading, not a latched fault.
             DeviceStatus::Gauge(_) => false,
             DeviceStatus::Mfc(s) => s.fault.is_some(),
+            DeviceStatus::TurboPump(s) => s.fault.is_some(),
         }
     }
 
@@ -133,9 +143,7 @@ impl DeviceStatus {
                     DeviceCommand::Actuate => TwoPositionCommand::Actuate,
                     DeviceCommand::Return => TwoPositionCommand::Return,
                     DeviceCommand::Reset => TwoPositionCommand::Reset,
-                    DeviceCommand::Open | DeviceCommand::Close | DeviceCommand::SetFlow(_) => {
-                        return Some(NOT_THIS_KIND);
-                    }
+                    _ => return Some(NOT_THIS_KIND),
                 };
                 s.state.refusal(command)
             }
@@ -144,9 +152,7 @@ impl DeviceStatus {
                     DeviceCommand::Open => ValveCommand::Open,
                     DeviceCommand::Close => ValveCommand::Close,
                     DeviceCommand::Reset => ValveCommand::Reset,
-                    DeviceCommand::Actuate | DeviceCommand::Return | DeviceCommand::SetFlow(_) => {
-                        return Some(NOT_THIS_KIND);
-                    }
+                    _ => return Some(NOT_THIS_KIND),
                 };
                 s.state.refusal(command)
             }
@@ -155,6 +161,15 @@ impl DeviceStatus {
                 let command = match command {
                     DeviceCommand::SetFlow(v) => MfcCommand::SetFlow(v),
                     DeviceCommand::Reset => MfcCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.state.refusal(command)
+            }
+            DeviceStatus::TurboPump(s) => {
+                let command = match command {
+                    DeviceCommand::Start => TurboCommand::Start,
+                    DeviceCommand::Stop => TurboCommand::Stop,
+                    DeviceCommand::Reset => TurboCommand::Reset,
                     _ => return Some(NOT_THIS_KIND),
                 };
                 s.state.refusal(command)
@@ -197,6 +212,16 @@ impl DeviceStatus {
                 elapsed: None,
                 timeout: None,
                 last_settle: None,
+            }),
+            DeviceKind::TurboPump => DeviceStatus::TurboPump(TurboStatus {
+                state: vc_device::TurboState::Stopped,
+                fault: None,
+                output: false,
+                at_speed: None,
+                accelerating: None,
+                elapsed: None,
+                timeout: None,
+                last_accel: None,
             }),
         }
     }

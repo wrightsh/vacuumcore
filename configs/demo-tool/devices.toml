@@ -94,3 +94,14 @@ settle_ms = 300
 settle_timeout_ms = 5000
 deviation_ms = 1000
 on_fault = "zero"
+
+[[device]]
+name = "tmp"
+system = "chamber"
+type = "turbo_pump"
+output = "do.ch5"
+at_speed_input = "di.ch7"
+accelerating_input = "di.ch8"
+accel_timeout_ms = 15000
+rundown_ms = 5000
+on_fault = "off"

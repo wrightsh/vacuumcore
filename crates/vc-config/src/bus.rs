@@ -82,6 +82,20 @@ pub struct SimActuator {
     pub travel_ms: u32,
 }
 
+/// Simulator model of a turbo pump on a digital output. While the output
+/// is on it spins up over `accel_ms`, while off it spins down over
+/// `rundown_ms`. At speed is on at full speed; accelerating is on while
+/// the output is on and it is below full speed. Indices are into
+/// [`ResolvedBus::signals`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SimPump {
+    pub output: usize,
+    pub at_speed_input: usize,
+    pub accelerating_input: Option<usize>,
+    pub accel_ms: u32,
+    pub rundown_ms: u32,
+}
+
 /// Simulator only: an input with no model behind it reads this raw value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimInput {
@@ -100,10 +114,24 @@ pub struct ResolvedBus {
     pub signals: Vec<ResolvedSignal>,
     pub sim_links: Vec<SimLink>,
     pub sim_actuators: Vec<SimActuator>,
+    pub sim_pumps: Vec<SimPump>,
     pub sim_inputs: Vec<SimInput>,
 }
 
 impl ResolvedBus {
+    /// Some simulator model or link already drives input `signal`.
+    fn driven(&self, signal: usize) -> bool {
+        self.sim_links.iter().any(|l| l.to == signal)
+            || self
+                .sim_actuators
+                .iter()
+                .any(|a| a.actuated_input == signal || a.rest_input == signal)
+            || self
+                .sim_pumps
+                .iter()
+                .any(|p| p.at_speed_input == signal || p.accelerating_input == Some(signal))
+    }
+
     /// Index of the signal called `name`.
     pub fn signal(&self, name: &str) -> Option<usize> {
         self.signals.iter().position(|s| s.name == name)
@@ -153,6 +181,8 @@ struct RawSim {
     #[serde(default)]
     actuator: Vec<RawActuator>,
     #[serde(default)]
+    pump: Vec<RawPump>,
+    #[serde(default)]
     input: Vec<RawSimInput>,
 }
 
@@ -161,6 +191,16 @@ struct RawSim {
 struct RawSimInput {
     signal: String,
     raw: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPump {
+    output: String,
+    at_speed_input: String,
+    accelerating_input: Option<String>,
+    accel_ms: u32,
+    rundown_ms: u32,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +262,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         signals: Vec::new(),
         sim_links: Vec::new(),
         sim_actuators: Vec::new(),
+        sim_pumps: Vec::new(),
         sim_inputs: Vec::new(),
     };
 
@@ -417,6 +458,54 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         });
     }
 
+    for p in raw.sim.pump {
+        let at = format!("sim pump on `{}`", p.output);
+        let find = |key: &str, name: &str, dir: Direction| {
+            let idx = bus
+                .signal(name)
+                .ok_or_else(|| format!("{at}: `{key}`: there is no signal `{name}`"))?;
+            let sig = &bus.signals[idx];
+            if sig.kind() != SignalKind::Digital || sig.direction != dir {
+                let want = if dir == Direction::Output {
+                    "output"
+                } else {
+                    "input"
+                };
+                return Err(format!("{at}: `{key}`: `{name}` must be a digital {want}"));
+            }
+            Ok(idx)
+        };
+        let output = find("output", &p.output, Direction::Output)?;
+        let at_speed_input = find("at_speed_input", &p.at_speed_input, Direction::Input)?;
+        let accelerating_input = match &p.accelerating_input {
+            Some(name) => Some(find("accelerating_input", name, Direction::Input)?),
+            None => None,
+        };
+        if p.accel_ms == 0 || p.rundown_ms == 0 {
+            return Err(format!(
+                "{at}: `accel_ms` and `rundown_ms` must be at least 1"
+            ));
+        }
+        if accelerating_input == Some(at_speed_input) {
+            return Err(format!("{at}: the two inputs must differ"));
+        }
+        for input in std::iter::once(at_speed_input).chain(accelerating_input) {
+            if bus.driven(input) {
+                return Err(format!(
+                    "{at}: `{}` already has a source",
+                    bus.signals[input].name
+                ));
+            }
+        }
+        bus.sim_pumps.push(SimPump {
+            output,
+            at_speed_input,
+            accelerating_input,
+            accel_ms: p.accel_ms,
+            rundown_ms: p.rundown_ms,
+        });
+    }
+
     for i in raw.sim.input {
         let at = format!("sim input `{}`", i.signal);
         let signal = bus
@@ -430,13 +519,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         if !(lo..=hi).contains(&i.raw) {
             return Err(format!("{at}: raw {} is outside {lo} to {hi}", i.raw));
         }
-        let driven = bus.sim_links.iter().any(|l| l.to == signal)
-            || bus
-                .sim_actuators
-                .iter()
-                .any(|a| a.actuated_input == signal || a.rest_input == signal)
-            || bus.sim_inputs.iter().any(|o| o.signal == signal);
-        if driven {
+        if bus.driven(signal) || bus.sim_inputs.iter().any(|o| o.signal == signal) {
             return Err(format!("{at}: the signal already has a source"));
         }
         bus.sim_inputs.push(SimInput { signal, raw: i.raw });

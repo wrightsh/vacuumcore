@@ -597,6 +597,53 @@ The output is within 10 mV of its setpoint, and the readback is 0.1 to
 the loopback, as the wire has no lag of its own. No bus losses or rejected
 commands. One run.
 
+### Turbo pump (Goal 4 step 4.9)
+
+Date 2026-11-24, Debian 13 machine. Bus file `configs/bench.toml`, device
+file `configs/bench-turbo-devices.toml` (acceleration timeout 5 s, rundown
+2 s, 50 ms input filter). `do.ch4` is the start output (its LED); the test
+plays the pump's contacts through `relay.ch2` to `di.ch6` (at speed) and
+`relay.ch3` to `di.ch7` (accelerating).
+
+```
+cargo test --release -p vc-bench --features igh --test bench_turbo \
+    -- --ignored --test-threads 1 --nocapture
+```
+
+| Step | Result |
+|---|---|
+| Start, accelerating played for 1 s, then at speed | AtSpeed; reached speed in 1.040 to 1.050 s |
+| Stop | output off, Stopped after a 2.00 s rundown |
+| At speed released while at speed | SpeedLost, output off |
+| Accelerating held, at speed never played | AccelTimeout at 5.00 s, output off |
+| Both contacts on | InputConflict |
+
+Eight runs:
+
+- **Run 1 failed, and found a bug.** Reset in the cycle after the relays were
+  switched off faulted the pump again at once (InputConflict). The relay
+  contacts take a few cycles to open, and the conflict was still timed from
+  before the fault. Reset now restarts the filter (D46).
+- **Run 2 failed once, not reproduced since.** During the acceleration-timeout
+  step it faulted IoInvalid instead. The EL1008 has no channel fault bits, so
+  on this bus that means the task declared the bus lost: three cycles without
+  complete process data. Neither the kernel log nor the bus-loss count was
+  captured. The test now fails at the first step after a bus loss, naming it
+  and printing the bus state.
+- **Runs 3 to 8 passed every step,** with no bus losses or rejected commands.
+- **Four further attempts failed before the bus was opened.** One printed
+  "Failed to reserve master: Device or resource busy" (`RequestMaster`):
+  another process held the master at that moment. No process had it open
+  afterwards, so the holder had exited. The other three, between runs 3 and
+  4 and from a different shell, ended the same way in 0.00 s, most likely
+  for the same reason.
+- **No frames were lost on the wire.** `ethercat master` afterwards showed
+  0 lost frames in about 10 million. If run 2 was a bus loss, it was a
+  working-counter mismatch rather than lost frames.
+
+If the bus loss in run 2 comes back, capture `sudo dmesg | grep -i ethercat`
+straight after, and note whether it coincides with a relay switching.
+
 ### Open issue: rare segfault at panel startup
 
 2026-11-17: `vc-bench --backend igh --rt` crashed with "Segmentation
