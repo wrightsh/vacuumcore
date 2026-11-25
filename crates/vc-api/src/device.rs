@@ -1,6 +1,6 @@
 use vc_device::{
-    GaugeState, GaugeStatus, MfcCommand, MfcStatus, TurboCommand, TurboStatus, TwoPositionCommand,
-    TwoPositionStatus, ValveCommand, ValveStatus,
+    GaugeState, GaugeStatus, MfcCommand, MfcStatus, RfCommand, RfMode, RfStatus, TurboCommand,
+    TurboStatus, TwoPositionCommand, TwoPositionStatus, ValveCommand, ValveStatus,
 };
 
 use crate::SignalId;
@@ -23,6 +23,7 @@ pub enum DeviceKind {
     Gauge,
     Mfc,
     TurboPump,
+    RfGenerator,
 }
 
 /// What a client may ask of a device. Each kind accepts some of these; see
@@ -39,6 +40,33 @@ pub enum DeviceCommand {
     SetFlow(f32),
     Start,
     Stop,
+    /// Watts; stored while RF is off. Clamped to the device's range; not a
+    /// finite number is rejected.
+    SetPower(f32),
+    RfOn,
+    RfOff,
+    /// Forward or load regulation, for an RF generator whose mode is
+    /// selectable; only while RF is off.
+    SetMode(RfMode),
+}
+
+impl DeviceCommand {
+    /// The value of a command that takes one.
+    pub fn value(self) -> Option<f32> {
+        match self {
+            DeviceCommand::SetFlow(v) | DeviceCommand::SetPower(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// The same command with `value`, for a command that takes one.
+    pub fn with_value(self, value: f32) -> Self {
+        match self {
+            DeviceCommand::SetFlow(_) => DeviceCommand::SetFlow(value),
+            DeviceCommand::SetPower(_) => DeviceCommand::SetPower(value),
+            other => other,
+        }
+    }
 }
 
 impl DeviceKind {
@@ -61,6 +89,14 @@ impl DeviceKind {
             DeviceKind::TurboPump => &[
                 DeviceCommand::Start,
                 DeviceCommand::Stop,
+                DeviceCommand::Reset,
+            ],
+            DeviceKind::RfGenerator => &[
+                DeviceCommand::SetPower(0.0),
+                DeviceCommand::RfOn,
+                DeviceCommand::RfOff,
+                DeviceCommand::SetMode(RfMode::Forward),
+                DeviceCommand::SetMode(RfMode::Load),
                 DeviceCommand::Reset,
             ],
         }
@@ -108,6 +144,7 @@ pub enum DeviceStatus {
     Gauge(GaugeStatus),
     Mfc(MfcStatus),
     TurboPump(TurboStatus),
+    RfGenerator(RfStatus),
 }
 
 impl DeviceStatus {
@@ -120,6 +157,7 @@ impl DeviceStatus {
             DeviceStatus::Gauge(_) => false,
             DeviceStatus::Mfc(s) => s.fault.is_some(),
             DeviceStatus::TurboPump(s) => s.fault.is_some(),
+            DeviceStatus::RfGenerator(s) => s.fault.is_some(),
         }
     }
 
@@ -174,6 +212,27 @@ impl DeviceStatus {
                 };
                 s.state.refusal(command)
             }
+            DeviceStatus::RfGenerator(s) => {
+                let command = match command {
+                    DeviceCommand::SetPower(v) => RfCommand::SetPower(v),
+                    DeviceCommand::RfOn => RfCommand::RfOn,
+                    DeviceCommand::RfOff => RfCommand::RfOff,
+                    DeviceCommand::SetMode(m) => RfCommand::SetMode(m),
+                    DeviceCommand::Reset => RfCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.state.refusal(command, s.selectable, s.mode)
+            }
+        }
+    }
+
+    /// The setpoint a device holds, for one with a command that takes a
+    /// value.
+    pub fn setpoint(&self) -> Option<f32> {
+        match self {
+            DeviceStatus::Mfc(s) => Some(s.setpoint),
+            DeviceStatus::RfGenerator(s) => Some(s.setpoint),
+            _ => None,
         }
     }
 
@@ -222,6 +281,23 @@ impl DeviceStatus {
                 elapsed: None,
                 timeout: None,
                 last_accel: None,
+            }),
+            DeviceKind::RfGenerator => DeviceStatus::RfGenerator(RfStatus {
+                state: vc_device::RfState::Off,
+                fault: None,
+                rf_on: false,
+                setpoint: 0.0,
+                mode: RfMode::Forward,
+                selectable: false,
+                forward: None,
+                reflected: None,
+                rf_status: None,
+                ac_on: None,
+                overtemp: None,
+                at_limit: None,
+                elapsed: None,
+                timeout: None,
+                last_ramp: None,
             }),
         }
     }

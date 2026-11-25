@@ -1,0 +1,30 @@
+# An RF generator on the bench (Goal 4 step 4.10), for use with
+# configs/bench-rf.toml. There is no real generator: the analog loopback
+# plays forward power, ao.reflected_play plays reflected power, and the
+# relays play the status contacts. RF on (do.ch5) drives an LED only.
+
+[[device]]
+name = "rf1"
+type = "rf_generator"
+rf_on = "do.ch5"
+setpoint = "ao.setpoint"
+forward = "ai.forward"
+reflected = "ai.reflected"
+rf_status = "di.ch5"
+ac_on = "di.ch6"
+overtemp = "di.ch7"
+at_limit = "di.ch8"
+# A selectable regulation mode: do.ch6 (an LED) on selects load power.
+regulation = "selectable"
+regulation_output = "do.ch6"
+# regulation_load_level = "off"   # if off selects load instead
+# active_low = ["overtemp"]    # for an input that reads 0 when asserted
+min_power = 6.25
+max_power = 1250.0
+tolerance_pct = 2.0
+min_tolerance_w = 5.0
+ramp_timeout_ms = 3000
+deviation_ms = 1000
+reflected_limit_w = 100.0
+reflected_ms = 500
+# input_filter_ms = 50

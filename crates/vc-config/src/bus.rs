@@ -96,6 +96,23 @@ pub struct SimPump {
     pub rundown_ms: u32,
 }
 
+/// Simulator model of an RF generator. While `rf_on` is on, forward power
+/// follows the setpoint with a first-order lag of `lag_ms`; while off it
+/// falls the same way. Reflected power is `reflected_pct` % of forward, and
+/// RF status is on while `rf_on` is. Analog values cross through the
+/// terminals' electrical scales, as a link's do. Indices are into
+/// [`ResolvedBus::signals`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimRf {
+    pub rf_on: usize,
+    pub setpoint: usize,
+    pub forward: usize,
+    pub reflected: Option<usize>,
+    pub rf_status: Option<usize>,
+    pub reflected_pct: f32,
+    pub lag_ms: u32,
+}
+
 /// Simulator only: an input with no model behind it reads this raw value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimInput {
@@ -115,6 +132,7 @@ pub struct ResolvedBus {
     pub sim_links: Vec<SimLink>,
     pub sim_actuators: Vec<SimActuator>,
     pub sim_pumps: Vec<SimPump>,
+    pub sim_rf: Vec<SimRf>,
     pub sim_inputs: Vec<SimInput>,
 }
 
@@ -130,6 +148,9 @@ impl ResolvedBus {
                 .sim_pumps
                 .iter()
                 .any(|p| p.at_speed_input == signal || p.accelerating_input == Some(signal))
+            || self.sim_rf.iter().any(|g| {
+                g.forward == signal || g.reflected == Some(signal) || g.rf_status == Some(signal)
+            })
     }
 
     /// Index of the signal called `name`.
@@ -183,6 +204,8 @@ struct RawSim {
     #[serde(default)]
     pump: Vec<RawPump>,
     #[serde(default)]
+    rf: Vec<RawRf>,
+    #[serde(default)]
     input: Vec<RawSimInput>,
 }
 
@@ -191,6 +214,20 @@ struct RawSim {
 struct RawSimInput {
     signal: String,
     raw: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRf {
+    rf_on: String,
+    setpoint: String,
+    forward: String,
+    reflected: Option<String>,
+    rf_status: Option<String>,
+    #[serde(default)]
+    reflected_pct: f32,
+    #[serde(default)]
+    lag_ms: u32,
 }
 
 #[derive(Deserialize)]
@@ -263,6 +300,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         sim_links: Vec::new(),
         sim_actuators: Vec::new(),
         sim_pumps: Vec::new(),
+        sim_rf: Vec::new(),
         sim_inputs: Vec::new(),
     };
 
@@ -503,6 +541,62 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
             accelerating_input,
             accel_ms: p.accel_ms,
             rundown_ms: p.rundown_ms,
+        });
+    }
+
+    for g in raw.sim.rf {
+        let at = format!("sim rf on `{}`", g.rf_on);
+        let find = |key: &str, name: &str, dir: Direction, kind: SignalKind| {
+            let idx = bus
+                .signal(name)
+                .ok_or_else(|| format!("{at}: `{key}`: there is no signal `{name}`"))?;
+            let sig = &bus.signals[idx];
+            if sig.kind() != kind || sig.direction != dir {
+                let want = match (kind, dir) {
+                    (SignalKind::Digital, Direction::Output) => "a digital output",
+                    (SignalKind::Digital, Direction::Input) => "a digital input",
+                    (SignalKind::Analog, Direction::Output) => "an analog output",
+                    (SignalKind::Analog, Direction::Input) => "an analog input",
+                };
+                return Err(format!("{at}: `{key}`: `{name}` must be {want}"));
+            }
+            Ok(idx)
+        };
+        let rf_on = find("rf_on", &g.rf_on, Direction::Output, SignalKind::Digital)?;
+        let setpoint = find(
+            "setpoint",
+            &g.setpoint,
+            Direction::Output,
+            SignalKind::Analog,
+        )?;
+        let forward = find("forward", &g.forward, Direction::Input, SignalKind::Analog)?;
+        let reflected = match &g.reflected {
+            Some(n) => Some(find("reflected", n, Direction::Input, SignalKind::Analog)?),
+            None => None,
+        };
+        let rf_status = match &g.rf_status {
+            Some(n) => Some(find("rf_status", n, Direction::Input, SignalKind::Digital)?),
+            None => None,
+        };
+        if !(g.reflected_pct.is_finite() && (0.0..=100.0).contains(&g.reflected_pct)) {
+            return Err(format!("{at}: `reflected_pct` must be 0 to 100"));
+        }
+        for input in [Some(forward), reflected, rf_status].into_iter().flatten() {
+            if bus.driven(input) {
+                return Err(format!(
+                    "{at}: `{}` already has a source",
+                    bus.signals[input].name
+                ));
+            }
+        }
+        bus.sim_rf.push(SimRf {
+            rf_on,
+            setpoint,
+            forward,
+            reflected,
+            rf_status,
+            reflected_pct: g.reflected_pct,
+            lag_ms: g.lag_ms,
         });
     }
 

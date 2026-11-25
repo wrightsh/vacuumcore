@@ -649,6 +649,59 @@ step 4.3).**
   bench the hardware test plays the two contacts through `relay.ch2` and
   `relay.ch3`.
 
+**D47 (2026-11-25) — RF generator (Goal 4 step 4.10).**
+- Settled with the operator:
+  - Tolerance is `tolerance_pct` of the setpoint, never tighter than
+    `min_tolerance_w`, so it works at 1250 W and at 20 W alike.
+  - Forward power out of tolerance for `deviation_ms` while `On` is a
+    `PowerDeviation` fault, which the plan did not have.
+  - `SetPower` while off only stores the setpoint. Every fault and Reset
+    set it back to 0 W, so RF never comes back at an old power without the
+    operator setting it again. (At first `RfOn` was refused until a power
+    was given; see D48.)
+  - A new `SetPower` while on ramps again with a fresh timeout.
+- Every fault switches RF off and zeroes the setpoint, and so do RF off,
+  "All off", bus loss, shutdown, and dropping the task. There is no
+  `on_fault`; the device file refuses one.
+- A ramp completes on the first cycle forward power is within tolerance
+  with RF status (if wired) asserted; it has no settle time. RF status lost,
+  AC not on, and overtemperature ride out `input_filter_ms` (default 50).
+  Reflected power has its own time, `reflected_ms`.
+- `Overtemp` faults in any state, so it is seen before RF is asked for.
+  `NotReady`, `RfLost`, `ReflectedHigh`, `PowerDeviation`, and `IoInvalid`
+  apply only with RF on. `at_limit` is shown, not acted on.
+- `active_low` is one list naming the inverted status inputs, rather than
+  a key per input; naming one that is not wired is an error.
+- The cyclic task's device record grew to two outputs (RF on and the
+  analog setpoint) and six inputs, each with its own scale and inversion.
+- The simulator's model is `[[sim.rf]]`. The demo chamber has an RF
+  generator on three more simulated terminals (an EL4002, an EL3062, and an
+  EL1008). On the bench, `configs/bench-rf.toml` scales the analog
+  loopbacks in watts, and the relays play all four status contacts; the
+  forward-power loopback shows each fault zeroing the setpoint on the wire.
+- There is no RF generator icon in the operator's OTC_Icons set, so the
+  icon is the AC source symbol.
+
+**D48 (2026-11-25) — RF generator: 0 W and the regulation mode (Goal 4
+step 4.10).** At the operator's request:
+- 0 W is a real setpoint. The setpoint starts at 0 W, `RfOn` at 0 W is
+  `On` at zero output, and the "set a power first" rule is gone. A value
+  between 0 and `min_power` is raised to `min_power`. RF status is
+  expected (for the ramp and for `RfLost`) only above 0 W, since a
+  generator at 0 W does not report RF power present. The tray and bench
+  panel fields run from 0 W.
+- `regulation` in the device file: `"forward"` (the default; pin 8 left
+  open on an RFG), `"load"`, or `"selectable"`, where a digital output,
+  `regulation_output`, selects load regulation, as an Advanced Energy
+  Paramount allows. `regulation_load_level = "off"` inverts it.
+- Settled with the operator: a selectable mode switches only while RF is
+  off (`SetMode` is refused otherwise, with "switch RF off first"); it
+  starts at forward and goes back to forward on a fault or Reset; in load
+  mode the power monitor input, which the generator switches to delivered
+  power, is the value compared with the setpoint.
+- `SetMode` appears in a device's commands only when its regulation is
+  selectable. The cyclic task's device record grew to three outputs.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

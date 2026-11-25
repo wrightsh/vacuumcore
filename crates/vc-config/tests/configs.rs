@@ -45,7 +45,7 @@ fn the_demo_tool_files_on_disk_resolve() {
         vc_config::resolve_layout("layout.toml", &read("layout.toml"), &devices).expect("layout");
     let titles: Vec<_> = devices.systems.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(titles, ["Chamber", "Gas box"]);
-    assert_eq!(devices.devices.len(), 8);
+    assert_eq!(devices.devices.len(), 9);
     assert!(layout.warnings.is_empty());
 }
 
@@ -104,6 +104,7 @@ fn every_bench_file_sets_the_el4002_watchdog_to_zero_volts() {
         "bench.toml",
         "bench-sccm.toml",
         "bench-mfc.toml",
+        "bench-rf.toml",
         "bench-tc-j.toml",
     ] {
         let bus = load(name);

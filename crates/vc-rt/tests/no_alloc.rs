@@ -223,3 +223,55 @@ fn a_cycle_with_a_turbo_pump_does_not_allocate() {
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
 }
+
+/// An RF generator in the cycle: setpoints, RF on and off, a fault, Reset.
+#[test]
+fn a_cycle_with_an_rf_generator_does_not_allocate() {
+    use vc_api::{DeviceCommand, DeviceId, OutputMode};
+    use vc_config::{BENCH_RF_CONFIG, BENCH_RF_DEVICES, resolve_devices};
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bench-rf.toml", BENCH_RF_CONFIG, &catalogue).unwrap();
+    let devices = resolve_devices("rf.toml", BENCH_RF_DEVICES, &bus).unwrap();
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let relay = |n: u8| {
+        client
+            .description()
+            .signal(&format!("relay.ch{n}"))
+            .unwrap()
+    };
+    let (status, ac) = (relay(1), relay(2));
+
+    let before = violation_count();
+    for cycle in 0..800u32 {
+        let device = |command| Command::Device {
+            device: DeviceId(0),
+            command,
+        };
+        let set = |signal, on| Command::SetDigital {
+            signal,
+            mode: OutputMode::Manual { on },
+        };
+        let command = match cycle % 200 {
+            0 => Some(set(ac, true)),
+            1 => Some(device(DeviceCommand::SetPower((cycle % 9) as f32 * 100.0))),
+            2 => Some(device(DeviceCommand::RfOn)),
+            10 => Some(set(status, true)),
+            60 => Some(set(status, false)),
+            120 => Some(device(DeviceCommand::Reset)),
+            150 => Some(device(DeviceCommand::RfOff)),
+            _ => None,
+        };
+        if let Some(command) = command {
+            client.send(command).unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|commands, snapshot| {
+                task.step(commands, CycleStats::default(), snapshot);
+            });
+        });
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+}

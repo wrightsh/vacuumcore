@@ -72,6 +72,18 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
                 None => "reached speed in —".to_owned(),
             },
         ),
+        DeviceStatus::RfGenerator(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| format!("{f:?}")),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.rf_on,
+            match s.last_ramp {
+                Some(d) => format!("ramped in {} s", secs(d)),
+                None => "ramped in —".to_owned(),
+            },
+        ),
         DeviceStatus::Mfc(s) => (
             format!("{:?}", s.state),
             s.fault.map(|f| format!("{f:?}")),
@@ -186,6 +198,20 @@ fn three_figures(v: f32) -> String {
 /// MFC: flow and setpoint, `98.4 / 100.0 sccm`, with `—` for a flow that
 /// cannot be read. `unit` is the unit the device reports in.
 pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -> Option<String> {
+    if let DeviceStatus::RfGenerator(s) = status {
+        let power = |p: Option<f32>| p.map_or("—".to_owned(), |p| format!("{p:.0}"));
+        let what = match s.mode {
+            vc_device::RfMode::Forward => "fwd",
+            vc_device::RfMode::Load => "load",
+        };
+        let text = format!(
+            "{what} {} / {:.0} {unit}, refl {} {unit}",
+            power(s.forward),
+            s.setpoint,
+            power(s.reflected)
+        );
+        return Some(text);
+    }
     if let DeviceStatus::Mfc(s) = status {
         let text = format!("{} / {:.1} {unit}", flow_number(s.flow), s.setpoint);
         return Some(text.trim_end().to_owned());
@@ -235,6 +261,11 @@ pub fn command_label(command: DeviceCommand) -> &'static str {
         DeviceCommand::SetFlow(_) => "Set flow",
         DeviceCommand::Start => "Start",
         DeviceCommand::Stop => "Stop",
+        DeviceCommand::SetPower(_) => "Set power",
+        DeviceCommand::RfOn => "RF on",
+        DeviceCommand::RfOff => "RF off",
+        DeviceCommand::SetMode(vc_device::RfMode::Forward) => "Regulate forward",
+        DeviceCommand::SetMode(vc_device::RfMode::Load) => "Regulate load",
     }
 }
 

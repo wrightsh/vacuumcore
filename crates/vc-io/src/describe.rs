@@ -1,6 +1,6 @@
 use vc_api::{
-    DeviceDescription, DeviceId, DeviceKind, Direction, IoDescription, SignalDescription, SignalId,
-    SignalKind, SlaveDescription, SystemDescription,
+    DeviceCommand, DeviceDescription, DeviceId, DeviceKind, Direction, IoDescription,
+    SignalDescription, SignalId, SignalKind, SlaveDescription, SystemDescription,
 };
 use vc_config::{DeviceSpec, ResolvedBus, ResolvedDevices};
 
@@ -37,11 +37,16 @@ pub fn describe_with_devices(bus: &ResolvedBus, devices: &ResolvedDevices) -> Io
                     DeviceSpec::Gauge { .. } => DeviceKind::Gauge,
                     DeviceSpec::Mfc { .. } => DeviceKind::Mfc,
                     DeviceSpec::TurboPump { .. } => DeviceKind::TurboPump,
+                    DeviceSpec::RfGenerator { .. } => DeviceKind::RfGenerator,
                 };
                 let (unit, range) = match &d.spec {
                     DeviceSpec::Gauge { unit, .. } => (unit.name().to_owned(), None),
                     DeviceSpec::Mfc { unit, config, .. } => {
                         (unit.clone(), Some((0.0, config.full_scale)))
+                    }
+                    // 0 W is a setpoint too.
+                    DeviceSpec::RfGenerator { unit, config, .. } => {
+                        (unit.clone(), Some((0.0, config.max_power)))
                     }
                     _ => (String::new(), None),
                 };
@@ -50,7 +55,22 @@ pub fn describe_with_devices(bus: &ResolvedBus, devices: &ResolvedDevices) -> Io
                     kind,
                     unit,
                     range,
-                    commands: kind.commands().to_vec(),
+                    commands: kind
+                        .commands()
+                        .iter()
+                        .copied()
+                        .filter(|c| {
+                            // Only a selectable regulation offers its modes.
+                            !matches!(c, DeviceCommand::SetMode(_))
+                                || matches!(
+                                    &d.spec,
+                                    DeviceSpec::RfGenerator {
+                                        mode_output: Some(_),
+                                        ..
+                                    }
+                                )
+                        })
+                        .collect(),
                     signals: d
                         .signals()
                         .into_iter()
