@@ -13,6 +13,7 @@ igh = ["vc-host/igh"]
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
 eframe.workspace = true
 pollster.workspace = true
 rfd.workspace = true

@@ -97,12 +97,13 @@ themes/                 light.json, dark.json (compiled into the binary)
   count of devices currently in Alarms.
 - **Status bar.** Bus state, cycle rate, overruns, rejected commands, the
   tool's name, the active theme.
-- **Settings.** Theme picker, import, export, reload; pressure display.
+- **Settings.** Theme picker, import, export, reload; pressure display;
+  what an MFC's icon shows (flow and setpoint, or flow only).
 - **Run** and **Recipe** are placeholders in this goal: the tab exists and
   says which goal fills it.
 - **Alarms** lists the devices that need attention right now: those in
   `Fault`, and gauges with no valid reading. Columns: device, system,
-  cause, time, and a Reset button for a fault. An invalid gauge has no
+  cause, the time of day the alarm began, and a Reset button for a fault. An invalid gauge has no
   Reset; it leaves the list by itself when its input is valid again. It is
   a live view of the snapshot. History and acknowledgement are Goal 6.
 
@@ -143,8 +144,9 @@ bench panel's rows. Top to bottom:
 
 1. Name, kind, system.
 2. State, and the fault cause when faulted.
-3. Timing. While a timed state is running: elapsed and timeout, with a
-   progress bar. Otherwise the last transition times.
+3. Timing, as text. While a timed state is running: elapsed and timeout.
+   Otherwise the last transition times. (A progress bar was tried and
+   removed at the operator's request, D45.)
 4. Values, for analog devices: setpoint, readback, unit.
 5. Commands. One button per command the device accepts. A command that
    takes a value has a number field beside its button and is sent on the
@@ -420,9 +422,38 @@ that its position is assumed, not sensed.
   `tolerance` of the setpoint for `settle_ms`, and the device reports the
   settling time. `settle_timeout_ms` without that is `SettleTimeout`.
 - In `Controlling`, a readback outside tolerance for longer than
-  `deviation_ms` is a `Deviation` fault.
-- `on_fault`: `"zero"` or `"hold"`.
-- Config: signals, full scale and unit, tolerance, the three times.
+  `deviation_ms` is a `Deviation` fault. A new non-zero setpoint goes back
+  to `Settling`.
+- An invalid readback while flowing is an `IoInvalid` fault; while idle it
+  only shows as no flow.
+- `on_fault`: `"zero"` (the default) or `"hold"`. Bus loss zeroes the
+  setpoint either way. Reset leaves the MFC `Idle` at zero.
+- Config: `setpoint` (analog output) and `flow` (analog input), both scaled
+  in flow units in the bus file; `full_scale`; `tolerance_pct`, in % of
+  full scale; `settle_ms`, `settle_timeout_ms`, `deviation_ms`; `unit`
+  (default: the scale's).
+
+```toml
+[[device]]
+name = "mfc_ar"
+system = "gasbox"
+type = "mfc"
+setpoint = "ao.ar_setpoint"
+flow = "ai_mfc.ar_flow"
+full_scale = 200.0             # sccm; a setpoint is clamped to 0..full_scale
+tolerance_pct = 2.0            # of full scale: here ±4 sccm
+settle_ms = 300
+settle_timeout_ms = 5000
+deviation_ms = 1000
+on_fault = "zero"              # or "hold"
+```
+
+- The icon is a box with a flow arrow: inactive fill idle, the moving
+  colour while settling, the active fill controlling, a cross in fault.
+  The reading is flow over setpoint, `98.4 / 100.0 sccm`. The tray has a
+  setpoint field beside Set flow, sent on the button or Enter; it shows the
+  device's setpoint until edited. Flow off sends a setpoint of zero and is
+  disabled while the MFC is idle.
 
 **Turbo pump.** One digital output (start), two digital inputs (at speed,
 accelerating).
@@ -526,7 +557,8 @@ One model per device type, configured next to the existing links, so the
 demo tool behaves plausibly with no hardware:
 
 - valve: the Goal 3 actuator model
-- MFC: readback follows setpoint with a first-order lag
+- MFC: readback follows setpoint with a first-order lag, an analog
+  `[[sim.link]]` with `lag_ms` (its time constant)
 - turbo pump: accelerating on while spinning up, at speed after a set time
 - RF generator: forward follows setpoint while RF is on; reflected is a
   set fraction of forward
@@ -595,7 +627,8 @@ goal.
   tray, pressure display, and an alarm while invalid (D40 to D42).
   *Check:* unit tests including the log conversion at known points;
   the icon follows a simulated value; bench check through `ao.ch2`.
-- [ ] **4.8 MFC.** As 4.7.
+- [x] **4.8 MFC.** Done 2026-11-24; bench-checked with a meter and checked
+  on screen (D43 to D45). As 4.7.
   *Check:* unit tests for settling, the reported settling time, both
   faults, and both `on_fault` settings; setpoint entry from the tray;
   bench check on the loopback with a meter on the output.

@@ -64,6 +64,10 @@ impl ResolvedSignal {
 pub struct SimLink {
     pub from: usize,
     pub to: usize,
+    /// For an analog link, the time constant of a first-order lag in ms, so
+    /// the input follows like an MFC's flow follows its setpoint; 0 follows
+    /// at once.
+    pub lag_ms: u32,
 }
 
 /// Simulator model of a two-position actuator on a digital output. While
@@ -173,6 +177,8 @@ struct RawActuator {
 struct RawLink {
     from: String,
     to: String,
+    #[serde(default)]
+    lag_ms: u32,
 }
 
 /// Parse a bus file and check it against `catalogue`. `file` is used in
@@ -354,7 +360,14 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         if bus.sim_links.iter().any(|l| l.to == to) {
             return Err(format!("{at}: `{}` already has a source", link.to));
         }
-        bus.sim_links.push(SimLink { from, to });
+        if link.lag_ms > 0 && f.kind() != SignalKind::Analog {
+            return Err(format!("{at}: `lag_ms` applies only to an analog link"));
+        }
+        bus.sim_links.push(SimLink {
+            from,
+            to,
+            lag_ms: link.lag_ms,
+        });
     }
 
     for a in raw.sim.actuator {

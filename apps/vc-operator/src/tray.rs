@@ -1,7 +1,7 @@
 //! The tray: everything about the selected device, built from its
 //! description and status.
 
-use eframe::egui::{Button, CollapsingHeader, Grid, ProgressBar, RichText, Ui};
+use eframe::egui::{Button, CollapsingHeader, DragValue, Grid, Key, RichText, Ui};
 use vc_api::{
     DeviceCommand, DeviceId, DeviceKind, Direction, IoDescription, SignalId, SignalKind, Snapshot,
 };
@@ -33,6 +33,7 @@ pub fn show(
         DeviceKind::Valve => "Valve",
         DeviceKind::TwoPosition => "Two-position device",
         DeviceKind::Gauge => "Pressure gauge",
+        DeviceKind::Mfc => "Mass flow controller",
     });
     if let Some(system) = system {
         ui.weak(format!("System: {}", system.title));
@@ -55,13 +56,13 @@ pub fn show(
         }
     }
 
-    // A value for a device that has one. Otherwise timing: the bar and both
-    // lines are always there, so nothing below them moves when a timer
-    // starts or ends.
+    // A value for a device that has one, then timing for a device that is
+    // timed, as text: both lines are always there, so nothing below them
+    // moves when a timer starts or ends.
     if let Some(value) = vc_panel::value_text(status, &info.unit, pressure) {
         ui.label(RichText::new(value).size(theme.font.value));
-    } else {
-        ui.add(ProgressBar::new(text.progress.unwrap_or(0.0)).fill(theme.color.accent.default));
+    }
+    if info.kind != DeviceKind::Gauge {
         ui.label(if text.timing.is_empty() {
             " "
         } else {
@@ -71,12 +72,22 @@ pub fn show(
     }
     ui.add_space(theme.space.m);
 
-    // Commands. Reset appears only when there is something to reset.
+    // Commands. Reset appears only when there is something to reset. A
+    // command that takes a value has its field first.
     let mut clicked = None;
     ui.horizontal_wrapped(|ui| {
         for command in &info.commands {
             let refusal = status.refusal(*command);
             if *command == DeviceCommand::Reset && refusal.is_some() {
+                continue;
+            }
+            if let DeviceCommand::SetFlow(_) = command {
+                if let Some(flow) = setpoint_field(ui, device, info, status, refusal.is_none()) {
+                    clicked = Some(DeviceCommand::SetFlow(flow));
+                }
+                if flow_off_button(ui, status, refusal) {
+                    clicked = Some(DeviceCommand::SetFlow(0.0));
+                }
                 continue;
             }
             let button = Button::new(vc_panel::command_label(*command));
@@ -112,6 +123,68 @@ pub fn show(
                 });
         });
     clicked
+}
+
+/// The setpoint field and its button. The field shows the setpoint the
+/// device has until the operator edits it, and keeps the edit until it is
+/// sent.
+/// Returns the value when the button is clicked or Enter is pressed.
+fn setpoint_field(
+    ui: &mut Ui,
+    device: DeviceId,
+    info: &vc_api::DeviceDescription,
+    status: &vc_api::DeviceStatus,
+    enabled: bool,
+) -> Option<f32> {
+    let id = ui.make_persistent_id(("tray setpoint", device.0));
+    let current = match status {
+        vc_api::DeviceStatus::Mfc(s) => s.setpoint,
+        _ => 0.0,
+    };
+    let mut value = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(current);
+    let (lo, hi) = info.range.unwrap_or((0.0, f32::MAX));
+    let label = ui.label("Setpoint");
+    let unit = if info.unit.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", info.unit)
+    };
+    let field = ui
+        .add_enabled(
+            enabled,
+            DragValue::new(&mut value)
+                .range(lo..=hi)
+                .max_decimals(1)
+                .suffix(unit),
+        )
+        .labelled_by(label.id);
+    // Until edited, the field follows the device.
+    if field.changed() {
+        ui.data_mut(|d| d.insert_temp(id, value));
+    }
+    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    let button = ui.add_enabled(enabled, Button::new("Set flow"));
+    if button.clicked() || entered {
+        ui.data_mut(|d| d.remove::<f32>(id));
+        Some(value)
+    } else {
+        None
+    }
+}
+
+/// Flow off: a setpoint of zero, offered while there is a setpoint to
+/// clear. Returns whether it was clicked.
+fn flow_off_button(ui: &mut Ui, status: &vc_api::DeviceStatus, refusal: Option<&str>) -> bool {
+    let idle = matches!(
+        status,
+        vc_api::DeviceStatus::Mfc(s) if s.state == vc_device::MfcState::Idle
+    );
+    let reason = refusal.or(idle.then_some("already off"));
+    let mut response = ui.add_enabled(reason.is_none(), Button::new("Flow off"));
+    if let Some(reason) = reason {
+        response = response.on_disabled_hover_text(reason);
+    }
+    response.clicked()
 }
 
 /// A signal's live value, as text.

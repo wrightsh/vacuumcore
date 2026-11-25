@@ -13,7 +13,7 @@ use vc_theme::{ExportForm, Origin};
 
 use crate::alarms::Alarms;
 use crate::manual::Manual;
-use crate::settings::{Settings, Storage};
+use crate::settings::{MfcReading, Settings, Storage};
 use crate::themes::ThemeState;
 use crate::tray;
 
@@ -89,6 +89,8 @@ pub struct OperatorApp {
     settings_path: Option<PathBuf>,
     /// How pressures are shown; saved with the theme choice.
     pub pressure: PressureDisplay,
+    /// What an MFC's icon shows; saved with the theme choice.
+    pub mfc_reading: MfcReading,
     notice: Option<String>,
     /// A file dialog open on its own thread, so the screen keeps updating.
     dialog: Option<(DialogPurpose, Receiver<Option<PathBuf>>)>,
@@ -136,6 +138,7 @@ impl OperatorApp {
             applied: 0,
             settings_path,
             pressure: saved.pressure,
+            mfc_reading: saved.mfc_reading,
             notice,
             dialog: None,
         }
@@ -159,6 +162,13 @@ impl OperatorApp {
         self.save_settings();
     }
 
+    /// Change what an MFC's icon shows and remember the choice.
+    pub fn select_mfc_reading(&mut self, reading: MfcReading) {
+        self.mfc_reading = reading;
+        self.notice = None;
+        self.save_settings();
+    }
+
     fn save_settings(&mut self) {
         let Some(path) = &self.settings_path else {
             return;
@@ -166,6 +176,7 @@ impl OperatorApp {
         let settings = Settings {
             theme: Some(self.themes.current_id().to_owned()),
             pressure: self.pressure,
+            mfc_reading: self.mfc_reading,
         };
         if let Err(e) = settings.save(path) {
             self.notice = Some(format!("could not save the settings: {e}"));
@@ -295,8 +306,14 @@ impl OperatorApp {
         }
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
             Tab::Manual => {
-                self.manual
-                    .show(ui, &self.description, &self.snapshot, &theme, self.pressure);
+                self.manual.show(
+                    ui,
+                    &self.description,
+                    &self.snapshot,
+                    &theme,
+                    self.pressure,
+                    self.mfc_reading,
+                );
             }
             Tab::Alarms => {
                 command = self
@@ -396,6 +413,23 @@ impl OperatorApp {
         }
 
         ui.separator();
+        ui.label(RichText::new("MFC on the canvas").strong());
+        let mut picked = None;
+        for reading in MfcReading::ALL {
+            let selected = reading == self.mfc_reading;
+            if ui
+                .add(RadioButton::new(selected, reading.label()))
+                .clicked()
+                && !selected
+            {
+                picked = Some(reading);
+            }
+        }
+        if let Some(reading) = picked {
+            self.select_mfc_reading(reading);
+        }
+
+        ui.separator();
         if ui.button("Reload themes").clicked() {
             self.reload_themes();
         }
@@ -476,7 +510,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use vc_api::{DeviceStatus, local};
     use vc_config::{BENCH_CONFIG, BENCH_DEVICES, Catalogue, resolve, resolve_devices};
     use vc_device::ValveState;
@@ -760,7 +794,6 @@ mod tests {
 
     #[test]
     fn in_fault_open_and_close_are_disabled() {
-        use egui_kittest::kittest::NodeT;
         let mut h = faulting_demo("dark");
         h.get_by_label("chamber.v_rough Closed").click();
         h.step();
@@ -770,6 +803,94 @@ mod tests {
         assert!(button(&h, "Open").accesskit_node().is_disabled());
         assert!(button(&h, "Close").accesskit_node().is_disabled());
         assert!(!button(&h, "Reset").accesskit_node().is_disabled());
+    }
+
+    fn mfc(app: &OperatorApp, n: usize) -> Option<vc_device::MfcStatus> {
+        match app.snapshot.devices.get(n) {
+            Some(vc_api::DeviceStatus::Mfc(m)) => Some(*m),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_mfc_takes_a_setpoint_from_the_tray_and_settles() {
+        for theme in ["dark", "light"] {
+            let mut a = demo_app(vc_config::DEMO_DEVICES);
+            a.select_theme(theme);
+            let mut h = harness(a);
+            let ar = h
+                .state()
+                .description
+                .devices
+                .iter()
+                .position(|d| d.name == "gasbox.mfc_ar")
+                .unwrap();
+            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            button(&h, "Gas box").click();
+            h.step();
+            h.step();
+            h.get_by_label("gasbox.mfc_ar Idle").click();
+            h.step();
+            h.step();
+            h.get_by_label("Mass flow controller");
+            h.get_by_label("0.0 / 0.0 sccm");
+            assert!(
+                button(&h, "Flow off").accesskit_node().is_disabled(),
+                "already off"
+            );
+            // Reset is not offered until there is a fault.
+            assert!(
+                h.query_by_role_and_label(egui::Role::Button, "Reset")
+                    .is_none()
+            );
+
+            let field = h.get_by_role_and_label(egui::Role::SpinButton, "Setpoint");
+            field.focus();
+            h.step();
+            h.get_by_role_and_label(egui::Role::SpinButton, "Setpoint")
+                .type_text("50");
+            h.step();
+            button(&h, "Set flow").click();
+            h.step();
+            h.step();
+            settle(&mut h, |a| {
+                mfc(a, ar).is_some_and(|m| m.state != vc_device::MfcState::Idle)
+            });
+            assert_eq!(mfc(h.state(), ar).unwrap().setpoint, 50.0);
+            settle(&mut h, |a| {
+                mfc(a, ar).is_some_and(|m| m.state == vc_device::MfcState::Controlling)
+            });
+            h.get_by_label_contains("/ 50.0 sccm");
+            h.get_by_label_contains("settled in");
+
+            button(&h, "Flow off").click();
+            settle(&mut h, |a| {
+                mfc(a, ar).is_some_and(|m| m.state == vc_device::MfcState::Idle)
+            });
+            assert_eq!(mfc(h.state(), ar).unwrap().setpoint, 0.0);
+            assert!(button(&h, "Flow off").accesskit_node().is_disabled());
+        }
+    }
+
+    #[test]
+    fn the_mfc_canvas_reading_is_a_setting_and_the_tray_keeps_both() {
+        let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
+        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        assert_eq!(h.state().mfc_reading, MfcReading::FlowAndSetpoint);
+        open_settings(&mut h);
+        h.get_by_label("Flow only").click();
+        h.step();
+        h.step();
+        assert_eq!(h.state().mfc_reading, MfcReading::FlowOnly);
+        h.key_press(egui::Key::Escape);
+        h.step();
+        button(&h, "Gas box").click();
+        h.step();
+        h.step();
+        h.get_by_label("gasbox.mfc_ar Idle").click();
+        h.step();
+        h.step();
+        h.get_by_label("0.0 / 0.0 sccm");
     }
 
     #[test]

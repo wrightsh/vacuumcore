@@ -67,3 +67,13 @@ at = [9, 4]
 [[system.gasbox.device]]
 name = "v_o2"
 at = [9, 8]
+
+[[system.gasbox.device]]
+name = "mfc_ar"
+at = [5, 4]
+value = "below"
+
+[[system.gasbox.device]]
+name = "mfc_o2"
+at = [5, 8]
+value = "below"

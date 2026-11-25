@@ -1,5 +1,6 @@
 use vc_device::{
-    GaugeState, GaugeStatus, TwoPositionCommand, TwoPositionStatus, ValveCommand, ValveStatus,
+    GaugeState, GaugeStatus, MfcCommand, MfcStatus, TwoPositionCommand, TwoPositionStatus,
+    ValveCommand, ValveStatus,
 };
 
 use crate::SignalId;
@@ -20,17 +21,21 @@ pub enum DeviceKind {
     TwoPosition,
     Valve,
     Gauge,
+    Mfc,
 }
 
 /// What a client may ask of a device. Each kind accepts some of these; see
-/// [`DeviceKind::accepts`]. Goal 4 adds commands for the other device types.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// [`DeviceKind::accepts`].
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DeviceCommand {
     Actuate,
     Return,
     Open,
     Close,
     Reset,
+    /// Flow in the device's unit; zero is off. Clamped to the device's
+    /// range by the cyclic task; not a finite number is rejected.
+    SetFlow(f32),
 }
 
 impl DeviceKind {
@@ -48,11 +53,17 @@ impl DeviceKind {
                 DeviceCommand::Reset,
             ],
             DeviceKind::Gauge => &[],
+            // The value of a command in this list means nothing.
+            DeviceKind::Mfc => &[DeviceCommand::SetFlow(0.0), DeviceCommand::Reset],
         }
     }
 
+    /// The kind accepts commands of this variant, whatever their value.
     pub fn accepts(self, command: DeviceCommand) -> bool {
-        self.commands().contains(&command)
+        let variant = std::mem::discriminant(&command);
+        self.commands()
+            .iter()
+            .any(|c| std::mem::discriminant(c) == variant)
     }
 }
 
@@ -67,6 +78,9 @@ pub struct DeviceDescription {
     pub signals: Vec<(String, SignalId)>,
     /// The unit of the device's main value; empty when it has none.
     pub unit: String,
+    /// Lowest and highest value for a command that takes one, such as
+    /// `SetFlow`; `None` for a device with no such command.
+    pub range: Option<(f32, f32)>,
 }
 
 /// A named group of devices. It has no behaviour until Goal 5.
@@ -84,6 +98,7 @@ pub enum DeviceStatus {
     TwoPosition(TwoPositionStatus),
     Valve(ValveStatus),
     Gauge(GaugeStatus),
+    Mfc(MfcStatus),
 }
 
 impl DeviceStatus {
@@ -94,6 +109,7 @@ impl DeviceStatus {
             DeviceStatus::Valve(s) => s.fault.is_some(),
             // Invalid or out of range is a reading, not a latched fault.
             DeviceStatus::Gauge(_) => false,
+            DeviceStatus::Mfc(s) => s.fault.is_some(),
         }
     }
 
@@ -117,7 +133,9 @@ impl DeviceStatus {
                     DeviceCommand::Actuate => TwoPositionCommand::Actuate,
                     DeviceCommand::Return => TwoPositionCommand::Return,
                     DeviceCommand::Reset => TwoPositionCommand::Reset,
-                    DeviceCommand::Open | DeviceCommand::Close => return Some(NOT_THIS_KIND),
+                    DeviceCommand::Open | DeviceCommand::Close | DeviceCommand::SetFlow(_) => {
+                        return Some(NOT_THIS_KIND);
+                    }
                 };
                 s.state.refusal(command)
             }
@@ -126,11 +144,21 @@ impl DeviceStatus {
                     DeviceCommand::Open => ValveCommand::Open,
                     DeviceCommand::Close => ValveCommand::Close,
                     DeviceCommand::Reset => ValveCommand::Reset,
-                    DeviceCommand::Actuate | DeviceCommand::Return => return Some(NOT_THIS_KIND),
+                    DeviceCommand::Actuate | DeviceCommand::Return | DeviceCommand::SetFlow(_) => {
+                        return Some(NOT_THIS_KIND);
+                    }
                 };
                 s.state.refusal(command)
             }
             DeviceStatus::Gauge(_) => Some(NOT_THIS_KIND),
+            DeviceStatus::Mfc(s) => {
+                let command = match command {
+                    DeviceCommand::SetFlow(v) => MfcCommand::SetFlow(v),
+                    DeviceCommand::Reset => MfcCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.state.refusal(command)
+            }
         }
     }
 
@@ -159,6 +187,16 @@ impl DeviceStatus {
             DeviceKind::Gauge => DeviceStatus::Gauge(GaugeStatus {
                 state: GaugeState::Invalid,
                 pressure: None,
+            }),
+            DeviceKind::Mfc => DeviceStatus::Mfc(MfcStatus {
+                state: vc_device::MfcState::Idle,
+                fault: None,
+                setpoint: 0.0,
+                output: 0.0,
+                flow: None,
+                elapsed: None,
+                timeout: None,
+                last_settle: None,
             }),
         }
     }
@@ -193,5 +231,18 @@ mod tests {
             ..closed
         });
         assert!(faulted.is_alarm() && faulted.is_fault());
+    }
+
+    #[test]
+    fn a_kind_accepts_a_variant_whatever_its_value() {
+        assert!(DeviceKind::Mfc.accepts(DeviceCommand::SetFlow(123.0)));
+        assert!(DeviceKind::Mfc.accepts(DeviceCommand::Reset));
+        assert!(!DeviceKind::Mfc.accepts(DeviceCommand::Open));
+        assert!(!DeviceKind::Valve.accepts(DeviceCommand::SetFlow(1.0)));
+        let idle = DeviceStatus::initial(DeviceKind::Mfc);
+        assert_eq!(idle.refusal(DeviceCommand::SetFlow(50.0)), None);
+        assert_eq!(idle.refusal(DeviceCommand::Reset), Some("not in fault"));
+        assert!(idle.refusal(DeviceCommand::SetFlow(f32::NAN)).is_some());
+        assert!(!idle.is_alarm());
     }
 }

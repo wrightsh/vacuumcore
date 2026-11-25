@@ -17,8 +17,6 @@ pub struct DeviceText {
     pub last: String,
     pub faulted: bool,
     pub output: bool,
-    /// Share of the timeout used, 0 to 1, while a timed state is running.
-    pub progress: Option<f32>,
 }
 
 fn secs(d: BusDuration) -> String {
@@ -62,6 +60,18 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
             false,
             String::new(),
         ),
+        DeviceStatus::Mfc(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| format!("{f:?}")),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.output != 0.0,
+            match s.last_settle {
+                Some(d) => format!("settled in {} s", secs(d)),
+                None => "settled in —".to_owned(),
+            },
+        ),
     };
     let timing = match (elapsed, timeout, faulted) {
         (Some(e), _, true) => format!("timed out after {} s", secs(e)),
@@ -69,14 +79,7 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
         (Some(e), None, false) => format!("{} s", secs(e)),
         (None, ..) => String::new(),
     };
-    let progress = match (elapsed, timeout, faulted) {
-        (Some(e), Some(t), false) if t.as_nanos() > 0 => {
-            Some((e.as_nanos() as f32 / t.as_nanos() as f32).clamp(0.0, 1.0))
-        }
-        _ => None,
-    };
     DeviceText {
-        progress,
         state,
         fault,
         timing,
@@ -166,10 +169,15 @@ fn three_figures(v: f32) -> String {
     }
 }
 
-/// A device's main value with its unit, for a device that has one:
-/// `12.5 mTorr`, `< 7.50e-5 Torr` under range, `—` when invalid. `unit` is
-/// the unit the device reports in.
+/// A device's main value with its unit, for a device that has one. A
+/// gauge: `12.5 mTorr`, `< 7.50e-5 Torr` under range, `—` when invalid. An
+/// MFC: flow and setpoint, `98.4 / 100.0 sccm`, with `—` for a flow that
+/// cannot be read. `unit` is the unit the device reports in.
 pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -> Option<String> {
+    if let DeviceStatus::Mfc(s) = status {
+        let text = format!("{} / {:.1} {unit}", flow_number(s.flow), s.setpoint);
+        return Some(text.trim_end().to_owned());
+    }
     let DeviceStatus::Gauge(s) = status else {
         return None;
     };
@@ -188,6 +196,22 @@ pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -
     Some(format!("{prefix}{text}"))
 }
 
+fn flow_number(flow: Option<f32>) -> String {
+    flow.map_or("—".to_owned(), |f| format!("{f:.1}"))
+}
+
+/// An MFC's flow alone, `98.4 sccm`; `None` for any other device.
+pub fn flow_text(status: &DeviceStatus, unit: &str) -> Option<String> {
+    let DeviceStatus::Mfc(s) = status else {
+        return None;
+    };
+    Some(
+        format!("{} {unit}", flow_number(s.flow))
+            .trim_end()
+            .to_owned(),
+    )
+}
+
 /// The button text for a command.
 pub fn command_label(command: DeviceCommand) -> &'static str {
     match command {
@@ -196,6 +220,7 @@ pub fn command_label(command: DeviceCommand) -> &'static str {
         DeviceCommand::Open => "Open",
         DeviceCommand::Close => "Close",
         DeviceCommand::Reset => "Reset",
+        DeviceCommand::SetFlow(_) => "Set flow",
     }
 }
 
@@ -295,6 +320,24 @@ mod tests {
     }
 
     #[test]
+    fn an_mfc_reads_flow_over_setpoint_or_flow_alone() {
+        let DeviceStatus::Mfc(idle) = DeviceStatus::initial(vc_api::DeviceKind::Mfc) else {
+            unreachable!()
+        };
+        let mfc = DeviceStatus::Mfc(vc_device::MfcStatus {
+            setpoint: 100.0,
+            flow: Some(98.42),
+            ..idle
+        });
+        let auto = PressureDisplay::default();
+        assert_eq!(value_text(&mfc, "sccm", auto).unwrap(), "98.4 / 100.0 sccm");
+        assert_eq!(flow_text(&mfc, "sccm").unwrap(), "98.4 sccm");
+        let blind = DeviceStatus::Mfc(vc_device::MfcStatus { flow: None, ..idle });
+        assert_eq!(flow_text(&blind, "sccm").unwrap(), "— sccm");
+        assert_eq!(flow_text(&valve(ValveState::Open, None), "sccm"), None);
+    }
+
+    #[test]
     fn display_choices_round_trip_through_their_keys() {
         for d in PressureDisplay::ALL {
             assert_eq!(PressureDisplay::from_key(d.key()), Some(d));
@@ -317,7 +360,6 @@ mod tests {
         let t = text(&moving);
         assert_eq!(t.state, "Opening");
         assert_eq!(t.timing, "0.42 / 2.00 s");
-        assert!((t.progress.unwrap() - 0.21).abs() < 0.001);
         assert_eq!(t.last, "open 0.31 s · close 0.29 s");
         assert!(!t.faulted);
 
@@ -331,7 +373,6 @@ mod tests {
         let t = text(&faulted);
         assert_eq!(t.fault.as_deref(), Some("OpenTimeout"));
         assert_eq!(t.timing, "timed out after 2.00 s");
-        assert_eq!(t.progress, None);
         assert!(t.faulted);
 
         let t = text(&valve(ValveState::Closed, None));

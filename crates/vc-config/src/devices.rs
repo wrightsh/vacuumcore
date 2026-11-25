@@ -3,8 +3,8 @@
 
 use serde::Deserialize;
 use vc_device::{
-    BusDuration, GaugeConfig, GaugeConversion, Normally, OnFault, PressureUnit, TwoPositionConfig,
-    ValveConfig,
+    BusDuration, GaugeConfig, GaugeConversion, MfcConfig, MfcOnFault, Normally, OnFault,
+    PressureUnit, TwoPositionConfig, ValveConfig,
 };
 
 use crate::{Direction, Error, ResolvedBus, SignalKind};
@@ -31,6 +31,15 @@ pub enum DeviceSpec {
         input: usize,
         /// The unit of the pressure it reports.
         unit: PressureUnit,
+    },
+    Mfc {
+        config: MfcConfig,
+        /// Analog output, in flow units through its scale.
+        setpoint: usize,
+        /// Analog input, in flow units through its scale.
+        flow: usize,
+        /// The flow unit, e.g. `sccm`.
+        unit: String,
     },
 }
 
@@ -78,6 +87,10 @@ impl ResolvedDevice {
                 v.extend(closed_input.map(|s| ("closed_input", s)));
             }
             DeviceSpec::Gauge { input, .. } => v.push(("input", *input)),
+            DeviceSpec::Mfc { setpoint, flow, .. } => {
+                v.push(("setpoint", *setpoint));
+                v.push(("flow", *flow));
+            }
         }
         v
     }
@@ -162,6 +175,64 @@ struct RawDevice {
     min: Option<f32>,
     max: Option<f32>,
     unit: Option<String>,
+    // mfc
+    setpoint: Option<String>,
+    flow: Option<String>,
+    full_scale: Option<f32>,
+    tolerance_pct: Option<f32>,
+    settle_ms: Option<u64>,
+    settle_timeout_ms: Option<u64>,
+    deviation_ms: Option<u64>,
+}
+
+impl RawDevice {
+    /// Every optional key, and whether the file gave it.
+    fn given(&self) -> [(&'static str, bool); 30] {
+        [
+            ("output", self.output.is_some()),
+            ("on_fault", self.on_fault.is_some()),
+            ("input_filter_ms", self.input_filter_ms.is_some()),
+            ("normally", self.normally.is_some()),
+            ("open_input", self.open_input.is_some()),
+            ("closed_input", self.closed_input.is_some()),
+            ("open_timeout_ms", self.open_timeout_ms.is_some()),
+            ("close_timeout_ms", self.close_timeout_ms.is_some()),
+            ("open_travel_ms", self.open_travel_ms.is_some()),
+            ("close_travel_ms", self.close_travel_ms.is_some()),
+            ("rest_input", self.rest_input.is_some()),
+            ("actuated_input", self.actuated_input.is_some()),
+            ("actuate_timeout_ms", self.actuate_timeout_ms.is_some()),
+            ("return_timeout_ms", self.return_timeout_ms.is_some()),
+            ("actuated_travel_ms", self.actuated_travel_ms.is_some()),
+            ("rest_travel_ms", self.rest_travel_ms.is_some()),
+            ("input", self.input.is_some()),
+            ("conversion", self.conversion.is_some()),
+            ("volts_per_decade", self.volts_per_decade.is_some()),
+            ("offset_v", self.offset_v.is_some()),
+            ("min", self.min.is_some()),
+            ("max", self.max.is_some()),
+            ("unit", self.unit.is_some()),
+            ("setpoint", self.setpoint.is_some()),
+            ("flow", self.flow.is_some()),
+            ("full_scale", self.full_scale.is_some()),
+            ("tolerance_pct", self.tolerance_pct.is_some()),
+            ("settle_ms", self.settle_ms.is_some()),
+            ("settle_timeout_ms", self.settle_timeout_ms.is_some()),
+            ("deviation_ms", self.deviation_ms.is_some()),
+        ]
+    }
+
+    /// Refuse any key given that is not in `allowed`.
+    fn only(&self, cx: &Ctx<'_>, allowed: &[&str]) -> Result<(), String> {
+        match self
+            .given()
+            .into_iter()
+            .find(|(k, given)| *given && !allowed.contains(k))
+        {
+            Some((k, _)) => Err(cx.key(k, format!("does not apply to type `{}`", self.ty))),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Parse a device file and check it against `bus`. `file` is used in
@@ -305,28 +376,18 @@ impl Ctx<'_> {
 
 /// A gauge: one analog input, a conversion, and a range.
 fn gauge_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
-    for (k, given) in [
-        ("output", d.output.is_some()),
-        ("on_fault", d.on_fault.is_some()),
-        ("input_filter_ms", d.input_filter_ms.is_some()),
-        ("normally", d.normally.is_some()),
-        ("open_input", d.open_input.is_some()),
-        ("closed_input", d.closed_input.is_some()),
-        ("open_timeout_ms", d.open_timeout_ms.is_some()),
-        ("close_timeout_ms", d.close_timeout_ms.is_some()),
-        ("open_travel_ms", d.open_travel_ms.is_some()),
-        ("close_travel_ms", d.close_travel_ms.is_some()),
-        ("rest_input", d.rest_input.is_some()),
-        ("actuated_input", d.actuated_input.is_some()),
-        ("actuate_timeout_ms", d.actuate_timeout_ms.is_some()),
-        ("return_timeout_ms", d.return_timeout_ms.is_some()),
-        ("actuated_travel_ms", d.actuated_travel_ms.is_some()),
-        ("rest_travel_ms", d.rest_travel_ms.is_some()),
-    ] {
-        if given {
-            return Err(cx.key(k, "does not apply to type `gauge`"));
-        }
-    }
+    d.only(
+        cx,
+        &[
+            "input",
+            "conversion",
+            "volts_per_decade",
+            "offset_v",
+            "min",
+            "max",
+            "unit",
+        ],
+    )?;
     let name = cx.required(
         "input",
         d.input.as_deref(),
@@ -421,6 +482,112 @@ fn gauge_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
     })
 }
 
+/// A mass flow controller: an analog setpoint out, an analog flow in.
+fn mfc_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
+    d.only(
+        cx,
+        &[
+            "setpoint",
+            "flow",
+            "full_scale",
+            "tolerance_pct",
+            "settle_ms",
+            "settle_timeout_ms",
+            "deviation_ms",
+            "on_fault",
+            "unit",
+        ],
+    )?;
+    let name = cx.required(
+        "setpoint",
+        d.setpoint.as_deref(),
+        "an MFC writes its setpoint to an analog output",
+    )?;
+    let setpoint = cx.signal_of("setpoint", name, Direction::Output, SignalKind::Analog)?;
+    let name = cx.required(
+        "flow",
+        d.flow.as_deref(),
+        "an MFC reads its flow from an analog input",
+    )?;
+    let flow = cx.signal_of("flow", name, Direction::Input, SignalKind::Analog)?;
+    let unit_of = |signal: usize| {
+        cx.bus.signals[signal]
+            .scale
+            .as_ref()
+            .map(|s| s.unit.clone())
+            .unwrap_or_default()
+    };
+    let (out_unit, in_unit) = (unit_of(setpoint), unit_of(flow));
+    if !out_unit.is_empty() && !in_unit.is_empty() && out_unit != in_unit {
+        return Err(cx.key(
+            "flow",
+            format!("scaled in {in_unit}, but the setpoint is scaled in {out_unit}"),
+        ));
+    }
+    let unit = d
+        .unit
+        .clone()
+        .or_else(|| [out_unit, in_unit].into_iter().find(|u| !u.is_empty()))
+        .unwrap_or_default();
+
+    let full_scale = cx.required("full_scale", d.full_scale, "the largest setpoint")?;
+    if !(full_scale.is_finite() && full_scale > 0.0) {
+        return Err(cx.key("full_scale", "must be a number above zero"));
+    }
+    let pct = cx.required(
+        "tolerance_pct",
+        d.tolerance_pct,
+        "how far from the setpoint, in % of full scale, the flow may be",
+    )?;
+    if !(pct.is_finite() && pct > 0.0 && pct <= 100.0) {
+        return Err(cx.key("tolerance_pct", "must be above 0 and at most 100"));
+    }
+    let ms = |cx: &Ctx<'_>, key: &str, v: Option<u64>, why: &str| {
+        cx.required(key, v, why).and_then(|ms| cx.duration(key, ms))
+    };
+    let settle = ms(
+        cx,
+        "settle_ms",
+        d.settle_ms,
+        "how long the flow must stay within tolerance",
+    )?;
+    let settle_timeout = ms(
+        cx,
+        "settle_timeout_ms",
+        d.settle_timeout_ms,
+        "how long settling may take",
+    )?;
+    if settle_timeout <= settle {
+        return Err(cx.key("settle_timeout_ms", "must be longer than `settle_ms`"));
+    }
+    let deviation = ms(
+        cx,
+        "deviation_ms",
+        d.deviation_ms,
+        "how long the flow may be out of tolerance once settled",
+    )?;
+    let on_fault = match d.on_fault.as_deref() {
+        None | Some("zero") => MfcOnFault::Zero,
+        Some("hold") => MfcOnFault::Hold,
+        Some(other) => {
+            return Err(cx.key("on_fault", format!("`{other}` is not \"zero\" or \"hold\"")));
+        }
+    };
+    Ok(DeviceSpec::Mfc {
+        config: MfcConfig {
+            full_scale,
+            tolerance: full_scale * pct / 100.0,
+            settle,
+            settle_timeout,
+            deviation,
+            on_fault,
+        },
+        setpoint,
+        flow,
+        unit,
+    })
+}
+
 fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
     let mut out = ResolvedDevices::default();
     let mut claimed = Vec::new();
@@ -499,16 +666,11 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
 
         let spec = if d.ty == "gauge" {
             gauge_spec(&mut cx, &d)?
+        } else if d.ty == "mfc" {
+            mfc_spec(&mut cx, &d)?
         } else {
-            for (k, given) in [
-                ("input", d.input.is_some()),
-                ("conversion", d.conversion.is_some()),
-                ("volts_per_decade", d.volts_per_decade.is_some()),
-                ("offset_v", d.offset_v.is_some()),
-                ("min", d.min.is_some()),
-                ("max", d.max.is_some()),
-                ("unit", d.unit.is_some()),
-            ] {
+            // The keys from `input` on belong to the analog types.
+            for (k, given) in d.given().into_iter().skip(16) {
                 if given {
                     return Err(cx.key(k, format!("does not apply to type `{}`", d.ty)));
                 }
@@ -649,7 +811,9 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
                 other => {
                     return Err(cx.key(
                         "type",
-                        format!("`{other}` is not \"valve\", \"two_position\", or \"gauge\""),
+                        format!(
+                            "`{other}` is not \"valve\", \"two_position\", \"gauge\", or \"mfc\""
+                        ),
                     ));
                 }
             }
@@ -1179,5 +1343,126 @@ mod tests {
     fn unknown_keys_are_errors() {
         let p = problem(&valve_with("on_fault", "colour = \"red\"\non_fault"));
         assert!(p.contains("colour"), "{p}");
+    }
+
+    fn mfc_bus() -> ResolvedBus {
+        resolve(
+            "bench-mfc.toml",
+            crate::BENCH_MFC_CONFIG,
+            &Catalogue::builtin().unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn mfc_with(from: &str, to: &str) -> String {
+        let text = crate::BENCH_MFC_DEVICES;
+        assert!(text.contains(from), "{from}");
+        text.replace(from, to)
+    }
+
+    fn mfc_problem(text: &str) -> String {
+        match resolve_devices("devices.toml", text, &mfc_bus()) {
+            Err(Error::Devices { problem, .. }) => problem,
+            other => panic!("expected a device error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_mfc_resolves() {
+        let bus = mfc_bus();
+        let d = resolve_devices("d.toml", crate::BENCH_MFC_DEVICES, &bus).unwrap();
+        let DeviceSpec::Mfc {
+            config,
+            setpoint,
+            flow,
+            unit,
+        } = &d.devices[0].spec
+        else {
+            panic!("an MFC");
+        };
+        assert_eq!(*setpoint, bus.signal("ao.flow").unwrap());
+        assert_eq!(*flow, bus.signal("ai.flow").unwrap());
+        assert_eq!(unit, "sccm");
+        assert_eq!(config.full_scale, 500.0);
+        assert_eq!(config.tolerance, 10.0, "2 % of 500 sccm");
+        assert_eq!(config.settle, BusDuration::from_millis(200));
+        assert_eq!(config.settle_timeout, BusDuration::from_millis(3000));
+        assert_eq!(config.deviation, BusDuration::from_millis(1000));
+        assert_eq!(config.on_fault, MfcOnFault::Zero);
+        assert_eq!(d.owner(*setpoint), Some(0));
+        assert_eq!(d.owner(*flow), Some(0));
+
+        // `on_fault` defaults to zero, and may hold.
+        let text = mfc_with("on_fault = \"zero\"\n", "");
+        let d = resolve_devices("d.toml", &text, &bus).unwrap();
+        let DeviceSpec::Mfc { config, .. } = &d.devices[0].spec else {
+            panic!("an MFC");
+        };
+        assert_eq!(config.on_fault, MfcOnFault::Zero);
+        let text = mfc_with("\"zero\"", "\"hold\"");
+        let d = resolve_devices("d.toml", &text, &bus).unwrap();
+        let DeviceSpec::Mfc { config, .. } = &d.devices[0].spec else {
+            panic!("an MFC");
+        };
+        assert_eq!(config.on_fault, MfcOnFault::Hold);
+    }
+
+    #[test]
+    fn bad_mfcs_say_what_is_wrong() {
+        for (from, to, key) in [
+            ("setpoint = \"ao.flow\"\n", "", "key `setpoint`"),
+            ("\"ao.flow\"", "\"ai.flow\"", "key `setpoint`"),
+            ("\"ao.flow\"", "\"do.ch1\"", "key `setpoint`"),
+            ("flow = \"ai.flow\"\n", "", "key `flow`"),
+            ("\"ai.flow\"", "\"ai.ch2.value\"", "key `flow`"),
+            ("full_scale = 500.0\n", "", "key `full_scale`"),
+            ("full_scale = 500.0", "full_scale = 0.0", "key `full_scale`"),
+            ("tolerance_pct = 2.0\n", "", "key `tolerance_pct`"),
+            (
+                "tolerance_pct = 2.0",
+                "tolerance_pct = 0.0",
+                "key `tolerance_pct`",
+            ),
+            (
+                "tolerance_pct = 2.0",
+                "tolerance_pct = 101.0",
+                "key `tolerance_pct`",
+            ),
+            ("settle_ms = 200\n", "", "key `settle_ms`"),
+            ("settle_ms = 200", "settle_ms = 10", "key `settle_ms`"),
+            ("settle_timeout_ms = 3000\n", "", "key `settle_timeout_ms`"),
+            (
+                "settle_timeout_ms = 3000",
+                "settle_timeout_ms = 200",
+                "key `settle_timeout_ms`",
+            ),
+            ("deviation_ms = 1000\n", "", "key `deviation_ms`"),
+            ("\"zero\"", "\"off\"", "key `on_fault`"),
+            ("on_fault", "output = \"do.ch1\"\non_fault", "key `output`"),
+            ("on_fault", "min = 1.0\non_fault", "key `min`"),
+        ] {
+            let p = mfc_problem(&mfc_with(from, to));
+            assert!(
+                p.contains("device `mfc1`") && p.contains(key),
+                "{from} -> {to}: {p}"
+            );
+        }
+        // The two ends must be in the same unit.
+        let p = mfc_problem(&mfc_with("\"ai.flow\"", "\"ai.ch2.value\""));
+        assert!(p.contains("scaled in V") && p.contains("sccm"), "{p}");
+        // MFC keys on another type.
+        let p = problem(&valve_with("on_fault", "settle_ms = 200\non_fault"));
+        assert!(
+            p.contains("key `settle_ms`") && p.contains("type `valve`"),
+            "{p}"
+        );
+        let p = problem(&gauge_with(
+            "min = 1e-4",
+            "min = 1e-4\nflow = \"ai.ch1.value\"",
+        ));
+        assert!(
+            p.contains("key `flow`") && p.contains("type `gauge`"),
+            "{p}"
+        );
     }
 }

@@ -32,6 +32,9 @@ pub struct Panel {
     /// Analog setpoint entered per signal. `None` follows the value the
     /// cyclic task reports, so the field is right after "All off".
     setpoints: Vec<Option<f32>>,
+    /// Value entered per device for a command that takes one. `None`
+    /// follows the device's own setpoint.
+    device_values: Vec<Option<f32>>,
     /// The snapshot shown in the current frame.
     pub snapshot: Snapshot,
     /// Last problem worth telling the operator about.
@@ -45,6 +48,7 @@ impl Panel {
     /// frequencies into cycles.
     pub fn new(description: IoDescription, cycle_rate_hz: f64) -> Self {
         let signals = description.signals.len();
+        let devices = description.devices.len();
         let snapshot = Snapshot::for_description(&description);
         let mut by_slave = vec![Vec::new(); description.slaves.len()];
         for (n, signal) in description.signals.iter().enumerate() {
@@ -58,6 +62,7 @@ impl Panel {
             by_slave,
             requested_hz: vec![DEFAULT_HZ; signals],
             setpoints: vec![None; signals],
+            device_values: vec![None; devices],
             snapshot,
             notice: None,
             outbox: Vec::new(),
@@ -72,6 +77,7 @@ impl Panel {
             // The task has switched everything off; forget the setpoints
             // so the panel does not suggest otherwise.
             self.setpoints.fill(None);
+            self.device_values.fill(None);
             self.notice = Some(
                 "process data lost: every output was switched off and stays off until commanded"
                     .to_owned(),
@@ -189,11 +195,55 @@ impl Panel {
                     ui.horizontal(|ui| {
                         for command in &info.commands {
                             let enabled = status.refusal(*command).is_none();
-                            let button = Button::new(devices::command_label(*command));
+                            let mut command = *command;
+                            if let vc_api::DeviceCommand::SetFlow(_) = command {
+                                let own = match status {
+                                    vc_api::DeviceStatus::Mfc(s) => s.setpoint,
+                                    _ => 0.0,
+                                };
+                                let entered = self.device_values.get_mut(n);
+                                let mut value = entered.as_ref().and_then(|v| **v).unwrap_or(own);
+                                let (lo, hi) = info.range.unwrap_or((0.0, f32::MAX));
+                                let label = ui.label("setpoint");
+                                let field = ui
+                                    .add_enabled(
+                                        enabled,
+                                        DragValue::new(&mut value)
+                                            .range(lo..=hi)
+                                            .max_decimals(1)
+                                            .suffix(suffix(&info.unit)),
+                                    )
+                                    .labelled_by(label.id);
+                                if field.changed()
+                                    && let Some(slot) = entered
+                                {
+                                    *slot = Some(value);
+                                }
+                                command = vc_api::DeviceCommand::SetFlow(value);
+                            }
+                            let button = Button::new(devices::command_label(command));
                             if ui.add_enabled(enabled, button).clicked()
                                 && let Ok(id) = u16::try_from(n)
                             {
-                                commands.push((DeviceId(id), *command));
+                                if let Some(slot) = self.device_values.get_mut(n) {
+                                    *slot = None;
+                                }
+                                commands.push((DeviceId(id), command));
+                            }
+                            // A setpoint of zero, as its own button.
+                            if let vc_api::DeviceCommand::SetFlow(_) = command {
+                                let idle = matches!(
+                                    status,
+                                    vc_api::DeviceStatus::Mfc(s)
+                                        if s.state == vc_device::MfcState::Idle
+                                );
+                                let off = Button::new("Flow off");
+                                if ui.add_enabled(enabled && !idle, off).clicked()
+                                    && let Ok(id) = u16::try_from(n)
+                                {
+                                    commands
+                                        .push((DeviceId(id), vc_api::DeviceCommand::SetFlow(0.0)));
+                                }
                             }
                         }
                     });
@@ -575,6 +625,7 @@ fn kind_text(kind: vc_api::DeviceKind) -> &'static str {
         vc_api::DeviceKind::TwoPosition => "two-position",
         vc_api::DeviceKind::Valve => "valve",
         vc_api::DeviceKind::Gauge => "gauge",
+        vc_api::DeviceKind::Mfc => "MFC",
     }
 }
 
@@ -1280,5 +1331,41 @@ mod tests {
         settle(&mut h, |s| s.cycle > 0);
         assert!(h.query_by_label("Devices").is_none());
         assert!(h.query_by_label_contains("owned by").is_none());
+    }
+
+    #[test]
+    fn an_mfc_row_sends_the_setpoint_typed_beside_its_button() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let bus = resolve("bench-mfc.toml", vc_config::BENCH_MFC_CONFIG, &catalogue).unwrap();
+        let devices =
+            vc_config::resolve_devices("mfc.toml", vc_config::BENCH_MFC_DEVICES, &bus).unwrap();
+        let (client, core) = local::link(vc_io::describe_with_devices(&bus, &devices), 64);
+        let sim = SimBackend::new(&bus, true);
+        let runner =
+            vc_rt::spawn_with_devices(sim, &bus, &devices, core, RunnerConfig::for_bus(&bus))
+                .unwrap();
+        let app = BenchApp::new(client, Some(runner), "sim".into(), RATE_HZ);
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1200.0, 1500.0))
+            .build_ui_state(|ui, app: &mut BenchApp| app.show(ui), app);
+        settle(&mut h, |s| s.cycle > 0);
+        h.get_by_label("mfc1 (MFC)");
+        h.get_by_label("0.0 / 0.0 sccm");
+        h.get_by_role_and_label(egui::Role::SpinButton, "setpoint")
+            .focus();
+        h.step();
+        h.get_by_role_and_label(egui::Role::SpinButton, "setpoint")
+            .type_text("125");
+        h.step();
+        button(&h, "Set flow").click();
+        let mfc = |s: &Snapshot| match s.devices.first() {
+            Some(vc_api::DeviceStatus::Mfc(m)) => Some(*m),
+            _ => None,
+        };
+        settle(&mut h, |s| {
+            mfc(s).is_some_and(|m| m.state == vc_device::MfcState::Controlling)
+        });
+        assert_eq!(mfc(&h.state().snapshot).unwrap().setpoint, 125.0);
+        h.get_by_label_contains("settled in");
     }
 }

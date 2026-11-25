@@ -501,9 +501,9 @@ step 4.3).**
   missing a switch carries a small ring. A selected icon has a solid frame;
   one under the pointer has a dotted frame.
 - The selection is kept per system. The tray shows Reset only in fault;
-  commands refused in the current state are shown disabled. Its timing bar
-  and lines are always present, so nothing moves when a timer starts or
-  ends.
+  commands refused in the current state are shown disabled. Its timing
+  lines are always present, so nothing moves when a timer starts or ends.
+  (Its timing bar was removed in step 4.8, D45.)
 - "Time in fault" is counted in cycles from the first snapshot the screen
   saw the fault in, so it can be late by up to one frame. The state machines
   do not report when a fault began.
@@ -560,6 +560,57 @@ step 4.3).**
   it, at the operator's request; it replaced a needle.
 - The demo tool's gauge is in Torr; the bench gauge stays in mbar, its
   bench results having been taken in mbar.
+
+**D43 (2026-11-24) — Mass flow controller (Goal 4 step 4.8).**
+- Settled with the operator: tolerance is in % of full scale
+  (`tolerance_pct`), as MFC accuracy is usually specified; a new non-zero
+  setpoint while controlling settles again; Reset leaves the MFC idle at
+  zero; `on_fault` defaults to `"zero"`.
+- The reported settling time runs from the setpoint to the start of the
+  stretch within tolerance that completed settling, so it does not include
+  `settle_ms` itself. The band is inclusive.
+- An invalid readback faults the MFC (`IoInvalid`) only while it is
+  settling or controlling. An idle MFC with no readback shows no flow and
+  stays idle, so a cable pull does not leave idle MFCs needing Reset. Bus
+  loss zeroes the setpoint whatever `on_fault` says.
+- Linear scaling stays in the bus file (D21): both signals are scaled in
+  flow units there, and the device file refuses two ends in different
+  units. A setpoint is clamped to 0..`full_scale`; not a finite number is
+  rejected and counted.
+- `DeviceCommand::SetFlow(f32)` makes the command `PartialEq` only.
+  `DeviceKind::commands()` lists it with a placeholder value, and
+  `accepts` compares variants. `DeviceDescription.range` gives the tray
+  and the bench panel the bounds of their number field.
+- A device's output in the cyclic task is now a raw value, so an MFC
+  writes its setpoint through the output's scale.
+- The simulator's MFC model is a first-order lag on an analog
+  `[[sim.link]]` (`lag_ms`), rather than a new model kind; `--sim-force` on
+  the readback holds or breaks it. The demo tool's gas box has an argon and
+  an oxygen MFC on a new EL4002 and a second EL3062.
+- An MFC fault is an alarm with Reset, like a valve's.
+- At the operator's request, the tray and the bench panel have a Flow off
+  button beside Set flow. It sends `SetFlow(0)`, so it needs no command of
+  its own, and is disabled while the MFC is idle.
+
+**D44 (2026-11-24) — Alarm times are times of day (Goal 4 step 4.8).**
+- The Alarms tab shows when each alarm began, as `HH:MM:SS` local time,
+  instead of a timer counting up, at the operator's request.
+- The time is when the screen first saw the alarm, read from the
+  computer's clock by the GUI. The cyclic task has only bus time, which
+  starts at zero; stamping alarms in the task, and keeping them across a
+  restart, belongs with alarm history in Goal 6.
+- Local time comes from `chrono` (MIT or Apache-2.0) with only its `clock`
+  feature, in `vc-operator` alone.
+
+**D45 (2026-11-24) — Tray timing as text, and an MFC's canvas reading
+(Goal 4 step 4.8).** At the operator's request:
+- The tray has no timing bar, for valves and MFCs alike; the elapsed and
+  timeout text is enough. `DeviceText.progress` went with it.
+- What an MFC's icon shows on the canvas is a setting, saved in
+  `operator.json`: flow and setpoint (the default, `98.4 / 100.0 sccm`) or
+  flow only (`98.4 sccm`). It is one setting for every MFC, like the
+  pressure display, rather than a layout key, because it is the operator's
+  preference and not part of the drawing. The tray always shows both.
 
 ## Open
 

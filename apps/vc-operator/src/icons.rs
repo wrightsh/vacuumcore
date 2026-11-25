@@ -3,7 +3,7 @@
 
 use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use vc_api::{DeviceDescription, DeviceKind, DeviceStatus};
-use vc_device::{GaugeState, TwoPositionState, ValveState};
+use vc_device::{GaugeState, MfcState, TwoPositionState, ValveState};
 use vc_theme::Theme;
 
 /// How a two-position device looks.
@@ -23,10 +23,10 @@ pub enum Look {
 
 /// The look of a device in `status`.
 ///
-/// A gauge has its own icon and never reaches this.
+/// A gauge and an MFC have their own icons and never reach this.
 pub fn look(status: &DeviceStatus) -> Look {
     match status {
-        DeviceStatus::Gauge(_) => Look::Inactive,
+        DeviceStatus::Gauge(_) | DeviceStatus::Mfc(_) => Look::Inactive,
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -50,7 +50,7 @@ pub fn position_assumed(info: &DeviceDescription) -> bool {
     match info.kind {
         DeviceKind::Valve => !(has("open_input") && has("closed_input")),
         DeviceKind::TwoPosition => !(has("rest_input") && has("actuated_input")),
-        DeviceKind::Gauge => false,
+        DeviceKind::Gauge | DeviceKind::Mfc => false,
     }
 }
 
@@ -114,6 +114,48 @@ pub fn paint(
             size * MARKER,
             Stroke::new(theme.size.border_width, device.outline),
         );
+    }
+}
+
+/// An MFC's body: half its height as a share of half its width.
+const BODY: f32 = 0.6;
+/// How far an MFC's flow arrow reaches from the centre, and the size of its
+/// head, as shares of half the width.
+const ARROW: f32 = 0.6;
+const HEAD: f32 = 0.25;
+
+/// Paint an MFC: a box with a flow arrow along `rotate`. Idle has the
+/// inactive fill; controlling the active fill; settling an outline and
+/// arrow in the moving colour; fault a cross.
+pub fn paint_mfc(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    state: MfcState,
+    theme: &Theme,
+) {
+    let device = &theme.color.viewport.device;
+    let h = size / 2.0;
+    let at = |x: f32, y: f32| center + turn(Vec2::new(x * h, y * h), rotate);
+    let (outline, fill) = match state {
+        MfcState::Idle => (device.outline, device.inactive),
+        MfcState::Settling => (device.moving, device.inactive),
+        MfcState::Controlling => (device.outline, device.active),
+        MfcState::Fault => (device.fault, device.inactive),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    let body = Rect::from_two_pos(at(-1.0, -BODY), at(1.0, BODY));
+    painter.rect(body, theme.radius.s, fill, stroke, StrokeKind::Middle);
+    let tip = at(ARROW, 0.0);
+    painter.line_segment([at(-ARROW, 0.0), tip], stroke);
+    painter.add(Shape::line(
+        vec![at(ARROW - HEAD, -HEAD), tip, at(ARROW - HEAD, HEAD)],
+        stroke,
+    ));
+    if state == MfcState::Fault {
+        painter.line_segment([at(-CROSS, -CROSS), at(CROSS, CROSS)], stroke);
+        painter.line_segment([at(-CROSS, CROSS), at(CROSS, -CROSS)], stroke);
     }
 }
 

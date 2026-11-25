@@ -12,12 +12,16 @@
 #![forbid(unsafe_code)]
 
 mod gauge;
+mod mfc;
 mod pressure;
 mod time;
 mod two_position;
 mod valve;
 
 pub use gauge::{Gauge, GaugeConfig, GaugeConversion, GaugeInputs, GaugeState, GaugeStatus};
+pub use mfc::{
+    Mfc, MfcCommand, MfcConfig, MfcFault, MfcInputs, MfcOnFault, MfcState, MfcStatus, MfcStep,
+};
 pub use pressure::PressureUnit;
 pub use time::{BusDuration, BusTime};
 pub use two_position::{

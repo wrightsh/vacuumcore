@@ -32,6 +32,7 @@ vc-theme = { path = "crates/vc-theme" }
 vc-panel = { path = "crates/vc-panel" }
 vc-rt = { path = "crates/vc-rt" }
 anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 assert_no_alloc = { version = "1.1", features = ["warn_debug"] }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui = { version = "0.37", default-features = false }

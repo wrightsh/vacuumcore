@@ -45,7 +45,7 @@ fn the_demo_tool_files_on_disk_resolve() {
         vc_config::resolve_layout("layout.toml", &read("layout.toml"), &devices).expect("layout");
     let titles: Vec<_> = devices.systems.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(titles, ["Chamber", "Gas box"]);
-    assert_eq!(devices.devices.len(), 5);
+    assert_eq!(devices.devices.len(), 7);
     assert!(layout.warnings.is_empty());
 }
 
@@ -100,7 +100,12 @@ fn the_type_j_file_differs_from_the_bench_only_in_one_startup_write() {
 
 #[test]
 fn every_bench_file_sets_the_el4002_watchdog_to_zero_volts() {
-    for name in ["bench.toml", "bench-sccm.toml", "bench-tc-j.toml"] {
+    for name in [
+        "bench.toml",
+        "bench-sccm.toml",
+        "bench-mfc.toml",
+        "bench-tc-j.toml",
+    ] {
         let bus = load(name);
         let ao = bus
             .slaves
@@ -156,4 +161,30 @@ fn the_bench_device_file_resolves_against_the_bench() {
     let devices = vc_config::resolve_devices("bench-devices.toml", &text, &bus).expect("resolves");
     assert_eq!(devices.devices.len(), 1);
     assert_eq!(devices.devices[0].name, "v1");
+}
+
+#[test]
+fn the_mfc_file_scales_both_ends_of_the_loopback_in_sccm() {
+    let (bench, mfc) = (load("bench.toml"), load("bench-mfc.toml"));
+    assert_eq!(bench.signals.len(), mfc.signals.len());
+    let (out, inp) = (
+        mfc.signal("ao.flow").unwrap(),
+        mfc.signal("ai.flow").unwrap(),
+    );
+    for n in [out, inp] {
+        let scale = mfc.signals[n].scale.as_ref().expect("scaled");
+        assert_eq!(
+            (scale.unit.as_str(), scale.eng_range()),
+            ("sccm", (0.0, 500.0))
+        );
+    }
+    assert!(mfc.sim_links.iter().any(|l| l.from == out && l.to == inp));
+    let devices =
+        vc_config::resolve_devices("d.toml", vc_config::BENCH_MFC_DEVICES, &mfc).expect("devices");
+    assert_eq!(devices.devices.len(), 1);
+    for (n, (a, b)) in bench.signals.iter().zip(&mfc.signals).enumerate() {
+        if n != out && n != inp {
+            assert_eq!(a, b);
+        }
+    }
 }

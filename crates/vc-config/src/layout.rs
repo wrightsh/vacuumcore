@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn a_system_left_out_is_a_plain_grid() {
         let layout = resolve_layout("l.toml", &chamber(""), &demo()).unwrap();
-        assert_eq!(layout.systems[1].devices.len(), 2);
+        assert_eq!(layout.systems[1].devices.len(), 4);
         assert!(layout.warnings.is_empty());
     }
 
@@ -460,7 +460,7 @@ mod tests {
         assert_eq!(layout.systems[0].devices.len(), 2);
         assert_eq!(
             layout.systems[1].devices.len(),
-            3,
+            5,
             "drawn in its new system"
         );
         assert_eq!(layout.warnings.len(), 2, "{:?}", layout.warnings);

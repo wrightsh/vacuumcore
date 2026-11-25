@@ -8,6 +8,7 @@ use vc_config::{Cell, ResolvedLayout, Shape, SystemLayout, ValueSide};
 use vc_theme::Theme;
 
 use crate::icons;
+use crate::settings::MfcReading;
 
 /// Empty cells kept around the drawing, in total on each axis.
 const MARGIN_CELLS: f32 = 2.0;
@@ -69,6 +70,7 @@ impl Manual {
         snapshot: &Snapshot,
         theme: &Theme,
         pressure: vc_panel::PressureDisplay,
+        mfc_reading: MfcReading,
     ) {
         if description.systems.is_empty() {
             ui.label("This tool has no devices.");
@@ -138,6 +140,9 @@ impl Manual {
                 DeviceStatus::Gauge(gauge) => {
                     icons::paint_gauge(&painter, center, size, gauge.state, theme);
                 }
+                DeviceStatus::Mfc(mfc) => {
+                    icons::paint_mfc(&painter, center, size, place.rotate, mfc.state, theme);
+                }
                 _ => icons::paint(
                     &painter,
                     center,
@@ -161,7 +166,13 @@ impl Manual {
                 FontId::proportional(theme.font.small),
                 theme.color.viewport.label,
             );
-            if let Some(value) = vc_panel::value_text(status, &info.unit, pressure) {
+            let reading = match mfc_reading {
+                MfcReading::FlowOnly => vc_panel::flow_text(status, &info.unit),
+                MfcReading::FlowAndSetpoint => None,
+            };
+            if let Some(value) =
+                reading.or_else(|| vc_panel::value_text(status, &info.unit, pressure))
+            {
                 let beside = size / 2.0 + theme.space.s;
                 let (at, align) = match place.value {
                     ValueSide::Right => (center + Vec2::X * beside, Align2::LEFT_CENTER),

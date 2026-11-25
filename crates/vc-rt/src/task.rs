@@ -4,8 +4,8 @@ use vc_api::{
 };
 use vc_config::{DeviceSpec, Direction, ResolvedBus, ResolvedDevices, Scale, SignalKind};
 use vc_device::{
-    BusTime, Gauge, GaugeInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve,
-    ValveCommand, ValveInputs,
+    BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, TwoPosition, TwoPositionCommand,
+    TwoPositionInputs, Valve, ValveCommand, ValveInputs,
 };
 use vc_io::IoBackend;
 
@@ -14,10 +14,11 @@ enum Machine {
     TwoPosition(TwoPosition),
     Valve(Valve),
     Gauge(Gauge),
+    Mfc(Mfc),
 }
 
 /// What a device does at its next step.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Pending {
     Nothing,
     Command(DeviceCommand),
@@ -33,13 +34,16 @@ struct Device {
     output: Option<usize>,
     /// Image slots of the inputs, `None` for one the device lacks. Rest then
     /// actuated for a two-position device; open then closed for a valve;
-    /// the analog input first for a gauge.
+    /// the analog input first for a gauge or an MFC.
     inputs: [Option<usize>; 2],
-    /// How a gauge's raw input becomes engineering units.
+    /// How an analog input's raw value becomes engineering units.
     scale: Option<Scale>,
+    /// How an analog output's value becomes raw, and the raw range of its
+    /// type.
+    output_scale: Option<(Scale, (i32, i32))>,
     pending: Pending,
-    /// The output level the device last asked for.
-    level: bool,
+    /// The raw output value the device last asked for.
+    raw: i32,
 }
 
 impl Device {
@@ -56,8 +60,9 @@ impl Device {
                 output: Some(*output),
                 scale: None,
                 inputs: [*rest_input, *actuated_input],
+                output_scale: None,
                 pending: Pending::Nothing,
-                level: false,
+                raw: 0,
             },
             DeviceSpec::Valve {
                 config,
@@ -70,8 +75,9 @@ impl Device {
                 output: Some(*output),
                 scale: None,
                 inputs: [*open_input, *closed_input],
+                output_scale: None,
                 pending: Pending::Nothing,
-                level: false,
+                raw: 0,
             },
             DeviceSpec::Gauge { config, input, .. } => Device {
                 machine: Machine::Gauge(Gauge::new(*config)),
@@ -79,21 +85,63 @@ impl Device {
                 output: None,
                 scale: bus.signals.get(*input).and_then(|s| s.scale.clone()),
                 inputs: [Some(*input), None],
+                output_scale: None,
                 pending: Pending::Nothing,
-                level: false,
+                raw: 0,
             },
+            DeviceSpec::Mfc {
+                config,
+                setpoint,
+                flow,
+                ..
+            } => {
+                let output_scale = bus
+                    .signals
+                    .get(*setpoint)
+                    .and_then(|s| s.scale.clone().map(|scale| (scale, s.raw_type.range())));
+                let mut device = Device {
+                    machine: Machine::Mfc(Mfc::new(*config)),
+                    kind: DeviceKind::Mfc,
+                    output: Some(*setpoint),
+                    scale: bus.signals.get(*flow).and_then(|s| s.scale.clone()),
+                    inputs: [Some(*flow), None],
+                    output_scale,
+                    pending: Pending::Nothing,
+                    raw: 0,
+                };
+                device.raw = device.to_raw(0.0);
+                device
+            }
+        }
+    }
+
+    /// The raw value for an analog output of `value` in engineering units.
+    fn to_raw(&self, value: f32) -> i32 {
+        match &self.output_scale {
+            Some((scale, (lo, hi))) => scale.to_raw(value).clamp(*lo, *hi),
+            // `as` saturates.
+            None => value.round() as i32,
         }
     }
 
     /// The output goes off now; the machine follows at its next step.
     fn all_off(&mut self) {
-        self.level = false;
         self.pending = Pending::AllOff;
-        match &mut self.machine {
-            Machine::TwoPosition(m) => m.clear_output(),
-            Machine::Valve(m) => m.clear_output(),
-            Machine::Gauge(_) => {}
-        }
+        self.raw = match &mut self.machine {
+            Machine::TwoPosition(m) => {
+                m.clear_output();
+                0
+            }
+            Machine::Valve(m) => {
+                m.clear_output();
+                0
+            }
+            Machine::Gauge(_) => 0,
+            Machine::Mfc(m) => {
+                m.clear_output();
+                self.to_raw(0.0)
+            }
+        };
     }
 
     fn status(&self, now: BusTime) -> DeviceStatus {
@@ -101,6 +149,7 @@ impl Device {
             Machine::TwoPosition(m) => DeviceStatus::TwoPosition(m.status(now)),
             Machine::Valve(m) => DeviceStatus::Valve(m.status(now)),
             Machine::Gauge(m) => DeviceStatus::Gauge(m.status()),
+            Machine::Mfc(m) => DeviceStatus::Mfc(m.status(now)),
         }
     }
 
@@ -119,7 +168,7 @@ impl Device {
                 None => *raw as f32,
             });
         let pending = std::mem::replace(&mut self.pending, Pending::Nothing);
-        let (level, rejected) = match &mut self.machine {
+        let (raw, rejected) = match &mut self.machine {
             Machine::TwoPosition(m) => {
                 let command = match pending {
                     Pending::AllOff | Pending::Command(DeviceCommand::Return) => {
@@ -137,7 +186,7 @@ impl Device {
                     bus_lost,
                 };
                 let r = m.step(now, inputs, command);
-                (r.output, r.command_rejected)
+                (i32::from(r.output), r.command_rejected)
             }
             Machine::Valve(m) => {
                 let command = match pending {
@@ -154,17 +203,36 @@ impl Device {
                     bus_lost,
                 };
                 let r = m.step(now, inputs, command);
-                (r.output, r.command_rejected)
+                (i32::from(r.output), r.command_rejected)
             }
             Machine::Gauge(m) => {
                 m.step(GaugeInputs {
                     value: analog,
                     valid,
                 });
-                (false, false)
+                (0, false)
+            }
+            Machine::Mfc(m) => {
+                let command = match pending {
+                    Pending::AllOff => Some(MfcCommand::SetFlow(0.0)),
+                    Pending::Command(DeviceCommand::SetFlow(v)) => Some(MfcCommand::SetFlow(v)),
+                    Pending::Command(DeviceCommand::Reset) => Some(MfcCommand::Reset),
+                    Pending::Nothing | Pending::Command(_) => None,
+                };
+                let inputs = MfcInputs {
+                    flow: analog,
+                    valid,
+                    bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                let raw = match &self.output_scale {
+                    Some((scale, (lo, hi))) => scale.to_raw(r.output).clamp(*lo, *hi),
+                    None => r.output.round() as i32,
+                };
+                (raw, r.command_rejected)
             }
         };
-        self.level = level;
+        self.raw = raw;
         // "All off" asks a device in `Fault` to return; that is not a
         // mistake to count.
         rejected && pending != Pending::AllOff
@@ -394,7 +462,7 @@ impl<B: IoBackend> CyclicTask<B> {
         }
         for device in &self.devices {
             if let Some(slot) = device.output.and_then(|o| self.image.get_mut(o)) {
-                *slot = i32::from(device.level);
+                *slot = device.raw;
             }
         }
         for (slot, signal) in self.image.iter_mut().zip(&self.signals) {

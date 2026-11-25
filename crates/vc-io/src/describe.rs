@@ -35,15 +35,20 @@ pub fn describe_with_devices(bus: &ResolvedBus, devices: &ResolvedDevices) -> Io
                     DeviceSpec::TwoPosition { .. } => DeviceKind::TwoPosition,
                     DeviceSpec::Valve { .. } => DeviceKind::Valve,
                     DeviceSpec::Gauge { .. } => DeviceKind::Gauge,
+                    DeviceSpec::Mfc { .. } => DeviceKind::Mfc,
                 };
-                let unit = match &d.spec {
-                    DeviceSpec::Gauge { unit, .. } => unit.name().to_owned(),
-                    _ => String::new(),
+                let (unit, range) = match &d.spec {
+                    DeviceSpec::Gauge { unit, .. } => (unit.name().to_owned(), None),
+                    DeviceSpec::Mfc { unit, config, .. } => {
+                        (unit.clone(), Some((0.0, config.full_scale)))
+                    }
+                    _ => (String::new(), None),
                 };
                 DeviceDescription {
                     name: d.full_name(),
                     kind,
                     unit,
+                    range,
                     commands: kind.commands().to_vec(),
                     signals: d
                         .signals()

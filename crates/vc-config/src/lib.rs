@@ -37,6 +37,11 @@ pub const BENCH_DEVICES: &str = include_str!("../../../configs/bench-devices.tom
 /// A pressure gauge on the bench, played through `ao.ch2`.
 pub const BENCH_GAUGE_DEVICES: &str = include_str!("../../../configs/bench-gauge-devices.toml");
 
+/// The bench with channel 1 of the EL4002 and the EL3062 scaled in sccm.
+pub const BENCH_MFC_CONFIG: &str = include_str!("../../../configs/bench-mfc.toml");
+/// An MFC on the bench, played by the `ao.ch1` to `ai.ch1` loopback wire.
+pub const BENCH_MFC_DEVICES: &str = include_str!("../../../configs/bench-mfc-devices.toml");
+
 /// The demo tool, which runs on the simulator with no other files.
 pub const DEMO_BUS: &str = include_str!("../../../configs/demo-tool/bus.toml");
 pub const DEMO_DEVICES: &str = include_str!("../../../configs/demo-tool/devices.toml");
