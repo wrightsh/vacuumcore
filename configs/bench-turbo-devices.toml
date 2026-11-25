@@ -1,0 +1,16 @@
+# A turbo pump on the bench (Goal 4 step 4.9), for use with
+# configs/bench.toml. There is no real pump: do.ch4 is its start output (an
+# LED), and its two status inputs are played through the relays already
+# wired to them, relay.ch2 to di.ch6 (at speed) and relay.ch3 to di.ch7
+# (accelerating).
+
+[[device]]
+name = "tmp1"
+type = "turbo_pump"
+output = "do.ch4"
+at_speed_input = "di.ch6"
+accelerating_input = "di.ch7"
+accel_timeout_ms = 5000
+rundown_ms = 2000
+on_fault = "off"
+# input_filter_ms = 50

@@ -178,3 +178,48 @@ fn a_cycle_with_an_mfc_does_not_allocate() {
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
 }
+
+/// A turbo pump in the cycle: start, speed, a fault, Reset, and rundown.
+#[test]
+fn a_cycle_with_a_turbo_pump_does_not_allocate() {
+    use vc_api::{DeviceCommand, DeviceId, OutputMode};
+    use vc_config::{BENCH_TURBO_DEVICES, resolve_devices};
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bench.toml", BENCH_CONFIG, &catalogue).unwrap();
+    let devices = resolve_devices("turbo.toml", BENCH_TURBO_DEVICES, &bus).unwrap();
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let at_speed = client.description().signal("relay.ch2").unwrap();
+
+    let before = violation_count();
+    for cycle in 0..800u32 {
+        let device = |command| Command::Device {
+            device: DeviceId(0),
+            command,
+        };
+        let command = match cycle % 200 {
+            0 => Some(device(DeviceCommand::Start)),
+            20 => Some(Command::SetDigital {
+                signal: at_speed,
+                mode: OutputMode::Manual { on: true },
+            }),
+            60 => Some(Command::SetDigital {
+                signal: at_speed,
+                mode: OutputMode::Manual { on: false },
+            }),
+            100 => Some(device(DeviceCommand::Reset)),
+            _ => None,
+        };
+        if let Some(command) = command {
+            client.send(command).unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|commands, snapshot| {
+                task.step(commands, CycleStats::default(), snapshot);
+            });
+        });
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+}

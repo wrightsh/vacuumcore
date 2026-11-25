@@ -42,6 +42,10 @@ pub const BENCH_MFC_CONFIG: &str = include_str!("../../../configs/bench-mfc.toml
 /// An MFC on the bench, played by the `ao.ch1` to `ai.ch1` loopback wire.
 pub const BENCH_MFC_DEVICES: &str = include_str!("../../../configs/bench-mfc-devices.toml");
 
+/// A turbo pump on the bench, its inputs played through `relay.ch2` and
+/// `relay.ch3`.
+pub const BENCH_TURBO_DEVICES: &str = include_str!("../../../configs/bench-turbo-devices.toml");
+
 /// The demo tool, which runs on the simulator with no other files.
 pub const DEMO_BUS: &str = include_str!("../../../configs/demo-tool/bus.toml");
 pub const DEMO_DEVICES: &str = include_str!("../../../configs/demo-tool/devices.toml");

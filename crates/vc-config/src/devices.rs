@@ -4,7 +4,7 @@
 use serde::Deserialize;
 use vc_device::{
     BusDuration, GaugeConfig, GaugeConversion, MfcConfig, MfcOnFault, Normally, OnFault,
-    PressureUnit, TwoPositionConfig, ValveConfig,
+    PressureUnit, TurboConfig, TurboOnFault, TwoPositionConfig, ValveConfig,
 };
 
 use crate::{Direction, Error, ResolvedBus, SignalKind};
@@ -40,6 +40,13 @@ pub enum DeviceSpec {
         flow: usize,
         /// The flow unit, e.g. `sccm`.
         unit: String,
+    },
+    TurboPump {
+        config: TurboConfig,
+        /// Digital output: start.
+        output: usize,
+        at_speed_input: usize,
+        accelerating_input: Option<usize>,
     },
 }
 
@@ -90,6 +97,16 @@ impl ResolvedDevice {
             DeviceSpec::Mfc { setpoint, flow, .. } => {
                 v.push(("setpoint", *setpoint));
                 v.push(("flow", *flow));
+            }
+            DeviceSpec::TurboPump {
+                output,
+                at_speed_input,
+                accelerating_input,
+                ..
+            } => {
+                v.push(("output", *output));
+                v.push(("at_speed_input", *at_speed_input));
+                v.extend(accelerating_input.map(|s| ("accelerating_input", s)));
             }
         }
         v
@@ -183,11 +200,16 @@ struct RawDevice {
     settle_ms: Option<u64>,
     settle_timeout_ms: Option<u64>,
     deviation_ms: Option<u64>,
+    // turbo_pump
+    at_speed_input: Option<String>,
+    accelerating_input: Option<String>,
+    accel_timeout_ms: Option<u64>,
+    rundown_ms: Option<u64>,
 }
 
 impl RawDevice {
     /// Every optional key, and whether the file gave it.
-    fn given(&self) -> [(&'static str, bool); 30] {
+    fn given(&self) -> [(&'static str, bool); 34] {
         [
             ("output", self.output.is_some()),
             ("on_fault", self.on_fault.is_some()),
@@ -219,6 +241,10 @@ impl RawDevice {
             ("settle_ms", self.settle_ms.is_some()),
             ("settle_timeout_ms", self.settle_timeout_ms.is_some()),
             ("deviation_ms", self.deviation_ms.is_some()),
+            ("at_speed_input", self.at_speed_input.is_some()),
+            ("accelerating_input", self.accelerating_input.is_some()),
+            ("accel_timeout_ms", self.accel_timeout_ms.is_some()),
+            ("rundown_ms", self.rundown_ms.is_some()),
         ]
     }
 
@@ -588,6 +614,67 @@ fn mfc_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
     })
 }
 
+/// A turbo pump: a start output, an at-speed input, and an optional
+/// accelerating input.
+fn turbo_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
+    d.only(
+        cx,
+        &[
+            "output",
+            "at_speed_input",
+            "accelerating_input",
+            "accel_timeout_ms",
+            "rundown_ms",
+            "on_fault",
+            "input_filter_ms",
+        ],
+    )?;
+    let name = cx.required("output", d.output.as_deref(), "the start output")?;
+    let output = cx.signal("output", name, Direction::Output)?;
+    let name = cx.required(
+        "at_speed_input",
+        d.at_speed_input.as_deref(),
+        "a turbo pump says when it is at speed",
+    )?;
+    let at_speed_input = cx.signal("at_speed_input", name, Direction::Input)?;
+    let accelerating_input = match d.accelerating_input.as_deref() {
+        Some(name) => Some(cx.signal("accelerating_input", name, Direction::Input)?),
+        None => None,
+    };
+    let accel_timeout = cx
+        .required(
+            "accel_timeout_ms",
+            d.accel_timeout_ms,
+            "how long the pump may take to reach speed",
+        )
+        .and_then(|ms| cx.duration("accel_timeout_ms", ms))?;
+    let rundown = cx
+        .required(
+            "rundown_ms",
+            d.rundown_ms,
+            "how long the pump takes to stop; there is no input for it",
+        )
+        .and_then(|ms| cx.duration("rundown_ms", ms))?;
+    let on_fault = match d.on_fault.as_deref() {
+        None | Some("off") => TurboOnFault::Off,
+        Some("hold") => TurboOnFault::Hold,
+        Some(other) => {
+            return Err(cx.key("on_fault", format!("`{other}` is not \"off\" or \"hold\"")));
+        }
+    };
+    Ok(DeviceSpec::TurboPump {
+        config: TurboConfig {
+            accel_timeout,
+            rundown,
+            input_filter: BusDuration::from_millis(d.input_filter_ms.unwrap_or(50)),
+            on_fault,
+        },
+        output,
+        at_speed_input,
+        accelerating_input,
+    })
+}
+
 fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
     let mut out = ResolvedDevices::default();
     let mut claimed = Vec::new();
@@ -668,8 +755,10 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             gauge_spec(&mut cx, &d)?
         } else if d.ty == "mfc" {
             mfc_spec(&mut cx, &d)?
+        } else if d.ty == "turbo_pump" {
+            turbo_spec(&mut cx, &d)?
         } else {
-            // The keys from `input` on belong to the analog types.
+            // The keys from `input` on belong to the other types.
             for (k, given) in d.given().into_iter().skip(16) {
                 if given {
                     return Err(cx.key(k, format!("does not apply to type `{}`", d.ty)));
@@ -812,7 +901,8 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
                     return Err(cx.key(
                         "type",
                         format!(
-                            "`{other}` is not \"valve\", \"two_position\", \"gauge\", or \"mfc\""
+                            "`{other}` is not \"valve\", \"two_position\", \"gauge\", \"mfc\", \
+                             or \"turbo_pump\""
                         ),
                     ));
                 }
@@ -1462,6 +1552,96 @@ mod tests {
         ));
         assert!(
             p.contains("key `flow`") && p.contains("type `gauge`"),
+            "{p}"
+        );
+    }
+
+    fn turbo_with(from: &str, to: &str) -> String {
+        let text = crate::BENCH_TURBO_DEVICES;
+        assert!(text.contains(from), "{from}");
+        text.replace(from, to)
+    }
+
+    #[test]
+    fn a_turbo_pump_resolves() {
+        let bus = bus();
+        let d = resolve_devices("d.toml", crate::BENCH_TURBO_DEVICES, &bus).unwrap();
+        let DeviceSpec::TurboPump {
+            config,
+            output,
+            at_speed_input,
+            accelerating_input,
+        } = &d.devices[0].spec
+        else {
+            panic!("a turbo pump");
+        };
+        assert_eq!(*output, bus.signal("do.ch4").unwrap());
+        assert_eq!(*at_speed_input, bus.signal("di.ch6").unwrap());
+        assert_eq!(*accelerating_input, bus.signal("di.ch7"));
+        assert_eq!(config.accel_timeout, BusDuration::from_millis(5000));
+        assert_eq!(config.rundown, BusDuration::from_millis(2000));
+        assert_eq!(config.input_filter, BusDuration::from_millis(50));
+        assert_eq!(config.on_fault, TurboOnFault::Off);
+        for s in [*output, *at_speed_input] {
+            assert_eq!(d.owner(s), Some(0));
+        }
+
+        // No accelerating input, `on_fault` left out (off), and hold.
+        let text =
+            turbo_with("accelerating_input = \"di.ch7\"\n", "").replace("on_fault = \"off\"\n", "");
+        let d = resolve_devices("d.toml", &text, &bus).unwrap();
+        let DeviceSpec::TurboPump {
+            config,
+            accelerating_input,
+            ..
+        } = &d.devices[0].spec
+        else {
+            panic!("a turbo pump");
+        };
+        assert_eq!(
+            (*accelerating_input, config.on_fault),
+            (None, TurboOnFault::Off)
+        );
+        let d = resolve_devices("d.toml", &turbo_with("\"off\"", "\"hold\""), &bus).unwrap();
+        let DeviceSpec::TurboPump { config, .. } = &d.devices[0].spec else {
+            panic!("a turbo pump");
+        };
+        assert_eq!(config.on_fault, TurboOnFault::Hold);
+    }
+
+    #[test]
+    fn bad_turbo_pumps_say_what_is_wrong() {
+        for (from, to, key) in [
+            ("output = \"do.ch4\"\n", "", "key `output`"),
+            ("\"do.ch4\"", "\"di.ch4\"", "key `output`"),
+            ("\"do.ch4\"", "\"ao.ch1.value\"", "key `output`"),
+            ("at_speed_input = \"di.ch6\"\n", "", "key `at_speed_input`"),
+            ("\"di.ch6\"", "\"do.ch6\"", "key `at_speed_input`"),
+            ("\"di.ch7\"", "\"di.ch6\"", "key `accelerating_input`"),
+            ("accel_timeout_ms = 5000\n", "", "key `accel_timeout_ms`"),
+            (
+                "accel_timeout_ms = 5000",
+                "accel_timeout_ms = 0",
+                "key `accel_timeout_ms`",
+            ),
+            ("rundown_ms = 2000\n", "", "key `rundown_ms`"),
+            ("\"off\"", "\"on\"", "key `on_fault`"),
+            (
+                "on_fault",
+                "normally = \"closed\"\non_fault",
+                "key `normally`",
+            ),
+            ("on_fault", "settle_ms = 100\non_fault", "key `settle_ms`"),
+        ] {
+            let p = problem(&turbo_with(from, to));
+            assert!(
+                p.contains("device `tmp1`") && p.contains(key),
+                "{from} -> {to}: {p}"
+            );
+        }
+        let p = problem(&valve_with("on_fault", "rundown_ms = 100\non_fault"));
+        assert!(
+            p.contains("key `rundown_ms`") && p.contains("type `valve`"),
             "{p}"
         );
     }

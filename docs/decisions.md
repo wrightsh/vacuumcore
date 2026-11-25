@@ -612,6 +612,43 @@ step 4.3).**
   pressure display, rather than a layout key, because it is the operator's
   preference and not part of the drawing. The tray always shows both.
 
+**D46 (2026-11-24) — Turbo pump (Goal 4 step 4.9).**
+- Settled with the operator:
+  - The accelerating input is optional. It is shown, and both inputs on is
+    `InputConflict`, but only at speed ends `Accelerating`, so a controller
+    that never raises accelerating works.
+  - Stop while accelerating waits the whole `rundown_ms`: there is no
+    stopped input, and the speed is unknown.
+  - Start during a rundown accelerates again with a fresh timeout.
+  - Reset switches the output off and goes to `Decelerating` for the
+    rundown, even after a fault with `on_fault = "hold"`, because the pump
+    may still be spinning.
+- `on_fault` defaults to `"off"`, as an MFC's defaults to zero.
+- Invalid inputs fault the pump (`IoInvalid`) only while it is
+  accelerating or at speed. A rundown is timed, so it ends on time whatever
+  the inputs say. `InputConflict` applies in every state but `Fault`, so
+  both contacts stuck on are seen on a stopped pump too.
+- Start while running and Stop while stopped or stopping are accepted and
+  change nothing, as for a valve.
+- Reset starts the conflict filter again. Found on the bench: Reset sent
+  in the same cycle as the relays playing both contacts were switched off
+  faulted the pump again at once, because the contacts take a few cycles
+  to open and the conflict was still timed from before the fault. A
+  conflict that is still there faults again after a whole filter.
+- The device type is `turbo_pump`. `DeviceCommand` gains `Start` and
+  `Stop`.
+- The icon's lines follow `device_icons/turbo_pump.svg` in the
+  OpenToolController `OTC_Icons` repository, at the operator's request. The
+  operator wrote that icon set, so following it is within the clean-room
+  rule. Its proportions are reused, drawn from theme tokens; colours and
+  the fault cross follow the other VacuumCore icons. It replaced a first
+  draft, a circle with a triangle.
+- The simulator's model is `[[sim.pump]]`: spin-up over `accel_ms` while
+  the output is on, spin-down over `rundown_ms` while off. The demo
+  chamber has a turbo pump on `do.ch5`, `di.ch7`, and `di.ch8`. On the
+  bench the hardware test plays the two contacts through `relay.ch2` and
+  `relay.ch3`.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

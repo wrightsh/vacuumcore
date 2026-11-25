@@ -893,6 +893,43 @@ mod tests {
         h.get_by_label("0.0 / 0.0 sccm");
     }
 
+    fn turbo(app: &OperatorApp) -> Option<vc_device::TurboState> {
+        app.snapshot.devices.iter().find_map(|d| match d {
+            vc_api::DeviceStatus::TurboPump(p) => Some(p.state),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_turbo_pump_starts_and_stops_from_the_tray() {
+        use vc_device::TurboState;
+        for theme in ["dark", "light"] {
+            let mut a = demo_app(vc_config::DEMO_DEVICES);
+            a.select_theme(theme);
+            let mut h = harness(a);
+            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            h.get_by_label("chamber.tmp Stopped").click();
+            h.step();
+            h.step();
+            h.get_by_label("Turbo pump");
+            h.get_by_label("reached speed in —");
+            assert!(
+                h.query_by_role_and_label(egui::Role::Button, "Reset")
+                    .is_none()
+            );
+            button(&h, "Start").click();
+            settle(&mut h, |a| turbo(a) == Some(TurboState::Accelerating));
+            h.get_by_label("chamber.tmp Accelerating");
+            h.get_by_label_contains("/ 15.00 s");
+            button(&h, "Stop").click();
+            settle(&mut h, |a| turbo(a) == Some(TurboState::Decelerating));
+            h.get_by_label_contains("/ 5.00 s");
+            // Start again during the rundown.
+            button(&h, "Start").click();
+            settle(&mut h, |a| turbo(a) == Some(TurboState::Accelerating));
+        }
+    }
+
     #[test]
     fn a_gauge_shows_its_value_on_the_icon_and_in_a_tray_with_no_commands() {
         for theme in ["dark", "light"] {

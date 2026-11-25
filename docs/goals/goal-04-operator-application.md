@@ -464,8 +464,36 @@ accelerating).
   reach speed. There is no input for "stopped", so `Decelerating` lasts a
   configured `rundown_ms`, the same way a valve with no inputs travels.
 - Faults: `AccelTimeout`; `SpeedLost` (at speed drops while `AtSpeed`);
-  `InputConflict` (both inputs on); `IoInvalid`.
-- `on_fault`: `"off"` or `"hold"`.
+  `InputConflict` (both inputs on); `IoInvalid`. `SpeedLost` and
+  `InputConflict` ride out `input_filter_ms` (default 50 ms).
+- `on_fault`: `"off"` (the default) or `"hold"`. Bus loss switches the
+  output off either way.
+- Settled with the operator (D46): the accelerating input is optional and
+  only shown and checked for conflicts, so only at speed ends
+  `Accelerating`; Stop while accelerating still waits the whole rundown;
+  Start during the rundown accelerates again with a fresh timeout; Reset
+  switches the output off and runs down before `Stopped`.
+
+```toml
+[[device]]
+name = "tmp"
+system = "chamber"
+type = "turbo_pump"
+output = "do.ch5"                 # start
+at_speed_input = "di.ch7"
+accelerating_input = "di.ch8"     # optional
+accel_timeout_ms = 15000
+rundown_ms = 5000
+on_fault = "off"                  # or "hold"
+```
+
+- The icon follows the turbo pump icon of the operator's own
+  OpenToolController icon set: a circle, a line on each side from low on
+  the circle up to its side, and two circles at the centre. The inactive
+  fill stopped, the active fill at speed, the rotor circle filled
+  accelerating and hollow decelerating (both in the moving colour), a
+  cross in fault. The tray has Start and Stop, Reset in fault, and the time it last
+  took to reach speed.
 
 **RF generator.** The Advanced Energy RFG 1250 is the first example. Its
 interface here is taken from the public Advanced Energy RFG 1251 user
@@ -560,6 +588,7 @@ demo tool behaves plausibly with no hardware:
 - MFC: readback follows setpoint with a first-order lag, an analog
   `[[sim.link]]` with `lag_ms` (its time constant)
 - turbo pump: accelerating on while spinning up, at speed after a set time
+  (`[[sim.pump]]` with `accel_ms` and `rundown_ms`)
 - RF generator: forward follows setpoint while RF is on; reflected is a
   set fraction of forward
 - gauge: a value set from the command line or a test
@@ -632,7 +661,8 @@ goal.
   *Check:* unit tests for settling, the reported settling time, both
   faults, and both `on_fault` settings; setpoint entry from the tray;
   bench check on the loopback with a meter on the output.
-- [ ] **4.9 Turbo pump.** As 4.7.
+- [x] **4.9 Turbo pump.** Done 2026-11-24; bench-checked and checked on
+  screen (D46). As 4.7.
   *Check:* unit tests for every state and fault and the reported
   acceleration time; bench check with the hardware test playing the two
   inputs through the relays.

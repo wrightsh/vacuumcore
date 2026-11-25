@@ -34,6 +34,7 @@ pub fn show(
         DeviceKind::TwoPosition => "Two-position device",
         DeviceKind::Gauge => "Pressure gauge",
         DeviceKind::Mfc => "Mass flow controller",
+        DeviceKind::TurboPump => "Turbo pump",
     });
     if let Some(system) = system {
         ui.weak(format!("System: {}", system.title));

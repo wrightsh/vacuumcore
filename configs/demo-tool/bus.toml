@@ -77,6 +77,16 @@ actuated_input = "di.ch5"
 rest_input = "di.ch6"
 travel_ms = 200
 
+# Simulator only: the turbo pump (do.ch5) spins up in 6 s and down in 4 s;
+# at speed is di.ch7 and accelerating di.ch8. Stop it reaching speed with
+# --sim-force di.ch7=0.
+[[sim.pump]]
+output = "do.ch5"
+at_speed_input = "di.ch7"
+accelerating_input = "di.ch8"
+accel_ms = 6000
+rundown_ms = 4000
+
 # Simulator only: each MFC's flow follows its setpoint with a first-order
 # lag. Hold or break one with --sim-force ai_mfc.ar_flow=<raw>.
 [[sim.link]]

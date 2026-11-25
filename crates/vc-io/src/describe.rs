@@ -36,6 +36,7 @@ pub fn describe_with_devices(bus: &ResolvedBus, devices: &ResolvedDevices) -> Io
                     DeviceSpec::Valve { .. } => DeviceKind::Valve,
                     DeviceSpec::Gauge { .. } => DeviceKind::Gauge,
                     DeviceSpec::Mfc { .. } => DeviceKind::Mfc,
+                    DeviceSpec::TurboPump { .. } => DeviceKind::TurboPump,
                 };
                 let (unit, range) = match &d.spec {
                     DeviceSpec::Gauge { unit, .. } => (unit.name().to_owned(), None),

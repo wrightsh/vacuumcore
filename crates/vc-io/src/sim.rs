@@ -37,6 +37,21 @@ struct Actuator {
     position_ms: u32,
 }
 
+/// How fast a pump is, in milliseconds of spin-up from stopped. It spins
+/// up one cycle a cycle and down `accel_ms / rundown_ms` cycles a cycle,
+/// counted in microseconds so neither rate rounds to zero.
+#[derive(Clone, Copy, Debug)]
+struct Pump {
+    output: usize,
+    at_speed_input: usize,
+    accelerating_input: Option<usize>,
+    /// Full speed, in µs of spin-up.
+    full_us: u64,
+    /// Spin-down per cycle, in µs of spin-up.
+    down_us: u64,
+    speed_us: u64,
+}
+
 /// An in-memory bus that is always operational, built from the same
 /// resolved bus as the real one.
 ///
@@ -57,6 +72,7 @@ pub struct SimBackend {
     pending: Box<[i32]>,
     on_bus: Box<[i32]>,
     actuators: Box<[Actuator]>,
+    pumps: Box<[Pump]>,
     slaves: u16,
     cycle_ms: u32,
     /// Process-data exchanges so far (`receive` calls).
@@ -125,6 +141,23 @@ impl SimBackend {
                     position_ms: 0,
                 })
                 .collect(),
+            pumps: bus
+                .sim_pumps
+                .iter()
+                .filter(|_| loopback)
+                .map(|p| {
+                    let cycle_us = u64::from(bus.cycle_ms) * 1000;
+                    let full_us = u64::from(p.accel_ms) * 1000;
+                    Pump {
+                        output: p.output,
+                        at_speed_input: p.at_speed_input,
+                        accelerating_input: p.accelerating_input,
+                        full_us,
+                        down_us: (cycle_us * full_us / (u64::from(p.rundown_ms) * 1000)).max(1),
+                        speed_us: 0,
+                    }
+                })
+                .collect(),
             slaves: u16::try_from(bus.slaves.len()).unwrap_or(u16::MAX),
             cycle_ms: bus.cycle_ms,
             exchanges: 0,
@@ -166,6 +199,21 @@ impl IoBackend for SimBackend {
             }
             self.inputs[a.actuated_input] = i32::from(a.position_ms == a.travel_ms);
             self.inputs[a.rest_input] = i32::from(a.position_ms == 0);
+        }
+        // A pump spins up while its start output is on, down while off.
+        let cycle_us = u64::from(self.cycle_ms) * 1000;
+        for p in &mut self.pumps {
+            let on = self.on_bus[p.output] != 0;
+            p.speed_us = if on {
+                (p.speed_us + cycle_us).min(p.full_us)
+            } else {
+                p.speed_us.saturating_sub(p.down_us)
+            };
+            let full = p.speed_us == p.full_us;
+            self.inputs[p.at_speed_input] = i32::from(full);
+            if let Some(input) = p.accelerating_input {
+                self.inputs[input] = i32::from(on && !full);
+            }
         }
         for link in &mut self.links {
             let out = self.on_bus[link.from];
@@ -333,6 +381,53 @@ mod tests {
         rig.cycle(&[("ao.ch2.value", 5000)]);
         rig.cycle(&[]);
         assert_eq!(rig.get("ai.ch2.value"), 5000);
+    }
+
+    #[test]
+    fn a_pump_spins_up_while_started_and_runs_down_while_not() {
+        // 10 ms cycles: 50 ms to speed, 100 ms to stop.
+        let text = BENCH_CONFIG.replace(
+            "[[sim.link]]\nfrom = \"relay.ch2\"\nto = \"di.ch6\"\n\n\
+             [[sim.link]]\nfrom = \"relay.ch3\"\nto = \"di.ch7\"\n",
+            "[[sim.pump]]\noutput = \"do.ch4\"\nat_speed_input = \"di.ch6\"\n\
+             accelerating_input = \"di.ch7\"\naccel_ms = 50\nrundown_ms = 100\n",
+        );
+        let bus = resolve("bench.toml", &text, &Catalogue::builtin().unwrap()).unwrap();
+        let mut rig = Rig::new(bus, true);
+        let mut seen = Vec::new();
+        for n in 0..20 {
+            let on = i32::from(n < 8);
+            rig.cycle(&[("do.ch4", on)]);
+            seen.push((rig.get("di.ch6"), rig.get("di.ch7")));
+        }
+        // Cycle 0 sends start; it spins for five cycles from cycle 1.
+        assert_eq!(
+            &seen[..7],
+            &[(0, 0), (0, 1), (0, 1), (0, 1), (0, 1), (1, 0), (1, 0)]
+        );
+        // Off from cycle 8: below speed at once, not accelerating.
+        assert_eq!(seen[9], (0, 0));
+        assert!(seen[9..].iter().all(|s| *s == (0, 0)));
+        // Started again once stopped: the whole spin-up again.
+        let mut cycles = 0;
+        loop {
+            rig.cycle(&[("do.ch4", 1)]);
+            cycles += 1;
+            if rig.get("di.ch6") == 1 {
+                break;
+            }
+        }
+        assert_eq!(cycles, 6, "from stopped after a full rundown");
+    }
+
+    #[test]
+    fn a_pump_input_with_another_source_is_refused() {
+        let text = format!(
+            "{BENCH_CONFIG}\n[[sim.pump]]\noutput = \"do.ch4\"\nat_speed_input = \"di.ch6\"\n\
+             accel_ms = 50\nrundown_ms = 100\n"
+        );
+        let err = resolve("bench.toml", &text, &Catalogue::builtin().unwrap()).unwrap_err();
+        assert!(err.to_string().contains("already has a source"), "{err}");
     }
 
     #[test]

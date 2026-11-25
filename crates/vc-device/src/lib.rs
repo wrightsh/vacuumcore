@@ -15,6 +15,7 @@ mod gauge;
 mod mfc;
 mod pressure;
 mod time;
+mod turbo;
 mod two_position;
 mod valve;
 
@@ -24,6 +25,10 @@ pub use mfc::{
 };
 pub use pressure::PressureUnit;
 pub use time::{BusDuration, BusTime};
+pub use turbo::{
+    Turbo, TurboCommand, TurboConfig, TurboFault, TurboInputs, TurboOnFault, TurboState,
+    TurboStatus, TurboStep,
+};
 pub use two_position::{
     FaultCause, OnFault, StepResult, TwoPosition, TwoPositionCommand, TwoPositionConfig,
     TwoPositionInputs, TwoPositionState, TwoPositionStatus,

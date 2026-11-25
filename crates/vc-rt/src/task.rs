@@ -4,8 +4,8 @@ use vc_api::{
 };
 use vc_config::{DeviceSpec, Direction, ResolvedBus, ResolvedDevices, Scale, SignalKind};
 use vc_device::{
-    BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, TwoPosition, TwoPositionCommand,
-    TwoPositionInputs, Valve, ValveCommand, ValveInputs,
+    BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, Turbo, TurboCommand, TurboInputs,
+    TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
 };
 use vc_io::IoBackend;
 
@@ -15,6 +15,7 @@ enum Machine {
     Valve(Valve),
     Gauge(Gauge),
     Mfc(Mfc),
+    Turbo(Turbo),
 }
 
 /// What a device does at its next step.
@@ -34,7 +35,8 @@ struct Device {
     output: Option<usize>,
     /// Image slots of the inputs, `None` for one the device lacks. Rest then
     /// actuated for a two-position device; open then closed for a valve;
-    /// the analog input first for a gauge or an MFC.
+    /// the analog input first for a gauge or an MFC; at speed then
+    /// accelerating for a turbo pump.
     inputs: [Option<usize>; 2],
     /// How an analog input's raw value becomes engineering units.
     scale: Option<Scale>,
@@ -112,6 +114,21 @@ impl Device {
                 device.raw = device.to_raw(0.0);
                 device
             }
+            DeviceSpec::TurboPump {
+                config,
+                output,
+                at_speed_input,
+                accelerating_input,
+            } => Device {
+                machine: Machine::Turbo(Turbo::new(*config)),
+                kind: DeviceKind::TurboPump,
+                output: Some(*output),
+                scale: None,
+                inputs: [Some(*at_speed_input), *accelerating_input],
+                output_scale: None,
+                pending: Pending::Nothing,
+                raw: 0,
+            },
         }
     }
 
@@ -141,6 +158,10 @@ impl Device {
                 m.clear_output();
                 self.to_raw(0.0)
             }
+            Machine::Turbo(m) => {
+                m.clear_output();
+                0
+            }
         };
     }
 
@@ -150,6 +171,7 @@ impl Device {
             Machine::Valve(m) => DeviceStatus::Valve(m.status(now)),
             Machine::Gauge(m) => DeviceStatus::Gauge(m.status()),
             Machine::Mfc(m) => DeviceStatus::Mfc(m.status(now)),
+            Machine::Turbo(m) => DeviceStatus::TurboPump(m.status(now)),
         }
     }
 
@@ -230,6 +252,24 @@ impl Device {
                     None => r.output.round() as i32,
                 };
                 (raw, r.command_rejected)
+            }
+            Machine::Turbo(m) => {
+                let command = match pending {
+                    Pending::AllOff | Pending::Command(DeviceCommand::Stop) => {
+                        Some(TurboCommand::Stop)
+                    }
+                    Pending::Command(DeviceCommand::Start) => Some(TurboCommand::Start),
+                    Pending::Command(DeviceCommand::Reset) => Some(TurboCommand::Reset),
+                    Pending::Nothing | Pending::Command(_) => None,
+                };
+                let inputs = TurboInputs {
+                    at_speed: first,
+                    accelerating: self.inputs[1].map(|_| second),
+                    valid,
+                    bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                (i32::from(r.output), r.command_rejected)
             }
         };
         self.raw = raw;
