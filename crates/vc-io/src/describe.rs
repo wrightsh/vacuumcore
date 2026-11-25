@@ -1,6 +1,6 @@
 use vc_api::{
     DeviceDescription, DeviceId, DeviceKind, Direction, IoDescription, SignalDescription, SignalId,
-    SignalKind, SlaveDescription,
+    SignalKind, SlaveDescription, SystemDescription,
 };
 use vc_config::{DeviceSpec, ResolvedBus, ResolvedDevices};
 
@@ -14,6 +14,19 @@ pub fn describe(bus: &ResolvedBus) -> IoDescription {
 /// signal. Device `n` of the description is device `n` of `devices`.
 pub fn describe_with_devices(bus: &ResolvedBus, devices: &ResolvedDevices) -> IoDescription {
     IoDescription {
+        systems: devices
+            .systems
+            .iter()
+            .map(|s| SystemDescription {
+                name: s.name.clone(),
+                title: s.title.clone(),
+                devices: s
+                    .devices
+                    .iter()
+                    .filter_map(|d| u16::try_from(*d).ok().map(DeviceId))
+                    .collect(),
+            })
+            .collect(),
         devices: devices
             .devices
             .iter()
@@ -21,10 +34,21 @@ pub fn describe_with_devices(bus: &ResolvedBus, devices: &ResolvedDevices) -> Io
                 let kind = match d.spec {
                     DeviceSpec::TwoPosition { .. } => DeviceKind::TwoPosition,
                     DeviceSpec::Valve { .. } => DeviceKind::Valve,
+                    DeviceSpec::Gauge { .. } => DeviceKind::Gauge,
+                    DeviceSpec::Mfc { .. } => DeviceKind::Mfc,
+                };
+                let (unit, range) = match &d.spec {
+                    DeviceSpec::Gauge { unit, .. } => (unit.name().to_owned(), None),
+                    DeviceSpec::Mfc { unit, config, .. } => {
+                        (unit.clone(), Some((0.0, config.full_scale)))
+                    }
+                    _ => (String::new(), None),
                 };
                 DeviceDescription {
                     name: d.full_name(),
                     kind,
+                    unit,
+                    range,
                     commands: kind.commands().to_vec(),
                     signals: d
                         .signals()

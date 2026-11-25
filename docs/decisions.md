@@ -395,6 +395,223 @@ entries, which is where system names get checked for uniqueness.
 - `CyclicTask::with_devices` and `spawn_with_devices` add devices;
   `CyclicTask::new` and `spawn` are the no-device forms.
 
+**D34 (2026-11-23) — Goal 4 plan settled (step 4.1).**
+`vc-operator` stays the application's name. It gets a fifth tab,
+Maintenance, which reuses the bench panel (moved into a shared crate in step
+4.3) so unowned signals can be driven from it. Built-in themes show an open
+device in the success colour, closed in a sunken neutral, fault in the error
+colour, with a different shape for each. System pop-out windows stay in
+scope until 4.11. Systems are declared with `[[system]]` entries while
+membership stays on each device's `system` key. The RF generator's
+interface is taken from the Advanced Energy RFG 1251 user manual, with the
+1250 on the same 25-pin interface per Advanced Energy's retrofit data sheet;
+its state machine is written against signal roles, so differences are
+device-file changes.
+
+**D35 (2026-11-23) — `vc-theme` (Goal 4 step 4.2).**
+- Dependencies: `egui` (default features off, the version `eframe` uses),
+  `serde_json` for theme files, and `thiserror`. Theme files are read as a
+  generic JSON tree, so unknown keys can be warnings; no `serde` derive.
+- The token set is one struct, `Theme`, plus two macro-generated lists
+  (`COLOR_TOKENS`, `METRIC_TOKENS`) that give each token its dotted path
+  and its field, so the file format and the struct cannot disagree. Tests
+  check that both built-in files carry every token and nothing else.
+- The accent and neutral ramps come from a seed in OKLCH: ten steps with
+  lightness 0.97 down to 0.22 and chroma reduced to 35 % at both ends, the
+  hue kept, out-of-gamut chroma reduced to fit. Step 500 is therefore not
+  the seed itself.
+- A theme named like a built-in (an exported template) may be a base's
+  child but never shadows the built-in when something names it as a base.
+- Contrast rule: `text.primary` and `text.secondary` on every `panel`
+  token, `text.on_accent` on the accent colours, `control.text` on the
+  control backgrounds, each 4.5:1. Built-in themes pass; a user theme that
+  does not loads with warnings. `text.disabled` is exempt.
+- `apply` sets both of egui's light and dark style slots, so the result
+  does not follow the system theme.
+
+**D36 (2026-11-23) — Shared crates for the two applications (Goal 4
+step 4.3).**
+- `vc-host` holds what both applications do at startup: the common
+  arguments (each application adds its own through a list of extra
+  options), loading the catalogue, bus file and device file, opening the
+  backend, the runner configuration, and the signal handling that switches
+  outputs off. It carries the `igh` feature; `vc-bench/igh` and
+  `vc-operator/igh` forward it.
+- `vc-panel` holds the bench panel: the Devices section, the group per
+  slave, and the status bar, as a `Panel` that owns no client. The caller
+  refreshes it from a `ClientEnd`, draws it, and flushes its commands.
+  `vc-bench` draws it as its whole window and `vc-operator` as the
+  Maintenance tab; each application hosts the cyclic task and the
+  `eframe` plumbing itself.
+- The operator application keeps its settings (the theme choice) in
+  `operator.json` in the per-user configuration directory, and never fails
+  to start because of them. Start-up order for the theme: `--theme`, then
+  the saved choice, then dark.
+- The literal check in `cargo xtask ci` is line-based and approximate: it
+  rejects `Color32::` and `Rgba`, and numeric arguments to a few size and
+  spacing calls, in `apps/vc-operator/src` outside test code. Window sizes
+  are not checked.
+
+**D37 (2026-11-23) — User themes (Goal 4 step 4.4).**
+- `vc_theme::Library` holds the built-in themes plus one JSON file each
+  from `themes/` in the per-user configuration directory, read at startup
+  and on "Reload themes".
+- A theme's id is its lower-case name. A user theme with a built-in's name
+  replaces it in the picker only if it resolves, so a broken file can never
+  take away the fallback. When something names `light` or `dark` as a base
+  it always means the built-in. Of two files with one name, the first by
+  file name wins and the other is listed as unavailable.
+- A chain of bases must now end at a built-in, as the plan says, even if a
+  file with no base gives every token.
+- Import never overwrites: a theme whose name is taken is refused, and file
+  names are derived from the theme name so they stay inside the directory.
+- If the active theme's file stops loading on reload, the theme stays on
+  screen and the reason is shown.
+- File dialogs use `rfd` (MIT) with its default XDG portal backend, which
+  adds no GTK build dependency, and `pollster` to wait for them. They run on
+  their own thread so the screen keeps updating while one is open.
+
+**D38 (2026-11-23) — Systems, layout, and the demo tool (Goal 4 step 4.5).**
+- `[[system]]` declares a name and a title. A device joins through its
+  `system` key (D32, D34). Once any system is declared, every device must
+  name a declared one. A file with none still loads: devices are grouped by
+  their label, and those with no label form an implicit group with an empty
+  name, titled "Tool".
+- The layout is `vc_config::resolve_layout`, read by the GUI only. Unknown
+  keys, bad cells, and bad shapes stop startup like the other files. A
+  stale entry for a device no longer in that system is a warning, so
+  moving a device needs only the device file; the device then appears
+  along the bottom of its new system until it is given a place.
+- A system with no layout entry, or a tool with no layout file, is a plain
+  grid of icons.
+- `configs/demo-tool/` is compiled into the binary. `vc-operator` uses it on
+  the simulator when neither `--config` nor `--devices` is given. On the
+  real bus the default stays the bench and its valve, so the demo can never
+  be started against hardware by default.
+
+**D39 (2026-11-23) — Manual tab, tray, and Alarms (Goal 4 step 4.6).**
+- Which commands a state accepts is one rule per state machine
+  (`TwoPositionState::refusal`, `ValveState::refusal`), which `step` itself
+  uses. `DeviceStatus::refusal` exposes it, and the tray and the bench panel
+  disable buttons from it, with its text as the reason.
+- Icons are painted from theme tokens. A valve is a bowtie: open has the active
+  fill, closed the inactive fill, moving has one half filled, and fault has
+  a cross. Open and closed therefore differ by fill alone, at the operator's
+  request (a bar across the closed valve was tried and removed). A valve
+  missing a switch carries a small ring. A selected icon has a solid frame;
+  one under the pointer has a dotted frame.
+- The selection is kept per system. The tray shows Reset only in fault;
+  commands refused in the current state are shown disabled. Its timing
+  lines are always present, so nothing moves when a timer starts or ends.
+  (Its timing bar was removed in step 4.8, D45.)
+- "Time in fault" is counted in cycles from the first snapshot the screen
+  saw the fault in, so it can be late by up to one frame. The state machines
+  do not report when a fault began.
+
+**D40 (2026-11-23) — Pressure gauge (Goal 4 step 4.7).**
+- `Gauge` has no commands, no output, and no latched fault. `Invalid`,
+  `UnderRange`, and `OverRange` are readings: it follows its input and
+  recovers by itself, so it needs no Reset (but see the revision below).
+- Out of range, the status holds the limit, shown as `< 1.00e-4 mbar` or
+  `> 1.00e2 mbar`. Invalid has no pressure at all, so a stale value cannot be
+  read as current.
+- Revised 2026-11-24 at the operator's request: an invalid gauge is listed
+  in Alarms (`DeviceStatus::is_alarm`) for as long as it is invalid, with
+  the cause "No valid reading" and no Reset, and the Alarms count includes
+  it. It is still not a fault: `is_fault` stays false, nothing latches, and
+  out of range is not an alarm. A gauge reads invalid until its first
+  valid input, so it is in Alarms until the bus is up.
+- The device file takes `input`, `min`, `max`, and `conversion` (`linear`,
+  the default, or `log` with `volts_per_decade`, `offset_v`, and a required
+  `unit`). A log conversion needs an input scaled in V.
+- A device may now have no output, and `DeviceStatus` is no longer `Eq`.
+  `DeviceDescription` carries the unit, because a status must stay `Copy`.
+- The simulator's `[[sim.input]]` gives an input with no model a fixed raw
+  value, which `--sim-force` can override.
+
+**D41 (2026-11-24) — Device readings on the canvas (Goal 4 step 4.7).**
+- A gauge's dial is drawn at its own token, `size.gauge_icon`, smaller than
+  `size.device_icon`, so the reading is what the eye finds first.
+- A reading uses its own token, `font.device_value`, larger than the name
+  under the icon (`font.small`).
+- The layout file says where each device's reading goes: `value = "right"`
+  (the default), `"left"`, `"above"`, or `"below"` (under the name). It is
+  per device because the right side depends on the drawing around it. A
+  device with no reading ignores it.
+
+**D42 (2026-11-24) — Torr is the default pressure unit (Goal 4 step 4.7).**
+- A gauge's `unit` in the device file must be a known pressure unit
+  (`Torr`, `mTorr`, `mbar`, `Pa`, any case) and defaults to Torr. It is the
+  unit the gauge's own curve and range are written in, so a gauge sold with
+  an mbar curve keeps `unit = "mbar"` and the numbers from its manual. A
+  linear gauge with no `unit` takes its bus scale's unit if that is a
+  pressure unit.
+- Conversion is for display only and happens in the GUI; the cyclic task
+  and the snapshot carry the pressure in the gauge's own unit. 1 Torr is
+  101325 / 760 Pa.
+- How pressures are shown is one operator setting, saved in
+  `operator.json` with the theme: "Torr and mTorr" (the default), or
+  scientific notation in Torr, mbar, or Pa. Torr and mTorr shows three
+  figures in Torr from 1 Torr up, three in mTorr from 1 to 999 mTorr, and
+  scientific notation in Torr below 1 mTorr. The bounds are where three
+  figures round over, so 0.9996 Torr reads `1.00 Torr`. The bench panel
+  always uses the default.
+- The gauge icon's reading mark is the vacuum symbol, a V with a bar across
+  it, at the operator's request; it replaced a needle.
+- The demo tool's gauge is in Torr; the bench gauge stays in mbar, its
+  bench results having been taken in mbar.
+
+**D43 (2026-11-24) — Mass flow controller (Goal 4 step 4.8).**
+- Settled with the operator: tolerance is in % of full scale
+  (`tolerance_pct`), as MFC accuracy is usually specified; a new non-zero
+  setpoint while controlling settles again; Reset leaves the MFC idle at
+  zero; `on_fault` defaults to `"zero"`.
+- The reported settling time runs from the setpoint to the start of the
+  stretch within tolerance that completed settling, so it does not include
+  `settle_ms` itself. The band is inclusive.
+- An invalid readback faults the MFC (`IoInvalid`) only while it is
+  settling or controlling. An idle MFC with no readback shows no flow and
+  stays idle, so a cable pull does not leave idle MFCs needing Reset. Bus
+  loss zeroes the setpoint whatever `on_fault` says.
+- Linear scaling stays in the bus file (D21): both signals are scaled in
+  flow units there, and the device file refuses two ends in different
+  units. A setpoint is clamped to 0..`full_scale`; not a finite number is
+  rejected and counted.
+- `DeviceCommand::SetFlow(f32)` makes the command `PartialEq` only.
+  `DeviceKind::commands()` lists it with a placeholder value, and
+  `accepts` compares variants. `DeviceDescription.range` gives the tray
+  and the bench panel the bounds of their number field.
+- A device's output in the cyclic task is now a raw value, so an MFC
+  writes its setpoint through the output's scale.
+- The simulator's MFC model is a first-order lag on an analog
+  `[[sim.link]]` (`lag_ms`), rather than a new model kind; `--sim-force` on
+  the readback holds or breaks it. The demo tool's gas box has an argon and
+  an oxygen MFC on a new EL4002 and a second EL3062.
+- An MFC fault is an alarm with Reset, like a valve's.
+- At the operator's request, the tray and the bench panel have a Flow off
+  button beside Set flow. It sends `SetFlow(0)`, so it needs no command of
+  its own, and is disabled while the MFC is idle.
+
+**D44 (2026-11-24) — Alarm times are times of day (Goal 4 step 4.8).**
+- The Alarms tab shows when each alarm began, as `HH:MM:SS` local time,
+  instead of a timer counting up, at the operator's request.
+- The time is when the screen first saw the alarm, read from the
+  computer's clock by the GUI. The cyclic task has only bus time, which
+  starts at zero; stamping alarms in the task, and keeping them across a
+  restart, belongs with alarm history in Goal 6.
+- Local time comes from `chrono` (MIT or Apache-2.0) with only its `clock`
+  feature, in `vc-operator` alone.
+
+**D45 (2026-11-24) — Tray timing as text, and an MFC's canvas reading
+(Goal 4 step 4.8).** At the operator's request:
+- The tray has no timing bar, for valves and MFCs alike; the elapsed and
+  timeout text is enough. `DeviceText.progress` went with it.
+- What an MFC's icon shows on the canvas is a setting, saved in
+  `operator.json`: flow and setpoint (the default, `98.4 / 100.0 sccm`) or
+  flow only (`98.4 sccm`). It is one setting for every MFC, like the
+  pressure display, rather than a layout key, because it is the operator's
+  preference and not part of the drawing. The tray always shows both.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

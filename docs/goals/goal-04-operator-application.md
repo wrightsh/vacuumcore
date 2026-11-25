@@ -1,15 +1,15 @@
 # Goal 4 — Operator application
 
-Status: planned (written 2026-11-23). Becomes current when Goal 3 closes.
-The design below will be revised then, against what Goal 3 actually built.
+Status: current (step 4.1 done 2026-11-23). Revised against Goal 3 as built;
+the changes are listed under "Revisions in step 4.1" below.
 
 ## Outcome
 
 `vc-operator`, the main GUI, exists and can operate every device on a tool
 by hand.
 
-1. A Rust and egui application with four tabs: **Run**, **Manual**,
-   **Recipe**, **Alarms**.
+1. A Rust and egui application with five tabs: **Run**, **Manual**,
+   **Recipe**, **Alarms**, and **Maintenance** (the raw I/O panel).
 2. **Manual** is a graphic of the tool. Each system has its own subtab.
    Each device is one clickable icon that changes with the device's state.
 3. Clicking a device opens a **tray** on the right with the commands the
@@ -30,8 +30,7 @@ Behavior trees and anything a system does on its own (Goal 5). Interlocks
 between devices (Goal 5). The contents of the Run and Recipe tabs; alarm
 history and acknowledgement; logging and trends (Goal 6). A separate
 daemon or IPC (Goal 7). User accounts and access levels. Translations. A
-graphical editor for layouts or themes: both are files. A raw I/O page in
-the operator application (see Open questions).
+graphical editor for layouts or themes: both are files.
 
 ## Bench hardware
 
@@ -47,7 +46,7 @@ simulator.
 | Pressure gauge | `ai.ch2` | hardware test, through `ao.ch2` |
 | MFC | `ao.ch1` → `ai.ch1` | the existing loopback wire |
 | Turbo pump | start `do.ch4`; at speed `di.ch6`; accelerating `di.ch7` | hardware test, through `relay.ch2` and `relay.ch3` (already wired to those inputs) |
-| RF generator | settled in step 4.1 | hardware test |
+| RF generator | RF on `do.ch5`; setpoint `ao.ch1`; forward power `ai.ch1` (the existing loopback wire); reflected power `ai.ch2`; RF present `di.ch5` | hardware test, through `ao.ch2` (reflected power) and `relay.ch1` (RF present). Not run together with the MFC, which also uses `ao.ch1` |
 
 The safety rule still holds: outputs drive LEDs, loopback inputs, and a
 meter. No real pump, MFC, or generator is connected in this goal.
@@ -95,15 +94,18 @@ themes/                 light.json, dark.json (compiled into the binary)
 ```
 
 - **Tab bar.** Run, Manual, Recipe, Alarms. The Alarms tab carries the
-  count of devices currently in fault.
+  count of devices currently in Alarms.
 - **Status bar.** Bus state, cycle rate, overruns, rejected commands, the
   tool's name, the active theme.
-- **Settings.** Theme picker, import, export, reload.
+- **Settings.** Theme picker, import, export, reload; pressure display;
+  what an MFC's icon shows (flow and setpoint, or flow only).
 - **Run** and **Recipe** are placeholders in this goal: the tab exists and
   says which goal fills it.
-- **Alarms** lists the devices that are in `Fault` right now: device,
-  system, cause, time in fault, and a Reset button. It is a live view of
-  the snapshot. History and acknowledgement are Goal 6.
+- **Alarms** lists the devices that need attention right now: those in
+  `Fault`, and gauges with no valid reading. Columns: device, system,
+  cause, the time of day the alarm began, and a Reset button for a fault. An invalid gauge has no
+  Reset; it leaves the list by itself when its input is valid again. It is
+  a live view of the snapshot. History and acknowledgement are Goal 6.
 
 ### Manual tab
 
@@ -116,8 +118,8 @@ themes/                 light.json, dark.json (compiled into the binary)
   tokens, not loaded from image files, so they scale cleanly and follow
   the theme.
 - An icon shows the device's state by shape and by colour, never by
-  colour alone: an open valve and a closed valve differ in outline as
-  well as fill. Each icon also carries the device name and, for analog
+  colour alone, with one exception: an open valve and a closed valve
+  differ by fill (D39). Each icon also carries the device name and, for analog
   devices, its main value.
 - Clicking an icon selects it and opens the tray. Clicking the empty
   canvas closes the tray. The selection survives a change of subtab and
@@ -142,8 +144,9 @@ bench panel's rows. Top to bottom:
 
 1. Name, kind, system.
 2. State, and the fault cause when faulted.
-3. Timing. While a timed state is running: elapsed and timeout, with a
-   progress bar. Otherwise the last transition times.
+3. Timing, as text. While a timed state is running: elapsed and timeout.
+   Otherwise the last transition times. (A progress bar was tried and
+   removed at the operator's request, D45.)
 4. Values, for analog devices: setpoint, readback, unit.
 5. Commands. One button per command the device accepts. A command that
    takes a value has a number field beside its button and is sent on the
@@ -205,8 +208,8 @@ Metrics:
 |---|---|
 | `space` | `xs`, `s`, `m`, `l`, `xl` |
 | `radius` | `none`, `s`, `m`, `l` |
-| `size` | `control_height`, `icon`, `device_icon`, `tab_height`, `tray_width`, `border_width`, `focus_width` |
-| `font` | `small`, `body`, `heading`, `value` |
+| `size` | `control_height`, `icon`, `device_icon`, `gauge_icon`, `tab_height`, `tray_width`, `border_width`, `focus_width` |
+| `font` | `small`, `body`, `heading`, `value`, `device_value` |
 
 Sizes are tokens so that a theme can suit a touch screen: a "Touch" theme
 is the dark theme with a larger `control_height` and `space`.
@@ -269,9 +272,10 @@ theme file ─> ThemeSource (partial, as written)
 - A theme that fails is not applied. It is listed in the picker as
   unavailable, with the reason. The application never fails to start
   because of a theme: it falls back to the built-in dark theme.
-- Built-in themes must meet a contrast ratio of 4.5:1 for each `text`
-  token on each `panel` token, and for `control.text` on the control
-  backgrounds; a test checks it. A user theme that falls short loads,
+- Built-in themes must meet a contrast ratio of 4.5:1 for `text.primary`
+  and `text.secondary` on each `panel` token, for `text.on_accent` on the
+  accent colours, and for `control.text` on the control backgrounds
+  (`text.disabled` is exempt by convention); a test checks it. A user theme that falls short loads,
   with a warning in the picker.
 
 #### Applying a theme
@@ -301,7 +305,8 @@ theme file ─> ThemeSource (partial, as written)
   themes"; files are not watched.
 - **Import** takes a JSON file from a file dialog, checks that it
   resolves, and copies it into that directory. A file that does not
-  resolve is not copied, and the reason is shown.
+  resolve is not copied, and the reason is shown. An existing user theme
+  of the same name is never overwritten: the import is refused.
 - **Export** writes a theme to a chosen path in one of two forms:
   *as written* (the partial file, still depending on its base) or
   *standalone* (every token, concrete, with `base` set to the nearest
@@ -315,25 +320,36 @@ theme file ─> ThemeSource (partial, as written)
 
 ### Systems and layout
 
-Goal 3's device file is a flat list of devices. Goal 4 adds systems to it
-as named groups; existing device entries do not change.
+Goal 3's device file is a flat list of devices, each with an optional
+`system` key that names the system it belongs to; a device's full name is
+`<system>.<name>` and device names are unique within a system. Goal 4 adds
+`[[system]]` entries that declare those systems. Membership stays on the
+device, so existing device entries do not change and a device is moved to
+another system by changing one key.
 
 ```toml
 # configs/demo-tool/devices.toml
 [[system]]
 name = "chamber"
 title = "Chamber"
-devices = ["v_rough", "v_gate", "tp1", "g_chamber", "rf1"]
 
 [[system]]
 name = "gasbox"
 title = "Gas box"
-devices = ["mfc_ar", "mfc_o2", "v_ar", "v_o2"]
+
+[[device]]
+name = "v_gate"
+system = "chamber"
+type = "valve"
+# ...
 ```
 
-Checked at load: every device belongs to exactly one system; system names
-are unique. A file with devices and no systems gets one system holding
-all of them, so Goal 3 files still load.
+Checked at load: system names are unique and contain no `.`; a device
+that names a system names a declared one; once any `[[system]]` is
+declared, every device names one. Systems are listed in file order. A
+file with no `[[system]]` entries loads as in Goal 3, and the GUI shows
+its devices grouped by their `system` label, or in one system called
+"Tool" for those with none.
 
 A system has no behaviour in this goal. It is a group and a drawing.
 
@@ -343,9 +359,11 @@ A system has no behaviour in this goal. It is a group and a drawing.
 grid = [24, 14]
 
 [[system.chamber.device]]
-name = "v_gate"
+name = "v_gate"                   # the device's name within the system
 at = [9, 6]
 rotate = 90                       # 0, 90, 180, 270
+value = "right"                   # where a reading goes: right (default),
+                                  # left, above, below
 
 [[system.chamber.shape]]
 kind = "rect"                     # rect | line | text
@@ -361,7 +379,9 @@ points = [[4, 6], [9, 6]]
 - The format is VacuumCore's own (clean-room rule).
 - A device in a system with no place in the layout is put in a row along
   the bottom of the canvas and reported once at startup, so a missing
-  layout entry never hides a device.
+  layout entry never hides a device. A layout entry for a device that is
+  not in that system is ignored with the same report, so moving a device
+  to another system needs a change to the device file only.
 - With no layout file at all, every system is drawn as a plain grid of
   icons. The application is usable before anyone draws anything.
 
@@ -382,9 +402,17 @@ that its position is assumed, not sensed.
 - Converts the input to pressure. Either the linear scale from the bus
   file, or a log conversion in the device (`volts_per_decade`,
   `offset_v`), which is where Goal 2 said non-linear conversions belong.
-- Status: pressure, unit, state.
-- The icon shows the value. Pressures are formatted in scientific
-  notation with the unit from the configuration.
+- Status: pressure, unit, state. The device file's `unit` is the unit the
+  gauge's curve is written in: `Torr` (the default), `mTorr`, `mbar`, or
+  `Pa`.
+- The icon is a dial. Reading, it carries the vacuum symbol, a V with a bar
+  across it; under range a V, over range an inverted V, invalid a cross.
+- The value is shown beside the icon and in the tray, converted to the
+  operator's choice in Settings. The default is Torr and mTorr: three
+  figures in Torr from 1 Torr up (`760 Torr`, `1.23 Torr`), three figures
+  in mTorr from 1 to 999 mTorr (`12.5 mTorr`), and scientific notation in
+  Torr below 1 mTorr (`5.00e-4 Torr`). The other choices are scientific
+  notation in Torr, mbar, or Pa.
 
 **MFC.** Analog setpoint out, analog readback in.
 
@@ -394,9 +422,38 @@ that its position is assumed, not sensed.
   `tolerance` of the setpoint for `settle_ms`, and the device reports the
   settling time. `settle_timeout_ms` without that is `SettleTimeout`.
 - In `Controlling`, a readback outside tolerance for longer than
-  `deviation_ms` is a `Deviation` fault.
-- `on_fault`: `"zero"` or `"hold"`.
-- Config: signals, full scale and unit, tolerance, the three times.
+  `deviation_ms` is a `Deviation` fault. A new non-zero setpoint goes back
+  to `Settling`.
+- An invalid readback while flowing is an `IoInvalid` fault; while idle it
+  only shows as no flow.
+- `on_fault`: `"zero"` (the default) or `"hold"`. Bus loss zeroes the
+  setpoint either way. Reset leaves the MFC `Idle` at zero.
+- Config: `setpoint` (analog output) and `flow` (analog input), both scaled
+  in flow units in the bus file; `full_scale`; `tolerance_pct`, in % of
+  full scale; `settle_ms`, `settle_timeout_ms`, `deviation_ms`; `unit`
+  (default: the scale's).
+
+```toml
+[[device]]
+name = "mfc_ar"
+system = "gasbox"
+type = "mfc"
+setpoint = "ao.ar_setpoint"
+flow = "ai_mfc.ar_flow"
+full_scale = 200.0             # sccm; a setpoint is clamped to 0..full_scale
+tolerance_pct = 2.0            # of full scale: here ±4 sccm
+settle_ms = 300
+settle_timeout_ms = 5000
+deviation_ms = 1000
+on_fault = "zero"              # or "hold"
+```
+
+- The icon is a box with a flow arrow: inactive fill idle, the moving
+  colour while settling, the active fill controlling, a cross in fault.
+  The reading is flow over setpoint, `98.4 / 100.0 sccm`. The tray has a
+  setpoint field beside Set flow, sent on the button or Enter; it shows the
+  device's setpoint until edited. Flow off sends a setpoint of zero and is
+  disabled while the MFC is idle.
 
 **Turbo pump.** One digital output (start), two digital inputs (at speed,
 accelerating).
@@ -411,23 +468,57 @@ accelerating).
 - `on_fault`: `"off"` or `"hold"`.
 
 **RF generator.** The Advanced Energy RFG 1250 is the first example. Its
-signal list comes from the public user manual and is written into this
-document in step 4.1, before any code. The shape expected, to be
-confirmed there: an RF-on output, an analog power setpoint, analog
-forward and reflected power readbacks, and one or more status inputs.
+interface here is taken from the public Advanced Energy RFG 1251 user
+manual (5706058-A), because the 1250 manual was not found online; Advanced
+Energy's retrofit data sheet lists the RFG/RFDS 1250 with the same 25-pin
+"RFG type" analog interface. The state machine is written against signal
+roles, not the model, so any difference found on the real unit is a
+device-file change (a different scale, a missing optional input), not a code
+change.
 
-- Commands: `SetPower(value)`, `RfOn`, `RfOff`, `Reset`.
+Interface as the manual describes it (rated 1250 W into 50 Ω, output range
+6.25 to 1250 W). Analog signals are 0 to 10 V; digital signals are
+opto-coupled, with inputs high at 4 to 30 V and outputs open-collector
+transistors that conduct when asserted:
+
+| Role | Direction | Signal | Meaning |
+|---|---|---|---|
+| `rf_on` | out (digital) | RF PWR ON, pin 4 | RF enabled while high; open or low disables |
+| `setpoint` | out (analog) | SETPOINT, pin 5 | 0 to 10 V is 0 to 1250 W |
+| `forward` | in (analog) | FWD/DELV PWR MONITOR, pin 3 | 0 to 10 V is 0 to 1250 W |
+| `reflected` | in (analog) | REFL PWR MONITOR, pin 2 | 0 to 10 V is 0 to 1250 W |
+| `rf_status` | in (digital) | RF STATUS, pins 20 and 7 | asserted: RF power is present at the output |
+| `ac_on` | in (digital, optional) | AC ON, pins 24 and 11 | asserted: ac power is available in the generator |
+| `overtemp` | in (digital, optional) | OVERTEMP, pins 22 and 9 | asserted: overtemperature detected |
+| `at_limit` | in (digital, optional) | SETPOINT STATUS, pins 14 and 1 | asserted: an internal power limit is active; with RF on, released means at setpoint |
+
+Not modelled: the interlock loop (pins 10 and 23), which is hardwired and
+belongs to the machine's safety circuit, not to VacuumCore; the CEX lock
+output; and the power regulation mode input (pin 8), which is left open so
+the generator regulates forward power. Whether an asserted output reads
+as 1 or 0 at the terminal depends on how it is wired, so each digital
+input has an `active_low` key in the device file.
+
+The bench has two analog inputs, so on the bench forward power uses the
+existing `ao.ch1` to `ai.ch1` loopback wire, reflected power is played
+into `ai.ch2` through `ao.ch2`, and RF present is played by a relay (see
+the table at the top).
+
+- Commands: `SetPower(value)`, `RfOn`, `RfOff`, `Reset`. `SetPower` is in
+  watts, clamped to 6.25 to 1250 W; `RfOff` is how power goes to zero.
 - States: `Off`, `Ramping`, `On`, `Fault`.
-- `Ramping` is timed: forward power within tolerance of the setpoint
-  inside `ramp_timeout_ms`, and the time is reported.
+- `Ramping` is timed: forward power within `tolerance` of the setpoint
+  and, if present, `rf_status` asserted, inside `ramp_timeout_ms`; the time
+  is reported.
 - Faults: `RampTimeout`; `ReflectedHigh` (reflected power above a limit
-  for longer than a set time); a status input reporting not ready;
-  `IoInvalid`.
-- A fault always switches RF off. There is no `"hold"` or `"on"` for this
-  device.
-- The state machine is written against the signal roles, not the model
-  number, so another generator with the same kind of interface is a
-  device-file entry.
+  for longer than a set time); `Overtemp` and `NotReady` (from the optional
+  inputs; `NotReady` is `ac_on` released when RF is commanded on); `RfLost`
+  (`rf_status` released while `On`); `IoInvalid`.
+- A fault always switches RF off and sets the setpoint to zero. There is no
+  `"hold"` or `"on"` for this device. Shutdown, bus loss, and every other
+  exit path do the same.
+- This is equipment protection. The generator's own interlock and the
+  machine's safety circuit remain the safety functions.
 
 ### API types (in `vc-api`)
 
@@ -454,6 +545,9 @@ struct SystemDescription { name: String, title: String, devices: Vec<DeviceId> }
   The cyclic task clamps the value regardless.
 - A value that is not a number is rejected and counted, as for
   `SetAnalog`.
+- `DeviceCommand` holds `f32` from this goal, so it stops being `Eq`
+  (`PartialEq` only); the cyclic task's pending-command comparison changes
+  to match.
 - The descriptions cross once at startup. The layout does not cross: it
   is a GUI file.
 
@@ -463,7 +557,8 @@ One model per device type, configured next to the existing links, so the
 demo tool behaves plausibly with no hardware:
 
 - valve: the Goal 3 actuator model
-- MFC: readback follows setpoint with a first-order lag
+- MFC: readback follows setpoint with a first-order lag, an analog
+  `[[sim.link]]` with `lag_ms` (its time constant)
 - turbo pump: accelerating on while spinning up, at speed after a set time
 - RF generator: forward follows setpoint while RF is on; reflected is a
   set fraction of forward
@@ -487,44 +582,53 @@ goal.
 
 ## Steps
 
-- [ ] **4.1 Decisions and the RF generator's signals.** Read the RFG 1250
-  user manual; write its signal list, levels, and scaling into this
-  document and choose its bench signals. Settle the open questions below.
-  Revise this plan against Goal 3 as built.
-  *Check:* this document has no "to be confirmed" left in it.
-- [ ] **4.2 `vc-theme`.** Tokens, the file format, the built-in light and
+- [x] **4.1 Decisions and the RF generator's signals.** Done 2026-11-23.
+  The RF interface and bench mapping are written above, the open questions
+  are settled (decision D34), and the plan is revised against Goal 3.
+  *Check:* this document leaves no signal, scaling, or decision open.
+- [x] **4.2 `vc-theme`.** Done 2026-11-23. Tokens, the file format, the built-in light and
   dark themes, inheritance, references, the accent ramp, resolution
   errors, the contrast rule, the mapping onto `egui::Style`.
   *Check:* unit tests as listed under Tests; a partial theme that sets
   only an accent seed resolves to a complete theme.
-- [ ] **4.3 Application shell.** `apps/vc-operator`: the four tabs, the
-  status bar, the cyclic task hosted in-process on the simulator, the
+- [x] **4.3 Application shell.** Done 2026-11-23, apart from the manual
+  check on a development machine. `apps/vc-operator`: the five tabs
+  (Maintenance embeds the raw I/O panel, which moves out of `vc-bench` into
+  a shared crate, `vc-panel`, so both applications draw the same panel),
+  the status bar, the cyclic task hosted in-process on the simulator, the
   theme applied everywhere, the theme picker, the saved choice. The
   literal check in `cargo xtask ci`.
   *Check:* `egui_kittest`: every tab opens; switching theme changes the
   style in the next frame with the task still running; the choice is
   restored on restart. Manual check on a development machine.
-- [ ] **4.4 User themes.** The themes directory, reload, import, export
+- [x] **4.4 User themes.** The themes directory, reload, import, export
   in both forms, the unavailable-theme listing.
   *Check:* tests against a temporary directory: a partial theme appears
   in the picker and applies; a broken one is listed with its reason; an
   exported standalone theme imports and resolves to the same values.
-- [ ] **4.5 Systems, layout, and the demo tool.** `[[system]]` in the
+  *Result (2026-11-23):* the tests above pass. Import, both exports, and
+  cancelling a dialog were checked by hand on the target (X11, XFCE, with
+  `xdg-desktop-portal-gtk`). Not checked: the dialogs under a Wayland
+  session, because the target runs X11.
+- [x] **4.5 Systems, layout, and the demo tool.** `[[system]]` in the
   device file, the layout file, `SystemDescription`, `configs/demo-tool/`
   with a chamber and a gas box using the Goal 3 valves.
   *Check:* unit tests for each kind of bad file; a Goal 3 device file
   still loads; the demo tool starts on the simulator.
-- [ ] **4.6 Manual tab, tray, and valves.** The canvas, subtabs, static
+- [x] **4.6 Manual tab, tray, and valves.** Done 2026-11-23; checked
+  on screen on the target. The canvas, subtabs, static
   shapes, the valve icons, selection, the tray, the Alarms list.
   *Check:* `egui_kittest`: clicking a valve opens the tray with Open and
   Close; Open shows Opening with elapsed and timeout, then Open with a
   time; a forced fault shows on the icon, in the tray with Reset, and in
   Alarms; Reset clears all three.
-- [ ] **4.7 Pressure gauge.** State machine and tests, config, simulator
-  model, icon, tray.
+- [x] **4.7 Pressure gauge.** Done 2026-11-24; bench-checked and checked
+  on screen. State machine and tests, config, simulator model, icon,
+  tray, pressure display, and an alarm while invalid (D40 to D42).
   *Check:* unit tests including the log conversion at known points;
   the icon follows a simulated value; bench check through `ao.ch2`.
-- [ ] **4.8 MFC.** As 4.7.
+- [x] **4.8 MFC.** Done 2026-11-24; bench-checked with a meter and checked
+  on screen (D43 to D45). As 4.7.
   *Check:* unit tests for settling, the reported settling time, both
   faults, and both `on_fault` settings; setpoint entry from the tray;
   bench check on the loopback with a meter on the output.
@@ -547,7 +651,7 @@ Application:
 - `vc-operator` starts on the simulator with the demo tool on macOS and
   Linux, with no hardware and no configuration beyond the files in
   `configs/demo-tool/`.
-- The four tabs are present. Manual shows one subtab per system and one
+- The five tabs are present. Manual shows one subtab per system and one
   icon per device.
 - Clicking any device opens a tray showing its state and exactly the
   commands that device accepts. A valve shows Open and Close, and Reset
@@ -581,21 +685,35 @@ Timing and faults:
 - Closing the application, `kill -9`, and a cable pull leave every output
   off, as in Goals 2 and 3.
 
-## Open questions
+## Settled in step 4.1 (D34)
 
-Settle in step 4.1.
+- **The application's name.** `vc-operator` stays.
+- **A raw I/O page.** Yes: a Maintenance tab that reuses the `vc-bench`
+  panel, so a signal no device owns can be driven from the operator
+  application. The panel moves into a shared crate in step 4.3.
+- **What colour "open" is.** Open (active) is the success colour, closed
+  (inactive) a sunken neutral, fault the error colour, and shape differs as
+  well. Still tokens, so a site can change it in a theme.
+- **Pop-out windows.** Kept in scope; built last in 4.11 and dropped there if
+  they are not useful on a single-screen tool.
 
-- **The application's name.** `vc-operator` is provisional (D28).
-- **A raw I/O page.** The operator application has no way to drive a
-  signal that no device owns. On the bench the hardware tests play that
-  part. A maintenance page that reuses the `vc-bench` panel would be easy
-  to add; it is left out because the tab list does not include it.
-- **What colour "open" is.** The defaults make an active device the
-  success colour and a fault the error colour. Sites differ on this, which
-  is why they are tokens, but the built-in themes need one answer.
-- **Pop-out windows.** egui can show a system in a second native window.
-  Whether that is wanted on a single-screen tool is a usability question
-  for 4.11.
+## Revisions in step 4.1
+
+Against Goal 3 as built:
+
+- Systems: Goal 3 already gives each device an optional `system` key and a
+  full name `<system>.<name>`. Goal 4 declares systems with `[[system]]`
+  entries and keeps membership on the device, instead of a `devices` list
+  on the system.
+- `DeviceCommand` gains value-carrying variants and loses `Eq`.
+- The rule for which commands a device accepts in its current state
+  (`accepts`) does not exist yet: Goal 3 has only a per-kind list. It is
+  added to each state machine in `vc-device` in step 4.6, for the valve
+  first.
+- Re-opening the master right after another session can leave devices in
+  `Fault` (`IoInvalid`) until Reset (see `docs/target-setup.md`). The
+  operator application shows this in Alarms like any fault and does not
+  hide it; whether to offer a Reset-all is a Goal 6 question.
 
 ## Risks
 

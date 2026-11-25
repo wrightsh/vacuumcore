@@ -2,13 +2,17 @@
 resolver = "3"
 members = [
     "apps/vc-bench",
+    "apps/vc-operator",
     "crates/vc-api",
     "crates/vc-config",
     "crates/vc-device",
     "crates/vc-ethercat",
+    "crates/vc-host",
     "crates/vc-igh-sys",
     "crates/vc-io",
+    "crates/vc-panel",
     "crates/vc-rt",
+    "crates/vc-theme",
     "xtask",
 ]
 
@@ -21,15 +25,23 @@ vc-api = { path = "crates/vc-api" }
 vc-config = { path = "crates/vc-config" }
 vc-device = { path = "crates/vc-device" }
 vc-ethercat = { path = "crates/vc-ethercat" }
+vc-host = { path = "crates/vc-host" }
 vc-igh-sys = { path = "crates/vc-igh-sys" }
 vc-io = { path = "crates/vc-io" }
+vc-theme = { path = "crates/vc-theme" }
+vc-panel = { path = "crates/vc-panel" }
 vc-rt = { path = "crates/vc-rt" }
 anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 assert_no_alloc = { version = "1.1", features = ["warn_debug"] }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui = { version = "0.37", default-features = false }
 egui_kittest = "0.37"
 libc = "0.2"
+pollster = "1"
+rfd = "0.18"
 rtrb = "0.4"
+serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 signal-hook = "0.4"
 thiserror = "2"

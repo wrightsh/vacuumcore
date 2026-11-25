@@ -1,19 +1,15 @@
-//! Command-line options.
+//! Command-line options both applications take.
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 
-pub const USAGE: &str = "\
-usage: vc-bench [options]
-
+pub const COMMON_USAGE: &str = "\
   --config <file>       bus file (default: the built-in bench description)
-  --devices <file>      device file: the devices on the bus (default: none)
+  --devices <file>      device file: the devices on the bus
   --catalog <dir>       extra terminal catalogue files (*.toml); may repeat
   --backend sim         simulated I/O (default)
   --backend igh         EtherCAT through the IgH master (Linux, `igh` feature)
-  --scan                print a bus file for the EtherCAT bus as found, and
-                        exit (Linux, `igh` feature)
   --no-loopback         simulator only: ignore the bus file's sim links and
                         actuators
   --sim-force <signal>=<raw>
@@ -22,7 +18,8 @@ usage: vc-bench [options]
   --rt                  run the cyclic thread real-time: SCHED_FIFO, pinned
                         to one CPU, memory locked (target machine only)
   --rt-cpu <n>          CPU for --rt (default 3, the isolated core)
-  --rt-priority <n>     SCHED_FIFO priority for --rt, 1-99 (default 80)";
+  --rt-priority <n>     SCHED_FIFO priority for --rt, 1-99 (default 80)
+  -h, --help            this text";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
@@ -31,7 +28,7 @@ pub enum Backend {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Args {
+pub struct CommonArgs {
     pub config: Option<PathBuf>,
     pub devices: Option<PathBuf>,
     pub catalogs: Vec<PathBuf>,
@@ -42,13 +39,22 @@ pub struct Args {
     pub rt: bool,
     pub rt_cpu: usize,
     pub rt_priority: u8,
-    pub scan: bool,
     pub help: bool,
+    /// The options only the calling application knows, as `(flag, value)`,
+    /// in the order given.
+    pub extra: Vec<(String, Option<String>)>,
 }
 
-impl Args {
-    pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self> {
-        let mut parsed = Args {
+impl CommonArgs {
+    /// Parse `args`. `extras` lists the application's own options: each
+    /// `(flag, takes_value)` is collected into [`CommonArgs::extra`].
+    /// `usage` is appended to errors.
+    pub fn parse(
+        args: impl IntoIterator<Item = String>,
+        extras: &[(&str, bool)],
+        usage: &str,
+    ) -> Result<Self> {
+        let mut parsed = CommonArgs {
             config: None,
             devices: None,
             catalogs: Vec::new(),
@@ -58,14 +64,14 @@ impl Args {
             rt: false,
             rt_cpu: 3,
             rt_priority: vc_rt::RtConfig::TARGET_PRIORITY,
-            scan: false,
             help: false,
+            extra: Vec::new(),
         };
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let mut value = || match args.next() {
                 Some(v) => Ok(v),
-                None => bail!("{arg} needs a value\n\n{USAGE}"),
+                None => bail!("{arg} needs a value\n\n{usage}"),
             };
             match arg.as_str() {
                 "--config" => parsed.config = Some(value()?.into()),
@@ -75,14 +81,14 @@ impl Args {
                     parsed.backend = match value()?.as_str() {
                         "sim" => Backend::Sim,
                         "igh" => Backend::Igh,
-                        other => bail!("unknown backend `{other}`\n\n{USAGE}"),
+                        other => bail!("unknown backend `{other}`\n\n{usage}"),
                     }
                 }
                 "--no-loopback" => parsed.loopback = false,
                 "--sim-force" => {
                     let v = value()?;
                     let Some((signal, raw)) = v.split_once('=') else {
-                        bail!("--sim-force expects <signal>=<raw>, got `{v}`\n\n{USAGE}");
+                        bail!("--sim-force expects <signal>=<raw>, got `{v}`\n\n{usage}");
                     };
                     let raw = raw.parse().with_context(|| {
                         format!("--sim-force {v}: `{raw}` is not a whole number")
@@ -103,12 +109,25 @@ impl Args {
                         _ => bail!("--rt-priority: `{v}` is not a priority from 1 to 99"),
                     };
                 }
-                "--scan" => parsed.scan = true,
                 "-h" | "--help" => parsed.help = true,
-                other => bail!("unknown option `{other}`\n\n{USAGE}"),
+                other => match extras.iter().find(|(flag, _)| *flag == other) {
+                    Some((flag, true)) => parsed.extra.push(((*flag).to_owned(), Some(value()?))),
+                    Some((flag, false)) => parsed.extra.push(((*flag).to_owned(), None)),
+                    None => bail!("unknown option `{other}`\n\n{usage}"),
+                },
             }
         }
         Ok(parsed)
+    }
+
+    /// The value of the application's own option `flag`, if it was given
+    /// (the last time, when repeated).
+    pub fn extra(&self, flag: &str) -> Option<&Option<String>> {
+        self.extra
+            .iter()
+            .rev()
+            .find(|(f, _)| f == flag)
+            .map(|(_, v)| v)
     }
 }
 
@@ -116,8 +135,10 @@ impl Args {
 mod tests {
     use super::*;
 
-    fn parse(args: &[&str]) -> Result<Args> {
-        Args::parse(args.iter().map(|s| s.to_string()))
+    const EXTRAS: &[(&str, bool)] = &[("--scan", false), ("--theme", true)];
+
+    fn parse(args: &[&str]) -> Result<CommonArgs> {
+        CommonArgs::parse(args.iter().map(|s| s.to_string()), EXTRAS, "usage")
     }
 
     #[test]
@@ -125,9 +146,8 @@ mod tests {
         let a = parse(&[]).unwrap();
         assert_eq!((a.backend, a.loopback, a.help), (Backend::Sim, true, false));
         assert_eq!((a.config, a.devices), (None, None));
-        assert!(a.catalogs.is_empty() && a.sim_force.is_empty());
+        assert!(a.catalogs.is_empty() && a.sim_force.is_empty() && a.extra.is_empty());
         assert_eq!((a.rt, a.rt_cpu, a.rt_priority), (false, 3, 80));
-        assert!(!a.scan);
     }
 
     #[test]
@@ -159,22 +179,36 @@ mod tests {
             [("tc.ch3.error".to_owned(), 1), ("x".to_owned(), -5)]
         );
         assert!(parse(&["--help"]).unwrap().help);
-        assert!(parse(&["--scan"]).unwrap().scan);
         let a = parse(&["--rt", "--rt-cpu", "2", "--rt-priority", "60"]).unwrap();
         assert_eq!((a.rt, a.rt_cpu, a.rt_priority), (true, 2, 60));
     }
 
     #[test]
+    fn the_applications_own_options_are_collected() {
+        let a = parse(&["--scan", "--theme", "dark", "--theme", "light"]).unwrap();
+        assert_eq!(a.extra("--scan"), Some(&None));
+        assert_eq!(a.extra("--theme"), Some(&Some("light".to_owned())));
+        assert_eq!(a.extra("--other"), None);
+        assert!(parse(&["--theme"]).is_err());
+        let plain = CommonArgs::parse(["--scan".to_owned()], &[], "usage");
+        assert!(plain.is_err(), "an option the application does not take");
+    }
+
+    #[test]
     fn rejects_bad_input() {
-        assert!(parse(&["--backend"]).is_err());
-        assert!(parse(&["--backend", "usb"]).is_err());
-        assert!(parse(&["--config"]).is_err());
-        assert!(parse(&["--devices"]).is_err());
-        assert!(parse(&["--sim-force", "nope"]).is_err());
-        assert!(parse(&["--sim-force", "a=b"]).is_err());
-        assert!(parse(&["--rt-cpu", "x"]).is_err());
-        assert!(parse(&["--rt-priority", "0"]).is_err());
-        assert!(parse(&["--rt-priority", "100"]).is_err());
-        assert!(parse(&["--fast"]).is_err());
+        for bad in [
+            &["--backend"][..],
+            &["--backend", "usb"],
+            &["--config"],
+            &["--devices"],
+            &["--sim-force", "nope"],
+            &["--sim-force", "a=b"],
+            &["--rt-cpu", "x"],
+            &["--rt-priority", "0"],
+            &["--rt-priority", "100"],
+            &["--fast"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
     }
 }

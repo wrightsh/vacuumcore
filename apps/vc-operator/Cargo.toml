@@ -1,0 +1,34 @@
+[package]
+name = "vc-operator"
+version = "0.0.0"
+description = "VacuumCore operator application"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# Real EtherCAT bus through the IgH master. Linux target only.
+igh = ["vc-host/igh"]
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+eframe.workspace = true
+pollster.workspace = true
+rfd.workspace = true
+serde_json.workspace = true
+vc-api.workspace = true
+vc-config.workspace = true
+vc-device.workspace = true
+vc-host.workspace = true
+vc-io.workspace = true
+vc-panel.workspace = true
+vc-rt.workspace = true
+vc-theme.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+
+[lints]
+workspace = true

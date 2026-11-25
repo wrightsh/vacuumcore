@@ -19,6 +19,12 @@ struct Link {
     from: usize,
     to: usize,
     convert: Convert,
+    /// Share of the gap to the output closed each cycle: 1 follows at
+    /// once, less is a first-order lag.
+    alpha: f32,
+    /// Where the lagging input is, in the output's electrical units (raw
+    /// for a copied link).
+    value: f32,
 }
 
 /// Where an actuator is, in milliseconds of travel from rest.
@@ -36,8 +42,8 @@ struct Actuator {
 ///
 /// Inputs follow outputs through the bus file's `[[sim.link]]` entries.
 /// Like the real bus, outputs written in one cycle's `send` become visible
-/// at linked inputs at the next cycle's `receive`. Unlinked inputs read 0
-/// unless forced.
+/// at linked inputs at the next cycle's `receive`. Unlinked inputs read
+/// their `[[sim.input]]` value, or 0, unless forced.
 #[derive(Debug)]
 pub struct SimBackend {
     is_input: Box<[bool]>,
@@ -45,6 +51,8 @@ pub struct SimBackend {
     range: Box<[(i32, i32)]>,
     links: Box<[Link]>,
     forced: Box<[Option<i32>]>,
+    /// What each input reads with nothing driving it.
+    presets: Box<[i32]>,
     inputs: Box<[i32]>,
     pending: Box<[i32]>,
     on_bus: Box<[i32]>,
@@ -76,12 +84,22 @@ impl SimBackend {
                 },
                 _ => Convert::Copy,
             };
+            // A discrete first-order lag with time constant `lag_ms`.
+            let cycle = bus.cycle_ms.max(1) as f32;
             Link {
                 from: l.from,
                 to: l.to,
                 convert,
+                alpha: cycle / (cycle + l.lag_ms as f32),
+                value: 0.0,
             }
         });
+        let mut presets = vec![0; n];
+        if loopback {
+            for input in &bus.sim_inputs {
+                presets[input.signal] = input.raw;
+            }
+        }
         Self {
             is_input: bus
                 .signals
@@ -91,7 +109,8 @@ impl SimBackend {
             range: bus.signals.iter().map(|s| s.raw_type.range()).collect(),
             links: links.collect(),
             forced: vec![None; n].into(),
-            inputs: vec![0; n].into(),
+            inputs: presets.clone().into(),
+            presets: presets.into(),
             pending: vec![0; n].into(),
             on_bus: vec![0; n].into(),
             actuators: bus
@@ -120,8 +139,9 @@ impl SimBackend {
             let (lo, hi) = self.range[signal];
             self.forced[signal] = raw.map(|r| r.clamp(lo, hi));
             if raw.is_none() {
-                // Back to 0 unless a link sets it at the next `receive`.
-                self.inputs[signal] = 0;
+                // Back to its preset unless a link sets it at the next
+                // `receive`.
+                self.inputs[signal] = self.presets[signal];
             }
         }
     }
@@ -147,12 +167,20 @@ impl IoBackend for SimBackend {
             self.inputs[a.actuated_input] = i32::from(a.position_ms == a.travel_ms);
             self.inputs[a.rest_input] = i32::from(a.position_ms == 0);
         }
-        for link in &self.links {
+        for link in &mut self.links {
             let out = self.on_bus[link.from];
             let (lo, hi) = self.range[link.to];
             let value = match &link.convert {
-                Convert::Copy => out,
-                Convert::Scaled { from, to } => to.to_raw(from.to_eng(out)),
+                Convert::Copy if link.alpha >= 1.0 => out,
+                Convert::Copy => {
+                    link.value += link.alpha * (out as f32 - link.value);
+                    link.value.round() as i32
+                }
+                Convert::Scaled { from, to } => {
+                    let target = from.to_eng(out);
+                    link.value += link.alpha * (target - link.value);
+                    to.to_raw(link.value)
+                }
             };
             self.inputs[link.to] = value.clamp(lo, hi);
         }
@@ -279,6 +307,42 @@ mod tests {
         rig.cycle(&[]);
         assert_eq!(rig.get("ai.ch1.value"), 16384);
         assert_eq!(rig.get("ai.ch2.value"), 32767);
+    }
+
+    #[test]
+    fn a_lagging_link_follows_like_a_first_order_lag() {
+        // 10 ms cycles, a 90 ms time constant: a tenth of the gap each cycle.
+        let text = BENCH_CONFIG.replace(
+            "from = \"ao.ch1.value\"\nto = \"ai.ch1.value\"",
+            "from = \"ao.ch1.value\"\nto = \"ai.ch1.value\"\nlag_ms = 90",
+        );
+        let bus = resolve("bench.toml", &text, &Catalogue::builtin().unwrap()).unwrap();
+        let mut rig = Rig::new(bus, true);
+        rig.cycle(&[("ao.ch1.value", 10_000)]);
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            rig.cycle(&[("ao.ch1.value", 10_000)]);
+            seen.push(rig.get("ai.ch1.value"));
+        }
+        assert_eq!(seen, [1000, 1900, 2710]);
+        for _ in 0..200 {
+            rig.cycle(&[("ao.ch1.value", 10_000)]);
+        }
+        assert_eq!(rig.get("ai.ch1.value"), 10_000, "settles on the output");
+        // The other channel, with no lag, follows at once.
+        rig.cycle(&[("ao.ch2.value", 5000)]);
+        rig.cycle(&[]);
+        assert_eq!(rig.get("ai.ch2.value"), 5000);
+    }
+
+    #[test]
+    fn lag_is_refused_on_a_digital_link() {
+        let text = BENCH_CONFIG.replace(
+            "from = \"do.ch1\"\nto = \"di.ch1\"",
+            "from = \"do.ch1\"\nto = \"di.ch1\"\nlag_ms = 50",
+        );
+        let err = resolve("bench.toml", &text, &Catalogue::builtin().unwrap()).unwrap_err();
+        assert!(err.to_string().contains("`lag_ms`"), "{err}");
     }
 
     #[test]

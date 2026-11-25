@@ -1,0 +1,384 @@
+//! How a device's status reads in the "Devices" section.
+
+use vc_api::{DeviceCommand, DeviceStatus};
+use vc_device::{BusDuration, GaugeState, PressureUnit};
+
+/// The text for one device row, from its status.
+#[derive(Debug, PartialEq)]
+pub struct DeviceText {
+    /// `Opening`, `Rest`, `Fault`, …
+    pub state: String,
+    /// The fault cause, when faulted.
+    pub fault: Option<String>,
+    /// `0.42 / 2.00 s` while moving; `timed out after 2.00 s` after a
+    /// timeout; empty otherwise.
+    pub timing: String,
+    /// `open 0.31 s · close 0.29 s`.
+    pub last: String,
+    pub faulted: bool,
+    pub output: bool,
+}
+
+fn secs(d: BusDuration) -> String {
+    format!("{:.2}", d.as_secs_f32())
+}
+
+fn last(a: (&str, Option<BusDuration>), b: (&str, Option<BusDuration>)) -> String {
+    let one = |(name, d): (&str, Option<BusDuration>)| match d {
+        Some(d) => format!("{name} {} s", secs(d)),
+        None => format!("{name} —"),
+    };
+    format!("{} · {}", one(a), one(b))
+}
+
+pub fn text(status: &DeviceStatus) -> DeviceText {
+    let (state, fault, elapsed, timeout, faulted, output, last) = match status {
+        DeviceStatus::TwoPosition(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| format!("{f:?}")),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.output,
+            last(("actuate", s.last_actuate), ("return", s.last_return)),
+        ),
+        DeviceStatus::Valve(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| format!("{f:?}")),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.output,
+            last(("open", s.last_open), ("close", s.last_close)),
+        ),
+        DeviceStatus::Gauge(s) => (
+            format!("{:?}", s.state),
+            None,
+            None,
+            None,
+            false,
+            false,
+            String::new(),
+        ),
+        DeviceStatus::Mfc(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| format!("{f:?}")),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.output != 0.0,
+            match s.last_settle {
+                Some(d) => format!("settled in {} s", secs(d)),
+                None => "settled in —".to_owned(),
+            },
+        ),
+    };
+    let timing = match (elapsed, timeout, faulted) {
+        (Some(e), _, true) => format!("timed out after {} s", secs(e)),
+        (Some(e), Some(t), false) => format!("{} / {} s", secs(e), secs(t)),
+        (Some(e), None, false) => format!("{} s", secs(e)),
+        (None, ..) => String::new(),
+    };
+    DeviceText {
+        state,
+        fault,
+        timing,
+        last,
+        faulted,
+        output,
+    }
+}
+
+/// How pressures are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PressureDisplay {
+    /// Three figures in Torr from 1 Torr up, three figures in mTorr from
+    /// 1 to 999 mTorr, and scientific notation in Torr below 1 mTorr.
+    #[default]
+    TorrAndMilliTorr,
+    /// Scientific notation in one unit.
+    Scientific(PressureUnit),
+}
+
+impl PressureDisplay {
+    /// Every choice, in the order a menu shows them.
+    pub const ALL: [PressureDisplay; 4] = [
+        PressureDisplay::TorrAndMilliTorr,
+        PressureDisplay::Scientific(PressureUnit::Torr),
+        PressureDisplay::Scientific(PressureUnit::Mbar),
+        PressureDisplay::Scientific(PressureUnit::Pa),
+    ];
+
+    /// The choice as a menu shows it.
+    pub fn label(self) -> &'static str {
+        match self {
+            PressureDisplay::TorrAndMilliTorr => "Torr and mTorr",
+            PressureDisplay::Scientific(PressureUnit::Torr) => "Torr, scientific",
+            PressureDisplay::Scientific(PressureUnit::MilliTorr) => "mTorr, scientific",
+            PressureDisplay::Scientific(PressureUnit::Mbar) => "mbar, scientific",
+            PressureDisplay::Scientific(PressureUnit::Pa) => "Pa, scientific",
+        }
+    }
+
+    /// The choice as a settings file stores it.
+    pub fn key(self) -> &'static str {
+        match self {
+            PressureDisplay::TorrAndMilliTorr => "torr-mtorr",
+            PressureDisplay::Scientific(unit) => unit.name(),
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<PressureDisplay> {
+        if key == "torr-mtorr" {
+            return Some(PressureDisplay::TorrAndMilliTorr);
+        }
+        PressureUnit::parse(key).map(PressureDisplay::Scientific)
+    }
+
+    /// `pressure` in `unit`, with its unit, as this choice shows it.
+    pub fn format(self, pressure: f32, unit: PressureUnit) -> String {
+        match self {
+            PressureDisplay::Scientific(to) => {
+                format!("{:.2e} {}", unit.convert(pressure, to), to.name())
+            }
+            PressureDisplay::TorrAndMilliTorr => {
+                let torr = unit.convert(pressure, PressureUnit::Torr);
+                let millitorr = torr * 1e3;
+                // The bounds are where three figures round up to the next
+                // range, so 0.9996 Torr reads `1.00 Torr`, not `1000 mTorr`.
+                if torr >= 0.9995 {
+                    format!("{} Torr", three_figures(torr))
+                } else if millitorr >= 0.9995 {
+                    format!("{} mTorr", three_figures(millitorr))
+                } else {
+                    format!("{torr:.2e} Torr")
+                }
+            }
+        }
+    }
+}
+
+/// At least three significant figures: `760`, `12.5`, `1.23`.
+fn three_figures(v: f32) -> String {
+    if v >= 99.95 {
+        format!("{v:.0}")
+    } else if v >= 9.995 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.2}")
+    }
+}
+
+/// A device's main value with its unit, for a device that has one. A
+/// gauge: `12.5 mTorr`, `< 7.50e-5 Torr` under range, `—` when invalid. An
+/// MFC: flow and setpoint, `98.4 / 100.0 sccm`, with `—` for a flow that
+/// cannot be read. `unit` is the unit the device reports in.
+pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -> Option<String> {
+    if let DeviceStatus::Mfc(s) = status {
+        let text = format!("{} / {:.1} {unit}", flow_number(s.flow), s.setpoint);
+        return Some(text.trim_end().to_owned());
+    }
+    let DeviceStatus::Gauge(s) = status else {
+        return None;
+    };
+    let Some(pressure) = s.pressure else {
+        return Some("—".to_owned());
+    };
+    let prefix = match s.state {
+        GaugeState::UnderRange => "< ",
+        GaugeState::OverRange => "> ",
+        GaugeState::Ok | GaugeState::Invalid => "",
+    };
+    let text = match PressureUnit::parse(unit) {
+        Some(unit) => display.format(pressure, unit),
+        None => format!("{pressure:.2e} {unit}").trim_end().to_owned(),
+    };
+    Some(format!("{prefix}{text}"))
+}
+
+fn flow_number(flow: Option<f32>) -> String {
+    flow.map_or("—".to_owned(), |f| format!("{f:.1}"))
+}
+
+/// An MFC's flow alone, `98.4 sccm`; `None` for any other device.
+pub fn flow_text(status: &DeviceStatus, unit: &str) -> Option<String> {
+    let DeviceStatus::Mfc(s) = status else {
+        return None;
+    };
+    Some(
+        format!("{} {unit}", flow_number(s.flow))
+            .trim_end()
+            .to_owned(),
+    )
+}
+
+/// The button text for a command.
+pub fn command_label(command: DeviceCommand) -> &'static str {
+    match command {
+        DeviceCommand::Actuate => "Actuate",
+        DeviceCommand::Return => "Return",
+        DeviceCommand::Open => "Open",
+        DeviceCommand::Close => "Close",
+        DeviceCommand::Reset => "Reset",
+        DeviceCommand::SetFlow(_) => "Set flow",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vc_device::{ValveFault, ValveState, ValveStatus};
+
+    use super::*;
+
+    fn ms(n: u64) -> Option<BusDuration> {
+        Some(BusDuration::from_millis(n))
+    }
+
+    fn valve(state: ValveState, fault: Option<ValveFault>) -> DeviceStatus {
+        DeviceStatus::Valve(ValveStatus {
+            state,
+            fault,
+            output: false,
+            elapsed: None,
+            timeout: None,
+            last_open: None,
+            last_close: None,
+        })
+    }
+
+    fn gauge(
+        state: GaugeState,
+        pressure: Option<f32>,
+        unit: &str,
+        display: PressureDisplay,
+    ) -> String {
+        use vc_device::GaugeStatus;
+        value_text(
+            &DeviceStatus::Gauge(GaugeStatus { state, pressure }),
+            unit,
+            display,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn torr_and_millitorr_by_range_then_scientific() {
+        let show = |torr| {
+            gauge(
+                GaugeState::Ok,
+                Some(torr),
+                "Torr",
+                PressureDisplay::default(),
+            )
+        };
+        assert_eq!(show(760.0), "760 Torr");
+        assert_eq!(show(12.5), "12.5 Torr");
+        assert_eq!(show(1.0), "1.00 Torr");
+        assert_eq!(show(0.9996), "1.00 Torr");
+        assert_eq!(show(0.999), "999 mTorr");
+        assert_eq!(show(0.0125), "12.5 mTorr");
+        assert_eq!(show(0.001), "1.00 mTorr");
+        assert_eq!(show(0.000_999_6), "1.00 mTorr");
+        assert_eq!(show(0.000_5), "5.00e-4 Torr");
+        assert_eq!(show(2e-7), "2.00e-7 Torr");
+    }
+
+    #[test]
+    fn a_gauge_in_another_unit_is_converted() {
+        let auto = PressureDisplay::default();
+        assert_eq!(
+            gauge(GaugeState::Ok, Some(1013.25), "mbar", auto),
+            "760 Torr"
+        );
+        assert_eq!(
+            gauge(GaugeState::Ok, Some(1e-3), "mbar", auto),
+            "7.50e-4 Torr"
+        );
+        let mbar = PressureDisplay::Scientific(PressureUnit::Mbar);
+        assert_eq!(
+            gauge(GaugeState::Ok, Some(1e-3), "mbar", mbar),
+            "1.00e-3 mbar"
+        );
+        let pa = PressureDisplay::Scientific(PressureUnit::Pa);
+        assert_eq!(gauge(GaugeState::Ok, Some(760.0), "Torr", pa), "1.01e5 Pa");
+    }
+
+    #[test]
+    fn range_and_invalid_and_other_devices() {
+        let auto = PressureDisplay::default();
+        assert_eq!(
+            gauge(GaugeState::UnderRange, Some(1e-4), "Torr", auto),
+            "< 1.00e-4 Torr"
+        );
+        assert_eq!(
+            gauge(GaugeState::OverRange, Some(100.0), "Torr", auto),
+            "> 100 Torr"
+        );
+        assert_eq!(gauge(GaugeState::Invalid, None, "Torr", auto), "—");
+        assert_eq!(gauge(GaugeState::Ok, Some(2.0), "psi", auto), "2.00e0 psi");
+        assert_eq!(value_text(&valve(ValveState::Open, None), "x", auto), None);
+    }
+
+    #[test]
+    fn an_mfc_reads_flow_over_setpoint_or_flow_alone() {
+        let DeviceStatus::Mfc(idle) = DeviceStatus::initial(vc_api::DeviceKind::Mfc) else {
+            unreachable!()
+        };
+        let mfc = DeviceStatus::Mfc(vc_device::MfcStatus {
+            setpoint: 100.0,
+            flow: Some(98.42),
+            ..idle
+        });
+        let auto = PressureDisplay::default();
+        assert_eq!(value_text(&mfc, "sccm", auto).unwrap(), "98.4 / 100.0 sccm");
+        assert_eq!(flow_text(&mfc, "sccm").unwrap(), "98.4 sccm");
+        let blind = DeviceStatus::Mfc(vc_device::MfcStatus { flow: None, ..idle });
+        assert_eq!(flow_text(&blind, "sccm").unwrap(), "— sccm");
+        assert_eq!(flow_text(&valve(ValveState::Open, None), "sccm"), None);
+    }
+
+    #[test]
+    fn display_choices_round_trip_through_their_keys() {
+        for d in PressureDisplay::ALL {
+            assert_eq!(PressureDisplay::from_key(d.key()), Some(d));
+        }
+        assert_eq!(PressureDisplay::from_key("nonsense"), None);
+    }
+
+    #[test]
+    fn moving_and_settled_and_faulted() {
+        let DeviceStatus::Valve(base) = valve(ValveState::Opening, None) else {
+            unreachable!()
+        };
+        let moving = DeviceStatus::Valve(ValveStatus {
+            elapsed: ms(420),
+            timeout: ms(2000),
+            last_open: ms(310),
+            last_close: ms(290),
+            ..base
+        });
+        let t = text(&moving);
+        assert_eq!(t.state, "Opening");
+        assert_eq!(t.timing, "0.42 / 2.00 s");
+        assert_eq!(t.last, "open 0.31 s · close 0.29 s");
+        assert!(!t.faulted);
+
+        let faulted = DeviceStatus::Valve(ValveStatus {
+            state: ValveState::Fault,
+            fault: Some(ValveFault::OpenTimeout),
+            elapsed: ms(2000),
+            timeout: ms(2000),
+            ..base
+        });
+        let t = text(&faulted);
+        assert_eq!(t.fault.as_deref(), Some("OpenTimeout"));
+        assert_eq!(t.timing, "timed out after 2.00 s");
+        assert!(t.faulted);
+
+        let t = text(&valve(ValveState::Closed, None));
+        assert_eq!(
+            (t.timing.as_str(), t.last.as_str()),
+            ("", "open — · close —")
+        );
+    }
+}

@@ -14,18 +14,35 @@ mod bus;
 mod catalogue;
 mod devices;
 mod error;
+mod layout;
 mod scale;
 
-pub use bus::{ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimLink, resolve};
+pub use bus::{
+    ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimInput, SimLink, resolve,
+};
 pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, RawType, SignalDef, SignalKind,
     SyncManager, TerminalType,
 };
-pub use devices::{DeviceSpec, ResolvedDevice, ResolvedDevices, resolve_devices};
+pub use devices::{DeviceSpec, ResolvedDevice, ResolvedDevices, ResolvedSystem, resolve_devices};
 pub use error::Error;
+pub use layout::{Cell, Placement, ResolvedLayout, Shape, SystemLayout, ValueSide, resolve_layout};
 pub use scale::Scale;
 
 /// The bus file for the VacuumCore bench, used when no `--config` is given.
 pub const BENCH_CONFIG: &str = include_str!("../../../configs/bench.toml");
 /// The device file for the VacuumCore bench.
 pub const BENCH_DEVICES: &str = include_str!("../../../configs/bench-devices.toml");
+
+/// A pressure gauge on the bench, played through `ao.ch2`.
+pub const BENCH_GAUGE_DEVICES: &str = include_str!("../../../configs/bench-gauge-devices.toml");
+
+/// The bench with channel 1 of the EL4002 and the EL3062 scaled in sccm.
+pub const BENCH_MFC_CONFIG: &str = include_str!("../../../configs/bench-mfc.toml");
+/// An MFC on the bench, played by the `ao.ch1` to `ai.ch1` loopback wire.
+pub const BENCH_MFC_DEVICES: &str = include_str!("../../../configs/bench-mfc-devices.toml");
+
+/// The demo tool, which runs on the simulator with no other files.
+pub const DEMO_BUS: &str = include_str!("../../../configs/demo-tool/bus.toml");
+pub const DEMO_DEVICES: &str = include_str!("../../../configs/demo-tool/devices.toml");
+pub const DEMO_LAYOUT: &str = include_str!("../../../configs/demo-tool/layout.toml");

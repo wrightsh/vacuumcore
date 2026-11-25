@@ -52,6 +52,27 @@ pub enum ValveState {
     Fault,
 }
 
+impl ValveState {
+    /// Why this state refuses `command`, or `None` if it accepts it. The
+    /// rule is the two-position device's; which way round the valve is
+    /// plumbed makes no difference to it.
+    pub fn refusal(self, command: ValveCommand) -> Option<&'static str> {
+        let state = match self {
+            ValveState::Open => TwoPositionState::Actuated,
+            ValveState::Closed => TwoPositionState::Rest,
+            ValveState::Opening => TwoPositionState::Actuating,
+            ValveState::Closing => TwoPositionState::Returning,
+            ValveState::Fault => TwoPositionState::Fault,
+        };
+        let command = match command {
+            ValveCommand::Open => TwoPositionCommand::Actuate,
+            ValveCommand::Close => TwoPositionCommand::Return,
+            ValveCommand::Reset => TwoPositionCommand::Reset,
+        };
+        state.refusal(command)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValveFault {
     OpenTimeout,
@@ -252,6 +273,62 @@ mod tests {
             closed: false,
             valid: true,
             bus_lost: false,
+        }
+    }
+
+    #[test]
+    fn the_refusal_rule_matches_step_in_every_state() {
+        for normally in [Normally::Closed, Normally::Open] {
+            let (rest, far, to_far, back) = match normally {
+                Normally::Closed => (
+                    closed_in(),
+                    open_in(),
+                    ValveCommand::Open,
+                    ValveCommand::Close,
+                ),
+                Normally::Open => (
+                    open_in(),
+                    closed_in(),
+                    ValveCommand::Close,
+                    ValveCommand::Open,
+                ),
+            };
+            // Each maker leaves the valve in one state.
+            let makers: [&dyn Fn(&mut Valve); 5] = [
+                &|v| {
+                    v.step(t(100), rest, None);
+                },
+                &|v| {
+                    v.step(t(100), rest, Some(to_far));
+                },
+                &|v| {
+                    v.step(t(50), rest, Some(to_far));
+                    v.step(t(100), far, None);
+                },
+                &|v| {
+                    v.step(t(50), rest, Some(to_far));
+                    v.step(t(60), far, None);
+                    v.step(t(100), far, Some(back));
+                },
+                &|v| {
+                    v.step(t(50), rest, Some(to_far));
+                    v.step(t(1000), mid(), None);
+                },
+            ];
+            for make in makers {
+                for command in [ValveCommand::Open, ValveCommand::Close, ValveCommand::Reset] {
+                    let mut v = Valve::new(cfg(normally));
+                    v.step(t(0), rest, None);
+                    make(&mut v);
+                    let state = v.status(t(1000)).state;
+                    let r = v.step(t(1001), mid(), Some(command));
+                    assert_eq!(
+                        r.command_rejected,
+                        state.refusal(command).is_some(),
+                        "{normally:?} {state:?} {command:?}"
+                    );
+                }
+            }
         }
     }
 

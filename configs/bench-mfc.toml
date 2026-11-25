@@ -1,0 +1,91 @@
+# The VacuumCore bench for the MFC check (Goal 4 step 4.8): EL4002 channel 1
+# is the setpoint and EL3062 channel 1 the readback of a 0-500 sccm mass
+# flow controller on 0-10 V, both scaled in sccm. There is no real MFC: the
+# existing loopback wire from ao.ch1 to ai.ch1 plays one that follows its
+# setpoint at once. 125 sccm is 2.5 V on the meter. Everything else is as in
+# configs/bench.toml.
+
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[slave]]
+position = 3
+type = "EL3062"
+name = "ai"
+
+[slave.signal."ch1.value"]
+name = "flow"
+scale = { raw = [0, 32767], eng = [0.0, 500.0], unit = "sccm" }
+
+[[slave]]
+position = 4
+type = "EL4002"
+name = "ao"
+
+[slave.param]
+# Outputs to 0 V if process data stops (Goal 2 step 2.7).
+"ch1.watchdog" = "default_output"
+"ch2.watchdog" = "default_output"
+"ch1.default_output" = 0
+"ch2.default_output" = 0
+
+[slave.signal."ch1.value"]
+name = "flow"
+scale = { raw = [0, 32767], eng = [0.0, 500.0], unit = "sccm" }
+
+[[slave]]
+position = 5
+type = "EL3314"
+name = "tc"
+
+[slave.param]
+"ch1.tc_type" = "K"
+"ch2.tc_type" = "K"
+
+[[slave]]
+position = 6
+type = "EL2624"
+name = "relay"
+
+# Simulator only: the bench loopback wiring.
+[[sim.link]]
+from = "do.ch1"
+to = "di.ch1"
+
+[[sim.link]]
+from = "relay.ch1"
+to = "di.ch5"
+
+[[sim.link]]
+from = "relay.ch2"
+to = "di.ch6"
+
+[[sim.link]]
+from = "relay.ch3"
+to = "di.ch7"
+
+[[sim.link]]
+from = "relay.ch4"
+to = "di.ch8"
+
+[[sim.link]]
+from = "ao.flow"
+to = "ai.flow"
+
+[[sim.link]]
+from = "ao.ch2.value"
+to = "ai.ch2.value"

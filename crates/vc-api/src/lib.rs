@@ -12,7 +12,9 @@ mod io;
 pub mod local;
 pub mod toggle;
 
-pub use device::{DeviceCommand, DeviceDescription, DeviceId, DeviceKind, DeviceStatus};
+pub use device::{
+    DeviceCommand, DeviceDescription, DeviceId, DeviceKind, DeviceStatus, SystemDescription,
+};
 pub use io::{
     Command, Direction, IoDescription, SignalDescription, SignalId, SignalKind, SlaveDescription,
     Snapshot,

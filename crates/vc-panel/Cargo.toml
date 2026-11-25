@@ -1,0 +1,23 @@
+[package]
+name = "vc-panel"
+version = "0.0.0"
+description = "The raw I/O and device panel, generated from the bus description"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+egui.workspace = true
+vc-api.workspace = true
+vc-device.workspace = true
+
+[dev-dependencies]
+egui = { workspace = true, features = ["default_fonts"] }
+egui_kittest.workspace = true
+vc-config.workspace = true
+vc-io.workspace = true
+vc-rt.workspace = true
+
+[lints]
+workspace = true

@@ -109,3 +109,72 @@ fn a_cycle_with_devices_does_not_allocate() {
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
 }
+
+/// A gauge in the cycle, through every state.
+#[test]
+fn a_cycle_with_a_gauge_does_not_allocate() {
+    use vc_config::{BENCH_GAUGE_DEVICES, resolve_devices};
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bench.toml", BENCH_CONFIG, &catalogue).unwrap();
+    let devices = resolve_devices("gauge.toml", BENCH_GAUGE_DEVICES, &bus).unwrap();
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let out = client.description().signal("ao.ch2.value").unwrap();
+
+    let before = violation_count();
+    for cycle in 0..300u32 {
+        let value = (cycle % 11) as f32;
+        client
+            .send(Command::SetAnalog { signal: out, value })
+            .unwrap();
+        assert_no_alloc(|| {
+            core.exchange(|commands, snapshot| {
+                task.step(commands, CycleStats::default(), snapshot);
+            });
+        });
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+}
+
+/// An MFC in the cycle: setpoints, a fault, Reset, and "All off".
+#[test]
+fn a_cycle_with_an_mfc_does_not_allocate() {
+    use vc_api::{DeviceCommand, DeviceId};
+    use vc_config::{BENCH_MFC_CONFIG, BENCH_MFC_DEVICES, resolve_devices};
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bench-mfc.toml", BENCH_MFC_CONFIG, &catalogue).unwrap();
+    let devices = resolve_devices("mfc.toml", BENCH_MFC_DEVICES, &bus).unwrap();
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+
+    let before = violation_count();
+    for cycle in 0..600u32 {
+        let command = match cycle % 150 {
+            0 => Some(DeviceCommand::SetFlow((cycle % 7) as f32 * 50.0)),
+            75 => Some(DeviceCommand::Reset),
+            100 => Some(DeviceCommand::SetFlow(f32::NAN)),
+            _ => None,
+        };
+        if let Some(command) = command {
+            client
+                .send(Command::Device {
+                    device: DeviceId(0),
+                    command,
+                })
+                .unwrap();
+        }
+        if cycle == 500 {
+            client.send(Command::AllOff).unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|commands, snapshot| {
+                task.step(commands, CycleStats::default(), snapshot);
+            });
+        });
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+}

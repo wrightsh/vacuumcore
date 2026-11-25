@@ -1,0 +1,15 @@
+# A pressure gauge on the bench (Goal 4 step 4.7). There is no real gauge:
+# ao.ch2 plays one through the existing loopback wire to ai.ch2.
+# 1 V per decade, with 6 V at 1 mbar. The unit is the one the gauge's
+# curve is written in; the operator shows it in Torr unless told otherwise.
+
+[[device]]
+name = "g1"
+type = "gauge"
+input = "ai.ch2.value"
+conversion = "log"
+volts_per_decade = 1.0
+offset_v = 6.0
+min = 1e-4
+max = 100.0
+unit = "mbar"

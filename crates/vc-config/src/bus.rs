@@ -64,6 +64,10 @@ impl ResolvedSignal {
 pub struct SimLink {
     pub from: usize,
     pub to: usize,
+    /// For an analog link, the time constant of a first-order lag in ms, so
+    /// the input follows like an MFC's flow follows its setpoint; 0 follows
+    /// at once.
+    pub lag_ms: u32,
 }
 
 /// Simulator model of a two-position actuator on a digital output. While
@@ -78,6 +82,14 @@ pub struct SimActuator {
     pub travel_ms: u32,
 }
 
+/// Simulator only: an input with no model behind it reads this raw value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SimInput {
+    /// Index into [`ResolvedBus::signals`].
+    pub signal: usize,
+    pub raw: i32,
+}
+
 /// A bus file checked against a catalogue.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedBus {
@@ -88,6 +100,7 @@ pub struct ResolvedBus {
     pub signals: Vec<ResolvedSignal>,
     pub sim_links: Vec<SimLink>,
     pub sim_actuators: Vec<SimActuator>,
+    pub sim_inputs: Vec<SimInput>,
 }
 
 impl ResolvedBus {
@@ -139,6 +152,15 @@ struct RawSim {
     link: Vec<RawLink>,
     #[serde(default)]
     actuator: Vec<RawActuator>,
+    #[serde(default)]
+    input: Vec<RawSimInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSimInput {
+    signal: String,
+    raw: i32,
 }
 
 #[derive(Deserialize)]
@@ -155,6 +177,8 @@ struct RawActuator {
 struct RawLink {
     from: String,
     to: String,
+    #[serde(default)]
+    lag_ms: u32,
 }
 
 /// Parse a bus file and check it against `catalogue`. `file` is used in
@@ -198,6 +222,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         signals: Vec::new(),
         sim_links: Vec::new(),
         sim_actuators: Vec::new(),
+        sim_inputs: Vec::new(),
     };
 
     for (n, s) in raw.slave.into_iter().enumerate() {
@@ -335,7 +360,14 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         if bus.sim_links.iter().any(|l| l.to == to) {
             return Err(format!("{at}: `{}` already has a source", link.to));
         }
-        bus.sim_links.push(SimLink { from, to });
+        if link.lag_ms > 0 && f.kind() != SignalKind::Analog {
+            return Err(format!("{at}: `lag_ms` applies only to an analog link"));
+        }
+        bus.sim_links.push(SimLink {
+            from,
+            to,
+            lag_ms: link.lag_ms,
+        });
     }
 
     for a in raw.sim.actuator {
@@ -383,6 +415,31 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
             rest_input,
             travel_ms: a.travel_ms,
         });
+    }
+
+    for i in raw.sim.input {
+        let at = format!("sim input `{}`", i.signal);
+        let signal = bus
+            .signal(&i.signal)
+            .ok_or_else(|| format!("{at}: there is no such signal"))?;
+        let info = &bus.signals[signal];
+        if info.direction != Direction::Input {
+            return Err(format!("{at}: must be an input"));
+        }
+        let (lo, hi) = info.raw_type.range();
+        if !(lo..=hi).contains(&i.raw) {
+            return Err(format!("{at}: raw {} is outside {lo} to {hi}", i.raw));
+        }
+        let driven = bus.sim_links.iter().any(|l| l.to == signal)
+            || bus
+                .sim_actuators
+                .iter()
+                .any(|a| a.actuated_input == signal || a.rest_input == signal)
+            || bus.sim_inputs.iter().any(|o| o.signal == signal);
+        if driven {
+            return Err(format!("{at}: the signal already has a source"));
+        }
+        bus.sim_inputs.push(SimInput { signal, raw: i.raw });
     }
 
     Ok(bus)

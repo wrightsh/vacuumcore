@@ -9,21 +9,21 @@ publish = false
 
 [features]
 # Real EtherCAT bus through the IgH master. Linux target only.
-igh = ["dep:vc-ethercat", "vc-ethercat/igh"]
+igh = ["dep:vc-ethercat", "vc-ethercat/igh", "vc-host/igh"]
 
 [dependencies]
 anyhow.workspace = true
 eframe.workspace = true
-signal-hook.workspace = true
 vc-api.workspace = true
 vc-config.workspace = true
-vc-device.workspace = true
 vc-ethercat = { workspace = true, optional = true }
+vc-host.workspace = true
 vc-io.workspace = true
+vc-panel.workspace = true
 vc-rt.workspace = true
 
 [dev-dependencies]
-egui_kittest.workspace = true
+vc-device.workspace = true
 
 [lints]
 workspace = true

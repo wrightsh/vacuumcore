@@ -548,6 +548,55 @@ section looks as intended, and a cable pull with the valve open gives Fault.
 `kill -9` of the panel with the valve faulted left `do.ch1` off for each
 `on_fault` setting (`off`, `on`, `hold`).
 
+### Pressure gauge (Goal 4 step 4.7)
+
+Date 2026-11-23, Debian 13 machine. `ao.ch2` plays the gauge's output through
+the loopback wire to `ai.ch2`. Device file `configs/bench-gauge-devices.toml`:
+log conversion, 1 V per decade, 6 V at 1 mbar, range 1e-4 to 100 mbar.
+
+```
+cargo test --release -p vc-bench --features igh --test bench_gauge \
+    -- --ignored --test-threads 1 --nocapture
+```
+
+| Played | Expected | Read | State |
+|---|---|---|---|
+| 3.0 V | 1.000e-3 mbar | 9.750e-4 mbar | Ok |
+| 4.0 V | 1.000e-2 mbar | 9.676e-3 mbar | Ok |
+| 6.0 V | 1.000e0 mbar | 9.525e-1 mbar | Ok |
+| 7.0 V | 1.000e1 mbar | 9.441e0 mbar | Ok |
+| 1.0 V | below range | held at 1e-4 mbar | UnderRange |
+| 9.0 V | above range | held at 100 mbar | OverRange |
+
+The readings are 2.5 to 5.6 % low, which at one volt per decade is 11 to
+25 mV of loopback error. The test allows 0.05 V. One run.
+
+### Mass flow controller (Goal 4 step 4.8)
+
+Date 2026-11-24, Debian 13 machine. Bus file `configs/bench-mfc.toml`
+(EL4002 channel 1 and EL3062 channel 1 both scaled 0-10 V to 0-500 sccm),
+device file `configs/bench-mfc-devices.toml` (tolerance 2 % of full scale,
+settle 200 ms). The loopback wire from `ao.ch1` to `ai.ch1` plays the MFC;
+a meter was on `ao.ch1`.
+
+```
+cargo test --release -p vc-bench --features igh --test bench_mfc \
+    -- --ignored --test-threads 1 --nocapture
+```
+
+| Setpoint | Meter on `ao.ch1` | Flow read back | Settled in | State |
+|---|---|---|---|---|
+| 125 sccm (2.50 V) | 2.496 V | 124.7 sccm | 0.030 s | Controlling |
+| 250 sccm (5.00 V) | 4.995 V | 249.5 sccm | 0.030 s | Controlling |
+| 400 sccm (8.00 V) | 7.99 V | 399.0 sccm | 0.030 s | Controlling |
+| 0 sccm | not noted | — | — | Idle |
+
+The output is within 10 mV of its setpoint, and the readback is 0.1 to
+0.25 % low, well inside the 10 sccm tolerance. Each setpoint was held for
+4 s with no deviation. The settling time is the three-cycle trip through
+the loopback, as the wire has no lag of its own. No bus losses or rejected
+commands. One run.
+
 ### Open issue: rare segfault at panel startup
 
 2026-11-17: `vc-bench --backend igh --rt` crashed with "Segmentation

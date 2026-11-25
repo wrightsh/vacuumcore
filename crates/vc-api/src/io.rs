@@ -1,6 +1,6 @@
 use crate::{
     BusState, CycleStats, DeviceCommand, DeviceDescription, DeviceId, DeviceStatus, OutputMode,
-    SlaveState,
+    SlaveState, SystemDescription,
 };
 
 /// A signal on the bus: an index into [`IoDescription::signals`] and into
@@ -69,6 +69,7 @@ pub struct IoDescription {
     pub slaves: Vec<SlaveDescription>,
     pub signals: Vec<SignalDescription>,
     pub devices: Vec<DeviceDescription>,
+    pub systems: Vec<SystemDescription>,
 }
 
 impl IoDescription {

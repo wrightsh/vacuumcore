@@ -39,11 +39,12 @@ fn ci(args: &[String]) -> Result<()> {
     }
 
     cargo(&["fmt", "--all", "--check"])?;
+    check_no_literals()?;
 
     // Feature matrix. Each entry is checked with clippy and tested.
     let mut matrix: Vec<&[&str]> = vec![&[]];
     if with_igh {
-        matrix.push(&["--features", "vc-ethercat/igh,vc-bench/igh"]);
+        matrix.push(&["--features", "vc-ethercat/igh,vc-bench/igh,vc-operator/igh"]);
     }
     for features in matrix {
         let mut clippy = vec!["clippy", "--workspace", "--all-targets", "--locked"];
@@ -71,4 +72,89 @@ fn cargo(args: &[&str]) -> Result<()> {
         bail!("`cargo {}` failed with {status}", args.join(" "));
     }
     Ok(())
+}
+
+/// The operator application is drawn from theme tokens: no colour and no
+/// spacing literal in its source. A line-based check, so it is approximate
+/// by design; test code (from `#[cfg(test)]` on) is not checked.
+fn check_no_literals() -> Result<()> {
+    let mut found = Vec::new();
+    let dir = std::path::Path::new("apps/vc-operator/src");
+    let mut files = vec![dir.to_path_buf()];
+    while let Some(path) = files.pop() {
+        if path.is_dir() {
+            for entry in
+                std::fs::read_dir(&path).with_context(|| format!("reading {}", path.display()))?
+            {
+                files.push(entry?.path());
+            }
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            for (line, problem) in literals_in(&text) {
+                found.push(format!("{}:{line}: {problem}", path.display()));
+            }
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "colour or size literals in apps/vc-operator (use a token from vc-theme):\n  {}",
+        found.join("\n  ")
+    )
+}
+
+/// `(line number, what was found)` for each literal in the non-test part of
+/// `text`.
+fn literals_in(text: &str) -> Vec<(usize, &'static str)> {
+    // A call is a literal when its argument starts with a digit.
+    const NUMERIC_CALLS: [&str; 7] = [
+        "add_space(",
+        "Vec2::new(",
+        "Vec2::splat(",
+        "CornerRadius::same(",
+        "Margin::same(",
+        "FontId::new(",
+        ".size(",
+    ];
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        if line.contains("#[cfg(test)]") {
+            break;
+        }
+        let code = line.split("//").next().unwrap_or("");
+        if code.contains("Color32::") || code.contains("Rgba") {
+            out.push((n + 1, "a colour literal"));
+        }
+        for call in NUMERIC_CALLS {
+            let numeric = code.match_indices(call).any(|(at, _)| {
+                code[at + call.len()..]
+                    .trim_start()
+                    .starts_with(|c: char| c.is_ascii_digit())
+            });
+            if numeric {
+                out.push((n + 1, "a numeric size or spacing"));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::literals_in;
+
+    #[test]
+    fn colours_and_numeric_sizes_are_found_and_tokens_are_not() {
+        let text = "let a = Color32::from_rgb(1, 2, 3);\n\
+                    ui.add_space(4.0);\n\
+                    ui.add_space(theme.space.m);\n\
+                    let v = Vec2::new(10.0, 2.0); // not this: Color32::RED\n\
+                    let w = Vec2::splat(theme.space.s);\n\
+                    #[cfg(test)]\n\
+                    ui.add_space(9.0);\n";
+        let found: Vec<usize> = literals_in(text).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(found, [1, 2, 4]);
+    }
 }

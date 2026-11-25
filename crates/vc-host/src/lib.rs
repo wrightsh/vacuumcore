@@ -1,0 +1,33 @@
+//! What every VacuumCore application does before it draws anything: read
+//! its arguments, load the catalogue, the bus file and the device file,
+//! open a backend, and arrange for the outputs to go off when the process
+//! is told to stop. Both `vc-bench` and `vc-operator` host the cyclic task
+//! in-process (D28) and start the same way.
+
+#![forbid(unsafe_code)]
+
+mod args;
+mod backend;
+mod load;
+mod signals;
+
+pub use args::{Backend, COMMON_USAGE, CommonArgs};
+pub use backend::open_backend;
+pub use load::{BuiltInTool, Tool, load_catalogue, load_tool};
+pub use signals::exit_on_signal;
+
+use vc_config::ResolvedBus;
+use vc_rt::{RtConfig, RunnerConfig};
+
+/// The runner configuration for `bus`, with the real-time settings the
+/// arguments ask for.
+pub fn runner_config(args: &CommonArgs, bus: &ResolvedBus) -> RunnerConfig {
+    let mut config = RunnerConfig::for_bus(bus);
+    if args.rt {
+        config.rt = RtConfig {
+            priority: Some(args.rt_priority),
+            ..RtConfig::target(args.rt_cpu)
+        };
+    }
+    config
+}

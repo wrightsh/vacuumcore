@@ -1,0 +1,15 @@
+# A mass flow controller on the bench (Goal 4 step 4.8), for use with
+# configs/bench-mfc.toml. The loopback wire from ao.ch1 to ai.ch1 is the
+# MFC: the readback follows the setpoint within a few cycles.
+
+[[device]]
+name = "mfc1"
+type = "mfc"
+setpoint = "ao.flow"
+flow = "ai.flow"
+full_scale = 500.0
+tolerance_pct = 2.0
+settle_ms = 200
+settle_timeout_ms = 3000
+deviation_ms = 1000
+on_fault = "zero"

@@ -55,6 +55,42 @@ These apply to everything that runs inside the cyclic task.
 - Errors: `thiserror` in libraries, `anyhow` in binaries. No `unwrap` outside
   tests and startup code.
 
+## Themes and the operator screens
+
+Decisions D30, D35, D37 and D41 in `docs/decisions.md` hold the reasons;
+the token tables and the theme file format are in
+`docs/goals/goal-04-operator-application.md`.
+
+- Code in `apps/vc-operator` names theme tokens (`theme.color.…`,
+  `theme.space.…`, `theme.size.…`, `theme.font.…`, `theme.radius.…`), never
+  a colour or a size. `cargo xtask ci` fails on colour constructors and
+  numeric sizes there. Write `Vec2::X * gap`, not `Vec2::new(gap, 0.0)`.
+  Shares of an icon's own size (named constants such as `NEEDLE`) are
+  geometry, not theme, and may stay in code.
+- To add a token, change all of these in one commit:
+  1. the field in `crates/vc-theme/src/tokens.rs` (`Theme` and its groups)
+     and its line in the `colors!` or `metrics!` list;
+  2. both built-in themes, `themes/light.json` and `themes/dark.json`
+     (tests require each to carry every token and nothing else);
+  3. the token table in the Goal 4 document, and a decision if the token
+     changes how something looks.
+- Prefer a new semantic token over reusing one with a different meaning, so
+  a theme can change one without the other (a gauge has `size.gauge_icon`
+  rather than a fraction of `size.device_icon`). A new colour should
+  default to a reference to an existing one, such as `"{error.text}"`.
+- A new text or control colour must keep the 4.5:1 contrast rule in
+  `Theme::contrast_warnings`; add it to the checks there, and make both
+  built-in themes pass.
+- Themes never affect control: an unknown key or a contrast problem in a
+  user theme is a warning, not an error. Every chain of `base` themes ends
+  at a built-in theme.
+- Where something is drawn on a canvas is the layout file's business
+  (`crates/vc-config/src/layout.rs`); how it looks is the theme's. Do not
+  put sizes or colours in the layout file, or positions in a theme.
+- Screens are tested with `egui_kittest`, by accessible label. A visual
+  change still needs the user to look at it on screen before its step is
+  ticked.
+
 ## Layout
 
 ```
