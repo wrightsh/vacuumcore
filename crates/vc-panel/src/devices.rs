@@ -1,7 +1,7 @@
 //! How a device's status reads in the "Devices" section.
 
 use vc_api::{DeviceCommand, DeviceStatus};
-use vc_device::{BusDuration, GaugeState};
+use vc_device::{BusDuration, GaugeState, PressureUnit};
 
 /// The text for one device row, from its status.
 #[derive(Debug, PartialEq)]
@@ -86,9 +86,90 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
     }
 }
 
+/// How pressures are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PressureDisplay {
+    /// Three figures in Torr from 1 Torr up, three figures in mTorr from
+    /// 1 to 999 mTorr, and scientific notation in Torr below 1 mTorr.
+    #[default]
+    TorrAndMilliTorr,
+    /// Scientific notation in one unit.
+    Scientific(PressureUnit),
+}
+
+impl PressureDisplay {
+    /// Every choice, in the order a menu shows them.
+    pub const ALL: [PressureDisplay; 4] = [
+        PressureDisplay::TorrAndMilliTorr,
+        PressureDisplay::Scientific(PressureUnit::Torr),
+        PressureDisplay::Scientific(PressureUnit::Mbar),
+        PressureDisplay::Scientific(PressureUnit::Pa),
+    ];
+
+    /// The choice as a menu shows it.
+    pub fn label(self) -> &'static str {
+        match self {
+            PressureDisplay::TorrAndMilliTorr => "Torr and mTorr",
+            PressureDisplay::Scientific(PressureUnit::Torr) => "Torr, scientific",
+            PressureDisplay::Scientific(PressureUnit::MilliTorr) => "mTorr, scientific",
+            PressureDisplay::Scientific(PressureUnit::Mbar) => "mbar, scientific",
+            PressureDisplay::Scientific(PressureUnit::Pa) => "Pa, scientific",
+        }
+    }
+
+    /// The choice as a settings file stores it.
+    pub fn key(self) -> &'static str {
+        match self {
+            PressureDisplay::TorrAndMilliTorr => "torr-mtorr",
+            PressureDisplay::Scientific(unit) => unit.name(),
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<PressureDisplay> {
+        if key == "torr-mtorr" {
+            return Some(PressureDisplay::TorrAndMilliTorr);
+        }
+        PressureUnit::parse(key).map(PressureDisplay::Scientific)
+    }
+
+    /// `pressure` in `unit`, with its unit, as this choice shows it.
+    pub fn format(self, pressure: f32, unit: PressureUnit) -> String {
+        match self {
+            PressureDisplay::Scientific(to) => {
+                format!("{:.2e} {}", unit.convert(pressure, to), to.name())
+            }
+            PressureDisplay::TorrAndMilliTorr => {
+                let torr = unit.convert(pressure, PressureUnit::Torr);
+                let millitorr = torr * 1e3;
+                // The bounds are where three figures round up to the next
+                // range, so 0.9996 Torr reads `1.00 Torr`, not `1000 mTorr`.
+                if torr >= 0.9995 {
+                    format!("{} Torr", three_figures(torr))
+                } else if millitorr >= 0.9995 {
+                    format!("{} mTorr", three_figures(millitorr))
+                } else {
+                    format!("{torr:.2e} Torr")
+                }
+            }
+        }
+    }
+}
+
+/// At least three significant figures: `760`, `12.5`, `1.23`.
+fn three_figures(v: f32) -> String {
+    if v >= 99.95 {
+        format!("{v:.0}")
+    } else if v >= 9.995 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.2}")
+    }
+}
+
 /// A device's main value with its unit, for a device that has one:
-/// `1.00e-3 mbar`, `< 1.00e-4 mbar` under range, `—` when invalid.
-pub fn value_text(status: &DeviceStatus, unit: &str) -> Option<String> {
+/// `12.5 mTorr`, `< 7.50e-5 Torr` under range, `—` when invalid. `unit` is
+/// the unit the device reports in.
+pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -> Option<String> {
     let DeviceStatus::Gauge(s) = status else {
         return None;
     };
@@ -100,11 +181,11 @@ pub fn value_text(status: &DeviceStatus, unit: &str) -> Option<String> {
         GaugeState::OverRange => "> ",
         GaugeState::Ok | GaugeState::Invalid => "",
     };
-    Some(
-        format!("{prefix}{pressure:.2e} {unit}")
-            .trim_end()
-            .to_owned(),
-    )
+    let text = match PressureUnit::parse(unit) {
+        Some(unit) => display.format(pressure, unit),
+        None => format!("{pressure:.2e} {unit}").trim_end().to_owned(),
+    };
+    Some(format!("{prefix}{text}"))
 }
 
 /// The button text for a command.
@@ -140,22 +221,85 @@ mod tests {
         })
     }
 
-    #[test]
-    fn a_gauge_reads_in_scientific_notation_with_its_range() {
+    fn gauge(
+        state: GaugeState,
+        pressure: Option<f32>,
+        unit: &str,
+        display: PressureDisplay,
+    ) -> String {
         use vc_device::GaugeStatus;
-        let show = |state, pressure| {
-            value_text(
-                &DeviceStatus::Gauge(GaugeStatus { state, pressure }),
-                "mbar",
+        value_text(
+            &DeviceStatus::Gauge(GaugeStatus { state, pressure }),
+            unit,
+            display,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn torr_and_millitorr_by_range_then_scientific() {
+        let show = |torr| {
+            gauge(
+                GaugeState::Ok,
+                Some(torr),
+                "Torr",
+                PressureDisplay::default(),
             )
-            .unwrap()
         };
-        assert_eq!(show(GaugeState::Ok, Some(1e-3)), "1.00e-3 mbar");
-        assert_eq!(show(GaugeState::Ok, Some(250.0)), "2.50e2 mbar");
-        assert_eq!(show(GaugeState::UnderRange, Some(1e-4)), "< 1.00e-4 mbar");
-        assert_eq!(show(GaugeState::OverRange, Some(100.0)), "> 1.00e2 mbar");
-        assert_eq!(show(GaugeState::Invalid, None), "—");
-        assert_eq!(value_text(&valve(ValveState::Open, None), "x"), None);
+        assert_eq!(show(760.0), "760 Torr");
+        assert_eq!(show(12.5), "12.5 Torr");
+        assert_eq!(show(1.0), "1.00 Torr");
+        assert_eq!(show(0.9996), "1.00 Torr");
+        assert_eq!(show(0.999), "999 mTorr");
+        assert_eq!(show(0.0125), "12.5 mTorr");
+        assert_eq!(show(0.001), "1.00 mTorr");
+        assert_eq!(show(0.000_999_6), "1.00 mTorr");
+        assert_eq!(show(0.000_5), "5.00e-4 Torr");
+        assert_eq!(show(2e-7), "2.00e-7 Torr");
+    }
+
+    #[test]
+    fn a_gauge_in_another_unit_is_converted() {
+        let auto = PressureDisplay::default();
+        assert_eq!(
+            gauge(GaugeState::Ok, Some(1013.25), "mbar", auto),
+            "760 Torr"
+        );
+        assert_eq!(
+            gauge(GaugeState::Ok, Some(1e-3), "mbar", auto),
+            "7.50e-4 Torr"
+        );
+        let mbar = PressureDisplay::Scientific(PressureUnit::Mbar);
+        assert_eq!(
+            gauge(GaugeState::Ok, Some(1e-3), "mbar", mbar),
+            "1.00e-3 mbar"
+        );
+        let pa = PressureDisplay::Scientific(PressureUnit::Pa);
+        assert_eq!(gauge(GaugeState::Ok, Some(760.0), "Torr", pa), "1.01e5 Pa");
+    }
+
+    #[test]
+    fn range_and_invalid_and_other_devices() {
+        let auto = PressureDisplay::default();
+        assert_eq!(
+            gauge(GaugeState::UnderRange, Some(1e-4), "Torr", auto),
+            "< 1.00e-4 Torr"
+        );
+        assert_eq!(
+            gauge(GaugeState::OverRange, Some(100.0), "Torr", auto),
+            "> 100 Torr"
+        );
+        assert_eq!(gauge(GaugeState::Invalid, None, "Torr", auto), "—");
+        assert_eq!(gauge(GaugeState::Ok, Some(2.0), "psi", auto), "2.00e0 psi");
+        assert_eq!(value_text(&valve(ValveState::Open, None), "x", auto), None);
+    }
+
+    #[test]
+    fn display_choices_round_trip_through_their_keys() {
+        for d in PressureDisplay::ALL {
+            assert_eq!(PressureDisplay::from_key(d.key()), Some(d));
+        }
+        assert_eq!(PressureDisplay::from_key("nonsense"), None);
     }
 
     #[test]

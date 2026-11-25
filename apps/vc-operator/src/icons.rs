@@ -117,12 +117,13 @@ pub fn paint(
     }
 }
 
-/// Where a gauge's needle ends and how long its chevrons are, as shares of
-/// its radius.
-const NEEDLE: f32 = 0.7;
+/// How far a gauge's marks reach from its centre, as a share of its radius.
 const CHEVRON: f32 = 0.45;
+/// Where the bar crosses the vacuum symbol, as a share of its radius.
+const BAR: f32 = 0.1;
 
-/// Paint a gauge: a dial whose mark shows the state.
+/// Paint a gauge: a dial whose mark shows the state. Reading, it carries the
+/// vacuum symbol, a V with a bar across it.
 pub fn paint_gauge(painter: &Painter, center: Pos2, size: f32, state: GaugeState, theme: &Theme) {
     let device = &theme.color.viewport.device;
     let r = size / 2.0;
@@ -136,7 +137,13 @@ pub fn paint_gauge(painter: &Painter, center: Pos2, size: f32, state: GaugeState
     painter.circle(center, r, device.inactive, stroke);
     match state {
         GaugeState::Ok => {
-            painter.line_segment([center, at(NEEDLE, -NEEDLE)], stroke);
+            let path = vec![
+                at(-CHEVRON, -CHEVRON),
+                at(0.0, CHEVRON),
+                at(CHEVRON, -CHEVRON),
+            ];
+            painter.add(Shape::line(path, stroke));
+            painter.line_segment([at(-CHEVRON, -BAR), at(CHEVRON, -BAR)], stroke);
         }
         GaugeState::UnderRange => {
             let path = vec![

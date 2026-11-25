@@ -97,6 +97,16 @@ impl DeviceStatus {
         }
     }
 
+    /// The device needs the operator's attention: it is in fault, or it is
+    /// a gauge with no valid reading. A fault stays until Reset; an invalid
+    /// gauge clears by itself when its input is valid again.
+    pub fn is_alarm(&self) -> bool {
+        match self {
+            DeviceStatus::Gauge(s) => s.state == vc_device::GaugeState::Invalid,
+            _ => self.is_fault(),
+        }
+    }
+
     /// Why the device refuses `command` in its current state, or `None` if
     /// it accepts it. The rule is the state machine's own.
     pub fn refusal(&self, command: DeviceCommand) -> Option<&'static str> {
@@ -151,5 +161,37 @@ impl DeviceStatus {
                 pressure: None,
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vc_device::{GaugeState, GaugeStatus, ValveFault, ValveState};
+
+    use super::*;
+
+    #[test]
+    fn an_invalid_gauge_is_an_alarm_but_not_a_fault() {
+        let gauge = |state, pressure| DeviceStatus::Gauge(GaugeStatus { state, pressure });
+        let invalid = gauge(GaugeState::Invalid, None);
+        assert!(invalid.is_alarm() && !invalid.is_fault());
+        for state in [
+            GaugeState::Ok,
+            GaugeState::UnderRange,
+            GaugeState::OverRange,
+        ] {
+            assert!(!gauge(state, Some(1.0)).is_alarm(), "{state:?}");
+        }
+
+        let DeviceStatus::Valve(closed) = DeviceStatus::initial(DeviceKind::Valve) else {
+            unreachable!()
+        };
+        assert!(!DeviceStatus::Valve(closed).is_alarm());
+        let faulted = DeviceStatus::Valve(ValveStatus {
+            state: ValveState::Fault,
+            fault: Some(ValveFault::IoInvalid),
+            ..closed
+        });
+        assert!(faulted.is_alarm() && faulted.is_fault());
     }
 }

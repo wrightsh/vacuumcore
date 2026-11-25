@@ -511,10 +511,16 @@ step 4.3).**
 **D40 (2026-11-23) — Pressure gauge (Goal 4 step 4.7).**
 - `Gauge` has no commands, no output, and no latched fault. `Invalid`,
   `UnderRange`, and `OverRange` are readings: it follows its input and
-  recovers by itself, so it needs no Reset and does not appear in Alarms.
+  recovers by itself, so it needs no Reset (but see the revision below).
 - Out of range, the status holds the limit, shown as `< 1.00e-4 mbar` or
   `> 1.00e2 mbar`. Invalid has no pressure at all, so a stale value cannot be
   read as current.
+- Revised 2026-11-24 at the operator's request: an invalid gauge is listed
+  in Alarms (`DeviceStatus::is_alarm`) for as long as it is invalid, with
+  the cause "No valid reading" and no Reset, and the Alarms count includes
+  it. It is still not a fault: `is_fault` stays false, nothing latches, and
+  out of range is not an alarm. A gauge reads invalid until its first
+  valid input, so it is in Alarms until the bus is up.
 - The device file takes `input`, `min`, `max`, and `conversion` (`linear`,
   the default, or `log` with `volts_per_decade`, `offset_v`, and a required
   `unit`). A log conversion needs an input scaled in V.
@@ -522,6 +528,38 @@ step 4.3).**
   `DeviceDescription` carries the unit, because a status must stay `Copy`.
 - The simulator's `[[sim.input]]` gives an input with no model a fixed raw
   value, which `--sim-force` can override.
+
+**D41 (2026-11-24) — Device readings on the canvas (Goal 4 step 4.7).**
+- A gauge's dial is drawn at its own token, `size.gauge_icon`, smaller than
+  `size.device_icon`, so the reading is what the eye finds first.
+- A reading uses its own token, `font.device_value`, larger than the name
+  under the icon (`font.small`).
+- The layout file says where each device's reading goes: `value = "right"`
+  (the default), `"left"`, `"above"`, or `"below"` (under the name). It is
+  per device because the right side depends on the drawing around it. A
+  device with no reading ignores it.
+
+**D42 (2026-11-24) — Torr is the default pressure unit (Goal 4 step 4.7).**
+- A gauge's `unit` in the device file must be a known pressure unit
+  (`Torr`, `mTorr`, `mbar`, `Pa`, any case) and defaults to Torr. It is the
+  unit the gauge's own curve and range are written in, so a gauge sold with
+  an mbar curve keeps `unit = "mbar"` and the numbers from its manual. A
+  linear gauge with no `unit` takes its bus scale's unit if that is a
+  pressure unit.
+- Conversion is for display only and happens in the GUI; the cyclic task
+  and the snapshot carry the pressure in the gauge's own unit. 1 Torr is
+  101325 / 760 Pa.
+- How pressures are shown is one operator setting, saved in
+  `operator.json` with the theme: "Torr and mTorr" (the default), or
+  scientific notation in Torr, mbar, or Pa. Torr and mTorr shows three
+  figures in Torr from 1 Torr up, three in mTorr from 1 to 999 mTorr, and
+  scientific notation in Torr below 1 mTorr. The bounds are where three
+  figures round over, so 0.9996 Torr reads `1.00 Torr`. The bench panel
+  always uses the default.
+- The gauge icon's reading mark is the vacuum symbol, a V with a bar across
+  it, at the operator's request; it replaced a needle.
+- The demo tool's gauge is in Torr; the bench gauge stays in mbar, its
+  bench results having been taken in mbar.
 
 ## Open
 

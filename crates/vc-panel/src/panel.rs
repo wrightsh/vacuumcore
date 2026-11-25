@@ -177,7 +177,11 @@ impl Panel {
                         ),
                         None => ui.label(&text.state),
                     };
-                    match devices::value_text(status, &info.unit) {
+                    match devices::value_text(
+                        status,
+                        &info.unit,
+                        devices::PressureDisplay::default(),
+                    ) {
                         Some(value) => ui.label(value),
                         None => ui.label(&text.timing),
                     };

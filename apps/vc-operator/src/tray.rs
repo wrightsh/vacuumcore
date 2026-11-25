@@ -16,6 +16,7 @@ pub fn show(
     description: &IoDescription,
     snapshot: &Snapshot,
     theme: &Theme,
+    pressure: vc_panel::PressureDisplay,
 ) -> Option<DeviceCommand> {
     let info = description.devices.get(device.index())?;
     let status = snapshot.devices.get(device.index())?;
@@ -57,7 +58,7 @@ pub fn show(
     // A value for a device that has one. Otherwise timing: the bar and both
     // lines are always there, so nothing below them moves when a timer
     // starts or ends.
-    if let Some(value) = vc_panel::value_text(status, &info.unit) {
+    if let Some(value) = vc_panel::value_text(status, &info.unit, pressure) {
         ui.label(RichText::new(value).size(theme.font.value));
     } else {
         ui.add(ProgressBar::new(text.progress.unwrap_or(0.0)).fill(theme.color.accent.default));

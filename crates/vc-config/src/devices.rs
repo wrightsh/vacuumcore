@@ -3,7 +3,8 @@
 
 use serde::Deserialize;
 use vc_device::{
-    BusDuration, GaugeConfig, GaugeConversion, Normally, OnFault, TwoPositionConfig, ValveConfig,
+    BusDuration, GaugeConfig, GaugeConversion, Normally, OnFault, PressureUnit, TwoPositionConfig,
+    ValveConfig,
 };
 
 use crate::{Direction, Error, ResolvedBus, SignalKind};
@@ -29,7 +30,7 @@ pub enum DeviceSpec {
         config: GaugeConfig,
         input: usize,
         /// The unit of the pressure it reports.
-        unit: String,
+        unit: PressureUnit,
     },
 }
 
@@ -337,6 +338,15 @@ fn gauge_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
         .as_ref()
         .map(|s| s.unit.clone())
         .unwrap_or_default();
+    let given = match d.unit.as_deref() {
+        None => None,
+        Some(text) => Some(PressureUnit::parse(text).ok_or_else(|| {
+            cx.key(
+                "unit",
+                format!("`{text}` is not a pressure unit; use Torr, mTorr, mbar, or Pa"),
+            )
+        })?),
+    };
 
     let finite = |cx: &Ctx<'_>, key: &str, v: Option<f32>| -> Result<f32, String> {
         let v = cx.required(key, v, "a gauge needs it")?;
@@ -362,7 +372,11 @@ fn gauge_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
                     return Err(cx.key(k, "applies only to `conversion = \"log\"`"));
                 }
             }
-            let unit = d.unit.clone().unwrap_or(scale_unit);
+            // The scale already gives a pressure, so its unit is the
+            // gauge's unless the file says otherwise.
+            let unit = given
+                .or_else(|| PressureUnit::parse(&scale_unit))
+                .unwrap_or_default();
             (GaugeConversion::Linear, unit)
         }
         "log" => {
@@ -380,9 +394,7 @@ fn gauge_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
             if min <= 0.0 {
                 return Err(cx.key("min", "must be above zero for a log conversion"));
             }
-            let unit = d.unit.clone().ok_or_else(|| {
-                cx.key("unit", "missing; a log conversion needs the pressure unit")
-            })?;
+            let unit = given.unwrap_or_default();
             (
                 GaugeConversion::Log {
                     volts_per_decade,
@@ -981,11 +993,12 @@ mod tests {
             panic!("a gauge");
         };
         assert_eq!(*input, bus.signal("ai.ch2.value").unwrap());
-        assert_eq!(unit, "mbar");
+        assert_eq!(*unit, PressureUnit::Mbar);
         assert_eq!((config.min, config.max), (1e-4, 100.0));
         assert_eq!(d.owner(*input), Some(0));
 
-        // Linear is the default, with the unit of the bus file's scale.
+        // Linear is the default. Its unit is the bus file's scale's when
+        // that is a pressure unit, and Torr when it is not.
         let linear = "[[device]]\nname = \"g\"\ntype = \"gauge\"\n\
                       input = \"ai.ch1.value\"\nmin = 0\nmax = 10\n";
         let d = resolve_devices("d.toml", linear, &bus).unwrap();
@@ -993,9 +1006,16 @@ mod tests {
             panic!("a gauge");
         };
         assert_eq!(
-            (config.conversion, unit.as_str()),
-            (GaugeConversion::Linear, "V")
+            (config.conversion, *unit),
+            (GaugeConversion::Linear, PressureUnit::Torr)
         );
+
+        // A log gauge with no unit reports in Torr.
+        let d = resolve_devices("d.toml", &gauge_with("unit = \"mbar\"\n", ""), &bus).unwrap();
+        let DeviceSpec::Gauge { unit, .. } = &d.devices[0].spec else {
+            panic!("a gauge");
+        };
+        assert_eq!(*unit, PressureUnit::Torr);
     }
 
     #[test]
@@ -1021,7 +1041,7 @@ mod tests {
             ("min = 1e-4", "min = 0.0", "key `min`"),
             ("max = 100\n", "", "key `max`"),
             ("max = 100", "max = 1e-5", "key `max`"),
-            ("unit = \"mbar\"\n", "", "key `unit`"),
+            ("unit = \"mbar\"", "unit = \"psi\"", "key `unit`"),
             (
                 "unit = \"mbar\"",
                 "unit = \"mbar\"\noutput = \"do.ch1\"",

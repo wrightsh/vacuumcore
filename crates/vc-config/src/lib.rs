@@ -26,7 +26,7 @@ pub use catalogue::{
 };
 pub use devices::{DeviceSpec, ResolvedDevice, ResolvedDevices, ResolvedSystem, resolve_devices};
 pub use error::Error;
-pub use layout::{Cell, Placement, ResolvedLayout, Shape, SystemLayout, resolve_layout};
+pub use layout::{Cell, Placement, ResolvedLayout, Shape, SystemLayout, ValueSide, resolve_layout};
 pub use scale::Scale;
 
 /// The bus file for the VacuumCore bench, used when no `--config` is given.

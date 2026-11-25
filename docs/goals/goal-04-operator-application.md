@@ -94,15 +94,17 @@ themes/                 light.json, dark.json (compiled into the binary)
 ```
 
 - **Tab bar.** Run, Manual, Recipe, Alarms. The Alarms tab carries the
-  count of devices currently in fault.
+  count of devices currently in Alarms.
 - **Status bar.** Bus state, cycle rate, overruns, rejected commands, the
   tool's name, the active theme.
-- **Settings.** Theme picker, import, export, reload.
+- **Settings.** Theme picker, import, export, reload; pressure display.
 - **Run** and **Recipe** are placeholders in this goal: the tab exists and
   says which goal fills it.
-- **Alarms** lists the devices that are in `Fault` right now: device,
-  system, cause, time in fault, and a Reset button. It is a live view of
-  the snapshot. History and acknowledgement are Goal 6.
+- **Alarms** lists the devices that need attention right now: those in
+  `Fault`, and gauges with no valid reading. Columns: device, system,
+  cause, time, and a Reset button for a fault. An invalid gauge has no
+  Reset; it leaves the list by itself when its input is valid again. It is
+  a live view of the snapshot. History and acknowledgement are Goal 6.
 
 ### Manual tab
 
@@ -204,8 +206,8 @@ Metrics:
 |---|---|
 | `space` | `xs`, `s`, `m`, `l`, `xl` |
 | `radius` | `none`, `s`, `m`, `l` |
-| `size` | `control_height`, `icon`, `device_icon`, `tab_height`, `tray_width`, `border_width`, `focus_width` |
-| `font` | `small`, `body`, `heading`, `value` |
+| `size` | `control_height`, `icon`, `device_icon`, `gauge_icon`, `tab_height`, `tray_width`, `border_width`, `focus_width` |
+| `font` | `small`, `body`, `heading`, `value`, `device_value` |
 
 Sizes are tokens so that a theme can suit a touch screen: a "Touch" theme
 is the dark theme with a larger `control_height` and `space`.
@@ -358,6 +360,8 @@ grid = [24, 14]
 name = "v_gate"                   # the device's name within the system
 at = [9, 6]
 rotate = 90                       # 0, 90, 180, 270
+value = "right"                   # where a reading goes: right (default),
+                                  # left, above, below
 
 [[system.chamber.shape]]
 kind = "rect"                     # rect | line | text
@@ -396,9 +400,17 @@ that its position is assumed, not sensed.
 - Converts the input to pressure. Either the linear scale from the bus
   file, or a log conversion in the device (`volts_per_decade`,
   `offset_v`), which is where Goal 2 said non-linear conversions belong.
-- Status: pressure, unit, state.
-- The icon shows the value. Pressures are formatted in scientific
-  notation with the unit from the configuration.
+- Status: pressure, unit, state. The device file's `unit` is the unit the
+  gauge's curve is written in: `Torr` (the default), `mTorr`, `mbar`, or
+  `Pa`.
+- The icon is a dial. Reading, it carries the vacuum symbol, a V with a bar
+  across it; under range a V, over range an inverted V, invalid a cross.
+- The value is shown beside the icon and in the tray, converted to the
+  operator's choice in Settings. The default is Torr and mTorr: three
+  figures in Torr from 1 Torr up (`760 Torr`, `1.23 Torr`), three figures
+  in mTorr from 1 to 999 mTorr (`12.5 mTorr`), and scientific notation in
+  Torr below 1 mTorr (`5.00e-4 Torr`). The other choices are scientific
+  notation in Torr, mbar, or Pa.
 
 **MFC.** Analog setpoint out, analog readback in.
 
@@ -578,10 +590,9 @@ goal.
   Close; Open shows Opening with elapsed and timeout, then Open with a
   time; a forced fault shows on the icon, in the tray with Reset, and in
   Alarms; Reset clears all three.
-- [ ] **4.7 Pressure gauge.** Built and bench-checked 2026-11-23. Open:
-  more details to settle, including the icon and whether an invalid gauge
-  raises an alarm (D40 says it does not). State machine and tests, config, simulator
-  model, icon, tray.
+- [x] **4.7 Pressure gauge.** Done 2026-11-24; bench-checked and checked
+  on screen. State machine and tests, config, simulator model, icon,
+  tray, pressure display, and an alarm while invalid (D40 to D42).
   *Check:* unit tests including the log conversion at known points;
   the icon follows a simulated value; bench check through `ao.ch2`.
 - [ ] **4.8 MFC.** As 4.7.

@@ -37,7 +37,7 @@ pub fn describe_with_devices(bus: &ResolvedBus, devices: &ResolvedDevices) -> Io
                     DeviceSpec::Gauge { .. } => DeviceKind::Gauge,
                 };
                 let unit = match &d.spec {
-                    DeviceSpec::Gauge { unit, .. } => unit.clone(),
+                    DeviceSpec::Gauge { unit, .. } => unit.name().to_owned(),
                     _ => String::new(),
                 };
                 DeviceDescription {

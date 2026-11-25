@@ -23,7 +23,7 @@ position = 3
 type = "EL3062"
 name = "ai"
 
-# Simulator only: the chamber gauge reads 3 V (1e-3 mbar). Change it with
+# Simulator only: the chamber gauge reads 3 V (1 mTorr). Change it with
 # --sim-force ai.ch1.value=<raw>, where 32767 is 10 V.
 [[sim.input]]
 signal = "ai.ch1.value"

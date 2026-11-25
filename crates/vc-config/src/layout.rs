@@ -18,6 +18,19 @@ pub struct Placement {
     pub at: Cell,
     /// 0, 90, 180, or 270 degrees.
     pub rotate: u16,
+    /// Where the device's reading is drawn, for a device that has one.
+    pub value: ValueSide,
+}
+
+/// Which side of its icon a device's reading goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ValueSide {
+    #[default]
+    Right,
+    Left,
+    Above,
+    Below,
 }
 
 /// Static drawing.
@@ -74,6 +87,7 @@ fn plain_grid(devices: &[usize]) -> SystemLayout {
                 AUTO_PITCH / 2 + (n / columns) * AUTO_PITCH,
             ],
             rotate: 0,
+            value: ValueSide::default(),
         }
     });
     SystemLayout {
@@ -121,6 +135,8 @@ struct RawDevice {
     at: Cell,
     #[serde(default)]
     rotate: u16,
+    #[serde(default)]
+    value: ValueSide,
 }
 
 #[derive(Deserialize)]
@@ -218,6 +234,7 @@ fn build(mut raw: RawFile, devices: &ResolvedDevices) -> Result<ResolvedLayout, 
                 device,
                 at: d.at,
                 rotate: d.rotate,
+                value: d.value,
             });
         }
 
@@ -244,6 +261,7 @@ fn build(mut raw: RawFile, devices: &ResolvedDevices) -> Result<ResolvedLayout, 
                     device: *device,
                     at: [AUTO_PITCH / 2 + i * AUTO_PITCH, row],
                     rotate: 0,
+                    value: ValueSide::default(),
                 });
                 out.warnings.push(format!(
                     "layout: device `{}` has no place in system `{}`; drawn along the bottom",
@@ -372,6 +390,24 @@ mod tests {
         }
         assert_eq!(layout.systems[0].grid, [24, 14]);
         assert_eq!(layout.systems[0].devices[1].rotate, 90);
+        assert_eq!(layout.systems[0].devices[0].value, ValueSide::Right);
+    }
+
+    #[test]
+    fn a_reading_can_go_on_any_side() {
+        for (word, side) in [
+            ("right", ValueSide::Right),
+            ("left", ValueSide::Left),
+            ("above", ValueSide::Above),
+            ("below", ValueSide::Below),
+        ] {
+            let text = chamber("").replace(
+                "at = [13, 11]",
+                &format!("at = [13, 11]\nvalue = \"{word}\""),
+            );
+            let layout = resolve_layout("l.toml", &text, &demo()).unwrap();
+            assert_eq!(layout.systems[0].devices[2].value, side);
+        }
     }
 
     #[test]
@@ -446,6 +482,8 @@ mod tests {
         assert!(problem(&outside).contains("outside the grid"));
         let same = chamber("").replace("at = [19, 6]", "at = [6, 6]");
         assert!(problem(&same).contains("same cell"));
+        let bad_side = chamber("").replace("at = [13, 11]", "at = [13, 11]\nvalue = \"middle\"");
+        assert!(problem(&bad_side).contains("middle"));
     }
 
     #[test]

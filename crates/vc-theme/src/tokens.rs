@@ -128,6 +128,8 @@ pub struct Size {
     pub control_height: f32,
     pub icon: f32,
     pub device_icon: f32,
+    /// A gauge's dial, drawn smaller than a valve so its reading leads.
+    pub gauge_icon: f32,
     pub tab_height: f32,
     pub tray_width: f32,
     pub border_width: f32,
@@ -141,6 +143,8 @@ pub struct Font {
     pub body: f32,
     pub heading: f32,
     pub value: f32,
+    /// A reading beside its icon on the canvas.
+    pub device_value: f32,
 }
 
 /// A theme with every token a concrete value.
@@ -265,6 +269,7 @@ metrics! {
     "size.control_height" => size.control_height,
     "size.icon" => size.icon,
     "size.device_icon" => size.device_icon,
+    "size.gauge_icon" => size.gauge_icon,
     "size.tab_height" => size.tab_height,
     "size.tray_width" => size.tray_width,
     "size.border_width" => size.border_width,
@@ -273,6 +278,7 @@ metrics! {
     "font.body" => font.body,
     "font.heading" => font.heading,
     "font.value" => font.value,
+    "font.device_value" => font.device_value,
 }
 
 impl Theme {

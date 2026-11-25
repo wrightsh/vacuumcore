@@ -7,7 +7,7 @@ use eframe::egui::{self, Align, Button, Layout, RadioButton, RichText, Ui};
 use vc_api::local::ClientEnd;
 use vc_api::{Command, DeviceCommand, DeviceId, IoDescription, Snapshot};
 use vc_config::ResolvedLayout;
-use vc_panel::Panel;
+use vc_panel::{Panel, PressureDisplay};
 use vc_rt::RunnerHandle;
 use vc_theme::{ExportForm, Origin};
 
@@ -87,6 +87,8 @@ pub struct OperatorApp {
     /// The generation of the theme last given to egui.
     applied: u64,
     settings_path: Option<PathBuf>,
+    /// How pressures are shown; saved with the theme choice.
+    pub pressure: PressureDisplay,
     notice: Option<String>,
     /// A file dialog open on its own thread, so the screen keeps updating.
     dialog: Option<(DialogPurpose, Receiver<Option<PathBuf>>)>,
@@ -133,6 +135,7 @@ impl OperatorApp {
             themes,
             applied: 0,
             settings_path,
+            pressure: saved.pressure,
             notice,
             dialog: None,
         }
@@ -143,16 +146,29 @@ impl OperatorApp {
         match self.themes.select(id) {
             Ok(()) => {
                 self.notice = None;
-                if let Some(path) = &self.settings_path {
-                    let settings = Settings {
-                        theme: Some(self.themes.current_id().to_owned()),
-                    };
-                    if let Err(e) = settings.save(path) {
-                        self.notice = Some(format!("could not save the theme choice: {e}"));
-                    }
-                }
+                self.save_settings();
             }
             Err(e) => self.notice = Some(format!("theme `{id}` not applied: {e}")),
+        }
+    }
+
+    /// Change how pressures are shown and remember the choice.
+    pub fn select_pressure(&mut self, display: PressureDisplay) {
+        self.pressure = display;
+        self.notice = None;
+        self.save_settings();
+    }
+
+    fn save_settings(&mut self) {
+        let Some(path) = &self.settings_path else {
+            return;
+        };
+        let settings = Settings {
+            theme: Some(self.themes.current_id().to_owned()),
+            pressure: self.pressure,
+        };
+        if let Err(e) = settings.save(path) {
+            self.notice = Some(format!("could not save the settings: {e}"));
         }
     }
 
@@ -233,11 +249,12 @@ impl OperatorApp {
     }
 
     /// Devices in `Fault` right now.
-    pub fn faults(&self) -> usize {
+    /// How many devices are in Alarms.
+    pub fn alarms(&self) -> usize {
         self.snapshot
             .devices
             .iter()
-            .filter(|d| d.is_fault())
+            .filter(|d| d.is_alarm())
             .count()
     }
 
@@ -265,14 +282,22 @@ impl OperatorApp {
                 .resizable(false)
                 .exact_size(theme.size.tray_width)
                 .show(ui, |ui| {
-                    let clicked = tray::show(ui, device, &self.description, &self.snapshot, &theme);
+                    let clicked = tray::show(
+                        ui,
+                        device,
+                        &self.description,
+                        &self.snapshot,
+                        &theme,
+                        self.pressure,
+                    );
                     command = clicked.map(|c| (device, c));
                 });
         }
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
-            Tab::Manual => self
-                .manual
-                .show(ui, &self.description, &self.snapshot, &theme),
+            Tab::Manual => {
+                self.manual
+                    .show(ui, &self.description, &self.snapshot, &theme, self.pressure);
+            }
             Tab::Alarms => {
                 command = self
                     .alarms
@@ -302,7 +327,7 @@ impl OperatorApp {
     }
 
     fn tab_bar(&mut self, ui: &mut Ui) {
-        let faults = self.faults();
+        let faults = self.alarms();
         let height = self.themes.theme().size.tab_height;
         ui.horizontal(|ui| {
             ui.set_min_height(height);
@@ -351,6 +376,23 @@ impl OperatorApp {
         }
         if let Some(id) = chosen {
             self.select_theme(&id);
+        }
+
+        ui.separator();
+        ui.label(RichText::new("Pressure").strong());
+        let mut picked = None;
+        for display in PressureDisplay::ALL {
+            let selected = display == self.pressure;
+            if ui
+                .add(RadioButton::new(selected, display.label()))
+                .clicked()
+                && !selected
+            {
+                picked = Some(display);
+            }
+        }
+        if let Some(display) = picked {
+            self.select_pressure(display);
         }
 
         ui.separator();
@@ -571,7 +613,7 @@ mod tests {
         h.step();
         h.get_by_label_contains("gasbox.v_ar");
         h.get_by_label_contains("gasbox.v_o2");
-        assert_eq!(h.state().faults(), 0);
+        assert_eq!(h.state().alarms(), 0);
     }
 
     #[test]
@@ -698,11 +740,11 @@ mod tests {
             h.get_by_label("v_rough");
             h.get_by_label("Chamber");
             h.get_by_label("OpenTimeout");
-            h.get_by_label("Time in fault");
+            h.get_by_label("Time");
 
             button(&h, "Reset").click();
-            settle(&mut h, |a| a.faults() == 0);
-            h.get_by_label("No devices in fault.");
+            settle(&mut h, |a| a.alarms() == 0);
+            h.get_by_label("No alarms.");
             assert!(h.query_by_label_contains("Alarms (").is_none());
 
             button(&h, "Manual").click();
@@ -741,7 +783,7 @@ mod tests {
             h.step();
             h.step();
             h.get_by_label("Pressure gauge");
-            h.get_by_label("1.00e-3 mbar");
+            h.get_by_label("1.00 mTorr");
             for command in ["Open", "Close", "Reset"] {
                 assert!(
                     h.query_by_role_and_label(egui::Role::Button, command)
@@ -752,17 +794,41 @@ mod tests {
     }
 
     #[test]
+    fn the_pressure_setting_changes_every_reading() {
+        let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
+        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        h.get_by_label("chamber.g_chamber Ok").click();
+        h.step();
+        h.step();
+        assert_eq!(h.state().pressure, PressureDisplay::TorrAndMilliTorr);
+        h.get_by_label("1.00 mTorr");
+        open_settings(&mut h);
+        h.get_by_label("mbar, scientific").click();
+        h.step();
+        h.step();
+        assert_eq!(
+            h.state().pressure,
+            PressureDisplay::Scientific(vc_device::PressureUnit::Mbar)
+        );
+        // 1 mTorr is 1.333e-3 mbar. The tray's label is what can be found;
+        // the canvas reading is painted from the same `value_text`.
+        h.get_by_label("1.33e-3 mbar");
+    }
+
+    #[test]
     fn the_gauge_icon_follows_a_simulated_value() {
-        // 10 V is 1e4 mbar, above the gauge's 1000.
+        // 10 V is 1e4 Torr, above the gauge's 1000.
         let forced = [("ai.ch1.value", 32767)];
         let mut h = harness(demo_app_forced(vc_config::DEMO_DEVICES, &forced));
         settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
         h.get_by_label("chamber.g_chamber OverRange").click();
         h.step();
         h.step();
-        h.get_by_label("> 1.00e3 mbar");
+        h.get_by_label("> 1000 Torr");
+        assert_eq!(h.state().alarms(), 0, "out of range is a reading");
 
-        // A channel the terminal flags reads as invalid, with no value.
+        // A channel the terminal flags reads as invalid, with no value, and
+        // is an alarm with no Reset.
         let forced = [("ai.ch1.error", 1)];
         let mut h = harness(demo_app_forced(vc_config::DEMO_DEVICES, &forced));
         settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
@@ -770,7 +836,16 @@ mod tests {
         h.step();
         h.step();
         h.get_by_label("—");
-        assert_eq!(h.state().faults(), 0, "a reading, not an alarm");
+        assert_eq!(h.state().alarms(), 1);
+        h.get_by_label("Alarms (1)").click();
+        h.step();
+        h.step();
+        h.get_by_label("No valid reading");
+        h.get_by_label("Clears by itself");
+        assert!(
+            h.query_by_role_and_label(egui::Role::Button, "Reset")
+                .is_none()
+        );
     }
 
     #[test]
@@ -786,7 +861,7 @@ mod tests {
         for (tab, shows) in [
             ("Run", "Run: filled by Goal 5"),
             ("Recipe", "Recipe: filled by Goal 6"),
-            ("Alarms", "No devices in fault."),
+            ("Alarms", "No alarms."),
             ("Manual", "Tool canvas"),
         ] {
             button(&h, tab).click();

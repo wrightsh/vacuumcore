@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use vc_panel::PressureDisplay;
+
 /// The per-user configuration directory for VacuumCore.
 pub fn config_dir() -> Option<PathBuf> {
     let base = if cfg!(target_os = "windows") {
@@ -43,24 +45,35 @@ impl Storage {
 pub struct Settings {
     /// The id of the theme last chosen.
     pub theme: Option<String>,
+    /// How pressures are shown.
+    pub pressure: PressureDisplay,
 }
 
 impl Settings {
     /// Read `path`. A missing or unreadable file gives the defaults: the
     /// application never fails to start because of its settings.
     pub fn load(path: &Path) -> Settings {
-        let theme = std::fs::read_to_string(path)
+        let root = std::fs::read_to_string(path)
             .ok()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            .and_then(|v| v.get("theme")?.as_str().map(str::to_owned));
-        Settings { theme }
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        let text = |key: &str| root.as_ref()?.get(key)?.as_str().map(str::to_owned);
+        Settings {
+            theme: text("theme"),
+            // An unknown choice falls back to the default, like a bad file.
+            pressure: text("pressure")
+                .and_then(|k| PressureDisplay::from_key(&k))
+                .unwrap_or_default(),
+        }
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let text = serde_json::json!({ "theme": self.theme });
+        let text = serde_json::json!({
+            "theme": self.theme,
+            "pressure": self.pressure.key(),
+        });
         std::fs::write(path, format!("{text:#}\n"))
     }
 }
@@ -76,6 +89,7 @@ mod tests {
         assert_eq!(Settings::load(&path), Settings::default());
         let settings = Settings {
             theme: Some("light".into()),
+            pressure: PressureDisplay::Scientific(vc_device::PressureUnit::Mbar),
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);

@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align2, Button, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
 };
 use vc_api::{DeviceId, DeviceStatus, IoDescription, Snapshot};
-use vc_config::{Cell, ResolvedLayout, Shape, SystemLayout};
+use vc_config::{Cell, ResolvedLayout, Shape, SystemLayout, ValueSide};
 use vc_theme::Theme;
 
 use crate::icons;
@@ -68,6 +68,7 @@ impl Manual {
         description: &IoDescription,
         snapshot: &Snapshot,
         theme: &Theme,
+        pressure: vc_panel::PressureDisplay,
     ) {
         if description.systems.is_empty() {
             ui.label("This tool has no devices.");
@@ -104,7 +105,7 @@ impl Manual {
         paint_grid(&painter, grid, drawn.grid, theme);
         paint_shapes(&painter, grid, drawn, theme);
 
-        let size = theme.size.device_icon.min(grid.cell * ICON_CELLS);
+        let largest = grid.cell * ICON_CELLS;
         for place in &drawn.devices {
             let (Some(info), Some(status)) = (
                 description.devices.get(place.device),
@@ -116,6 +117,11 @@ impl Manual {
                 continue;
             };
             let center = grid.at(place.at);
+            let size = match status {
+                DeviceStatus::Gauge(_) => theme.size.gauge_icon,
+                _ => theme.size.device_icon,
+            }
+            .min(largest);
             let hit = Rect::from_center_size(center, Vec2::splat(size));
             let response = ui.interact(
                 hit,
@@ -155,12 +161,22 @@ impl Manual {
                 FontId::proportional(theme.font.small),
                 theme.color.viewport.label,
             );
-            if let Some(value) = vc_panel::value_text(status, &info.unit) {
+            if let Some(value) = vc_panel::value_text(status, &info.unit, pressure) {
+                let beside = size / 2.0 + theme.space.s;
+                let (at, align) = match place.value {
+                    ValueSide::Right => (center + Vec2::X * beside, Align2::LEFT_CENTER),
+                    ValueSide::Left => (center - Vec2::X * beside, Align2::RIGHT_CENTER),
+                    ValueSide::Above => (
+                        center - Vec2::Y * (size / 2.0 + theme.space.xs),
+                        Align2::CENTER_BOTTOM,
+                    ),
+                    ValueSide::Below => (name.center_bottom(), Align2::CENTER_TOP),
+                };
                 painter.text(
-                    name.center_bottom(),
-                    Align2::CENTER_TOP,
+                    at,
+                    align,
                     value,
-                    FontId::proportional(theme.font.small),
+                    FontId::proportional(theme.font.device_value),
                     theme.color.viewport.label,
                 );
             }

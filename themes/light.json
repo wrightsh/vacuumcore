@@ -90,6 +90,7 @@
     "control_height": 28,
     "icon": 16,
     "device_icon": 48,
+    "gauge_icon": 32,
     "tab_height": 32,
     "tray_width": 280,
     "border_width": 1,
@@ -99,6 +100,7 @@
     "small": 11,
     "body": 14,
     "heading": 18,
-    "value": 16
+    "value": 16,
+    "device_value": 14
   }
 }

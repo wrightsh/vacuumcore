@@ -1,11 +1,12 @@
-//! The Alarms tab: the devices in fault right now. A live view of the
+//! The Alarms tab: the devices that need attention right now, which is
+//! those in fault and gauges with no valid reading. A live view of the
 //! snapshot; history and acknowledgement are Goal 6.
 
 use eframe::egui::{Grid, RichText, Ui};
 use vc_api::{DeviceCommand, DeviceId, IoDescription, Snapshot};
 use vc_theme::Theme;
 
-/// When each device was first seen in its current fault, in cycles.
+/// When each device was first seen in its current alarm, in cycles.
 pub struct Alarms {
     since: Vec<Option<u64>>,
 }
@@ -20,7 +21,7 @@ impl Alarms {
     /// Follow the snapshot. Called every frame, whichever tab is showing.
     pub fn update(&mut self, snapshot: &Snapshot) {
         for (since, status) in self.since.iter_mut().zip(&snapshot.devices) {
-            match (status.is_fault(), *since) {
+            match (status.is_alarm(), *since) {
                 (true, None) => *since = Some(snapshot.cycle),
                 (false, _) => *since = None,
                 (true, Some(_)) => {}
@@ -28,7 +29,7 @@ impl Alarms {
         }
     }
 
-    /// Seconds of bus time `device` has been in fault, as far as the
+    /// Seconds of bus time `device` has been in alarm, as far as the
     /// screen has seen.
     fn seconds(&self, device: usize, snapshot: &Snapshot) -> f64 {
         let cycles = self
@@ -50,8 +51,8 @@ impl Alarms {
     ) -> Option<(DeviceId, DeviceCommand)> {
         ui.heading("Alarms");
         ui.add_space(theme.space.s);
-        if !snapshot.devices.iter().any(|d| d.is_fault()) {
-            ui.label("No devices in fault.");
+        if !snapshot.devices.iter().any(|d| d.is_alarm()) {
+            ui.label("No alarms.");
             return None;
         }
         let mut clicked = None;
@@ -60,13 +61,13 @@ impl Alarms {
             .striped(true)
             .spacing([theme.space.l, theme.space.s])
             .show(ui, |ui| {
-                for title in ["Device", "System", "Cause", "Time in fault", ""] {
+                for title in ["Device", "System", "Cause", "Time", ""] {
                     ui.label(RichText::new(title).strong());
                 }
                 ui.end_row();
                 for (n, status) in snapshot.devices.iter().enumerate() {
                     let (true, Some(info), Ok(id)) = (
-                        status.is_fault(),
+                        status.is_alarm(),
                         description.devices.get(n),
                         u16::try_from(n).map(DeviceId),
                     ) else {
@@ -80,10 +81,17 @@ impl Alarms {
                         .find(|s| s.devices.contains(&id))
                         .map_or("", |s| s.title.as_str());
                     ui.label(system);
-                    ui.colored_label(theme.color.error.text, text.fault.unwrap_or_default());
+                    let cause = text.fault.unwrap_or_else(|| "No valid reading".to_owned());
+                    ui.colored_label(theme.color.error.text, cause);
                     ui.label(format!("{:.1} s", self.seconds(n, snapshot)));
-                    if ui.button("Reset").clicked() {
-                        clicked = Some((id, DeviceCommand::Reset));
+                    // Only a latched fault has a Reset; an invalid gauge
+                    // leaves the list by itself.
+                    if status.is_fault() {
+                        if ui.button("Reset").clicked() {
+                            clicked = Some((id, DeviceCommand::Reset));
+                        }
+                    } else {
+                        ui.weak("Clears by itself");
                     }
                     ui.end_row();
                 }
