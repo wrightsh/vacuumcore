@@ -188,6 +188,7 @@ Semantic colours:
 | `warning` | `text`, `background`, `border` |
 | `success` | `text`, `background`, `border` |
 | `viewport` | `background`, `grid`, `line`, `label`, and the device colours below |
+| `log` | `denied` (Goal 5): a denied, refused, or rejected row in the command log; default `{warning.text}` |
 
 The **viewport** is the Manual canvas. Its device colours are separate
 tokens so a theme can follow a site's convention for what colour "open"

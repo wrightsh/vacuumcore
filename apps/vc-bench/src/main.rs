@@ -8,11 +8,12 @@
 
 mod app;
 
+use std::sync::Arc;
+
 use anyhow::{Context, Result, anyhow};
-use vc_api::Level;
 use vc_api::local;
 use vc_config::Catalogue;
-use vc_gateway::{Gateway, Session};
+use vc_gateway::Gateway;
 use vc_host::{COMMON_USAGE, CommonArgs};
 
 use crate::app::BenchApp;
@@ -33,6 +34,9 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    if vc_host::set_password_command(&args)? {
+        return Ok(());
+    }
     if args.extra("--scan").is_some() {
         let catalogue = vc_host::load_catalogue(&args)?;
         print!("{}", scan(&catalogue)?);
@@ -53,11 +57,9 @@ fn main() -> Result<()> {
         eprintln!("warning: {warning}");
     }
     let backend_label = format!("{backend_label}, {}", runner.rt_status());
-    // Until step 5.6 takes the level from the OS user's groups, a
-    // Maintenance dev session, on either backend.
     let gateway = Gateway::new(client, policy, "vc-bench", cycle_rate_hz);
-    let session = Session::dev_for_os_user(Level::Maintenance);
-    let app = BenchApp::new(gateway, session, Some(runner), backend_label, cycle_rate_hz);
+    let users = Arc::new(vc_host::users(&args)?);
+    let app = BenchApp::new(gateway, users, Some(runner), backend_label, cycle_rate_hz);
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()

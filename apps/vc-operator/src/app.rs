@@ -2,13 +2,14 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use eframe::egui::{self, Align, Button, Layout, RadioButton, RichText, Ui};
+use eframe::egui::{self, Align, Button, DragValue, Layout, RadioButton, RichText, TextEdit, Ui};
 use vc_api::{Command, DeviceCommand, DeviceId, IoDescription, Snapshot};
 use vc_config::ResolvedLayout;
-use vc_gateway::{Denial, Gateway, Session};
-use vc_panel::{Panel, PressureDisplay};
+use vc_gateway::{Authenticator, Denial, Gateway, IdleLogout, Session, Users};
+use vc_panel::{LoginDialog, LoginEvent, Panel, PressureDisplay};
 use vc_rt::RunnerHandle;
 use vc_theme::{ExportForm, Origin};
 
@@ -73,6 +74,55 @@ pub struct Host {
     pub backend_label: String,
     pub cycle_rate_hz: f64,
     pub layout: ResolvedLayout,
+    /// The password file people log in against.
+    pub users: Arc<Users>,
+}
+
+/// The categories of the Settings window, in the order of its side panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsCategory {
+    Login,
+    Appearance,
+    ManualCanvas,
+}
+
+impl SettingsCategory {
+    pub const ALL: [SettingsCategory; 3] = [
+        SettingsCategory::Login,
+        SettingsCategory::Appearance,
+        SettingsCategory::ManualCanvas,
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            SettingsCategory::Login => "Login",
+            SettingsCategory::Appearance => "Appearance",
+            SettingsCategory::ManualCanvas => "Manual canvas",
+        }
+    }
+}
+
+/// The password form in Settings, for admin.
+#[derive(Default)]
+struct PasswordForm {
+    level: Option<vc_api::Level>,
+    new: String,
+    repeat: String,
+    /// What the last attempt said, and whether it was a problem.
+    message: Option<(String, bool)>,
+    /// The idle logout shown for `idle_of`, as last read or edited.
+    idle_on: bool,
+    idle_minutes: u32,
+    idle_of: Option<vc_api::Level>,
+}
+
+impl PasswordForm {
+    fn clear(&mut self) {
+        for field in [&mut self.new, &mut self.repeat] {
+            let mut bytes = std::mem::take(field).into_bytes();
+            bytes.fill(0);
+        }
+    }
 }
 
 /// What an open file dialog was opened for.
@@ -108,6 +158,16 @@ pub struct OperatorApp {
     notice: Option<String>,
     /// A file dialog open on its own thread, so the screen keeps updating.
     dialog: Option<(DialogPurpose, Receiver<Option<PathBuf>>)>,
+    users: Arc<Users>,
+    login: LoginDialog,
+    settings_open: bool,
+    pub(crate) settings_category: SettingsCategory,
+    passwords: PasswordForm,
+    /// The egui time of the last input, for the idle logout.
+    pub(crate) last_input: f64,
+    /// How long the session at the station may sit idle; `None` is for
+    /// ever. Read when it logs in, and when admin changes it.
+    idle_limit: Option<std::time::Duration>,
 }
 
 impl OperatorApp {
@@ -124,6 +184,7 @@ impl OperatorApp {
             backend_label,
             cycle_rate_hz,
             layout,
+            users,
         } = host;
         let Storage {
             settings: settings_path,
@@ -138,7 +199,7 @@ impl OperatorApp {
         let (themes, notice) = ThemeState::new(themes_dir.as_deref(), wanted.as_deref());
         let description = gateway.description().clone();
         let snapshot = Snapshot::for_description(&description);
-        OperatorApp {
+        let mut app = OperatorApp {
             maintenance: Panel::new(description.clone(), cycle_rate_hz),
             manual: Manual::new(layout),
             alarms: Alarms::new(description.devices.len()),
@@ -158,6 +219,46 @@ impl OperatorApp {
             mfc_reading: saved.mfc_reading,
             notice,
             dialog: None,
+            users,
+            login: LoginDialog::default(),
+            settings_open: false,
+            settings_category: SettingsCategory::Login,
+            passwords: PasswordForm::default(),
+            last_input: 0.0,
+            idle_limit: None,
+        };
+        app.idle_limit = app.idle_limit_of(app.session.level()).duration();
+        app
+    }
+
+    /// What an idle station does with `level`: the level's own setting in
+    /// the password file, or the default of `access.toml`.
+    fn idle_limit_of(&self, level: vc_api::Level) -> IdleLogout {
+        let default = self.gateway.policy().idle_logout().as_secs() / 60;
+        match self.users.idle_logout(level) {
+            Ok(Some(idle)) => idle,
+            _ => IdleLogout::Minutes(u32::try_from(default).unwrap_or(u32::MAX)),
+        }
+    }
+
+    /// Start `session`, replacing whoever was logged in.
+    pub fn log_in(&mut self, session: Session) {
+        self.idle_limit = self.idle_limit_of(session.level()).duration();
+        self.session = session;
+    }
+
+    /// Back to nobody, at Viewer. Every tab stays open to look at; only
+    /// actions need a level (D61).
+    pub fn log_out(&mut self) {
+        self.session = Session::nobody();
+        self.passwords.clear();
+    }
+
+    /// All off, from the header. Allowed at every level.
+    fn all_off(&mut self) {
+        let tab = Some(self.tab.access());
+        if let Err(denial) = self.gateway.submit(&self.session, tab, Command::AllOff) {
+            self.notice = Some(format!("All off not sent: {denial}"));
         }
     }
 
@@ -296,14 +397,48 @@ impl OperatorApp {
         self.gateway.poll();
         self.snapshot = self.gateway.snapshot().clone();
         self.alarms.update(&self.snapshot);
+
+        // Any input keeps the session; none for the idle time ends it.
+        let (now, active) = ui.input(|i| {
+            let active = !i.events.is_empty() || i.pointer.is_moving() || i.pointer.any_down();
+            (i.time, active)
+        });
+        if active {
+            self.last_input = now;
+        }
+        if self.session.is_logged_in()
+            && let Some(limit) = self.idle_limit
+            && now - self.last_input >= limit.as_secs_f64()
+        {
+            self.log_out();
+            self.notice = Some("logged out after the idle time".to_owned());
+        }
+        let theme = self.themes.theme().clone();
+        let authenticator: Arc<dyn Authenticator> = self.users.clone();
+        let event = self.login.show(ui.ctx(), &authenticator);
+        self.settings_window(ui.ctx());
+        match event {
+            Some(LoginEvent::LoggedIn(session)) => {
+                self.last_input = now;
+                self.log_in(session);
+            }
+            Some(LoginEvent::Failed { .. }) | None => {}
+        }
         if self.runner.as_ref().is_some_and(RunnerHandle::is_finished) {
             self.notice = Some("cyclic thread stopped; outputs are off".to_owned());
         }
 
         egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        let theme = self.themes.theme().clone();
         let mut command: Option<(DeviceId, DeviceCommand)> = None;
+        let tab = Some(self.tab.access());
+        let (gateway, session) = (&self.gateway, &self.session);
+        let check = |device: DeviceId, command: DeviceCommand| {
+            gateway
+                .check(session, tab, &Command::Device { device, command })
+                .err()
+                .map(|d| d.to_string())
+        };
         if self.tab == Tab::Manual
             && let Some(device) = self.manual.selected()
         {
@@ -318,6 +453,7 @@ impl OperatorApp {
                         &self.snapshot,
                         &theme,
                         self.pressure,
+                        &|c| check(device, c),
                     );
                     command = clicked.map(|c| (device, c));
                 });
@@ -334,25 +470,28 @@ impl OperatorApp {
                 );
             }
             Tab::Alarms => {
-                command = self
-                    .alarms
-                    .show(ui, &self.description, &self.snapshot, &theme);
+                command =
+                    self.alarms
+                        .show(ui, &self.description, &self.snapshot, &theme, &|device| {
+                            check(device, DeviceCommand::Reset)
+                        });
             }
             Tab::Maintenance => {
-                lowerings(ui, self.gateway.policy());
-                self.maintenance.refresh(&self.gateway);
+                lowerings(ui, gateway.policy());
+                self.maintenance.refresh(gateway);
+                self.maintenance.set_access_from(gateway, session, tab);
                 self.maintenance.body(ui);
-                let tab = Some(self.tab.access());
-                self.maintenance
-                    .flush(&mut self.gateway, &self.session, tab);
             }
             Tab::Run | Tab::Recipe => {
                 ui.heading(self.tab.title());
                 ui.label(self.tab.placeholder().unwrap_or_default());
             }
         });
+        if self.tab == Tab::Maintenance {
+            self.maintenance
+                .flush(&mut self.gateway, &self.session, tab);
+        }
         if let Some((device, command)) = command {
-            let tab = Some(self.tab.access());
             match self
                 .gateway
                 .submit(&self.session, tab, Command::Device { device, command })
@@ -369,6 +508,8 @@ impl OperatorApp {
         ui.ctx().request_repaint();
     }
 
+    /// The tabs, then on the right: All off, the session, and Settings.
+    /// Every tab is open to everyone (D61).
     fn tab_bar(&mut self, ui: &mut Ui) {
         let faults = self.alarms();
         let height = self.themes.theme().size.tab_height;
@@ -384,15 +525,200 @@ impl OperatorApp {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.menu_button("Settings", |ui| self.settings_menu(ui));
+                if ui.button("Settings").clicked() {
+                    self.settings_open = !self.settings_open;
+                }
+                ui.separator();
+                self.session_controls(ui);
+                ui.separator();
+                if ui.button("All off").clicked() {
+                    self.all_off();
+                }
             });
         });
     }
 
-    fn settings_menu(&mut self, ui: &mut Ui) {
-        let theme = self.themes.theme();
-        let (error, width) = (theme.color.error.text, theme.size.tray_width);
-        ui.set_max_width(width);
+    /// Log in or Log out, and who is at the station.
+    fn session_controls(&mut self, ui: &mut Ui) {
+        // One way in at a time: not while the dialog is up.
+        let busy = self.login.is_open() || self.login.is_checking();
+        if self.session.is_logged_in() {
+            if ui.button("Log out").clicked() {
+                self.log_out();
+            }
+            ui.label(format!("Logged in: {}", self.session.level()));
+        } else {
+            if ui.add_enabled(!busy, Button::new("Log in")).clicked() {
+                self.login.open();
+            }
+            ui.label(self.session.level().label());
+        }
+    }
+
+    /// The Settings window: categories on the left, the chosen one on the
+    /// right.
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.settings_open {
+            return;
+        }
+        let theme = self.themes.theme().clone();
+        let mut open = true;
+        egui::Window::new("Settings")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        for category in SettingsCategory::ALL {
+                            let selected = self.settings_category == category;
+                            let button = Button::selectable(selected, category.title());
+                            if ui.add(button).clicked() {
+                                self.settings_category = category;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.set_min_width(theme.size.tray_width);
+                        ui.set_max_width(theme.size.tray_width);
+                        ui.heading(self.settings_category.title());
+                        ui.add_space(theme.space.s);
+                        match self.settings_category {
+                            SettingsCategory::Login => self.login_settings(ui),
+                            SettingsCategory::Appearance => self.appearance_settings(ui),
+                            SettingsCategory::ManualCanvas => self.canvas_settings(ui),
+                        }
+                    });
+                });
+            });
+        self.settings_open = open;
+    }
+
+    /// Who is logged in, and for admin, the passwords.
+    fn login_settings(&mut self, ui: &mut Ui) {
+        let theme = self.themes.theme().clone();
+        ui.horizontal(|ui| self.session_controls(ui));
+        if self.session.is_logged_in() {
+            ui.weak(match self.idle_limit {
+                Some(limit) => format!(
+                    "{} logs out after {} minutes without input.",
+                    self.session.level(),
+                    limit.as_secs() / 60
+                ),
+                None => format!("{} stays logged in when idle.", self.session.level()),
+            });
+        }
+        ui.weak("Viewer is the logged-out level: it can look at everything and press All off.");
+        ui.separator();
+        ui.label(RichText::new("Passwords").strong());
+        if self.session.level() < vc_api::Level::Admin {
+            ui.label("Log in as admin to change passwords.");
+            return;
+        }
+        let with_password = match self.users.levels_with_password() {
+            Ok(levels) => levels,
+            Err(e) => {
+                ui.colored_label(theme.color.error.text, e.to_string());
+                return;
+            }
+        };
+        let chosen = self.passwords.level.unwrap_or(vc_api::Level::Operator);
+        for level in vc_api::Level::ALL.into_iter().skip(1) {
+            let text = if with_password.contains(&level) {
+                level.label().to_owned()
+            } else {
+                format!("{} (no password yet)", level.label())
+            };
+            if ui.add(RadioButton::new(chosen == level, text)).clicked() {
+                self.passwords.level = Some(level);
+                self.passwords.message = None;
+            }
+        }
+        ui.add_space(theme.space.s);
+        let label = ui.label("New password");
+        ui.add(TextEdit::singleline(&mut self.passwords.new).password(true))
+            .labelled_by(label.id);
+        let label = ui.label("Repeat");
+        ui.add(TextEdit::singleline(&mut self.passwords.repeat).password(true))
+            .labelled_by(label.id);
+        let ready = !self.passwords.new.is_empty();
+        if ui.add_enabled(ready, Button::new("Set password")).clicked() {
+            let result = if self.passwords.new == self.passwords.repeat {
+                self.users
+                    .set_password(chosen, &self.passwords.new)
+                    .map_err(|e| e.to_string())
+            } else {
+                Err("the two do not match".to_owned())
+            };
+            self.passwords.clear();
+            self.passwords.message = Some(match result {
+                Ok(()) => (format!("Password set for {}.", chosen.name()), false),
+                Err(e) => (format!("Not changed: {e}."), true),
+            });
+        }
+
+        // The same level's idle logout.
+        ui.separator();
+        ui.label(RichText::new(format!("Idle logout for {chosen}")).strong());
+        if self.passwords.idle_of != Some(chosen) {
+            let idle = self.idle_limit_of(chosen);
+            self.passwords.idle_on = idle != IdleLogout::Never;
+            if let IdleLogout::Minutes(m) = idle {
+                self.passwords.idle_minutes = m;
+            } else if self.passwords.idle_minutes == 0 {
+                let default = self.gateway.policy().idle_logout().as_secs() / 60;
+                self.passwords.idle_minutes = u32::try_from(default).unwrap_or(u32::MAX);
+            }
+            self.passwords.idle_of = Some(chosen);
+        }
+        ui.checkbox(&mut self.passwords.idle_on, "Log out when idle");
+        ui.horizontal(|ui| {
+            let label = ui.label("Idle minutes");
+            ui.add_enabled(
+                self.passwords.idle_on,
+                DragValue::new(&mut self.passwords.idle_minutes)
+                    .range(1..=IdleLogout::MAX_MINUTES)
+                    .suffix(" min"),
+            )
+            .labelled_by(label.id);
+        });
+        if ui.button("Save idle logout").clicked() {
+            let idle = if self.passwords.idle_on {
+                IdleLogout::Minutes(self.passwords.idle_minutes)
+            } else {
+                IdleLogout::Never
+            };
+            self.passwords.message = Some(match self.users.set_idle_logout(chosen, idle) {
+                Ok(()) => {
+                    // It applies at once to a session of that level.
+                    if chosen == self.session.level() {
+                        self.idle_limit = idle.duration();
+                    }
+                    let text = match idle {
+                        IdleLogout::Never => format!("{chosen} now stays logged in when idle."),
+                        IdleLogout::Minutes(m) => {
+                            format!("{chosen} now logs out after {m} idle minutes.")
+                        }
+                    };
+                    (text, false)
+                }
+                Err(e) => (format!("Not changed: {e}."), true),
+            });
+        }
+        if let Some((text, problem)) = &self.passwords.message {
+            let color = if *problem {
+                theme.color.error.text
+            } else {
+                theme.color.success.text
+            };
+            ui.colored_label(color, text);
+        }
+    }
+
+    /// The theme, and its files.
+    fn appearance_settings(&mut self, ui: &mut Ui) {
+        let error = self.themes.theme().color.error.text;
         ui.label(RichText::new("Theme").strong());
         let mut chosen = None;
         let entries = self.themes.entries();
@@ -422,6 +748,26 @@ impl OperatorApp {
         }
 
         ui.separator();
+        if ui.button("Reload themes").clicked() {
+            self.reload_themes();
+        }
+        let idle = self.dialog.is_none();
+        if ui.add_enabled(idle, Button::new("Import…")).clicked() {
+            self.open_dialog(DialogPurpose::Import);
+        }
+        for (text, form) in [
+            ("Export as written…", ExportForm::AsWritten),
+            ("Export standalone…", ExportForm::Standalone),
+        ] {
+            if ui.add_enabled(idle, Button::new(text)).clicked() {
+                let id = self.themes.current_id().to_owned();
+                self.open_dialog(DialogPurpose::Export { id, form });
+            }
+        }
+    }
+
+    /// How the Manual canvas and its tray show values.
+    fn canvas_settings(&mut self, ui: &mut Ui) {
         ui.label(RichText::new("Pressure").strong());
         let mut picked = None;
         for display in PressureDisplay::ALL {
@@ -453,24 +799,6 @@ impl OperatorApp {
         }
         if let Some(reading) = picked {
             self.select_mfc_reading(reading);
-        }
-
-        ui.separator();
-        if ui.button("Reload themes").clicked() {
-            self.reload_themes();
-        }
-        let idle = self.dialog.is_none();
-        if ui.add_enabled(idle, Button::new("Import…")).clicked() {
-            self.open_dialog(DialogPurpose::Import);
-        }
-        for (text, form) in [
-            ("Export as written…", ExportForm::AsWritten),
-            ("Export standalone…", ExportForm::Standalone),
-        ] {
-            if ui.add_enabled(idle, Button::new(text)).clicked() {
-                let id = self.themes.current_id().to_owned();
-                self.open_dialog(DialogPurpose::Export { id, form });
-            }
         }
     }
 
@@ -606,13 +934,14 @@ mod tests {
         .unwrap();
         OperatorApp::new(
             Gateway::new(client, policy, "test", RATE_HZ),
-            Session::dev("test", vc_api::Level::Maintenance),
+            Session::login(vc_api::Level::Admin),
             Some(runner),
             Host {
                 tool_name: "bench".into(),
                 backend_label: "sim".into(),
                 cycle_rate_hz: RATE_HZ,
                 layout: vc_config::ResolvedLayout::plain(&devices),
+                users: test_users(),
             },
             Storage {
                 settings,
@@ -646,11 +975,20 @@ mod tests {
     }
 
     /// Open the Settings menu and let its size and position settle.
+    /// Open the Settings window on Appearance and let it settle.
     fn open_settings(h: &mut Harness<'static, OperatorApp>) {
-        button(h, "Settings").click();
-        for _ in 0..4 {
-            h.step();
-        }
+        open_settings_at(h, SettingsCategory::Appearance);
+    }
+
+    /// A password file of this test's own, empty.
+    fn test_users() -> Arc<Users> {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("vc-operator-users-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Arc::new(Users::for_tests(dir.join("users.toml")))
     }
 
     fn panel_fill(h: &Harness<'static, OperatorApp>) -> egui::Color32 {
@@ -686,13 +1024,14 @@ mod tests {
                 .unwrap();
         OperatorApp::new(
             Gateway::new(client, vc_gateway::Policy::defaults(), "test", RATE_HZ),
-            Session::dev("test", vc_api::Level::Maintenance),
+            Session::login(vc_api::Level::Admin),
             Some(runner),
             Host {
                 tool_name: "demo-tool".into(),
                 backend_label: "sim".into(),
                 cycle_rate_hz: RATE_HZ,
                 layout,
+                users: test_users(),
             },
             Storage::default(),
             None,
@@ -943,12 +1282,12 @@ mod tests {
         let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
         settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
         assert_eq!(h.state().mfc_reading, MfcReading::FlowAndSetpoint);
-        open_settings(&mut h);
+        open_settings_at(&mut h, SettingsCategory::ManualCanvas);
         h.get_by_label("Flow only").click();
         h.step();
         h.step();
         assert_eq!(h.state().mfc_reading, MfcReading::FlowOnly);
-        h.key_press(egui::Key::Escape);
+        h.state_mut().settings_open = false;
         h.step();
         button(&h, "Gas box").click();
         h.step();
@@ -1085,7 +1424,7 @@ mod tests {
         h.step();
         assert_eq!(h.state().pressure, PressureDisplay::TorrAndMilliTorr);
         h.get_by_label("1.00 mTorr");
-        open_settings(&mut h);
+        open_settings_at(&mut h, SettingsCategory::ManualCanvas);
         h.get_by_label("mbar, scientific").click();
         h.step();
         h.step();
@@ -1155,11 +1494,355 @@ mod tests {
         button(&h, "Maintenance").click();
         h.step();
         h.step();
-        // The raw I/O panel, with the bench valve in its Devices section.
-        h.get_by_label("All off");
+        // The raw I/O panel, with the bench valve in its Devices section,
+        // and its own All off beside the header's.
+        assert_eq!(h.get_all_by_label("All off").count(), 2);
         h.get_by_label("Devices");
         h.get_by_label("v1 (valve)");
         assert_eq!(h.state().tab, Tab::Maintenance);
+    }
+
+    // Access levels and login (Goal 5 step 5.6, D60 to D62).
+
+    fn is_disabled(node: &egui_kittest::Node<'_>) -> bool {
+        node.accesskit_node().is_disabled()
+    }
+
+    fn steps(h: &mut Harness<'static, OperatorApp>, n: usize) {
+        for _ in 0..n {
+            h.step();
+        }
+    }
+
+    /// Hover `label`'s button long enough for its tooltip to show.
+    fn hover_button(h: &mut Harness<'static, OperatorApp>, label: &str) {
+        button(h, label).hover();
+        steps(h, 60);
+    }
+
+    /// The demo tool with `session` at the station, settled.
+    fn demo_as(session: Session, theme: &str) -> Harness<'static, OperatorApp> {
+        let mut a = demo_app(vc_config::DEMO_DEVICES);
+        a.select_theme(theme);
+        a.log_in(session);
+        let mut h = harness(a);
+        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        h
+    }
+
+    #[test]
+    fn as_viewer_every_tab_opens_actions_are_locked_and_all_off_works() {
+        for theme in ["dark", "light"] {
+            let mut h = demo_as(Session::nobody(), theme);
+            assert_eq!(h.state().tab, Tab::Manual);
+            h.get_by_label("Viewer");
+            // Maintenance first: its panel has "Manual" buttons of its own.
+            for tab in ["Maintenance", "Run", "Recipe", "Alarms", "Manual"] {
+                assert!(!is_disabled(&button(&h, tab)), "{tab}");
+                button(&h, tab).click();
+                steps(&mut h, 2);
+            }
+            assert_eq!(h.state().tab, Tab::Manual);
+
+            // The tray opens to look; its commands need Service.
+            h.get_by_label("chamber.v_rough Closed").click();
+            steps(&mut h, 2);
+            assert!(is_disabled(&button(&h, "Open")));
+            hover_button(&mut h, "Open");
+            h.get_by_label("Needs Service");
+
+            let before = h.state().gateway.records().len();
+            button(&h, "All off").click();
+            settle(&mut h, |a| {
+                a.gateway.records().len() > before
+                    && matches!(
+                        a.gateway.records().back().map(|r| r.result),
+                        Some(vc_gateway::RecordResult::Done(_))
+                    )
+            });
+            let record = h.state().gateway.records().back().unwrap().clone();
+            assert_eq!(record.command, Some(vc_api::CommandId::ALL_OFF));
+            assert_eq!(
+                (record.user.as_str(), record.level),
+                ("", vc_api::Level::Viewer)
+            );
+            assert!(matches!(
+                record.result,
+                vc_gateway::RecordResult::Done(o) if o.result == vc_api::CommandResult::Applied
+            ));
+        }
+    }
+
+    #[test]
+    fn as_process_the_device_controls_and_reset_need_service() {
+        for theme in ["dark", "light"] {
+            let text = vc_config::DEMO_DEVICES.replacen(
+                "open_timeout_ms = 2000",
+                "open_timeout_ms = 100",
+                1,
+            );
+            let mut a = demo_app(&text);
+            a.select_theme(theme);
+            let mut h = harness(a);
+            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            // Fault the valve as admin, then look at it as process.
+            h.get_by_label("chamber.v_rough Closed").click();
+            steps(&mut h, 2);
+            button(&h, "Open").click();
+            settle(&mut h, |a| valve(a) == Some(ValveState::Fault));
+            h.state_mut().log_in(Session::login(vc_api::Level::Process));
+            steps(&mut h, 2);
+            h.get_by_label("Logged in: Process");
+            assert!(is_disabled(&button(&h, "Reset")));
+            hover_button(&mut h, "Reset");
+            h.get_by_label("Needs Service");
+
+            // The same on the Alarms tab.
+            h.get_by_label("Alarms (1)").click();
+            steps(&mut h, 2);
+            assert!(is_disabled(&button(&h, "Reset")));
+
+            // Service can reset it.
+            h.state_mut().log_in(Session::login(vc_api::Level::Service));
+            steps(&mut h, 2);
+            button(&h, "Reset").click();
+            settle(&mut h, |a| a.alarms() == 0);
+        }
+    }
+
+    #[test]
+    fn raw_io_on_maintenance_needs_engineer() {
+        let mut h = demo_as(Session::login(vc_api::Level::Service), "dark");
+        button(&h, "Maintenance").click();
+        steps(&mut h, 3);
+        let toggles: Vec<_> = h.get_all_by_label("Toggle").collect();
+        assert!(!toggles.is_empty());
+        assert!(toggles.iter().all(is_disabled), "raw I/O needs Engineer");
+        drop(toggles);
+        // The device rows in the same panel are Service's.
+        assert!(h.get_all_by_label("Open").any(|b| !is_disabled(&b)));
+
+        h.state_mut()
+            .log_in(Session::login(vc_api::Level::Engineer));
+        steps(&mut h, 3);
+        assert!(h.get_all_by_label("Toggle").any(|b| !is_disabled(&b)));
+    }
+
+    #[test]
+    fn the_idle_time_logs_out_and_leaves_the_screen_as_it_is() {
+        let mut h = demo_as(Session::login(vc_api::Level::Service), "dark");
+        h.get_by_label("chamber.v_rough Closed").click();
+        steps(&mut h, 4);
+        assert!(h.state().session.is_logged_in(), "not yet");
+
+        let idle = h.state().gateway.policy().idle_logout().as_secs_f64();
+        h.state_mut().last_input = -idle;
+        steps(&mut h, 2);
+        assert!(!h.state().session.is_logged_in());
+        assert_eq!(h.state().tab, Tab::Manual, "the tab stays");
+        assert!(h.state().manual.selected().is_some(), "and the tray");
+        assert!(is_disabled(&button(&h, "Open")), "but its commands lock");
+        h.get_by_label("logged out after the idle time");
+        button(&h, "Log in");
+    }
+
+    /// The enabled "Log in": the dialog's while it is open, else the
+    /// header's.
+    fn log_in_button<'h>(h: &'h Harness<'static, OperatorApp>) -> egui_kittest::Node<'h> {
+        h.get_all_by_role_and_label(egui::Role::Button, "Log in")
+            .find(|b| !is_disabled(b))
+            .unwrap()
+    }
+
+    fn log_in_with(h: &mut Harness<'static, OperatorApp>, user: &str, password: &str) {
+        // Draw what the state says now before looking for widgets.
+        steps(h, 2);
+        if !h.state().login.is_open() {
+            log_in_button(h).click();
+            steps(h, 6);
+        }
+        let name = h.get_by_label("Name");
+        name.focus();
+        name.type_text(user);
+        h.step();
+        let field = h.get_by_label("Password");
+        field.focus();
+        field.type_text(password);
+        h.step();
+        log_in_button(h).click();
+        settle(h, |a| !a.login.is_checking());
+        h.step();
+    }
+
+    #[test]
+    fn logging_in_is_a_name_and_a_password_and_the_name_sets_the_level() {
+        let mut a = demo_app(vc_config::DEMO_DEVICES);
+        a.log_out();
+        a.users
+            .set_password(vc_api::Level::Service, "service-pass")
+            .unwrap();
+        let mut h = harness(a);
+        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+
+        log_in_with(&mut h, "service", "wrong-password");
+        h.get_by_label("wrong name or password");
+        assert!(!h.state().session.is_logged_in());
+
+        // A level with no password yet gets the same answer.
+        h.state_mut().login.close();
+        log_in_with(&mut h, "admin", "service-pass");
+        h.get_by_label("wrong name or password");
+
+        h.state_mut().login.close();
+        log_in_with(&mut h, "service", "service-pass");
+        h.get_by_label("Logged in: Service");
+        assert_eq!(h.state().session, Session::login(vc_api::Level::Service));
+
+        button(&h, "Log out").click();
+        steps(&mut h, 2);
+        h.get_by_label("Viewer");
+    }
+
+    #[test]
+    fn each_level_has_its_own_idle_logout() {
+        let a = demo_app(vc_config::DEMO_DEVICES);
+        a.users
+            .set_idle_logout(vc_api::Level::Service, IdleLogout::Never)
+            .unwrap();
+        a.users
+            .set_idle_logout(vc_api::Level::Operator, IdleLogout::Minutes(2))
+            .unwrap();
+        let mut h = harness(a);
+        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+
+        // Service never logs out, however long it sits.
+        h.state_mut().log_in(Session::login(vc_api::Level::Service));
+        h.state_mut().last_input = -1.0e9;
+        steps(&mut h, 3);
+        assert!(h.state().session.is_logged_in());
+
+        // Operator goes after its two minutes, not before.
+        h.state_mut()
+            .log_in(Session::login(vc_api::Level::Operator));
+        let now = h.state().last_input;
+        h.state_mut().last_input = -100.0;
+        steps(&mut h, 3);
+        assert!(h.state().session.is_logged_in(), "under two minutes");
+        h.state_mut().last_input = now.min(0.0) - 121.0;
+        steps(&mut h, 3);
+        assert!(!h.state().session.is_logged_in());
+
+        // A level with nothing set uses the default.
+        h.state_mut()
+            .log_in(Session::login(vc_api::Level::Engineer));
+        let default = h.state().gateway.policy().idle_logout();
+        assert_eq!(h.state().idle_limit, Some(default));
+    }
+
+    #[test]
+    fn admin_sets_a_levels_idle_logout_in_settings() {
+        let mut h = demo_as(Session::login(vc_api::Level::Admin), "dark");
+        open_settings_at(&mut h, SettingsCategory::Login);
+        h.get_by_label("Admin logs out after 15 minutes without input.");
+        // The form starts on Operator; choose Admin itself.
+        h.get_by_label("Admin (no password yet)").click();
+        steps(&mut h, 3);
+        h.get_by_label("Idle logout for Admin");
+        h.get_by_label("Log out when idle").click();
+        steps(&mut h, 2);
+        button(&h, "Save idle logout").click();
+        steps(&mut h, 3);
+        h.get_by_label("Admin now stays logged in when idle.");
+        h.get_by_label("Admin stays logged in when idle.");
+        assert_eq!(
+            h.state().users.idle_logout(vc_api::Level::Admin),
+            Ok(Some(IdleLogout::Never))
+        );
+        assert_eq!(h.state().idle_limit, None, "it applies at once");
+        h.state_mut().last_input = -1.0e9;
+        steps(&mut h, 3);
+        assert!(h.state().session.is_logged_in());
+
+        // Back on, the minutes it had are kept.
+        h.get_by_label("Log out when idle").click();
+        steps(&mut h, 2);
+        h.state_mut().last_input = 0.0;
+        button(&h, "Save idle logout").click();
+        steps(&mut h, 3);
+        h.get_by_label("Admin now logs out after 15 idle minutes.");
+        assert_eq!(
+            h.state().users.idle_logout(vc_api::Level::Admin),
+            Ok(Some(IdleLogout::Minutes(15)))
+        );
+    }
+
+    fn open_settings_at(h: &mut Harness<'static, OperatorApp>, category: SettingsCategory) {
+        if !h.state().settings_open {
+            button(h, "Settings").click();
+            steps(h, 6);
+        }
+        button(h, category.title()).click();
+        steps(h, 4);
+    }
+
+    #[test]
+    fn settings_is_a_window_with_three_categories() {
+        let mut h = demo_as(Session::nobody(), "dark");
+        open_settings_at(&mut h, SettingsCategory::Login);
+        for category in ["Login", "Appearance", "Manual canvas"] {
+            button(&h, category);
+        }
+        h.get_by_label("Log in as admin to change passwords.");
+        open_settings_at(&mut h, SettingsCategory::Appearance);
+        h.get_by_label("Theme");
+        h.get_by_label("Reload themes");
+        assert!(h.query_by_label("Pressure").is_none());
+        open_settings_at(&mut h, SettingsCategory::ManualCanvas);
+        h.get_by_label("Pressure");
+        h.get_by_label("MFC on the canvas");
+        assert!(h.query_by_label("Reload themes").is_none());
+    }
+
+    #[test]
+    fn admin_sets_each_levels_password_in_settings() {
+        let mut h = demo_as(Session::login(vc_api::Level::Admin), "dark");
+        open_settings_at(&mut h, SettingsCategory::Login);
+        h.get_by_label("Operator (no password yet)");
+        h.get_by_label("Engineer (no password yet)").click();
+        steps(&mut h, 2);
+
+        let type_both = |h: &mut Harness<'static, OperatorApp>, new: &str, repeat: &str| {
+            let field = h.get_by_label("New password");
+            field.focus();
+            field.type_text(new);
+            h.step();
+            let field = h.get_by_label("Repeat");
+            field.focus();
+            field.type_text(repeat);
+            h.step();
+            button(h, "Set password").click();
+            steps(h, 3);
+        };
+        type_both(&mut h, "engineer-pw", "engineer-px");
+        h.get_by_label("Not changed: the two do not match.");
+        type_both(&mut h, "short", "short");
+        h.get_by_label_contains("at least 8 characters");
+        type_both(&mut h, "engineer-pw", "engineer-pw");
+        h.get_by_label("Password set for engineer.");
+        h.get_by_label("Engineer");
+        assert!(h.query_by_label("Engineer (no password yet)").is_none());
+
+        // It works at the next login, and nobody below admin sees the form.
+        let users = h.state().users.clone();
+        assert_eq!(
+            vc_gateway::Authenticator::check(&*users, "engineer", "engineer-pw"),
+            Ok(Session::login(vc_api::Level::Engineer))
+        );
+        h.state_mut()
+            .log_in(Session::login(vc_api::Level::Engineer));
+        steps(&mut h, 3);
+        h.get_by_label("Log in as admin to change passwords.");
+        assert!(h.query_by_label("New password").is_none());
     }
 
     #[test]
@@ -1171,7 +1854,7 @@ mod tests {
         h.step();
         h.step();
         h.get_by_label("Access lowered from the defaults");
-        h.get_by_label_contains("\"valve.open\": engineer lowered to operator: bench training");
+        h.get_by_label_contains("\"valve.open\": service lowered to operator: bench training");
 
         // None, no section.
         let mut h = harness(app(None, None));

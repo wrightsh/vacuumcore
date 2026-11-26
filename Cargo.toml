@@ -40,6 +40,8 @@ eframe = { version = "0.37", default-features = false, features = ["default_font
 egui = { version = "0.37", default-features = false }
 egui_kittest = "0.37"
 libc = "0.2"
+argon2 = { version = "0.5", features = ["std"] }
+rpassword = "7"
 pollster = "1"
 rfd = "0.18"
 rtrb = "0.4"

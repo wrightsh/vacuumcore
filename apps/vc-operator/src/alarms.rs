@@ -3,7 +3,7 @@
 //! snapshot; history and acknowledgement are Goal 7.
 
 use chrono::{DateTime, Local};
-use eframe::egui::{Grid, RichText, Ui};
+use eframe::egui::{Button, Grid, RichText, Ui};
 use vc_api::{DeviceCommand, DeviceId, IoDescription, Snapshot};
 use vc_theme::Theme;
 
@@ -45,13 +45,15 @@ impl Alarms {
             .map_or_else(String::new, |t| t.format("%H:%M:%S").to_string())
     }
 
-    /// Draw the list. Returns the device whose Reset was clicked.
+    /// Draw the list. Returns the device whose Reset was clicked. `check`
+    /// says why a device's Reset may not be sent now, if it may not.
     pub fn show(
         &self,
         ui: &mut Ui,
         description: &IoDescription,
         snapshot: &Snapshot,
         theme: &Theme,
+        check: &dyn Fn(DeviceId) -> Option<String>,
     ) -> Option<(DeviceId, DeviceCommand)> {
         ui.heading("Alarms");
         ui.add_space(theme.space.s);
@@ -91,7 +93,12 @@ impl Alarms {
                     // Only a latched fault has a Reset; an invalid gauge
                     // leaves the list by itself.
                     if status.is_fault() {
-                        if ui.button("Reset").clicked() {
+                        let reason = check(id);
+                        let mut reset = ui.add_enabled(reason.is_none(), Button::new("Reset"));
+                        if let Some(reason) = reason {
+                            reset = reset.on_disabled_hover_text(reason);
+                        }
+                        if reset.clicked() {
                             clicked = Some((id, DeviceCommand::Reset));
                         }
                     } else {

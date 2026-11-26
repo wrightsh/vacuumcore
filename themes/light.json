@@ -71,6 +71,9 @@
         "fault": "{error.text}",
         "selected": "{selection.border}"
       }
+    },
+    "log": {
+      "denied": "#7a4f00"
     }
   },
   "space": {

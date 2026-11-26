@@ -12,7 +12,7 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 use vc_api::{CommandId, DeviceId, IoDescription, Level, registry::Target};
 
-use crate::policy::{Lowering, Policy, Tab};
+use crate::policy::{Lowering, Policy};
 
 /// A problem in an access file.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -285,7 +285,6 @@ impl Policy {
         };
         let mut policy = Policy::defaults();
         let mut entries = Vec::new();
-        let mut tabs = Vec::new();
         let systems: HashSet<&str> = description
             .systems
             .iter()
@@ -297,25 +296,6 @@ impl Policy {
             let name: &str = key.get_ref().as_ref();
             let at = key.span().start;
             match name {
-                "groups" => {
-                    for (k, v) in p.table(value, name)? {
-                        let level = Level::from_name(k.get_ref().as_ref()).map_or_else(
-                            || {
-                                p.err(
-                                    k.span().start,
-                                    format!("unknown level `{}` in [groups]", k.get_ref()),
-                                )
-                            },
-                            Ok,
-                        )?;
-                        let group = p.string(v, "a group name")?.trim();
-                        if group.is_empty() {
-                            return p.err(v.span().start, "a group name is empty");
-                        }
-                        let n = Level::ALL.iter().position(|l| *l == level).unwrap_or(0);
-                        policy.groups[n] = group.to_owned();
-                    }
-                }
                 "session" => {
                     for (k, v) in p.table(value, name)? {
                         if k.get_ref().as_ref() != "idle_logout_min" {
@@ -343,26 +323,6 @@ impl Policy {
                                 );
                             }
                         }
-                    }
-                }
-                "tabs" => {
-                    for (k, v) in p.table(value, name)? {
-                        let tab_name: &str = k.get_ref().as_ref();
-                        let Some(tab) = Tab::from_name(tab_name) else {
-                            let names: Vec<_> = Tab::ALL.iter().map(|t| t.name()).collect();
-                            return p.err(
-                                k.span().start,
-                                format!("unknown tab `{tab_name}`; one of {}", names.join(", ")),
-                            );
-                        };
-                        let (level, lower) = p.level(tab_name, v)?;
-                        tabs.push((
-                            tab,
-                            tab_name.to_owned(),
-                            level,
-                            lower,
-                            p.line(k.span().start),
-                        ));
                     }
                 }
                 "commands" => {
@@ -410,38 +370,11 @@ impl Policy {
                     return p.err(
                         at,
                         format!(
-                            "unknown table `{other}`; expected groups, session, tabs, commands, system, or device"
+                            "unknown table `{other}`; expected session, commands, system, or device"
                         ),
                     );
                 }
             }
-        }
-
-        // Tabs: below the default only with a reason.
-        for (tab, key, level, lower, line) in tabs {
-            let from = tab.default_level();
-            if level < from {
-                let Some(reason) = lower else {
-                    return p.err_line(
-                        line,
-                        format!(
-                            "tab \"{key}\" = \"{}\" lowers it from {}; write it as {{ level = \"{}\", lower = \"<reason>\" }}",
-                            level.name(),
-                            from.name(),
-                            level.name()
-                        ),
-                    );
-                };
-                policy.lowerings.push(Lowering {
-                    line,
-                    scope: "tabs".into(),
-                    key,
-                    level,
-                    from,
-                    reason,
-                });
-            }
-            policy.tabs[Tab::ALL.iter().position(|t| *t == tab).unwrap_or(0)] = level;
         }
 
         resolve(&p, description, &entries, &mut policy)?;

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use vc_api::{CommandId, DeviceId, IoDescription, Level};
 use vc_config::{Catalogue, DEMO_BUS, DEMO_DEVICES, resolve, resolve_devices};
-use vc_gateway::{AccessError, Policy, Tab};
+use vc_gateway::{AccessError, Policy};
 
 fn demo() -> IoDescription {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
@@ -40,11 +40,9 @@ fn an_empty_file_is_the_defaults() {
     let p = load("").unwrap();
     assert_eq!(
         p.required(id("valve.open"), device("chamber.v_rough")),
-        Level::Engineer
+        Level::Service
     );
-    assert_eq!(p.required(id("io.set_digital"), None), Level::Maintenance);
-    assert_eq!(p.tab_level(Tab::Manual), Level::Operator);
-    assert_eq!(p.group(Level::Engineer), "vc-engineer");
+    assert_eq!(p.required(id("io.set_digital"), None), Level::Engineer);
     assert_eq!(p.idle_logout(), Duration::from_secs(15 * 60));
     assert!(p.lowerings().is_empty());
 }
@@ -52,54 +50,28 @@ fn an_empty_file_is_the_defaults() {
 #[test]
 fn the_documented_example_loads() {
     let text = r#"
-[groups]
-viewer = "vc-viewer"
-engineer = "site-engineers"
-
 [session]
 idle_logout_min = 5
 
-[tabs]
-recipe = "maintenance"
-
 [commands]
-"rf.on" = "maintenance"
-"*.reset" = { level = "engineer", lower = "engineers clear faults on this tool" }
+"rf.on" = "engineer"
+"*.reset" = { level = "process", lower = "process engineers clear faults on this tool" }
 
 [system.gasbox]
 "valve.open" = { level = "operator", lower = "operators open gas lines between lots" }
 
 [device."gasbox.mfc_ar"]
-"mfc.set_flow" = "maintenance"
+"mfc.set_flow" = "engineer"
 "#;
     let p = load(text).unwrap();
-    assert_eq!(p.group(Level::Engineer), "site-engineers");
     assert_eq!(p.idle_logout(), Duration::from_secs(5 * 60));
-    assert_eq!(p.tab_level(Tab::Recipe), Level::Maintenance);
-    assert_eq!(
-        p.required(id("rf.on"), device("chamber.rf")),
-        Level::Maintenance
-    );
-    assert_eq!(
-        p.required(id("valve.reset"), device("chamber.v_rough")),
-        Level::Engineer
-    );
-    assert_eq!(
-        p.required(id("valve.open"), device("gasbox.v_ar")),
-        Level::Operator
-    );
-    assert_eq!(
-        p.required(id("valve.open"), device("chamber.v_rough")),
-        Level::Engineer
-    );
-    assert_eq!(
-        p.required(id("mfc.set_flow"), device("gasbox.mfc_ar")),
-        Level::Maintenance
-    );
-    assert_eq!(
-        p.required(id("mfc.set_flow"), device("gasbox.mfc_o2")),
-        Level::Engineer
-    );
+    let level = |command: &str, name: &str| p.required(id(command), device(name));
+    assert_eq!(level("rf.on", "chamber.rf"), Level::Engineer);
+    assert_eq!(level("valve.reset", "chamber.v_rough"), Level::Process);
+    assert_eq!(level("valve.open", "gasbox.v_ar"), Level::Operator);
+    assert_eq!(level("valve.open", "chamber.v_rough"), Level::Service);
+    assert_eq!(level("mfc.set_flow", "gasbox.mfc_ar"), Level::Engineer);
+    assert_eq!(level("mfc.set_flow", "gasbox.mfc_o2"), Level::Service);
     assert_eq!(p.required(CommandId::ALL_OFF, None), Level::Viewer);
 
     let lowered: Vec<_> = p
@@ -110,13 +82,13 @@ recipe = "maintenance"
     assert_eq!(
         lowered,
         [
-            (14, "*.reset", Level::Maintenance, Level::Engineer),
-            (17, "valve.open", Level::Engineer, Level::Operator),
+            (7, "*.reset", Level::Service, Level::Process),
+            (10, "valve.open", Level::Service, Level::Operator),
         ]
     );
     assert_eq!(
         p.lowerings()[1].to_string(),
-        "line 17, [system.gasbox] \"valve.open\": engineer lowered to operator: \
+        "line 10, [system.gasbox] \"valve.open\": service lowered to operator: \
          operators open gas lines between lots"
     );
 }
@@ -125,29 +97,18 @@ recipe = "maintenance"
 fn precedence_device_then_system_then_commands_then_default() {
     let text = r#"
 [commands]
-"valve.open" = "maintenance"
+"valve.open" = "engineer"
 [system.gasbox]
 "valve.open" = "admin"
 [device."gasbox.v_ar"]
 "valve.open" = { level = "engineer", lower = "v_ar is the purge line" }
 "#;
     let p = load(text).unwrap();
-    assert_eq!(
-        p.required(id("valve.open"), device("gasbox.v_ar")),
-        Level::Engineer
-    );
-    assert_eq!(
-        p.required(id("valve.open"), device("gasbox.v_o2")),
-        Level::Admin
-    );
-    assert_eq!(
-        p.required(id("valve.open"), device("chamber.v_rough")),
-        Level::Maintenance
-    );
-    assert_eq!(
-        p.required(id("valve.close"), device("chamber.v_rough")),
-        Level::Engineer
-    );
+    let level = |command: &str, name: &str| p.required(id(command), device(name));
+    assert_eq!(level("valve.open", "gasbox.v_ar"), Level::Engineer);
+    assert_eq!(level("valve.open", "gasbox.v_o2"), Level::Admin);
+    assert_eq!(level("valve.open", "chamber.v_rough"), Level::Engineer);
+    assert_eq!(level("valve.close", "chamber.v_rough"), Level::Service);
     // The device entry lowers from the system's admin, not the default.
     assert_eq!(p.lowerings()[0].from, Level::Admin);
 }
@@ -156,13 +117,13 @@ fn precedence_device_then_system_then_commands_then_default() {
 fn within_a_scope_exact_beats_kind_beats_verb_and_kind_and_verb_take_the_higher() {
     let text = r#"
 [commands]
-"valve.*" = "maintenance"
+"valve.*" = "engineer"
 "*.reset" = "admin"
 "valve.close" = { level = "operator", lower = "closing is safe" }
 "#;
     let p = load(text).unwrap();
     let v = device("chamber.v_rough");
-    assert_eq!(p.required(id("valve.open"), v), Level::Maintenance);
+    assert_eq!(p.required(id("valve.open"), v), Level::Engineer);
     assert_eq!(p.required(id("valve.close"), v), Level::Operator);
     assert_eq!(
         p.required(id("valve.reset"), v),
@@ -175,10 +136,10 @@ fn within_a_scope_exact_beats_kind_beats_verb_and_kind_and_verb_take_the_higher(
     );
     assert_eq!(
         p.required(id("mfc.set_flow"), device("gasbox.mfc_ar")),
-        Level::Engineer
+        Level::Service
     );
-    // Lowered from the kind entry's maintenance, which applies without it.
-    assert_eq!(p.lowerings()[0].from, Level::Maintenance);
+    // Lowered from the kind entry's engineer, which applies without it.
+    assert_eq!(p.lowerings()[0].from, Level::Engineer);
 }
 
 #[test]
@@ -186,44 +147,43 @@ fn a_lowering_without_a_reason_stops_loading_and_names_the_line() {
     let (line, problem) = error("[commands]\n\"turbo.start\" = \"operator\"\n");
     assert_eq!(line, Some(2));
     assert!(
-        problem.contains("lowers turbo.start on chamber.tmp from engineer to operator"),
+        problem.contains("lowers turbo.start on chamber.tmp from service to operator"),
         "{problem}"
     );
     assert!(problem.contains("lower = \"<reason>\""), "{problem}");
 
     // Lower than another entry, though not lower than the default.
     let (line, problem) = error(
-        "[commands]\n\"valve.*\" = \"admin\"\n\n[system.chamber]\n\"valve.open\" = \"maintenance\"\n",
+        "[commands]\n\"valve.*\" = \"admin\"\n\n[system.chamber]\n\"valve.open\" = \"engineer\"\n",
     );
     assert_eq!(line, Some(5));
-    assert!(problem.contains("from admin to maintenance"), "{problem}");
-
-    let (line, problem) = error("[tabs]\nmaintenance = \"engineer\"\n");
-    assert_eq!(line, Some(2));
-    assert!(problem.contains("lowers it from maintenance"), "{problem}");
+    assert!(problem.contains("from admin to engineer"), "{problem}");
 
     let (_, problem) = error("[commands]\n\"rf.on\" = { level = \"operator\", lower = \"  \" }\n");
     assert!(problem.contains("reason is empty"), "{problem}");
 }
 
 #[test]
-fn a_tab_lowered_with_a_reason_is_reported() {
-    let p = load("[tabs]\nmanual = { level = \"viewer\", lower = \"viewers watch the mimic\" }\n")
-        .unwrap();
-    assert_eq!(p.tab_level(Tab::Manual), Level::Viewer);
-    assert_eq!(p.lowerings()[0].scope, "tabs");
-    assert_eq!(p.lowerings()[0].from, Level::Operator);
+fn raising_never_needs_a_reason() {
+    let p = load("[commands]\n\"*.reset\" = \"admin\"\n\"io.*\" = \"admin\"\n").unwrap();
+    assert!(p.lowerings().is_empty());
+    assert_eq!(p.required(id("io.toggle"), None), Level::Admin);
 }
 
 #[test]
-fn raising_never_needs_a_reason() {
-    let p = load(
-        "[commands]\n\"*.reset\" = \"admin\"\n\"io.*\" = \"admin\"\n[tabs]\nrun = \"engineer\"\n",
-    )
-    .unwrap();
-    assert!(p.lowerings().is_empty());
-    assert_eq!(p.required(id("io.toggle"), None), Level::Admin);
-    assert_eq!(p.tab_level(Tab::Run), Level::Engineer);
+fn groups_and_tabs_are_no_longer_tables() {
+    // Linux groups and tab levels are gone (D60, D61); a file that still
+    // has them is told so, not silently accepted.
+    assert!(
+        error("[tabs]\nrecipe = \"engineer\"\n")
+            .1
+            .contains("unknown table `tabs`")
+    );
+    assert!(
+        error("[groups]\nadmin = \"wheel\"\n")
+            .1
+            .contains("unknown table `groups`")
+    );
 }
 
 #[test]
@@ -256,7 +216,6 @@ fn each_unknown_name_is_an_error_on_its_line() {
             "[commands]\n\"*.explode\" = \"engineer\"\n",
             "unknown verb `explode`",
         ),
-        ("[tabs]\nrecipes = \"engineer\"\n", "unknown tab `recipes`"),
         (
             "[system.loadlock]\n\"valve.open\" = \"admin\"\n",
             "unknown system `loadlock`",
@@ -269,7 +228,6 @@ fn each_unknown_name_is_an_error_on_its_line() {
             "[commands]\n\"rf.on\" = \"root\"\n",
             "unknown level \"root\"",
         ),
-        ("[groups]\nsuper = \"wheel\"\n", "unknown level `super`"),
         ("[session]\nidle = 5\n", "unknown key `idle`"),
         ("[recipes]\nx = 1\n", "unknown table `recipes`"),
         (
@@ -317,7 +275,6 @@ fn bad_values_are_errors() {
     for (text, wanted) in [
         ("[session]\nidle_logout_min = 0\n", "from 1 to 1440"),
         ("[session]\nidle_logout_min = \"15\"\n", "from 1 to 1440"),
-        ("[groups]\nadmin = \"\"\n", "group name is empty"),
         ("[commands]\n\"rf.on\" = 3\n", "must be a string"),
         (
             "[commands]\n\"rf.on\" = { lower = \"x\" }\n",
@@ -333,22 +290,6 @@ fn bad_values_are_errors() {
     }
     let (line, problem) = error("[commands]\n\"rf.on\" = \n");
     assert_eq!(line, Some(2), "{problem}");
-}
-
-#[test]
-fn levels_come_from_the_highest_group() {
-    let p = load("[groups]\nengineer = \"site-eng\"\n").unwrap();
-    assert_eq!(
-        p.level_of(["users", "site-eng", "vc-operator"]),
-        Some(Level::Engineer)
-    );
-    assert_eq!(
-        p.level_of(["users", "vc-engineer"]),
-        None,
-        "the default name is replaced"
-    );
-    assert_eq!(p.level_of(["vc-admin", "vc-viewer"]), Some(Level::Admin));
-    assert_eq!(p.level_of(["users"]), None);
 }
 
 #[test]

@@ -15,7 +15,9 @@ mod themes;
 mod tray;
 
 use anyhow::{Context, Result, anyhow};
-use vc_api::{Level, local};
+use std::sync::Arc;
+
+use vc_api::local;
 use vc_config::ResolvedLayout;
 use vc_gateway::{Gateway, Session};
 use vc_host::{Backend, BuiltInTool, COMMON_USAGE, CommonArgs, Tool};
@@ -39,6 +41,9 @@ fn main() -> Result<()> {
     )?;
     if args.help {
         println!("{}", usage());
+        return Ok(());
+    }
+    if vc_host::set_password_command(&args)? {
         return Ok(());
     }
     let requested_theme = args.extra("--theme").and_then(|v| v.clone());
@@ -76,10 +81,10 @@ fn main() -> Result<()> {
         eprintln!("warning: {warning}");
     }
     let backend_label = format!("{backend_label}, {}", runner.rt_status());
-    // Until login arrives (step 5.6), a Maintenance dev session, on either
-    // backend.
     let gateway = Gateway::new(client, policy, "vc-operator", cycle_rate_hz);
-    let session = Session::dev_for_os_user(Level::Maintenance);
+    // Nobody is logged in at the start: the station is at Viewer (D60).
+    let session = Session::nobody();
+    let users = Arc::new(vc_host::users(&args)?);
     let app = OperatorApp::new(
         gateway,
         session,
@@ -89,6 +94,7 @@ fn main() -> Result<()> {
             backend_label,
             cycle_rate_hz,
             layout,
+            users,
         },
         settings::Storage::per_user(),
         requested_theme.as_deref(),

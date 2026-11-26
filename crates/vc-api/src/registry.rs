@@ -17,20 +17,28 @@ use crate::{Command, DeviceCommand, DeviceKind, IoDescription, OutputMode, Signa
 /// below it can.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
+    /// Nobody logged in: look, and All off.
     Viewer,
+    /// Runs the tool from the Run tab.
     Operator,
+    /// Adds what recipe editing needs.
+    Process,
+    /// Every device control on the Manual tab, and resetting faults.
+    Service,
+    /// Direct control of the I/O.
     Engineer,
-    Maintenance,
+    /// Anything that changes the tool's definition, and the passwords.
     Admin,
 }
 
 impl Level {
     /// Every level, lowest first.
-    pub const ALL: [Level; 5] = [
+    pub const ALL: [Level; 6] = [
         Level::Viewer,
         Level::Operator,
+        Level::Process,
+        Level::Service,
         Level::Engineer,
-        Level::Maintenance,
         Level::Admin,
     ];
 
@@ -39,8 +47,9 @@ impl Level {
         match self {
             Level::Viewer => "viewer",
             Level::Operator => "operator",
+            Level::Process => "process",
+            Level::Service => "service",
             Level::Engineer => "engineer",
-            Level::Maintenance => "maintenance",
             Level::Admin => "admin",
         }
     }
@@ -50,8 +59,9 @@ impl Level {
         match self {
             Level::Viewer => "Viewer",
             Level::Operator => "Operator",
+            Level::Process => "Process",
+            Level::Service => "Service",
             Level::Engineer => "Engineer",
-            Level::Maintenance => "Maintenance",
             Level::Admin => "Admin",
         }
     }
@@ -175,83 +185,75 @@ static SPECS: &[CommandSpec] = &[
         "Set output",
         S(SignalKind::Digital),
         None,
-        L::Maintenance,
+        L::Engineer,
     ),
     entry(
         "io.toggle",
         "Toggle",
         S(SignalKind::Digital),
         None,
-        L::Maintenance,
+        L::Engineer,
     ),
     entry(
         "io.set_analog",
         "Set value",
         S(SignalKind::Analog),
         NUM,
-        L::Maintenance,
+        L::Engineer,
     ),
     entry(
         "two_position.actuate",
         "Actuate",
         D(K::TwoPosition),
         None,
-        L::Engineer,
+        L::Service,
     ),
     entry(
         "two_position.return",
         "Return",
         D(K::TwoPosition),
         None,
-        L::Engineer,
+        L::Service,
     ),
     entry(
         "two_position.reset",
         "Reset",
         D(K::TwoPosition),
         None,
-        L::Maintenance,
+        L::Service,
     ),
-    entry("valve.open", "Open", D(K::Valve), None, L::Engineer),
-    entry("valve.close", "Close", D(K::Valve), None, L::Engineer),
-    entry("valve.reset", "Reset", D(K::Valve), None, L::Maintenance),
-    entry("mfc.set_flow", "Set flow", D(K::Mfc), NUM, L::Engineer),
-    entry("mfc.reset", "Reset", D(K::Mfc), None, L::Maintenance),
-    entry("turbo.start", "Start", D(K::TurboPump), None, L::Engineer),
-    // Towards the safe state: one level below Start (D55).
-    entry("turbo.stop", "Stop", D(K::TurboPump), None, L::Operator),
-    entry(
-        "turbo.reset",
-        "Reset",
-        D(K::TurboPump),
-        None,
-        L::Maintenance,
-    ),
+    entry("valve.open", "Open", D(K::Valve), None, L::Service),
+    entry("valve.close", "Close", D(K::Valve), None, L::Service),
+    entry("valve.reset", "Reset", D(K::Valve), None, L::Service),
+    entry("mfc.set_flow", "Set flow", D(K::Mfc), NUM, L::Service),
+    entry("mfc.reset", "Reset", D(K::Mfc), None, L::Service),
+    entry("turbo.start", "Start", D(K::TurboPump), None, L::Service),
+    entry("turbo.stop", "Stop", D(K::TurboPump), None, L::Service),
+    entry("turbo.reset", "Reset", D(K::TurboPump), None, L::Service),
     entry(
         "rf.set_power",
         "Set power",
         D(K::RfGenerator),
         NUM,
-        L::Engineer,
+        L::Service,
     ),
-    entry("rf.on", "RF on", D(K::RfGenerator), None, L::Engineer),
-    // Towards the safe state: one level below RF on (D55).
-    entry("rf.off", "RF off", D(K::RfGenerator), None, L::Operator),
+    entry("rf.on", "RF on", D(K::RfGenerator), None, L::Service),
+    entry("rf.off", "RF off", D(K::RfGenerator), None, L::Service),
     entry(
         "rf.regulate_forward",
         "Regulate forward",
         D(K::RfGenerator),
         None,
-        L::Engineer,
+        L::Service,
     ),
     entry(
         "rf.regulate_load",
         "Regulate load",
         D(K::RfGenerator),
         None,
-        L::Engineer,
+        L::Service,
     ),
-    entry("rf.reset", "Reset", D(K::RfGenerator), None, L::Maintenance),
+    entry("rf.reset", "Reset", D(K::RfGenerator), None, L::Service),
 ];
 
 /// Every command, in a fixed order.
@@ -471,11 +473,15 @@ mod tests {
     }
 
     #[test]
-    fn safe_direction_commands_default_one_level_below_their_start() {
-        let level = |id: &str| spec(id).unwrap().default_level;
-        assert!(level("turbo.stop") < level("turbo.start"));
-        assert!(level("rf.off") < level("rf.on"));
-        assert_eq!(level("all_off"), Level::Viewer);
+    fn device_commands_default_to_service_and_raw_io_to_engineer() {
+        for s in specs() {
+            let want = match s.target {
+                Target::Tool => Level::Viewer,
+                Target::Device(_) => Level::Service,
+                Target::Signal(_) => Level::Engineer,
+            };
+            assert_eq!(s.default_level, want, "{}", s.id);
+        }
     }
 
     #[test]

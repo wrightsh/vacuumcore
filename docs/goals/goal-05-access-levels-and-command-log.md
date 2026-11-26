@@ -1,6 +1,7 @@
 # Goal 5 — Command registry, access levels, and command log
 
-Status: in progress. Written 2026-11-25 (D51 to D59). Steps 5.1 to 5.5 done.
+Status: in progress. Written 2026-11-25 (D51 to D59); login, levels, and
+tabs redesigned 2026-11-26 (D60 to D62). Steps 5.1 to 5.6 done.
 
 ## Outcome
 
@@ -17,13 +18,14 @@ written down.
    the queue. The cyclic task never sees a user.
 3. The cyclic task reports an **outcome** for every command it receives,
    so the log records what actually happened, not just what was asked.
-4. People **log in** to `vc-operator` with their Linux account through
-   PAM. Their level (Viewer, Operator, Engineer, Maintenance, Admin) comes
-   from their Linux groups. With nobody logged in, the station is at
-   Viewer. An idle station logs out by itself.
-5. Each command needs a minimum level, and **each tab needs a level to
-   open**. Defaults are in code. `access.toml` can raise any of them, and
-   lower one only with an explicit `lower` marker that gives a reason.
+4. People **log in** with a name and a password. There is one account
+   per level (Operator, Process, Service, Engineer, Admin), named after
+   it, in VacuumCore's own password file. With nobody logged in, the
+   station is at Viewer. An idle station logs out by itself.
+5. Each command needs a minimum level. **Every tab is open to everyone**;
+   only actions are locked. Defaults are in code. `access.toml` can raise
+   any of them, and lower one only with an explicit `lower` marker that
+   gives a reason.
 6. **All off is always available**, at every level, with nobody logged in,
    from a button that is visible on every tab.
 7. Every command, accepted or not, goes to the **command log**: daily
@@ -45,10 +47,11 @@ function and are never documented as one (AGENTS.md, safety rules).
 
 ## Bench hardware
 
-No new hardware. The target needs the Linux groups, the PAM service file,
-`vc-authd` and its socket, the log directory, and `/etc/vacuumcore/access.toml`, which
-`docs/target-setup.sh install` creates (step 5.9). Two test accounts on
-the target, one Engineer and one Maintenance, are enough for the checks.
+No new hardware. The target needs the log directory, the directory for
+the password file (`/var/lib/vacuumcore/`), and
+`/etc/vacuumcore/access.toml`, which `docs/target-setup.sh install`
+creates (step 5.9). The first password is set with
+`vc-operator --set-password admin`.
 
 ## Design for this goal
 
@@ -57,20 +60,21 @@ the target, one Engineer and one Maintenance, are enough for the checks.
 ```
 crates/vc-api           + registry: CommandId, CommandSpec, Level; Request, Outcome
 crates/vc-rt            + outcome ring from the cyclic task
-crates/vc-gateway       new: Session, Policy, Gateway, access.toml, command log writer
-crates/vc-panel         takes a Gateway instead of a ClientEnd
-apps/vc-authd           new: root PAM helper, socket-activated (Linux only)
-apps/vc-operator        login, level in the header, tab levels, All off, Datalog tab
-apps/vc-bench           level from the OS user's groups; goes through the gateway
-docs/target-setup.sh    groups, PAM service, log directory, access.toml
+crates/vc-gateway       new: Session, Policy, Gateway, access.toml, the password
+                        file (Users), command log writer
+crates/vc-panel         takes a Gateway instead of a ClientEnd; the login dialog
+crates/vc-host          + --access, --users, --set-password
+apps/vc-operator        login, level in the header, All off, the Settings
+                        window, Datalog tab
+apps/vc-bench           the same login; goes through the gateway
+docs/target-setup.sh    password-file and log directories, access.toml
 ```
 
 - `vc-gateway` has no egui dependency, so the service in Goal 8 can use it
   as it is.
-- PAM is used only by `vc-authd`, which is Linux only and builds behind
-  its `pam` feature. `vc-gateway` talks to it over a Unix socket and has
-  no PAM dependency, so everything else builds and tests on macOS and
-  non-RT Linux, as AGENTS.md requires.
+- Nothing here is specific to Linux: passwords are hashed with the
+  `argon2` crate, and everything builds and tests on macOS and non-RT
+  Linux, as AGENTS.md requires.
 
 ### The path of a command
 
@@ -80,11 +84,10 @@ docs/target-setup.sh    groups, PAM service, log directory, access.toml
         ▼
  Gateway (non-RT, UI thread, never blocks)
    1. resolve      id + target → vc_api::Command        else: denied, unknown
-   2. tab level    the tab the request came from         else: denied, tab
-   3. level        policy.required(id, device)           else: denied, level
-   4. state        DeviceStatus::refusal() on latest     else: refused, <reason>
-   5. log          the request, with a sequence number
-   6. push         onto the SPSC queue                   else: denied, queue full
+   2. level        policy.required(id, device)           else: denied, level
+   3. state        DeviceStatus::refusal() on latest     else: refused, <reason>
+   4. log          the request, with the tab it came from and a sequence number
+   5. push         onto the SPSC queue                   else: denied, queue full
         │
         ▼
  cyclic task: applies it or rejects it, and pushes an Outcome
@@ -93,9 +96,9 @@ docs/target-setup.sh    groups, PAM service, log directory, access.toml
  Gateway drains outcomes each frame → log entry gets its result
 ```
 
-- All off skips steps 2 to 4. It is never denied for a level, a tab, or
-  a state.
-- Step 4 uses the latest snapshot, so it can disagree with the cyclic
+- All off skips steps 2 and 3. It is never denied for a level or a state.
+- The tab a request came from is recorded and never checked (D61).
+- Step 3 uses the latest snapshot, so it can disagree with the cyclic
   task by a cycle. The cyclic task's decision is final; the log records
   both if they differ.
 - The UI asks the gateway, not the policy, whether to enable a button:
@@ -106,7 +109,7 @@ docs/target-setup.sh    groups, PAM service, log directory, access.toml
 ### Command registry (in `vc-api`)
 
 ```rust
-pub enum Level { Viewer, Operator, Engineer, Maintenance, Admin }   // Ord
+pub enum Level { Viewer, Operator, Process, Service, Engineer, Admin }   // Ord
 
 pub struct CommandId(&'static str);
 
@@ -131,22 +134,21 @@ Ids and default levels:
 | Id | Command | Default level |
 |---|---|---|
 | `all_off` | `Command::AllOff` | Viewer, fixed |
-| `io.set_digital` | `SetDigital` with `Manual` | Maintenance |
-| `io.toggle` | `SetDigital` with `Toggle` | Maintenance |
-| `io.set_analog` | `SetAnalog` | Maintenance |
-| `two_position.actuate`, `.return` | Actuate, Return | Engineer |
-| `valve.open`, `.close` | Open, Close | Engineer |
-| `mfc.set_flow` | SetFlow | Engineer |
-| `turbo.start` | Start | Engineer |
-| `turbo.stop` | Stop | Operator |
-| `rf.set_power`, `rf.on` | SetPower, RfOn | Engineer |
-| `rf.off` | RfOff | Operator |
-| `rf.regulate_forward`, `rf.regulate_load` | SetMode | Engineer |
-| `<kind>.reset` | Reset, for every kind with faults | Maintenance |
+| `io.set_digital` | `SetDigital` with `Manual` | Engineer |
+| `io.toggle` | `SetDigital` with `Toggle` | Engineer |
+| `io.set_analog` | `SetAnalog` | Engineer |
+| every device command: `valve.open`, `mfc.set_flow`, `turbo.start`, `turbo.stop`, `rf.on`, `rf.off`, … | Open, SetFlow, Start, Stop, RfOn, RfOff, … | Service |
+| `<kind>.reset` | Reset, for every kind with faults | Service |
 
-- Commands that take a device towards its safe state (`turbo.stop`,
-  `rf.off`) default one level lower than the command that started it, so
-  an Operator can stop what an Engineer started.
+- What each level is for (D61): Operator runs the tool from the Run tab;
+  Process adds what recipe editing needs; Service has every device
+  control on the Manual tab and resets faults; Engineer controls the I/O
+  directly; Admin changes the tool's definition and the passwords.
+  Operator, Process, and Admin get their commands as the Run tab
+  (Goal 6), recipes (Goal 7), and tool editing are built.
+- The earlier rule that a command towards the safe state (`turbo.stop`,
+  `rf.off`) defaults one level below the one that started it is dropped:
+  every device control is Service, and All off is open to everyone.
 - `DeviceKind::commands()` stays as it is. A test checks that every
   command it lists has exactly one spec, and an exhaustive `match` over
   `DeviceCommand` in `id_of` makes a new command without an id a compile
@@ -200,76 +202,64 @@ pub enum RejectReason {
 
 ### Levels and login
 
-- **Levels from Linux groups.** `vc-viewer`, `vc-operator`, `vc-engineer`,
-  `vc-maintenance`, `vc-admin`. A user's level is the highest group they
-  are in. A user in none of them cannot log in ("not a VacuumCore user").
-  The names can be changed in `access.toml`. These groups are separate
-  from the existing `vacuumcore` group, which only grants real-time
-  limits and bus access to the account that runs the program.
-- **Authentication through PAM**, with its own service file,
-  `/etc/pam.d/vacuumcore`, so a site can add LDAP or SSSD without changes
-  to VacuumCore. Groups are read through NSS (`getgrouplist`), so
-  directory groups work too.
-- **The privilege problem (Q7, closed by D59).** VacuumCore does not run
-  as root (`docs/target-setup.md`, section 4), and Debian's `pam_unix`
-  lets an unprivileged process check only its own user's password through
-  `unix_chkpwd`. Step 5.1 confirmed this on the target: a test program
-  running as the station account was refused for a test account with the
-  correct password, and the same program run as root logged it in and
-  read its groups. So logins go through **`vc-authd`**, a small root
-  helper:
-  - systemd socket `vacuumcore-authd.socket` on
-    `/run/vacuumcore/authd.sock`, mode 0660, group `vacuumcore`, with
-    `Accept=yes`: one short-lived `vc-authd` per connection, so no
-    long-running root process.
-  - One request per connection: a JSON line `{"user":…,"password":…}`.
-    One JSON line back: `{"ok":true,"user":…,"groups":[…]}` or
-    `{"ok":false,"error":…}`. The groups come from `getgrouplist`.
-  - It checks the caller with `SO_PEERCRED` and serves only members of
-    `vacuumcore`. It runs `pam_authenticate` and `pam_acct_mgmt` on the
-    `vacuumcore` service, and nothing else: no session, no level, no
-    log. The level is worked out by the gateway from the groups, using
-    the names in `access.toml`, so `vc-authd` never reads that file.
-  - It never logs or echoes the password, and zeroes its copy after use.
-    PAM's own delay on a wrong password limits guessing.
-  - If the socket is missing, login fails with "login service not
-    running" and the station stays at Viewer; All off is unaffected.
-  - Goal 8's service uses the same socket unchanged.
-- **The login runs on a worker thread.** PAM can take seconds (a wrong
-  password is delayed on purpose). The screen keeps updating, and the
-  dialog shows "Checking…".
-- **On the simulator** there is a dev login: pick a name and a level, no
-  password. It exists only with `--backend sim`, and the status bar says
-  "dev login". On the real bus, only PAM.
-- **vc-bench** has no login screen. It takes its level from the groups of
-  the OS user running it, because that person has already logged in to
-  the machine. On the simulator it starts at Maintenance.
-- **Session.** The header shows `j.smith · Engineer · Log out`, or
-  `Viewer · Log in` with nobody logged in. Logging out returns the station
-  to Viewer. After `idle_logout_min` minutes with no input (default 15)
-  the station logs out by itself. When the level drops, an open tray
-  closes, and a tab the new level cannot open switches to Run.
+- **Six levels**, lowest first: Viewer, Operator, Process, Service,
+  Engineer, Admin. Viewer is the logged-out state.
+- **One account per level**, named after it: you log in as `service` with
+  the service password, and the name alone sets the level. There are no
+  personal accounts, so the command log shows the level, not the person.
+- **The password file** is VacuumCore's own (`vc_gateway::Users`): a TOML
+  file with one table per level holding an Argon2id hash (a PHC string
+  with its own salt). It is `/var/lib/vacuumcore/users.toml` on the real
+  bus, `users.toml` in the per-user configuration directory on the
+  simulator, or `--users <file>`. It is written whole, through a
+  temporary file, readable only by its owner, and read afresh at each
+  login.
+- **What it protects.** The file is written by the station account, so
+  anyone with a shell on the machine can replace it. Levels keep people
+  at the screen to their job; they are not a defence against someone
+  with the machine's own login. Recorded so nobody relies on more.
+- **Setting passwords.** A new station has no file, so nobody can log
+  in; viewing and All off work. `vc-operator --set-password <level>` (or
+  `vc-bench`) asks for the password twice on the terminal, without
+  showing it, and writes the file. After that, admin sets every level's
+  password in Settings. A password needs at least 8 characters. A level
+  with no password cannot log in.
+- **A wrong name, a wrong password, and a level with no password** all
+  get the same answer, "wrong name or password", after a one-second
+  wait.
+- **The login runs on a worker thread.** The hash is slow on purpose and
+  a refusal waits besides. The screen keeps updating, and the dialog
+  shows "Checking…". The dialog has a name and a password and nothing
+  else; it is the same on the simulator and the real bus, and in
+  `vc-bench`.
+- **Session.** The header shows `Logged in: Service` and Log out, or
+  `Viewer` and Log in. Logging out returns the station to Viewer.
+  Nothing on screen closes when the level drops: the tab and the tray
+  stay, and their actions lock.
+- **Idle logout is per level** (D63). Each level has its own setting,
+  kept beside its password in the password file: log out after so many
+  minutes with no input (1 to 1440), or never. Admin sets it in Settings
+  → Login, and a change applies at once to a session of that level. A
+  level with nothing set uses `idle_logout_min` from `access.toml`
+  (default 15).
 
-### Tab levels
+### Tabs and the Settings window
 
-| Tab | Default level to open |
-|---|---|
-| Run | Viewer |
-| Manual | Operator |
-| Recipe | Engineer |
-| Alarms | Viewer |
-| Datalog | Viewer |
-| Maintenance | Maintenance |
-| Settings | Viewer |
-
-- A tab the session cannot open is shown greyed, with a lock and "Needs
-  Engineer" on hover. It is not hidden, so people know it exists.
-- Opening a tab does not grant its commands: a command still needs its
-  own level. An Operator on the Manual tab sees the trays with the
-  Engineer commands disabled, each saying which level it needs.
-- **All off** moves to the header, beside the session, on every tab.
-  It is enabled at every level and with nobody logged in. The button in
-  the Maintenance panel stays.
+- **Every tab is open at every level** (D61), logged in or not. A tab
+  shows what it shows to everyone; each action on it needs its command's
+  level, and a control the session may not use is greyed, with "Needs
+  Service" on hover. A Viewer can open Maintenance and watch the I/O.
+- **All off** is in the header, beside the session, on every tab. It is
+  enabled at every level and with nobody logged in. The button in the
+  Maintenance panel stays.
+- **Settings is a window** (D62), opened from the header, with its
+  categories in a panel on the left:
+  - **Login**: who is logged in, Log in or Log out, the idle time, and,
+    for Admin, the password and the idle logout of each level.
+  - **Appearance**: the theme, and reloading, importing, and exporting
+    themes.
+  - **Manual canvas**: how pressures are shown, and what an MFC's icon
+    shows.
 
 ### `access.toml`
 
@@ -277,28 +267,18 @@ On the target it is `/etc/vacuumcore/access.toml`. On a development
 machine, `--access <file>`, or the code defaults if none is given.
 
 ```toml
-[groups]                  # optional; these are the defaults
-viewer = "vc-viewer"
-operator = "vc-operator"
-engineer = "vc-engineer"
-maintenance = "vc-maintenance"
-admin = "vc-admin"
-
 [session]
-idle_logout_min = 15
-
-[tabs]
-recipe = "maintenance"    # raise: always fine
+idle_logout_min = 15      # for a level with no idle logout of its own
 
 [commands]
-"rf.on" = "maintenance"
-"*.reset" = { level = "engineer", lower = "engineers clear faults on this tool" }
+"rf.on" = "engineer"      # raise: always fine
+"*.reset" = { level = "process", lower = "process engineers clear faults on this tool" }
 
 [system.loadlock]
 "valve.open" = { level = "operator", lower = "operators vent the loadlock between lots" }
 
 [device."gas.mfc1"]
-"mfc.set_flow" = "maintenance"
+"mfc.set_flow" = "engineer"
 ```
 
 - **Keys.** An exact id (`rf.on`), all of one kind (`valve.*`), or one verb
@@ -313,7 +293,9 @@ recipe = "maintenance"    # raise: always fine
   reason, or the file does not load. A typo or a stray edit can therefore
   never open anything up.
 - `all_off` cannot appear in the file. Naming it is an error.
-- An unknown id, kind, verb, tab, system, device, or level is an error.
+- An unknown id, kind, verb, system, device, level, or table is an error.
+  There are no `[tabs]` and no `[groups]` tables (D60, D61); a file that
+  has one is refused.
 - **Errors stop startup** with a message that names the line. Unlike a
   theme, a broken access file is not a warning, because running on the
   defaults could be looser than the site intended.
@@ -333,22 +315,23 @@ One entry per line, JSON, one file per day:
 
 ```json
 {"time":"2026-11-25T20:41:07.512-05:00","kind":"command","seq":4182,
- "user":"j.smith","level":"engineer","source":"vc-operator","tab":"manual",
+ "user":"service","level":"service","source":"vc-operator","tab":"manual",
  "target":"chamber.v1","command":"valve.open","value":null,
  "result":"applied","cycle":1849302}
 {"time":"2026-11-25T20:41:09.020-05:00","kind":"command","seq":4183,
  "user":"","level":"viewer","source":"vc-operator","tab":"alarms",
  "target":"gas.mfc1","command":"mfc.reset","value":null,
- "result":"denied: needs maintenance"}
+ "result":"denied: needs service"}
 {"time":"2026-11-25T20:55:00.004-05:00","kind":"session",
- "user":"j.smith","event":"auto-logout"}
+ "user":"service","event":"auto-logout"}
 ```
 
 - **What is logged.** Every request, whatever its result: `applied`,
   `rejected: <reason>` (by the cyclic task), `refused: <reason>` (by the
-  device's state, before sending), `denied: needs <level>`, `denied: tab`,
+  device's state, before sending), `denied: needs <level>`,
   `denied: queue full`, `no outcome`. Also session events (`login`,
-  `logout`, `auto-logout`, `login failed` with the name tried, never the
+  `logout`, `auto-logout`, `password changed` with the level it was for,
+  `login failed` with the name tried, never the
   password), `policy` entries at startup, and `shutdown`.
 - **Target** is the device name (`<system>.<name>`), the signal name, or
   `tool` for All off. **Value** is in the device's unit.
@@ -390,9 +373,11 @@ A new tab between Alarms and Maintenance, with one subtab in this goal:
 ### Theme tokens
 
 Using the AGENTS.md procedure, in one commit with both built-in themes:
-`size.lock_icon`, and `color.log.denied` defaulting to
-`"{warning.text}"`. The lock and the denied rows must pass the contrast
-check in both themes.
+`color.log.denied`, for a denied, refused, or rejected row in the command
+log, checked for contrast on every panel colour. It is `{warning.text}`
+in the dark theme; in the light theme `warning.text` is 4.2:1 on
+`panel.sunken`, so `log.denied` there is its own `#7a4f00`. The planned
+`size.lock_icon` is not needed: no tab is locked (D61).
 
 ### Tests
 
@@ -408,14 +393,18 @@ check in both themes.
 - Command log: against a temporary directory: one entry per request for
   every result; a day change starts a new file; a failing writer shows
   the warning and commands still go out.
-- Application (`egui_kittest`, both themes): as Viewer, the Manual tab is
-  locked and All off works; as Engineer, Open works and Reset is
-  disabled with "Needs Maintenance"; auto-logout after the idle time
-  closes the tray and returns to Run; the Commands subtab shows a row for
-  each of these.
-- `vc-authd`: the request and reply format and the `SO_PEERCRED` check
-  with a fake authenticator; PAM itself as an ignored test, run on the
-  target with the test accounts.
+- Application (`egui_kittest`, both themes): as Viewer, every tab opens,
+  the tray's commands are disabled with "Needs Service", and All off
+  works; as Process, Reset is disabled, and as Service it works; raw I/O
+  on Maintenance needs Engineer; auto-logout after the idle time leaves
+  the tab and the tray and locks their actions; logging in with a name
+  and a password; the Settings window and its three categories; admin
+  sets a level's password there; the Commands subtab shows a row for
+  each command.
+- Passwords: a level logs in with its own password and only that; one
+  answer for every kind of refusal; hashes are salted and the file is
+  readable only by its owner; Viewer and short passwords are refused; a
+  broken file is reported.
 
 ## Steps
 
@@ -430,8 +419,9 @@ check in both themes.
   back to `/etc/pam.d/other`) run as the station account was refused
   for `vctest-eng` with the correct password; run as root it logged in
   and listed the groups. The limit is real, so the answer is `vc-authd`
-  (D59). The unprivileged login itself is checked through `vc-authd` in
-  5.6.
+  (D59). *Superseded 2026-11-26 by D60:* logins no longer use PAM or
+  Linux accounts, so `vc-authd` was never deployed. The two test
+  accounts on the target are no longer needed.
 - [x] **5.2 Command registry.** `Level`, `CommandId`, `CommandSpec`, the
   table above, `id_of`, the panel and tray using the registry's labels.
   *Check:* the registry tests; the existing panel and operator tests pass
@@ -497,38 +487,72 @@ check in both themes.
   - The ownership check is on the file only, not its directory.
   - Lowerings are printed at startup and listed in the Maintenance tab;
     the `policy` entries in the command log come with the log (5.7).
-- [ ] **5.6 Login and levels.** `vc-authd` (feature `pam`) and its client
-  in the gateway, the dev login, the login dialog on a worker thread, the session in the
-  header, auto-logout, tab levels, disabled commands with their reason,
-  All off in the header, `vc-bench` levels from OS groups, the theme
-  tokens.
+- [x] **5.6 Login and levels.** The password file and `--set-password`,
+  the login dialog on a worker thread, the session in the header,
+  auto-logout, disabled commands with their reason, All off in the
+  header, the Settings window with its Login, Appearance, and Manual
+  canvas categories, password changes for Admin, the same login in
+  `vc-bench`, the theme token.
   *Check:* the application tests above; checked on screen.
+  *Result (2026-11-26):* built, tested, and checked on screen by the
+  operator. First built on 2026-11-25 with PAM, `vc-authd`, Linux
+  groups, tab levels, and a dev login, then redesigned (D60 to D62) and
+  rebuilt; none of that remains. As built:
+  - `vc_gateway::Users` is the password file, and the `Authenticator`
+    the login dialog calls. `Session` is nobody or one level's account.
+    Denials read "Needs Service".
+  - `vc_host::users` picks the file, and `--set-password <level>` (both
+    applications) sets one from the terminal with `rpassword`.
+  - The login dialog (`vc_panel::LoginDialog`) is shared by both
+    applications. The password is overwritten when the check ends;
+    egui's text field may keep its own copy while the dialog is open.
+  - `vc-operator` starts with nobody logged in, on the Manual tab. The
+    header has the tabs, then All off, the session, and Settings.
+  - Buttons in the tray, the Alarms tab, and the Maintenance panel are
+    enabled by `gateway.check`, with the reason on hover. The tray shows
+    Reset only when the device has something to reset, as before. The
+    panel asks about every command it can send once a frame.
+  - The idle time counts from the last pointer or key input, and is the
+    logged-in level's own (D63). `vc-bench` has no idle logout.
+  - Settings changes passwords on the UI thread; a hash takes a few tens
+    of milliseconds. They are not yet logged; `password changed` entries
+    come with the log (5.7), as do logins and logouts.
+  - Tests: nine operator tests for access, login, and Settings (both
+    themes where it matters), five for the password file, and the
+    gateway and `access.toml` tests on the new levels.
+
 - [ ] **5.7 Command log.** The entry format, the writer thread, daily
   files, the log directory, the failure handling.
   *Check:* the command-log tests.
 - [ ] **5.8 Datalog tab.** The tab, the Commands subtab, the filters,
   earlier days.
   *Check:* `egui_kittest`; checked on screen.
-- [ ] **5.9 On the target.** `docs/target-setup.sh install` creates the
-  groups, the PAM service file, `vc-authd` and its socket unit, the log directory,
-  and a commented `/etc/vacuumcore/access.toml`. Run the acceptance
-  criteria with the two test accounts. Results into
-  `docs/target-setup.md`.
+- [ ] **5.9 On the target.** `docs/target-setup.sh install` creates
+  `/var/lib/vacuumcore/` for the password file, the log directory, and a
+  commented `/etc/vacuumcore/access.toml`. Set the passwords and run the
+  acceptance criteria. Results into `docs/target-setup.md`.
   *Check:* the acceptance criteria below.
 
 ## Acceptance criteria
 
 Access:
 
-- With nobody logged in, the station is at Viewer: Run, Alarms, Datalog,
-  and Settings open, the other tabs are locked, and All off works.
-- An Engineer test account logs in with its Linux password, sees its
-  name and level in the header, can open and close a valve from Manual,
-  and sees Reset disabled with "Needs Maintenance".
-- A Maintenance account can open Maintenance and reset a fault.
-- An account in no `vc-*` group cannot log in, and the attempt is logged.
-- After the idle time, the station logs out by itself, closes the tray,
-  and returns to Run.
+- On a new station, `vc-operator --set-password admin` sets the first
+  password; before it, nobody can log in and All off works.
+- With nobody logged in, the station is at Viewer: every tab opens,
+  every device and I/O control is disabled with the level it needs, and
+  All off works.
+- Logging in as `service` with its password shows `Logged in: Service`
+  in the header; a valve opens and closes from Manual and a fault
+  resets; the raw I/O on Maintenance is disabled with "Needs Engineer".
+- Logging in as `engineer` enables the raw I/O.
+- A wrong password, and a level with no password, are refused with the
+  same message, and the attempt is logged.
+- Admin sets another level's password in Settings, and it works at the
+  next login. Nobody below Admin sees the password form.
+- After the level's idle time, the station logs out by itself; the
+  screen stays as it was, with its actions locked. A level set to never
+  stays logged in. Admin changes a level's idle logout in Settings.
 - A lowering in `access.toml` without `lower` stops startup with a
   message naming the line. With `lower`, it is printed at startup, logged,
   and listed in Maintenance.
@@ -554,9 +578,9 @@ Timing and faults:
 
 | Risk | Mitigation |
 |---|---|
-| PAM cannot check other users' passwords from the station account | Confirmed in 5.1; `vc-authd` runs PAM as root, one process per connection (D59) |
-| A root helper widens the attack surface | Socket open only to `vacuumcore`, checked again with `SO_PEERCRED`; does PAM and nothing else; no long-running process |
-| A site locks everyone out (no one in the groups, or a broken `access.toml`) | All off works at Viewer; root can fix the groups or the file; the message names the problem |
+| Someone with a shell on the station replaces the password file | Accepted and written down (D60): levels are for people at the screen. The file is readable only by the station account |
+| The admin password is lost | `--set-password admin` from a terminal on the machine sets a new one |
+| A broken `access.toml` stops the station starting | All off needs no login; the message names the line; root fixes the file |
 | Disk writes for the log disturb the cyclic task | The writer runs on a non-isolated core at normal priority; fsync once a second; the timing run checks it |
-| People share one account, so the log says less than it seems | Not solvable in software; the site's procedures. Auto-logout limits it |
+| One account per level, so the log says which level, not which person | Chosen (D60); the site's procedures cover who had the password. Auto-logout limits a session left open |
 | Logged-in level and the cyclic task disagree for a cycle | The gateway checks against the latest snapshot; the task's outcome is final and is what the log keeps |

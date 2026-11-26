@@ -24,11 +24,8 @@ pub enum Denial {
     /// not have the command.
     #[error("unknown command or target")]
     Unknown,
-    /// The tab it came from needs this level to open.
-    #[error("tab needs {0}")]
-    Tab(Level),
     /// The command needs this level.
-    #[error("needs {0}")]
+    #[error("Needs {0}")]
     Level(Level),
     /// The device refuses it in its current state, as of the latest
     /// snapshot.
@@ -157,14 +154,15 @@ impl Gateway {
 
     /// Whether [`Gateway::submit`] would send `command` now, without
     /// sending or recording it. A button is enabled exactly when this is
-    /// `Ok`. A full queue is found only by sending.
+    /// `Ok`. A full queue is found only by sending. The tab plays no part
+    /// (D61); it is here so `check` and `submit` are called alike.
     pub fn check(
         &self,
         session: &Session,
-        tab: Option<Tab>,
+        _tab: Option<Tab>,
         command: &Command,
     ) -> Result<(), Denial> {
-        self.decide(session, tab, command).map(|_| ())
+        self.decide(session, command).map(|_| ())
     }
 
     /// Check `command` as [`Gateway::check`] does, record it, and put it on
@@ -177,7 +175,7 @@ impl Gateway {
     ) -> Result<u32, Denial> {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
-        let decided = self.decide(session, tab, &command);
+        let decided = self.decide(session, &command);
         let result = match decided {
             Err(denial) => Err(denial),
             Ok(_) => self
@@ -219,23 +217,12 @@ impl Gateway {
         self.records.push_back(record);
     }
 
-    /// The four checks, in order: resolve, tab, level, state. All off
-    /// skips all but the first.
-    fn decide(
-        &self,
-        session: &Session,
-        tab: Option<Tab>,
-        command: &Command,
-    ) -> Result<CommandId, Denial> {
+    /// The three checks, in order: resolve, level, state. All off skips
+    /// all but the first. The tab is recorded, never checked (D61).
+    fn decide(&self, session: &Session, command: &Command) -> Result<CommandId, Denial> {
         let id = id_of(command, self.description()).ok_or(Denial::Unknown)?;
         if id == CommandId::ALL_OFF {
             return Ok(id);
-        }
-        if let Some(tab) = tab {
-            let needs = self.policy.tab_level(tab);
-            if session.level() < needs {
-                return Err(Denial::Tab(needs));
-            }
         }
         let device = match command {
             Command::Device { device, .. } => Some(*device),

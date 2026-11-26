@@ -65,11 +65,11 @@ devices run state machines.
     checks the user's level and the device's state, logs the request, and
     only then queues the command. The cyclic task reports what happened to
     each one.
-  - People log in to `vc-operator` with their Linux account through PAM;
-    their level (Viewer, Operator, Engineer, Maintenance, Admin) comes from
-    their Linux groups. Each command and each tab needs a minimum level.
-    `access.toml` can raise a level, and lower one only with a written
-    reason. All off works at every level.
+  - People log in with a name and a password, one account per level
+    (Operator, Process, Service, Engineer, Admin), kept in VacuumCore's
+    own password file (D60). Every tab is open to everyone; each command
+    needs a minimum level (D61). `access.toml` can raise a level, and
+    lower one only with a written reason. All off works at every level.
   - Every command is logged, and a new **Datalog** tab shows them under a
     **Commands** subtab.
   Plan: [docs/goals/goal-05-access-levels-and-command-log.md](docs/goals/goal-05-access-levels-and-command-log.md)

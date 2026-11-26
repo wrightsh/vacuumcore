@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use vc_api::{CommandId, DeviceId, Level};
 
-/// The operator application's tabs, as far as access goes (D55).
+/// The operator application's tabs, for the record of where a request
+/// came from. Every tab is open to everyone; only actions need a level
+/// (D61).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
     Run,
@@ -44,20 +46,6 @@ impl Tab {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|t| t.name() == name)
     }
-
-    /// The level needed to open the tab when `access.toml` says nothing.
-    pub fn default_level(self) -> Level {
-        match self {
-            Tab::Run | Tab::Alarms | Tab::Datalog | Tab::Settings => Level::Viewer,
-            Tab::Manual => Level::Operator,
-            Tab::Recipe => Level::Engineer,
-            Tab::Maintenance => Level::Maintenance,
-        }
-    }
-
-    fn index(self) -> usize {
-        Self::ALL.iter().position(|t| *t == self).unwrap_or(0)
-    }
 }
 
 /// An `access.toml` entry that sets a level below what would apply
@@ -66,10 +54,10 @@ impl Tab {
 pub struct Lowering {
     /// Line of the entry in the file.
     pub line: usize,
-    /// The table it is in: `tabs`, `commands`, `system.<name>`, or
+    /// The table it is in: `commands`, `system.<name>`, or
     /// `device."<name>"`.
     pub scope: String,
-    /// The tab or command key, as written.
+    /// The command key, as written.
     pub key: String,
     /// The level it sets.
     pub level: Level,
@@ -93,14 +81,11 @@ impl fmt::Display for Lowering {
     }
 }
 
-/// Which level each command and each tab needs, the Linux group of each
-/// level, and the idle time before logout. The code defaults, with what
-/// `access.toml` sets over them.
+/// Which level each command needs, and the idle time before logout. The
+/// code defaults, with what `access.toml` sets over them.
 #[derive(Clone, Debug)]
 pub struct Policy {
-    pub(crate) groups: [String; 5],
     pub(crate) idle_logout: Duration,
-    pub(crate) tabs: [Level; 7],
     /// Levels that differ from the command's default, by device (`None`
     /// for a signal command).
     pub(crate) commands: HashMap<(Option<DeviceId>, CommandId), Level>,
@@ -117,13 +102,11 @@ impl Policy {
     /// Idle time before the station logs out by itself, by default.
     pub const DEFAULT_IDLE_LOGOUT_MIN: u64 = 15;
 
-    /// The code defaults: each command's and each tab's default level,
-    /// groups `vc-viewer` to `vc-admin`, logout after 15 idle minutes.
+    /// The code defaults: each command's default level, logout after 15
+    /// idle minutes.
     pub fn defaults() -> Self {
         Self {
-            groups: Level::ALL.map(|l| format!("vc-{}", l.name())),
             idle_logout: Duration::from_secs(Self::DEFAULT_IDLE_LOGOUT_MIN * 60),
-            tabs: Tab::ALL.map(Tab::default_level),
             commands: HashMap::new(),
             lowerings: Vec::new(),
         }
@@ -139,27 +122,6 @@ impl Policy {
             return *level;
         }
         vc_api::spec(id.as_str()).map_or(Level::Admin, |s| s.default_level)
-    }
-
-    /// The level needed to open `tab`.
-    pub fn tab_level(&self, tab: Tab) -> Level {
-        self.tabs[tab.index()]
-    }
-
-    /// The Linux group that grants `level`.
-    pub fn group(&self, level: Level) -> &str {
-        let n = Level::ALL.iter().position(|l| *l == level).unwrap_or(0);
-        &self.groups[n]
-    }
-
-    /// The level a user in `groups` has: the highest level whose group is
-    /// among them, or `None` for someone who is not a VacuumCore user.
-    pub fn level_of<'a>(&self, groups: impl IntoIterator<Item = &'a str>) -> Option<Level> {
-        let groups: Vec<&str> = groups.into_iter().collect();
-        Level::ALL
-            .into_iter()
-            .rev()
-            .find(|l| groups.contains(&self.group(*l)))
     }
 
     pub fn idle_logout(&self) -> Duration {

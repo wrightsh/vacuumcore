@@ -42,6 +42,31 @@ pub struct Panel {
     notice: Option<String>,
     /// Commands drawn this frame, sent by [`Panel::flush`].
     outbox: Vec<Command>,
+    /// Why each command is not allowed now, from [`Panel::set_access`].
+    access: Access,
+}
+
+/// Why each command the panel can send is not allowed now; `None` where
+/// it is. Empty until [`Panel::set_access`] is called, and then only the
+/// device's own state disables a device command.
+#[derive(Debug, Default)]
+struct Access {
+    /// Per device, per command in its list.
+    devices: Vec<Vec<Option<String>>>,
+    /// Per signal.
+    set_digital: Vec<Option<String>>,
+    toggle: Vec<Option<String>>,
+    set_analog: Vec<Option<String>>,
+}
+
+impl Access {
+    fn device(&self, device: usize, command: usize) -> Option<&str> {
+        self.devices.get(device)?.get(command)?.as_deref()
+    }
+
+    fn signal(list: &[Option<String>], signal: usize) -> Option<&str> {
+        list.get(signal)?.as_deref()
+    }
 }
 
 impl Panel {
@@ -67,7 +92,66 @@ impl Panel {
             snapshot,
             notice: None,
             outbox: Vec::new(),
+            access: Access::default(),
         }
+    }
+
+    /// Ask `check` about every command the panel can send, for this frame:
+    /// `Some(reason)` disables it and shows the reason on hover.
+    pub fn set_access(&mut self, check: impl Fn(&Command) -> Option<String>) {
+        let signal = |n: usize| SignalId(u16::try_from(n).unwrap_or(u16::MAX));
+        let device = |n: usize| DeviceId(u16::try_from(n).unwrap_or(u16::MAX));
+        let d = &self.description;
+        self.access = Access {
+            devices: d
+                .devices
+                .iter()
+                .enumerate()
+                .map(|(n, info)| {
+                    info.commands
+                        .iter()
+                        .map(|c| {
+                            check(&Command::Device {
+                                device: device(n),
+                                command: *c,
+                            })
+                        })
+                        .collect()
+                })
+                .collect(),
+            set_digital: (0..d.signals.len())
+                .map(|n| {
+                    check(&Command::SetDigital {
+                        signal: signal(n),
+                        mode: OutputMode::Manual { on: true },
+                    })
+                })
+                .collect(),
+            toggle: (0..d.signals.len())
+                .map(|n| {
+                    check(&Command::SetDigital {
+                        signal: signal(n),
+                        mode: OutputMode::Toggle {
+                            half_period_cycles: 1,
+                        },
+                    })
+                })
+                .collect(),
+            set_analog: (0..d.signals.len())
+                .map(|n| {
+                    check(&Command::SetAnalog {
+                        signal: signal(n),
+                        value: 0.0,
+                    })
+                })
+                .collect(),
+        };
+    }
+
+    /// [`Panel::set_access`] from `gateway`'s answers for `session` on
+    /// `tab`.
+    pub fn set_access_from(&mut self, gateway: &Gateway, session: &Session, tab: Option<Tab>) {
+        self.set_access(|c| gateway.check(session, tab, c).err().map(|d| d.to_string()));
     }
 
     /// Take the snapshot `gateway` last polled.
@@ -118,6 +202,7 @@ impl Panel {
     ) {
         gateway.poll();
         self.refresh(gateway);
+        self.set_access_from(gateway, session, None);
         if cyclic_stopped {
             self.set_notice("cyclic thread stopped; outputs are off");
         }
@@ -201,8 +286,12 @@ impl Panel {
                     };
                     ui.weak(&text.last);
                     ui.horizontal(|ui| {
-                        for command in &info.commands {
-                            let enabled = status.refusal(*command).is_none();
+                        for (i, command) in info.commands.iter().enumerate() {
+                            let reason: Option<String> = match self.access.devices.is_empty() {
+                                true => status.refusal(*command).map(str::to_owned),
+                                false => self.access.device(n, i).map(str::to_owned),
+                            };
+                            let enabled = reason.is_none();
                             let mut command = *command;
                             if command.value().is_some() {
                                 let own = status.setpoint().unwrap_or(0.0);
@@ -228,7 +317,11 @@ impl Panel {
                             }
                             let button =
                                 Button::new(vc_api::registry::device_label(info.kind, command));
-                            if ui.add_enabled(enabled, button).clicked()
+                            let mut response = ui.add_enabled(enabled, button);
+                            if let Some(reason) = &reason {
+                                response = response.on_disabled_hover_text(reason);
+                            }
+                            if response.clicked()
                                 && let Ok(id) = u16::try_from(n)
                             {
                                 if let Some(slot) = self.device_values.get_mut(n) {
@@ -399,10 +492,17 @@ impl Panel {
             OutputMode::Manual { on } => Some(on),
             OutputMode::Toggle { .. } => None,
         };
+        let set = Access::signal(&self.access.set_digital, signal).map(str::to_owned);
+        let toggle = Access::signal(&self.access.toggle, signal).map(str::to_owned);
+        let hover = |r: Response, reason: &Option<String>| match reason {
+            Some(reason) => r.on_disabled_hover_text(reason),
+            None => r,
+        };
         let text = if manual_on == Some(true) { "On" } else { "Off" };
         let button =
             Button::selectable(manual_on == Some(true), text).min_size(Vec2::new(44.0, 0.0));
-        if ui.add_enabled(manual_on.is_some(), button).clicked() {
+        let response = ui.add_enabled(manual_on.is_some() && set.is_none(), button);
+        if hover(response, &set).clicked() {
             let on = !manual_on.unwrap_or(false);
             self.send(Command::SetDigital {
                 signal: id,
@@ -412,21 +512,21 @@ impl Panel {
 
         // Mode selector. Leaving toggle mode turns the output off.
         ui.horizontal(|ui| {
-            if ui
-                .add(Button::selectable(manual_on.is_some(), "Manual"))
-                .clicked()
-                && manual_on.is_none()
-            {
+            let manual = ui.add_enabled(
+                set.is_none(),
+                Button::selectable(manual_on.is_some(), "Manual"),
+            );
+            if hover(manual, &set).clicked() && manual_on.is_none() {
                 self.send(Command::SetDigital {
                     signal: id,
                     mode: OutputMode::Manual { on: false },
                 });
             }
-            if ui
-                .add(Button::selectable(manual_on.is_none(), "Toggle"))
-                .clicked()
-                && manual_on.is_some()
-            {
+            let toggling = ui.add_enabled(
+                toggle.is_none(),
+                Button::selectable(manual_on.is_none(), "Toggle"),
+            );
+            if hover(toggling, &toggle).clicked() && manual_on.is_some() {
                 self.send(Command::SetDigital {
                     signal: id,
                     mode: setting.mode(),
@@ -442,7 +542,7 @@ impl Panel {
             .speed(0.1)
             .max_decimals(2)
             .suffix(" Hz");
-        if ui.add(field).changed() {
+        if ui.add_enabled(toggle.is_none(), field).changed() {
             let new = toggle::setting_limited(self.requested_hz[signal], self.cycle_rate_hz, limit);
             if let OutputMode::Toggle { half_period_cycles } = mode
                 && half_period_cycles != new.half_period_cycles
@@ -473,7 +573,12 @@ impl Panel {
         let slider = Slider::new(&mut value, lo..=hi)
             .suffix(suffix(&unit))
             .max_decimals(3);
-        if ui.add(slider).changed() {
+        let reason = Access::signal(&self.access.set_analog, signal).map(str::to_owned);
+        let mut response = ui.add_enabled(reason.is_none(), slider);
+        if let Some(reason) = &reason {
+            response = response.on_disabled_hover_text(reason);
+        }
+        if response.changed() {
             self.set_analog(id, value);
         }
         ui.label(value_text(actual, &unit));
@@ -761,7 +866,7 @@ mod tests {
                     "test",
                     cycle_rate_hz,
                 ),
-                session: Session::dev("test", vc_api::Level::Maintenance),
+                session: Session::login(vc_api::Level::Admin),
                 _runner: runner,
                 label,
             }

@@ -11,12 +11,14 @@ mod args;
 mod backend;
 mod load;
 mod signals;
+mod users;
 
 pub use access::{TARGET_ACCESS_FILE, load_policy};
 pub use args::{Backend, COMMON_USAGE, CommonArgs};
 pub use backend::open_backend;
 pub use load::{BuiltInTool, Tool, load_catalogue, load_tool};
 pub use signals::exit_on_signal;
+pub use users::{TARGET_USERS_FILE, config_dir, set_password_command, users};
 
 use vc_config::ResolvedBus;
 use vc_rt::{RtConfig, RunnerConfig};

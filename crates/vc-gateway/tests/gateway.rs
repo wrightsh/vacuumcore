@@ -86,8 +86,8 @@ fn each_level_is_allowed_what_its_default_levels_allow() {
     let r = rig(16);
     let free = r.signal("do.ch2");
     let cases = [
-        (device(DeviceCommand::Open), Level::Engineer),
-        (digital(free, true), Level::Maintenance),
+        (device(DeviceCommand::Open), Level::Service),
+        (digital(free, true), Level::Engineer),
         (
             Command::SetDigital {
                 signal: free,
@@ -95,18 +95,18 @@ fn each_level_is_allowed_what_its_default_levels_allow() {
                     half_period_cycles: 5,
                 },
             },
-            Level::Maintenance,
+            Level::Engineer,
         ),
         (
             Command::SetAnalog {
                 signal: r.signal("ao.ch1.value"),
                 value: 1.0,
             },
-            Level::Maintenance,
+            Level::Engineer,
         ),
     ];
     for level in Level::ALL {
-        let session = Session::dev("t", level);
+        let session = Session::login(level);
         for (command, needs) in cases {
             let got = r.gateway.check(&session, None, &command);
             let want = if level >= needs {
@@ -116,14 +116,14 @@ fn each_level_is_allowed_what_its_default_levels_allow() {
             };
             assert_eq!(got, want, "{level:?} {command:?}");
         }
-        // Reset needs Maintenance; above that, the valve's state refuses it.
+        // Reset needs Service; from there, the valve's state refuses it.
         let reset = r
             .gateway
             .check(&session, None, &device(DeviceCommand::Reset));
-        if level >= Level::Maintenance {
+        if level >= Level::Service {
             assert_eq!(reset, Err(Denial::Refused("not in fault")));
         } else {
-            assert_eq!(reset, Err(Denial::Level(Level::Maintenance)));
+            assert_eq!(reset, Err(Denial::Level(Level::Service)));
         }
     }
 }
@@ -132,7 +132,7 @@ fn each_level_is_allowed_what_its_default_levels_allow() {
 fn all_off_is_allowed_at_every_level_and_tab_with_nobody_logged_in() {
     let mut r = rig(64);
     let mut sessions = vec![Session::nobody()];
-    sessions.extend(Level::ALL.map(|l| Session::dev("t", l)));
+    sessions.extend(Level::ALL.into_iter().skip(1).map(Session::login));
     for session in &sessions {
         for tab in Tab::ALL.map(Some).into_iter().chain([None]) {
             assert_eq!(r.gateway.check(session, tab, &Command::AllOff), Ok(()));
@@ -155,21 +155,20 @@ fn all_off_is_allowed_at_every_level_and_tab_with_nobody_logged_in() {
 }
 
 #[test]
-fn a_tab_the_session_cannot_open_denies_its_commands() {
+fn the_tab_is_recorded_and_never_checked() {
     let r = rig(16);
-    let operator = Session::dev("o", Level::Operator);
     let open = device(DeviceCommand::Open);
-    let engineer = Session::dev("e", Level::Engineer);
-    assert_eq!(
-        r.gateway.check(&engineer, Some(Tab::Maintenance), &open),
-        Err(Denial::Tab(Level::Maintenance))
-    );
-    // Opening a tab does not grant its commands.
-    assert_eq!(
-        r.gateway.check(&operator, Some(Tab::Manual), &open),
-        Err(Denial::Level(Level::Engineer))
-    );
-    assert_eq!(r.gateway.check(&engineer, Some(Tab::Manual), &open), Ok(()));
+    for tab in Tab::ALL.map(Some).into_iter().chain([None]) {
+        assert_eq!(
+            r.gateway.check(&Session::login(Level::Process), tab, &open),
+            Err(Denial::Level(Level::Service)),
+            "{tab:?}"
+        );
+        assert_eq!(
+            r.gateway.check(&Session::login(Level::Service), tab, &open),
+            Ok(())
+        );
+    }
 }
 
 #[test]
@@ -190,7 +189,7 @@ fn check_and_submit_agree_on_every_command_and_level() {
         digital(r.signal("do.ch1"), true),
     ];
     let mut sessions = vec![Session::nobody()];
-    sessions.extend(Level::ALL.map(|l| Session::dev("t", l)));
+    sessions.extend(Level::ALL.into_iter().skip(1).map(Session::login));
     for session in &sessions {
         for tab in [None, Some(Tab::Manual), Some(Tab::Maintenance)] {
             for command in commands {
@@ -212,12 +211,12 @@ fn check_and_submit_agree_on_every_command_and_level() {
 #[test]
 fn records_get_the_cyclic_tasks_outcome() {
     let mut r = rig(16);
-    let maintenance = Session::dev("m", Level::Maintenance);
+    let engineer = Session::login(Level::Engineer);
 
     let seq = r
         .gateway
         .submit(
-            &maintenance,
+            &engineer,
             Some(Tab::Maintenance),
             device(DeviceCommand::Open),
         )
@@ -229,7 +228,7 @@ fn records_get_the_cyclic_tasks_outcome() {
     assert_eq!(record.command.map(CommandId::as_str), Some("valve.open"));
     assert_eq!(
         (record.user.as_str(), record.level),
-        ("m", Level::Maintenance)
+        ("engineer", Level::Engineer)
     );
     assert_eq!(record.tab, Some(Tab::Maintenance));
     assert!(matches!(
@@ -239,7 +238,7 @@ fn records_get_the_cyclic_tasks_outcome() {
 
     // The gateway does not know who owns an output; the task does.
     r.gateway
-        .submit(&maintenance, None, digital(r.signal("do.ch1"), true))
+        .submit(&engineer, None, digital(r.signal("do.ch1"), true))
         .unwrap();
     r.cycles(1);
     let record = r.gateway.records().back().unwrap();
@@ -258,7 +257,7 @@ fn denied_requests_are_recorded_and_not_sent() {
     assert_eq!(
         r.gateway
             .submit(&viewer, Some(Tab::Manual), device(DeviceCommand::Open)),
-        Err(Denial::Tab(Level::Operator))
+        Err(Denial::Level(Level::Service))
     );
     let unknown = Command::Device {
         device: DeviceId(99),
@@ -266,7 +265,7 @@ fn denied_requests_are_recorded_and_not_sent() {
     };
     assert_eq!(
         r.gateway
-            .submit(&Session::dev("a", Level::Admin), None, unknown),
+            .submit(&Session::login(Level::Admin), None, unknown),
         Err(Denial::Unknown)
     );
     r.cycles(2);
@@ -274,7 +273,7 @@ fn denied_requests_are_recorded_and_not_sent() {
     assert_eq!(records.len(), 2);
     assert_eq!(
         records[0].result,
-        RecordResult::Denied(Denial::Tab(Level::Operator))
+        RecordResult::Denied(Denial::Level(Level::Service))
     );
     assert_eq!(records[1].command, None);
     assert_eq!(records[1].target, "device 99");
@@ -290,7 +289,7 @@ fn denied_requests_are_recorded_and_not_sent() {
 #[test]
 fn a_full_queue_is_a_denial() {
     let mut r = rig(1);
-    let admin = Session::dev("a", Level::Admin);
+    let admin = Session::login(Level::Admin);
     let free = r.signal("do.ch2");
     assert!(r.gateway.submit(&admin, None, digital(free, true)).is_ok());
     assert_eq!(
@@ -303,7 +302,7 @@ fn a_full_queue_is_a_denial() {
 #[test]
 fn a_lost_outcome_becomes_no_outcome() {
     let mut r = rig(16);
-    let admin = Session::dev("a", Level::Admin);
+    let admin = Session::login(Level::Admin);
     r.gateway
         .submit(&admin, None, digital(r.signal("do.ch2"), true))
         .unwrap();
@@ -335,7 +334,7 @@ fn a_toggle_is_recorded_as_its_frequency() {
         },
     };
     r.gateway
-        .submit(&Session::dev("m", Level::Maintenance), None, toggle)
+        .submit(&Session::login(Level::Engineer), None, toggle)
         .unwrap();
     let record = r.gateway.records().back().unwrap();
     assert_eq!(record.command.map(CommandId::as_str), Some("io.toggle"));

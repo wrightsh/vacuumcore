@@ -13,6 +13,7 @@ igh = ["dep:vc-ethercat", "vc-ethercat/igh"]
 
 [dependencies]
 anyhow.workspace = true
+rpassword.workspace = true
 signal-hook.workspace = true
 vc-api.workspace = true
 vc-config.workspace = true

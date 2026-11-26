@@ -763,7 +763,7 @@ Rejected: it would put strings and users into the real-time code for no
 gain, since every request already passes through the non-real-time side.
 
 **D54 (2026-11-25) — People log in with Linux accounts through PAM; their
-level comes from Linux groups (Goal 5).** Five levels, Viewer < Operator <
+level comes from Linux groups (Goal 5).** *Superseded by D60.* Five levels, Viewer < Operator <
 Engineer < Maintenance < Admin, from the groups `vc-viewer` … `vc-admin`;
 the highest wins, and a user in none cannot log in. PAM has its own
 service file, `/etc/pam.d/vacuumcore`, and groups are read through NSS,
@@ -778,7 +778,7 @@ and password rules and is less to build. How an unprivileged process
 checks another user's password is D59.
 
 **D55 (2026-11-25) — Levels per command and per tab; All off always
-(Goal 5).** Each command needs a minimum level, and each tab needs a level
+(Goal 5).** *Tab levels, the default levels, and the safe-state rule superseded by D61; All off stands.* Each command needs a minimum level, and each tab needs a level
 to open (defaults: Run, Alarms, Datalog, and Settings at Viewer, Manual at
 Operator, Recipe at Engineer, Maintenance at Maintenance). Opening a tab does not
 grant its commands. A locked tab is greyed with the level it needs, not
@@ -789,7 +789,7 @@ allowed at every level and with nobody logged in, cannot be named in
 levels are an operational control, not a safety function.
 
 **D56 (2026-11-25) — `access.toml` raises freely and lowers only with a
-reason (Goal 5).** The file can set levels for tabs and for commands, by
+reason (Goal 5).** *Its `[tabs]` and `[groups]` tables are gone (D60, D61); the rest stands.* The file can set levels for tabs and for commands, by
 exact id, `kind.*`, or `*.verb`, at the scopes `commands`, `system`, and
 `device`; the most specific wins. An entry that gives a lower level than
 would apply without it must be written as `{ level = …, lower = "<reason>" }`,
@@ -826,7 +826,7 @@ there. All off from an agent is accepted, like All off from anyone. Every
 agent request is logged with the agent's name and the confirming person.
 
 **D59 (2026-11-25) — Logins are checked by `vc-authd`, a socket-activated
-root helper (Goal 5).** Closes Q7. Step 5.1 confirmed on the target that
+root helper (Goal 5).** *Superseded by D60: `vc-authd` was built and then removed.* Closes Q7. Step 5.1 confirmed on the target that
 the station account cannot check another user's password through PAM
 (`unix_chkpwd` allows only the caller's own), and that root can. A small
 helper, `vc-authd`, is started by systemd for each connection on
@@ -838,6 +838,51 @@ considered: the station account in the `shadow` group. Rejected: it would
 let the operator's process, and anything that compromises it, read every
 password hash on the machine. The helper is less to trust, and Goal 8's
 service uses it unchanged.
+
+**D60 (2026-11-26) — Login is VacuumCore's own: six levels, one account
+per level, passwords in our own file (Goal 5).** Supersedes D54 and D59.
+The levels are Viewer < Operator < Process < Service < Engineer < Admin.
+Viewer is the logged-out state. Each other level has one account, named
+after it, so the login screen has a name and a password and the name
+sets the level. Passwords are Argon2id hashes in a TOML file that
+VacuumCore writes (`/var/lib/vacuumcore/users.toml` on the target). The
+first is set from a terminal with `--set-password <level>`; after that
+Admin sets each level's in Settings. `vc-bench` logs in the same way.
+PAM, `vc-authd`, the `vc-*` Linux groups, `nix`, and the dev login are
+removed. Consequences accepted: the command log names a level, not a
+person; and the file is no defence against someone with a shell on the
+station, because the station account writes it. Access levels remain an
+operational control, not a safety function.
+
+**D61 (2026-11-26) — Every tab is always visible; only actions are
+locked (Goal 5).** Supersedes the tab levels of D55. Anyone, logged in or
+not, can open every tab and see what it shows. Each action needs its
+command's level, and a control the session may not use is greyed with
+the level it needs. What the levels are for: Operator runs the tool from
+the Run tab; Process adds what recipe editing needs; Service has every
+device control on the Manual tab and resets faults; Engineer controls
+the I/O directly; Admin changes the tool's definition and the passwords.
+So every device command and every reset defaults to Service and the raw
+I/O commands to Engineer; the other levels get their commands as the Run
+tab, recipes, and tool editing are built. The rule that a command
+towards the safe state defaults one level lower is dropped; All off
+stays open to everyone. `access.toml` loses `[tabs]`, and the gateway
+records the tab a request came from without checking it.
+
+**D62 (2026-11-26) — Settings is a window with categories (Goal 5).** The
+Settings menu becomes a window opened from the header, with a panel on
+the left for its categories: Login (the session, and for Admin the
+passwords), Appearance (themes), and Manual canvas (pressure and MFC
+display). New settings get a category rather than a longer menu.
+
+**D63 (2026-11-26) — Idle logout is set per level (Goal 5).** Each level
+has its own idle logout, on with a number of minutes or off, kept beside
+its password in the password file and set by Admin in Settings. A service
+engineer working inside the tool should not be logged out after the time
+that suits an operator's station. A level with nothing set uses
+`idle_logout_min` from `access.toml`, which becomes the default rather
+than the one setting. A change applies at once to a session of that
+level.
 
 ## Open
 
