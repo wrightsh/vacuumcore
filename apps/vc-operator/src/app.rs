@@ -502,6 +502,16 @@ impl eframe::App for OperatorApp {
         if let Some(runner) = self.runner.take() {
             let _ = runner.stop();
         }
+        // The timing of the whole run, for the record, as `vc-bench` prints.
+        let (t, cycles) = (self.snapshot.timing, self.snapshot.cycle);
+        println!(
+            "{cycles} cycles: period min {} / mean {} / max {} µs, max latency {} µs, overruns {}",
+            t.period_min_ns / 1000,
+            t.period_mean_ns / 1000,
+            t.period_max_ns / 1000,
+            t.latency_max_ns / 1000,
+            t.overruns
+        );
     }
 }
 

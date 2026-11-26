@@ -723,9 +723,14 @@ goal.
   signal list from 4.1.
   *Check:* unit tests for every state and fault; RF is off in every
   fault and on every exit path; bench check.
-- [ ] **4.11 On the target.** Run `vc-operator` on the bench machine with
-  `--rt`. Pop a system out into its own window. Results into
-  `docs/target-setup.md`.
+- [x] **4.11 On the target.** Run `vc-operator` on the bench machine with
+  `--rt`, with the bench as a small tool (`configs/bench-mfc.toml` and
+  `configs/bench-tool-devices.toml`). Results into `docs/target-setup.md`.
+  Pop-out windows were dropped here (D49). Accepted 2026-11-25 with the
+  timing criterion **not met**: 230 µs against 200 µs, 0 overruns. The
+  bench panel did no worse (267 µs), so the operator is not the cause; the
+  spikes and two bus losses followed the desktop waking. More testing is
+  owed: see "Follow-up after Goal 4" below.
   *Check:* the acceptance criteria below.
 
 ## Acceptance criteria
@@ -764,10 +769,31 @@ Theme:
 
 Timing and faults:
 
-- The Goal 1 timing criteria hold on the target with `vc-operator`
-  running and the Manual tab visible.
+- On the target, with `vc-operator --backend igh --rt` running and the
+  Manual tab visible, the 10 ms cycle holds for 30 minutes under
+  `stress-ng --cpu 2 --io 1 --vm 1`: zero overruns and a maximum wake-up
+  latency under 200 µs (D49; Goal 1 asked for an hour under 100 µs from
+  the bench panel).
 - Closing the application, `kill -9`, and a cable pull leave every output
   off, as in Goals 2 and 3.
+
+## Follow-up after Goal 4
+
+Left open when step 4.11 was accepted (D50); details in
+`docs/target-setup.md`, "The operator on the target":
+
+- Repeat the 30-minute operator run with screen locking and blanking off
+  and nobody at the machine, to see whether the 200 µs criterion holds
+  without the desktop waking.
+- Find what stalls the machine when the desktop wakes (display, graphics
+  driver, or firmware power management), since it can drop the bus.
+- Make the EtherCAT reply path robust under load: move the network card's
+  interrupt to an isolated core at a higher priority, or build IgH's native
+  igb driver for this kernel. Clear the terminals' error counters
+  (`ethercat crc`) and watch them during a run.
+- `--rt` alone pins the cyclic thread to core 3, the J1900's isolated core;
+  this machine needs `--rt-cpu 2`. Make the default fit the target, or
+  require the core.
 
 ## Settled in step 4.1 (D34)
 

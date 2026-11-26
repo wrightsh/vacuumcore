@@ -42,7 +42,8 @@ devices run state machines.
     in this goal and Alarms lists current device faults; Run and Recipe
     are placeholders until the goals that fill them.
   - **Manual** is a graphic of the tool. Each system has its own subtab or
-    window. Each device is one clickable icon that changes with its state.
+    window (pop-out windows were dropped in 4.11; see Goal 7). Each device
+    is one clickable icon that changes with its state.
     Clicking it opens a tray on the right with the device's commands, its
     state, and its timing.
   - **Themes.** The application is drawn from semantic design tokens:
@@ -69,6 +70,9 @@ devices run state machines.
 - **Goal 7 — Split into service and client.** VacuumCore becomes a
   headless daemon under systemd. The operator application and the bench
   panel become clients over the API they already use in-process.
+  Pop-out system windows, dropped from Goal 4 step 4.11 because the target
+  has one screen, can come back here if a multi-screen tool needs them:
+  with separate clients, a second window can simply be a second client.
 
 ## How to follow along
 

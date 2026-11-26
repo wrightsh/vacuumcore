@@ -702,6 +702,33 @@ step 4.10).** At the operator's request:
 - `SetMode` appears in a device's commands only when its regulation is
   selectable. The cyclic task's device record grew to three outputs.
 
+**D49 (2026-11-25) — Goal 4 on the target (step 4.11).** Settled with the
+operator:
+- Pop-out system windows are dropped from Goal 4. The target has one
+  screen, and subtabs serve it. The idea moves to the Goal 7 sketch in
+  `ROADMAP.md`, where a second window can be a second client.
+- The on-target check runs the bench as a small tool: the valve, gauge,
+  MFC, and turbo pump in one device file (`configs/bench-tool-devices.toml`
+  on `configs/bench-mfc.toml`), their other sides played from the
+  Maintenance tab. The RF generator is left out because it needs `ao.ch1`
+  as the MFC does.
+- Goal 4's timing criterion: 30 minutes under `stress-ng --cpu 2 --io 1
+  --vm 1` with the operator running and the Manual tab visible, zero
+  overruns and a maximum wake-up latency under 200 µs. Goal 1's figure,
+  an hour under 100 µs, was for the much lighter bench panel.
+- `vc-operator` prints the run's timing when it closes, as `vc-bench`
+  does.
+
+**D50 (2026-11-25) — Step 4.11 accepted with timing work left.** At the
+operator's request, Goal 4 closes with its timing criterion (D49) not met:
+the operator reached 230 µs maximum latency over 30 minutes under load,
+against 200 µs, with zero overruns. The bench panel on the same core,
+files, and load reached 267 µs, so the operator is not the cause; the
+spikes, and the bus losses seen in two runs, came when the desktop woke.
+In every bus loss the outputs went to their safe values and stayed there,
+as specified. The follow-up list is in the Goal 4 document, "Follow-up
+after Goal 4", and must be done before VacuumCore drives real equipment.
+
 ## Open
 
 - **Q4 — API transport for Goal 7.** Unix socket with a compact binary

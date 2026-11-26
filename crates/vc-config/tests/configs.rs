@@ -165,6 +165,17 @@ fn the_bench_device_file_resolves_against_the_bench() {
 }
 
 #[test]
+fn the_bench_tool_file_resolves_on_the_mfc_bus() {
+    let bus = load("bench-mfc.toml");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs/bench-tool-devices.toml");
+    let text = std::fs::read_to_string(path).expect("read the device file");
+    let devices =
+        vc_config::resolve_devices("bench-tool-devices.toml", &text, &bus).expect("devices");
+    let names: Vec<_> = devices.devices.iter().map(|d| d.full_name()).collect();
+    assert_eq!(names, ["bench.v1", "bench.g1", "bench.mfc1", "bench.tmp1"]);
+}
+
+#[test]
 fn the_mfc_file_scales_both_ends_of_the_loopback_in_sccm() {
     let (bench, mfc) = (load("bench.toml"), load("bench-mfc.toml"));
     assert_eq!(bench.signals.len(), mfc.signals.len());

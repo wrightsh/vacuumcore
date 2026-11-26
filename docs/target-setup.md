@@ -691,6 +691,66 @@ files, RF on through the Devices row with `relay.ch1` and `relay.ch2`
 closed, then `pkill -9 vc-bench`. The `do.ch5` LED went off and the meter
 on `ao.ch1` went to 0 V, as the EL2008 and EL4002 watchdogs require.
 
+### The operator on the target (Goal 4 step 4.11)
+
+2026-11-25, Debian 13 machine (`isolcpus=2,8`). `vc-operator` on the real
+bus with the bench as a small tool: `configs/bench-mfc.toml` with
+`configs/bench-tool-devices.toml` (a valve, a gauge, an MFC, and a turbo
+pump in one "Bench" subtab). The Manual tab was showing throughout, and
+`stress-ng --cpu 2 --io 1 --vm 1 --timeout 1800` ran beside it. The
+criterion (D49): zero overruns and a maximum latency under 200 µs over 30
+minutes.
+
+```
+cargo run --release -p vc-operator --features igh -- --backend igh --rt \
+    --rt-cpu 2 --config configs/bench-mfc.toml \
+    --devices configs/bench-tool-devices.toml
+```
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns | Bus losses |
+|---|---|---|---|---|---|---|
+| 1 | 3, not isolated (plain `--rt`, by mistake) | 174 970 | 9771 / 9999 / 10279 | 294 µs | 0 | 2 |
+| 2 | 2, isolated (`--rt-cpu 2`) | 196 829 | 9773 / 9999 / 10227 | 230 µs | 0 | 0 |
+| 3: `vc-bench` instead, same files and load | 2, isolated | 179 353 | 9747 / 9999 / 10256 | 267 µs | 0 | 1 |
+
+- **Run 2 misses the latency criterion,** 230 µs against 200 µs, with no
+  overruns and no bus losses. On this machine `cyclictest` alone reached
+  138 µs under load (above). No `vc-bench` soak has been run on this
+  machine, so how much the operator's GUI adds is not known. The 26 to 96 µs
+  bench-panel results above are from the J1900. One candidate is the GUI
+  and the cyclic thread sharing a process: memory the GUI frees makes the
+  kernel interrupt every core the process runs on, the isolated one
+  included. Goal 7 separates them. Not measured.
+- **Run 3 shows the operator's GUI is not what adds the latency:** the
+  much lighter bench panel did no better. Its window showed about 150 µs
+  for most of the half hour; the maximum went to about 250 µs when the
+  operator unlocked the screen. Its one bus loss came just before the
+  window was closed, after that unlock, and run 1's first loss came as the
+  operator sat back down. So waking the desktop (the display, the graphics
+  driver, or firmware power management) appears to stall the machine
+  briefly, the isolated core included. Not investigated. To separate it,
+  repeat a run with screen locking and blanking off and nobody at the
+  machine.
+- **`--rt` alone pins the cyclic thread to core 3,** the isolated core on
+  the J1900. On this machine that is an ordinary core; use `--rt-cpu 2`.
+- **Run 1 lost the bus twice** with the operator idle, about 14 minutes
+  apart. Every output went to its safe value and the devices faulted, as
+  specified; the bus came back by itself with the outputs still off. The
+  master reported 0 lost frames throughout, so frames came back late, not
+  lost: three cycles in a row without a complete exchange count as a loss.
+  The likely path: the master uses the generic driver (`ec_generic` over
+  `igb` on `enp1s0`, an Intel I210), so replies go through the Linux
+  network stack, and the card's interrupts are all on CPU 0 at FIFO 50,
+  among the `stress-ng` load. Run 2, with the cyclic thread on the
+  isolated core, lost nothing. Not proven. Options, none tried: move the
+  card's interrupt to an isolated core and raise its priority, or build
+  IgH's native igb driver for this kernel.
+- `ethercat crc` during run 1 showed saturated (255) error counters on the
+  EK1100's ports 0 and 1 and the EL3314's port 1, with forwarded errors
+  downstream. The counters accumulate from power-up and probably include
+  the cable pulls of Goals 2 and 3, so they say nothing about today. Clear
+  them and watch them during a run before reading anything into them.
+
 ### Open issue: rare segfault at panel startup
 
 2026-11-17: `vc-bench --backend igh --rt` crashed with "Segmentation
