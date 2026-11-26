@@ -10,7 +10,5 @@
 mod devices;
 mod panel;
 
-pub use devices::{
-    DeviceText, PressureDisplay, command_label, flow_text, text as device_text, value_text,
-};
+pub use devices::{DeviceText, PressureDisplay, flow_text, text as device_text, value_text};
 pub use panel::{Panel, bus_text, slave_text};

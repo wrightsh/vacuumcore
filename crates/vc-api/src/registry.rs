@@ -1,0 +1,489 @@
+//! The command registry: a stable id, a label, and a default access level
+//! for every command (D52).
+//!
+//! The tray, the panel, the command log, and later `vc-cli` and the MCP
+//! server take their names from here. Ids name the kind and the verb
+//! (`valve.open`), not the device; the device is the command's target.
+//! The registry is static data: nothing in it allocates, and the cyclic
+//! task never uses it.
+
+use std::fmt;
+
+use vc_device::RfMode;
+
+use crate::{Command, DeviceCommand, DeviceKind, IoDescription, OutputMode, SignalKind};
+
+/// Who may do what. Ordered: each level can do everything the levels
+/// below it can.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Level {
+    Viewer,
+    Operator,
+    Engineer,
+    Maintenance,
+    Admin,
+}
+
+impl Level {
+    /// Every level, lowest first.
+    pub const ALL: [Level; 5] = [
+        Level::Viewer,
+        Level::Operator,
+        Level::Engineer,
+        Level::Maintenance,
+        Level::Admin,
+    ];
+
+    /// The name used in `access.toml` and in the command log.
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Viewer => "viewer",
+            Level::Operator => "operator",
+            Level::Engineer => "engineer",
+            Level::Maintenance => "maintenance",
+            Level::Admin => "admin",
+        }
+    }
+
+    /// The name shown on screen, as in "Needs Engineer".
+    pub fn label(self) -> &'static str {
+        match self {
+            Level::Viewer => "Viewer",
+            Level::Operator => "Operator",
+            Level::Engineer => "Engineer",
+            Level::Maintenance => "Maintenance",
+            Level::Admin => "Admin",
+        }
+    }
+
+    /// The level called `name` (see [`Level::name`]).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.name() == name)
+    }
+}
+
+impl fmt::Display for Level {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// A command's stable name, such as `valve.open`. Every id other than
+/// [`CommandId::ALL_OFF`] is `<kind>.<verb>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CommandId(&'static str);
+
+impl CommandId {
+    /// Every output to its safe value. Allowed at every level; it cannot
+    /// be named in `access.toml` (D55).
+    pub const ALL_OFF: CommandId = CommandId("all_off");
+
+    pub fn as_str(self) -> &'static str {
+        self.0
+    }
+
+    /// The part before the dot: `valve` for `valve.open`, `None` for
+    /// `all_off`.
+    pub fn kind(self) -> Option<&'static str> {
+        self.0.split_once('.').map(|(kind, _)| kind)
+    }
+
+    /// The part after the dot: `open` for `valve.open`, `None` for
+    /// `all_off`.
+    pub fn verb(self) -> Option<&'static str> {
+        self.0.split_once('.').map(|(_, verb)| verb)
+    }
+}
+
+impl fmt::Display for CommandId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+/// What a command acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// The whole tool.
+    Tool,
+    /// One output signal of this kind.
+    Signal(SignalKind),
+    /// One device of this kind.
+    Device(DeviceKind),
+}
+
+/// The parameter a command takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Param {
+    /// A number in the target's unit.
+    Number,
+}
+
+/// Everything the registry knows about one command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandSpec {
+    pub id: CommandId,
+    /// Button text.
+    pub label: &'static str,
+    pub target: Target,
+    pub param: Option<Param>,
+    /// The level needed when `access.toml` says nothing about it.
+    pub default_level: Level,
+}
+
+impl CommandSpec {
+    /// The kind name used in ids for devices of `kind`, or `None` for a
+    /// kind with no commands.
+    pub fn kind_name(kind: DeviceKind) -> Option<&'static str> {
+        match kind {
+            DeviceKind::TwoPosition => Some("two_position"),
+            DeviceKind::Valve => Some("valve"),
+            DeviceKind::Gauge => None,
+            DeviceKind::Mfc => Some("mfc"),
+            DeviceKind::TurboPump => Some("turbo"),
+            DeviceKind::RfGenerator => Some("rf"),
+        }
+    }
+}
+
+const fn entry(
+    id: &'static str,
+    label: &'static str,
+    target: Target,
+    param: Option<Param>,
+    default_level: Level,
+) -> CommandSpec {
+    CommandSpec {
+        id: CommandId(id),
+        label,
+        target,
+        param,
+        default_level,
+    }
+}
+
+use DeviceKind as K;
+use Level as L;
+use Target::{Device as D, Signal as S};
+
+const NUM: Option<Param> = Some(Param::Number);
+
+static SPECS: &[CommandSpec] = &[
+    entry("all_off", "All off", Target::Tool, None, L::Viewer),
+    entry(
+        "io.set_digital",
+        "Set output",
+        S(SignalKind::Digital),
+        None,
+        L::Maintenance,
+    ),
+    entry(
+        "io.toggle",
+        "Toggle",
+        S(SignalKind::Digital),
+        None,
+        L::Maintenance,
+    ),
+    entry(
+        "io.set_analog",
+        "Set value",
+        S(SignalKind::Analog),
+        NUM,
+        L::Maintenance,
+    ),
+    entry(
+        "two_position.actuate",
+        "Actuate",
+        D(K::TwoPosition),
+        None,
+        L::Engineer,
+    ),
+    entry(
+        "two_position.return",
+        "Return",
+        D(K::TwoPosition),
+        None,
+        L::Engineer,
+    ),
+    entry(
+        "two_position.reset",
+        "Reset",
+        D(K::TwoPosition),
+        None,
+        L::Maintenance,
+    ),
+    entry("valve.open", "Open", D(K::Valve), None, L::Engineer),
+    entry("valve.close", "Close", D(K::Valve), None, L::Engineer),
+    entry("valve.reset", "Reset", D(K::Valve), None, L::Maintenance),
+    entry("mfc.set_flow", "Set flow", D(K::Mfc), NUM, L::Engineer),
+    entry("mfc.reset", "Reset", D(K::Mfc), None, L::Maintenance),
+    entry("turbo.start", "Start", D(K::TurboPump), None, L::Engineer),
+    // Towards the safe state: one level below Start (D55).
+    entry("turbo.stop", "Stop", D(K::TurboPump), None, L::Operator),
+    entry(
+        "turbo.reset",
+        "Reset",
+        D(K::TurboPump),
+        None,
+        L::Maintenance,
+    ),
+    entry(
+        "rf.set_power",
+        "Set power",
+        D(K::RfGenerator),
+        NUM,
+        L::Engineer,
+    ),
+    entry("rf.on", "RF on", D(K::RfGenerator), None, L::Engineer),
+    // Towards the safe state: one level below RF on (D55).
+    entry("rf.off", "RF off", D(K::RfGenerator), None, L::Operator),
+    entry(
+        "rf.regulate_forward",
+        "Regulate forward",
+        D(K::RfGenerator),
+        None,
+        L::Engineer,
+    ),
+    entry(
+        "rf.regulate_load",
+        "Regulate load",
+        D(K::RfGenerator),
+        None,
+        L::Engineer,
+    ),
+    entry("rf.reset", "Reset", D(K::RfGenerator), None, L::Maintenance),
+];
+
+/// Every command, in a fixed order.
+pub fn specs() -> &'static [CommandSpec] {
+    SPECS
+}
+
+/// The command called `id`.
+pub fn spec(id: &str) -> Option<&'static CommandSpec> {
+    SPECS.iter().find(|s| s.id.0 == id)
+}
+
+/// The spec of a device command for a device of `kind`, or `None` if that
+/// kind does not have the command.
+pub fn device_spec(kind: DeviceKind, command: DeviceCommand) -> Option<&'static CommandSpec> {
+    spec(device_command_id(kind, command)?.0)
+}
+
+/// The button text for a device command, or an empty string for one the
+/// kind does not have.
+pub fn device_label(kind: DeviceKind, command: DeviceCommand) -> &'static str {
+    device_spec(kind, command).map_or("", |s| s.label)
+}
+
+/// The id of `command` sent to a device of `kind`, or `None` if that kind
+/// does not have the command. A new [`DeviceCommand`] without an id here
+/// does not compile.
+pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<CommandId> {
+    use DeviceCommand as C;
+    let only = |k: DeviceKind, id: &'static str| (kind == k).then_some(id);
+    let id = match command {
+        C::Actuate => only(K::TwoPosition, "two_position.actuate"),
+        C::Return => only(K::TwoPosition, "two_position.return"),
+        C::Open => only(K::Valve, "valve.open"),
+        C::Close => only(K::Valve, "valve.close"),
+        C::Reset => match kind {
+            K::TwoPosition => Some("two_position.reset"),
+            K::Valve => Some("valve.reset"),
+            K::Gauge => None,
+            K::Mfc => Some("mfc.reset"),
+            K::TurboPump => Some("turbo.reset"),
+            K::RfGenerator => Some("rf.reset"),
+        },
+        C::SetFlow(_) => only(K::Mfc, "mfc.set_flow"),
+        C::Start => only(K::TurboPump, "turbo.start"),
+        C::Stop => only(K::TurboPump, "turbo.stop"),
+        C::SetPower(_) => only(K::RfGenerator, "rf.set_power"),
+        C::RfOn => only(K::RfGenerator, "rf.on"),
+        C::RfOff => only(K::RfGenerator, "rf.off"),
+        C::SetMode(RfMode::Forward) => only(K::RfGenerator, "rf.regulate_forward"),
+        C::SetMode(RfMode::Load) => only(K::RfGenerator, "rf.regulate_load"),
+    };
+    id.map(CommandId)
+}
+
+/// The id of `command`, or `None` for a device command whose device is not
+/// in `description` or does not have that command.
+pub fn id_of(command: &Command, description: &IoDescription) -> Option<CommandId> {
+    match *command {
+        Command::AllOff => Some(CommandId::ALL_OFF),
+        Command::SetDigital {
+            mode: OutputMode::Manual { .. },
+            ..
+        } => Some(CommandId("io.set_digital")),
+        Command::SetDigital {
+            mode: OutputMode::Toggle { .. },
+            ..
+        } => Some(CommandId("io.toggle")),
+        Command::SetAnalog { .. } => Some(CommandId("io.set_analog")),
+        Command::Device { device, command } => {
+            let kind = description.devices.get(device.index())?.kind;
+            device_command_id(kind, command)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::{DeviceDescription, DeviceId, SignalId};
+
+    const KINDS: [DeviceKind; 6] = [
+        K::TwoPosition,
+        K::Valve,
+        K::Gauge,
+        K::Mfc,
+        K::TurboPump,
+        K::RfGenerator,
+    ];
+
+    #[test]
+    fn ids_are_unique_and_well_formed() {
+        let mut seen = HashSet::new();
+        for s in specs() {
+            assert!(seen.insert(s.id), "{} twice", s.id);
+            assert_eq!(spec(s.id.as_str()), Some(s));
+            if s.id == CommandId::ALL_OFF {
+                assert_eq!(s.target, Target::Tool);
+                continue;
+            }
+            let kind = s.id.kind().expect("kind.verb");
+            assert!(!s.id.verb().unwrap_or("").is_empty(), "{}", s.id);
+            match s.target {
+                Target::Tool => panic!("{} targets the tool", s.id),
+                Target::Signal(_) => assert_eq!(kind, "io"),
+                Target::Device(k) => assert_eq!(Some(kind), CommandSpec::kind_name(k)),
+            }
+        }
+    }
+
+    #[test]
+    fn every_device_command_has_exactly_one_spec_and_no_spec_is_orphaned() {
+        let mut used = HashSet::new();
+        for kind in KINDS {
+            for &command in kind.commands() {
+                let s = device_spec(kind, command)
+                    .unwrap_or_else(|| panic!("{kind:?} {command:?} has no spec"));
+                assert_eq!(s.target, Target::Device(kind));
+                assert_eq!(s.param.is_some(), command.value().is_some(), "{}", s.id);
+                assert!(used.insert(s.id), "{} used twice", s.id);
+            }
+        }
+        for s in specs() {
+            if let Target::Device(kind) = s.target {
+                assert!(used.contains(&s.id), "{} is in no kind's commands", s.id);
+                assert!(
+                    kind.commands()
+                        .iter()
+                        .any(|&c| device_spec(kind, c) == Some(s))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_kind_without_the_command_has_no_id() {
+        assert_eq!(device_command_id(K::Valve, DeviceCommand::Start), None);
+        assert_eq!(device_command_id(K::Gauge, DeviceCommand::Reset), None);
+        assert_eq!(device_label(K::Mfc, DeviceCommand::Open), "");
+        assert_eq!(
+            device_label(K::Mfc, DeviceCommand::SetFlow(3.0)),
+            "Set flow"
+        );
+    }
+
+    #[test]
+    fn id_of_covers_every_command() {
+        let description = IoDescription {
+            devices: KINDS
+                .iter()
+                .map(|&kind| DeviceDescription {
+                    name: format!("{kind:?}"),
+                    kind,
+                    commands: kind.commands().to_vec(),
+                    signals: Vec::new(),
+                    unit: String::new(),
+                    range: None,
+                })
+                .collect(),
+            ..IoDescription::default()
+        };
+        let signal = SignalId(0);
+        let id = |c: Command| id_of(&c, &description).map(CommandId::as_str);
+        assert_eq!(id(Command::AllOff), Some("all_off"));
+        let manual = OutputMode::Manual { on: true };
+        let toggle = OutputMode::Toggle {
+            half_period_cycles: 5,
+        };
+        assert_eq!(
+            id(Command::SetDigital {
+                signal,
+                mode: manual
+            }),
+            Some("io.set_digital")
+        );
+        assert_eq!(
+            id(Command::SetDigital {
+                signal,
+                mode: toggle
+            }),
+            Some("io.toggle")
+        );
+        assert_eq!(
+            id(Command::SetAnalog { signal, value: 1.0 }),
+            Some("io.set_analog")
+        );
+        let open = DeviceCommand::Open;
+        assert_eq!(
+            id(Command::Device {
+                device: DeviceId(1),
+                command: open
+            }),
+            Some("valve.open")
+        );
+        assert_eq!(
+            id(Command::Device {
+                device: DeviceId(0),
+                command: open
+            }),
+            None
+        );
+        assert_eq!(
+            id(Command::Device {
+                device: DeviceId(99),
+                command: open
+            }),
+            None
+        );
+        for (n, kind) in KINDS.iter().enumerate() {
+            for &command in kind.commands() {
+                let device = DeviceId(u16::try_from(n).unwrap());
+                assert!(id(Command::Device { device, command }).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn safe_direction_commands_default_one_level_below_their_start() {
+        let level = |id: &str| spec(id).unwrap().default_level;
+        assert!(level("turbo.stop") < level("turbo.start"));
+        assert!(level("rf.off") < level("rf.on"));
+        assert_eq!(level("all_off"), Level::Viewer);
+    }
+
+    #[test]
+    fn level_names_round_trip_and_order() {
+        for l in Level::ALL {
+            assert_eq!(Level::from_name(l.name()), Some(l));
+        }
+        assert!(Level::ALL.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(Level::from_name("root"), None);
+    }
+}

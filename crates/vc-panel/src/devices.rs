@@ -1,6 +1,6 @@
 //! How a device's status reads in the "Devices" section.
 
-use vc_api::{DeviceCommand, DeviceStatus};
+use vc_api::DeviceStatus;
 use vc_device::{BusDuration, GaugeState, PressureUnit};
 
 /// The text for one device row, from its status.
@@ -248,25 +248,6 @@ pub fn flow_text(status: &DeviceStatus, unit: &str) -> Option<String> {
             .trim_end()
             .to_owned(),
     )
-}
-
-/// The button text for a command.
-pub fn command_label(command: DeviceCommand) -> &'static str {
-    match command {
-        DeviceCommand::Actuate => "Actuate",
-        DeviceCommand::Return => "Return",
-        DeviceCommand::Open => "Open",
-        DeviceCommand::Close => "Close",
-        DeviceCommand::Reset => "Reset",
-        DeviceCommand::SetFlow(_) => "Set flow",
-        DeviceCommand::Start => "Start",
-        DeviceCommand::Stop => "Stop",
-        DeviceCommand::SetPower(_) => "Set power",
-        DeviceCommand::RfOn => "RF on",
-        DeviceCommand::RfOff => "RF off",
-        DeviceCommand::SetMode(vc_device::RfMode::Forward) => "Regulate forward",
-        DeviceCommand::SetMode(vc_device::RfMode::Load) => "Regulate load",
-    }
 }
 
 #[cfg(test)]

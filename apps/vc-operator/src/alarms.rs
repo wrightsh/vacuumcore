@@ -1,6 +1,6 @@
 //! The Alarms tab: the devices that need attention right now, which is
 //! those in fault and gauges with no valid reading. A live view of the
-//! snapshot; history and acknowledgement are Goal 6.
+//! snapshot; history and acknowledgement are Goal 7.
 
 use chrono::{DateTime, Local};
 use eframe::egui::{Grid, RichText, Ui};

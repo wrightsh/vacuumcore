@@ -729,9 +729,119 @@ In every bus loss the outputs went to their safe values and stayed there,
 as specified. The follow-up list is in the Goal 4 document, "Follow-up
 after Goal 4", and must be done before VacuumCore drives real equipment.
 
+**D51 (2026-11-25) — Access levels and the command log become Goal 5;
+later goals move up one.** Supersedes the goal order in D28 from Goal 5 on.
+Goal 5 is the command registry, access levels, and the command log
+(`docs/goals/goal-05-access-levels-and-command-log.md`). Systems and
+behavior trees move to Goal 6, whole-tool configuration, alarms, and
+recipes to Goal 7, and the service split to Goal 8. The registry and the
+gateway come before the split because scripts, tests, and the log are
+useful now, and the split then only moves the gateway behind a socket.
+Goal numbers in entries before this one use the old numbering (5, 6, 7
+are now 6, 7, 8). The other documents and code comments were updated.
+
+**D52 (2026-11-25) — One command registry in `vc-api` (Goal 5).**
+Every command has a stable string id (`valve.open`, `rf.on`,
+`io.set_digital`, `all_off`), a label, its parameter, and a default
+access level, in one static table. Ids name the kind and the verb, not
+the device; the device is the command's target. The tray, the panel, the
+command log, and later `vc-cli` and the MCP server (Goal 8) take their
+names from it. Modelled on SolidCraft's command registry, which all its
+interfaces share. The cyclic task never uses the registry.
+
+**D53 (2026-11-25) — The access check happens in a gateway, before the
+queue; the cyclic task reports outcomes (Goal 5).** `vc-gateway` is the
+only way a client reaches the command queue. It resolves the command,
+checks the tab, the level, and the device's state, logs the request, and
+only then queues it. Users, levels, and names never cross into the
+real-time side, so the real-time rules are unchanged. The queue carries a
+`Request` with a sequence number, and a second wait-free ring returns one
+`Outcome` per request (applied, or rejected with a reason), so the log
+records what happened. A full outcome ring drops and counts; the task never
+waits. Alternative considered: checking levels in the cyclic task.
+Rejected: it would put strings and users into the real-time code for no
+gain, since every request already passes through the non-real-time side.
+
+**D54 (2026-11-25) — People log in with Linux accounts through PAM; their
+level comes from Linux groups (Goal 5).** Five levels, Viewer < Operator <
+Engineer < Maintenance < Admin, from the groups `vc-viewer` … `vc-admin`;
+the highest wins, and a user in none cannot log in. PAM has its own
+service file, `/etc/pam.d/vacuumcore`, and groups are read through NSS,
+so a site can use LDAP or SSSD. With nobody logged in the station is at
+Viewer, and it logs out after an idle time (default 15 minutes). The
+simulator has a dev login with no password; the real bus has only PAM.
+`vc-bench` takes its level from the OS user running it. These groups are
+separate from `vacuumcore`, which grants real-time limits and bus
+access to the account that runs the program. Alternative considered:
+VacuumCore's own account file. Rejected: PAM reuses the site's accounts
+and password rules and is less to build. How an unprivileged process
+checks another user's password is D59.
+
+**D55 (2026-11-25) — Levels per command and per tab; All off always
+(Goal 5).** Each command needs a minimum level, and each tab needs a level
+to open (defaults: Run, Alarms, Datalog, and Settings at Viewer, Manual at
+Operator, Recipe at Engineer, Maintenance at Maintenance). Opening a tab does not
+grant its commands. A locked tab is greyed with the level it needs, not
+hidden. Commands that take a device towards its safe state (`turbo.stop`,
+`rf.off`) default one level below the command that started it. All off is
+allowed at every level and with nobody logged in, cannot be named in
+`access.toml`, and moves to a header button visible on every tab. Access
+levels are an operational control, not a safety function.
+
+**D56 (2026-11-25) — `access.toml` raises freely and lowers only with a
+reason (Goal 5).** The file can set levels for tabs and for commands, by
+exact id, `kind.*`, or `*.verb`, at the scopes `commands`, `system`, and
+`device`; the most specific wins. An entry that gives a lower level than
+would apply without it must be written as `{ level = …, lower = "<reason>" }`,
+or the file does not load, so a typo can never open anything up. Every
+lowering is printed at startup, written to the command log with its reason,
+and listed in the Maintenance tab. On the real bus the file must be owned
+by root and not writable by group or others. Any error stops startup,
+unlike a theme, because running on the defaults could be looser than the
+site intended. Alternative considered: a cryptographic signature on the
+file. Rejected for now: key management for little gain, since root can
+replace the program anyway.
+
+**D57 (2026-11-25) — Every command is logged; a Datalog tab shows them
+(Goal 5).** Every request, whatever its result (applied, rejected by the
+cyclic task, refused by the device's state, denied by level or tab), plus
+logins, logouts, failed logins, startup policy entries, and shutdown, is
+written as one JSON line to a daily file (`/var/log/vacuumcore/` on the
+target). A writer thread does the disk work, so the UI and the cyclic
+task never wait for it. When the log cannot be written, commands and All
+off keep working and the status bar says so: stopping control because a
+disk is full would be worse than a gap in the log. The log is not
+tamper-evident. A new Datalog tab, between Alarms and Maintenance, has a
+Commands subtab with filters by day, user, device, and result; process
+data and trends join it as subtabs in Goal 7.
+
+**D58 (2026-11-25) — Agents are read-only unless a person at the station
+confirms (for Goal 8).** Decided now so the gateway is shaped for it; built
+with the MCP server in Goal 8. An AI agent connects with its own token and
+is its own kind of user, never a person's login. By default it can list
+and describe commands and read the tool's state, but not change anything.
+A command from an agent that changes the tool is held until a person
+logged in at the station, with the level that command needs, confirms it
+there. All off from an agent is accepted, like All off from anyone. Every
+agent request is logged with the agent's name and the confirming person.
+
+**D59 (2026-11-25) — Logins are checked by `vc-authd`, a socket-activated
+root helper (Goal 5).** Closes Q7. Step 5.1 confirmed on the target that
+the station account cannot check another user's password through PAM
+(`unix_chkpwd` allows only the caller's own), and that root can. A small
+helper, `vc-authd`, is started by systemd for each connection on
+`/run/vacuumcore/authd.sock` (mode 0660, group `vacuumcore`), checks the
+caller's group again with `SO_PEERCRED`, runs `pam_authenticate` and
+`pam_acct_mgmt` on the `vacuumcore` service, and returns the user's name
+and groups. It decides no levels and keeps no state. Alternative
+considered: the station account in the `shadow` group. Rejected: it would
+let the operator's process, and anything that compromises it, read every
+password hash on the machine. The helper is less to trust, and Goal 8's
+service uses it unchanged.
+
 ## Open
 
-- **Q4 — API transport for Goal 7.** Unix socket with a compact binary
+- **Q4 — API transport for Goal 8.** Unix socket with a compact binary
   protocol, gRPC, or something else. The operator application is Rust
   (D28), so it can share the `vc-api` types; whether it runs on the same
   machine is still open.

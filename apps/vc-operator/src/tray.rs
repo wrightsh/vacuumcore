@@ -84,7 +84,7 @@ pub fn show(
                 continue;
             }
             if command.value().is_some() {
-                let label = vc_panel::command_label(*command);
+                let label = vc_api::registry::device_label(info.kind, *command);
                 if let Some(value) =
                     setpoint_field(ui, device, info, status, label, refusal.is_none())
                 {
@@ -97,7 +97,7 @@ pub fn show(
                 }
                 continue;
             }
-            let button = Button::new(vc_panel::command_label(*command));
+            let button = Button::new(vc_api::registry::device_label(info.kind, *command));
             let mut response = ui.add_enabled(refusal.is_none(), button);
             if let Some(reason) = refusal {
                 response = response.on_disabled_hover_text(reason);

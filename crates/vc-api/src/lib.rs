@@ -2,7 +2,7 @@
 //!
 //! A client receives one [`IoDescription`] when the link is made, then
 //! sends [`Command`]s and reads [`Snapshot`]s. In Goal 2 both sides live in
-//! one process and are connected by [`local::link`]; in Goal 7 the same
+//! one process and are connected by [`local::link`]; in Goal 8 the same
 //! types move onto a socket.
 
 #![forbid(unsafe_code)]
@@ -10,6 +10,7 @@
 mod device;
 mod io;
 pub mod local;
+pub mod registry;
 pub mod toggle;
 
 pub use device::{
@@ -19,6 +20,7 @@ pub use io::{
     Command, Direction, IoDescription, SignalDescription, SignalId, SignalKind, SlaveDescription,
     Snapshot,
 };
+pub use registry::{CommandId, CommandSpec, Level, id_of, spec, specs};
 
 /// How the cyclic task drives one output channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

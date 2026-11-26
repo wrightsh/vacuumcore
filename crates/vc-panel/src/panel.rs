@@ -218,7 +218,8 @@ impl Panel {
                                 }
                                 command = command.with_value(value);
                             }
-                            let button = Button::new(devices::command_label(command));
+                            let button =
+                                Button::new(vc_api::registry::device_label(info.kind, command));
                             if ui.add_enabled(enabled, button).clicked()
                                 && let Ok(id) = u16::try_from(n)
                             {
