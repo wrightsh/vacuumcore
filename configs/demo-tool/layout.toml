@@ -43,6 +43,14 @@ at = [13, 11]
 name = "tmp"
 at = [22, 6]
 
+[[system.chamber.shape]]
+kind = "line"
+points = [[13, 1], [13, 3]]
+
+[[system.chamber.device]]
+name = "rf"
+at = [13, 1]
+
 [system.gasbox]
 grid = [20, 12]
 

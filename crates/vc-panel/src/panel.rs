@@ -196,11 +196,8 @@ impl Panel {
                         for command in &info.commands {
                             let enabled = status.refusal(*command).is_none();
                             let mut command = *command;
-                            if let vc_api::DeviceCommand::SetFlow(_) = command {
-                                let own = match status {
-                                    vc_api::DeviceStatus::Mfc(s) => s.setpoint,
-                                    _ => 0.0,
-                                };
+                            if command.value().is_some() {
+                                let own = status.setpoint().unwrap_or(0.0);
                                 let entered = self.device_values.get_mut(n);
                                 let mut value = entered.as_ref().and_then(|v| **v).unwrap_or(own);
                                 let (lo, hi) = info.range.unwrap_or((0.0, f32::MAX));
@@ -219,7 +216,7 @@ impl Panel {
                                 {
                                     *slot = Some(value);
                                 }
-                                command = vc_api::DeviceCommand::SetFlow(value);
+                                command = command.with_value(value);
                             }
                             let button = Button::new(devices::command_label(command));
                             if ui.add_enabled(enabled, button).clicked()
@@ -627,6 +624,7 @@ fn kind_text(kind: vc_api::DeviceKind) -> &'static str {
         vc_api::DeviceKind::Gauge => "gauge",
         vc_api::DeviceKind::Mfc => "MFC",
         vc_api::DeviceKind::TurboPump => "turbo pump",
+        vc_api::DeviceKind::RfGenerator => "RF generator",
     }
 }
 

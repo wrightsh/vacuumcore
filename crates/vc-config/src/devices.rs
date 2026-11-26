@@ -4,7 +4,8 @@
 use serde::Deserialize;
 use vc_device::{
     BusDuration, GaugeConfig, GaugeConversion, MfcConfig, MfcOnFault, Normally, OnFault,
-    PressureUnit, TurboConfig, TurboOnFault, TwoPositionConfig, ValveConfig,
+    PressureUnit, Regulation, RfConfig, RfMode, TurboConfig, TurboOnFault, TwoPositionConfig,
+    ValveConfig,
 };
 
 use crate::{Direction, Error, ResolvedBus, SignalKind};
@@ -48,7 +49,30 @@ pub enum DeviceSpec {
         at_speed_input: usize,
         accelerating_input: Option<usize>,
     },
+    RfGenerator {
+        config: RfConfig,
+        /// Digital output: RF on.
+        rf_on: usize,
+        /// Analog output, in watts through its scale.
+        setpoint: usize,
+        /// Analog inputs, in watts through their scales.
+        forward: usize,
+        reflected: usize,
+        /// Optional digital inputs, in [`RF_STATUS_INPUTS`] order.
+        status: [Option<usize>; 4],
+        /// Which of `status` read 0 when asserted.
+        active_low: [bool; 4],
+        /// Digital output that selects load regulation, for a selectable
+        /// mode, and whether it selects load when off rather than on.
+        mode_output: Option<(usize, bool)>,
+        /// The power unit, normally `W`.
+        unit: String,
+    },
 }
+
+/// The RF generator's optional status inputs, in the order of
+/// `DeviceSpec::RfGenerator::status`.
+pub const RF_STATUS_INPUTS: [&str; 4] = ["rf_status", "ac_on", "overtemp", "at_limit"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedDevice {
@@ -107,6 +131,24 @@ impl ResolvedDevice {
                 v.push(("output", *output));
                 v.push(("at_speed_input", *at_speed_input));
                 v.extend(accelerating_input.map(|s| ("accelerating_input", s)));
+            }
+            DeviceSpec::RfGenerator {
+                rf_on,
+                setpoint,
+                forward,
+                reflected,
+                status,
+                mode_output,
+                ..
+            } => {
+                v.push(("rf_on", *rf_on));
+                v.push(("setpoint", *setpoint));
+                v.push(("forward", *forward));
+                v.push(("reflected", *reflected));
+                v.extend(mode_output.map(|(s, _)| ("regulation_output", s)));
+                for (role, s) in RF_STATUS_INPUTS.iter().zip(status) {
+                    v.extend(s.map(|s| (*role, s)));
+                }
             }
         }
         v
@@ -205,11 +247,29 @@ struct RawDevice {
     accelerating_input: Option<String>,
     accel_timeout_ms: Option<u64>,
     rundown_ms: Option<u64>,
+    // rf_generator
+    rf_on: Option<String>,
+    forward: Option<String>,
+    reflected: Option<String>,
+    rf_status: Option<String>,
+    ac_on: Option<String>,
+    overtemp: Option<String>,
+    at_limit: Option<String>,
+    active_low: Option<Vec<String>>,
+    min_power: Option<f32>,
+    max_power: Option<f32>,
+    min_tolerance_w: Option<f32>,
+    ramp_timeout_ms: Option<u64>,
+    reflected_limit_w: Option<f32>,
+    reflected_ms: Option<u64>,
+    regulation: Option<String>,
+    regulation_output: Option<String>,
+    regulation_load_level: Option<String>,
 }
 
 impl RawDevice {
     /// Every optional key, and whether the file gave it.
-    fn given(&self) -> [(&'static str, bool); 34] {
+    fn given(&self) -> [(&'static str, bool); 51] {
         [
             ("output", self.output.is_some()),
             ("on_fault", self.on_fault.is_some()),
@@ -245,6 +305,26 @@ impl RawDevice {
             ("accelerating_input", self.accelerating_input.is_some()),
             ("accel_timeout_ms", self.accel_timeout_ms.is_some()),
             ("rundown_ms", self.rundown_ms.is_some()),
+            ("rf_on", self.rf_on.is_some()),
+            ("forward", self.forward.is_some()),
+            ("reflected", self.reflected.is_some()),
+            ("rf_status", self.rf_status.is_some()),
+            ("ac_on", self.ac_on.is_some()),
+            ("overtemp", self.overtemp.is_some()),
+            ("at_limit", self.at_limit.is_some()),
+            ("active_low", self.active_low.is_some()),
+            ("min_power", self.min_power.is_some()),
+            ("max_power", self.max_power.is_some()),
+            ("min_tolerance_w", self.min_tolerance_w.is_some()),
+            ("ramp_timeout_ms", self.ramp_timeout_ms.is_some()),
+            ("reflected_limit_w", self.reflected_limit_w.is_some()),
+            ("reflected_ms", self.reflected_ms.is_some()),
+            ("regulation", self.regulation.is_some()),
+            ("regulation_output", self.regulation_output.is_some()),
+            (
+                "regulation_load_level",
+                self.regulation_load_level.is_some(),
+            ),
         ]
     }
 
@@ -675,6 +755,225 @@ fn turbo_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
     })
 }
 
+/// An RF generator: RF on and an analog setpoint out, forward and
+/// reflected power in, and optional status inputs.
+fn rf_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
+    d.only(
+        cx,
+        &[
+            "rf_on",
+            "setpoint",
+            "forward",
+            "reflected",
+            "rf_status",
+            "ac_on",
+            "overtemp",
+            "at_limit",
+            "active_low",
+            "min_power",
+            "max_power",
+            "tolerance_pct",
+            "min_tolerance_w",
+            "ramp_timeout_ms",
+            "deviation_ms",
+            "reflected_limit_w",
+            "reflected_ms",
+            "input_filter_ms",
+            "unit",
+            "regulation",
+            "regulation_output",
+            "regulation_load_level",
+        ],
+    )?;
+    let name = cx.required("rf_on", d.rf_on.as_deref(), "the RF on output")?;
+    let rf_on = cx.signal("rf_on", name, Direction::Output)?;
+    let analog = |cx: &mut Ctx<'_>, key: &'static str, v: &Option<String>, dir, why: &str| {
+        let name = cx.required(key, v.as_deref(), why)?;
+        cx.signal_of(key, name, dir, SignalKind::Analog)
+    };
+    let setpoint = analog(
+        cx,
+        "setpoint",
+        &d.setpoint,
+        Direction::Output,
+        "the power setpoint",
+    )?;
+    let forward = analog(cx, "forward", &d.forward, Direction::Input, "forward power")?;
+    let reflected = analog(
+        cx,
+        "reflected",
+        &d.reflected,
+        Direction::Input,
+        "reflected power",
+    )?;
+    let unit_of = |signal: usize| {
+        cx.bus.signals[signal]
+            .scale
+            .as_ref()
+            .map(|s| s.unit.clone())
+            .unwrap_or_default()
+    };
+    let units: Vec<String> = [setpoint, forward, reflected]
+        .into_iter()
+        .map(unit_of)
+        .filter(|u| !u.is_empty())
+        .collect();
+    if let Some(odd) = units.iter().find(|u| **u != units[0]) {
+        return Err(cx.key(
+            "setpoint",
+            format!(
+                "`setpoint`, `forward`, and `reflected` must be scaled in one unit; found {} and {odd}",
+                units[0]
+            ),
+        ));
+    }
+    let unit = d
+        .unit
+        .clone()
+        .or_else(|| units.first().cloned())
+        .unwrap_or_else(|| "W".to_owned());
+
+    let raw_status = [&d.rf_status, &d.ac_on, &d.overtemp, &d.at_limit];
+    let mut status = [None; 4];
+    for ((slot, key), name) in status.iter_mut().zip(RF_STATUS_INPUTS).zip(raw_status) {
+        if let Some(name) = name {
+            *slot = Some(cx.signal(key, name, Direction::Input)?);
+        }
+    }
+    let mut active_low = [false; 4];
+    for role in d.active_low.iter().flatten() {
+        let Some(n) = RF_STATUS_INPUTS.iter().position(|r| r == role) else {
+            return Err(cx.key(
+                "active_low",
+                format!("`{role}` is not one of {}", RF_STATUS_INPUTS.join(", ")),
+            ));
+        };
+        if status[n].is_none() {
+            return Err(cx.key("active_low", format!("`{role}` is not wired")));
+        }
+        active_low[n] = true;
+    }
+
+    let positive = |cx: &Ctx<'_>, key: &str, v: Option<f32>, why: &str| {
+        let v = cx.required(key, v, why)?;
+        if v.is_finite() && v > 0.0 {
+            Ok(v)
+        } else {
+            Err(cx.key(key, "must be a number above zero"))
+        }
+    };
+    let max_power = positive(cx, "max_power", d.max_power, "the largest setpoint, in W")?;
+    let min_power = d.min_power.unwrap_or(0.0);
+    if !(min_power.is_finite() && min_power >= 0.0 && min_power < max_power) {
+        return Err(cx.key("min_power", "must be at least zero and below `max_power`"));
+    }
+    let tolerance_pct = positive(
+        cx,
+        "tolerance_pct",
+        d.tolerance_pct,
+        "how far forward power may be from the setpoint, in % of it",
+    )?;
+    let min_tolerance = positive(
+        cx,
+        "min_tolerance_w",
+        d.min_tolerance_w,
+        "the tightest tolerance, in W",
+    )?;
+    let reflected_limit = positive(
+        cx,
+        "reflected_limit_w",
+        d.reflected_limit_w,
+        "the highest reflected power allowed, in W",
+    )?;
+    let regulation = match d.regulation.as_deref() {
+        None | Some("forward") => Regulation::Fixed(RfMode::Forward),
+        Some("load") => Regulation::Fixed(RfMode::Load),
+        Some("selectable") => Regulation::Selectable,
+        Some(other) => {
+            return Err(cx.key(
+                "regulation",
+                format!("`{other}` is not \"forward\", \"load\", or \"selectable\""),
+            ));
+        }
+    };
+    let mode_output = match (regulation, d.regulation_output.as_deref()) {
+        (Regulation::Selectable, Some(name)) => {
+            let signal = cx.signal("regulation_output", name, Direction::Output)?;
+            let load_when_off = match d.regulation_load_level.as_deref() {
+                None | Some("on") => false,
+                Some("off") => true,
+                Some(other) => {
+                    return Err(cx.key(
+                        "regulation_load_level",
+                        format!("`{other}` is not \"on\" or \"off\""),
+                    ));
+                }
+            };
+            Some((signal, load_when_off))
+        }
+        (Regulation::Selectable, None) => {
+            return Err(cx.key(
+                "regulation_output",
+                "missing; a selectable regulation needs the output that selects it",
+            ));
+        }
+        (Regulation::Fixed(_), _) => {
+            for (k, given) in [
+                ("regulation_output", d.regulation_output.is_some()),
+                ("regulation_load_level", d.regulation_load_level.is_some()),
+            ] {
+                if given {
+                    return Err(cx.key(k, "applies only to `regulation = \"selectable\"`"));
+                }
+            }
+            None
+        }
+    };
+    let ms = |cx: &Ctx<'_>, key: &str, v: Option<u64>, why: &str| {
+        cx.required(key, v, why).and_then(|ms| cx.duration(key, ms))
+    };
+    let ramp_timeout = ms(
+        cx,
+        "ramp_timeout_ms",
+        d.ramp_timeout_ms,
+        "how long a ramp may take",
+    )?;
+    let deviation = ms(
+        cx,
+        "deviation_ms",
+        d.deviation_ms,
+        "how long forward power may be out of tolerance once on",
+    )?;
+    let reflected_time = ms(
+        cx,
+        "reflected_ms",
+        d.reflected_ms,
+        "how long reflected power may be above its limit",
+    )?;
+    Ok(DeviceSpec::RfGenerator {
+        config: RfConfig {
+            min_power,
+            max_power,
+            tolerance_pct,
+            min_tolerance,
+            ramp_timeout,
+            deviation,
+            reflected_limit,
+            reflected_time,
+            input_filter: BusDuration::from_millis(d.input_filter_ms.unwrap_or(50)),
+            regulation,
+        },
+        rf_on,
+        setpoint,
+        forward,
+        reflected,
+        status,
+        active_low,
+        mode_output,
+        unit,
+    })
+}
+
 fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
     let mut out = ResolvedDevices::default();
     let mut claimed = Vec::new();
@@ -757,6 +1056,8 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             mfc_spec(&mut cx, &d)?
         } else if d.ty == "turbo_pump" {
             turbo_spec(&mut cx, &d)?
+        } else if d.ty == "rf_generator" {
+            rf_spec(&mut cx, &d)?
         } else {
             // The keys from `input` on belong to the other types.
             for (k, given) in d.given().into_iter().skip(16) {
@@ -902,7 +1203,7 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
                         "type",
                         format!(
                             "`{other}` is not \"valve\", \"two_position\", \"gauge\", \"mfc\", \
-                             or \"turbo_pump\""
+                             \"turbo_pump\", or \"rf_generator\""
                         ),
                     ));
                 }
@@ -1644,5 +1945,194 @@ mod tests {
             p.contains("key `rundown_ms`") && p.contains("type `valve`"),
             "{p}"
         );
+    }
+
+    fn rf_bus() -> ResolvedBus {
+        resolve(
+            "bench-rf.toml",
+            crate::BENCH_RF_CONFIG,
+            &Catalogue::builtin().unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn rf_with(from: &str, to: &str) -> String {
+        let text = crate::BENCH_RF_DEVICES;
+        assert!(text.contains(from), "{from}");
+        text.replace(from, to)
+    }
+
+    fn rf_problem(text: &str) -> String {
+        match resolve_devices("devices.toml", text, &rf_bus()) {
+            Err(Error::Devices { problem, .. }) => problem,
+            other => panic!("expected a device error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_rf_generator_resolves() {
+        let bus = rf_bus();
+        let d = resolve_devices("d.toml", crate::BENCH_RF_DEVICES, &bus).unwrap();
+        let DeviceSpec::RfGenerator {
+            config,
+            rf_on,
+            setpoint,
+            forward,
+            reflected,
+            status,
+            active_low,
+            mode_output,
+            unit,
+        } = &d.devices[0].spec
+        else {
+            panic!("an RF generator");
+        };
+        assert_eq!(*rf_on, bus.signal("do.ch5").unwrap());
+        assert_eq!(*mode_output, Some((bus.signal("do.ch6").unwrap(), false)));
+        assert_eq!(config.regulation, Regulation::Selectable);
+        assert_eq!(*setpoint, bus.signal("ao.setpoint").unwrap());
+        assert_eq!(*forward, bus.signal("ai.forward").unwrap());
+        assert_eq!(*reflected, bus.signal("ai.reflected").unwrap());
+        let wired: Vec<_> = ["di.ch5", "di.ch6", "di.ch7", "di.ch8"]
+            .iter()
+            .map(|n| bus.signal(n))
+            .collect();
+        assert_eq!(status.to_vec(), wired);
+        assert_eq!(*active_low, [false; 4]);
+        assert_eq!(unit, "W");
+        assert_eq!((config.min_power, config.max_power), (6.25, 1250.0));
+        assert_eq!((config.tolerance_pct, config.min_tolerance), (2.0, 5.0));
+        assert_eq!(config.ramp_timeout, BusDuration::from_millis(3000));
+        assert_eq!(config.deviation, BusDuration::from_millis(1000));
+        assert_eq!(config.reflected_limit, 100.0);
+        assert_eq!(config.reflected_time, BusDuration::from_millis(500));
+        assert_eq!(config.input_filter, BusDuration::from_millis(50));
+        assert_eq!(d.devices[0].signals().len(), 9);
+
+        // Optional inputs left out, and one active low.
+        let text = rf_with("at_limit = \"di.ch8\"\n", "")
+            .replace("ac_on = \"di.ch6\"\n", "")
+            .replace(
+                "# active_low = [\"overtemp\"]",
+                "active_low = [\"overtemp\"]",
+            );
+        let d = resolve_devices("d.toml", &text, &bus).unwrap();
+        let DeviceSpec::RfGenerator {
+            status, active_low, ..
+        } = &d.devices[0].spec
+        else {
+            panic!("an RF generator");
+        };
+        assert_eq!((status[1], status[3]), (None, None));
+        assert_eq!(*active_low, [false, false, true, false]);
+    }
+
+    #[test]
+    fn an_rf_generator_regulation_is_forward_load_or_selectable() {
+        let bus = rf_bus();
+        let selectable = "regulation = \"selectable\"\nregulation_output = \"do.ch6\"\n";
+        let fixed = |mode: &str| rf_with(selectable, &format!("regulation = \"{mode}\"\n"));
+        for (text, regulation) in [
+            (rf_with(selectable, ""), Regulation::Fixed(RfMode::Forward)),
+            (fixed("forward"), Regulation::Fixed(RfMode::Forward)),
+            (fixed("load"), Regulation::Fixed(RfMode::Load)),
+        ] {
+            let d = resolve_devices("d.toml", &text, &bus).unwrap();
+            let DeviceSpec::RfGenerator {
+                config,
+                mode_output,
+                ..
+            } = &d.devices[0].spec
+            else {
+                panic!("an RF generator");
+            };
+            assert_eq!((config.regulation, *mode_output), (regulation, None));
+        }
+        let inverted = rf_with(
+            selectable,
+            &format!("{selectable}regulation_load_level = \"off\"\n"),
+        );
+        let d = resolve_devices("d.toml", &inverted, &bus).unwrap();
+        let DeviceSpec::RfGenerator { mode_output, .. } = &d.devices[0].spec else {
+            panic!("an RF generator");
+        };
+        assert_eq!(*mode_output, Some((bus.signal("do.ch6").unwrap(), true)));
+
+        for (text, key) in [
+            (rf_with("\"selectable\"", "\"pulsed\""), "key `regulation`"),
+            (
+                rf_with("regulation_output = \"do.ch6\"\n", ""),
+                "key `regulation_output`",
+            ),
+            (
+                rf_with("\"selectable\"", "\"load\""),
+                "key `regulation_output`",
+            ),
+            (
+                rf_with(
+                    "\"do.ch6\"\n",
+                    "\"do.ch6\"\nregulation_load_level = \"high\"\n",
+                ),
+                "key `regulation_load_level`",
+            ),
+        ] {
+            let p = rf_problem(&text);
+            assert!(p.contains(key), "{p}");
+        }
+    }
+
+    #[test]
+    fn bad_rf_generators_say_what_is_wrong() {
+        for (from, to, key) in [
+            ("rf_on = \"do.ch5\"\n", "", "key `rf_on`"),
+            ("\"do.ch5\"", "\"ao.reflected_play\"", "key `rf_on`"),
+            ("setpoint = \"ao.setpoint\"\n", "", "key `setpoint`"),
+            ("forward = \"ai.forward\"\n", "", "key `forward`"),
+            ("\"ai.forward\"", "\"ao.setpoint\"", "key `forward`"),
+            ("reflected = \"ai.reflected\"\n", "", "key `reflected`"),
+            ("\"di.ch6\"", "\"di.ch5\"", "key `ac_on`"),
+            ("max_power = 1250.0\n", "", "key `max_power`"),
+            ("min_power = 6.25", "min_power = 2000.0", "key `min_power`"),
+            ("tolerance_pct = 2.0\n", "", "key `tolerance_pct`"),
+            ("min_tolerance_w = 5.0\n", "", "key `min_tolerance_w`"),
+            ("ramp_timeout_ms = 3000\n", "", "key `ramp_timeout_ms`"),
+            ("deviation_ms = 1000\n", "", "key `deviation_ms`"),
+            ("reflected_limit_w = 100.0\n", "", "key `reflected_limit_w`"),
+            ("reflected_ms = 500\n", "", "key `reflected_ms`"),
+            (
+                "# active_low = [\"overtemp\"]",
+                "active_low = [\"interlock\"]",
+                "key `active_low`",
+            ),
+            (
+                "max_power",
+                "on_fault = \"hold\"\nmax_power",
+                "key `on_fault`",
+            ),
+        ] {
+            let p = rf_problem(&rf_with(from, to));
+            assert!(
+                p.contains("device `rf1`") && p.contains(key),
+                "{from} -> {to}: {p}"
+            );
+        }
+        // An active-low input must be wired.
+        let text = rf_with("at_limit = \"di.ch8\"\n", "").replace(
+            "# active_low = [\"overtemp\"]",
+            "active_low = [\"at_limit\"]",
+        );
+        assert!(rf_problem(&text).contains("not wired"));
+        // Every power signal in one unit.
+        let text = BENCH_CONFIG.to_owned();
+        let bus = resolve("bench.toml", &text, &Catalogue::builtin().unwrap()).unwrap();
+        let mixed = crate::BENCH_RF_DEVICES
+            .replace("\"ao.setpoint\"", "\"ao.ch1.value\"")
+            .replace("\"ai.forward\"", "\"ai.ch1.value\"")
+            .replace("\"ai.reflected\"", "\"ai.ch2.value\"");
+        let d = resolve_devices("d.toml", &mixed, &bus).unwrap();
+        let DeviceSpec::RfGenerator { unit, .. } = &d.devices[0].spec else {
+            panic!("an RF generator");
+        };
+        assert_eq!(unit, "V", "all three in V is one unit");
     }
 }

@@ -930,6 +930,65 @@ mod tests {
         }
     }
 
+    fn rf(app: &OperatorApp) -> Option<vc_device::RfStatus> {
+        app.snapshot.devices.iter().find_map(|d| match d {
+            vc_api::DeviceStatus::RfGenerator(s) => Some(*s),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn an_rf_generator_takes_a_power_and_comes_on_from_the_tray() {
+        use egui_kittest::kittest::NodeT;
+        use vc_device::RfState;
+        for theme in ["dark", "light"] {
+            let mut a = demo_app(vc_config::DEMO_DEVICES);
+            a.select_theme(theme);
+            let mut h = harness(a);
+            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            h.get_by_label("chamber.rf Off").click();
+            h.step();
+            h.step();
+            h.get_by_label("RF generator");
+            assert!(
+                !button(&h, "RF on").accesskit_node().is_disabled(),
+                "0 W is a setpoint"
+            );
+            // Regulation switches while RF is off, and starts at forward.
+            assert!(
+                button(&h, "Regulate forward")
+                    .accesskit_node()
+                    .is_disabled()
+            );
+            button(&h, "Regulate load").click();
+            settle(&mut h, |a| {
+                rf(a).is_some_and(|s| s.mode == vc_device::RfMode::Load)
+            });
+            h.get_by_label_contains("load 0 / 0 W");
+            h.get_by_role_and_label(egui::Role::SpinButton, "Setpoint")
+                .focus();
+            h.step();
+            h.get_by_role_and_label(egui::Role::SpinButton, "Setpoint")
+                .type_text("300");
+            h.step();
+            button(&h, "Set power").click();
+            settle(&mut h, |a| rf(a).is_some_and(|s| s.setpoint == 300.0));
+            assert_eq!(rf(h.state()).unwrap().state, RfState::Off, "stored only");
+            button(&h, "RF on").click();
+            settle(&mut h, |a| rf(a).is_some_and(|s| s.state == RfState::On));
+            h.get_by_label_contains("/ 300 W");
+            h.get_by_label_contains("ramped in");
+            assert!(
+                button(&h, "Regulate forward")
+                    .accesskit_node()
+                    .is_disabled(),
+                "not while RF is on"
+            );
+            button(&h, "RF off").click();
+            settle(&mut h, |a| rf(a).is_some_and(|s| s.state == RfState::Off));
+        }
+    }
+
     #[test]
     fn a_gauge_shows_its_value_on_the_icon_and_in_a_tray_with_no_commands() {
         for theme in ["dark", "light"] {

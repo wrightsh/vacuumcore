@@ -146,6 +146,9 @@ impl Manual {
                 DeviceStatus::TurboPump(pump) => {
                     icons::paint_turbo(&painter, center, size, place.rotate, pump.state, theme);
                 }
+                DeviceStatus::RfGenerator(rf) => {
+                    icons::paint_rf(&painter, center, size, place.rotate, rf.state, theme);
+                }
                 _ => icons::paint(
                     &painter,
                     center,

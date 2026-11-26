@@ -52,6 +52,23 @@ struct Pump {
     speed_us: u64,
 }
 
+/// An RF generator: forward power, in the setpoint's electrical units
+/// (volts on the bench), follows the setpoint while RF is on.
+#[derive(Clone, Debug)]
+struct Rf {
+    rf_on: usize,
+    setpoint: usize,
+    forward: usize,
+    reflected: Option<usize>,
+    rf_status: Option<usize>,
+    /// Electrical scales: the setpoint's (raw to volts) and each input's
+    /// (volts to raw). `None` copies raw values instead.
+    scales: Option<(Scale, Scale, Option<Scale>)>,
+    reflected_share: f32,
+    alpha: f32,
+    value: f32,
+}
+
 /// An in-memory bus that is always operational, built from the same
 /// resolved bus as the real one.
 ///
@@ -73,6 +90,7 @@ pub struct SimBackend {
     on_bus: Box<[i32]>,
     actuators: Box<[Actuator]>,
     pumps: Box<[Pump]>,
+    rf: Box<[Rf]>,
     slaves: u16,
     cycle_ms: u32,
     /// Process-data exchanges so far (`receive` calls).
@@ -85,14 +103,14 @@ impl SimBackend {
     /// outputs.
     pub fn new(bus: &ResolvedBus, loopback: bool) -> Self {
         let n = bus.signals.len();
+        // The catalogue scale, not the bus file's override: an output
+        // rescaled to sccm still puts volts on the wire.
+        let electrical = |signal: usize| {
+            let slave = &bus.slaves[bus.signals[signal].slave];
+            let def = slave.terminal.signals.get(signal - slave.signals.start);
+            def.and_then(|d| d.scale.as_ref())
+        };
         let links = bus.sim_links.iter().filter(|_| loopback).map(|l| {
-            // The catalogue scale, not the bus file's override: an output
-            // rescaled to sccm still puts volts on the wire.
-            let electrical = |signal: usize| {
-                let slave = &bus.slaves[bus.signals[signal].slave];
-                let def = slave.terminal.signals.get(signal - slave.signals.start);
-                def.and_then(|d| d.scale.as_ref())
-            };
             let convert = match (electrical(l.from), electrical(l.to)) {
                 (Some(from), Some(to)) => Convert::Scaled {
                     from: from.clone(),
@@ -158,6 +176,33 @@ impl SimBackend {
                     }
                 })
                 .collect(),
+            rf: bus
+                .sim_rf
+                .iter()
+                .filter(|_| loopback)
+                .map(|g| {
+                    let scales = match (electrical(g.setpoint), electrical(g.forward)) {
+                        (Some(from), Some(to)) => Some((
+                            from.clone(),
+                            to.clone(),
+                            g.reflected.and_then(electrical).cloned(),
+                        )),
+                        _ => None,
+                    };
+                    let cycle = bus.cycle_ms.max(1) as f32;
+                    Rf {
+                        rf_on: g.rf_on,
+                        setpoint: g.setpoint,
+                        forward: g.forward,
+                        reflected: g.reflected,
+                        rf_status: g.rf_status,
+                        scales,
+                        reflected_share: g.reflected_pct / 100.0,
+                        alpha: cycle / (cycle + g.lag_ms as f32),
+                        value: 0.0,
+                    }
+                })
+                .collect(),
             slaves: u16::try_from(bus.slaves.len()).unwrap_or(u16::MAX),
             cycle_ms: bus.cycle_ms,
             exchanges: 0,
@@ -213,6 +258,35 @@ impl IoBackend for SimBackend {
             self.inputs[p.at_speed_input] = i32::from(full);
             if let Some(input) = p.accelerating_input {
                 self.inputs[input] = i32::from(on && !full);
+            }
+        }
+        // An RF generator: forward follows the setpoint while RF is on.
+        for g in &mut self.rf {
+            let on = self.on_bus[g.rf_on] != 0;
+            let out = self.on_bus[g.setpoint];
+            let target = match (&g.scales, on) {
+                (_, false) => 0.0,
+                (Some((from, _, _)), true) => from.to_eng(out),
+                (None, true) => out as f32,
+            };
+            g.value += g.alpha * (target - g.value);
+            let reflected = g.value * g.reflected_share;
+            let (forward_raw, reflected_raw) = match &g.scales {
+                Some((_, to, refl)) => (
+                    to.to_raw(g.value),
+                    refl.as_ref()
+                        .map_or(reflected.round() as i32, |s| s.to_raw(reflected)),
+                ),
+                None => (g.value.round() as i32, reflected.round() as i32),
+            };
+            let (lo, hi) = self.range[g.forward];
+            self.inputs[g.forward] = forward_raw.clamp(lo, hi);
+            if let Some(input) = g.reflected {
+                let (lo, hi) = self.range[input];
+                self.inputs[input] = reflected_raw.clamp(lo, hi);
+            }
+            if let Some(input) = g.rf_status {
+                self.inputs[input] = i32::from(on);
             }
         }
         for link in &mut self.links {
@@ -428,6 +502,37 @@ mod tests {
         );
         let err = resolve("bench.toml", &text, &Catalogue::builtin().unwrap()).unwrap_err();
         assert!(err.to_string().contains("already has a source"), "{err}");
+    }
+
+    #[test]
+    fn an_rf_model_follows_the_setpoint_only_while_rf_is_on() {
+        let text = BENCH_CONFIG
+            .replace(
+                "[[sim.link]]\nfrom = \"ao.ch1.value\"\nto = \"ai.ch1.value\"\n",
+                "",
+            )
+            .replace("[[sim.link]]\nfrom = \"relay.ch1\"\nto = \"di.ch5\"\n", "")
+            .replace(
+                "[[sim.link]]\nfrom = \"ao.ch2.value\"\nto = \"ai.ch2.value\"\n",
+                "[[sim.rf]]\nrf_on = \"do.ch5\"\nsetpoint = \"ao.ch1.value\"\n\
+                 forward = \"ai.ch1.value\"\nreflected = \"ai.ch2.value\"\n\
+                 rf_status = \"di.ch5\"\nreflected_pct = 10.0\n",
+            );
+        let bus = resolve("bench.toml", &text, &Catalogue::builtin().unwrap()).unwrap();
+        let mut rig = Rig::new(bus, true);
+        // A setpoint with RF off gives nothing.
+        rig.cycle(&[("ao.ch1.value", 20000)]);
+        rig.cycle(&[("ao.ch1.value", 20000)]);
+        assert_eq!((rig.get("ai.ch1.value"), rig.get("di.ch5")), (0, 0));
+        // RF on: forward follows at once with no lag, a tenth reflected.
+        rig.cycle(&[("ao.ch1.value", 20000), ("do.ch5", 1)]);
+        rig.cycle(&[("ao.ch1.value", 20000), ("do.ch5", 1)]);
+        assert_eq!(rig.get("ai.ch1.value"), 20000);
+        assert_eq!(rig.get("ai.ch2.value"), 2000);
+        assert_eq!(rig.get("di.ch5"), 1);
+        rig.cycle(&[("ao.ch1.value", 20000), ("do.ch5", 0)]);
+        rig.cycle(&[]);
+        assert_eq!((rig.get("ai.ch1.value"), rig.get("di.ch5")), (0, 0));
     }
 
     #[test]

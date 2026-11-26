@@ -3,7 +3,7 @@
 
 use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use vc_api::{DeviceDescription, DeviceKind, DeviceStatus};
-use vc_device::{GaugeState, MfcState, TurboState, TwoPositionState, ValveState};
+use vc_device::{GaugeState, MfcState, RfState, TurboState, TwoPositionState, ValveState};
 use vc_theme::Theme;
 
 /// How a two-position device looks.
@@ -27,9 +27,10 @@ pub enum Look {
 /// this.
 pub fn look(status: &DeviceStatus) -> Look {
     match status {
-        DeviceStatus::Gauge(_) | DeviceStatus::Mfc(_) | DeviceStatus::TurboPump(_) => {
-            Look::Inactive
-        }
+        DeviceStatus::Gauge(_)
+        | DeviceStatus::Mfc(_)
+        | DeviceStatus::TurboPump(_)
+        | DeviceStatus::RfGenerator(_) => Look::Inactive,
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -53,7 +54,9 @@ pub fn position_assumed(info: &DeviceDescription) -> bool {
     match info.kind {
         DeviceKind::Valve => !(has("open_input") && has("closed_input")),
         DeviceKind::TwoPosition => !(has("rest_input") && has("actuated_input")),
-        DeviceKind::Gauge | DeviceKind::Mfc | DeviceKind::TurboPump => false,
+        DeviceKind::Gauge | DeviceKind::Mfc | DeviceKind::TurboPump | DeviceKind::RfGenerator => {
+            false
+        }
     }
 }
 
@@ -208,6 +211,49 @@ pub fn paint_turbo(
         let cross = Vec2::splat(CROSS);
         painter.line_segment([at(-cross), at(cross)], stroke);
         painter.line_segment([at(mirror(cross)), at(-mirror(cross))], stroke);
+    }
+}
+
+/// An RF generator's sine: how far it reaches from the centre across and
+/// up, as shares of the radius, and how many segments draw it.
+const WAVE_WIDTH: f32 = 0.6;
+const WAVE_HEIGHT: f32 = 0.35;
+const WAVE_STEPS: u16 = 24;
+
+/// Paint an RF generator: the AC source symbol, a circle with one cycle of
+/// a sine. Off has the inactive fill; on the active fill; ramping the
+/// outline and sine in the moving colour; fault a cross.
+pub fn paint_rf(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    state: RfState,
+    theme: &Theme,
+) {
+    let device = &theme.color.viewport.device;
+    let r = size / 2.0;
+    let at = |x: f32, y: f32| center + turn(Vec2::new(x * r, y * r), rotate);
+    let (outline, fill) = match state {
+        RfState::Off => (device.outline, device.inactive),
+        RfState::Ramping => (device.moving, device.inactive),
+        RfState::On => (device.outline, device.active),
+        RfState::Fault => (device.fault, device.inactive),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    painter.circle(center, r, fill, stroke);
+    let wave = (0..=WAVE_STEPS)
+        .map(|n| {
+            let t = f32::from(n) / f32::from(WAVE_STEPS);
+            let x = (t * 2.0 - 1.0) * WAVE_WIDTH;
+            let y = -(t * std::f32::consts::TAU).sin() * WAVE_HEIGHT;
+            at(x, y)
+        })
+        .collect();
+    painter.add(Shape::line(wave, stroke));
+    if state == RfState::Fault {
+        painter.line_segment([at(-CROSS, -CROSS), at(CROSS, CROSS)], stroke);
+        painter.line_segment([at(-CROSS, CROSS), at(CROSS, -CROSS)], stroke);
     }
 }
 

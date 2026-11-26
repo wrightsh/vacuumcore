@@ -105,3 +105,26 @@ accelerating_input = "di.ch8"
 accel_timeout_ms = 15000
 rundown_ms = 5000
 on_fault = "off"
+
+[[device]]
+name = "rf"
+system = "chamber"
+type = "rf_generator"
+rf_on = "do.ch6"
+setpoint = "ao_rf.setpoint"
+forward = "ai_rf.forward"
+reflected = "ai_rf.reflected"
+rf_status = "di_rf.ch1"
+ac_on = "di_rf.ch2"
+overtemp = "di_rf.ch3"
+at_limit = "di_rf.ch4"
+regulation = "selectable"
+regulation_output = "do.ch7"
+min_power = 6.25
+max_power = 1250.0
+tolerance_pct = 2.0
+min_tolerance_w = 5.0
+ramp_timeout_ms = 3000
+deviation_ms = 1000
+reflected_limit_w = 100.0
+reflected_ms = 500

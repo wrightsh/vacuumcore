@@ -51,6 +51,35 @@ scale = { raw = [0, 32767], eng = [0.0, 200.0], unit = "sccm" }
 name = "o2_flow"
 scale = { raw = [0, 32767], eng = [0.0, 50.0], unit = "sccm" }
 
+# The chamber's RF generator: setpoint, forward and reflected power at
+# 0-10 V for 0-1250 W, and its status contacts.
+[[slave]]
+position = 6
+type = "EL4002"
+name = "ao_rf"
+
+[slave.signal."ch1.value"]
+name = "setpoint"
+scale = { raw = [0, 32767], eng = [0.0, 1250.0], unit = "W" }
+
+[[slave]]
+position = 7
+type = "EL3062"
+name = "ai_rf"
+
+[slave.signal."ch1.value"]
+name = "forward"
+scale = { raw = [0, 32767], eng = [0.0, 1250.0], unit = "W" }
+
+[slave.signal."ch2.value"]
+name = "reflected"
+scale = { raw = [0, 32767], eng = [0.0, 1250.0], unit = "W" }
+
+[[slave]]
+position = 8
+type = "EL1008"
+name = "di_rf"
+
 # Simulator only: the chamber gauge reads 3 V (1 mTorr). Change it with
 # --sim-force ai.ch1.value=<raw>, where 32767 is 10 V.
 [[sim.input]]
@@ -86,6 +115,23 @@ at_speed_input = "di.ch7"
 accelerating_input = "di.ch8"
 accel_ms = 6000
 rundown_ms = 4000
+
+# Simulator only: the RF generator's forward power follows its setpoint in
+# about 0.2 s while RF is on (do.ch6), with 3 % reflected. AC is on, and
+# overtemp and at limit are off. Make it reflect with
+# --sim-force ai_rf.reflected=<raw>, or lose RF with --sim-force di_rf.ch1=0.
+[[sim.rf]]
+rf_on = "do.ch6"
+setpoint = "ao_rf.setpoint"
+forward = "ai_rf.forward"
+reflected = "ai_rf.reflected"
+rf_status = "di_rf.ch1"
+reflected_pct = 3.0
+lag_ms = 50
+
+[[sim.input]]
+signal = "di_rf.ch2"
+raw = 1
 
 # Simulator only: each MFC's flow follows its setpoint with a first-order
 # lag. Hold or break one with --sim-force ai_mfc.ar_flow=<raw>.

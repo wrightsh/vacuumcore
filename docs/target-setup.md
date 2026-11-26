@@ -644,6 +644,53 @@ Eight runs:
 If the bus loss in run 2 comes back, capture `sudo dmesg | grep -i ethercat`
 straight after, and note whether it coincides with a relay switching.
 
+### RF generator (Goal 4 step 4.10)
+
+Date 2026-11-25, Debian 13 machine. Bus file `configs/bench-rf.toml` (both
+analog loopbacks scaled 0-10 V to 0-1250 W), device file
+`configs/bench-rf-devices.toml` (tolerance 2 % of the setpoint with a 5 W
+floor, ramp timeout 3 s, reflected limit 100 W for 0.5 s). `do.ch5` is RF
+on (its LED). `ao.ch1` is the setpoint, read back as forward power on
+`ai.ch1`. The test plays reflected power on `ao.ch2` and the status
+contacts through `relay.ch1` to `relay.ch4`; a meter was on `ao.ch1`.
+
+```
+cargo test --release -p vc-bench --features igh --test bench_rf \
+    -- --ignored --test-threads 1 --nocapture
+```
+
+| Step | Meter on `ao.ch1` | Result |
+|---|---|---|
+| 500 W (4.00 V) | 3.99 V | On; forward 498.7 W; ramped in 0.030 s |
+| 1000 W (8.00 V) | 7.99 V | On; forward 997.6 W; ramped in 0.030 s |
+| RF off | not noted | Off; forward to 0 W |
+| Reflected 150 W | | ReflectedHigh; RF off, forward 0.2 W |
+| RF status released | | RfLost; RF off, forward 0.1 W |
+| Overtemp closed | | Overtemp; RF off, forward 0.1 W |
+| AC on released | | NotReady; RF off, forward 0.1 W |
+| RF status never closed | | RampTimeout at 3.00 s; RF off, forward 0.1 W |
+| RF on after Reset | | refused: the fault cleared the setpoint (behaviour since changed to RF on at 0 W, D48) |
+
+The output is within 10 mV of its setpoint, as for the MFC, and forward
+power reads 0.25 % low through the loopback. After
+every fault, forward power falling to about 0 W shows the setpoint at zero
+on the wire, not only in the task. The ramp time is the three-cycle trip
+through the loopback. No bus losses; the one rejected command was the
+deliberate RF on. One run.
+
+Second run (2026-11-25), after the 0 W and regulation changes (D48): the
+same results for every step above (forward 498.7 and 997.7 W, every fault
+with RF off and forward at 0.1 to 0.2 W, ramp timeout at 3.00 s), then RF
+on at 0 W after Reset: On, forward 0.1 W. The regulation output `do.ch6`
+went on for load with RF off; switching back with RF on was refused; it
+went off for forward once RF was off. No bus losses; the one rejected
+command was the deliberate one.
+
+`kill -9` with RF on (2026-11-25): `vc-bench --backend igh` with these two
+files, RF on through the Devices row with `relay.ch1` and `relay.ch2`
+closed, then `pkill -9 vc-bench`. The `do.ch5` LED went off and the meter
+on `ao.ch1` went to 0 V, as the EL2008 and EL4002 watchdogs require.
+
 ### Open issue: rare segfault at panel startup
 
 2026-11-17: `vc-bench --backend igh --rt` crashed with "Segmentation

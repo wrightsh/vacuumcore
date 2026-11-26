@@ -46,7 +46,7 @@ simulator.
 | Pressure gauge | `ai.ch2` | hardware test, through `ao.ch2` |
 | MFC | `ao.ch1` → `ai.ch1` | the existing loopback wire |
 | Turbo pump | start `do.ch4`; at speed `di.ch6`; accelerating `di.ch7` | hardware test, through `relay.ch2` and `relay.ch3` (already wired to those inputs) |
-| RF generator | RF on `do.ch5`; setpoint `ao.ch1`; forward power `ai.ch1` (the existing loopback wire); reflected power `ai.ch2`; RF present `di.ch5` | hardware test, through `ao.ch2` (reflected power) and `relay.ch1` (RF present). Not run together with the MFC, which also uses `ao.ch1` |
+| RF generator | RF on `do.ch5`; setpoint `ao.ch1`; forward power `ai.ch1` (the existing loopback wire); reflected power `ai.ch2`; RF present `di.ch5`; AC on `di.ch6`; overtemp `di.ch7`; at limit `di.ch8` | hardware test, through `ao.ch2` (reflected power) and `relay.ch1` to `relay.ch4` (the status contacts). Not run together with the MFC, which also uses `ao.ch1`, or the turbo pump, which also uses `di.ch6` and `di.ch7` |
 
 The safety rule still holds: outputs drive LEDs, loopback inputs, and a
 meter. No real pump, MFC, or generator is connected in this goal.
@@ -532,8 +532,9 @@ existing `ao.ch1` to `ai.ch1` loopback wire, reflected power is played
 into `ai.ch2` through `ao.ch2`, and RF present is played by a relay (see
 the table at the top).
 
-- Commands: `SetPower(value)`, `RfOn`, `RfOff`, `Reset`. `SetPower` is in
-  watts, clamped to 6.25 to 1250 W; `RfOff` is how power goes to zero.
+- Commands: `SetPower(value)`, `RfOn`, `RfOff`, `SetMode(forward | load)`,
+  `Reset`. `SetPower` is in watts: 0 W, or clamped to 6.25 to 1250 W.
+  `RfOff` switches RF off; 0 W with RF on is on at zero output.
 - States: `Off`, `Ramping`, `On`, `Fault`.
 - `Ramping` is timed: forward power within `tolerance` of the setpoint
   and, if present, `rf_status` asserted, inside `ramp_timeout_ms`; the time
@@ -547,6 +548,56 @@ the table at the top).
   exit path do the same.
 - This is equipment protection. The generator's own interlock and the
   machine's safety circuit remain the safety functions.
+- Settled with the operator (D47): the tolerance is a share of the setpoint
+  with a floor in watts; forward power out of tolerance for `deviation_ms`
+  while `On` is a `PowerDeviation` fault; `SetPower` while off only stores
+  the setpoint; a new `SetPower` while on ramps again. Revised at the
+  operator's request: 0 W is a real setpoint, the one it starts with and
+  returns to after a fault or Reset, so `RfOn` is always accepted outside a
+  fault; RF status is expected only above 0 W.
+- Regulation (D48): `regulation = "forward"` (the default) or `"load"` when
+  the generator is wired for one, or `"selectable"` with a
+  `regulation_output` that selects load, as on an Advanced Energy
+  Paramount. A selectable mode switches only with RF off, starts at
+  forward, and returns to forward after a fault or Reset. In load mode the
+  power monitor input reads delivered power, so the same input is compared
+  with the setpoint and the reading is labelled `load`.
+- `at_limit` is shown, not acted on. `Overtemp` faults in any state;
+  `NotReady`, `RfLost`, and `ReflectedHigh` only with RF on.
+
+```toml
+[[device]]
+name = "rf"
+system = "chamber"
+type = "rf_generator"
+rf_on = "do.ch6"
+setpoint = "ao_rf.setpoint"       # all three scaled in W in the bus file
+forward = "ai_rf.forward"
+reflected = "ai_rf.reflected"
+rf_status = "di_rf.ch1"           # the four status inputs are optional
+ac_on = "di_rf.ch2"
+overtemp = "di_rf.ch3"
+at_limit = "di_rf.ch4"
+active_low = ["overtemp"]         # inputs that read 0 when asserted
+regulation = "selectable"         # or "forward" (default) or "load"
+regulation_output = "do.ch7"      # on selects load...
+regulation_load_level = "on"      # ...or "off" for the other way round
+min_power = 6.25
+max_power = 1250.0
+tolerance_pct = 2.0               # of the setpoint...
+min_tolerance_w = 5.0             # ...but never tighter than this
+ramp_timeout_ms = 3000
+deviation_ms = 1000
+reflected_limit_w = 100.0
+reflected_ms = 500
+```
+
+- The icon is the AC source symbol, a circle with one cycle of a sine: the
+  inactive fill off, the active fill on, the moving colour ramping, a cross
+  in fault. The reading is forward over setpoint and reflected,
+  `fwd 498 / 500 W, refl 15 W` (`load` in load mode). The tray has a
+  setpoint field beside Set power, RF on, RF off, Regulate forward and
+  Regulate load for a selectable mode, and Reset in fault.
 
 ### API types (in `vc-api`)
 
@@ -590,7 +641,8 @@ demo tool behaves plausibly with no hardware:
 - turbo pump: accelerating on while spinning up, at speed after a set time
   (`[[sim.pump]]` with `accel_ms` and `rundown_ms`)
 - RF generator: forward follows setpoint while RF is on; reflected is a
-  set fraction of forward
+  set fraction of forward (`[[sim.rf]]` with `reflected_pct` and `lag_ms`;
+  RF status follows RF on)
 - gauge: a value set from the command line or a test
 
 Each model has a way to be held or broken so every fault can be produced
@@ -666,7 +718,9 @@ goal.
   *Check:* unit tests for every state and fault and the reported
   acceleration time; bench check with the hardware test playing the two
   inputs through the relays.
-- [ ] **4.10 RF generator.** As 4.7, against the signal list from 4.1.
+- [x] **4.10 RF generator.** Done 2026-11-25; bench-checked with a meter,
+  `kill -9` checked, and checked on screen (D47, D48). As 4.7, against the
+  signal list from 4.1.
   *Check:* unit tests for every state and fault; RF is off in every
   fault and on every exit path; bench check.
 - [ ] **4.11 On the target.** Run `vc-operator` on the bench machine with

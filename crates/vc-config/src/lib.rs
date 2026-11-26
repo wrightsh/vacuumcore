@@ -24,7 +24,9 @@ pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, RawType, SignalDef, SignalKind,
     SyncManager, TerminalType,
 };
-pub use devices::{DeviceSpec, ResolvedDevice, ResolvedDevices, ResolvedSystem, resolve_devices};
+pub use devices::{
+    DeviceSpec, RF_STATUS_INPUTS, ResolvedDevice, ResolvedDevices, ResolvedSystem, resolve_devices,
+};
 pub use error::Error;
 pub use layout::{Cell, Placement, ResolvedLayout, Shape, SystemLayout, ValueSide, resolve_layout};
 pub use scale::Scale;
@@ -45,6 +47,11 @@ pub const BENCH_MFC_DEVICES: &str = include_str!("../../../configs/bench-mfc-dev
 /// A turbo pump on the bench, its inputs played through `relay.ch2` and
 /// `relay.ch3`.
 pub const BENCH_TURBO_DEVICES: &str = include_str!("../../../configs/bench-turbo-devices.toml");
+
+/// The bench with its analog channels scaled in watts for the RF generator.
+pub const BENCH_RF_CONFIG: &str = include_str!("../../../configs/bench-rf.toml");
+/// An RF generator on the bench, played by the loopback wires and relays.
+pub const BENCH_RF_DEVICES: &str = include_str!("../../../configs/bench-rf-devices.toml");
 
 /// The demo tool, which runs on the simulator with no other files.
 pub const DEMO_BUS: &str = include_str!("../../../configs/demo-tool/bus.toml");

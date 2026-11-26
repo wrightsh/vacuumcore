@@ -14,6 +14,7 @@
 mod gauge;
 mod mfc;
 mod pressure;
+mod rf;
 mod time;
 mod turbo;
 mod two_position;
@@ -24,6 +25,10 @@ pub use mfc::{
     Mfc, MfcCommand, MfcConfig, MfcFault, MfcInputs, MfcOnFault, MfcState, MfcStatus, MfcStep,
 };
 pub use pressure::PressureUnit;
+pub use rf::{
+    Regulation, RfCommand, RfConfig, RfFault, RfGenerator, RfInputs, RfMode, RfState, RfStatus,
+    RfStep,
+};
 pub use time::{BusDuration, BusTime};
 pub use turbo::{
     Turbo, TurboCommand, TurboConfig, TurboFault, TurboInputs, TurboOnFault, TurboState,

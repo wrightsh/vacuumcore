@@ -35,6 +35,7 @@ pub fn show(
         DeviceKind::Gauge => "Pressure gauge",
         DeviceKind::Mfc => "Mass flow controller",
         DeviceKind::TurboPump => "Turbo pump",
+        DeviceKind::RfGenerator => "RF generator",
     });
     if let Some(system) = system {
         ui.weak(format!("System: {}", system.title));
@@ -82,11 +83,16 @@ pub fn show(
             if *command == DeviceCommand::Reset && refusal.is_some() {
                 continue;
             }
-            if let DeviceCommand::SetFlow(_) = command {
-                if let Some(flow) = setpoint_field(ui, device, info, status, refusal.is_none()) {
-                    clicked = Some(DeviceCommand::SetFlow(flow));
+            if command.value().is_some() {
+                let label = vc_panel::command_label(*command);
+                if let Some(value) =
+                    setpoint_field(ui, device, info, status, label, refusal.is_none())
+                {
+                    clicked = Some(command.with_value(value));
                 }
-                if flow_off_button(ui, status, refusal) {
+                if let DeviceCommand::SetFlow(_) = command
+                    && flow_off_button(ui, status, refusal)
+                {
                     clicked = Some(DeviceCommand::SetFlow(0.0));
                 }
                 continue;
@@ -135,13 +141,11 @@ fn setpoint_field(
     device: DeviceId,
     info: &vc_api::DeviceDescription,
     status: &vc_api::DeviceStatus,
+    button: &str,
     enabled: bool,
 ) -> Option<f32> {
     let id = ui.make_persistent_id(("tray setpoint", device.0));
-    let current = match status {
-        vc_api::DeviceStatus::Mfc(s) => s.setpoint,
-        _ => 0.0,
-    };
+    let current = status.setpoint().unwrap_or(0.0);
     let mut value = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(current);
     let (lo, hi) = info.range.unwrap_or((0.0, f32::MAX));
     let label = ui.label("Setpoint");
@@ -164,7 +168,7 @@ fn setpoint_field(
         ui.data_mut(|d| d.insert_temp(id, value));
     }
     let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-    let button = ui.add_enabled(enabled, Button::new("Set flow"));
+    let button = ui.add_enabled(enabled, Button::new(button));
     if button.clicked() || entered {
         ui.data_mut(|d| d.remove::<f32>(id));
         Some(value)
