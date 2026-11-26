@@ -804,3 +804,36 @@ ulimit -c unlimited
 cargo run --release -p vc-bench --features igh -- --backend igh --rt
 gdb -batch -ex "thread apply all bt" target/release/vc-bench core
 ```
+
+### Fixed: segfault on exit after SIGTERM
+
+2026-11-26: on the simulator, `pkill -TERM -x vc-operator` with the window
+open printed "signal SIGTERM: outputs switched off, exiting" and then the
+shell reported "Segmentation fault" (exit 139). The outputs were already
+off; the crash was in process teardown. Closing the window exited cleanly.
+
+Cause: the signal thread (`vc-signals`, `crates/vc-host/src/signals.rs`)
+switched the outputs off and then called `std::process::exit` itself. `exit`
+runs the C libraries' exit handlers and destructors (X11, Mesa) on that
+thread while the GUI thread is still drawing through them. That is a race,
+and the crash depends on where the GUI thread happens to be. The eframe
+`BadAccess` panic seen after "outputs switched off" on 2026-11-17 (see the
+`bench-crash-hunt` skill) is the same race. It could not be reproduced
+here: 179 SIGTERM exits of the old `vc-operator` on the simulator (115 one
+at a time at 0.6 to 4 s after start, 64 with eight running at once) all
+exited 143. So it is rare on this machine, and no backtrace was taken.
+
+Fix: the signal thread still runs the shutdown cycles first, then asks the
+window to close (`ViewportCommand::Close` and a repaint, set up by each
+app's `main` through `SignalExit::on_signal_close`). `eframe::run_native`
+returns as for a normal close, `on_exit` prints the timing line, and
+`SignalExit::finish` exits from the main thread with `128 + signal` (143
+for SIGTERM). A signal that comes before the window exists closes it as soon
+as `main` sets it up. If the window has not closed within 3 s of the
+signal, the signal thread exits itself, as before. After the fix: 20 SIGTERM exits in a row each for `vc-operator`
+and `vc-bench`, all exit 143 with the timing line, about 0.2 s from the
+signal to the exit.
+
+The open startup segfault above does not look related. That crash comes
+before the window appears, with no signal sent, and only with the real bus.
+This one is at exit after a signal, on the simulator.

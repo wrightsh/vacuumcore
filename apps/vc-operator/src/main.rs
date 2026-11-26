@@ -76,7 +76,7 @@ fn main() -> Result<()> {
     let (client, core) = local::link(description, COMMAND_CAPACITY);
     let runner = vc_rt::spawn_with_devices(backend, &tool.bus, &tool.devices, core, config)
         .context("starting the cyclic thread")?;
-    vc_host::exit_on_signal(runner.stopper())?;
+    let signal_exit = vc_host::exit_on_signal(runner.stopper())?;
     for warning in &runner.rt_status().warnings {
         eprintln!("warning: {warning}");
     }
@@ -108,8 +108,23 @@ fn main() -> Result<()> {
     };
     // The app (and with it the runner) is dropped when the window closes,
     // which runs the shutdown cycles with all outputs at their safe values.
-    eframe::run_native("VacuumCore", options, Box::new(|_cc| Ok(Box::new(app))))
-        .map_err(|e| anyhow!("application failed: {e}"))
+    // A signal closes the window the same way, after switching the outputs
+    // off; `finish` then exits with the signal's status.
+    let on_signal = signal_exit.clone();
+    let result = eframe::run_native(
+        "VacuumCore",
+        options,
+        Box::new(move |cc| {
+            let ctx = cc.egui_ctx.clone();
+            on_signal.on_signal_close(move || {
+                ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
+                ctx.request_repaint();
+            });
+            Ok(Box::new(app))
+        }),
+    )
+    .map_err(|e| anyhow!("application failed: {e}"));
+    signal_exit.finish(result)
 }
 
 /// The `--layout` file, the demo tool's own, or a plain grid.
