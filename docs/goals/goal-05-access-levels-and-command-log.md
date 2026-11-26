@@ -1,6 +1,6 @@
 # Goal 5 — Command registry, access levels, and command log
 
-Status: in progress. Written 2026-11-25 (D51 to D59). Steps 5.1 and 5.2 done.
+Status: in progress. Written 2026-11-25 (D51 to D59). Steps 5.1 to 5.5 done.
 
 ## Outcome
 
@@ -169,16 +169,29 @@ pub enum CommandResult {
 }
 
 pub enum RejectReason {
-    UnknownTarget, WrongKind, NotExchanging, AlreadyPending,
-    NotANumber, RefusedByDevice,
+    UnknownTarget, WrongKind, OwnedByDevice, NotExchanging, AlreadyPending,
+    NotANumber, RefusedByDevice, OverriddenByAllOff,
 }
 ```
 
 - The queue carries `Request` instead of `Command`. A second bounded SPSC
   ring carries `Outcome`s back, wait-free on both sides.
 - The cyclic task pushes one outcome per request, in the cycle it handles
-  it: `apply` decides the first five reasons, the device's `step` decides
-  `RefusedByDevice`. `rejected_commands` in the snapshot stays.
+  it: `apply` decides every reason but `RefusedByDevice`, which the
+  device's `step` decides later in the same cycle. `rejected_commands` in
+  the snapshot stays, and counts the same requests the outcomes reject.
+- `OwnedByDevice`: setting an output a device owns. A `SetAnalog` on an
+  owned output used to be accepted and then overwritten by the device; it
+  is now rejected, as `SetDigital` already was.
+- `OverriddenByAllOff`: a device command accepted earlier in a cycle that
+  an All off in the same cycle replaces before the device runs.
+- `CyclicTask::step` takes the requests and an `OutcomeSink`: the link's
+  outcome ring in the runner, a `Vec` in tests. The ring holds
+  `local::OUTCOMES_PER_COMMAND` (4) times as many entries as the command
+  queue. `ClientEnd::send` takes a `Request`, or a bare `Command` as
+  request 0, and `ClientEnd::outcomes()` drains the ring. Until the
+  gateway drains it (5.4), the panel and the operator do not, and their
+  outcomes are counted as lost.
 - If the outcome ring is full, the task drops the outcome and counts it
   in a new `Snapshot::outcomes_lost`. It never waits. The log then shows
   the request as `no outcome`.
@@ -426,18 +439,64 @@ check in both themes.
   *Result (2026-11-25):* `crates/vc-api/src/registry.rs`; six registry
   tests, and every existing test passes unchanged. The exhaustive match
   is in `device_command_id`, over `DeviceCommand` with the kind inside.
-- [ ] **5.3 Command outcomes.** `Request`, `Outcome`, the outcome ring,
+- [x] **5.3 Command outcomes.** `Request`, `Outcome`, the outcome ring,
   `outcomes_lost`.
   *Check:* the cyclic-task tests above, `no_alloc` included; the
   timing on the bench target does not change.
-- [ ] **5.4 Gateway.** `vc-gateway` with `Session`, the code-default
+  *Result (2026-11-25):* `crates/vc-api/src/outcome.rs`, the link, and
+  the task; four outcome tests in `crates/vc-rt/tests/devices.rs`, and
+  `no_alloc` checks one outcome per request. On the target, the Goal 4
+  run-2 conditions gave 202 µs maximum latency and 0 overruns over
+  190 327 cycles with no bus losses, against 230 µs in Goal 4 (`docs/target-setup.md`).
+- [x] **5.4 Gateway.** `vc-gateway` with `Session`, the code-default
   policy, `submit`, `check`, outcomes; `vc-panel`, `vc-operator`, and
   `vc-bench` go through it, with a dev session on the simulator.
   *Check:* the gateway tests; every existing test passes with a
   Maintenance dev session.
-- [ ] **5.5 `access.toml`.** Parsing, precedence, the `lower` marker,
+  *Result (2026-11-25):* `crates/vc-gateway` (`Session`, `Policy`, `Tab`,
+  `Gateway`, `Record`); ten gateway tests in
+  `crates/vc-gateway/tests/gateway.rs` against a real cyclic task on the
+  simulator, and every existing test passes with a Maintenance dev
+  session. As built:
+  - `submit(&session, tab, Command)` and `check(…)` take a `vc_api::Command`
+    and resolve it with `id_of`; resolving a name and a target from text
+    waits for `vc-cli` and the MCP server (Goal 8).
+  - `poll()` once a frame takes the snapshot, drains the outcomes into
+    the records, and marks a request `NoOutcome` after 100 cycles without
+    one. The records are kept in memory (the last 10 000) until the
+    command log (5.7) writes them.
+  - The gateway does not know which outputs a device owns; the cyclic
+    task rejects those with `OwnedByDevice`, and the record keeps it.
+  - Until 5.6, `vc-operator` and `vc-bench` run a Maintenance dev session
+    named after `$USER`, on both backends, and the buttons are still
+    enabled from the device's state; 5.6 switches them to `check`.
+  - The `soak` example still uses the link directly: it is a timing tool
+    with no user.
+- [x] **5.5 `access.toml`.** Parsing, precedence, the `lower` marker,
   the ownership check, the startup report.
   *Check:* the `access.toml` tests.
+  *Result (2026-11-25):* `crates/vc-gateway/src/access.rs` and
+  `Policy::from_toml` / `Policy::load`; fifteen tests in
+  `crates/vc-gateway/tests/access.rs` against the demo tool, and an
+  operator test of the Maintenance list. As built:
+  - `--access <file>` is a common option of both applications
+    (`vc_host::load_policy`). With none, the real bus reads
+    `/etc/vacuumcore/access.toml` if it exists and otherwise says it uses
+    the built-in levels; the simulator uses the built-in levels.
+  - "Lower than would apply without it" is checked for every device and
+    command the entry reaches, so an entry can need `lower` against
+    another entry, not only against the default.
+  - An entry under `[device.…]` or `[system.…]` that reaches no command
+    there is an error. Under `[commands]` it is not, so one file can serve
+    tools with different devices.
+  - An unquoted dotted id (`rf.on = …`) arrives as a table; the message
+    says to quote it.
+  - `idle_logout_min` is a whole number from 1 to 1440.
+  - A table's own name (an unknown system or device) is reported on its
+    header line.
+  - The ownership check is on the file only, not its directory.
+  - Lowerings are printed at startup and listed in the Maintenance tab;
+    the `policy` entries in the command log come with the log (5.7).
 - [ ] **5.6 Login and levels.** `vc-authd` (feature `pam`) and its client
   in the gateway, the dev login, the login dialog on a worker thread, the session in the
   header, auto-logout, tab levels, disabled commands with their reason,

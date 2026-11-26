@@ -43,8 +43,10 @@ boundary onto a socket without changing either side.
 - **Process image (Goal 1).** A typed view of all inputs and outputs for one
   cycle. Devices and the UI see the image, never the bus.
 - **Command queue / snapshot (Goal 1).** The only crossing between the two
-  sides. Commands are small `Copy` values in a bounded SPSC queue. Snapshots
-  are the latest image plus cycle statistics, published wait-free.
+  sides. Commands are small `Copy` values, each numbered as a `Request`, in
+  a bounded SPSC queue; a second SPSC ring returns one `Outcome` per
+  request (Goal 5). Snapshots are the latest image plus cycle statistics,
+  published wait-free.
 - **Command gateway (Goal 5).** Every client reaches the command queue
   through it. It knows who is asking and at what level, checks the
   command against the access policy and the device's state, logs it, and

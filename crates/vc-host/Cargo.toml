@@ -14,8 +14,10 @@ igh = ["dep:vc-ethercat", "vc-ethercat/igh"]
 [dependencies]
 anyhow.workspace = true
 signal-hook.workspace = true
+vc-api.workspace = true
 vc-config.workspace = true
 vc-ethercat = { workspace = true, optional = true }
+vc-gateway.workspace = true
 vc-io.workspace = true
 vc-rt.workspace = true
 

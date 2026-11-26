@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -18,14 +19,17 @@ pub fn exit_on_signal(stopper: Stopper) -> Result<()> {
         .spawn(move || {
             if let Some(number) = signals.forever().next() {
                 let signal = signal_hook::low_level::signal_name(number).unwrap_or("signal");
-                if stopper.stop_and_wait(Duration::from_secs(1)) {
-                    eprintln!("signal {signal}: outputs switched off, exiting");
+                let message = if stopper.stop_and_wait(Duration::from_secs(1)) {
+                    format!("signal {signal}: outputs switched off, exiting")
                 } else {
-                    eprintln!(
+                    format!(
                         "signal {signal}: the cyclic thread did not stop within 1 s; exiting, \
                          the terminal watchdog switches the outputs off"
-                    );
-                }
+                    )
+                };
+                // Not `eprintln!`: it panics when stderr is closed (a pipe
+                // whose reader has gone), and this thread must reach `exit`.
+                let _ = writeln!(std::io::stderr(), "{message}");
                 std::process::exit(128 + number);
             }
         })

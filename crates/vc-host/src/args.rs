@@ -8,6 +8,8 @@ pub const COMMON_USAGE: &str = "\
   --config <file>       bus file (default: the built-in bench description)
   --devices <file>      device file: the devices on the bus
   --catalog <dir>       extra terminal catalogue files (*.toml); may repeat
+  --access <file>       access levels (default: /etc/vacuumcore/access.toml
+                        on the real bus if it exists, else built-in levels)
   --backend sim         simulated I/O (default)
   --backend igh         EtherCAT through the IgH master (Linux, `igh` feature)
   --no-loopback         simulator only: ignore the bus file's sim links and
@@ -32,6 +34,8 @@ pub struct CommonArgs {
     pub config: Option<PathBuf>,
     pub devices: Option<PathBuf>,
     pub catalogs: Vec<PathBuf>,
+    /// `--access`: the access file.
+    pub access: Option<PathBuf>,
     pub backend: Backend,
     pub loopback: bool,
     /// (signal name, raw value) pairs for the simulator.
@@ -58,6 +62,7 @@ impl CommonArgs {
             config: None,
             devices: None,
             catalogs: Vec::new(),
+            access: None,
             backend: Backend::Sim,
             loopback: true,
             sim_force: Vec::new(),
@@ -77,6 +82,7 @@ impl CommonArgs {
                 "--config" => parsed.config = Some(value()?.into()),
                 "--devices" => parsed.devices = Some(value()?.into()),
                 "--catalog" => parsed.catalogs.push(value()?.into()),
+                "--access" => parsed.access = Some(value()?.into()),
                 "--backend" => {
                     parsed.backend = match value()?.as_str() {
                         "sim" => Backend::Sim,

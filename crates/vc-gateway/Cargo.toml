@@ -1,0 +1,22 @@
+[package]
+name = "vc-gateway"
+version = "0.0.0"
+description = "The only way a VacuumCore client reaches the cyclic task: sessions, access levels, and the record of every command"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+vc-api.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+vc-config.workspace = true
+vc-device.workspace = true
+vc-io.workspace = true
+vc-rt.workspace = true
+
+[lints]
+workspace = true

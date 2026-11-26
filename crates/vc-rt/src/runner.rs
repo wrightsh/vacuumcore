@@ -171,11 +171,11 @@ where
     // including by panic.
     let mut task = CyclicTask::with_devices(backend, bus, devices, cycle_rate_hz);
     let cycle = move |shutdown: bool, timing: CycleStats| {
-        link.exchange(|commands, snapshot| {
+        link.exchange(|requests, snapshot, mut outcomes| {
             if shutdown {
                 task.shutdown_step(timing, snapshot);
             } else {
-                task.step(commands, timing, snapshot);
+                task.step(requests, timing, snapshot, &mut outcomes);
             }
         });
     };

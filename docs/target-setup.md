@@ -693,7 +693,9 @@ on `ao.ch1` went to 0 V, as the EL2008 and EL4002 watchdogs require.
 
 ### The operator on the target (Goal 4 step 4.11)
 
-2026-11-25, Debian 13 machine (`isolcpus=2,8`). `vc-operator` on the real
+2026-11-25, Debian 13 machine (`isolcpus=managed_irq,domain,2,8
+nohz_full=2,8 rcu_nocbs=2,8 irqaffinity=0 threadirqs`, set before these
+runs). `vc-operator` on the real
 bus with the bench as a small tool: `configs/bench-mfc.toml` with
 `configs/bench-tool-devices.toml` (a valve, a gauge, an MFC, and a turbo
 pump in one "Bench" subtab). The Manual tab was showing throughout, and
@@ -750,6 +752,26 @@ cargo run --release -p vc-operator --features igh -- --backend igh --rt \
   downstream. The counters accumulate from power-up and probably include
   the cable pulls of Goals 2 and 3, so they say nothing about today. Clear
   them and watch them during a run before reading anything into them.
+
+### Command outcomes on the target (Goal 5 step 5.3)
+
+2026-11-25, the same machine, kernel line, files, command, and load as
+run 2 of step 4.11 above, with the Manual tab showing and screen blanking
+off (DPMS disabled, screensaver timeout 0). The cyclic task now reports
+one outcome per request; the operator does not drain them yet (step 5.4),
+so each is dropped and counted.
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns | Bus losses |
+|---|---|---|---|---|---|---|
+| Goal 4 run 2, for comparison | 2, isolated | 196 829 | 9773 / 9999 / 10227 | 230 µs | 0 | 0 |
+| 5.3 | 2, isolated | 190 327 | 9816 / 10000 / 10194 | 202 µs | 0 | 0 |
+
+- No worse than Goal 4, so the outcome ring does not change the timing.
+  The lower maximum is within run-to-run spread; with blanking off, the
+  desktop-wake stalls of Goal 4 probably did not occur. The 200 µs
+  criterion of D49 is still missed by 2 µs.
+- No bus losses, as the operator watched (the application prints no
+  bus-loss count when it closes).
 
 ### Open issue: rare segfault at panel startup
 

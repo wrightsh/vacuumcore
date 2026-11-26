@@ -126,6 +126,9 @@ pub struct Snapshot {
     pub modes: Box<[OutputMode]>,
     /// Commands ignored since the task started.
     pub rejected_commands: u64,
+    /// Outcomes dropped because the outcome ring was full, since the task
+    /// started. Their requests never get an outcome.
+    pub outcomes_lost: u64,
     /// Times the bus stopped exchanging process data long enough for the
     /// task to switch every output to its safe value. Outputs stay at it
     /// until commanded again.

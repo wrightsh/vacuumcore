@@ -29,7 +29,8 @@ These apply to everything that runs inside the cyclic task.
 - All memory is allocated and locked (`mlockall`) before the loop starts.
 - The cyclic task talks to the rest of the program only through bounded,
   wait-free channels (commands in, snapshots out).
-- The UI never writes process data directly. It sends commands.
+- The UI never writes process data directly. It sends commands, and only
+  through `vc-gateway` (D53).
 - Timing behaviour (toggling, later ramps and timeouts) is computed in the
   cyclic task from the cycle counter, never from UI timers.
 

@@ -38,17 +38,22 @@ fn a_cycle_does_not_allocate() {
         client.send(commands[cycle as usize % 3]).unwrap();
 
         assert_no_alloc(|| {
-            core.exchange(|commands, snapshot| {
+            core.exchange(|requests, snapshot, mut outcomes| {
                 if cycle == 499 {
                     task.shutdown_step(CycleStats::default(), snapshot);
                 } else {
-                    task.step(commands, CycleStats::default(), snapshot);
+                    task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
                 }
             });
         });
         assert_eq!(client.latest().cycle, u64::from(cycle));
+        // The shutdown cycle's All off is the task's own; the request sent
+        // for that cycle is ignored and has no outcome.
+        let outcomes = client.outcomes().count();
+        assert_eq!(outcomes, usize::from(cycle != 499), "cycle {cycle}");
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
+    assert_eq!(client.latest().outcomes_lost, 0);
 
     // The check itself works: an allocation inside the region is counted.
     assert_no_alloc(|| drop(std::hint::black_box(Box::new(1u8))));
@@ -97,11 +102,11 @@ fn a_cycle_with_devices_does_not_allocate() {
             client.send(Command::AllOff).unwrap();
         }
         assert_no_alloc(|| {
-            core.exchange(|commands, snapshot| {
+            core.exchange(|requests, snapshot, mut outcomes| {
                 if cycle == 799 {
                     task.shutdown_step(CycleStats::default(), snapshot);
                 } else {
-                    task.step(commands, CycleStats::default(), snapshot);
+                    task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
                 }
             });
         });
@@ -130,8 +135,8 @@ fn a_cycle_with_a_gauge_does_not_allocate() {
             .send(Command::SetAnalog { signal: out, value })
             .unwrap();
         assert_no_alloc(|| {
-            core.exchange(|commands, snapshot| {
-                task.step(commands, CycleStats::default(), snapshot);
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
             });
         });
     }
@@ -171,8 +176,8 @@ fn a_cycle_with_an_mfc_does_not_allocate() {
             client.send(Command::AllOff).unwrap();
         }
         assert_no_alloc(|| {
-            core.exchange(|commands, snapshot| {
-                task.step(commands, CycleStats::default(), snapshot);
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
             });
         });
     }
@@ -216,8 +221,8 @@ fn a_cycle_with_a_turbo_pump_does_not_allocate() {
             client.send(command).unwrap();
         }
         assert_no_alloc(|| {
-            core.exchange(|commands, snapshot| {
-                task.step(commands, CycleStats::default(), snapshot);
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
             });
         });
     }
@@ -268,8 +273,8 @@ fn a_cycle_with_an_rf_generator_does_not_allocate() {
             client.send(command).unwrap();
         }
         assert_no_alloc(|| {
-            core.exchange(|commands, snapshot| {
-                task.step(commands, CycleStats::default(), snapshot);
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
             });
         });
     }

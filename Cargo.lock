@@ -2615,6 +2615,7 @@ dependencies = [
  "vc-config",
  "vc-device",
  "vc-ethercat",
+ "vc-gateway",
  "vc-host",
  "vc-io",
  "vc-panel",
@@ -2647,13 +2648,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "vc-gateway"
+version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "toml",
+ "vc-api",
+ "vc-config",
+ "vc-device",
+ "vc-io",
+ "vc-rt",
+]
+
+[[package]]
 name = "vc-host"
 version = "0.0.0"
 dependencies = [
  "anyhow",
  "signal-hook",
+ "vc-api",
  "vc-config",
  "vc-ethercat",
+ "vc-gateway",
  "vc-io",
  "vc-rt",
 ]
@@ -2689,6 +2705,7 @@ dependencies = [
  "vc-api",
  "vc-config",
  "vc-device",
+ "vc-gateway",
  "vc-host",
  "vc-io",
  "vc-panel",
@@ -2705,6 +2722,7 @@ dependencies = [
  "vc-api",
  "vc-config",
  "vc-device",
+ "vc-gateway",
  "vc-io",
  "vc-rt",
 ]

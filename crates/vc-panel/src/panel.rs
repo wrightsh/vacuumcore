@@ -10,11 +10,12 @@ use egui::{
     self, Align, Button, CollapsingHeader, Color32, DragValue, Grid, Layout, Response, RichText,
     ScrollArea, Sense, Slider, Ui, Vec2, WidgetInfo,
 };
-use vc_api::local::ClientEnd;
 use vc_api::{
     BusState, Command, DeviceId, Direction, IoDescription, OutputMode, SignalDescription, SignalId,
     SignalKind, SlaveState, Snapshot, toggle,
 };
+
+use vc_gateway::{Denial, Gateway, Session, Tab};
 
 use crate::devices;
 
@@ -69,10 +70,10 @@ impl Panel {
         }
     }
 
-    /// Take the latest snapshot from `client`.
-    pub fn refresh(&mut self, client: &mut ClientEnd) {
+    /// Take the snapshot `gateway` last polled.
+    pub fn refresh(&mut self, gateway: &Gateway) {
         let losses = self.snapshot.bus_losses;
-        self.snapshot = client.latest().clone();
+        self.snapshot = gateway.snapshot().clone();
         if self.snapshot.bus_losses > losses {
             // The task has switched everything off; forget the setpoints
             // so the panel does not suggest otherwise.
@@ -90,32 +91,39 @@ impl Panel {
         self.notice = Some(text.into());
     }
 
-    /// Send what the last frame asked for.
-    pub fn flush(&mut self, client: &mut ClientEnd) {
+    /// Send what the last frame asked for, through `gateway`, for
+    /// `session` on `tab` (`None` outside the operator application).
+    pub fn flush(&mut self, gateway: &mut Gateway, session: &Session, tab: Option<Tab>) {
         for command in std::mem::take(&mut self.outbox) {
-            if client.send(command).is_err() {
-                self.notice = Some("command queue full; command dropped".to_owned());
+            match gateway.submit(session, tab, command) {
+                Ok(_) => {}
+                Err(Denial::QueueFull) => {
+                    self.notice = Some("command queue full; command dropped".to_owned());
+                }
+                Err(denial) => self.notice = Some(format!("not sent: {denial}")),
             }
         }
     }
 
-    /// One whole frame: refresh, the status bar at the bottom, the body in
-    /// the rest, and send the commands. `cyclic_stopped`: the cyclic thread
-    /// has exited.
+    /// One whole frame: poll and refresh, the status bar at the bottom, the
+    /// body in the rest, and send the commands for `session`.
+    /// `cyclic_stopped`: the cyclic thread has exited.
     pub fn show(
         &mut self,
         ui: &mut Ui,
-        client: &mut ClientEnd,
+        gateway: &mut Gateway,
+        session: &Session,
         backend_label: &str,
         cyclic_stopped: bool,
     ) {
-        self.refresh(client);
+        gateway.poll();
+        self.refresh(gateway);
         if cyclic_stopped {
             self.set_notice("cyclic thread stopped; outputs are off");
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, backend_label));
         egui::CentralPanel::default().show(ui, |ui| self.body(ui));
-        self.flush(client);
+        self.flush(gateway, session, None);
 
         // Repaint at display rate; the snapshot changes every cycle.
         ui.ctx().request_repaint();
@@ -731,7 +739,8 @@ mod tests {
     /// A panel over a real runner, as `vc-bench` hosts it.
     struct BenchApp {
         panel: Panel,
-        client: ClientEnd,
+        gateway: Gateway,
+        session: Session,
         /// Dropped with the app; dropping it runs the shutdown cycles.
         _runner: Option<vc_rt::RunnerHandle>,
         label: String,
@@ -739,21 +748,28 @@ mod tests {
 
     impl BenchApp {
         fn new(
-            client: ClientEnd,
+            client: vc_api::local::ClientEnd,
             runner: Option<vc_rt::RunnerHandle>,
             label: String,
             cycle_rate_hz: f64,
         ) -> Self {
             BenchApp {
                 panel: Panel::new(client.description().clone(), cycle_rate_hz),
-                client,
+                gateway: Gateway::new(
+                    client,
+                    vc_gateway::Policy::defaults(),
+                    "test",
+                    cycle_rate_hz,
+                ),
+                session: Session::dev("test", vc_api::Level::Maintenance),
                 _runner: runner,
                 label,
             }
         }
 
         fn show(&mut self, ui: &mut Ui) {
-            self.panel.show(ui, &mut self.client, &self.label, false);
+            self.panel
+                .show(ui, &mut self.gateway, &self.session, &self.label, false);
         }
     }
 

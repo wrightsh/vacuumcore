@@ -1,7 +1,8 @@
 //! Types that cross the boundary between the cyclic task and its clients.
 //!
 //! A client receives one [`IoDescription`] when the link is made, then
-//! sends [`Command`]s and reads [`Snapshot`]s. In Goal 2 both sides live in
+//! sends [`Command`]s as numbered [`Request`]s, and reads [`Snapshot`]s
+//! and one [`Outcome`] per request. In Goal 2 both sides live in
 //! one process and are connected by [`local::link`]; in Goal 8 the same
 //! types move onto a socket.
 
@@ -10,6 +11,7 @@
 mod device;
 mod io;
 pub mod local;
+mod outcome;
 pub mod registry;
 pub mod toggle;
 
@@ -20,6 +22,7 @@ pub use io::{
     Command, Direction, IoDescription, SignalDescription, SignalId, SignalKind, SlaveDescription,
     Snapshot,
 };
+pub use outcome::{CommandResult, Discard, Outcome, OutcomeSink, RejectReason, Request};
 pub use registry::{CommandId, CommandSpec, Level, id_of, spec, specs};
 
 /// How the cyclic task drives one output channel.

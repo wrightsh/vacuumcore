@@ -15,8 +15,9 @@ mod themes;
 mod tray;
 
 use anyhow::{Context, Result, anyhow};
-use vc_api::local;
+use vc_api::{Level, local};
 use vc_config::ResolvedLayout;
+use vc_gateway::{Gateway, Session};
 use vc_host::{Backend, BuiltInTool, COMMON_USAGE, CommonArgs, Tool};
 
 use crate::app::{Host, OperatorApp};
@@ -65,10 +66,9 @@ fn main() -> Result<()> {
     let (backend, backend_label) = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
     let config = vc_host::runner_config(&args, &tool.bus);
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
-    let (client, core) = local::link(
-        vc_io::describe_with_devices(&tool.bus, &tool.devices),
-        COMMAND_CAPACITY,
-    );
+    let description = vc_io::describe_with_devices(&tool.bus, &tool.devices);
+    let policy = vc_host::load_policy(&args, &description)?;
+    let (client, core) = local::link(description, COMMAND_CAPACITY);
     let runner = vc_rt::spawn_with_devices(backend, &tool.bus, &tool.devices, core, config)
         .context("starting the cyclic thread")?;
     vc_host::exit_on_signal(runner.stopper())?;
@@ -76,8 +76,13 @@ fn main() -> Result<()> {
         eprintln!("warning: {warning}");
     }
     let backend_label = format!("{backend_label}, {}", runner.rt_status());
+    // Until login arrives (step 5.6), a Maintenance dev session, on either
+    // backend.
+    let gateway = Gateway::new(client, policy, "vc-operator", cycle_rate_hz);
+    let session = Session::dev_for_os_user(Level::Maintenance);
     let app = OperatorApp::new(
-        client,
+        gateway,
+        session,
         Some(runner),
         Host {
             tool_name: tool.name,

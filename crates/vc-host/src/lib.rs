@@ -6,11 +6,13 @@
 
 #![forbid(unsafe_code)]
 
+mod access;
 mod args;
 mod backend;
 mod load;
 mod signals;
 
+pub use access::{TARGET_ACCESS_FILE, load_policy};
 pub use args::{Backend, COMMON_USAGE, CommonArgs};
 pub use backend::open_backend;
 pub use load::{BuiltInTool, Tool, load_catalogue, load_tool};

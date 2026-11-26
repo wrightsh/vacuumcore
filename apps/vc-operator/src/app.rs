@@ -1,12 +1,13 @@
 //! The application shell: tabs, status bar, settings, theme.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use eframe::egui::{self, Align, Button, Layout, RadioButton, RichText, Ui};
-use vc_api::local::ClientEnd;
 use vc_api::{Command, DeviceCommand, DeviceId, IoDescription, Snapshot};
 use vc_config::ResolvedLayout;
+use vc_gateway::{Denial, Gateway, Session};
 use vc_panel::{Panel, PressureDisplay};
 use vc_rt::RunnerHandle;
 use vc_theme::{ExportForm, Origin};
@@ -45,6 +46,17 @@ impl Tab {
         }
     }
 
+    /// The tab as the gateway knows it, for its access level.
+    fn access(self) -> vc_gateway::Tab {
+        match self {
+            Tab::Run => vc_gateway::Tab::Run,
+            Tab::Manual => vc_gateway::Tab::Manual,
+            Tab::Recipe => vc_gateway::Tab::Recipe,
+            Tab::Alarms => vc_gateway::Tab::Alarms,
+            Tab::Maintenance => vc_gateway::Tab::Maintenance,
+        }
+    }
+
     /// What the tab says until the goal that fills it arrives.
     fn placeholder(self) -> Option<&'static str> {
         match self {
@@ -71,7 +83,9 @@ enum DialogPurpose {
 }
 
 pub struct OperatorApp {
-    client: ClientEnd,
+    gateway: Gateway,
+    /// Who is at the station.
+    session: Session,
     /// Dropped with the app; dropping it runs the shutdown cycles.
     runner: Option<RunnerHandle>,
     description: IoDescription,
@@ -98,7 +112,8 @@ pub struct OperatorApp {
 
 impl OperatorApp {
     pub fn new(
-        client: ClientEnd,
+        gateway: Gateway,
+        session: Session,
         runner: Option<RunnerHandle>,
         host: Host,
         storage: Storage,
@@ -121,13 +136,15 @@ impl OperatorApp {
             .unwrap_or_default();
         let wanted = requested_theme.map(str::to_owned).or(saved.theme);
         let (themes, notice) = ThemeState::new(themes_dir.as_deref(), wanted.as_deref());
-        let snapshot = Snapshot::for_description(client.description());
+        let description = gateway.description().clone();
+        let snapshot = Snapshot::for_description(&description);
         OperatorApp {
-            description: client.description().clone(),
-            maintenance: Panel::new(client.description().clone(), cycle_rate_hz),
+            maintenance: Panel::new(description.clone(), cycle_rate_hz),
             manual: Manual::new(layout),
-            alarms: Alarms::new(client.description().devices.len()),
-            client,
+            alarms: Alarms::new(description.devices.len()),
+            description,
+            gateway,
+            session,
             runner,
             tab: Tab::Manual,
             tool_name,
@@ -276,7 +293,8 @@ impl OperatorApp {
             vc_theme::apply(ui.ctx(), self.themes.theme());
             self.applied = self.themes.generation();
         }
-        self.snapshot = self.client.latest().clone();
+        self.gateway.poll();
+        self.snapshot = self.gateway.snapshot().clone();
         self.alarms.update(&self.snapshot);
         if self.runner.as_ref().is_some_and(RunnerHandle::is_finished) {
             self.notice = Some("cyclic thread stopped; outputs are off".to_owned());
@@ -321,22 +339,30 @@ impl OperatorApp {
                     .show(ui, &self.description, &self.snapshot, &theme);
             }
             Tab::Maintenance => {
-                self.maintenance.refresh(&mut self.client);
+                lowerings(ui, self.gateway.policy());
+                self.maintenance.refresh(&self.gateway);
                 self.maintenance.body(ui);
-                self.maintenance.flush(&mut self.client);
+                let tab = Some(self.tab.access());
+                self.maintenance
+                    .flush(&mut self.gateway, &self.session, tab);
             }
             Tab::Run | Tab::Recipe => {
                 ui.heading(self.tab.title());
                 ui.label(self.tab.placeholder().unwrap_or_default());
             }
         });
-        if let Some((device, command)) = command
-            && self
-                .client
-                .send(Command::Device { device, command })
-                .is_err()
-        {
-            self.notice = Some("command queue full; command dropped".to_owned());
+        if let Some((device, command)) = command {
+            let tab = Some(self.tab.access());
+            match self
+                .gateway
+                .submit(&self.session, tab, Command::Device { device, command })
+            {
+                Ok(_) => {}
+                Err(Denial::QueueFull) => {
+                    self.notice = Some("command queue full; command dropped".to_owned());
+                }
+                Err(denial) => self.notice = Some(format!("not sent: {denial}")),
+            }
         }
 
         // Repaint at display rate; the snapshot changes every cycle.
@@ -504,7 +530,9 @@ impl eframe::App for OperatorApp {
         }
         // The timing of the whole run, for the record, as `vc-bench` prints.
         let (t, cycles) = (self.snapshot.timing, self.snapshot.cycle);
-        println!(
+        // Not `println!`, which panics when stdout is closed.
+        let _ = writeln!(
+            std::io::stdout(),
             "{cycles} cycles: period min {} / mean {} / max {} µs, max latency {} µs, overruns {}",
             t.period_min_ns / 1000,
             t.period_mean_ns / 1000,
@@ -513,6 +541,21 @@ impl eframe::App for OperatorApp {
             t.overruns
         );
     }
+}
+
+/// The entries of the access file that lower a level, with their reasons
+/// (D56). Nothing when there are none.
+fn lowerings(ui: &mut Ui, policy: &vc_gateway::Policy) {
+    if policy.lowerings().is_empty() {
+        return;
+    }
+    egui::CollapsingHeader::new("Access lowered from the defaults")
+        .default_open(true)
+        .show(ui, |ui| {
+            for lowering in policy.lowerings() {
+                ui.label(lowering.to_string());
+            }
+        });
 }
 
 #[cfg(test)]
@@ -539,9 +582,20 @@ mod tests {
 
     /// The bench with its valve on the simulator, hosted as in `main`.
     fn app(settings: Option<PathBuf>, theme: Option<&str>) -> OperatorApp {
+        app_with_access(settings, theme, "")
+    }
+
+    /// [`app`], with `access` as its access file.
+    fn app_with_access(
+        settings: Option<PathBuf>,
+        theme: Option<&str>,
+        access: &str,
+    ) -> OperatorApp {
         let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
         let devices = resolve_devices("devices.toml", BENCH_DEVICES, &bus).unwrap();
-        let (client, core) = local::link(vc_io::describe_with_devices(&bus, &devices), 64);
+        let description = vc_io::describe_with_devices(&bus, &devices);
+        let policy = vc_gateway::Policy::from_toml("access.toml", access, &description).unwrap();
+        let (client, core) = local::link(description, 64);
         let runner = vc_rt::spawn_with_devices(
             SimBackend::new(&bus, true),
             &bus,
@@ -551,7 +605,8 @@ mod tests {
         )
         .unwrap();
         OperatorApp::new(
-            client,
+            Gateway::new(client, policy, "test", RATE_HZ),
+            Session::dev("test", vc_api::Level::Maintenance),
             Some(runner),
             Host {
                 tool_name: "bench".into(),
@@ -630,7 +685,8 @@ mod tests {
             vc_rt::spawn_with_devices(sim, &bus, &devices, core, RunnerConfig::for_bus(&bus))
                 .unwrap();
         OperatorApp::new(
-            client,
+            Gateway::new(client, vc_gateway::Policy::defaults(), "test", RATE_HZ),
+            Session::dev("test", vc_api::Level::Maintenance),
             Some(runner),
             Host {
                 tool_name: "demo-tool".into(),
@@ -1104,6 +1160,28 @@ mod tests {
         h.get_by_label("Devices");
         h.get_by_label("v1 (valve)");
         assert_eq!(h.state().tab, Tab::Maintenance);
+    }
+
+    #[test]
+    fn maintenance_lists_what_the_access_file_lowers() {
+        let access =
+            "[device.v1]\n\"valve.open\" = { level = \"operator\", lower = \"bench training\" }\n";
+        let mut h = harness(app_with_access(None, None, access));
+        button(&h, "Maintenance").click();
+        h.step();
+        h.step();
+        h.get_by_label("Access lowered from the defaults");
+        h.get_by_label_contains("\"valve.open\": engineer lowered to operator: bench training");
+
+        // None, no section.
+        let mut h = harness(app(None, None));
+        button(&h, "Maintenance").click();
+        h.step();
+        h.step();
+        assert!(
+            h.query_by_label("Access lowered from the defaults")
+                .is_none()
+        );
     }
 
     #[test]

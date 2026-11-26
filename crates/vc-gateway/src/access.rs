@@ -1,0 +1,656 @@
+//! `access.toml`: levels above (or, with a reason, below) the code
+//! defaults (D56).
+//!
+//! Every problem is an error that names the line, because running on the
+//! defaults could be looser than the site intended.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+use std::time::Duration;
+
+use toml::Spanned;
+use toml::de::{DeTable, DeValue};
+use vc_api::{CommandId, DeviceId, IoDescription, Level, registry::Target};
+
+use crate::policy::{Lowering, Policy, Tab};
+
+/// A problem in an access file.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("access file {file}{}: {problem}", line.map(|l| format!(", line {l}")).unwrap_or_default())]
+pub struct AccessError {
+    pub file: String,
+    /// `None` for a problem with the file as a whole.
+    pub line: Option<usize>,
+    pub problem: String,
+}
+
+/// Longest idle time accepted, a day.
+const MAX_IDLE_LOGOUT_MIN: u64 = 24 * 60;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Key {
+    Exact(CommandId),
+    Kind(&'static str),
+    Verb(&'static str),
+}
+
+impl Key {
+    fn matches(self, id: CommandId) -> bool {
+        match self {
+            Key::Exact(k) => k == id,
+            Key::Kind(kind) => id.kind() == Some(kind),
+            Key::Verb(verb) => id.verb() == Some(verb),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Scope {
+    Commands,
+    System(String),
+    Device(usize),
+}
+
+#[derive(Clone, Debug)]
+struct Entry {
+    scope: Scope,
+    /// The table it was in, for messages.
+    table: String,
+    text: String,
+    key: Key,
+    level: Level,
+    lower: Option<String>,
+    line: usize,
+}
+
+struct Parser<'a> {
+    file: &'a str,
+    text: &'a str,
+}
+
+impl Parser<'_> {
+    fn line(&self, offset: usize) -> usize {
+        let end = offset.min(self.text.len());
+        self.text.as_bytes()[..end]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count()
+            + 1
+    }
+
+    fn err<T>(&self, offset: usize, problem: impl Into<String>) -> Result<T, AccessError> {
+        self.err_line(self.line(offset), problem)
+    }
+
+    fn err_line<T>(&self, line: usize, problem: impl Into<String>) -> Result<T, AccessError> {
+        Err(AccessError {
+            file: self.file.to_owned(),
+            line: Some(line),
+            problem: problem.into(),
+        })
+    }
+
+    fn table<'t, 'i>(
+        &self,
+        value: &'t Spanned<DeValue<'i>>,
+        name: &str,
+    ) -> Result<&'t DeTable<'i>, AccessError> {
+        match value.get_ref() {
+            DeValue::Table(t) => Ok(t),
+            other => self.err(
+                value.span().start,
+                format!("`{name}` must be a table, not a {}", other.type_str()),
+            ),
+        }
+    }
+
+    fn string<'t>(
+        &self,
+        value: &'t Spanned<DeValue<'_>>,
+        what: &str,
+    ) -> Result<&'t str, AccessError> {
+        match value.get_ref() {
+            DeValue::String(s) => Ok(s.as_ref()),
+            other => self.err(
+                value.span().start,
+                format!("{what} must be a string, not a {}", other.type_str()),
+            ),
+        }
+    }
+
+    fn level_name(&self, value: &Spanned<DeValue<'_>>) -> Result<Level, AccessError> {
+        let name = self.string(value, "a level")?;
+        Level::from_name(name).map_or_else(
+            || {
+                let names: Vec<_> = Level::ALL.iter().map(|l| l.name()).collect();
+                self.err(
+                    value.span().start,
+                    format!("unknown level \"{name}\"; one of {}", names.join(", ")),
+                )
+            },
+            Ok,
+        )
+    }
+
+    /// `"engineer"` or `{ level = "operator", lower = "why" }`.
+    fn level(
+        &self,
+        key: &str,
+        value: &Spanned<DeValue<'_>>,
+    ) -> Result<(Level, Option<String>), AccessError> {
+        let DeValue::Table(table) = value.get_ref() else {
+            return Ok((self.level_name(value)?, None));
+        };
+        let at = value.span().start;
+        if !table
+            .keys()
+            .any(|k| matches!(k.get_ref().as_ref(), "level" | "lower"))
+        {
+            let inner = table.keys().next().map_or("…", |k| k.get_ref().as_ref());
+            return self.err(
+                at,
+                format!(
+                    "`{key}` is a table; write a command id in quotes, as \"{key}.{inner}\" = …"
+                ),
+            );
+        }
+        let (mut level, mut lower) = (None, None);
+        for (k, v) in table {
+            match k.get_ref().as_ref() {
+                "level" => level = Some(self.level_name(v)?),
+                "lower" => {
+                    let reason = self.string(v, "`lower`")?.trim();
+                    if reason.is_empty() {
+                        return self.err(v.span().start, "the `lower` reason is empty");
+                    }
+                    lower = Some(reason.to_owned());
+                }
+                other => {
+                    return self.err(
+                        k.span().start,
+                        format!("unknown key `{other}`; an entry has `level` and `lower`"),
+                    );
+                }
+            }
+        }
+        match level {
+            Some(level) => Ok((level, lower)),
+            None => self.err(at, format!("`{key}` has no `level`")),
+        }
+    }
+
+    fn command_key(&self, key: &Spanned<std::borrow::Cow<'_, str>>) -> Result<Key, AccessError> {
+        let text: &str = key.get_ref().as_ref();
+        let at = key.span().start;
+        if text == CommandId::ALL_OFF.as_str() {
+            return self.err(
+                at,
+                "all_off cannot be set: All off is allowed at every level",
+            );
+        }
+        let specs = vc_api::specs();
+        if let Some(kind) = text.strip_suffix(".*") {
+            return match specs
+                .iter()
+                .find_map(|s| s.id.kind().filter(|k| *k == kind))
+            {
+                Some(kind) => Ok(Key::Kind(kind)),
+                None => self.err(at, format!("unknown kind `{kind}` in \"{text}\"")),
+            };
+        }
+        if let Some(verb) = text.strip_prefix("*.") {
+            return match specs
+                .iter()
+                .find_map(|s| s.id.verb().filter(|v| *v == verb))
+            {
+                Some(verb) => Ok(Key::Verb(verb)),
+                None => self.err(at, format!("unknown verb `{verb}` in \"{text}\"")),
+            };
+        }
+        match vc_api::spec(text) {
+            Some(spec) => Ok(Key::Exact(spec.id)),
+            None => self.err(at, format!("unknown command \"{text}\"")),
+        }
+    }
+
+    fn entries(
+        &self,
+        scope: Scope,
+        table_name: String,
+        table: &DeTable<'_>,
+        out: &mut Vec<Entry>,
+    ) -> Result<(), AccessError> {
+        for (key, value) in table {
+            let text: &str = key.get_ref().as_ref();
+            // A dotted key written without quotes arrives as a table.
+            if let DeValue::Table(t) = value.get_ref()
+                && !t
+                    .keys()
+                    .any(|k| matches!(k.get_ref().as_ref(), "level" | "lower"))
+            {
+                self.level(text, value)?;
+            }
+            let parsed = self.command_key(key)?;
+            let (level, lower) = self.level(text, value)?;
+            out.push(Entry {
+                scope: scope.clone(),
+                table: table_name.clone(),
+                text: text.to_owned(),
+                key: parsed,
+                level,
+                lower,
+                line: self.line(key.span().start),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// One command a device or a signal can be sent: a place a level applies.
+#[derive(Clone, Copy)]
+struct Slot {
+    device: Option<usize>,
+    id: CommandId,
+}
+
+impl Policy {
+    /// Read the access file at `path` for the tool in `description`.
+    pub fn load(path: &Path, description: &IoDescription) -> Result<Self, AccessError> {
+        let file = path.display().to_string();
+        let text = std::fs::read_to_string(path).map_err(|e| AccessError {
+            file: file.clone(),
+            line: None,
+            problem: format!("could not read it: {e}"),
+        })?;
+        Self::from_toml(&file, &text, description)
+    }
+
+    /// The access file `text`, loaded under the name `file`, for the tool
+    /// in `description`.
+    pub fn from_toml(
+        file: &str,
+        text: &str,
+        description: &IoDescription,
+    ) -> Result<Self, AccessError> {
+        let p = Parser { file, text };
+        let root = match DeTable::parse(text) {
+            Ok(root) => root,
+            Err(e) => {
+                return Err(AccessError {
+                    file: file.to_owned(),
+                    line: e.span().map(|s| p.line(s.start)),
+                    problem: e.message().trim().to_owned(),
+                });
+            }
+        };
+        let mut policy = Policy::defaults();
+        let mut entries = Vec::new();
+        let mut tabs = Vec::new();
+        let systems: HashSet<&str> = description
+            .systems
+            .iter()
+            .filter(|s| !s.name.is_empty())
+            .map(|s| s.name.as_str())
+            .collect();
+
+        for (key, value) in root.get_ref() {
+            let name: &str = key.get_ref().as_ref();
+            let at = key.span().start;
+            match name {
+                "groups" => {
+                    for (k, v) in p.table(value, name)? {
+                        let level = Level::from_name(k.get_ref().as_ref()).map_or_else(
+                            || {
+                                p.err(
+                                    k.span().start,
+                                    format!("unknown level `{}` in [groups]", k.get_ref()),
+                                )
+                            },
+                            Ok,
+                        )?;
+                        let group = p.string(v, "a group name")?.trim();
+                        if group.is_empty() {
+                            return p.err(v.span().start, "a group name is empty");
+                        }
+                        let n = Level::ALL.iter().position(|l| *l == level).unwrap_or(0);
+                        policy.groups[n] = group.to_owned();
+                    }
+                }
+                "session" => {
+                    for (k, v) in p.table(value, name)? {
+                        if k.get_ref().as_ref() != "idle_logout_min" {
+                            return p.err(
+                                k.span().start,
+                                format!("unknown key `{}` in [session]", k.get_ref()),
+                            );
+                        }
+                        let minutes = match v.get_ref() {
+                            DeValue::Integer(i) if i.radix() == 10 => {
+                                i.as_str().parse::<u64>().ok()
+                            }
+                            _ => None,
+                        };
+                        match minutes {
+                            Some(m @ 1..=MAX_IDLE_LOGOUT_MIN) => {
+                                policy.idle_logout = Duration::from_secs(m * 60);
+                            }
+                            _ => {
+                                return p.err(
+                                    v.span().start,
+                                    format!(
+                                        "idle_logout_min must be a whole number of minutes from 1 to {MAX_IDLE_LOGOUT_MIN}"
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+                "tabs" => {
+                    for (k, v) in p.table(value, name)? {
+                        let tab_name: &str = k.get_ref().as_ref();
+                        let Some(tab) = Tab::from_name(tab_name) else {
+                            let names: Vec<_> = Tab::ALL.iter().map(|t| t.name()).collect();
+                            return p.err(
+                                k.span().start,
+                                format!("unknown tab `{tab_name}`; one of {}", names.join(", ")),
+                            );
+                        };
+                        let (level, lower) = p.level(tab_name, v)?;
+                        tabs.push((
+                            tab,
+                            tab_name.to_owned(),
+                            level,
+                            lower,
+                            p.line(k.span().start),
+                        ));
+                    }
+                }
+                "commands" => {
+                    p.entries(
+                        Scope::Commands,
+                        "commands".into(),
+                        p.table(value, name)?,
+                        &mut entries,
+                    )?;
+                }
+                "system" => {
+                    for (k, v) in p.table(value, name)? {
+                        let system: &str = k.get_ref().as_ref();
+                        if !systems.contains(system) {
+                            return p.err(k.span().start, format!("unknown system `{system}`"));
+                        }
+                        let table = p.table(v, system)?;
+                        let scope = Scope::System(system.to_owned());
+                        p.entries(scope, format!("system.{system}"), table, &mut entries)?;
+                    }
+                }
+                "device" => {
+                    for (k, v) in p.table(value, name)? {
+                        let device: &str = k.get_ref().as_ref();
+                        let Some(n) = description.devices.iter().position(|d| d.name == device)
+                        else {
+                            return p.err(k.span().start, format!("unknown device \"{device}\""));
+                        };
+                        let table = p.table(v, device)?;
+                        p.entries(
+                            Scope::Device(n),
+                            format!("device.\"{device}\""),
+                            table,
+                            &mut entries,
+                        )?;
+                    }
+                }
+                "all_off" => {
+                    return p.err(
+                        at,
+                        "all_off cannot be set: All off is allowed at every level",
+                    );
+                }
+                other => {
+                    return p.err(
+                        at,
+                        format!(
+                            "unknown table `{other}`; expected groups, session, tabs, commands, system, or device"
+                        ),
+                    );
+                }
+            }
+        }
+
+        // Tabs: below the default only with a reason.
+        for (tab, key, level, lower, line) in tabs {
+            let from = tab.default_level();
+            if level < from {
+                let Some(reason) = lower else {
+                    return p.err_line(
+                        line,
+                        format!(
+                            "tab \"{key}\" = \"{}\" lowers it from {}; write it as {{ level = \"{}\", lower = \"<reason>\" }}",
+                            level.name(),
+                            from.name(),
+                            level.name()
+                        ),
+                    );
+                };
+                policy.lowerings.push(Lowering {
+                    line,
+                    scope: "tabs".into(),
+                    key,
+                    level,
+                    from,
+                    reason,
+                });
+            }
+            policy.tabs[Tab::ALL.iter().position(|t| *t == tab).unwrap_or(0)] = level;
+        }
+
+        resolve(&p, description, &entries, &mut policy)?;
+        policy.lowerings.sort_by_key(|l| l.line);
+        Ok(policy)
+    }
+}
+
+/// Apply `entries` to every place a command can be sent, checking that
+/// each device or system entry applies somewhere and that every lowering
+/// has a reason.
+fn resolve(
+    p: &Parser<'_>,
+    description: &IoDescription,
+    entries: &[Entry],
+    policy: &mut Policy,
+) -> Result<(), AccessError> {
+    let mut system_of: HashMap<usize, &str> = HashMap::new();
+    for system in &description.systems {
+        for d in &system.devices {
+            if !system.name.is_empty() {
+                system_of.insert(d.index(), system.name.as_str());
+            }
+        }
+    }
+    let mut slots = Vec::new();
+    for (n, device) in description.devices.iter().enumerate() {
+        for &command in &device.commands {
+            if let Some(id) = vc_api::registry::device_command_id(device.kind, command)
+                && !slots
+                    .iter()
+                    .any(|s: &Slot| s.device == Some(n) && s.id == id)
+            {
+                slots.push(Slot {
+                    device: Some(n),
+                    id,
+                });
+            }
+        }
+    }
+    for spec in vc_api::specs() {
+        if let Target::Signal(_) = spec.target {
+            slots.push(Slot {
+                device: None,
+                id: spec.id,
+            });
+        }
+    }
+    let scopes = |slot: Slot| -> Vec<Scope> {
+        let mut scopes = Vec::new();
+        if let Some(d) = slot.device {
+            scopes.push(Scope::Device(d));
+            if let Some(system) = system_of.get(&d) {
+                scopes.push(Scope::System((*system).to_owned()));
+            }
+        }
+        scopes.push(Scope::Commands);
+        scopes
+    };
+    let applies = |e: &Entry, slot: Slot, scopes: &[Scope]| {
+        scopes.contains(&e.scope) && e.key.matches(slot.id)
+    };
+
+    // The level for `slot`, leaving out entry `skip`, and the entry that
+    // gave it.
+    let level_for = |slot: Slot, scopes: &[Scope], skip: Option<usize>| -> (Level, Option<usize>) {
+        for scope in scopes {
+            let found: Vec<usize> = (0..entries.len())
+                .filter(|n| {
+                    Some(*n) != skip
+                        && entries[*n].scope == *scope
+                        && entries[*n].key.matches(slot.id)
+                })
+                .collect();
+            if let Some(n) = found
+                .iter()
+                .find(|n| matches!(entries[**n].key, Key::Exact(_)))
+            {
+                return (entries[*n].level, Some(*n));
+            }
+            // `kind.*` and `*.verb` both matching: the higher wins.
+            if let Some(n) = found.iter().max_by_key(|n| entries[**n].level) {
+                return (entries[*n].level, Some(*n));
+            }
+        }
+        let default = vc_api::spec(slot.id.as_str()).map_or(Level::Admin, |s| s.default_level);
+        (default, None)
+    };
+
+    let mut used = vec![false; entries.len()];
+    let mut lowered: BTreeMap<usize, Level> = BTreeMap::new();
+    for &slot in &slots {
+        let scopes = scopes(slot);
+        for (n, e) in entries.iter().enumerate() {
+            if applies(e, slot, &scopes) {
+                used[n] = true;
+            }
+        }
+        let (level, winner) = level_for(slot, &scopes, None);
+        let Some(w) = winner else { continue };
+        let (without, _) = level_for(slot, &scopes, Some(w));
+        if level < without {
+            let e = &entries[w];
+            if e.lower.is_none() {
+                let place = match slot.device {
+                    Some(d) => format!(" on {}", description.devices[d].name),
+                    None => String::new(),
+                };
+                return p.err_line(
+                    e.line,
+                    format!(
+                        "\"{}\" in [{}] lowers {}{place} from {} to {}; write it as {{ level = \"{}\", lower = \"<reason>\" }}",
+                        e.text,
+                        e.table,
+                        slot.id,
+                        without.name(),
+                        level.name(),
+                        level.name()
+                    ),
+                );
+            }
+            let from = lowered.entry(w).or_insert(without);
+            *from = (*from).max(without);
+        }
+        let default = vc_api::spec(slot.id.as_str()).map_or(Level::Admin, |s| s.default_level);
+        if level != default {
+            policy.commands.insert(
+                (
+                    slot.device
+                        .and_then(|d| u16::try_from(d).ok())
+                        .map(DeviceId),
+                    slot.id,
+                ),
+                level,
+            );
+        }
+    }
+    for (n, e) in entries.iter().enumerate() {
+        if !used[n] {
+            let what = match &e.scope {
+                Scope::Device(d) => format!("device {}", description.devices[*d].name),
+                Scope::System(s) => format!("any device of system {s}"),
+                // A general rule may name commands this tool does not have.
+                Scope::Commands => continue,
+            };
+            return p.err_line(
+                e.line,
+                format!("\"{}\" in [{}] is not a command of {what}", e.text, e.table),
+            );
+        }
+    }
+    for (w, from) in lowered {
+        let e = &entries[w];
+        policy.lowerings.push(Lowering {
+            line: e.line,
+            scope: e.table.clone(),
+            key: e.text.clone(),
+            level: e.level,
+            from,
+            reason: e.lower.clone().unwrap_or_default(),
+        });
+    }
+    Ok(())
+}
+
+/// What is wrong with an access file owned by `uid` with permission bits
+/// `mode`, or `None` if it is owned by root and writable only by its owner.
+pub fn ownership_problem(uid: u32, mode: u32) -> Option<String> {
+    if uid != 0 {
+        return Some(format!("owned by uid {uid}, not root"));
+    }
+    if mode & 0o022 != 0 {
+        return Some(format!(
+            "writable by {} (mode {:o}); run `sudo chmod go-w` on it",
+            match (mode & 0o020 != 0, mode & 0o002 != 0) {
+                (true, true) => "group and others",
+                (true, false) => "its group",
+                _ => "others",
+            },
+            mode & 0o7777
+        ));
+    }
+    None
+}
+
+impl Policy {
+    /// Check that the access file at `path` is owned by root and not
+    /// writable by group or others (D56). Always `Ok` where file
+    /// ownership does not exist.
+    pub fn check_ownership(path: &Path) -> Result<(), AccessError> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let file = path.display().to_string();
+            let meta = std::fs::metadata(path).map_err(|e| AccessError {
+                file: file.clone(),
+                line: None,
+                problem: format!("could not read its permissions: {e}"),
+            })?;
+            if let Some(problem) = ownership_problem(meta.uid(), meta.mode()) {
+                return Err(AccessError {
+                    file,
+                    line: None,
+                    problem,
+                });
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = path;
+        Ok(())
+    }
+}

@@ -20,6 +20,7 @@ rfd.workspace = true
 serde_json.workspace = true
 vc-api.workspace = true
 vc-config.workspace = true
+vc-gateway.workspace = true
 vc-device.workspace = true
 vc-host.workspace = true
 vc-io.workspace = true

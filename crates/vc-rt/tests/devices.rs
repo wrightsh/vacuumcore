@@ -77,9 +77,10 @@ fn rig(on_fault: &str) -> Rig {
 impl Rig {
     fn step(&mut self, commands: &[Command]) {
         self.task.step(
-            commands.iter().copied(),
+            commands.iter().copied().map(vc_api::Request::from),
             CycleStats::default(),
             &mut self.snap,
+            &mut vc_api::Discard,
         );
     }
 
@@ -447,4 +448,165 @@ fn bus_time_advances_one_period_per_cycle() {
     assert_eq!(r.task.backend().bus_time(), BusTime(0));
     r.steps(10);
     assert_eq!(r.task.backend().bus_time(), BusTime(100_000_000));
+}
+
+// Outcomes (Goal 5, D53): one per request, in the cycle that handles it.
+
+/// A sink with no room, as a full outcome ring.
+struct Full;
+
+impl vc_api::OutcomeSink for Full {
+    fn push(&mut self, _: vc_api::Outcome) -> bool {
+        false
+    }
+}
+
+impl Rig {
+    /// One cycle with `commands` numbered from 1; the outcomes, by seq.
+    fn outcomes(&mut self, commands: &[Command]) -> Vec<(u32, vc_api::CommandResult)> {
+        let cycle = self.task.next_cycle();
+        let mut outcomes = Vec::new();
+        let requests = (1..)
+            .zip(commands)
+            .map(|(seq, c)| vc_api::Request::new(seq, *c));
+        self.task.step(
+            requests,
+            CycleStats::default(),
+            &mut self.snap,
+            &mut outcomes,
+        );
+        assert_eq!(outcomes.len(), commands.len(), "one outcome per request");
+        assert!(outcomes.iter().all(|o| o.cycle == cycle));
+        let mut by_seq: Vec<_> = outcomes.iter().map(|o| (o.seq, o.result)).collect();
+        by_seq.sort_by_key(|(seq, _)| *seq);
+        by_seq
+    }
+
+    fn digital(&self, name: &str, on: bool) -> Command {
+        Command::SetDigital {
+            signal: SignalId(u16::try_from(self.sig(name)).unwrap()),
+            mode: OutputMode::Manual { on },
+        }
+    }
+
+    fn analog(&self, name: &str, value: f32) -> Command {
+        Command::SetAnalog {
+            signal: SignalId(u16::try_from(self.sig(name)).unwrap()),
+            value,
+        }
+    }
+}
+
+fn device(device: DeviceId, command: DeviceCommand) -> Command {
+    Command::Device { device, command }
+}
+
+#[test]
+fn each_reject_reason_is_reported_as_its_outcome() {
+    use vc_api::CommandResult::{Applied, Rejected};
+    use vc_api::RejectReason as R;
+    let mut r = rig("off");
+    r.steps(3);
+    let before = r.snap.rejected_commands;
+    let commands = [
+        r.digital("do.ch2", true),
+        r.digital("di.ch1", true),
+        r.digital("do.ch1", true),
+        r.analog("ao.ch1.value", f32::NAN),
+        r.analog("do.ch2", 1.0),
+        r.analog("ao.ch1.value", 2.0),
+        Command::SetDigital {
+            signal: SignalId(999),
+            mode: OutputMode::Manual { on: true },
+        },
+        device(DeviceId(9), DeviceCommand::Open),
+        device(V1_ID, DeviceCommand::SetFlow(1.0)),
+        device(V1_ID, DeviceCommand::Reset),
+        device(V1_ID, DeviceCommand::Open),
+    ];
+    let got = r.outcomes(&commands);
+    let expected = [
+        Applied,
+        Rejected(R::WrongKind),
+        Rejected(R::OwnedByDevice),
+        Rejected(R::NotANumber),
+        Rejected(R::WrongKind),
+        Applied,
+        Rejected(R::UnknownTarget),
+        Rejected(R::UnknownTarget),
+        Rejected(R::WrongKind),
+        // Reset is the device's own refusal: the valve is not in fault.
+        Rejected(R::RefusedByDevice),
+        Rejected(R::AlreadyPending),
+    ];
+    let got: Vec<_> = got.into_iter().map(|(_, result)| result).collect();
+    assert_eq!(got, expected);
+    let rejected = expected.iter().filter(|e| **e != Applied).count() as u64;
+    assert_eq!(r.snap.rejected_commands, before + rejected);
+
+    // Open, on its own, is applied when the valve steps in the same cycle.
+    assert_eq!(
+        r.outcomes(&[device(V1_ID, DeviceCommand::Open)]),
+        [(1, Applied)]
+    );
+    assert_eq!(r.valve().state, ValveState::Opening);
+}
+
+#[test]
+fn all_off_overrides_a_device_command_of_the_same_cycle() {
+    use vc_api::CommandResult::{Applied, Rejected};
+    let mut r = rig("off");
+    r.steps(3);
+    let got = r.outcomes(&[device(V1_ID, DeviceCommand::Open), Command::AllOff]);
+    assert_eq!(
+        got,
+        [
+            (1, Rejected(vc_api::RejectReason::OverriddenByAllOff)),
+            (2, Applied)
+        ]
+    );
+    assert_eq!(r.valve().state, ValveState::Closed);
+}
+
+#[test]
+fn without_process_data_only_all_off_is_applied() {
+    use vc_api::CommandResult::{Applied, Rejected};
+    use vc_api::RejectReason as R;
+    let mut r = rig("off");
+    r.steps(3);
+    r.pull();
+    let got = r.outcomes(&[
+        r.digital("do.ch2", true),
+        device(V1_ID, DeviceCommand::Open),
+        Command::AllOff,
+    ]);
+    assert_eq!(
+        got,
+        [
+            (1, Rejected(R::NotExchanging)),
+            (2, Rejected(R::NotExchanging)),
+            (3, Applied)
+        ]
+    );
+}
+
+#[test]
+fn a_full_outcome_ring_is_counted_and_control_goes_on() {
+    let mut r = rig("off");
+    r.steps(3);
+    let before = r.snap.rejected_commands;
+    let commands = [
+        device(V1_ID, DeviceCommand::Open),
+        r.digital("do.ch2", true),
+        r.digital("di.ch1", true),
+    ];
+    let requests = commands.iter().copied().map(vc_api::Request::from);
+    r.task
+        .step(requests, CycleStats::default(), &mut r.snap, &mut Full);
+    assert_eq!(r.snap.outcomes_lost, 3);
+    assert_eq!(r.snap.rejected_commands, before + 1);
+    assert_eq!(r.valve().state, ValveState::Opening, "applied all the same");
+    assert_eq!(r.raw("do.ch2"), 1);
+    r.step(&[]);
+    assert_eq!(r.snap.outcomes_lost, 3, "the count is carried");
 }

@@ -1,6 +1,6 @@
 use vc_api::{
-    Command, CycleStats, DeviceCommand, DeviceId, DeviceKind, DeviceStatus, OutputMode, SignalId,
-    Snapshot, toggle,
+    Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceKind, DeviceStatus, Discard,
+    Outcome, OutcomeSink, OutputMode, RejectReason, Request, SignalId, Snapshot, toggle,
 };
 use vc_config::{DeviceSpec, Direction, ResolvedBus, ResolvedDevices, Scale, SignalKind};
 use vc_device::{
@@ -58,6 +58,8 @@ struct Device {
     /// Digital inputs that read 0 when asserted.
     invert: [bool; INPUTS],
     pending: Pending,
+    /// The request that set `pending` to a command, for its outcome.
+    pending_seq: Option<u32>,
     /// The raw value of each output the device last asked for.
     raw: [i32; OUTPUTS],
 }
@@ -84,6 +86,7 @@ impl Device {
             scales: Default::default(),
             invert: [false; INPUTS],
             pending: Pending::Nothing,
+            pending_seq: None,
             raw: [0; OUTPUTS],
         }
     }
@@ -433,6 +436,7 @@ pub struct CyclicTask<B: IoBackend> {
     /// The process image, one raw value per signal.
     image: Box<[i32]>,
     rejected: u64,
+    outcomes_lost: u64,
     /// Consecutive cycles without complete process data.
     bad_cycles: u32,
     /// Process data has been exchanged since the start or the last loss.
@@ -491,6 +495,7 @@ impl<B: IoBackend> CyclicTask<B> {
             image: vec![0; signals.len()].into(),
             signals,
             rejected: 0,
+            outcomes_lost: 0,
             bad_cycles: 0,
             exchanged: false,
             bus_losses: 0,
@@ -516,15 +521,20 @@ impl<B: IoBackend> CyclicTask<B> {
         &mut self.backend
     }
 
-    /// Run one cycle: receive, apply `commands`, read inputs, compute and
+    /// Run one cycle: receive, apply `requests`, read inputs, compute and
     /// write outputs, send. Overwrites every field of `snapshot`, carrying
     /// `timing` through unchanged. `snapshot` should have been made with
     /// [`Snapshot::new`] for this bus; slots it lacks are skipped.
+    ///
+    /// Pushes one outcome per request into `outcomes`, in this cycle. An
+    /// outcome that does not fit is dropped and counted in
+    /// [`Snapshot::outcomes_lost`].
     pub fn step(
         &mut self,
-        commands: impl IntoIterator<Item = Command>,
+        requests: impl IntoIterator<Item = Request>,
         timing: CycleStats,
         snapshot: &mut Snapshot,
+        outcomes: &mut impl OutcomeSink,
     ) {
         self.backend.receive();
         let now = self.backend.bus_time();
@@ -544,8 +554,8 @@ impl<B: IoBackend> CyclicTask<B> {
                 self.bus_losses += 1;
             }
         }
-        for command in commands {
-            self.apply(command, bus.wkc_ok);
+        for request in requests {
+            self.apply(request, bus.wkc_ok, outcomes);
         }
         self.backend.read_inputs(&mut self.image);
 
@@ -562,8 +572,22 @@ impl<B: IoBackend> CyclicTask<B> {
             };
             for device in self.devices.iter_mut() {
                 let valid = device.inputs.iter().flatten().all(|slot| input_ok(*slot));
-                if device.step(now, image, valid, !bus.wkc_ok) {
+                let rejected = device.step(now, image, valid, !bus.wkc_ok);
+                if rejected {
                     self.rejected += 1;
+                }
+                if let Some(seq) = device.pending_seq.take() {
+                    let result = if rejected {
+                        CommandResult::Rejected(RejectReason::RefusedByDevice)
+                    } else {
+                        CommandResult::Applied
+                    };
+                    let outcome = Outcome {
+                        seq,
+                        cycle: self.cycle,
+                        result,
+                    };
+                    report(outcomes, &mut self.outcomes_lost, outcome);
                 }
             }
         }
@@ -587,6 +611,7 @@ impl<B: IoBackend> CyclicTask<B> {
 
         snapshot.cycle = self.cycle;
         snapshot.rejected_commands = self.rejected;
+        snapshot.outcomes_lost = self.outcomes_lost;
         for (status, device) in snapshot.devices.iter_mut().zip(&self.devices) {
             *status = device.status(now);
         }
@@ -625,57 +650,100 @@ impl<B: IoBackend> CyclicTask<B> {
         self.cycle += 1;
     }
 
-    /// A cycle that ignores commands and forces every output to its safe
-    /// value. Used on the way out so the final frames carry it.
+    /// A cycle that ignores requests and forces every output to its safe
+    /// value. Used on the way out so the final frames carry it. Its All off
+    /// is the task's own and has no outcome.
     pub fn shutdown_step(&mut self, timing: CycleStats, snapshot: &mut Snapshot) {
-        self.step([Command::AllOff], timing, snapshot);
+        self.step([Command::AllOff.into()], timing, snapshot, &mut Discard);
     }
 
     /// `exchanging`: process data came back complete this cycle.
-    fn apply(&mut self, command: Command, exchanging: bool) {
-        // Nothing is logged in the cycle; rejected commands are counted.
-        let accepted = match command {
-            Command::SetDigital { signal, mode } => exchanging && self.set_digital(signal, mode),
-            Command::SetAnalog { signal, value } => exchanging && self.set_analog(signal, value),
-            Command::Device { device, command } => {
-                exchanging && self.device_command(device, command)
-            }
+    fn apply(&mut self, request: Request, exchanging: bool, outcomes: &mut impl OutcomeSink) {
+        // Nothing is logged in the cycle; rejected commands are counted and
+        // reported as outcomes. A device command accepted here gets its
+        // outcome when the device steps, later in the cycle.
+        let cycle = self.cycle;
+        let result = match request.command {
             Command::AllOff => {
+                for device in self.devices.iter_mut() {
+                    if let Some(seq) = device.pending_seq.take() {
+                        self.rejected += 1;
+                        let result = CommandResult::Rejected(RejectReason::OverriddenByAllOff);
+                        let outcome = Outcome { seq, cycle, result };
+                        report(outcomes, &mut self.outcomes_lost, outcome);
+                    }
+                }
                 self.signals.iter_mut().for_each(Signal::all_off);
                 self.devices.iter_mut().for_each(Device::all_off);
-                true
+                Some(Ok(()))
+            }
+            _ if !exchanging => Some(Err(RejectReason::NotExchanging)),
+            Command::SetDigital { signal, mode } => Some(self.set_digital(signal, mode)),
+            Command::SetAnalog { signal, value } => Some(self.set_analog(signal, value)),
+            Command::Device { device, command } => self
+                .device_command(device, command, request.seq)
+                .err()
+                .map(Err),
+        };
+        let Some(result) = result else { return };
+        let result = match result {
+            Ok(()) => CommandResult::Applied,
+            Err(reason) => {
+                self.rejected += 1;
+                CommandResult::Rejected(reason)
             }
         };
-        if !accepted {
-            self.rejected += 1;
-        }
+        let outcome = Outcome {
+            seq: request.seq,
+            cycle,
+            result,
+        };
+        report(outcomes, &mut self.outcomes_lost, outcome);
     }
 
-    fn device_command(&mut self, device: DeviceId, command: DeviceCommand) -> bool {
-        match self.devices.get_mut(device.index()) {
-            Some(d) if d.kind.accepts(command) && d.pending == Pending::Nothing => {
-                d.pending = Pending::Command(command);
-                true
-            }
-            _ => false,
+    fn device_command(
+        &mut self,
+        device: DeviceId,
+        command: DeviceCommand,
+        seq: u32,
+    ) -> Result<(), RejectReason> {
+        let d = self
+            .devices
+            .get_mut(device.index())
+            .ok_or(RejectReason::UnknownTarget)?;
+        if !d.kind.accepts(command) {
+            return Err(RejectReason::WrongKind);
         }
+        if d.pending != Pending::Nothing {
+            return Err(RejectReason::AlreadyPending);
+        }
+        d.pending = Pending::Command(command);
+        d.pending_seq = Some(seq);
+        Ok(())
     }
 
-    fn set_digital(&mut self, signal: SignalId, requested: OutputMode) -> bool {
+    fn set_digital(&mut self, signal: SignalId, requested: OutputMode) -> Result<(), RejectReason> {
         let cycle = self.cycle;
-        let Some(Signal {
+        let s = self
+            .signals
+            .get_mut(signal.index())
+            .ok_or(RejectReason::UnknownTarget)?;
+        let Signal {
             role:
                 Role::DigitalOutput {
                     mode,
                     phase_origin,
                     min_half_period_cycles,
                 },
-            owned: false,
+            owned,
             ..
-        }) = self.signals.get_mut(signal.index())
+        } = s
         else {
-            return false;
+            return Err(RejectReason::WrongKind);
         };
+        if *owned {
+            return Err(RejectReason::OwnedByDevice);
+        }
         *mode = match requested {
             OutputMode::Manual { on } => OutputMode::Manual { on },
             OutputMode::Toggle { half_period_cycles } => OutputMode::Toggle {
@@ -683,21 +751,29 @@ impl<B: IoBackend> CyclicTask<B> {
             },
         };
         *phase_origin = cycle;
-        true
+        Ok(())
     }
 
-    fn set_analog(&mut self, signal: SignalId, value: f32) -> bool {
-        let Some(Signal {
+    fn set_analog(&mut self, signal: SignalId, value: f32) -> Result<(), RejectReason> {
+        let s = self
+            .signals
+            .get_mut(signal.index())
+            .ok_or(RejectReason::UnknownTarget)?;
+        let Signal {
             role: Role::AnalogOutput { raw },
             scale,
             range: (lo, hi),
+            owned,
             ..
-        }) = self.signals.get_mut(signal.index())
+        } = s
         else {
-            return false;
+            return Err(RejectReason::WrongKind);
         };
+        if *owned {
+            return Err(RejectReason::OwnedByDevice);
+        }
         if value.is_nan() {
-            return false;
+            return Err(RejectReason::NotANumber);
         }
         *raw = match scale {
             Some(scale) => scale.to_raw(value),
@@ -705,7 +781,14 @@ impl<B: IoBackend> CyclicTask<B> {
             None => value.round() as i32,
         }
         .clamp(*lo, *hi);
-        true
+        Ok(())
+    }
+}
+
+/// Push `outcome`, or count it as lost if there is no room. Never waits.
+fn report(outcomes: &mut impl OutcomeSink, lost: &mut u64, outcome: Outcome) {
+    if !outcomes.push(outcome) {
+        *lost += 1;
     }
 }
 
@@ -730,6 +813,10 @@ mod tests {
     use vc_io::SimBackend;
 
     use super::*;
+
+    fn reqs(commands: impl IntoIterator<Item = Command>) -> impl Iterator<Item = Request> {
+        commands.into_iter().map(Request::from)
+    }
 
     const RATE_HZ: f64 = 100.0;
 
@@ -786,9 +873,10 @@ mod tests {
 
         fn step(&mut self, commands: &[Command]) -> &Snapshot {
             self.task.step(
-                commands.iter().copied(),
+                reqs(commands.iter().copied()),
                 CycleStats::default(),
                 &mut self.snap,
+                &mut Discard,
             );
             &self.snap
         }
@@ -1133,13 +1221,13 @@ mod tests {
         };
         let mut task = CyclicTask::new(backend, &bus, RATE_HZ);
         let mut snap = Snapshot::new(bus.signals.len(), bus.slaves.len());
-        task.step([], CycleStats::default(), &mut snap);
+        task.step(reqs([]), CycleStats::default(), &mut snap, &mut Discard);
         for (signal, valid) in bus.signals.iter().zip(&snap.valid) {
             let is_output = signal.direction == Direction::Output;
             assert_eq!(*valid, is_output, "{}", signal.name);
         }
         task.backend_mut().wkc_ok = true;
-        task.step([], CycleStats::default(), &mut snap);
+        task.step(reqs([]), CycleStats::default(), &mut snap, &mut Discard);
         assert!(snap.valid.iter().all(|v| *v));
     }
 
@@ -1174,23 +1262,23 @@ mod tests {
             },
         ];
         let t = CycleStats::default();
-        task.step(commands, t, &mut snap);
+        task.step(reqs(commands), t, &mut snap, &mut Discard);
         assert!(snap.is_on(out) && snap.is_on(blink));
 
         // Short of the limit, outputs hold.
         task.backend_mut().wkc_ok = false;
         for _ in 1..BUS_LOSS_CYCLES {
-            task.step([], t, &mut snap);
+            task.step(reqs([]), t, &mut snap, &mut Discard);
             assert!(snap.is_on(out));
             assert_eq!(snap.bus_losses, 0);
         }
         task.backend_mut().wkc_ok = true;
-        task.step([], t, &mut snap);
+        task.step(reqs([]), t, &mut snap, &mut Discard);
 
         // At the limit everything goes to its safe value, once.
         task.backend_mut().wkc_ok = false;
         for n in 1..=BUS_LOSS_CYCLES + 5 {
-            task.step([], t, &mut snap);
+            task.step(reqs([]), t, &mut snap, &mut Discard);
             let lost = n >= BUS_LOSS_CYCLES;
             assert_eq!(snap.is_on(out), !lost, "cycle {n}");
             assert_eq!(snap.bus_losses, u64::from(lost));
@@ -1200,26 +1288,26 @@ mod tests {
 
         // While down, output commands are refused; all-off is not.
         let rejected = snap.rejected_commands;
-        task.step(commands, t, &mut snap);
+        task.step(reqs(commands), t, &mut snap, &mut Discard);
         assert_eq!(snap.rejected_commands, rejected + 3);
-        task.step([Command::AllOff], t, &mut snap);
+        task.step(reqs([Command::AllOff]), t, &mut snap, &mut Discard);
         assert_eq!(snap.rejected_commands, rejected + 3);
         assert!(snap.raw.iter().all(|raw| *raw == 0));
 
         // Back up: outputs stay off until commanded.
         task.backend_mut().wkc_ok = true;
         for _ in 0..10 {
-            task.step([], t, &mut snap);
+            task.step(reqs([]), t, &mut snap, &mut Discard);
             assert!(snap.raw.iter().all(|raw| *raw == 0));
         }
-        task.step(commands, t, &mut snap);
+        task.step(reqs(commands), t, &mut snap, &mut Discard);
         assert!(snap.is_on(out));
         assert_eq!(snap.bus_losses, 1);
 
         // A second outage counts again.
         task.backend_mut().wkc_ok = false;
         for _ in 0..BUS_LOSS_CYCLES {
-            task.step([], t, &mut snap);
+            task.step(reqs([]), t, &mut snap, &mut Discard);
         }
         assert_eq!(snap.bus_losses, 2);
         assert!(!snap.is_on(out));
@@ -1235,13 +1323,13 @@ mod tests {
         };
         task.backend_mut().wkc_ok = false;
         for _ in 0..BUS_LOSS_CYCLES * 4 {
-            task.step([on], CycleStats::default(), &mut snap);
+            task.step(reqs([on]), CycleStats::default(), &mut snap, &mut Discard);
         }
         assert_eq!(snap.bus_losses, 0);
         assert!(snap.raw.iter().all(|raw| *raw == 0));
         assert_eq!(snap.rejected_commands, u64::from(BUS_LOSS_CYCLES * 4));
         task.backend_mut().wkc_ok = true;
-        task.step([on], CycleStats::default(), &mut snap);
+        task.step(reqs([on]), CycleStats::default(), &mut snap, &mut Discard);
         assert!(snap.is_on(out));
     }
 
@@ -1368,7 +1456,7 @@ mod tests {
         };
         for n in 0..3 {
             assert_eq!(r.task.next_cycle(), n);
-            r.task.step([], timing, &mut r.snap);
+            r.task.step(reqs([]), timing, &mut r.snap, &mut Discard);
             assert_eq!(r.snap.cycle, n);
             assert_eq!(r.snap.timing, timing);
         }
@@ -1379,10 +1467,12 @@ mod tests {
         let mut r = rig(false);
         let mut short = Snapshot::new(3, 0);
         let on = r.digital("do.ch2", manual(true));
-        r.task.step([on], CycleStats::default(), &mut short);
+        r.task
+            .step(reqs([on]), CycleStats::default(), &mut short, &mut Discard);
         assert_eq!(&short.raw[..], [0, 1, 0]);
         let mut long = Snapshot::new(r.bus.signals.len() + 5, 0);
-        r.task.step([], CycleStats::default(), &mut long);
+        r.task
+            .step(reqs([]), CycleStats::default(), &mut long, &mut Discard);
         assert_eq!(long.cycle, 1);
     }
 
@@ -1428,7 +1518,12 @@ mod tests {
             r.digital("do.ch1", manual(true)),
             r.analog("ao.ch1.value", 10.0),
         ];
-        task.step(commands, CycleStats::default(), &mut snap);
+        task.step(
+            reqs(commands),
+            CycleStats::default(),
+            &mut snap,
+            &mut Discard,
+        );
         let (out, ao) = (r.id("do.ch1").index(), r.id("ao.ch1.value").index());
         assert_eq!(sent.borrow().len(), 1);
         assert_eq!((sent.borrow()[0][out], sent.borrow()[0][ao]), (1, 32767));
