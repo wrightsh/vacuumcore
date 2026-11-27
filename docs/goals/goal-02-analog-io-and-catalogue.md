@@ -1,7 +1,7 @@
 # Goal 2 — Analog I/O and a terminal catalogue
 
-Status: current. Goal 1 is done (merged 2026-11-17). Steps 2.2–2.6 are
-merged; 2.7 is in review.
+Status: done 2026-11-17. Steps 2.1 to 2.7 are merged (2.7 in PR #10); the
+optional step 2.8 was not done.
 
 ## Outcome
 
@@ -443,7 +443,7 @@ for the simulator `--no-loopback` and `--sim-force <signal>=<raw>`.
   *Check:* the functional criteria below.
 - [x] **2.7 Faults with the new outputs.** Repeat the Goal 1 fault tests
   for the EL4002 and EL2624.
-  Done 2026-11-17, in review. The EL4002 watchdog behaviour is now a
+  Done 2026-11-17, merged in PR #10. The EL4002 watchdog behaviour is now a
   catalogue parameter, set to "0 V on watchdog" in every bench file.
   Closing the panel, `kill -9`, a cable pull, and a re-plug all left the
   EL4002 at 0 V and the relays open; the bus took 10–20 s to come back

@@ -12,6 +12,17 @@ Later goals are sketches and will be rewritten when they become current.
   per-output toggling at a set frequency.
   Plan: [docs/goals/goal-01-digital-io.md](docs/goals/goal-01-digital-io.md)
 
+- **Goal 2 — Analog I/O and a terminal catalogue.** Done 2026-11-17.
+  Analog in and out terminals (EL3062, EL3314 thermocouple, EL4002) and a
+  relay terminal (EL2624), scaled to engineering units. Terminals are
+  described by a data-driven catalogue, so a new slice needs a file, not
+  code, and the bus layout comes from a bus file checked against the bus
+  as found. The panel is generated from the bus description. Faults with
+  the new outputs checked at the bench: closing, `kill -9`, and a cable
+  pull leave the analog output at 0 V and the relays open. The optional
+  step 2.8 (`libfakeethercat`) was not done.
+  Plan: [docs/goals/goal-02-analog-io-and-catalogue.md](docs/goals/goal-02-analog-io-and-catalogue.md)
+
 - **Goal 3 — Device state machines.** Done 2026-11-23.
   Devices are state machines in `vc-device`, tested with no bus: a generic
   two-position device and a valve (Open, Closed, Opening, Closing, Fault;
@@ -21,66 +32,45 @@ Later goals are sketches and will be rewritten when they become current.
   `vc-bench --devices` shows and commands them.
   Plan: [docs/goals/goal-03-device-state-machines.md](docs/goals/goal-03-device-state-machines.md)
 
-## In progress
+- **Goal 4 — Operator application.** Done 2026-11-25.
+  `vc-operator`, the main GUI, in Rust and egui. Tabs Run, Manual, Recipe,
+  Alarms, and Maintenance (the raw I/O panel); Run and Recipe wait for
+  Goals 6 and 7. Manual draws each system's devices as icons that follow
+  their state, with a tray of commands, state, and timing. Drawn entirely
+  from theme tokens: built-in light and dark themes, user themes in JSON,
+  switching at runtime, import and export. New device types, each a
+  tested state machine with its icon and tray: pressure gauge, MFC, turbo
+  pump, RF generator. Accepted with its timing criterion not met (D50):
+  230 µs against 200 µs over 30 minutes under load, 0 overruns. The
+  follow-up list is in the goal document.
+  Plan: [docs/goals/goal-04-operator-application.md](docs/goals/goal-04-operator-application.md)
 
-- **Goal 2 — Analog I/O and a terminal catalogue.** Add analog in/out
-  terminals (e.g. EL3xxx / EL4xxx), scaling to engineering units, and a
-  data-driven description of terminals so new slices do not need new code.
-  The bus layout comes from a config file instead of being built in.
-  Steps 2.2–2.6 merged; 2.7 (faults with the new outputs) in review.
-  Plan: [docs/goals/goal-02-analog-io-and-catalogue.md](docs/goals/goal-02-analog-io-and-catalogue.md)
+- **Goal 5 — Command registry, access levels, and command log.** Done 2026-11-27.
+  Every command has a stable id, label, and default level in one
+  registry. A gateway is the only way a client reaches the cyclic task:
+  it checks the level and the device's state, logs the request, and
+  queues it; the cyclic task reports each outcome. Six levels, viewer to
+  admin, one account per level with passwords in VacuumCore's own file
+  (D60); every tab is open to everyone and only actions lock (D61).
+  `access.toml` raises levels freely and lowers them only with a written
+  reason. Every command, login, and logout goes to a daily log file,
+  shown in a new Datalog tab. On the target: 181 µs maximum latency over
+  30 minutes under load, 0 overruns, no bus losses.
+  Plan: [docs/goals/goal-05-access-levels-and-command-log.md](docs/goals/goal-05-access-levels-and-command-log.md)
 
 ## Next
 
 The tool is a tree, Tool → System → Device. Systems run behavior trees;
 devices run state machines.
 
-- **Goal 4 — Operator application.** The main GUI, in this repository, in
-  Rust and egui like the bench panel.
-  - Tabs: **Run**, **Manual**, **Recipe**, **Alarms**, **Maintenance** (the
-    raw I/O panel). Manual is built out
-    in this goal and Alarms lists current device faults; Run and Recipe
-    are placeholders until the goals that fill them.
-  - **Manual** is a graphic of the tool. Each system has its own subtab or
-    window (pop-out windows were dropped in 4.11; see Goal 8). Each device
-    is one clickable icon that changes with its state.
-    Clicking it opens a tray on the right with the device's commands, its
-    state, and its timing.
-  - **Themes.** The application is drawn from semantic design tokens:
-    built-in light and dark themes, named user themes in JSON that
-    override part of a base theme, accent colour ramps, spacing, radius,
-    and size tokens, switching at runtime, import and export.
-  - Device types, each a state machine with its own tests, then an icon
-    and a tray: valve with open and closed inputs, valve with no inputs,
-    pressure gauge, MFC, turbo pump, RF generator (Advanced Energy
-    RFG 1250 as the first example).
-  - A system is a named group of devices with a drawing. It gets
-    behaviour in Goal 6.
-  Plan: [docs/goals/goal-04-operator-application.md](docs/goals/goal-04-operator-application.md)
-
-- **Goal 5 — Command registry, access levels, and command log.**
-  - Every command gets a stable id, a label, and a default access level,
-    in one registry in `vc-api`.
-  - A command gateway is the only way a client reaches the cyclic task: it
-    checks the user's level and the device's state, logs the request, and
-    only then queues the command. The cyclic task reports what happened to
-    each one.
-  - People log in with a name and a password, one account per level
-    (Operator, Process, Service, Engineer, Admin), kept in VacuumCore's
-    own password file (D60). Every tab is open to everyone; each command
-    needs a minimum level (D61). `access.toml` can raise a level, and
-    lower one only with a written reason. All off works at every level.
-  - Every command is logged, and a new **Datalog** tab shows them under a
-    **Commands** subtab.
-  Plan: [docs/goals/goal-05-access-levels-and-command-log.md](docs/goals/goal-05-access-levels-and-command-log.md)
-
-## Later (sketch, order negotiable)
-
 - **Goal 6 — Systems and behavior trees.** Chamber and loadlock systems
   that sequence their devices (pump down, vent, transfer) with a behavior
   tree each, plus software interlocks between devices. Fills the Run tab.
   Tool-level commands for the Run tab join the Goal 5 registry with their
   own levels.
+
+## Later (sketch, order negotiable)
+
 - **Goal 7 — Whole-tool configuration, alarms, recipes.** A tool defined
   entirely in config: systems, devices, I/O mapping, trees. Alarm handling
   and history fill the Alarms tab; recipes fill the Recipe tab. Data
