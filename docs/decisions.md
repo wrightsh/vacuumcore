@@ -884,9 +884,70 @@ that suits an operator's station. A level with nothing set uses
 than the one setting. A change applies at once to a session of that
 level.
 
+**D64 (2026-11-27) — Software interlocks become Goal 6; later goals move
+down one.** Interlocks between devices were part of the Goal 6 sketch
+together with systems and behavior trees. They come first, as their own
+goal, because trees will send their commands through the same check.
+Systems and behavior trees become Goal 7; whole-tool configuration,
+alarms, and recipes Goal 8; the service split and agents Goal 9.
+ROADMAP.md, AGENTS.md, `docs/architecture.md`, and the open questions
+follow the new numbers. Goal documents written before this decision keep
+the numbers they were written with: in them, Goals 6, 7, and 8 mean the
+new 7, 8, and 9.
+
+**D65 (2026-11-27) — Interlocks are permissives in the device file,
+decided in the cyclic task (Goal 6).** An interlock belongs to the device
+whose commands it blocks, as `[[device.interlock]]` under that device:
+the commands it blocks, and conditions that must all hold. A condition is
+another device's settled state, a gauge's pressure below or above a
+threshold, or a digital input's level, and it holds only when positively
+true: a fault, an invalid reading, or a lost bus fail it. Interlocks only
+block in this goal; one that stops holding while the device is already
+moved does nothing (a trip, `on_lost`, can come later). The cyclic task
+checks a device's interlocks just before the device takes a command,
+against the other devices' states at that moment of the cycle, so two
+requests in one cycle cannot both pass; its `Interlocked` outcome is
+final. The gateway makes the same check first, after the level and state
+checks, so buttons are disabled with the interlock's reason.
+
+**D66 (2026-11-27) — Which commands can be interlocked, and which states
+a condition can name (Goal 6).** Reviewed with the user. A command that
+moves a device away from its safe state can be interlocked; a stop, an
+off, and Reset cannot. Valves and two-position devices are the exception:
+both directions can be the dangerous one (a gate valve must not close on
+a robot arm), so open and close, actuate and return can all be
+interlocked. MFC: set flow above zero. Turbo: start. RF: RF on only;
+set power only stores a setpoint, and the regulation mode changes only
+while off. Conditions name settled states only: valve open or closed,
+two-position actuated or rest, MFC idle or controlling, turbo stopped or
+at speed, RF off or on; a gauge through `below` and `above`; a digital
+input through `on`. Signal conditions stand in for a robot's home switch
+until there is a robot device. Both lists are data in `vc-api`, and the
+add-device skill says how a new kind fills them in.
+
+**D67 (2026-11-27) — Override is a latch in the cyclic task, at Service by
+default (Goal 6).** `interlock.override` and `interlock.release` are
+registry commands with a device as their target and Service as their
+default level, so `access.toml` sets them like any other command and
+levels stay in one file. The device file marks an interlock
+`override = false` when it must never be bypassed. The latch is held in
+the cyclic task, one per device, so the task's check stays final. It
+clears on release, All off, a bus loss, and when the station drops below
+the level the override needs for that device (the gateway sends the
+release, logged with its cause). It is never saved. It is shown on the
+device's icon and in the header on every tab, and logged. The user chose
+a latch over a one-shot bypass, and no typed reason for now.
+
+**D68 (2026-11-27) — All off and fault reactions are never interlocked
+(Goal 6).** All off, a device's own fault reaction, a bus loss, shutdown,
+and `kill -9` turn outputs off whatever the interlocks say, as the
+outputs-off rule in AGENTS.md requires. So a normally-closed gate valve
+with a close interlock still closes on a robot arm in those cases;
+protecting the arm needs hardware. The goal document and the tray say so.
+
 ## Open
 
-- **Q4 — API transport for Goal 8.** Unix socket with a compact binary
+- **Q4 — API transport for Goal 9.** Unix socket with a compact binary
   protocol, gRPC, or something else. The operator application is Rust
   (D28), so it can share the `vc-api` types; whether it runs on the same
   machine is still open.

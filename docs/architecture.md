@@ -18,7 +18,7 @@ VacuumCore must keep the tool in a defined state whether or not any client is
 connected. A client crash never affects control.
 
 Both programs are in this repository and both are Rust; the operator
-application uses egui (D28). Until the service split (Goal 8) the operator
+application uses egui (D28). Until the service split (Goal 9) the operator
 application hosts the cyclic task in its own process, as `vc-bench` does,
 and uses only the `vc-api` types to reach it, so the split moves that
 boundary onto a socket without changing either side.
@@ -64,8 +64,8 @@ boundary onto a socket without changing either side.
 |---|---|---|---|
 | I/O point | one process-image signal, scaling, units | nothing | Goal 1 (digital), Goal 2 (analog) |
 | Device | a set of I/O points | a state machine over its I/O | Goal 3 |
-| System | a set of devices | a behavior tree over its devices | Goal 4 (grouping), Goal 6 (trees) |
-| Tool | a set of systems, global config | top-level modes | Goal 7 |
+| System | a set of devices | a behavior tree over its devices | Goal 4 (grouping), Goal 7 (trees) |
+| Tool | a set of systems, global config | top-level modes | Goal 8 |
 
 Rules that keep the tree honest:
 
@@ -94,6 +94,17 @@ Opening, Closing, or Fault, and accepts Open, Close, and Reset.
 - State machines are stepped from the cyclic task and obey the real-time
   rules.
 
+## Software interlocks
+
+An interlock lets a device refuse a command while conditions on other
+devices, gauges, or digital inputs do not hold (Goal 6, D65 to D68). It is
+written under the device in the device file, and decided by the cyclic
+task just before the device takes the command; the gateway checks it first
+so the screens can show why. An override is a latch in the cyclic task,
+shown on screen and cleared at logout. All off and fault reactions are
+never interlocked. Interlocks are equipment protection, not a safety
+function.
+
 ## Behavior trees
 
 Systems run behavior trees. A tree sequences the system's devices by
@@ -105,7 +116,7 @@ pressure, a pump-down) are `Running` across ticks and measure time in bus
 time, like devices.
 
 Whether every tree ticks every cycle or slower trees tick at a divided rate
-is decided in Goal 6. Whether to use an existing crate or write a small
+is decided in Goal 7. Whether to use an existing crate or write a small
 purpose-built engine is also decided there, against the real-time rules.
 
 ## Planned workspace
@@ -114,7 +125,7 @@ purpose-built engine is also decided there, against the real-time rules.
 apps/
   vc-bench/        egui bench and diagnostic panel            (Goal 1)
   vc-operator/     the operator application, egui             (Goal 4)
-  vacuumcored/     the headless service                       (Goal 8)
+  vacuumcored/     the headless service                       (Goal 9)
 crates/
   vc-igh-sys/      raw FFI to libethercat (ecrt.h)            (Goal 1)
   vc-ethercat/     safe wrapper, terminal definitions, domain (Goal 1)
@@ -128,8 +139,8 @@ crates/
   vc-gateway/      sessions, access levels, command log       (Goal 5)
   vc-device/       device state machines, no I/O              (Goal 3)
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
-  vc-bt/           behavior tree engine                       (Goal 6)
-  vc-system/       systems and the tool                       (Goal 6+)
+  vc-bt/           behavior tree engine                       (Goal 7)
+  vc-system/       systems and the tool                       (Goal 7+)
 xtask/             cargo xtask ci
 ```
 
@@ -139,7 +150,7 @@ xtask/             cargo xtask ci
 3, a plain list of devices. `vc-operator` (Goal 4) is the operator
 application: Run, Manual, Recipe, Alarms, and Maintenance tabs, with the Manual tab a
 graphic of the tool. It is drawn entirely from a theme (D30): code names
-semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 8 and
-both use only the command queue and snapshot types from `vc-api`. In Goal 8
+semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 9 and
+both use only the command queue and snapshot types from `vc-api`. In Goal 9
 that boundary moves onto a socket, the cyclic task moves into
 `vacuumcored`, and both become clients with no change to their panels.

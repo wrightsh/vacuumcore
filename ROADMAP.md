@@ -60,23 +60,32 @@ Later goals are sketches and will be rewritten when they become current.
 
 ## Next
 
-The tool is a tree, Tool → System → Device. Systems run behavior trees;
-devices run state machines.
-
-- **Goal 6 — Systems and behavior trees.** Chamber and loadlock systems
-  that sequence their devices (pump down, vent, transfer) with a behavior
-  tree each, plus software interlocks between devices. Fills the Run tab.
-  Tool-level commands for the Run tab join the Goal 5 registry with their
-  own levels.
+- **Goal 6 — Software interlocks.** A device refuses a command while
+  conditions on other devices do not hold: the O₂ valve opens only while
+  the H₂ valve is closed, a gate valve opens only below a pressure on both
+  sides and closes only with the robot arm home. Interlocks are written in
+  the device file and decided in the cyclic task; conditions are device
+  states, gauge thresholds, and digital inputs. An override, at Service by
+  default, is a latch shown on the device and in the header, cleared at
+  logout and by All off. Equipment protection, not a safety function.
+  Plan: [docs/goals/goal-06-software-interlocks.md](docs/goals/goal-06-software-interlocks.md)
 
 ## Later (sketch, order negotiable)
 
-- **Goal 7 — Whole-tool configuration, alarms, recipes.** A tool defined
+The tool is a tree, Tool → System → Device. Systems run behavior trees;
+devices run state machines.
+
+- **Goal 7 — Systems and behavior trees.** Chamber and loadlock systems
+  that sequence their devices (pump down, vent, transfer) with a behavior
+  tree each. Fills the Run tab. Tool-level commands for the Run tab join
+  the Goal 5 registry with their own levels. Commands from trees go
+  through the Goal 6 interlocks like any other.
+- **Goal 8 — Whole-tool configuration, alarms, recipes.** A tool defined
   entirely in config: systems, devices, I/O mapping, trees. Alarm handling
   and history fill the Alarms tab; recipes fill the Recipe tab. Data
   logging starts here, as more subtabs of Datalog (process data, trends),
   with retention for the command log.
-- **Goal 8 — Split into service and client, and agents.** VacuumCore
+- **Goal 9 — Split into service and client, and agents.** VacuumCore
   becomes a headless daemon under systemd. The operator application and
   the bench panel become clients over the API they already use in-process,
   each with its own session through the Goal 5 gateway.
