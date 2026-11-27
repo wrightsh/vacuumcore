@@ -9,7 +9,12 @@ use vc_theme::Theme;
 
 use crate::icons;
 
+/// Why a command may not be sent now (the session's level, the device's
+/// state), or `None` if it may.
+pub type Check<'a> = &'a dyn Fn(DeviceCommand) -> Option<String>;
+
 /// Draw the tray for `device`. Returns the command the operator clicked.
+/// `check` decides which commands are enabled.
 pub fn show(
     ui: &mut Ui,
     device: DeviceId,
@@ -17,6 +22,7 @@ pub fn show(
     snapshot: &Snapshot,
     theme: &Theme,
     pressure: vc_panel::PressureDisplay,
+    check: Check<'_>,
 ) -> Option<DeviceCommand> {
     let info = description.devices.get(device.index())?;
     let status = snapshot.devices.get(device.index())?;
@@ -79,27 +85,29 @@ pub fn show(
     let mut clicked = None;
     ui.horizontal_wrapped(|ui| {
         for command in &info.commands {
-            let refusal = status.refusal(*command);
-            if *command == DeviceCommand::Reset && refusal.is_some() {
+            // Reset shows only when the device has something to reset;
+            // whether this session may press it is `check`'s.
+            if *command == DeviceCommand::Reset && status.refusal(*command).is_some() {
                 continue;
             }
+            let reason = check(*command);
             if command.value().is_some() {
-                let label = vc_panel::command_label(*command);
+                let label = vc_api::registry::device_label(info.kind, *command);
                 if let Some(value) =
-                    setpoint_field(ui, device, info, status, label, refusal.is_none())
+                    setpoint_field(ui, device, info, status, label, reason.as_deref())
                 {
                     clicked = Some(command.with_value(value));
                 }
                 if let DeviceCommand::SetFlow(_) = command
-                    && flow_off_button(ui, status, refusal)
+                    && flow_off_button(ui, status, check(DeviceCommand::SetFlow(0.0)).as_deref())
                 {
                     clicked = Some(DeviceCommand::SetFlow(0.0));
                 }
                 continue;
             }
-            let button = Button::new(vc_panel::command_label(*command));
-            let mut response = ui.add_enabled(refusal.is_none(), button);
-            if let Some(reason) = refusal {
+            let button = Button::new(vc_api::registry::device_label(info.kind, *command));
+            let mut response = ui.add_enabled(reason.is_none(), button);
+            if let Some(reason) = reason {
                 response = response.on_disabled_hover_text(reason);
             }
             if response.clicked() {
@@ -142,8 +150,9 @@ fn setpoint_field(
     info: &vc_api::DeviceDescription,
     status: &vc_api::DeviceStatus,
     button: &str,
-    enabled: bool,
+    reason: Option<&str>,
 ) -> Option<f32> {
+    let enabled = reason.is_none();
     let id = ui.make_persistent_id(("tray setpoint", device.0));
     let current = status.setpoint().unwrap_or(0.0);
     let mut value = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(current);
@@ -168,8 +177,11 @@ fn setpoint_field(
         ui.data_mut(|d| d.insert_temp(id, value));
     }
     let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-    let button = ui.add_enabled(enabled, Button::new(button));
-    if button.clicked() || entered {
+    let mut button = ui.add_enabled(enabled, Button::new(button));
+    if let Some(reason) = reason {
+        button = button.on_disabled_hover_text(reason);
+    }
+    if enabled && (button.clicked() || entered) {
         ui.data_mut(|d| d.remove::<f32>(id));
         Some(value)
     } else {

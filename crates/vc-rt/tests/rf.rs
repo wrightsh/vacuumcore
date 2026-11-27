@@ -112,9 +112,10 @@ fn rig() -> Rig {
 impl Rig {
     fn step(&mut self, commands: &[Command]) {
         self.task.step(
-            commands.iter().copied(),
+            commands.iter().copied().map(vc_api::Request::from),
             CycleStats::default(),
             &mut self.snap,
+            &mut vc_api::Discard,
         );
     }
 

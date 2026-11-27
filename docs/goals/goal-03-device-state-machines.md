@@ -29,12 +29,12 @@ a few I/O signals, accepts commands, and reports its state.
 
 ## Not in this goal
 
-Systems and behavior trees (Goal 5). The operator application and its
+Systems and behavior trees (Goal 6). The operator application and its
 Manual tab (Goal 4). Device types other than the two-position device and
 the valve: MFC, pressure gauge, turbo pump, and RF generator are added in
 Goal 4, each following the pattern set here. Interlocks between devices
-(Goal 5). Alarms, logging to disk, recipes (Goal 6). A separate daemon or
-IPC (Goal 7). Distributed clocks (Q6).
+(Goal 6). Alarms, logging to disk, recipes (Goal 7). A separate daemon or
+IPC (Goal 8). Distributed clocks (Q6).
 
 ## Bench hardware
 

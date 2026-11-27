@@ -1,0 +1,27 @@
+//! The command gateway (D53): the only way a client reaches the cyclic
+//! task.
+//!
+//! A client hands the gateway a [`Command`](vc_api::Command) with the
+//! [`Session`] asking for it and the [`Tab`] it came from. The gateway
+//! resolves it through the command registry, checks the level and the
+//! device's state, records it with a sequence number, and only
+//! then puts it on the queue. The cyclic task's [`Outcome`](vc_api::Outcome)
+//! completes the record. Users and levels never reach the cyclic task.
+//!
+//! No egui here, so the service in Goal 8 can use it as it is.
+
+#![forbid(unsafe_code)]
+
+mod access;
+mod gateway;
+pub mod log;
+mod policy;
+mod session;
+mod users;
+
+pub use access::{AccessError, ownership_problem};
+pub use gateway::{Denial, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, Record, RecordResult};
+pub use log::{CommandLog, SessionEvent};
+pub use policy::{Lowering, Policy, Tab};
+pub use session::Session;
+pub use users::{Authenticator, IdleLogout, LoginError, MIN_PASSWORD_CHARS, PasswordError, Users};

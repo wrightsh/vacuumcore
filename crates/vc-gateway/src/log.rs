@@ -1,0 +1,416 @@
+//! The command log (D57): one JSON line per entry, one file per day,
+//! written by a thread of its own so the UI and the cyclic task never wait
+//! for the disk.
+//!
+//! When the log cannot be written (disk full, permissions), commands and
+//! All off keep working: entries wait in memory up to a bound, are then
+//! counted as lost, and [`CommandLog::problem`] says what is wrong.
+//! Stopping control because a disk is full would be worse than a gap in
+//! the log. The log is not tamper-evident.
+
+use std::collections::VecDeque;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Local, NaiveDate};
+use serde_json::{Map, Value, json};
+use vc_api::{CommandId, CommandResult, Level};
+
+use crate::{Denial, Lowering, RecordResult, Tab};
+
+/// Something that happened to a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionEvent {
+    Login,
+    Logout,
+    AutoLogout,
+    /// The name tried is the entry's user; never the password.
+    LoginFailed,
+    /// Admin set a level's password; the detail names the level.
+    PasswordChanged,
+    /// Admin set a level's idle logout; the detail says to what.
+    IdleLogoutChanged,
+}
+
+impl SessionEvent {
+    pub fn text(self) -> &'static str {
+        match self {
+            SessionEvent::Login => "login",
+            SessionEvent::Logout => "logout",
+            SessionEvent::AutoLogout => "auto-logout",
+            SessionEvent::LoginFailed => "login failed",
+            SessionEvent::PasswordChanged => "password changed",
+            SessionEvent::IdleLogoutChanged => "idle logout changed",
+        }
+    }
+}
+
+/// One line of the log.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub time: DateTime<Local>,
+    /// The application, such as `vc-operator`.
+    pub source: &'static str,
+    pub body: Body,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Body {
+    /// A request, with what finally became of it.
+    Command {
+        seq: u32,
+        user: String,
+        level: Level,
+        tab: Option<Tab>,
+        target: String,
+        command: Option<CommandId>,
+        value: Option<f32>,
+        result: RecordResult,
+    },
+    Session {
+        user: String,
+        level: Level,
+        event: SessionEvent,
+        detail: Option<String>,
+    },
+    /// An `access.toml` entry that lowers a level, written at startup.
+    Policy(Lowering),
+    /// The application closed.
+    Shutdown,
+    /// Entries that could not be kept.
+    Lost { count: u64 },
+}
+
+/// What a result reads as in the log and on screen.
+pub fn result_text(result: &RecordResult) -> String {
+    match result {
+        RecordResult::Denied(Denial::Level(level)) => format!("denied: needs {}", level.name()),
+        RecordResult::Denied(Denial::Unknown) => "denied: unknown".to_owned(),
+        RecordResult::Denied(Denial::QueueFull) => "denied: queue full".to_owned(),
+        RecordResult::Denied(Denial::Refused(reason)) => format!("refused: {reason}"),
+        RecordResult::Sent { .. } => "sent".to_owned(),
+        RecordResult::Done(outcome) => match outcome.result {
+            CommandResult::Applied => "applied".to_owned(),
+            CommandResult::Rejected(reason) => format!("rejected: {}", reason.text()),
+        },
+        RecordResult::NoOutcome => "no outcome".to_owned(),
+    }
+}
+
+impl Entry {
+    /// The entry as one line of JSON, without the newline.
+    pub fn to_json(&self) -> String {
+        let mut line = Map::new();
+        line.insert(
+            "time".into(),
+            json!(self.time.format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string()),
+        );
+        let mut put = |key: &str, value: Value| {
+            line.insert(key.to_owned(), value);
+        };
+        match &self.body {
+            Body::Command {
+                seq,
+                user,
+                level,
+                tab,
+                target,
+                command,
+                value,
+                result,
+            } => {
+                put("kind", json!("command"));
+                put("seq", json!(seq));
+                put("user", json!(user));
+                put("level", json!(level.name()));
+                put("source", json!(self.source));
+                put("tab", json!(tab.map(Tab::name)));
+                put("target", json!(target));
+                put("command", json!(command.map(CommandId::as_str)));
+                put("value", json!(value));
+                put("result", json!(result_text(result)));
+                if let RecordResult::Done(outcome) = result {
+                    put("cycle", json!(outcome.cycle));
+                }
+            }
+            Body::Session {
+                user,
+                level,
+                event,
+                detail,
+            } => {
+                put("kind", json!("session"));
+                put("user", json!(user));
+                put("level", json!(level.name()));
+                put("source", json!(self.source));
+                put("event", json!(event.text()));
+                if let Some(detail) = detail {
+                    put("detail", json!(detail));
+                }
+            }
+            Body::Policy(l) => {
+                put("kind", json!("policy"));
+                put("source", json!(self.source));
+                put("line", json!(l.line));
+                put("scope", json!(l.scope));
+                put("key", json!(l.key));
+                put("from", json!(l.from.name()));
+                put("level", json!(l.level.name()));
+                put("reason", json!(l.reason));
+            }
+            Body::Shutdown => {
+                put("kind", json!("shutdown"));
+                put("source", json!(self.source));
+            }
+            Body::Lost { count } => {
+                put("kind", json!("lost"));
+                put("count", json!(count));
+            }
+        }
+        Value::Object(line).to_string()
+    }
+}
+
+/// The file for `day` in `dir`: `commands-2026-11-26.jsonl`.
+pub fn day_file(dir: &Path, day: NaiveDate) -> PathBuf {
+    dir.join(format!("commands-{}.jsonl", day.format("%Y-%m-%d")))
+}
+
+/// How much the log holds while it cannot keep up or cannot write.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// Entries between the gateway and the writer thread.
+    pub channel: usize,
+    /// Entries the writer holds while the disk refuses them.
+    pub waiting: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            channel: 4096,
+            waiting: 10_000,
+        }
+    }
+}
+
+/// How often the files are synced to disk, and a failing write retried.
+const SYNC_EVERY: Duration = Duration::from_secs(1);
+
+/// The writer thread and the way to it. Dropping it, or [`CommandLog::close`],
+/// writes what is left and syncs the file.
+pub struct CommandLog {
+    dir: PathBuf,
+    tx: Option<SyncSender<Entry>>,
+    /// Entries the channel had no room for, not yet reported.
+    lost: Arc<AtomicU64>,
+    problem: Arc<Mutex<Option<String>>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl CommandLog {
+    /// Start writing to `dir`, which is created if needed. A directory
+    /// that cannot be written is not an error here: the log reports it
+    /// through [`CommandLog::problem`] and keeps trying.
+    pub fn start(dir: impl Into<PathBuf>) -> std::io::Result<Self> {
+        Self::start_with(dir, Limits::default())
+    }
+
+    pub fn start_with(dir: impl Into<PathBuf>, limits: Limits) -> std::io::Result<Self> {
+        let dir = dir.into();
+        let (tx, rx) = std::sync::mpsc::sync_channel(limits.channel.max(1));
+        let problem = Arc::new(Mutex::new(None));
+        let writer = Writer {
+            dir: dir.clone(),
+            problem: Arc::clone(&problem),
+            waiting: VecDeque::new(),
+            limit: limits.waiting.max(1),
+            lost: 0,
+            file: None,
+            unsynced: false,
+            last_sync: Instant::now(),
+            retry_at: Instant::now(),
+        };
+        let thread = std::thread::Builder::new()
+            .name("vc-command-log".into())
+            .spawn(move || writer.run(&rx))?;
+        Ok(Self {
+            dir,
+            tx: Some(tx),
+            lost: Arc::new(AtomicU64::new(0)),
+            problem,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Hand `entry` to the writer. Never blocks: with no room, the entry
+    /// is counted, and a `lost` entry says how many when there is room
+    /// again.
+    pub fn send(&self, entry: Entry) {
+        let Some(tx) = &self.tx else { return };
+        let lost = self.lost.load(Ordering::Relaxed);
+        if lost > 0 {
+            let report = Entry {
+                time: Local::now(),
+                source: entry.source,
+                body: Body::Lost { count: lost },
+            };
+            if tx.try_send(report).is_err() {
+                self.lost.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            self.lost.fetch_sub(lost, Ordering::Relaxed);
+        }
+        if let Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) = tx.try_send(entry) {
+            self.lost.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// What stops the log being written, or `None` while it is.
+    pub fn problem(&self) -> Option<String> {
+        self.problem
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Write what is left, sync, and stop the thread.
+    pub fn close(mut self) {
+        self.stop();
+    }
+
+    fn stop(&mut self) {
+        self.tx = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for CommandLog {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+struct Writer {
+    dir: PathBuf,
+    problem: Arc<Mutex<Option<String>>>,
+    /// Entries not yet on disk, oldest first.
+    waiting: VecDeque<Entry>,
+    limit: usize,
+    /// Entries dropped because `waiting` was full, not yet reported.
+    lost: u64,
+    file: Option<(NaiveDate, File)>,
+    unsynced: bool,
+    last_sync: Instant,
+    /// After a failed write, no new attempt before this.
+    retry_at: Instant,
+}
+
+impl Writer {
+    fn run(mut self, rx: &Receiver<Entry>) {
+        loop {
+            match rx.recv_timeout(SYNC_EVERY) {
+                Ok(entry) => self.keep(entry),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            while let Ok(entry) = rx.try_recv() {
+                self.keep(entry);
+            }
+            if Instant::now() >= self.retry_at {
+                self.write_waiting();
+            }
+            if self.unsynced && self.last_sync.elapsed() >= SYNC_EVERY {
+                self.sync();
+            }
+        }
+        // Closing: one last try, then sync.
+        self.write_waiting();
+        self.sync();
+    }
+
+    fn keep(&mut self, entry: Entry) {
+        if self.waiting.len() >= self.limit {
+            self.lost += 1;
+        } else {
+            self.waiting.push_back(entry);
+        }
+    }
+
+    fn write_waiting(&mut self) {
+        let result = (|| -> std::io::Result<()> {
+            if self.lost > 0 {
+                let time = self.waiting.front().map_or_else(Local::now, |e| e.time);
+                let source = self.waiting.front().map_or("", |e| e.source);
+                let report = Entry {
+                    time,
+                    source,
+                    body: Body::Lost { count: self.lost },
+                };
+                self.write(&report)?;
+                self.lost = 0;
+            }
+            while let Some(entry) = self.waiting.front() {
+                let entry = entry.clone();
+                self.write(&entry)?;
+                self.waiting.pop_front();
+            }
+            Ok(())
+        })();
+        let problem = match result {
+            Ok(()) => None,
+            Err(e) => {
+                // Let go of the file; the next try opens it again.
+                self.file = None;
+                self.retry_at = Instant::now() + SYNC_EVERY;
+                Some(format!("{}: {e}", self.dir.display()))
+            }
+        };
+        *self.problem.lock().unwrap_or_else(PoisonError::into_inner) = problem;
+    }
+
+    fn write(&mut self, entry: &Entry) -> std::io::Result<()> {
+        let day = entry.time.date_naive();
+        if self.file.as_ref().is_none_or(|(d, _)| *d != day) {
+            self.sync();
+            std::fs::create_dir_all(&self.dir)?;
+            let file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(day_file(&self.dir, day))?;
+            self.file = Some((day, file));
+        }
+        let Some((_, file)) = &mut self.file else {
+            return Ok(());
+        };
+        let mut line = entry.to_json();
+        line.push('\n');
+        file.write_all(line.as_bytes())?;
+        file.flush()?;
+        self.unsynced = true;
+        Ok(())
+    }
+
+    fn sync(&mut self) {
+        if let Some((_, file)) = &self.file
+            && self.unsynced
+        {
+            // A failed sync shows up as a failed write soon enough.
+            let _ = file.sync_data();
+        }
+        self.unsynced = false;
+        self.last_sync = Instant::now();
+    }
+}

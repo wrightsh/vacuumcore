@@ -8,9 +8,12 @@
 
 mod app;
 
+use std::sync::Arc;
+
 use anyhow::{Context, Result, anyhow};
 use vc_api::local;
 use vc_config::Catalogue;
+use vc_gateway::Gateway;
 use vc_host::{COMMON_USAGE, CommonArgs};
 
 use crate::app::BenchApp;
@@ -31,6 +34,9 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    if vc_host::set_password_command(&args)? {
+        return Ok(());
+    }
     if args.extra("--scan").is_some() {
         let catalogue = vc_host::load_catalogue(&args)?;
         print!("{}", scan(&catalogue)?);
@@ -41,18 +47,20 @@ fn main() -> Result<()> {
     let (backend, backend_label) = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
     let config = vc_host::runner_config(&args, &tool.bus);
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
-    let (client, core) = local::link(
-        vc_io::describe_with_devices(&tool.bus, &tool.devices),
-        COMMAND_CAPACITY,
-    );
+    let description = vc_io::describe_with_devices(&tool.bus, &tool.devices);
+    let policy = vc_host::load_policy(&args, &description)?;
+    let (client, core) = local::link(description, COMMAND_CAPACITY);
     let runner = vc_rt::spawn_with_devices(backend, &tool.bus, &tool.devices, core, config)
         .context("starting the cyclic thread")?;
-    vc_host::exit_on_signal(runner.stopper())?;
+    let signal_exit = vc_host::exit_on_signal(runner.stopper())?;
     for warning in &runner.rt_status().warnings {
         eprintln!("warning: {warning}");
     }
     let backend_label = format!("{backend_label}, {}", runner.rt_status());
-    let app = BenchApp::new(client, Some(runner), backend_label, cycle_rate_hz);
+    let mut gateway = Gateway::new(client, policy, "vc-bench", cycle_rate_hz);
+    gateway.set_log(vc_host::start_log(&args)?);
+    let users = Arc::new(vc_host::users(&args)?);
+    let app = BenchApp::new(gateway, users, Some(runner), backend_label, cycle_rate_hz);
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -62,12 +70,23 @@ fn main() -> Result<()> {
     };
     // The app (and with it the runner) is dropped when the window closes,
     // which runs the shutdown cycles with all outputs at their safe values.
-    eframe::run_native(
+    // A signal closes the window the same way, after switching the outputs
+    // off; `finish` then exits with the signal's status.
+    let on_signal = signal_exit.clone();
+    let result = eframe::run_native(
         "VacuumCore bench",
         options,
-        Box::new(|_cc| Ok(Box::new(app))),
+        Box::new(move |cc| {
+            let ctx = cc.egui_ctx.clone();
+            on_signal.on_signal_close(move || {
+                ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
+                ctx.request_repaint();
+            });
+            Ok(Box::new(app))
+        }),
     )
-    .map_err(|e| anyhow!("panel failed: {e}"))
+    .map_err(|e| anyhow!("panel failed: {e}"));
+    signal_exit.finish(result)
 }
 
 /// A starter bus file for the slaves on the EtherCAT bus.

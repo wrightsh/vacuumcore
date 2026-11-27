@@ -6,17 +6,7 @@ use vc_panel::PressureDisplay;
 
 /// The per-user configuration directory for VacuumCore.
 pub fn config_dir() -> Option<PathBuf> {
-    let base = if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-    };
-    base.map(|b| b.join("vacuumcore"))
+    vc_host::config_dir()
 }
 
 /// The settings file in the configuration directory.

@@ -11,6 +11,7 @@ publish = false
 egui.workspace = true
 vc-api.workspace = true
 vc-device.workspace = true
+vc-gateway.workspace = true
 
 [dev-dependencies]
 egui = { workspace = true, features = ["default_fonts"] }

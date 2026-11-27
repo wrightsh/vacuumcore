@@ -10,11 +10,12 @@ use egui::{
     self, Align, Button, CollapsingHeader, Color32, DragValue, Grid, Layout, Response, RichText,
     ScrollArea, Sense, Slider, Ui, Vec2, WidgetInfo,
 };
-use vc_api::local::ClientEnd;
 use vc_api::{
     BusState, Command, DeviceId, Direction, IoDescription, OutputMode, SignalDescription, SignalId,
     SignalKind, SlaveState, Snapshot, toggle,
 };
+
+use vc_gateway::{Denial, Gateway, Session, Tab};
 
 use crate::devices;
 
@@ -41,6 +42,31 @@ pub struct Panel {
     notice: Option<String>,
     /// Commands drawn this frame, sent by [`Panel::flush`].
     outbox: Vec<Command>,
+    /// Why each command is not allowed now, from [`Panel::set_access`].
+    access: Access,
+}
+
+/// Why each command the panel can send is not allowed now; `None` where
+/// it is. Empty until [`Panel::set_access`] is called, and then only the
+/// device's own state disables a device command.
+#[derive(Debug, Default)]
+struct Access {
+    /// Per device, per command in its list.
+    devices: Vec<Vec<Option<String>>>,
+    /// Per signal.
+    set_digital: Vec<Option<String>>,
+    toggle: Vec<Option<String>>,
+    set_analog: Vec<Option<String>>,
+}
+
+impl Access {
+    fn device(&self, device: usize, command: usize) -> Option<&str> {
+        self.devices.get(device)?.get(command)?.as_deref()
+    }
+
+    fn signal(list: &[Option<String>], signal: usize) -> Option<&str> {
+        list.get(signal)?.as_deref()
+    }
 }
 
 impl Panel {
@@ -66,13 +92,72 @@ impl Panel {
             snapshot,
             notice: None,
             outbox: Vec::new(),
+            access: Access::default(),
         }
     }
 
-    /// Take the latest snapshot from `client`.
-    pub fn refresh(&mut self, client: &mut ClientEnd) {
+    /// Ask `check` about every command the panel can send, for this frame:
+    /// `Some(reason)` disables it and shows the reason on hover.
+    pub fn set_access(&mut self, check: impl Fn(&Command) -> Option<String>) {
+        let signal = |n: usize| SignalId(u16::try_from(n).unwrap_or(u16::MAX));
+        let device = |n: usize| DeviceId(u16::try_from(n).unwrap_or(u16::MAX));
+        let d = &self.description;
+        self.access = Access {
+            devices: d
+                .devices
+                .iter()
+                .enumerate()
+                .map(|(n, info)| {
+                    info.commands
+                        .iter()
+                        .map(|c| {
+                            check(&Command::Device {
+                                device: device(n),
+                                command: *c,
+                            })
+                        })
+                        .collect()
+                })
+                .collect(),
+            set_digital: (0..d.signals.len())
+                .map(|n| {
+                    check(&Command::SetDigital {
+                        signal: signal(n),
+                        mode: OutputMode::Manual { on: true },
+                    })
+                })
+                .collect(),
+            toggle: (0..d.signals.len())
+                .map(|n| {
+                    check(&Command::SetDigital {
+                        signal: signal(n),
+                        mode: OutputMode::Toggle {
+                            half_period_cycles: 1,
+                        },
+                    })
+                })
+                .collect(),
+            set_analog: (0..d.signals.len())
+                .map(|n| {
+                    check(&Command::SetAnalog {
+                        signal: signal(n),
+                        value: 0.0,
+                    })
+                })
+                .collect(),
+        };
+    }
+
+    /// [`Panel::set_access`] from `gateway`'s answers for `session` on
+    /// `tab`.
+    pub fn set_access_from(&mut self, gateway: &Gateway, session: &Session, tab: Option<Tab>) {
+        self.set_access(|c| gateway.check(session, tab, c).err().map(|d| d.to_string()));
+    }
+
+    /// Take the snapshot `gateway` last polled.
+    pub fn refresh(&mut self, gateway: &Gateway) {
         let losses = self.snapshot.bus_losses;
-        self.snapshot = client.latest().clone();
+        self.snapshot = gateway.snapshot().clone();
         if self.snapshot.bus_losses > losses {
             // The task has switched everything off; forget the setpoints
             // so the panel does not suggest otherwise.
@@ -90,32 +175,40 @@ impl Panel {
         self.notice = Some(text.into());
     }
 
-    /// Send what the last frame asked for.
-    pub fn flush(&mut self, client: &mut ClientEnd) {
+    /// Send what the last frame asked for, through `gateway`, for
+    /// `session` on `tab` (`None` outside the operator application).
+    pub fn flush(&mut self, gateway: &mut Gateway, session: &Session, tab: Option<Tab>) {
         for command in std::mem::take(&mut self.outbox) {
-            if client.send(command).is_err() {
-                self.notice = Some("command queue full; command dropped".to_owned());
+            match gateway.submit(session, tab, command) {
+                Ok(_) => {}
+                Err(Denial::QueueFull) => {
+                    self.notice = Some("command queue full; command dropped".to_owned());
+                }
+                Err(denial) => self.notice = Some(format!("not sent: {denial}")),
             }
         }
     }
 
-    /// One whole frame: refresh, the status bar at the bottom, the body in
-    /// the rest, and send the commands. `cyclic_stopped`: the cyclic thread
-    /// has exited.
+    /// One whole frame: poll and refresh, the status bar at the bottom, the
+    /// body in the rest, and send the commands for `session`.
+    /// `cyclic_stopped`: the cyclic thread has exited.
     pub fn show(
         &mut self,
         ui: &mut Ui,
-        client: &mut ClientEnd,
+        gateway: &mut Gateway,
+        session: &Session,
         backend_label: &str,
         cyclic_stopped: bool,
     ) {
-        self.refresh(client);
+        gateway.poll();
+        self.refresh(gateway);
+        self.set_access_from(gateway, session, None);
         if cyclic_stopped {
             self.set_notice("cyclic thread stopped; outputs are off");
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, backend_label));
         egui::CentralPanel::default().show(ui, |ui| self.body(ui));
-        self.flush(client);
+        self.flush(gateway, session, None);
 
         // Repaint at display rate; the snapshot changes every cycle.
         ui.ctx().request_repaint();
@@ -193,9 +286,16 @@ impl Panel {
                     };
                     ui.weak(&text.last);
                     ui.horizontal(|ui| {
-                        for command in &info.commands {
-                            let enabled = status.refusal(*command).is_none();
+                        for (i, command) in info.commands.iter().enumerate() {
+                            let reason: Option<String> = match self.access.devices.is_empty() {
+                                true => status.refusal(*command).map(str::to_owned),
+                                false => self.access.device(n, i).map(str::to_owned),
+                            };
+                            let enabled = reason.is_none();
                             let mut command = *command;
+                            // Enter in the setpoint field sends it, as the
+                            // button beside it does (and as in the tray).
+                            let mut submitted = false;
                             if command.value().is_some() {
                                 let own = status.setpoint().unwrap_or(0.0);
                                 let entered = self.device_values.get_mut(n);
@@ -211,6 +311,9 @@ impl Panel {
                                             .suffix(suffix(&info.unit)),
                                     )
                                     .labelled_by(label.id);
+                                submitted = enabled
+                                    && field.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
                                 if field.changed()
                                     && let Some(slot) = entered
                                 {
@@ -218,8 +321,13 @@ impl Panel {
                                 }
                                 command = command.with_value(value);
                             }
-                            let button = Button::new(devices::command_label(command));
-                            if ui.add_enabled(enabled, button).clicked()
+                            let button =
+                                Button::new(vc_api::registry::device_label(info.kind, command));
+                            let mut response = ui.add_enabled(enabled, button);
+                            if let Some(reason) = &reason {
+                                response = response.on_disabled_hover_text(reason);
+                            }
+                            if (response.clicked() || submitted)
                                 && let Ok(id) = u16::try_from(n)
                             {
                                 if let Some(slot) = self.device_values.get_mut(n) {
@@ -390,10 +498,17 @@ impl Panel {
             OutputMode::Manual { on } => Some(on),
             OutputMode::Toggle { .. } => None,
         };
+        let set = Access::signal(&self.access.set_digital, signal).map(str::to_owned);
+        let toggle = Access::signal(&self.access.toggle, signal).map(str::to_owned);
+        let hover = |r: Response, reason: &Option<String>| match reason {
+            Some(reason) => r.on_disabled_hover_text(reason),
+            None => r,
+        };
         let text = if manual_on == Some(true) { "On" } else { "Off" };
         let button =
             Button::selectable(manual_on == Some(true), text).min_size(Vec2::new(44.0, 0.0));
-        if ui.add_enabled(manual_on.is_some(), button).clicked() {
+        let response = ui.add_enabled(manual_on.is_some() && set.is_none(), button);
+        if hover(response, &set).clicked() {
             let on = !manual_on.unwrap_or(false);
             self.send(Command::SetDigital {
                 signal: id,
@@ -403,21 +518,21 @@ impl Panel {
 
         // Mode selector. Leaving toggle mode turns the output off.
         ui.horizontal(|ui| {
-            if ui
-                .add(Button::selectable(manual_on.is_some(), "Manual"))
-                .clicked()
-                && manual_on.is_none()
-            {
+            let manual = ui.add_enabled(
+                set.is_none(),
+                Button::selectable(manual_on.is_some(), "Manual"),
+            );
+            if hover(manual, &set).clicked() && manual_on.is_none() {
                 self.send(Command::SetDigital {
                     signal: id,
                     mode: OutputMode::Manual { on: false },
                 });
             }
-            if ui
-                .add(Button::selectable(manual_on.is_none(), "Toggle"))
-                .clicked()
-                && manual_on.is_some()
-            {
+            let toggling = ui.add_enabled(
+                toggle.is_none(),
+                Button::selectable(manual_on.is_none(), "Toggle"),
+            );
+            if hover(toggling, &toggle).clicked() && manual_on.is_some() {
                 self.send(Command::SetDigital {
                     signal: id,
                     mode: setting.mode(),
@@ -433,7 +548,7 @@ impl Panel {
             .speed(0.1)
             .max_decimals(2)
             .suffix(" Hz");
-        if ui.add(field).changed() {
+        if ui.add_enabled(toggle.is_none(), field).changed() {
             let new = toggle::setting_limited(self.requested_hz[signal], self.cycle_rate_hz, limit);
             if let OutputMode::Toggle { half_period_cycles } = mode
                 && half_period_cycles != new.half_period_cycles
@@ -460,11 +575,25 @@ impl Panel {
         let raw = self.snapshot.raw.get(signal).copied().unwrap_or(0);
 
         ui.label(self.short_name(signal));
+        // A device owns this output: it is the only writer, so show it
+        // read-only with the owner's name. A slider here would also follow
+        // the device's value and send it back as an edit.
+        if let Some(owner) = self.owner_name(signal) {
+            ui.weak(format!("owned by {owner}"));
+            ui.label(value_text(actual, &unit));
+            ui.weak(format!("{raw}"));
+            return;
+        }
         let mut value = self.setpoints[signal].unwrap_or(actual);
         let slider = Slider::new(&mut value, lo..=hi)
             .suffix(suffix(&unit))
             .max_decimals(3);
-        if ui.add(slider).changed() {
+        let reason = Access::signal(&self.access.set_analog, signal).map(str::to_owned);
+        let mut response = ui.add_enabled(reason.is_none(), slider);
+        if let Some(reason) = &reason {
+            response = response.on_disabled_hover_text(reason);
+        }
+        if response.changed() {
             self.set_analog(id, value);
         }
         ui.label(value_text(actual, &unit));
@@ -730,7 +859,8 @@ mod tests {
     /// A panel over a real runner, as `vc-bench` hosts it.
     struct BenchApp {
         panel: Panel,
-        client: ClientEnd,
+        gateway: Gateway,
+        session: Session,
         /// Dropped with the app; dropping it runs the shutdown cycles.
         _runner: Option<vc_rt::RunnerHandle>,
         label: String,
@@ -738,21 +868,28 @@ mod tests {
 
     impl BenchApp {
         fn new(
-            client: ClientEnd,
+            client: vc_api::local::ClientEnd,
             runner: Option<vc_rt::RunnerHandle>,
             label: String,
             cycle_rate_hz: f64,
         ) -> Self {
             BenchApp {
                 panel: Panel::new(client.description().clone(), cycle_rate_hz),
-                client,
+                gateway: Gateway::new(
+                    client,
+                    vc_gateway::Policy::defaults(),
+                    "test",
+                    cycle_rate_hz,
+                ),
+                session: Session::login(vc_api::Level::Admin),
                 _runner: runner,
                 label,
             }
         }
 
         fn show(&mut self, ui: &mut Ui) {
-            self.panel.show(ui, &mut self.client, &self.label, false);
+            self.panel
+                .show(ui, &mut self.gateway, &self.session, &self.label, false);
         }
     }
 
@@ -1333,6 +1470,48 @@ mod tests {
     }
 
     #[test]
+    fn enter_in_an_mfc_rows_setpoint_sends_it() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let bus = resolve("bench-mfc.toml", vc_config::BENCH_MFC_CONFIG, &catalogue).unwrap();
+        let devices =
+            vc_config::resolve_devices("mfc.toml", vc_config::BENCH_MFC_DEVICES, &bus).unwrap();
+        let (client, core) = local::link(vc_io::describe_with_devices(&bus, &devices), 64);
+        let sim = SimBackend::new(&bus, true);
+        let runner =
+            vc_rt::spawn_with_devices(sim, &bus, &devices, core, RunnerConfig::for_bus(&bus))
+                .unwrap();
+        let app = BenchApp::new(client, Some(runner), "sim".into(), RATE_HZ);
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1200.0, 1500.0))
+            .build_ui_state(|ui, app: &mut BenchApp| app.show(ui), app);
+        settle(&mut h, |s| s.cycle > 0);
+        let field = || egui::Role::SpinButton;
+        h.get_by_role_and_label(field(), "setpoint").focus();
+        h.step();
+        h.get_by_role_and_label(field(), "setpoint").type_text("80");
+        h.step();
+        // The field still has focus: Enter goes to it.
+        h.key_press(egui::Key::Enter);
+        let setpoint = |s: &Snapshot| match s.devices.first() {
+            Some(vc_api::DeviceStatus::Mfc(m)) => m.setpoint,
+            _ => 0.0,
+        };
+        settle(&mut h, |s| setpoint(s) == 80.0);
+        let ids: Vec<_> = h
+            .state()
+            .gateway
+            .records()
+            .iter()
+            .map(|r| (r.command.map(vc_api::CommandId::as_str), r.value))
+            .collect();
+        assert_eq!(
+            ids,
+            [(Some("mfc.set_flow"), Some(80.0))],
+            "sent once, by Enter"
+        );
+    }
+
+    #[test]
     fn an_mfc_row_sends_the_setpoint_typed_beside_its_button() {
         let catalogue = Catalogue::builtin().unwrap();
         let bus = resolve("bench-mfc.toml", vc_config::BENCH_MFC_CONFIG, &catalogue).unwrap();
@@ -1366,5 +1545,16 @@ mod tests {
         });
         assert_eq!(mfc(&h.state().snapshot).unwrap().setpoint, 125.0);
         h.get_by_label_contains("settled in");
+
+        // The MFC owns its setpoint output: shown read-only, and moving it
+        // sends nothing of the panel's own (found on the target, 5.9).
+        h.get_by_label("owned by mfc1");
+        let records = h.state().gateway.records();
+        let ids: Vec<_> = records
+            .iter()
+            .map(|r| r.command.map(vc_api::CommandId::as_str))
+            .collect();
+        assert_eq!(ids, [Some("mfc.set_flow")], "{records:?}");
+        assert_eq!(h.state().snapshot.rejected_commands, 0);
     }
 }

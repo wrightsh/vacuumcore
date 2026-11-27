@@ -23,8 +23,8 @@ The same configuration runs on a development machine against the simulator.
 
 ## Not in this goal
 
-Devices (Goal 3), systems, behavior trees, interlocks (Goal 5). A separate
-daemon or IPC (Goal 7). Logging to disk and trends (Goal 6). Output ramps and
+Devices (Goal 3), systems, behavior trees, interlocks (Goal 6). A separate
+daemon or IPC (Goal 8). Logging to disk and trends (Goal 7). Output ramps and
 waveforms other than the existing digital toggle. Non-linear conversions
 (log-scale gauges, MFC curves) — these belong to the device that owns the
 signal. Importing Beckhoff ESI XML. Distributed clocks (Q6: none of the six
@@ -317,7 +317,7 @@ struct Snapshot {             // every slice has one element per signal
 ```
 
 - The description crosses once, when the link is made; snapshots carry
-  values only. This is the shape Goal 7 will put on a socket.
+  values only. This is the shape Goal 8 will put on a socket.
 - `Snapshot` is no longer `Copy`. The three `triple_buffer` slots are
   allocated at startup and the cyclic task fills its slot in place
   (`CoreEnd::exchange`), so publishing still does not allocate.

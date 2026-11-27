@@ -26,10 +26,10 @@ by hand.
 
 ## Not in this goal
 
-Behavior trees and anything a system does on its own (Goal 5). Interlocks
-between devices (Goal 5). The contents of the Run and Recipe tabs; alarm
-history and acknowledgement; logging and trends (Goal 6). A separate
-daemon or IPC (Goal 7). User accounts and access levels. Translations. A
+Behavior trees and anything a system does on its own (Goal 6). Interlocks
+between devices (Goal 6). The contents of the Run and Recipe tabs; alarm
+history and acknowledgement; logging and trends (Goal 7). A separate
+daemon or IPC (Goal 8). User accounts and access levels (Goal 5). Translations. A
 graphical editor for layouts or themes: both are files.
 
 ## Bench hardware
@@ -105,7 +105,7 @@ themes/                 light.json, dark.json (compiled into the binary)
   `Fault`, and gauges with no valid reading. Columns: device, system,
   cause, the time of day the alarm began, and a Reset button for a fault. An invalid gauge has no
   Reset; it leaves the list by itself when its input is valid again. It is
-  a live view of the snapshot. History and acknowledgement are Goal 6.
+  a live view of the snapshot. History and acknowledgement are Goal 7.
 
 ### Manual tab
 
@@ -188,6 +188,7 @@ Semantic colours:
 | `warning` | `text`, `background`, `border` |
 | `success` | `text`, `background`, `border` |
 | `viewport` | `background`, `grid`, `line`, `label`, and the device colours below |
+| `log` | `denied` (Goal 5): a denied, refused, or rejected row in the command log; default `{warning.text}` |
 
 The **viewport** is the Manual canvas. Its device colours are separate
 tokens so a theme can follow a site's convention for what colour "open"
@@ -823,7 +824,7 @@ Against Goal 3 as built:
 - Re-opening the master right after another session can leave devices in
   `Fault` (`IoInvalid`) until Reset (see `docs/target-setup.md`). The
   operator application shows this in Alarms like any fault and does not
-  hide it; whether to offer a Reset-all is a Goal 6 question.
+  hide it; whether to offer a Reset-all is a Goal 7 question.
 
 ## Risks
 
@@ -836,4 +837,4 @@ Against Goal 3 as built:
 | The GUI disturbs the cyclic task | Same separation as `vc-bench`, which has soaked clean; measured again in 4.11 |
 | Six device types make the goal too large | Each of 4.7–4.10 is independent and can move to a later goal without touching the others |
 | The layout format grows into a drawing program | Three shape kinds; anything more needs a tool that needs it |
-| Closing the operator application stops control | Known and accepted until Goal 7 (D28); the status bar says the task is hosted in this process |
+| Closing the operator application stops control | Known and accepted until Goal 8 (D28); the status bar says the task is hosted in this process |

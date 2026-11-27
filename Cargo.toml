@@ -7,6 +7,7 @@ members = [
     "crates/vc-config",
     "crates/vc-device",
     "crates/vc-ethercat",
+    "crates/vc-gateway",
     "crates/vc-host",
     "crates/vc-igh-sys",
     "crates/vc-io",
@@ -25,6 +26,7 @@ vc-api = { path = "crates/vc-api" }
 vc-config = { path = "crates/vc-config" }
 vc-device = { path = "crates/vc-device" }
 vc-ethercat = { path = "crates/vc-ethercat" }
+vc-gateway = { path = "crates/vc-gateway" }
 vc-host = { path = "crates/vc-host" }
 vc-igh-sys = { path = "crates/vc-igh-sys" }
 vc-io = { path = "crates/vc-io" }
@@ -38,6 +40,8 @@ eframe = { version = "0.37", default-features = false, features = ["default_font
 egui = { version = "0.37", default-features = false }
 egui_kittest = "0.37"
 libc = "0.2"
+argon2 = { version = "0.5", features = ["std"] }
+rpassword = "7"
 pollster = "1"
 rfd = "0.18"
 rtrb = "0.4"

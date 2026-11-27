@@ -91,6 +91,13 @@ pub struct Viewport {
     pub device: Device,
 }
 
+/// How the command log shows its rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Log {
+    /// A request that was denied, refused, or rejected.
+    pub denied: Color32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Colors {
     pub panel: Panel,
@@ -103,6 +110,7 @@ pub struct Colors {
     pub warning: Semantic,
     pub success: Semantic,
     pub viewport: Viewport,
+    pub log: Log,
 }
 
 /// Spacing, in egui points.
@@ -230,6 +238,7 @@ colors! {
     "viewport.device.moving" => viewport.device.moving,
     "viewport.device.fault" => viewport.device.fault,
     "viewport.device.selected" => viewport.device.selected,
+    "log.denied" => log.denied,
 }
 
 macro_rules! metrics {
@@ -284,7 +293,8 @@ metrics! {
 impl Theme {
     /// Contrast problems: each `text.primary` and `text.secondary` on each
     /// `panel` token, `text.on_accent` on the accent colours, and
-    /// `control.text` on the control backgrounds, all of which must reach
+    /// `control.text` on the control backgrounds, and `log.denied` on each
+    /// `panel` token, all of which must reach
     /// 4.5:1. `text.disabled` is exempt by convention. Built-in themes have
     /// none; a user theme that has some still loads, with these as warnings.
     pub fn contrast_warnings(&self) -> Vec<String> {
@@ -326,6 +336,9 @@ impl Theme {
             ("control.pressed", c.control.pressed),
         ] {
             check("control.text", c.control.text, bg_name, bg);
+        }
+        for (bg_name, bg) in panels {
+            check("log.denied", c.log.denied, bg_name, bg);
         }
         out
     }

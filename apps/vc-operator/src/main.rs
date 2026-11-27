@@ -8,6 +8,7 @@
 
 mod alarms;
 mod app;
+mod datalog;
 mod icons;
 mod manual;
 mod settings;
@@ -15,8 +16,11 @@ mod themes;
 mod tray;
 
 use anyhow::{Context, Result, anyhow};
+use std::sync::Arc;
+
 use vc_api::local;
 use vc_config::ResolvedLayout;
+use vc_gateway::{Gateway, Session};
 use vc_host::{Backend, BuiltInTool, COMMON_USAGE, CommonArgs, Tool};
 
 use crate::app::{Host, OperatorApp};
@@ -38,6 +42,9 @@ fn main() -> Result<()> {
     )?;
     if args.help {
         println!("{}", usage());
+        return Ok(());
+    }
+    if vc_host::set_password_command(&args)? {
         return Ok(());
     }
     let requested_theme = args.extra("--theme").and_then(|v| v.clone());
@@ -65,25 +72,31 @@ fn main() -> Result<()> {
     let (backend, backend_label) = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
     let config = vc_host::runner_config(&args, &tool.bus);
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
-    let (client, core) = local::link(
-        vc_io::describe_with_devices(&tool.bus, &tool.devices),
-        COMMAND_CAPACITY,
-    );
+    let description = vc_io::describe_with_devices(&tool.bus, &tool.devices);
+    let policy = vc_host::load_policy(&args, &description)?;
+    let (client, core) = local::link(description, COMMAND_CAPACITY);
     let runner = vc_rt::spawn_with_devices(backend, &tool.bus, &tool.devices, core, config)
         .context("starting the cyclic thread")?;
-    vc_host::exit_on_signal(runner.stopper())?;
+    let signal_exit = vc_host::exit_on_signal(runner.stopper())?;
     for warning in &runner.rt_status().warnings {
         eprintln!("warning: {warning}");
     }
     let backend_label = format!("{backend_label}, {}", runner.rt_status());
+    let mut gateway = Gateway::new(client, policy, "vc-operator", cycle_rate_hz);
+    gateway.set_log(vc_host::start_log(&args)?);
+    // Nobody is logged in at the start: the station is at Viewer (D60).
+    let session = Session::nobody();
+    let users = Arc::new(vc_host::users(&args)?);
     let app = OperatorApp::new(
-        client,
+        gateway,
+        session,
         Some(runner),
         Host {
             tool_name: tool.name,
             backend_label,
             cycle_rate_hz,
             layout,
+            users,
         },
         settings::Storage::per_user(),
         requested_theme.as_deref(),
@@ -97,8 +110,23 @@ fn main() -> Result<()> {
     };
     // The app (and with it the runner) is dropped when the window closes,
     // which runs the shutdown cycles with all outputs at their safe values.
-    eframe::run_native("VacuumCore", options, Box::new(|_cc| Ok(Box::new(app))))
-        .map_err(|e| anyhow!("application failed: {e}"))
+    // A signal closes the window the same way, after switching the outputs
+    // off; `finish` then exits with the signal's status.
+    let on_signal = signal_exit.clone();
+    let result = eframe::run_native(
+        "VacuumCore",
+        options,
+        Box::new(move |cc| {
+            let ctx = cc.egui_ctx.clone();
+            on_signal.on_signal_close(move || {
+                ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
+                ctx.request_repaint();
+            });
+            Ok(Box::new(app))
+        }),
+    )
+    .map_err(|e| anyhow!("application failed: {e}"));
+    signal_exit.finish(result)
 }
 
 /// The `--layout` file, the demo tool's own, or a plain grid.
