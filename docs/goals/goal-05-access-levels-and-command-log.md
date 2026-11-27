@@ -1,7 +1,7 @@
 # Goal 5 — Command registry, access levels, and command log
 
-Status: in progress. Written 2026-11-25 (D51 to D59); login, levels, and
-tabs redesigned 2026-11-26 (D60 to D62). Steps 5.1 to 5.6 done.
+Status: done 2026-11-27. Written 2026-11-25 (D51 to D59); login, levels, and
+tabs redesigned 2026-11-26 (D60 to D62). Idle logout per level, D63.
 
 ## Outcome
 
@@ -521,17 +521,80 @@ in the dark theme; in the light theme `warning.text` is 4.2:1 on
     themes where it matters), five for the password file, and the
     gateway and `access.toml` tests on the new levels.
 
-- [ ] **5.7 Command log.** The entry format, the writer thread, daily
+- [x] **5.7 Command log.** The entry format, the writer thread, daily
   files, the log directory, the failure handling.
   *Check:* the command-log tests.
-- [ ] **5.8 Datalog tab.** The tab, the Commands subtab, the filters,
+  *Result (2026-11-26):* `crates/vc-gateway/src/log.rs`; five tests in
+  `crates/vc-gateway/tests/log.rs` and one operator test. As built:
+  - `CommandLog` is the writer thread, fed through a bounded channel
+    (4096) that never blocks. While the disk refuses, entries wait in the
+    thread up to 10 000, then are counted; a `lost` line with the count
+    is written first when writing works again. A failed write is retried
+    once a second, and files are synced once a second and on close.
+  - The gateway writes a request once its result is final: at once when
+    denied or refused, at its outcome when sent, as `no outcome` after
+    100 cycles without one or at shutdown. The file is therefore in
+    order of results; the `seq` gives the order asked. It also writes
+    `policy` entries when the log is attached, session events, and
+    `shutdown`, and keeps every entry in memory (the last 10 000) for the
+    Datalog tab, even while the disk refuses.
+  - Session events: `login`, `logout`, `auto-logout`, `login failed`
+    (the name tried, and the reason), `password changed` and
+    `idle logout changed` (by admin, with the level as the detail).
+  - Keys in each line are in alphabetical order, not as in the example
+    above. Times are local with the UTC offset.
+  - The directory: `--log-dir`, or `/var/log/vacuumcore` on the real
+    bus, or `log` in the per-user data directory
+    (`~/.local/share/vacuumcore/log` on Linux) on the simulator. The
+    application prints it at startup.
+  - The status bar says "Command log not writing: …" in the error colour
+    (in `vc-bench`, the panel's notice line).
+  - Checked on the simulator: a SIGTERM exit writes the `shutdown`
+    entry, now that a signal closes the window (merged fix `5b3698e`).
+- [x] **5.8 Datalog tab.** The tab, the Commands subtab, the filters,
   earlier days.
   *Check:* `egui_kittest`; checked on screen.
-- [ ] **5.9 On the target.** `docs/target-setup.sh install` creates
+  *Result (2026-11-26):* built, tested, and checked on screen by the
+  operator. `apps/vc-operator/src/datalog.rs`; two unit tests and two
+  operator tests (both themes). As built:
+  - The tab sits between Alarms and Maintenance, with a Commands subtab
+    button. Today's rows come from `gateway.entries()`, taken as they
+    are written (`gateway.entries_written()`), so they show at once and
+    while the file cannot be written. An earlier day is read on a worker
+    thread when picked ("Loading…"); the list of days is read from the
+    log directory every 5 s while the tab shows.
+  - Filters: day, user, a system (its devices) or one device, result
+    (all, applied, not applied), and "Sessions and policy" for the rows
+    that are not commands. A device or result filter hides those rows.
+  - Rows that were not applied (denied, refused, rejected, no outcome)
+    are drawn in `log.denied`. Each row's accessible label is
+    `<time> <user> <command> <target> <result>`, with `-` for nobody.
+  - Session rows show the event as the command and its detail as the
+    target; policy rows show the key, the scope, and what was lowered.
+  - Only the visible rows are laid out, so 10 000 rows cost what a
+    screenful does. Found on the target (5.9): the rows jumped while
+    scrolling, because the grid drew them 32 points apart while
+    `show_rows` was told 24, so the block of rows re-anchored every few
+    steps. The grid and `show_rows` now share one row height and the
+    UI's item spacing; a test scrolls in 5-point steps and checks that a
+    row moves exactly with the scroll.
+- [x] **5.9 On the target.** `docs/target-setup.sh install` creates
   `/var/lib/vacuumcore/` for the password file, the log directory, and a
   commented `/etc/vacuumcore/access.toml`. Set the passwords and run the
   acceptance criteria. Results into `docs/target-setup.md`.
   *Check:* the acceptance criteria below.
+  *Result (2026-11-26 and 27):* every acceptance criterion below passes
+  on the target; the results are in `docs/target-setup.md`, "Access levels
+  and the command log on the target". The 30-minute timing run gave
+  181 µs and 0 overruns with no bus losses, against Goal 4's 230 µs.
+  Found and fixed on the way: the setup script's `access` step looped
+  (it called the script's own `install`); the Datalog rows jumped while
+  scrolling; and the Maintenance panel offered a slider for an analog
+  output a device owns, which sent the device's own value back as an
+  edit. Two deviations from the criteria as written: the read-only log
+  was made read-only before the start, not during the run, because an
+  open file stays writable; and its warning shows from the first entry
+  the log has to write.
 
 ## Acceptance criteria
 

@@ -12,6 +12,8 @@ pub const COMMON_USAGE: &str = "\
                         on the real bus if it exists, else built-in levels)
   --users <file>        password file (default: /var/lib/vacuumcore/users.toml
                         on the real bus, else in your configuration directory)
+  --log-dir <dir>       command log directory (default: /var/log/vacuumcore
+                        on the real bus, else in your data directory)
   --set-password <level>
                         set the password of operator, process, service,
                         engineer, or admin from the terminal, and exit
@@ -43,6 +45,8 @@ pub struct CommonArgs {
     pub access: Option<PathBuf>,
     /// `--users`: the password file.
     pub users: Option<PathBuf>,
+    /// `--log-dir`: the command log's directory.
+    pub log_dir: Option<PathBuf>,
     /// `--set-password`: the level whose password to set, then exit.
     pub set_password: Option<String>,
     pub backend: Backend,
@@ -73,6 +77,7 @@ impl CommonArgs {
             catalogs: Vec::new(),
             access: None,
             users: None,
+            log_dir: None,
             set_password: None,
             backend: Backend::Sim,
             loopback: true,
@@ -95,6 +100,7 @@ impl CommonArgs {
                 "--catalog" => parsed.catalogs.push(value()?.into()),
                 "--access" => parsed.access = Some(value()?.into()),
                 "--users" => parsed.users = Some(value()?.into()),
+                "--log-dir" => parsed.log_dir = Some(value()?.into()),
                 "--set-password" => parsed.set_password = Some(value()?),
                 "--backend" => {
                     parsed.backend = match value()?.as_str() {

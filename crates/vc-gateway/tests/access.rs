@@ -327,3 +327,12 @@ fn a_file_the_user_owns_fails_the_ownership_check() {
     assert!(Policy::load(&path, &demo()).is_ok());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_example_file_loads_on_the_demo_tool() {
+    // configs/access/access.example.toml is what the target gets by default.
+    let text = include_str!("../../../configs/access/access.example.toml");
+    let p = load(text).unwrap();
+    assert!(p.lowerings().is_empty());
+    assert_eq!(p.idle_logout(), Duration::from_secs(15 * 60));
+}

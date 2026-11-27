@@ -57,7 +57,8 @@ fn main() -> Result<()> {
         eprintln!("warning: {warning}");
     }
     let backend_label = format!("{backend_label}, {}", runner.rt_status());
-    let gateway = Gateway::new(client, policy, "vc-bench", cycle_rate_hz);
+    let mut gateway = Gateway::new(client, policy, "vc-bench", cycle_rate_hz);
+    gateway.set_log(vc_host::start_log(&args)?);
     let users = Arc::new(vc_host::users(&args)?);
     let app = BenchApp::new(gateway, users, Some(runner), backend_label, cycle_rate_hz);
 

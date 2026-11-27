@@ -6,6 +6,7 @@ use vc_api::{
     Command, CommandId, IoDescription, Level, Outcome, OutputMode, Request, Snapshot, id_of, toggle,
 };
 
+use crate::log::{Body, CommandLog, Entry, SessionEvent};
 use crate::{Policy, Session, Tab};
 
 /// Records kept in memory, oldest dropped first. The command log on disk
@@ -82,6 +83,14 @@ pub struct Gateway {
     records: VecDeque<Record>,
     /// Records in `Sent`.
     waiting: usize,
+    /// Where finished entries go, if anywhere.
+    log: Option<CommandLog>,
+    /// Every entry written, newest last, for the Datalog tab. Kept even
+    /// while the log cannot be written.
+    entries: VecDeque<Entry>,
+    /// Entries written since the start, including those since dropped
+    /// from `entries`.
+    written: u64,
 }
 
 impl Gateway {
@@ -103,7 +112,112 @@ impl Gateway {
             next_seq: 1,
             records: VecDeque::new(),
             waiting: 0,
+            log: None,
+            entries: VecDeque::new(),
+            written: 0,
         }
+    }
+
+    /// Write every entry from now on to `log`, starting with each
+    /// `access.toml` lowering (D56).
+    pub fn set_log(&mut self, log: CommandLog) {
+        self.log = Some(log);
+        let lowerings = self.policy.lowerings().to_vec();
+        for lowering in lowerings {
+            self.write(Body::Policy(lowering), chrono::Local::now());
+        }
+    }
+
+    /// What stops the command log being written, or `None` while it is or
+    /// there is none.
+    pub fn log_problem(&self) -> Option<String> {
+        self.log.as_ref().and_then(CommandLog::problem)
+    }
+
+    /// The command log's directory, or `None` without a log.
+    pub fn log_dir(&self) -> Option<&std::path::Path> {
+        self.log.as_ref().map(CommandLog::dir)
+    }
+
+    /// How many entries have been written since the start: a client that
+    /// remembers it takes the newest `entries_written() - seen` from
+    /// [`Gateway::entries`].
+    pub fn entries_written(&self) -> u64 {
+        self.written
+    }
+
+    /// Every entry written since the start, oldest first (the last
+    /// [`MAX_RECORDS`]).
+    pub fn entries(&self) -> &VecDeque<Entry> {
+        &self.entries
+    }
+
+    /// Record something that happened to a session: `user` and `level` are
+    /// whose it was (for a failed login, the name tried, at Viewer).
+    pub fn session_event(
+        &mut self,
+        user: &str,
+        level: Level,
+        event: SessionEvent,
+        detail: Option<String>,
+    ) {
+        let body = Body::Session {
+            user: user.to_owned(),
+            level,
+            event,
+            detail,
+        };
+        self.write(body, chrono::Local::now());
+    }
+
+    /// The application is closing: requests still waiting get no outcome,
+    /// a `shutdown` entry is written, and the log is synced and closed.
+    pub fn shutdown(&mut self) {
+        let waiting: Vec<usize> = (0..self.records.len())
+            .filter(|n| matches!(self.records[*n].result, RecordResult::Sent { .. }))
+            .collect();
+        for n in waiting {
+            self.records[n].result = RecordResult::NoOutcome;
+            self.waiting -= 1;
+            self.write_record(n);
+        }
+        self.write(Body::Shutdown, chrono::Local::now());
+        if let Some(log) = self.log.take() {
+            log.close();
+        }
+    }
+
+    fn write(&mut self, body: Body, time: chrono::DateTime<chrono::Local>) {
+        let entry = Entry {
+            time,
+            source: self.source,
+            body,
+        };
+        if let Some(log) = &self.log {
+            log.send(entry.clone());
+        }
+        if self.entries.len() == MAX_RECORDS {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(entry);
+        self.written += 1;
+    }
+
+    /// Write record `n`, whose result is final.
+    fn write_record(&mut self, n: usize) {
+        let Some(r) = self.records.get(n) else { return };
+        let body = Body::Command {
+            seq: r.seq,
+            user: r.user.clone(),
+            level: r.level,
+            tab: r.tab,
+            target: r.target.clone(),
+            command: r.command,
+            value: r.value,
+            result: r.result,
+        };
+        let time = chrono::DateTime::<chrono::Local>::from(r.time);
+        self.write(body, time);
     }
 
     /// The bus this gateway's link was made for.
@@ -129,26 +243,32 @@ impl Gateway {
     /// call. Call once a frame.
     pub fn poll(&mut self) {
         self.snapshot.clone_from(self.client.latest());
+        let mut done = Vec::new();
         for outcome in self.client.outcomes() {
-            let sent =
-                self.records.iter_mut().rev().find(|r| {
-                    r.seq == outcome.seq && matches!(r.result, RecordResult::Sent { .. })
-                });
-            if let Some(record) = sent {
-                record.result = RecordResult::Done(outcome);
+            let sent = self.records.iter().rposition(|r| {
+                r.seq == outcome.seq && matches!(r.result, RecordResult::Sent { .. })
+            });
+            if let Some(n) = sent {
+                self.records[n].result = RecordResult::Done(outcome);
                 self.waiting -= 1;
+                done.push(n);
             }
         }
         if self.waiting > 0 {
             let now = self.snapshot.cycle;
-            for record in self.records.iter_mut().rev() {
+            for (n, record) in self.records.iter_mut().enumerate().rev() {
                 if let RecordResult::Sent { cycle } = record.result
                     && now > cycle.saturating_add(NO_OUTCOME_CYCLES)
                 {
                     record.result = RecordResult::NoOutcome;
                     self.waiting -= 1;
+                    done.push(n);
                 }
             }
+        }
+        done.sort_unstable();
+        for n in done {
+            self.write_record(n);
         }
     }
 
@@ -203,7 +323,11 @@ impl Gateway {
                 Err(denial) => RecordResult::Denied(denial),
             },
         };
+        let denied = matches!(record.result, RecordResult::Denied(_));
         self.push(record);
+        if denied {
+            self.write_record(self.records.len() - 1);
+        }
         result.map(|()| seq)
     }
 

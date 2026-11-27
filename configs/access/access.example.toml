@@ -1,0 +1,37 @@
+# VacuumCore access levels: /etc/vacuumcore/access.toml (D56, D60, D61).
+#
+# Owned by root and not writable by group or others, or VacuumCore will
+# not start on the real bus. Edit with sudo; it is read at startup only,
+# so restart the application after a change. Any mistake stops startup
+# with the line it is on.
+#
+# Levels, lowest first: viewer, operator, process, service, engineer,
+# admin. Viewer is the logged-out state. By default every device command
+# and every reset needs service, the raw I/O commands need engineer, and
+# All off needs nothing; it cannot be named here.
+#
+# Raising a level is always accepted. Lowering one below what would apply
+# without the entry needs a reason, written as
+#     "<key>" = { level = "<level>", lower = "<why>" }
+# and is printed at startup, written to the command log, and listed in
+# the Maintenance tab.
+#
+# Keys: an exact command ("valve.open"), every command of one kind
+# ("valve.*"), or one verb of every kind ("*.reset"). Write them in quotes.
+# The most specific table wins: [device."<system>.<name>"], then
+# [system.<name>], then [commands], then the default.
+
+[session]
+# Minutes without input before a level with no idle logout of its own is
+# logged out. Each level's own setting is made in Settings, as admin.
+idle_logout_min = 15
+
+# [commands]
+# "rf.on" = "engineer"
+# "*.reset" = { level = "process", lower = "process engineers clear faults on this tool" }
+
+# [system.chamber]
+# "valve.open" = { level = "operator", lower = "operators vent between lots" }
+
+# [device."gasbox.mfc_ar"]
+# "mfc.set_flow" = "engineer"

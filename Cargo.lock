@@ -2792,7 +2792,9 @@ name = "vc-gateway"
 version = "0.0.0"
 dependencies = [
  "argon2",
+ "chrono",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "toml",
  "vc-api",

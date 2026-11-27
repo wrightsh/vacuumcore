@@ -27,6 +27,43 @@ pub fn config_dir() -> Option<PathBuf> {
     base.map(|b| b.join("vacuumcore"))
 }
 
+/// Where the command log lives on the target.
+pub const TARGET_LOG_DIR: &str = "/var/log/vacuumcore";
+
+/// The per-user data directory for VacuumCore.
+pub fn data_dir() -> Option<PathBuf> {
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    };
+    base.map(|b| b.join("vacuumcore"))
+}
+
+/// The command log's directory (D57): `--log-dir`, or on the real bus
+/// [`TARGET_LOG_DIR`], or `log` in the per-user data directory.
+pub fn log_dir(args: &CommonArgs) -> Result<PathBuf> {
+    Ok(match (&args.log_dir, args.backend) {
+        (Some(dir), _) => dir.clone(),
+        (None, Backend::Igh) => TARGET_LOG_DIR.into(),
+        (None, Backend::Sim) => data_dir()
+            .context("no home directory for the command log; name one with --log-dir")?
+            .join("log"),
+    })
+}
+
+/// Start the command log for `args`, and say where it is.
+pub fn start_log(args: &CommonArgs) -> Result<vc_gateway::CommandLog> {
+    let dir = log_dir(args)?;
+    eprintln!("command log: {}", dir.display());
+    vc_gateway::CommandLog::start(dir).context("starting the command log")
+}
+
 /// The password file: `--users`, or on the real bus
 /// [`TARGET_USERS_FILE`], or `users.toml` in the per-user configuration
 /// directory.

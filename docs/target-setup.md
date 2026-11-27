@@ -773,6 +773,108 @@ so each is dropped and counted.
 - No bus losses, as the operator watched (the application prints no
   bus-loss count when it closes).
 
+### Access levels and the command log on the target (Goal 5 step 5.9)
+
+2026-11-26, the same machine and kernel. Set up with
+`sudo docs/target-setup.sh install`, which now ends with the `access`
+step: `/var/lib/vacuumcore/` (the station account, 0700),
+`/var/log/vacuumcore/` (root and group `vacuumcore`, 2775), and
+`/etc/vacuumcore/access.toml` (root, 0644, from
+`configs/access/access.example.toml`). Passwords for admin, service, and
+engineer were set with `vc-operator --backend igh --set-password <level>`;
+operator and process were left without one.
+
+**Setup incident.** The first version of the `access` step called
+`install -d …` to make the directories. Inside the script that name is
+the script's own `install` function, so it started the whole IgH install
+again, which called `access` again, in a loop. Each pass stopped the
+master and reinstalled IgH 1.6.13, and `make install` reset
+`/etc/ethercat.conf` to its defaults; the step that writes the interface
+and starts the master never ran. Fixed by calling `command install`.
+Running `install` once more rebuilt the same version, wrote the
+configuration, and started the master with all seven slaves.
+
+Startup checks:
+
+| Check | Result |
+|---|---|
+| A lowering with no `lower` (copy of the installed file, simulator) | Stops: "line 40: "valve.open" in [commands] lowers valve.open on v1 from service to operator; write it as { level = "operator", lower = "<reason>" }" |
+| The same with a reason | Printed at startup, and a `policy` entry in the log with its line and reason |
+| The installed `access.toml` on the real bus | Accepted; the log was written to `/var/log/vacuumcore/`, its file taking group `vacuumcore` |
+| `access.toml` made group-writable, real bus | Stops: "writable by its group (mode 664); run `sudo chmod go-w` on it", before the cyclic task starts |
+
+Access at the screen, real bus, `vc-operator` with
+`configs/bench-mfc.toml` and `configs/bench-tool-devices.toml`, every
+step checked by the operator and found in `/var/log/vacuumcore/` once:
+
+| Check | Result |
+|---|---|
+| Logged out | Every tab opens; device and I/O controls greyed with the level they need; All off applied at Viewer, from Run |
+| `service` | Valve reset, opened, and closed, all applied; raw I/O on Maintenance greyed "Needs Engineer" |
+| `engineer` | `do.ch6` and `relay.ch3` on and off from Maintenance, applied |
+| Wrong password; `operator` with none set | "wrong name or password" for both; `login failed` entries with the name tried |
+| `admin` sets the operator password in Settings | `password changed` (detail `operator`); operator then logs in; engineer sees no password form |
+| Idle logout | Admin set Service to 1 min (`idle logout changed`, `service: 1 min`); service was logged out 60 s after logging in (`auto-logout`) |
+| Datalog → Commands | Every command and session event above, newest first |
+| `vc-bench`, `engineer` | `login`, `do.ch7` on and off applied with their cycles, `shutdown`, in the same file |
+
+Command log not writable, real bus: `/var/log/vacuumcore` and the day's
+file made read-only (`chmod a-w`) before starting `vc-operator`. The log
+keeps its file open once it has written, and Linux lets an open file be
+written after its permissions change, so the check makes them read-only
+before the start rather than during a run, as a full disk or wrong
+ownership would be.
+
+| Check | Result |
+|---|---|
+| Status bar | "Command log not writing: …" in red, from the first entry the log had to write (it does not touch the disk before then) |
+| Control | `do.ch2`, `do.ch3`, `do.ch7` on, and All off twice, all applied |
+| Permissions restored during the run | The message cleared; every waiting entry was written in order, then `shutdown`; no `lost` line |
+
+Timing (D49, D50): the Goal 4 run-2 setup again (`--rt --rt-cpu 2`,
+`configs/bench-mfc.toml` with `configs/bench-tool-devices.toml`,
+`stress-ng --cpu 2 --io 1 --vm 1 --timeout 1800`), with a level logged in
+and the Datalog tab showing. A first try on 2026-11-26 was stopped after
+2.5 minutes (14 850 cycles, 147 µs, 0 overruns). The full run, 2026-11-27,
+16:45 to 17:16:
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| Goal 4 run 2, for comparison | 2, isolated | 196 829 | 9773 / 9999 / 10227 | 230 µs | 0 |
+| Goal 5 step 5.3 | 2, isolated | 190 327 | 9816 / 10000 / 10194 | 202 µs | 0 |
+| Goal 5 step 5.9 | 2, isolated | 181 799 | 9842 / 10000 / 10161 | 181 µs | 0 |
+
+- No worse than Goal 4, so the gateway, the login, the command log and
+  its writer thread, and the Datalog tab do not disturb the cyclic task.
+  Commands were sent during the run (valve, outputs, at 17:05) and logged.
+- No bus losses, as the operator watched (the application prints no
+  bus-loss count when it closes).
+- 181 µs is also under D49's 200 µs, which Goal 4 missed. One run is not
+  enough to say the Goal 4 follow-up is closed: blanking was off this
+  time, as in 5.3, and the desktop-wake stalls were the suspected cause.
+
+Faults (2026-11-27), real bus, logged in as engineer with the valve
+open, the turbo pump started, an MFC flow set, and raw outputs on, each
+checked by the operator at the bench:
+
+| Check | Outputs | Log |
+|---|---|---|
+| Close the window | All LEDs off, meter to 0 V | The commands, then `shutdown` |
+| `pkill -9 -x vc-operator` | All off within about a second (terminal watchdogs) | The commands, and no `shutdown`, as expected |
+| Pull the EtherCAT cable, plug it back, then close | Off at the pull; stayed off when the bus came back, until commanded | Commands while the cable was out: `rejected: bus not exchanging`; applied again after; `shutdown` on close |
+
+Found in these runs: each `mfc.set_flow` from the Maintenance panel was
+followed two cycles later by an `io.set_analog` on `ao.flow`, rejected
+with "owned by a device". The panel drew a slider for an analog output a
+device owns, and when the MFC moved that output the slider sent it as an
+edit. Fixed: the panel shows an owned analog output read-only, with its
+owner, as it already did for digital outputs.
+
+Found here: the Datalog rows jumped while scrolling. The grid drew rows
+32 points apart while `show_rows` was told 24, so the visible block
+re-anchored every few steps; the two now share one row height (see the
+Goal 5 document, step 5.8).
+
 ### Open issue: rare segfault at panel startup
 
 2026-11-17: `vc-bench --backend igh --rt` crashed with "Segmentation

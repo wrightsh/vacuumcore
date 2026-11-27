@@ -9,12 +9,16 @@ publish = false
 
 [dependencies]
 argon2.workspace = true
+chrono.workspace = true
 vc-api.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+chrono.workspace = true
+serde_json.workspace = true
 vc-config.workspace = true
 vc-device.workspace = true
 vc-io.workspace = true

@@ -4,7 +4,10 @@
 #
 # This is the tested form of docs/target-setup.md. Read that first.
 #
-#   sudo docs/target-setup.sh install     build tools, IgH master, permissions
+#   sudo docs/target-setup.sh install     build tools, IgH master, permissions,
+#                                         and what `access` sets up
+#   sudo docs/target-setup.sh access      Goal 5 only: the password-file and
+#                                         log directories, access.toml
 #   sudo docs/target-setup.sh baseline    cyclictest under load (default 1 h)
 #
 # Settings, overridable from the environment:
@@ -31,6 +34,8 @@ OLD_IGH_TREE=${OLD_IGH_TREE:-}
 RT_CPU=${RT_CPU:-3}
 DURATION=${DURATION:-1h}
 GROUP=vacuumcore
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
 
 as_user() { sudo -u "$SUDO_USER" -H "$@"; }
 step() { printf '\n== %s\n' "$*"; }
@@ -126,6 +131,8 @@ EOF
     udevadm control --reload
     udevadm trigger --name-match=cpu_dma_latency || true
 
+    access
+
     step "Start"
     systemctl daemon-reload
     systemctl enable ethercat
@@ -136,6 +143,33 @@ EOF
     ethercat slaves
     echo
     echo "Done. Log out and in again so $SUDO_USER picks up group $GROUP."
+}
+
+# Goal 5: where the passwords, the command log, and the access levels live.
+access() {
+    getent group "$GROUP" >/dev/null || groupadd --system "$GROUP"
+
+    step "Password file directory /var/lib/vacuumcore"
+    # Only the station account reads and writes the password file.
+    command install -d -o "$SUDO_USER" -g "$GROUP" -m 0700 /var/lib/vacuumcore
+
+    step "Command log directory /var/log/vacuumcore"
+    # Writable by the group; new files take the group (setgid).
+    command install -d -o root -g "$GROUP" -m 2775 /var/log/vacuumcore
+
+    step "Access levels /etc/vacuumcore/access.toml"
+    command install -d -o root -g root -m 0755 /etc/vacuumcore
+    if [[ -e /etc/vacuumcore/access.toml ]]; then
+        echo "kept the existing file"
+    else
+        command install -o root -g root -m 0644 "$REPO/configs/access/access.example.toml" \
+            /etc/vacuumcore/access.toml
+        echo "installed the commented example"
+    fi
+    ls -ld /var/lib/vacuumcore /var/log/vacuumcore /etc/vacuumcore/access.toml
+    echo
+    echo "Set the first password as $SUDO_USER, with the real-bus file:"
+    echo "  target/release/vc-operator --backend igh --set-password admin"
 }
 
 baseline() {
@@ -157,9 +191,10 @@ baseline() {
 
 case ${1:-} in
 install) install ;;
+access) access ;;
 baseline) baseline ;;
 *)
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac

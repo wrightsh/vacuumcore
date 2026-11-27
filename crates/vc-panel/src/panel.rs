@@ -293,6 +293,9 @@ impl Panel {
                             };
                             let enabled = reason.is_none();
                             let mut command = *command;
+                            // Enter in the setpoint field sends it, as the
+                            // button beside it does (and as in the tray).
+                            let mut submitted = false;
                             if command.value().is_some() {
                                 let own = status.setpoint().unwrap_or(0.0);
                                 let entered = self.device_values.get_mut(n);
@@ -308,6 +311,9 @@ impl Panel {
                                             .suffix(suffix(&info.unit)),
                                     )
                                     .labelled_by(label.id);
+                                submitted = enabled
+                                    && field.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
                                 if field.changed()
                                     && let Some(slot) = entered
                                 {
@@ -321,7 +327,7 @@ impl Panel {
                             if let Some(reason) = &reason {
                                 response = response.on_disabled_hover_text(reason);
                             }
-                            if response.clicked()
+                            if (response.clicked() || submitted)
                                 && let Ok(id) = u16::try_from(n)
                             {
                                 if let Some(slot) = self.device_values.get_mut(n) {
@@ -569,6 +575,15 @@ impl Panel {
         let raw = self.snapshot.raw.get(signal).copied().unwrap_or(0);
 
         ui.label(self.short_name(signal));
+        // A device owns this output: it is the only writer, so show it
+        // read-only with the owner's name. A slider here would also follow
+        // the device's value and send it back as an edit.
+        if let Some(owner) = self.owner_name(signal) {
+            ui.weak(format!("owned by {owner}"));
+            ui.label(value_text(actual, &unit));
+            ui.weak(format!("{raw}"));
+            return;
+        }
         let mut value = self.setpoints[signal].unwrap_or(actual);
         let slider = Slider::new(&mut value, lo..=hi)
             .suffix(suffix(&unit))
@@ -1455,6 +1470,48 @@ mod tests {
     }
 
     #[test]
+    fn enter_in_an_mfc_rows_setpoint_sends_it() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let bus = resolve("bench-mfc.toml", vc_config::BENCH_MFC_CONFIG, &catalogue).unwrap();
+        let devices =
+            vc_config::resolve_devices("mfc.toml", vc_config::BENCH_MFC_DEVICES, &bus).unwrap();
+        let (client, core) = local::link(vc_io::describe_with_devices(&bus, &devices), 64);
+        let sim = SimBackend::new(&bus, true);
+        let runner =
+            vc_rt::spawn_with_devices(sim, &bus, &devices, core, RunnerConfig::for_bus(&bus))
+                .unwrap();
+        let app = BenchApp::new(client, Some(runner), "sim".into(), RATE_HZ);
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1200.0, 1500.0))
+            .build_ui_state(|ui, app: &mut BenchApp| app.show(ui), app);
+        settle(&mut h, |s| s.cycle > 0);
+        let field = || egui::Role::SpinButton;
+        h.get_by_role_and_label(field(), "setpoint").focus();
+        h.step();
+        h.get_by_role_and_label(field(), "setpoint").type_text("80");
+        h.step();
+        // The field still has focus: Enter goes to it.
+        h.key_press(egui::Key::Enter);
+        let setpoint = |s: &Snapshot| match s.devices.first() {
+            Some(vc_api::DeviceStatus::Mfc(m)) => m.setpoint,
+            _ => 0.0,
+        };
+        settle(&mut h, |s| setpoint(s) == 80.0);
+        let ids: Vec<_> = h
+            .state()
+            .gateway
+            .records()
+            .iter()
+            .map(|r| (r.command.map(vc_api::CommandId::as_str), r.value))
+            .collect();
+        assert_eq!(
+            ids,
+            [(Some("mfc.set_flow"), Some(80.0))],
+            "sent once, by Enter"
+        );
+    }
+
+    #[test]
     fn an_mfc_row_sends_the_setpoint_typed_beside_its_button() {
         let catalogue = Catalogue::builtin().unwrap();
         let bus = resolve("bench-mfc.toml", vc_config::BENCH_MFC_CONFIG, &catalogue).unwrap();
@@ -1488,5 +1545,16 @@ mod tests {
         });
         assert_eq!(mfc(&h.state().snapshot).unwrap().setpoint, 125.0);
         h.get_by_label_contains("settled in");
+
+        // The MFC owns its setpoint output: shown read-only, and moving it
+        // sends nothing of the panel's own (found on the target, 5.9).
+        h.get_by_label("owned by mfc1");
+        let records = h.state().gateway.records();
+        let ids: Vec<_> = records
+            .iter()
+            .map(|r| r.command.map(vc_api::CommandId::as_str))
+            .collect();
+        assert_eq!(ids, [Some("mfc.set_flow")], "{records:?}");
+        assert_eq!(h.state().snapshot.rejected_commands, 0);
     }
 }

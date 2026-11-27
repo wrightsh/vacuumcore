@@ -8,12 +8,13 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use eframe::egui::{self, Align, Button, DragValue, Layout, RadioButton, RichText, TextEdit, Ui};
 use vc_api::{Command, DeviceCommand, DeviceId, IoDescription, Snapshot};
 use vc_config::ResolvedLayout;
-use vc_gateway::{Authenticator, Denial, Gateway, IdleLogout, Session, Users};
+use vc_gateway::{Authenticator, Denial, Gateway, IdleLogout, Session, SessionEvent, Users};
 use vc_panel::{LoginDialog, LoginEvent, Panel, PressureDisplay};
 use vc_rt::RunnerHandle;
 use vc_theme::{ExportForm, Origin};
 
 use crate::alarms::Alarms;
+use crate::datalog::Datalog;
 use crate::manual::Manual;
 use crate::settings::{MfcReading, Settings, Storage};
 use crate::themes::ThemeState;
@@ -25,15 +26,17 @@ pub enum Tab {
     Manual,
     Recipe,
     Alarms,
+    Datalog,
     Maintenance,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [
+    pub const ALL: [Tab; 6] = [
         Tab::Run,
         Tab::Manual,
         Tab::Recipe,
         Tab::Alarms,
+        Tab::Datalog,
         Tab::Maintenance,
     ];
 
@@ -43,6 +46,7 @@ impl Tab {
             Tab::Manual => "Manual",
             Tab::Recipe => "Recipe",
             Tab::Alarms => "Alarms",
+            Tab::Datalog => "Datalog",
             Tab::Maintenance => "Maintenance",
         }
     }
@@ -54,6 +58,7 @@ impl Tab {
             Tab::Manual => vc_gateway::Tab::Manual,
             Tab::Recipe => vc_gateway::Tab::Recipe,
             Tab::Alarms => vc_gateway::Tab::Alarms,
+            Tab::Datalog => vc_gateway::Tab::Datalog,
             Tab::Maintenance => vc_gateway::Tab::Maintenance,
         }
     }
@@ -63,7 +68,7 @@ impl Tab {
         match self {
             Tab::Run => Some("Run: filled by Goal 6 (systems and behavior trees)."),
             Tab::Recipe => Some("Recipe: filled by Goal 7 (recipes)."),
-            Tab::Manual | Tab::Alarms | Tab::Maintenance => None,
+            Tab::Manual | Tab::Alarms | Tab::Datalog | Tab::Maintenance => None,
         }
     }
 }
@@ -142,6 +147,7 @@ pub struct OperatorApp {
     maintenance: Panel,
     manual: Manual,
     alarms: Alarms,
+    pub(crate) datalog: Datalog,
     pub tab: Tab,
     tool_name: String,
     backend_label: String,
@@ -203,6 +209,7 @@ impl OperatorApp {
             maintenance: Panel::new(description.clone(), cycle_rate_hz),
             manual: Manual::new(layout),
             alarms: Alarms::new(description.devices.len()),
+            datalog: Datalog::default(),
             description,
             gateway,
             session,
@@ -241,15 +248,27 @@ impl OperatorApp {
         }
     }
 
-    /// Start `session`, replacing whoever was logged in.
+    /// Start `session`, replacing whoever was logged in, and log it.
     pub fn log_in(&mut self, session: Session) {
         self.idle_limit = self.idle_limit_of(session.level()).duration();
+        let (user, level) = (session.user().to_owned(), session.level());
         self.session = session;
+        self.gateway
+            .session_event(&user, level, SessionEvent::Login, None);
     }
 
     /// Back to nobody, at Viewer. Every tab stays open to look at; only
     /// actions need a level (D61).
     pub fn log_out(&mut self) {
+        self.end_session(SessionEvent::Logout);
+    }
+
+    /// Log out because of `event` (logout or auto-logout), and log it.
+    fn end_session(&mut self, event: SessionEvent) {
+        if self.session.is_logged_in() {
+            let (user, level) = (self.session.user().to_owned(), self.session.level());
+            self.gateway.session_event(&user, level, event, None);
+        }
         self.session = Session::nobody();
         self.passwords.clear();
     }
@@ -410,7 +429,7 @@ impl OperatorApp {
             && let Some(limit) = self.idle_limit
             && now - self.last_input >= limit.as_secs_f64()
         {
-            self.log_out();
+            self.end_session(SessionEvent::AutoLogout);
             self.notice = Some("logged out after the idle time".to_owned());
         }
         let theme = self.themes.theme().clone();
@@ -422,7 +441,16 @@ impl OperatorApp {
                 self.last_input = now;
                 self.log_in(session);
             }
-            Some(LoginEvent::Failed { .. }) | None => {}
+            Some(LoginEvent::Failed { user, reason }) => {
+                // The name tried, never the password.
+                self.gateway.session_event(
+                    &user,
+                    vc_api::Level::Viewer,
+                    SessionEvent::LoginFailed,
+                    Some(reason),
+                );
+            }
+            None => {}
         }
         if self.runner.as_ref().is_some_and(RunnerHandle::is_finished) {
             self.notice = Some("cyclic thread stopped; outputs are off".to_owned());
@@ -475,6 +503,9 @@ impl OperatorApp {
                         .show(ui, &self.description, &self.snapshot, &theme, &|device| {
                             check(device, DeviceCommand::Reset)
                         });
+            }
+            Tab::Datalog => {
+                self.datalog.show(ui, gateway, &self.description, &theme);
             }
             Tab::Maintenance => {
                 lowerings(ui, gateway.policy());
@@ -652,6 +683,12 @@ impl OperatorApp {
                 Err("the two do not match".to_owned())
             };
             self.passwords.clear();
+            if result.is_ok() {
+                let (user, level) = (self.session.user().to_owned(), self.session.level());
+                let detail = Some(chosen.name().to_owned());
+                self.gateway
+                    .session_event(&user, level, SessionEvent::PasswordChanged, detail);
+            }
             self.passwords.message = Some(match result {
                 Ok(()) => (format!("Password set for {}.", chosen.name()), false),
                 Err(e) => (format!("Not changed: {e}."), true),
@@ -695,6 +732,17 @@ impl OperatorApp {
                     if chosen == self.session.level() {
                         self.idle_limit = idle.duration();
                     }
+                    let detail = match idle {
+                        IdleLogout::Never => format!("{}: never", chosen.name()),
+                        IdleLogout::Minutes(m) => format!("{}: {m} min", chosen.name()),
+                    };
+                    let (user, level) = (self.session.user().to_owned(), self.session.level());
+                    self.gateway.session_event(
+                        &user,
+                        level,
+                        SessionEvent::IdleLogoutChanged,
+                        Some(detail),
+                    );
                     let text = match idle {
                         IdleLogout::Never => format!("{chosen} now stays logged in when idle."),
                         IdleLogout::Minutes(m) => {
@@ -837,6 +885,12 @@ impl OperatorApp {
                 self.backend_label
             ));
         });
+        if let Some(problem) = self.gateway.log_problem() {
+            ui.colored_label(
+                theme.color.error.text,
+                format!("Command log not writing: {problem}"),
+            );
+        }
         if let Some(notice) = &self.notice {
             ui.colored_label(theme.color.error.text, notice);
         }
@@ -856,6 +910,8 @@ impl eframe::App for OperatorApp {
         if let Some(runner) = self.runner.take() {
             let _ = runner.stop();
         }
+        // Outputs are off; now the log's `shutdown` entry, synced.
+        self.gateway.shutdown();
         // The timing of the whole run, for the record, as `vc-bench` prints.
         let (t, cycles) = (self.snapshot.timing, self.snapshot.cycle);
         // Not `println!`, which panics when stdout is closed.
@@ -1774,6 +1830,212 @@ mod tests {
             h.state().users.idle_logout(vc_api::Level::Admin),
             Ok(Some(IdleLogout::Minutes(15)))
         );
+    }
+
+    #[test]
+    fn sessions_are_logged_and_a_log_that_cannot_write_says_so() {
+        use vc_gateway::log::Body;
+        let root = std::env::temp_dir().join(format!("vc-operator-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let blocked = root.join("log");
+        std::fs::write(&blocked, "not a directory").unwrap();
+
+        let mut a = demo_app(vc_config::DEMO_DEVICES);
+        a.gateway
+            .set_log(vc_gateway::CommandLog::start(&blocked).unwrap());
+        a.log_out();
+        a.users
+            .set_password(vc_api::Level::Service, "service-pass")
+            .unwrap();
+        let mut h = harness(a);
+        settle(&mut h, |a| a.gateway.log_problem().is_some());
+        steps(&mut h, 2);
+        h.get_by_label_contains("Command log not writing");
+
+        log_in_with(&mut h, "service", "wrong-password");
+        h.state_mut().login.close();
+        log_in_with(&mut h, "service", "service-pass");
+        h.state_mut().last_input = -1.0e9;
+        steps(&mut h, 3);
+        let events: Vec<(String, &str)> = h
+            .state()
+            .gateway
+            .entries()
+            .iter()
+            .filter_map(|e| match &e.body {
+                Body::Session { user, event, .. } => Some((user.clone(), event.text())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            events,
+            [
+                ("admin".to_owned(), "logout"),
+                ("service".to_owned(), "login failed"),
+                ("service".to_owned(), "login"),
+                ("service".to_owned(), "auto-logout"),
+            ]
+        );
+
+        // All off still goes out and is recorded.
+        button(&h, "All off").click();
+        settle(&mut h, |a| {
+            matches!(
+                a.gateway.records().back().map(|r| r.result),
+                Some(vc_gateway::RecordResult::Done(_))
+            )
+        });
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_commands_subtab_shows_each_command_and_session_newest_first() {
+        for theme in ["dark", "light"] {
+            let mut a = demo_app(vc_config::DEMO_DEVICES);
+            a.select_theme(theme);
+            a.log_out();
+            let mut h = harness(a);
+            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            // A denied Open as Viewer, then as Service an applied one.
+            h.get_by_label("chamber.v_rough Closed").click();
+            steps(&mut h, 2);
+            let open = |h: &mut Harness<'static, OperatorApp>| {
+                let device = h.state().manual.selected().unwrap();
+                let tab = Some(Tab::Manual.access());
+                let session = h.state().session.clone();
+                let command = Command::Device {
+                    device,
+                    command: DeviceCommand::Open,
+                };
+                let _ = h.state_mut().gateway.submit(&session, tab, command);
+            };
+            open(&mut h);
+            h.state_mut().log_in(Session::login(vc_api::Level::Service));
+            open(&mut h);
+            settle(&mut h, |a| valve(a) == Some(ValveState::Opening));
+
+            button(&h, "Datalog").click();
+            steps(&mut h, 3);
+            button(&h, "Commands");
+            for header in [
+                "Time", "User", "Level", "Source", "Target", "Command", "Value", "Result",
+            ] {
+                h.get_by_label(header);
+            }
+            h.get_by_label_contains("service valve.open chamber.v_rough applied");
+            h.get_by_label_contains("- valve.open chamber.v_rough denied: needs service");
+            h.get_by_label_contains("service login");
+            h.get_by_label_contains("admin logout");
+
+            // Newest first.
+            let labels: Vec<String> = h.state().datalog.rows().iter().map(|r| r.label()).collect();
+            let applied = labels.iter().position(|l| l.ends_with("applied")).unwrap();
+            let denied = labels
+                .iter()
+                .position(|l| l.ends_with("needs service"))
+                .unwrap();
+            assert!(applied < denied, "{labels:?}");
+
+            // Only what was not applied, and no sessions.
+            h.state_mut().datalog.filters.result = crate::datalog::ResultFilter::NotApplied;
+            steps(&mut h, 2);
+            assert!(
+                h.query_by_label_contains("chamber.v_rough applied")
+                    .is_none()
+            );
+            h.get_by_label_contains("- valve.open chamber.v_rough denied: needs service");
+            assert!(h.query_by_label_contains("service login").is_none());
+
+            // One device, by its system.
+            h.state_mut().datalog.filters = crate::datalog::Filters {
+                target: Some("gasbox".into()),
+                ..Default::default()
+            };
+            steps(&mut h, 2);
+            h.get_by_label("No entries.");
+        }
+    }
+
+    #[test]
+    fn datalog_rows_move_with_the_scroll_and_nothing_else() {
+        let mut a = demo_app(vc_config::DEMO_DEVICES);
+        // Enough rows for several screens; each label is its own.
+        for n in 0..300 {
+            a.gateway.session_event(
+                &format!("u{n}"),
+                vc_api::Level::Service,
+                vc_gateway::SessionEvent::Login,
+                None,
+            );
+        }
+        let mut h = harness(a);
+        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        button(&h, "Datalog").click();
+        steps(&mut h, 3);
+        let over_table = button(&h, "Commands").rect().center() + egui::Vec2::Y * 200.0;
+        let wheel = |h: &mut Harness<'static, OperatorApp>, points: f32| {
+            h.hover_at(over_table);
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::Vec2::Y * -points,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            });
+            steps(h, 10);
+        };
+        // Newest first, so u280 is twentieth from the top.
+        let top =
+            |h: &Harness<'static, OperatorApp>| h.get_by_label_contains(" u280 login").rect().top();
+        let mut last = top(&h);
+        let mut moved = Vec::new();
+        for _ in 0..12 {
+            wheel(&mut h, 5.0);
+            let now = top(&h);
+            moved.push(last - now);
+            last = now;
+        }
+        // Each step moves the row up by the same amount; a row block
+        // re-anchored at the wrong pitch would jump instead.
+        let first = moved[0];
+        assert!(first > 0.0, "it scrolled: {moved:?}");
+        assert!(
+            moved.iter().all(|m| (m - first).abs() < 0.5),
+            "rows jumped while scrolling: {moved:?}"
+        );
+    }
+
+    #[test]
+    fn an_earlier_day_is_read_from_its_file() {
+        let dir = std::env::temp_dir().join(format!("vc-operator-datalog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+        std::fs::write(
+            vc_gateway::log::day_file(&dir, day),
+            concat!(
+                r#"{"kind":"command","time":"2026-11-20T09:15:02.000-05:00","user":"engineer","level":"engineer","source":"vc-bench","target":"do.ch2","command":"io.set_digital","value":1.0,"result":"applied","cycle":5}"#,
+                "\n",
+                "not json at all\n",
+                r#"{"kind":"shutdown","time":"2026-11-20T17:00:00.000-05:00","source":"vc-bench"}"#,
+                "\n",
+            ),
+        )
+        .unwrap();
+        let mut a = demo_app(vc_config::DEMO_DEVICES);
+        a.gateway
+            .set_log(vc_gateway::CommandLog::start(&dir).unwrap());
+        let mut h = harness(a);
+        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        button(&h, "Datalog").click();
+        steps(&mut h, 3);
+        h.state_mut().datalog.filters.day = Some(day);
+        settle(&mut h, |a| a.datalog.rows().len() == 2);
+        steps(&mut h, 2);
+        h.get_by_label("09:15:02 engineer io.set_digital do.ch2 applied");
+        h.get_by_label_contains("17:00:00 - shutdown");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn open_settings_at(h: &mut Harness<'static, OperatorApp>, category: SettingsCategory) {
