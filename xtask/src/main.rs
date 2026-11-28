@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use std::env;
+use std::path::PathBuf;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -12,6 +13,8 @@ usage: cargo xtask <task>
 
 tasks:
   ci [--igh]   fmt check, clippy, tests, and the feature matrix.
+               When the IgH master is installed, also compiles (never runs)
+               the real-bus bench tests in apps/vc-bench/tests.
                --igh adds the `igh` feature (Linux with libethercat only).";
 
 fn main() -> Result<()> {
@@ -57,8 +60,76 @@ fn ci(args: &[String]) -> Result<()> {
         cargo(&test)?;
     }
 
+    bench_tests_compile()?;
+
     println!("xtask ci: all checks passed");
     Ok(())
+}
+
+/// Compile the real-bus bench tests (`apps/vc-bench/tests/bench_*.rs`,
+/// behind `igh` and `#[ignore]`) and run clippy over them, so they cannot
+/// rot unnoticed. `--no-run`: nothing here opens the bus. Skipped, with one
+/// line, where the IgH master is not installed.
+fn bench_tests_compile() -> Result<()> {
+    let header = match igh_header() {
+        Ok(header) => header,
+        Err(why) => {
+            println!("xtask ci: skipping the igh bench test build: {why}");
+            return Ok(());
+        }
+    };
+    println!(
+        "xtask ci: IgH master found ({}), building the igh bench tests",
+        header.display()
+    );
+    let features = ["-p", "vc-bench", "--features", "igh", "--locked"];
+    let mut test = vec!["test", "--release", "--no-run"];
+    test.extend_from_slice(&features);
+    cargo(&test)?;
+    let mut clippy = vec!["clippy", "--tests"];
+    clippy.extend_from_slice(&features);
+    clippy.extend_from_slice(&["--", "-D", "warnings"]);
+    cargo(&clippy)
+}
+
+/// Where `ecrt.h` is, looked up as `vc-igh-sys/build.rs` does:
+/// `IGH_INCLUDE_DIR`, then `pkg-config libethercat`, then
+/// `/usr/local/include` and `/usr/include`. `Err` says why it is not used.
+fn igh_header() -> Result<PathBuf, String> {
+    if !cfg!(target_os = "linux") {
+        return Err("the IgH master is Linux only".to_owned());
+    }
+    let pkg_config = || {
+        let output = Command::new("pkg-config")
+            .args(["--variable=includedir", "libethercat"])
+            .output()
+            .ok()?;
+        let dir = String::from_utf8(output.stdout).ok()?;
+        let dir = dir.trim();
+        (output.status.success() && !dir.is_empty()).then(|| PathBuf::from(dir))
+    };
+    // As in the build script, the first of these that gives a directory
+    // is the only one it uses.
+    let candidates: Vec<PathBuf> = match env::var_os("IGH_INCLUDE_DIR")
+        .map(PathBuf::from)
+        .or_else(pkg_config)
+    {
+        Some(dir) => vec![dir],
+        None => ["/usr/local/include", "/usr/include"]
+            .map(PathBuf::from)
+            .to_vec(),
+    };
+    candidates
+        .iter()
+        .map(|dir| dir.join("ecrt.h"))
+        .find(|header| header.is_file())
+        .ok_or_else(|| {
+            let looked: Vec<String> = candidates.iter().map(|d| d.display().to_string()).collect();
+            format!(
+                "no ecrt.h in {} (IgH master not installed)",
+                looked.join(", ")
+            )
+        })
 }
 
 fn cargo(args: &[&str]) -> Result<()> {

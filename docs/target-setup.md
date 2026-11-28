@@ -127,6 +127,17 @@ ethercat cstruct       # PDO layout; compare with the table in the Goal 1 plan
 - Rust stable from <https://rustup.rs> (user install, no root).
 - `clang` and `libclang-dev` for bindgen (installed by the script).
 - `cargo xtask ci --igh` builds and tests with the IgH backend.
+- `cargo xtask ci`, with or without `--igh`, also compiles the real-bus
+  bench tests (`apps/vc-bench/tests/bench_*.rs`, which sit behind the `igh`
+  feature and `#[ignore]`) whenever the IgH master is installed: it runs
+  `cargo test --release -p vc-bench --features igh --no-run` and
+  `cargo clippy -p vc-bench --features igh --tests -- -D warnings`. It only
+  compiles them; nothing in `ci` opens the bus. The master counts as
+  installed when `ecrt.h` is where `vc-igh-sys/build.rs` looks: in
+  `IGH_INCLUDE_DIR` if set, else in `pkg-config --variable=includedir
+  libethercat`, else in `/usr/local/include` or `/usr/include`. Elsewhere
+  (macOS, Linux without IgH) the step is skipped with one line saying why,
+  and `ci` still passes.
 - First contact with the bus, before the real backend exists:
 
   ```
