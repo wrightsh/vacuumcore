@@ -1,0 +1,283 @@
+//! A tree as written ([`Spec`]) and as run ([`Tree`]).
+
+use vc_device::BusDuration;
+
+use crate::{MAX_CONDITIONS, MAX_DEPTH, MAX_NODES};
+
+/// A node's place in its tree's array. The root is 0 and the nodes are in
+/// the order they are written (parent first, then its children in order),
+/// so an index is stable for as long as the tree is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NodeId(pub u16);
+
+impl NodeId {
+    pub fn index(self) -> usize {
+        usize::from(self.0)
+    }
+}
+
+/// A tree as it is written: nested, and free to allocate. `L` is the
+/// caller's leaf and `C` its condition.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Spec<L, C> {
+    /// Runs its children in order; fails at the first that fails.
+    Sequence(Vec<Spec<L, C>>),
+    /// Runs its children in order; succeeds at the first that succeeds.
+    Selector(Vec<Spec<L, C>>),
+    /// Runs its children together; fails when one fails.
+    Parallel(Vec<Spec<L, C>>),
+    /// Runs its child `times` times, or without end when `None`.
+    Repeat {
+        times: Option<u32>,
+        child: Box<Spec<L, C>>,
+    },
+    /// Success becomes Failure and the reverse.
+    Invert(Box<Spec<L, C>>),
+    Success,
+    Failure,
+    /// Running for this long, then Success.
+    Wait(BusDuration),
+    /// Success if every condition holds now, otherwise Failure.
+    Check(Vec<C>),
+    /// Running until every condition holds; Failure after `timeout`.
+    WaitUntil {
+        conditions: Vec<C>,
+        timeout: Option<BusDuration>,
+    },
+    /// The caller's own node.
+    Leaf(L),
+}
+
+/// What a node is, in the compiled tree.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind<L> {
+    Sequence,
+    Selector,
+    Parallel,
+    Repeat {
+        /// `None`: without end.
+        times: Option<u32>,
+    },
+    Invert,
+    Success,
+    Failure,
+    Wait(BusDuration),
+    /// Conditions `first .. first + len` of [`Tree::conditions`].
+    Check {
+        first: u16,
+        len: u8,
+    },
+    WaitUntil {
+        first: u16,
+        len: u8,
+        timeout: Option<BusDuration>,
+    },
+    Leaf(L),
+}
+
+/// One node of a compiled tree.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Node<L> {
+    pub kind: Kind<L>,
+    /// One past the last node of this node's sub-tree. Its first child, if
+    /// it has one, is the next node; a child's next sibling is at the
+    /// child's own `end`.
+    pub(crate) end: u16,
+}
+
+/// Why a [`Spec`] cannot be built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Problem {
+    #[error("more than {MAX_NODES} nodes")]
+    TooManyNodes,
+    #[error("deeper than {MAX_DEPTH} levels")]
+    TooDeep,
+    #[error("needs at least one child")]
+    NoChildren,
+    #[error("needs at least two children")]
+    OneChild,
+    #[error("`times` must be at least 1")]
+    ZeroTimes,
+    #[error("needs at least one condition")]
+    NoConditions,
+    #[error("more than {MAX_CONDITIONS} conditions")]
+    TooManyConditions,
+}
+
+/// A [`Problem`] and the node it is at: the child numbers from the root
+/// down, empty for the root.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{problem} (at {})", path_text(path))]
+pub struct BuildError {
+    pub problem: Problem,
+    pub path: Vec<usize>,
+}
+
+fn path_text(path: &[usize]) -> String {
+    path.iter().fold(String::from("root"), |mut text, n| {
+        text.push_str(&format!(".children[{n}]"));
+        text
+    })
+}
+
+/// A compiled tree: every node in one array, never changed after it is
+/// built. It is handed to the cyclic task whole.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tree<L, C> {
+    nodes: Box<[Node<L>]>,
+    conditions: Box<[C]>,
+}
+
+impl<L: Copy, C> Tree<L, C> {
+    /// Compile `spec`, checking the limits and the child counts. Allocates;
+    /// call it outside the real-time thread.
+    pub fn build(spec: Spec<L, C>) -> Result<Self, BuildError> {
+        let mut builder = Builder {
+            nodes: Vec::new(),
+            conditions: Vec::new(),
+            path: Vec::new(),
+        };
+        builder.add(spec)?;
+        Ok(Tree {
+            nodes: builder.nodes.into(),
+            conditions: builder.conditions.into(),
+        })
+    }
+
+    /// The number of nodes; at least 1 and at most [`MAX_NODES`].
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Never true: a tree has a root.
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    pub fn nodes(&self) -> &[Node<L>] {
+        &self.nodes
+    }
+
+    pub fn node(&self, id: NodeId) -> Option<&Node<L>> {
+        self.nodes.get(id.index())
+    }
+
+    /// The children of `id`, in order.
+    pub fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        let end = self.end(id.index());
+        let mut next = id.index() + 1;
+        std::iter::from_fn(move || {
+            (next < end).then(|| {
+                let child = next;
+                next = self.end(child);
+                NodeId(child as u16)
+            })
+        })
+    }
+
+    /// The conditions of a `check` or `wait_until` node; empty for others.
+    pub fn conditions(&self, id: NodeId) -> &[C] {
+        match self.node(id).map(|n| n.kind) {
+            Some(Kind::Check { first, len } | Kind::WaitUntil { first, len, .. }) => {
+                self.condition_range(first, len)
+            }
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn condition_range(&self, first: u16, len: u8) -> &[C] {
+        let first = usize::from(first);
+        self.conditions
+            .get(first..first + usize::from(len))
+            .unwrap_or(&[])
+    }
+
+    /// One past node `n`'s sub-tree; `n` itself if there is no such node,
+    /// so a loop over its children ends at once.
+    pub(crate) fn end(&self, n: usize) -> usize {
+        self.nodes.get(n).map_or(n, |node| usize::from(node.end))
+    }
+}
+
+struct Builder<L, C> {
+    nodes: Vec<Node<L>>,
+    conditions: Vec<C>,
+    path: Vec<usize>,
+}
+
+impl<L: Copy, C> Builder<L, C> {
+    fn fail<T>(&self, problem: Problem) -> Result<T, BuildError> {
+        Err(BuildError {
+            problem,
+            path: self.path.clone(),
+        })
+    }
+
+    fn add(&mut self, spec: Spec<L, C>) -> Result<(), BuildError> {
+        if self.path.len() >= MAX_DEPTH {
+            return self.fail(Problem::TooDeep);
+        }
+        if self.nodes.len() >= MAX_NODES {
+            return self.fail(Problem::TooManyNodes);
+        }
+        let (kind, children) = match spec {
+            Spec::Sequence(c) => (Kind::Sequence, c),
+            Spec::Selector(c) => (Kind::Selector, c),
+            Spec::Parallel(c) => (Kind::Parallel, c),
+            Spec::Repeat { times, child } => (Kind::Repeat { times }, vec![*child]),
+            Spec::Invert(child) => (Kind::Invert, vec![*child]),
+            Spec::Success => (Kind::Success, Vec::new()),
+            Spec::Failure => (Kind::Failure, Vec::new()),
+            Spec::Wait(duration) => (Kind::Wait(duration), Vec::new()),
+            Spec::Check(conditions) => {
+                let (first, len) = self.add_conditions(conditions)?;
+                (Kind::Check { first, len }, Vec::new())
+            }
+            Spec::WaitUntil {
+                conditions,
+                timeout,
+            } => {
+                let (first, len) = self.add_conditions(conditions)?;
+                let kind = Kind::WaitUntil {
+                    first,
+                    len,
+                    timeout,
+                };
+                (kind, Vec::new())
+            }
+            Spec::Leaf(leaf) => (Kind::Leaf(leaf), Vec::new()),
+        };
+        match kind {
+            Kind::Sequence | Kind::Selector if children.is_empty() => {
+                return self.fail(Problem::NoChildren);
+            }
+            Kind::Parallel if children.len() < 2 => return self.fail(Problem::OneChild),
+            Kind::Repeat { times: Some(0) } => return self.fail(Problem::ZeroTimes),
+            _ => {}
+        }
+        let at = self.nodes.len();
+        self.nodes.push(Node { kind, end: 0 });
+        for (n, child) in children.into_iter().enumerate() {
+            self.path.push(n);
+            self.add(child)?;
+            self.path.pop();
+        }
+        // At most MAX_NODES, so it fits.
+        self.nodes[at].end = self.nodes.len() as u16;
+        Ok(())
+    }
+
+    fn add_conditions(&mut self, conditions: Vec<C>) -> Result<(u16, u8), BuildError> {
+        if conditions.is_empty() {
+            return self.fail(Problem::NoConditions);
+        }
+        if conditions.len() > MAX_CONDITIONS {
+            return self.fail(Problem::TooManyConditions);
+        }
+        // At most MAX_NODES * MAX_CONDITIONS conditions, so both fit.
+        let first = self.conditions.len() as u16;
+        let len = conditions.len() as u8;
+        self.conditions.extend(conditions);
+        Ok((first, len))
+    }
+}

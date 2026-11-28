@@ -1,0 +1,32 @@
+//! The behavior tree engine (Goal 7, D73 and D79).
+//!
+//! A [`Tree`] is a flat array of `Copy` nodes, built once outside the
+//! real-time thread from a nested [`Spec`]. A [`Run`] holds what one
+//! execution of a tree needs (a status, a counter, and a start time per
+//! node) in arrays of fixed size, so a tick allocates nothing and its work
+//! is bounded by the limits below.
+//!
+//! The engine knows the standard nodes. What a tree does to the outside
+//! (send device commands, run another behavior, set a state) is a leaf of
+//! the caller's own type `L`, and what it reads is a condition of the
+//! caller's type `C`; both reach the caller through [`Leaves`]. The engine
+//! does no I/O and reads no clock: time is the bus time handed to
+//! [`Run::tick`].
+//!
+//! A behavior is sequencing for equipment protection and process
+//! correctness. It is not a safety function.
+
+#![forbid(unsafe_code)]
+
+mod run;
+mod tree;
+
+pub use run::{LeafTick, Leaves, NodeStatus, Run, Status};
+pub use tree::{BuildError, Kind, Node, NodeId, Problem, Spec, Tree};
+
+/// The most nodes in one tree.
+pub const MAX_NODES: usize = 128;
+/// The deepest a tree can be; the root is at depth 1.
+pub const MAX_DEPTH: usize = 16;
+/// The most conditions in one `check` or `wait_until` node.
+pub const MAX_CONDITIONS: usize = 8;

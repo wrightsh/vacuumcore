@@ -1,0 +1,18 @@
+[package]
+name = "vc-bt"
+version = "0.0.0"
+description = "The behavior tree engine: node kinds, tick, halt, and node status, with no I/O"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+vc-device.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+assert_no_alloc.workspace = true
+
+[lints]
+workspace = true
