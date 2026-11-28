@@ -66,8 +66,8 @@ impl Tab {
     /// What the tab says until the goal that fills it arrives.
     fn placeholder(self) -> Option<&'static str> {
         match self {
-            Tab::Run => Some("Run: filled by Goal 6 (systems and behavior trees)."),
-            Tab::Recipe => Some("Recipe: filled by Goal 7 (recipes)."),
+            Tab::Run => Some("Run: filled by Goal 9 (the run screen)."),
+            Tab::Recipe => Some("Recipe: filled by Goal 8 (the recipe editor)."),
             Tab::Manual | Tab::Alarms | Tab::Datalog | Tab::Maintenance => None,
         }
     }
@@ -1001,7 +1001,7 @@ impl OperatorApp {
             ui.separator();
             ui.label(format!("Theme: {}", self.themes.current_label()));
             ui.separator();
-            // The cyclic task stops with this window until Goal 8 (D28).
+            // The cyclic task stops with this window until Goal 11 (D28).
             ui.weak(format!(
                 "{}; control runs in this process",
                 self.backend_label
@@ -1698,8 +1698,8 @@ mod tests {
         let mut h = harness(app(None, Some(theme)));
         settle(&mut h, |a| a.snapshot.cycle > 0);
         for (tab, shows) in [
-            ("Run", "Run: filled by Goal 6"),
-            ("Recipe", "Recipe: filled by Goal 7"),
+            ("Run", "Run: filled by Goal 9"),
+            ("Recipe", "Recipe: filled by Goal 8"),
             ("Alarms", "No alarms."),
             ("Manual", "Tool canvas"),
         ] {

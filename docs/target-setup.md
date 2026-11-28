@@ -106,7 +106,7 @@ were taken on the Goal 1 machine below, running Debian 12.
   again afterwards.
 - udev rule: `/dev/EtherCAT0` is mode `0660`, group `vacuumcore`.
 - `/etc/security/limits.d/vacuumcore.conf`: `rtprio 95` and
-  `memlock unlimited` for the group. From Goal 9 the systemd unit sets
+  `memlock unlimited` for the group. From Goal 11 the systemd unit sets
   `LimitRTPRIO` / `LimitMEMLOCK` instead.
 - udev rule: `/dev/cpu_dma_latency` is mode `0660`, group `vacuumcore`, so
   the cyclic task can keep the CPUs out of deep idle states while it runs.
@@ -733,7 +733,7 @@ cargo run --release -p vc-operator --features igh -- --backend igh --rt \
   bench-panel results above are from the J1900. One candidate is the GUI
   and the cyclic thread sharing a process: memory the GUI frees makes the
   kernel interrupt every core the process runs on, the isolated one
-  included. Goal 9 separates them. Not measured.
+  included. Goal 11 separates them. Not measured.
 - **Run 3 shows the operator's GUI is not what adds the latency:** the
   much lighter bench panel did no better. Its window showed about 150 µs
   for most of the half hour; the maximum went to about 250 µs when the

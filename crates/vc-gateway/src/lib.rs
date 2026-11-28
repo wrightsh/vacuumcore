@@ -8,7 +8,7 @@
 //! then puts it on the queue. The cyclic task's [`Outcome`](vc_api::Outcome)
 //! completes the record. Users and levels never reach the cyclic task.
 //!
-//! No egui here, so the service in Goal 8 can use it as it is.
+//! No egui here, so the service in Goal 11 can use it as it is.
 
 #![forbid(unsafe_code)]
 

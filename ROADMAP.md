@@ -75,23 +75,43 @@ Later goals are sketches and will be rewritten when they become current.
 
 ## Next
 
-The tool is a tree, Tool → System → Device. Systems run behavior trees;
-devices run state machines.
+The tool is a tree, Tool → System → Device. The tool and its systems run
+behavior trees; devices run state machines.
 
-- **Goal 7 — Systems and behavior trees.** Chamber and loadlock systems
-  that sequence their devices (pump down, vent, transfer) with a behavior
-  tree each. Fills the Run tab. Tool-level commands for the Run tab join
-  the Goal 5 registry with their own levels. Commands from trees go
-  through the Goal 6 interlocks like any other.
+- **Goal 7 — System and tool behavior trees.** Current; step 7.2 next.
+  Each system has named behaviors: trees of standard nodes (sequence,
+  selector, repeat, success, failure, and a few more) with a command node
+  that sends device commands and can wait for their states. Systems have
+  states of their own. The tool's behaviors run system behaviors and look
+  at system states. Each system is either in Manual, where people command
+  its devices, or in Behavior, where it runs behaviors. A new Behaviors
+  tab next to Manual, with a subtab for the tool and one per system, lists
+  each owner's behaviors and draws the selected one on a canvas, to edit
+  it and to watch it run. Commands from trees go through the Goal 6
+  interlocks like any other.
+  Plan: [docs/goals/goal-07-behavior-trees.md](docs/goals/goal-07-behavior-trees.md)
+
+- **Goal 8 — Recipe editor.** Fills the Recipe tab. A recipe gives the
+  values a process runs with; behaviors gain parameters here, so a flow,
+  a pressure, a power, or a time in a tree can come from the recipe
+  instead of being a constant. Process is the level that edits recipes
+  (D61).
+
+- **Goal 9 — Run screen.** Fills the Run tab: the operator's screen for
+  running the tool from recipes and tool behaviors, and seeing where a run
+  is. Tool-level commands for the Run tab join the Goal 5 registry with
+  their own levels, Operator among them (D61). A behavior to run when
+  another is stopped can come here: in Goal 7 a Stop leaves devices as
+  they are (D76).
 
 ## Later (sketch, order negotiable)
 
-- **Goal 8 — Whole-tool configuration, alarms, recipes.** A tool defined
-  entirely in config: systems, devices, I/O mapping, trees. Alarm handling
-  and history fill the Alarms tab; recipes fill the Recipe tab. Data
-  logging starts here, as more subtabs of Datalog (process data, trends),
-  with retention for the command log.
-- **Goal 9 — Split into service and client, and agents.** VacuumCore
+- **Goal 10 — Whole-tool configuration, alarms, process data.** A tool
+  defined entirely in config: systems, devices, I/O mapping. Alarm
+  handling and history fill the Alarms tab, a failed behavior among them.
+  Data logging starts here, as more subtabs of Datalog (process data,
+  trends), with retention for the command log.
+- **Goal 11 — Split into service and client, and agents.** VacuumCore
   becomes a headless daemon under systemd. The operator application and
   the bench panel become clients over the API they already use in-process,
   each with its own session through the Goal 5 gateway.
