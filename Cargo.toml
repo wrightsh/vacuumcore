@@ -24,6 +24,7 @@ rust-version = "1.86"
 
 [workspace.dependencies]
 vc-api = { path = "crates/vc-api" }
+vc-bt = { path = "crates/vc-bt" }
 vc-config = { path = "crates/vc-config" }
 vc-device = { path = "crates/vc-device" }
 vc-ethercat = { path = "crates/vc-ethercat" }

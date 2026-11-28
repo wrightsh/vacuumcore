@@ -65,6 +65,14 @@ fn main() -> Result<()> {
             vc_config::BENCH_DEVICES,
         )),
     )?;
+    // Checked here so a bad behavior file stops startup, like a bad device
+    // file. The cyclic task takes them in step 7.4.
+    let demo_behaviors: &[(&str, &str)] = if uses_demo {
+        &vc_config::DEMO_BEHAVIORS
+    } else {
+        &[]
+    };
+    let _behaviors = vc_host::load_behaviors(&args, &tool, demo_behaviors)?;
     let layout = load_layout(&args, &tool, uses_demo)?;
     for warning in &layout.warnings {
         eprintln!("warning: {warning}");

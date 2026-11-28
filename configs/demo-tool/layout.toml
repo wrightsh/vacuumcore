@@ -51,6 +51,19 @@ points = [[13, 1], [13, 3]]
 name = "rf"
 at = [13, 1]
 
+[[system.chamber.shape]]
+kind = "line"
+points = [[11, 9], [11, 12], [4, 12]]
+
+[[system.chamber.shape]]
+kind = "text"
+at = [2, 11]
+label = "Vent"
+
+[[system.chamber.device]]
+name = "v_vent"
+at = [7, 12]
+
 [system.gasbox]
 grid = [20, 12]
 

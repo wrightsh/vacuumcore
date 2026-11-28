@@ -1,0 +1,31 @@
+{
+  "states": ["idle", "preparing", "ready", "shutting_down"],
+  "behaviors": [
+    {
+      "name": "prepare",
+      "title": "Prepare",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "preparing" },
+          { "kind": "run", "system": "chamber", "behavior": "pump_down" },
+          { "kind": "run", "system": "gasbox", "behavior": "argon_oxygen" },
+          { "kind": "set_state", "state": "ready" }
+        ]
+      }
+    },
+    {
+      "name": "shut_down",
+      "title": "Shut down",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "shutting_down" },
+          { "kind": "run", "system": "gasbox", "behavior": "gas_off" },
+          { "kind": "run", "system": "chamber", "behavior": "vent" },
+          { "kind": "set_state", "state": "idle" }
+        ]
+      }
+    }
+  ]
+}

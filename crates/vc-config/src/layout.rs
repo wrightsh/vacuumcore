@@ -362,7 +362,7 @@ mod tests {
         }
     }
 
-    /// A chamber canvas with both valves placed, plus `extra`.
+    /// A chamber canvas with every device placed, plus `extra`.
     fn chamber(extra: &str) -> String {
         format!(
             "[system.chamber]\ngrid = [24, 14]\n\
@@ -370,7 +370,8 @@ mod tests {
              [[system.chamber.device]]\nname = \"v_gate\"\nat = [19, 6]\n\
              [[system.chamber.device]]\nname = \"g_chamber\"\nat = [13, 11]\n\
              [[system.chamber.device]]\nname = \"tmp\"\nat = [22, 6]\n\
-             [[system.chamber.device]]\nname = \"rf\"\nat = [13, 1]\n{extra}"
+             [[system.chamber.device]]\nname = \"rf\"\nat = [13, 1]\n\
+             [[system.chamber.device]]\nname = \"v_vent\"\nat = [7, 12]\n{extra}"
         )
     }
 
@@ -441,12 +442,13 @@ mod tests {
                     [[system.chamber.device]]\nname = \"v_rough\"\nat = [6, 6]\n\
                     [[system.chamber.device]]\nname = \"g_chamber\"\nat = [13, 11]\n\
                     [[system.chamber.device]]\nname = \"tmp\"\nat = [22, 6]\n\
-                    [[system.chamber.device]]\nname = \"rf\"\nat = [13, 1]\n";
+                    [[system.chamber.device]]\nname = \"rf\"\nat = [13, 1]\n\
+                    [[system.chamber.device]]\nname = \"v_vent\"\nat = [7, 12]\n";
         let layout = resolve_layout("l.toml", text, &demo()).unwrap();
         let drawn = &layout.systems[0];
-        assert_eq!(drawn.devices.len(), 5);
+        assert_eq!(drawn.devices.len(), 6);
         assert_eq!(drawn.grid, [24, 18]);
-        assert!(drawn.devices[4].at[1] > 14, "below the drawing");
+        assert!(drawn.devices[5].at[1] > 14, "below the drawing");
         assert_eq!(layout.warnings.len(), 1);
         assert!(layout.warnings[0].contains("chamber.v_gate"));
     }
@@ -469,7 +471,7 @@ mod tests {
             );
         let devices = resolve_devices("devices.toml", &moved, &bus).unwrap();
         let layout = resolve_layout("layout.toml", DEMO_LAYOUT, &devices).unwrap();
-        assert_eq!(layout.systems[0].devices.len(), 4);
+        assert_eq!(layout.systems[0].devices.len(), 5);
         assert_eq!(
             layout.systems[1].devices.len(),
             6,

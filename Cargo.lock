@@ -2742,6 +2742,7 @@ dependencies = [
  "rtrb",
  "thiserror 2.0.21",
  "triple_buffer",
+ "vc-bt",
  "vc-device",
 ]
 
@@ -2776,9 +2777,11 @@ name = "vc-config"
 version = "0.0.0"
 dependencies = [
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "toml",
  "vc-api",
+ "vc-bt",
  "vc-device",
 ]
 

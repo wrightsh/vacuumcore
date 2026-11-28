@@ -114,7 +114,7 @@ mod tests {
     fn values_are_clamped_to_the_type() {
         let mut data = [0u8; 4];
         write(&mut data, at(0, 0, RawType::I16), 40_000);
-        assert_eq!(read(&data, at(0, 0, RawType::I16)), i16::MAX.into());
+        assert_eq!(read(&data, at(0, 0, RawType::I16)), i32::from(i16::MAX));
         write(&mut data, at(0, 0, RawType::U16), -3);
         assert_eq!(read(&data, at(0, 0, RawType::U16)), 0);
         write(&mut data, at(2, 0, RawType::U8), 300);

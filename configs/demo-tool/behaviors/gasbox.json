@@ -1,0 +1,49 @@
+{
+  "states": ["closed", "starting", "flowing", "stopping"],
+  "behaviors": [
+    {
+      "name": "argon_oxygen",
+      "title": "Argon and oxygen on",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "starting" },
+          { "kind": "command", "title": "Open gas valves",
+            "commands": [
+              { "device": "v_ar", "command": "valve.open", "until": "open" },
+              { "device": "v_o2", "command": "valve.open", "until": "open" }
+            ] },
+          { "kind": "command", "title": "Set flows",
+            "commands": [
+              { "device": "mfc_ar", "command": "mfc.set_flow", "value": 100.0, "until": "controlling" },
+              { "device": "mfc_o2", "command": "mfc.set_flow", "value": 20.0, "until": "controlling" }
+            ],
+            "timeout_ms": 10000 },
+          { "kind": "set_state", "state": "flowing" }
+        ]
+      }
+    },
+    {
+      "name": "gas_off",
+      "title": "Gases off",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "stopping" },
+          { "kind": "command", "title": "Flows to zero",
+            "commands": [
+              { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0.0, "until": "idle" },
+              { "device": "mfc_o2", "command": "mfc.set_flow", "value": 0.0, "until": "idle" }
+            ],
+            "timeout_ms": 10000 },
+          { "kind": "command", "title": "Close gas valves",
+            "commands": [
+              { "device": "v_ar", "command": "valve.close", "until": "closed" },
+              { "device": "v_o2", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "set_state", "state": "closed" }
+        ]
+      }
+    }
+  ]
+}
