@@ -786,7 +786,12 @@ Left open when step 4.11 was accepted (D50); details in
 
 - Repeat the 30-minute operator run with screen locking and blanking off
   and nobody at the machine, to see whether the 200 µs criterion holds
-  without the desktop waking.
+  without the desktop waking. Goal 6's full run (2026-11-27, blanking off)
+  gave 271 µs (D69), so it does not hold even with the screen kept on.
+- Record when each latency spike happens (time and cycle, with the
+  maximum per minute or every wake-up over a threshold), so a spike can be
+  matched with what else the machine was doing. The operator prints only
+  the run's single maximum today.
 - Find what stalls the machine when the desktop wakes (display, graphics
   driver, or firmware power management), since it can drop the bus.
 - Make the EtherCAT reply path robust under load: move the network card's

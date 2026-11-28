@@ -576,7 +576,10 @@ The check order becomes: resolve, level, state, **interlock**.
   cannot run in the app's terminal) agree. Timing: a first 30-minute run
   gave 387 µs with the monitor allowed to blank and was not counted; a
   second, about 15 minutes with blanking off and an override held, gave
-  150 µs and 0 overruns, accepted on that length (D69). The cable pull
+  150 µs and 0 overruns, accepted on that length (D69). A full 30-minute
+  run made after the goal merged, on the same setup, gave 271 µs and 0
+  overruns: the timing criterion is not met, and the follow-up is on Goal
+  4's list (D69, revised). The cable pull
   found that a valve with no switches came back on when the bus did, a
   fault older than this goal; fixed (D70), and the repeat left every
   output off. Not played on the bench: a gauge with an invalid reading,

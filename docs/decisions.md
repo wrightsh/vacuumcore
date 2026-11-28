@@ -954,6 +954,14 @@ than Goal 5's 181 µs. The operator accepted it without a full 30 minutes.
 Recorded so a later goal does not read 6.8 as a full D49 run; the desktop
 wake stalls stay on Goal 4's follow-up list.
 
+*Revised 2026-11-27:* the full 30-minute run, made after Goal 6 merged with
+the same setup (blanking off, `stress-ng` beside it, the override held
+throughout), gave 271 µs and 0 overruns. Goal 6 stays done, but its timing
+criterion is recorded as **not met**, as Goal 4's was (D50). Since the
+screen could not blank, the spikes are not only the desktop waking. The
+follow-up is on Goal 4's list: a run that records when each spike
+happens, so it can be matched with what else the machine was doing.
+
 **D70 (2026-11-27) — A lost bus faults every device, including one with no
 inputs.** Found on the target in Goal 6 step 6.8: the cyclic task faulted a
 device on a lost bus only through its inputs going invalid, so a valve

@@ -66,8 +66,9 @@ Later goals are sketches and will be rewritten when they become current.
   states, gauge thresholds, and digital inputs. An override, at Service by
   default, is a latch shown on the device and in the header, cleared at
   logout and by All off. Equipment protection, not a safety function.
-  On the target: 150 µs maximum latency over about 15 minutes under load
-  with an override on, 0 overruns (D69). The target run also found and
+  On the target: 0 overruns, but the timing criterion is not met: 271 µs
+  maximum latency over the full 30 minutes under load with an override
+  on, against 200 µs (D69). The target run also found and
   fixed an older fault: a valve with no switches came back on when the
   bus did (D70).
   Plan: [docs/goals/goal-06-software-interlocks.md](docs/goals/goal-06-software-interlocks.md)
