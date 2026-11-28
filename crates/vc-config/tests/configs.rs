@@ -173,6 +173,31 @@ fn the_bench_device_file_resolves_against_the_bench() {
 }
 
 #[test]
+fn the_bench_interlock_file_resolves_against_the_bench() {
+    let bus = load("bench.toml");
+    let devices = vc_config::resolve_devices(
+        "bench-interlock-devices.toml",
+        vc_config::BENCH_INTERLOCK_DEVICES,
+        &bus,
+    )
+    .expect("resolves");
+    let found: Vec<_> = devices
+        .devices
+        .iter()
+        .map(|d| (d.full_name(), d.interlocks.len()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("gasbox.v_o2".to_owned(), 1),
+            ("gasbox.v_h2".to_owned(), 1),
+            ("chamber.g1".to_owned(), 0),
+            ("chamber.v_gate".to_owned(), 2),
+        ]
+    );
+}
+
+#[test]
 fn the_bench_tool_file_resolves_on_the_mfc_bus() {
     let bus = load("bench-mfc.toml");
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs/bench-tool-devices.toml");

@@ -875,6 +875,142 @@ Found here: the Datalog rows jumped while scrolling. The grid drew rows
 re-anchored every few steps; the two now share one row height (see the
 Goal 5 document, step 5.8).
 
+### Software interlocks on the target (Goal 6 step 6.8)
+
+2026-11-27, the same machine and kernel. The bench as a small tool with
+interlocks, `configs/bench-interlock-devices.toml` on `configs/bench.toml`:
+oxygen (`do.ch2`) and hydrogen (`do.ch3`) block each other; the gate valve
+(`do.ch5`) opens only with the gauge `g1` (`ao.ch2` playing `ai.ch2`)
+below 0.1 mbar and closes only with the arm switch (`relay.ch4` playing
+`di.ch8`) on, and that one cannot be overridden. Every output is an LED.
+
+Before the bench run: the igh bench tests from Goal 4
+(`apps/vc-bench/tests/bench_*.rs`) no longer compiled. They still called
+`CyclicTask::step` without the outcome sink added in Goal 5 step 5.3, and
+`cargo xtask ci` does not build the `igh` feature's tests. Fixed (each
+now sends `Request`s and passes `Discard`), and `cargo test --release -p
+vc-bench --features igh --no-run` builds all six.
+
+| Check | Result |
+|---|---|
+| A device file with an interlock on `valve.reset` (copy of the bench file) | Stops: "device `chamber.v_gate`, interlock 2, key `commands`: `valve.reset` cannot be interlocked: it moves the device towards its safe state, or only clears a fault" |
+
+Bench test, real bus (`cargo test --release -p vc-bench --features igh
+--test bench_interlocks -- --ignored --test-threads 1 --nocapture`),
+passed in 9.6 s with no bus loss at any step, and again on a second run:
+
+| Step | Result | LEDs the test expects |
+|---|---|---|
+| Open hydrogen and oxygen in one cycle | Oxygen applied, hydrogen `rejected: interlocked`; hydrogen stayed closed | `do.ch2` on, `do.ch3` off |
+| Hydrogen open | Oxygen's Open interlocked | `do.ch2` off, `do.ch3` on |
+| Oxygen overridden | Oxygen opened beside hydrogen | both on |
+| All off | Both closed; the override released | both off |
+| Gauge at 7 V (10 mbar) and 5.5 V (about 0.3 mbar) | The gate valve's Open interlocked | `do.ch5` off |
+| Gauge at 4 V (0.01 mbar) | Opened | `do.ch5` on |
+| `relay.ch4` off (arm out) | Close interlocked, with and without the override | `do.ch5` on |
+| All off with the arm out | Closed (D68) | `do.ch5` off |
+
+The first run failed at the gauge step, on the test: All off had switched
+off `relay.ch4`, which plays the arm switch, so both of the gate valve's
+interlocks were unmet. On the bench the "arm" is an output, so All off
+moves it; the test now plays it home again after All off and checks that.
+
+At the screen, real bus, `vc-operator --backend igh --rt --rt-cpu 2
+--config configs/bench.toml --devices configs/bench-interlock-devices.toml`,
+20:35 to 20:41, as the command log in `/var/log/vacuumcore/` shows it:
+
+| Check | Log |
+|---|---|
+| Hydrogen open (admin), then oxygen | Oxygen's Open was sent only after `interlock.override` (service, 20:35:57 and 20:36:21): never while blocked |
+| All off with an override on | Applied (20:36:15); the next oxygen Open needed a new override |
+| Logging out with an override on | `logout`, then the gateway's own `interlock.release` on `gasbox.v_o2`, at Viewer, `cause` `logout`, applied |
+| Gate valve and the gauge | `ao.ch2` from 7 V down through 5.5 and 5.0 V to 4.0 V (engineer), then the gate valve's Open, applied |
+| Gate valve and the arm switch | Close sent only with `relay.ch4` on (20:39:51, 20:40:10), never while it was off, with or without the override |
+| Startup | `policy`: `interlock 2` on `chamber.v_gate`, "robot arm must be home: cannot be overridden" |
+
+The operator checked the screen throughout: the blocked commands' hover
+reasons, the override's confirmation, the icon badge, the header
+indicator, and "Needs Engineer" in the raise check below. The reasons
+read in mbar, the unit the device file writes them in, not the pressure
+setting: a `reason` is the file's own text, and a threshold is in the
+gauge's unit (by design; nothing to change).
+
+There are no `refused: interlocked` rows: a control the gateway refuses is
+disabled and sends nothing. Refusals are logged when a request gets past
+the gateway's snapshot, as the bench test's two Opens in one cycle show.
+
+The `access.toml` raise (`"interlock.override" = "engineer"` for
+`gasbox.v_o2`): on the real bus a copy owned by the user was refused at
+startup, "owned by uid 1000, not root", as D56 requires; `sudo` cannot
+run in the Claude app's terminal, so the check was made on the simulator
+with the same files (a warning only there). The log has the `policy`
+entry "interlock.override … needs engineer" for `gasbox.v_o2`, and
+service's override of `gasbox.v_h2` was applied.
+
+Timing (D49, D50), first run, 2026-11-27, 20:49 to 21:40: `--rt
+--rt-cpu 2`, `configs/bench.toml` with `configs/bench-interlock-devices.toml`,
+`stress-ng --cpu 2 --io 1 --vm 1 --timeout 1800` beside it, the Manual tab
+showing.
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| Goal 5 step 5.9, for comparison | 2, isolated | 181 799 | 9842 / 10000 / 10161 | 181 µs | 0 |
+| Goal 6 step 6.8, first run | 2, isolated | 302 104 | 9623 / 9999 / 10377 | 387 µs | 0 |
+| (A short run earlier, no load, at the screen checks) | 2, isolated | 36 473 | 9895 / 9999 / 10129 | 142 µs | 0 |
+
+- **Not accepted.** Worse than Goal 5 and over D49's 200 µs. The monitor
+  was let turn off a couple of times during the run, the condition under
+  which Goal 4's spikes appeared (D50); Goal 5's 181 µs was with blanking
+  off. Latency is the cyclic thread's wake-up delay, which the interlock
+  check (a few comparisons per command, in the cycle) does not change.
+- The override was not held throughout: service's idle logout (1 minute
+  since the Goal 5 check) logged out twice, at 20:52:16 and 20:56:39, and
+  each time the gateway released oxygen's override, `cause`
+  `auto-logout`, as D67 says. Admin was logged in from 21:02 with no
+  override on.
+- Rerun to make: blanking and the screen lock off, and the override set
+  by a level whose idle logout is off, so it stays on for the 30 minutes.
+
+Second run, 21:42 to 21:57 (stopped after about 15 minutes, not 30), the
+same setup, with admin logged in and oxygen's override set at 21:42:42 and
+on until the window closed:
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| Goal 6 step 6.8, second run (about 15 min) | 2, isolated | 89 312 | 9862 / 10000 / 10134 | 150 µs | 0 |
+
+- `stress-ng` ran beside it and the screen stayed on. Better than Goal 5's
+  181 µs, with the override on throughout. Accepted by the operator on
+  this shorter run (D69).
+
+
+Faults, real bus, admin logged in, oxygen overridden and open with
+hydrogen and the gate valve open (`do.ch2`, `do.ch3`, `do.ch5` lit), each
+checked by the operator at the bench:
+
+| Check | Outputs |
+|---|---|
+| Close the window | All LEDs off |
+| `pkill -9 -x vc-operator` | All LEDs off |
+| Pull the EtherCAT cable, plug it back, then close | **Failed:** off at the pull, but all three came back on when the cable was plugged in; off again on close |
+
+The cable pull found a fault in the cyclic task, older than Goal 6: a
+device was faulted on a lost bus only through its inputs going invalid,
+and these three valves have no switches, so no inputs. They stayed `Open`
+with their outputs asked on, and drove them again when the bus came back.
+Fixed (D70): a lost bus is invalid input for every device. A test with a
+travel-time valve, `bus_loss_faults_a_valve_with_no_switches_and_its_output_stays_off`
+in `crates/vc-rt/tests/devices.rs`, checks it for each `on_fault`.
+
+Repeated with the fix, the same three valves lit: at the pull all three
+went off, and they **stayed off** when the cable was plugged back in, each
+valve in Fault until reset.
+
+Not played on the bench: a gauge with an invalid reading. An EL3062 at 0
+to 10 V never flags its channel, and pulling the cable stops every
+command anyway; the simulator tests cover it
+(`crates/vc-rt/tests/interlocks.rs`).
+
 ### Open issue: rare segfault at panel startup
 
 2026-11-17: `vc-bench --backend igh --rt` crashed with "Segmentation

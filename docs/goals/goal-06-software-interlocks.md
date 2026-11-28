@@ -1,6 +1,7 @@
 # Goal 6 — Software interlocks
 
-Status: current. Written 2026-11-27 (D64 to D68).
+Status: done 2026-11-27. Written 2026-11-27 (D64 to D68); D69 and D70 from
+the target run.
 
 ## Outcome
 
@@ -424,8 +425,10 @@ The check order becomes: resolve, level, state, **interlock**.
     While process data is missing, every interlock counts as unmet.
   - Found while testing: a valve with travel times and no switches is
     `Closing` for its travel time after startup, so `closed` does not hold
-    until then. A lost bus does not fault it: with its output off it is
-    still taken to be closed once process data is back. A snapshot taken
+    until then. A lost bus did not fault it; that was a fault in the
+    cyclic task, found on the target in 6.8 and fixed there (D70): now it
+    faults like every other device, and `closed` does not hold until it
+    is reset. A snapshot taken
     before the first cycle shows every device in its initial state, so the
     gateway's first check can pass where the task then refuses; the task
     decides.
@@ -556,9 +559,29 @@ The check order becomes: resolve, level, state, **interlock**.
   - The valve, MFC, turbo, and RF `no_alloc` cases run with the bench
     interlock and a stretch where it blocks a command. The two-position
     device has no case of its own; the valve's covers its machine.
-- [ ] **6.8 On the target.** `configs/bench-interlock-devices.toml`; the
+- [x] **6.8 On the target.** `configs/bench-interlock-devices.toml`; the
   acceptance criteria; timing. Results into `docs/target-setup.md`.
   *Check:* the acceptance criteria below.
+  *In progress (2026-11-27):* `configs/bench-interlock-devices.toml`
+  (`vc_config::BENCH_INTERLOCK_DEVICES`) and the bench test
+  `apps/vc-bench/tests/bench_interlocks.rs`, which plays two Opens in one
+  cycle, the gauge, the arm switch, the override, and All off on the real
+  bus. The Goal 4 bench tests were found not to compile and were fixed
+  first (`docs/target-setup.md`). The bad-device-file check passes.
+  *Result (2026-11-27):* every acceptance criterion below passes on the
+  target, with two notes; the results are in `docs/target-setup.md`,
+  "Software interlocks on the target". The bench test passed twice, and
+  the screen checks, the command log, and the `access.toml` raise (on the
+  simulator: a user-owned copy is refused on the real bus, and `sudo`
+  cannot run in the app's terminal) agree. Timing: a first 30-minute run
+  gave 387 µs with the monitor allowed to blank and was not counted; a
+  second, about 15 minutes with blanking off and an override held, gave
+  150 µs and 0 overruns, accepted on that length (D69). The cable pull
+  found that a valve with no switches came back on when the bus did, a
+  fault older than this goal; fixed (D70), and the repeat left every
+  output off. Not played on the bench: a gauge with an invalid reading,
+  which an EL3062 at 0 to 10 V never reports; the simulator tests cover
+  it.
 
 ## Acceptance criteria
 

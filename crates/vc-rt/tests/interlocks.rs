@@ -346,14 +346,28 @@ fn a_lost_bus_fails_every_condition() {
         Rejected(RejectReason::NotExchanging)
     );
 
-    // The valves have no switches, so a lost bus does not fault them: with
-    // their outputs off they are still taken to be closed.
+    // A lost bus faults every device, valves with no switches too (found
+    // on the target in 6.8), so hydrogen is not closed until it is reset,
+    // and oxygen stays blocked until then.
     r.plugged.store(true, Ordering::Relaxed);
     r.steps(2);
-    assert_eq!(r.valve("gasbox.v_h2"), ValveState::Closed);
-    for name in ["chamber.v_gate", "gasbox.v_o2", "gasbox.v_h2"] {
-        assert_eq!(r.unmet(name), 0, "{name}: inputs and devices are back");
-    }
+    assert_eq!(r.valve("gasbox.v_h2"), ValveState::Fault);
+    assert_eq!(
+        r.unmet("chamber.v_gate"),
+        0,
+        "the gauge and the input are back"
+    );
+    assert_eq!(
+        r.unmet("gasbox.v_o2"),
+        0b1,
+        "hydrogen in fault is not closed"
+    );
+    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Open), INTERLOCKED);
+    assert_eq!(r.one("gasbox.v_h2", DeviceCommand::Reset), Applied);
+    r.settle("gasbox.v_h2", ValveState::Closed);
+    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Reset), Applied);
+    r.settle("gasbox.v_o2", ValveState::Closed);
+    assert_eq!(r.unmet("gasbox.v_o2"), 0);
     assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Open), Applied);
 }
 

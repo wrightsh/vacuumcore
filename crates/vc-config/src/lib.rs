@@ -55,6 +55,11 @@ pub const BENCH_RF_CONFIG: &str = include_str!("../../../configs/bench-rf.toml")
 /// An RF generator on the bench, played by the loopback wires and relays.
 pub const BENCH_RF_DEVICES: &str = include_str!("../../../configs/bench-rf-devices.toml");
 
+/// Software interlocks on the bench (Goal 6 step 6.8): two valves that
+/// block each other, and a gate valve on a played gauge and arm switch.
+pub const BENCH_INTERLOCK_DEVICES: &str =
+    include_str!("../../../configs/bench-interlock-devices.toml");
+
 /// The demo tool, which runs on the simulator with no other files.
 pub const DEMO_BUS: &str = include_str!("../../../configs/demo-tool/bus.toml");
 pub const DEMO_DEVICES: &str = include_str!("../../../configs/demo-tool/devices.toml");

@@ -604,7 +604,12 @@ impl<B: IoBackend> CyclicTask<B> {
                     }
                 }
                 let device = &mut self.devices[n];
-                let valid = device.inputs.iter().flatten().all(|slot| input_ok(*slot));
+                // Without process data nothing a device reads is valid,
+                // including a device with no inputs at all (a valve with
+                // travel times), so a lost bus faults every device and its
+                // outputs stay off when the bus comes back.
+                let valid =
+                    bus.wkc_ok && device.inputs.iter().flatten().all(|slot| input_ok(*slot));
                 let rejected = device.step(now, image, valid, !bus.wkc_ok);
                 if rejected {
                     self.rejected += 1;
