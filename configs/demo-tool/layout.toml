@@ -72,6 +72,15 @@ kind = "text"
 at = [2, 7]
 label = "Oxygen"
 
+[[system.gasbox.shape]]
+kind = "line"
+points = [[2, 11], [16, 11], [16, 8]]
+
+[[system.gasbox.shape]]
+kind = "text"
+at = [2, 10]
+label = "Hydrogen"
+
 [[system.gasbox.device]]
 name = "v_ar"
 at = [9, 4]
@@ -79,6 +88,10 @@ at = [9, 4]
 [[system.gasbox.device]]
 name = "v_o2"
 at = [9, 8]
+
+[[system.gasbox.device]]
+name = "v_h2"
+at = [9, 11]
 
 [[system.gasbox.device]]
 name = "mfc_ar"

@@ -1,6 +1,6 @@
 ---
 name: add-device
-description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator).
+description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6.
 ---
 
 # Adding a device type
@@ -30,6 +30,19 @@ inputs, a value command, a mode output).
   - Tolerances: % of full scale, % of setpoint with a floor, or absolute.
   - Which inputs are required, which optional, and which are only shown.
   - Which faults apply in which states (only while running, or always).
+  - **Interlocks (Goal 6, D66).** Always ask; they are reviewed with the
+    user for every kind, never decided alone:
+    - Which commands move the device away from its safe state? Those can
+      be interlocked. Stops, offs, Reset, and a setpoint of zero never
+      can. Is the device two-way, like a valve or a two-position device,
+      where either direction can do harm (a gate valve closing on a robot
+      arm)? Then both directions can be interlocked.
+    - Which settled states may another device's interlock require of it
+      (`stopped`, `at_speed`, `on`, …)? Moving states and Fault never.
+    - Does it give a reading another device could need a threshold on, as
+      a gauge's pressure does? That needs a new condition form; say so and
+      plan it, rather than reusing `below`/`above` for another unit.
+    - Show both lists as tables, as in the Goal 6 document, and get a yes.
 - Ask whether the user's icon set has one: `gh api
   repos/OpenToolController/OTC_Icons/contents/device_icons`. The user owns
   that repository, so following its icons is within the clean-room rule;
@@ -114,7 +127,57 @@ inputs, a value command, a mode output).
   device, shutdown and drop leaving outputs safe on the wire.
 - A case in `tests/no_alloc.rs` that drives every state and fault.
 
-## 6. Screens
+## 6. Interlocks (Goal 6)
+
+A kind takes part in interlocks through two lists in
+`crates/vc-api/src/interlock.rs`; everything else (the device file, the
+check in the cyclic task, the override latch, the gateway, the tray
+section, the canvas badge, the log) is generic and needs nothing. Fill in
+the lists from the answers in step 0:
+
+- `DeviceKind::interlockable`: the kind's arm, `matches!` on the
+  commands that move it away from its safe state.
+- `DeviceKind::condition_states`: the kind's settled states. For a new
+  state, a `ConditionState` variant, its `name()` (the device-file word),
+  and its arm in `ConditionState::holds` (the state machine's own state,
+  so a fault or a move never holds).
+- Their tests in the same file: `interlockable_commands_match_the_goal_6_table`
+  and `condition_states_match_the_goal_6_table` get the kind's row, the
+  `KINDS` list gets the kind, and `no_reset_stop_or_off_can_be_interlocked`
+  must still pass. Then the tables in the Goal 6 document and a line in
+  the kind's decision.
+- `kind_of` in `crates/vc-config/src/interlocks.rs` matches `DeviceSpec`;
+  the compiler points at it.
+- A value command where zero is off (as `SetFlow` is) is interlocked only
+  above zero. That rule is written out in four places; add the new
+  command to each: `blocked` in `crates/vc-rt/src/task.rs`,
+  `InterlockDescription::blocks` in `crates/vc-api/src/device.rs`,
+  `checked_as` in `apps/vc-operator/src/tray.rs`, and the `SetFlow`
+  mapping (and Flow off) in `Panel::set_access` in
+  `crates/vc-panel/src/panel.rs`.
+- A two-way kind: add its towards-rest command to `towards_rest` in
+  `tray.rs` (Close and Return there now), so its tray says that All off and
+  faults still move it.
+- Tests:
+  - `crates/vc-config/tests/interlocks.rs`: the kind in `DEVICES`, its
+    interlockable commands in
+    `every_interlockable_command_of_every_kind_loads`, one of its states
+    named by another device's condition there, and a bad case for a
+    command it must refuse (as `turbo.stop`) and a state it does not have.
+  - `crates/vc-rt/tests/<device>.rs`: add `mod common;` and one test that
+    calls `common::interlock_blocks_and_releases` with the bench file
+    through `common::with_bench_interlock`, the interlocked command, and
+    the command towards the safe state (see `tests/turbo.rs`).
+  - `crates/vc-rt/tests/no_alloc.rs`: the kind's case loads its file
+    through `common::with_bench_interlock` and forces the input off for a
+    stretch that blocks one of its commands (see the turbo case).
+- Bench device file: end `configs/bench-<device>-devices.toml` with a
+  commented "interlock to try on the bench", in the same four lines as
+  the others (`# [[device.interlock]]`, `# commands = `, `# require = `,
+  `# reason = `), on a spare digital input the bench can play. The
+  tests uncomment it; the bench check in step 10 uncomments it by hand.
+
+## 7. Screens
 
 - `crates/vc-panel/src/devices.rs`: the row text (state, fault, timing,
   last time), `value_text` for a reading, `command_label`; `kind_text` in
@@ -126,7 +189,7 @@ inputs, a value command, a mode output).
   dispatch in `manual.rs`, the kind label in `tray.rs`, and an
   `egui_kittest` test that drives it from the tray under both themes.
 
-## 7. Demo tool (`configs/demo-tool/`)
+## 8. Demo tool (`configs/demo-tool/`)
 
 - Simulated terminals in `bus.toml` (renamed, scaled signals) and the
   model; the device in `devices.toml`; a place in `layout.toml`.
@@ -134,15 +197,17 @@ inputs, a value command, a mode output).
   `vc-config/src/layout.rs` (the `chamber()` helper and the device counts)
   and the device count in `vc-config/tests/configs.rs`.
 
-## 8. Docs, then CI
+## 9. Docs, then CI
 
 - The goal document's device section: what was settled, a device-file
   example, the icon and tray. The simulator section if a model was added.
 - A decision in `docs/decisions.md` (next D number) with the settled
-  choices, the ones you made, and anything the bench found.
+  choices, the ones you made, and anything the bench found, including
+  the kind's interlockable commands and condition states as the user
+  approved them.
 - `cargo fmt`, then `cargo xtask ci` clean.
 
-## 9. Bench check (the user runs it)
+## 10. Bench check (the user runs it)
 
 - `apps/vc-bench/tests/bench_<device>.rs`, `#![cfg(feature = "igh")]`,
   `#[ignore]`: wait for 100 quiet cycles after opening, play the device's
@@ -154,10 +219,13 @@ inputs, a value command, a mode output).
   bench machine pass `--rt-cpu 2`; plain `--rt` uses core 3.
 - Ask for what only they can see: meter readings, LEDs, the screen. For a
   device with outputs, a `kill -9` with the outputs on.
+- With the bench file's interlock: the blocked command is disabled with
+  its reason, the override (as Service) lets it through, and logging out
+  releases it.
 - Record every run in `docs/target-setup.md`, failures and unexplained
   results included, as they happened.
 
-## 10. Closing the step
+## 11. Closing the step
 
 - Tick the step in the goal document only after the user confirms the
   screen and the bench.

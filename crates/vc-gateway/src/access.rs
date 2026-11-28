@@ -415,6 +415,21 @@ fn resolve(
             }
         }
     }
+    // The override commands apply to each device with an interlock that
+    // can be overridden (D67).
+    for (n, device) in description.devices.iter().enumerate() {
+        if device.can_override() {
+            for id in [
+                vc_api::registry::INTERLOCK_OVERRIDE,
+                vc_api::registry::INTERLOCK_RELEASE,
+            ] {
+                slots.push(Slot {
+                    device: Some(n),
+                    id,
+                });
+            }
+        }
+    }
     for spec in vc_api::specs() {
         if let Target::Signal(_) = spec.target {
             slots.push(Slot {

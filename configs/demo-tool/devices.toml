@@ -1,5 +1,10 @@
 # The devices of the demo tool. A device joins a system through its
 # `system` key; moving it to another subtab is a change to that one key.
+#
+# Interlocks (`[[device.interlock]]`, Goal 6) belong to the device whose
+# commands they block. They are equipment protection, not a safety
+# function: on a real tool, mixing oxygen and hydrogen is also prevented
+# in hardware.
 
 [[system]]
 name = "chamber"
@@ -33,6 +38,20 @@ open_timeout_ms = 3000
 close_timeout_ms = 3000
 on_fault = "off"
 
+[[device.interlock]]
+commands = ["valve.open"]
+require = [{ device = "g_chamber", below = 0.1 }]
+reason = "chamber below 0.1 Torr"
+
+# Stops a person or a sequence closing the valve on the arm. All off, a
+# fault, a lost bus, or a power failure still close it: protecting the arm
+# from those needs hardware (D68).
+[[device.interlock]]
+commands = ["valve.close"]
+require = [{ signal = "di_rf.arm_home", on = true }]
+reason = "robot arm must be home"
+override = false
+
 [[device]]
 name = "v_ar"
 system = "gasbox"
@@ -55,6 +74,26 @@ output = "do.ch4"
 open_travel_ms = 250
 close_travel_ms = 250
 on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [{ device = "v_h2", state = "closed" }]
+reason = "H2 valve must be closed"
+
+[[device]]
+name = "v_h2"
+system = "gasbox"
+type = "valve"
+normally = "closed"
+output = "do_h2.ch1"
+open_travel_ms = 250
+close_travel_ms = 250
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [{ device = "v_o2", state = "closed" }]
+reason = "O2 valve must be closed"
 
 # 1 V per decade, with 6 V at 1 Torr.
 [[device]]

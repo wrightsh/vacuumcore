@@ -8,7 +8,9 @@
 # Levels, lowest first: viewer, operator, process, service, engineer,
 # admin. Viewer is the logged-out state. By default every device command
 # and every reset needs service, the raw I/O commands need engineer, and
-# All off needs nothing; it cannot be named here.
+# All off needs nothing; it cannot be named here. Overriding a device's
+# interlocks ("interlock.override", "interlock.release", or "interlock.*")
+# needs service, on each device with an interlock that can be overridden.
 #
 # Raising a level is always accepted. Lowering one below what would apply
 # without the entry needs a reason, written as
@@ -35,3 +37,6 @@ idle_logout_min = 15
 
 # [device."gasbox.mfc_ar"]
 # "mfc.set_flow" = "engineer"
+
+# [device."gasbox.v_o2"]
+# "interlock.override" = "engineer"

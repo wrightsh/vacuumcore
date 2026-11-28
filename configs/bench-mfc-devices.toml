@@ -13,3 +13,11 @@ settle_ms = 200
 settle_timeout_ms = 3000
 deviation_ms = 1000
 on_fault = "zero"
+
+# An interlock to try on the bench (Goal 6): uncomment it, and mfc.set_flow
+# is refused until di.ch8 is on. Play di.ch8 from the Maintenance tab
+# with relay.ch4. The tests uncomment it to check it loads.
+# [[device.interlock]]
+# commands = ["mfc.set_flow"]
+# require = [{ signal = "di.ch8", on = true }]
+# reason = "di.ch8 must be on"

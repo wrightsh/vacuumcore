@@ -1,0 +1,531 @@
+//! Interlocks in the device file (Goal 6 step 6.2), on the demo tool's bus.
+
+use vc_api::{ConditionState, DeviceCommand};
+use vc_config::{
+    Catalogue, Condition, DEMO_BUS, Error, ResolvedBus, ResolvedDevices, resolve, resolve_devices,
+};
+
+fn bus() -> ResolvedBus {
+    let catalogue = Catalogue::builtin().expect("built-in catalogue");
+    resolve("bus.toml", DEMO_BUS, &catalogue).expect("demo bus")
+}
+
+/// One device of every kind with commands, and a gauge, as
+/// `(full name, block)`.
+const DEVICES: [(&str, &str); 8] = [
+    (
+        "chamber.v_gate",
+        r#"
+[[device]]
+name = "v_gate"
+system = "chamber"
+type = "valve"
+normally = "closed"
+output = "do.ch2"
+open_travel_ms = 300
+close_travel_ms = 300
+on_fault = "off"
+"#,
+    ),
+    (
+        "chamber.pins",
+        r#"
+[[device]]
+name = "pins"
+system = "chamber"
+type = "two_position"
+output = "do.ch1"
+actuated_travel_ms = 300
+rest_travel_ms = 300
+on_fault = "off"
+"#,
+    ),
+    (
+        "chamber.g_chamber",
+        r#"
+[[device]]
+name = "g_chamber"
+system = "chamber"
+type = "gauge"
+input = "ai.ch1.value"
+conversion = "log"
+volts_per_decade = 1.0
+offset_v = 6.0
+min = 1e-6
+max = 1000.0
+unit = "Torr"
+"#,
+    ),
+    (
+        "chamber.tmp",
+        r#"
+[[device]]
+name = "tmp"
+system = "chamber"
+type = "turbo_pump"
+output = "do.ch5"
+at_speed_input = "di.ch7"
+accel_timeout_ms = 15000
+rundown_ms = 5000
+"#,
+    ),
+    (
+        "chamber.rf",
+        r#"
+[[device]]
+name = "rf"
+system = "chamber"
+type = "rf_generator"
+rf_on = "do.ch6"
+setpoint = "ao_rf.setpoint"
+forward = "ai_rf.forward"
+reflected = "ai_rf.reflected"
+min_power = 6.25
+max_power = 1250.0
+tolerance_pct = 2.0
+min_tolerance_w = 5.0
+ramp_timeout_ms = 3000
+deviation_ms = 1000
+reflected_limit_w = 100.0
+reflected_ms = 500
+"#,
+    ),
+    (
+        "gasbox.v_o2",
+        r#"
+[[device]]
+name = "v_o2"
+system = "gasbox"
+type = "valve"
+normally = "closed"
+output = "do.ch4"
+open_travel_ms = 250
+close_travel_ms = 250
+on_fault = "off"
+"#,
+    ),
+    (
+        "gasbox.v_h2",
+        r#"
+[[device]]
+name = "v_h2"
+system = "gasbox"
+type = "valve"
+normally = "closed"
+output = "do.ch8"
+open_travel_ms = 250
+close_travel_ms = 250
+on_fault = "off"
+"#,
+    ),
+    (
+        "gasbox.mfc_o2",
+        r#"
+[[device]]
+name = "mfc_o2"
+system = "gasbox"
+type = "mfc"
+setpoint = "ao.o2_setpoint"
+flow = "ai_mfc.o2_flow"
+full_scale = 50.0
+tolerance_pct = 2.0
+settle_ms = 300
+settle_timeout_ms = 5000
+deviation_ms = 1000
+"#,
+    ),
+];
+
+/// The devices above, each followed by the interlock text given for it.
+fn file(interlocks: &[(&str, &str)]) -> String {
+    let mut text = String::from("[[system]]\nname = \"chamber\"\n[[system]]\nname = \"gasbox\"\n");
+    for (name, block) in DEVICES {
+        text.push_str(block);
+        for (on, extra) in interlocks {
+            assert!(DEVICES.iter().any(|(n, _)| n == on), "{on}");
+            if *on == name {
+                text.push_str("\n[[device.interlock]]\n");
+                text.push_str(extra);
+                text.push('\n');
+            }
+        }
+    }
+    text
+}
+
+fn load(interlocks: &[(&str, &str)]) -> ResolvedDevices {
+    resolve_devices("devices.toml", &file(interlocks), &bus()).expect("device file")
+}
+
+fn problem(interlocks: &[(&str, &str)]) -> String {
+    match resolve_devices("devices.toml", &file(interlocks), &bus()) {
+        Err(Error::Devices { problem, .. }) => problem,
+        other => panic!("expected a device error, got {other:?}"),
+    }
+}
+
+fn index(d: &ResolvedDevices, name: &str) -> usize {
+    d.devices
+        .iter()
+        .position(|x| x.full_name() == name)
+        .expect("a device of the file")
+}
+
+#[test]
+fn a_file_with_no_interlocks_has_none() {
+    let d = load(&[]);
+    assert!(d.devices.iter().all(|x| x.interlocks.is_empty()));
+}
+
+#[test]
+fn oxygen_and_hydrogen_interlock_each_other() {
+    let d = load(&[
+        (
+            "gasbox.v_o2",
+            r#"commands = ["valve.open"]
+require = [{ device = "v_h2", state = "closed" }]
+reason = "H2 valve must be closed""#,
+        ),
+        (
+            "gasbox.v_h2",
+            r#"commands = ["valve.open"]
+require = [{ device = "gasbox.v_o2", state = "closed" }]"#,
+        ),
+    ]);
+    let (o2, h2) = (index(&d, "gasbox.v_o2"), index(&d, "gasbox.v_h2"));
+    let i = &d.devices[o2].interlocks[0];
+    assert_eq!(i.commands, [DeviceCommand::Open]);
+    assert_eq!(
+        i.require,
+        [Condition::State {
+            device: h2,
+            state: ConditionState::Closed
+        }]
+    );
+    assert_eq!(i.reason, "H2 valve must be closed");
+    assert!(i.overridable, "by default");
+    assert!(i.blocks(DeviceCommand::Open) && !i.blocks(DeviceCommand::Close));
+
+    // A short name and a full name find the same device; with no reason,
+    // one is made.
+    let i = &d.devices[h2].interlocks[0];
+    assert_eq!(
+        i.require,
+        [Condition::State {
+            device: o2,
+            state: ConditionState::Closed
+        }]
+    );
+    assert_eq!(i.reason, "needs gasbox.v_o2 closed");
+}
+
+#[test]
+fn a_gate_valve_interlocks_both_ways_on_pressures_and_an_input() {
+    let bus = bus();
+    let d = load(&[
+        (
+            "chamber.v_gate",
+            r#"commands = ["valve.open"]
+require = [
+  { device = "g_chamber", below = 0.1 },
+  { device = "chamber.g_chamber", above = 1e-6, below = 10.0 },
+]"#,
+        ),
+        (
+            "chamber.v_gate",
+            r#"commands = ["valve.close"]
+require = [{ signal = "di_rf.arm_home", on = true }]
+override = false"#,
+        ),
+    ]);
+    let gate = &d.devices[index(&d, "chamber.v_gate")];
+    let gauge = index(&d, "chamber.g_chamber");
+    assert_eq!(gate.interlocks.len(), 2);
+    let open = &gate.interlocks[0];
+    assert_eq!(
+        open.require,
+        [
+            Condition::Pressure {
+                device: gauge,
+                above: None,
+                below: Some(0.1)
+            },
+            Condition::Pressure {
+                device: gauge,
+                above: Some(1e-6),
+                below: Some(10.0)
+            },
+        ]
+    );
+    assert_eq!(
+        open.reason,
+        "needs chamber.g_chamber below 0.1 Torr, chamber.g_chamber between 0.000001 and 10 Torr"
+    );
+    let close = &gate.interlocks[1];
+    assert_eq!(close.commands, [DeviceCommand::Close]);
+    assert_eq!(
+        close.require,
+        [Condition::Signal {
+            signal: bus.signal("di_rf.arm_home").unwrap(),
+            on: true
+        }]
+    );
+    assert!(!close.overridable);
+    assert_eq!(close.reason, "needs di_rf.arm_home on");
+}
+
+#[test]
+fn every_interlockable_command_of_every_kind_loads() {
+    let d = load(&[
+        (
+            "chamber.pins",
+            r#"commands = ["two_position.actuate", "two_position.return"]
+require = [{ device = "v_gate", state = "open" }]"#,
+        ),
+        (
+            "chamber.tmp",
+            r#"commands = ["turbo.start"]
+require = [{ device = "g_chamber", below = 1.0 }, { device = "pins", state = "rest" }]"#,
+        ),
+        (
+            "chamber.rf",
+            r#"commands = ["rf.on"]
+require = [{ device = "tmp", state = "at_speed" }, { device = "gasbox.mfc_o2", state = "controlling" }]"#,
+        ),
+        (
+            "gasbox.mfc_o2",
+            r#"commands = ["mfc.set_flow"]
+require = [{ device = "v_o2", state = "open" }, { device = "chamber.rf", state = "off" }]"#,
+        ),
+        (
+            "gasbox.v_o2",
+            r#"commands = ["valve.close"]
+require = [{ device = "mfc_o2", state = "idle" }, { device = "chamber.tmp", state = "stopped" }, { device = "chamber.rf", state = "on" }, { device = "chamber.pins", state = "actuated" }]"#,
+        ),
+    ]);
+    let commands = |name: &str| d.devices[index(&d, name)].interlocks[0].commands.clone();
+    assert_eq!(
+        commands("chamber.pins"),
+        [DeviceCommand::Actuate, DeviceCommand::Return]
+    );
+    assert_eq!(commands("chamber.tmp"), [DeviceCommand::Start]);
+    assert_eq!(commands("chamber.rf"), [DeviceCommand::RfOn]);
+    assert!(matches!(
+        commands("gasbox.mfc_o2")[..],
+        [DeviceCommand::SetFlow(_)]
+    ));
+    assert_eq!(commands("gasbox.v_o2"), [DeviceCommand::Close]);
+}
+
+/// The reason begins `device `<name>`, interlock <n>` and names the key.
+#[test]
+fn bad_interlocks_say_what_is_wrong() {
+    let o2 = "gasbox.v_o2";
+    let h2_closed = r#"require = [{ device = "v_h2", state = "closed" }]"#;
+    let open = r#"commands = ["valve.open"]"#;
+    let with = |require: &str| format!("{open}\nrequire = [{require}]");
+    let cases: Vec<(&str, String, &str)> = vec![
+        // The commands.
+        (o2, h2_closed.into(), "key `commands`: missing"),
+        (
+            o2,
+            format!("commands = []\n{h2_closed}"),
+            "key `commands`: empty",
+        ),
+        (
+            o2,
+            format!("commands = [\"valve.shut\"]\n{h2_closed}"),
+            "there is no command `valve.shut`",
+        ),
+        (
+            o2,
+            format!("commands = [\"turbo.start\"]\n{h2_closed}"),
+            "`turbo.start` is not a command of this device",
+        ),
+        (
+            o2,
+            format!("commands = [\"valve.reset\"]\n{h2_closed}"),
+            "`valve.reset` cannot be interlocked",
+        ),
+        (
+            "chamber.tmp",
+            "commands = [\"turbo.stop\"]\nrequire = [{ device = \"v_gate\", state = \"closed\" }]"
+                .into(),
+            "`turbo.stop` cannot be interlocked",
+        ),
+        (
+            "chamber.rf",
+            "commands = [\"rf.off\"]\nrequire = [{ device = \"v_gate\", state = \"closed\" }]"
+                .into(),
+            "`rf.off` cannot be interlocked",
+        ),
+        (
+            "chamber.rf",
+            "commands = [\"rf.set_power\"]\nrequire = [{ device = \"v_gate\", state = \"closed\" }]"
+                .into(),
+            "`rf.set_power` cannot be interlocked",
+        ),
+        (
+            o2,
+            format!("commands = [\"valve.open\", \"valve.open\"]\n{h2_closed}"),
+            "`valve.open` is named twice",
+        ),
+        // The conditions.
+        (o2, open.into(), "key `require`: missing"),
+        (o2, with(""), "key `require`: empty"),
+        (
+            o2,
+            with(&["{ device = \"v_h2\", state = \"closed\" }"; 9].join(", ")),
+            "at most 8",
+        ),
+        (
+            o2,
+            with("{ state = \"closed\" }"),
+            "condition 1, key `device`: missing",
+        ),
+        (
+            o2,
+            with("{ device = \"v_h2\", signal = \"di.ch1\", on = true }"),
+            "`device` and `signal` are both given",
+        ),
+        (
+            o2,
+            with("{ device = \"v_n2\", state = \"closed\" }"),
+            "there is no device `v_n2`",
+        ),
+        (
+            o2,
+            with("{ device = \"v_gate\", state = \"closed\" }"),
+            "full name, `<system>.v_gate`",
+        ),
+        (
+            o2,
+            with("{ device = \"v_o2\", state = \"closed\" }"),
+            "`v_o2` is this device",
+        ),
+        (
+            o2,
+            with("{ device = \"v_h2\" }"),
+            "key `state`: missing; use \"open\" or \"closed\"",
+        ),
+        (
+            o2,
+            with("{ device = \"v_h2\", state = \"opening\" }"),
+            "`opening` is not a state of `v_h2`",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.tmp\", state = \"closed\" }"),
+            "use \"stopped\" or \"at_speed\"",
+        ),
+        (
+            o2,
+            with("{ device = \"v_h2\", below = 1.0 }"),
+            "`v_h2` is not a gauge; name a `state`",
+        ),
+        (
+            o2,
+            with("{ device = \"v_h2\", state = \"closed\", on = true }"),
+            "key `on`: applies only to a `signal`",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.g_chamber\", state = \"ok\" }"),
+            "is a gauge; use `below` or `above`",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.g_chamber\" }"),
+            "key `below`: missing",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.g_chamber\", below = nan }"),
+            "key `below`: must be a finite number",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.g_chamber\", above = 1.0, below = 0.1 }"),
+            "key `above`: 1 must be below `below` (0.1)",
+        ),
+        (
+            o2,
+            with("{ signal = \"di.nope\", on = true }"),
+            "there is no signal `di.nope`",
+        ),
+        (
+            o2,
+            with("{ signal = \"do.ch3\", on = true }"),
+            "`do.ch3` is not a digital input",
+        ),
+        (
+            o2,
+            with("{ signal = \"ai.ch1.value\", on = true }"),
+            "`ai.ch1.value` is not a digital input",
+        ),
+        (o2, with("{ signal = \"di.ch1\" }"), "key `on`: missing"),
+        (
+            o2,
+            with("{ signal = \"di.ch1\", on = true, state = \"closed\" }"),
+            "key `state`: does not apply to a signal",
+        ),
+        // The rest.
+        (
+            o2,
+            format!("{open}\n{h2_closed}\nreason = \"  \""),
+            "key `reason`: empty",
+        ),
+        (
+            "chamber.g_chamber",
+            format!("{open}\n{h2_closed}"),
+            "key `interlock`: this device has no commands",
+        ),
+    ];
+    for (device, text, expected) in &cases {
+        let p = problem(&[(device, text)]);
+        assert!(
+            p.starts_with(&format!("device `{device}`")),
+            "{text}\n -> {p}"
+        );
+        assert!(
+            p.contains(expected),
+            "{text}\n -> {p}\n expected: {expected}"
+        );
+    }
+}
+
+#[test]
+fn the_first_bad_interlock_and_condition_are_named() {
+    let ok = r#"commands = ["valve.open"]
+require = [{ device = "v_h2", state = "closed" }]"#;
+    let bad = r#"commands = ["valve.close"]
+require = [{ device = "v_h2", state = "closed" }, { device = "v_h2", state = "shut" }]"#;
+    let p = problem(&[("gasbox.v_o2", ok), ("gasbox.v_o2", bad)]);
+    assert!(
+        p.starts_with("device `gasbox.v_o2`, interlock 2, condition 2, key `state`"),
+        "{p}"
+    );
+}
+
+#[test]
+fn a_device_can_have_at_most_16_interlocks() {
+    let one = r#"commands = ["valve.open"]
+require = [{ device = "v_h2", state = "closed" }]"#;
+    let p = problem(&vec![("gasbox.v_o2", one); 17]);
+    assert!(
+        p.contains("17 interlocks; a device can have at most 16"),
+        "{p}"
+    );
+    load(&vec![("gasbox.v_o2", one); 16]);
+}
+
+#[test]
+fn unknown_interlock_and_condition_keys_are_errors() {
+    for text in [
+        "commands = [\"valve.open\"]\nrequire = [{ device = \"v_h2\", state = \"closed\" }]\nwhen = 1",
+        "commands = [\"valve.open\"]\nrequire = [{ device = \"v_h2\", is = \"closed\" }]",
+    ] {
+        let p = problem(&[("gasbox.v_o2", text)]);
+        assert!(p.contains("unknown field"), "{p}");
+    }
+}

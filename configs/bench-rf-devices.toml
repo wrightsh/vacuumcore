@@ -28,3 +28,11 @@ deviation_ms = 1000
 reflected_limit_w = 100.0
 reflected_ms = 500
 # input_filter_ms = 50
+
+# An interlock to try on the bench (Goal 6): uncomment it, and rf.on
+# is refused until di.ch1 is on. Play di.ch1 from the Maintenance tab
+# with do.ch1. The tests uncomment it to check it loads.
+# [[device.interlock]]
+# commands = ["rf.on"]
+# require = [{ signal = "di.ch1", on = true }]
+# reason = "di.ch1 must be on"

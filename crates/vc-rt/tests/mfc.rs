@@ -4,6 +4,8 @@
 
 #![allow(clippy::unwrap_used)] // test helpers
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -229,4 +231,17 @@ fn bus_loss_zeroes_the_setpoint_and_faults_a_flowing_mfc() {
     r.plugged.store(true, Ordering::Relaxed);
     r.steps(5);
     assert_eq!(r.wire(), 0, "and it comes back zero");
+}
+
+// Interlocks (Goal 6): a flow is blocked, Flow off never is.
+
+#[test]
+fn the_bench_mfc_interlock_blocks_a_flow_and_never_zero() {
+    common::interlock_blocks_and_releases(
+        BENCH_MFC_CONFIG,
+        &common::with_bench_interlock(BENCH_MFC_DEVICES),
+        "di.ch8",
+        DeviceCommand::SetFlow(100.0),
+        DeviceCommand::SetFlow(0.0),
+    );
 }

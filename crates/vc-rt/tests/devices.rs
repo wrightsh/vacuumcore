@@ -3,6 +3,8 @@
 
 #![allow(clippy::unwrap_used)] // test helpers
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -609,4 +611,53 @@ fn a_full_outcome_ring_is_counted_and_control_goes_on() {
     assert_eq!(r.raw("do.ch2"), 1);
     r.step(&[]);
     assert_eq!(r.snap.outcomes_lost, 3, "the count is carried");
+}
+
+// Interlocks (Goal 6): the bench valve with its commented interlock, and a
+// two-position device, which can be interlocked in both directions.
+
+#[test]
+fn the_bench_valve_interlock_blocks_open_and_never_close() {
+    common::interlock_blocks_and_releases(
+        BENCH_CONFIG,
+        &common::with_bench_interlock(BENCH_DEVICES),
+        "di.ch8",
+        DeviceCommand::Open,
+        DeviceCommand::Close,
+    );
+}
+
+/// Either direction can be interlocked; with only Actuate interlocked,
+/// Return is never blocked, and the other way round.
+#[test]
+fn a_two_position_device_can_be_interlocked_either_way() {
+    for (blocked, safe, id) in [
+        (
+            DeviceCommand::Actuate,
+            DeviceCommand::Return,
+            "two_position.actuate",
+        ),
+        (
+            DeviceCommand::Return,
+            DeviceCommand::Actuate,
+            "two_position.return",
+        ),
+    ] {
+        let text = format!(
+            r#"
+[[device]]
+name = "pins"
+type = "two_position"
+output = "do.ch4"
+actuated_travel_ms = 100
+rest_travel_ms = 100
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["{id}"]
+require = [{{ signal = "di.ch8", on = true }}]
+"#
+        );
+        common::interlock_blocks_and_releases(BENCH_CONFIG, &text, "di.ch8", blocked, safe);
+    }
 }

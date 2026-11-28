@@ -72,6 +72,8 @@ pub enum Body {
         command: Option<CommandId>,
         value: Option<f32>,
         result: RecordResult,
+        /// Why the gateway sent it itself (`logout`), for its own requests.
+        cause: Option<&'static str>,
     },
     Session {
         user: String,
@@ -81,6 +83,14 @@ pub enum Body {
     },
     /// An `access.toml` entry that lowers a level, written at startup.
     Policy(Lowering),
+    /// What of a device's interlocks can be bypassed, and by whom, written
+    /// at startup (Goal 6): an interlock that cannot be overridden, or an
+    /// override level other than the default.
+    InterlockPolicy {
+        device: String,
+        key: String,
+        detail: String,
+    },
     /// The application closed.
     Shutdown,
     /// Entries that could not be kept.
@@ -94,6 +104,9 @@ pub fn result_text(result: &RecordResult) -> String {
         RecordResult::Denied(Denial::Unknown) => "denied: unknown".to_owned(),
         RecordResult::Denied(Denial::QueueFull) => "denied: queue full".to_owned(),
         RecordResult::Denied(Denial::Refused(reason)) => format!("refused: {reason}"),
+        RecordResult::Denied(Denial::Interlocked(reason)) => {
+            format!("refused: interlocked: {reason}")
+        }
         RecordResult::Sent { .. } => "sent".to_owned(),
         RecordResult::Done(outcome) => match outcome.result {
             CommandResult::Applied => "applied".to_owned(),
@@ -124,8 +137,12 @@ impl Entry {
                 command,
                 value,
                 result,
+                cause,
             } => {
                 put("kind", json!("command"));
+                if let Some(cause) = cause {
+                    put("cause", json!(cause));
+                }
                 put("seq", json!(seq));
                 put("user", json!(user));
                 put("level", json!(level.name()));
@@ -163,6 +180,17 @@ impl Entry {
                 put("from", json!(l.from.name()));
                 put("level", json!(l.level.name()));
                 put("reason", json!(l.reason));
+            }
+            Body::InterlockPolicy {
+                device,
+                key,
+                detail,
+            } => {
+                put("kind", json!("policy"));
+                put("source", json!(self.source));
+                put("scope", json!(format!("device.\"{device}\"")));
+                put("key", json!(key));
+                put("detail", json!(detail));
             }
             Body::Shutdown => {
                 put("kind", json!("shutdown"));

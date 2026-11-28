@@ -8,6 +8,7 @@ use vc_device::{
     ValveConfig,
 };
 
+use crate::interlocks::{self, RawInterlock, ResolvedInterlock};
 use crate::{Direction, Error, ResolvedBus, SignalKind};
 
 /// What a device is, with its state machine configuration and the indices
@@ -81,9 +82,16 @@ pub struct ResolvedDevice {
     /// Unique within its system.
     pub name: String,
     pub spec: DeviceSpec,
+    /// What blocks its commands (Goal 6), in file order.
+    pub interlocks: Vec<ResolvedInterlock>,
 }
 
 impl ResolvedDevice {
+    /// The kind of device this is.
+    pub fn kind(&self) -> vc_api::DeviceKind {
+        interlocks::kind_of(&self.spec)
+    }
+
     /// `<system>.<name>`, or just `<name>` for a device with no system.
     /// Unique across the file.
     pub fn full_name(&self) -> String {
@@ -265,6 +273,9 @@ struct RawDevice {
     regulation: Option<String>,
     regulation_output: Option<String>,
     regulation_load_level: Option<String>,
+    // every type with commands
+    #[serde(default)]
+    interlock: Vec<RawInterlock>,
 }
 
 impl RawDevice {
@@ -994,7 +1005,9 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
         });
     }
     let declared = !raw.system.is_empty();
-    for d in raw.device {
+    let mut raw_interlocks = Vec::new();
+    for mut d in raw.device {
+        raw_interlocks.push(std::mem::take(&mut d.interlock));
         if d.name.is_empty() || d.name.contains('.') {
             return Err(format!(
                 "device `{}`: a device name must be non-empty and contain no `.`",
@@ -1228,7 +1241,13 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             system: d.system,
             name: d.name,
             spec,
+            interlocks: Vec::new(),
         });
+    }
+    // Interlocks last: a condition can name a device further down.
+    for (index, raw) in raw_interlocks.iter().enumerate() {
+        let resolved = interlocks::resolve(&out.devices, index, raw, bus)?;
+        out.devices[index].interlocks = resolved;
     }
     Ok(out)
 }

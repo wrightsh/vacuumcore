@@ -336,3 +336,91 @@ fn the_example_file_loads_on_the_demo_tool() {
     assert!(p.lowerings().is_empty());
     assert_eq!(p.idle_logout(), Duration::from_secs(15 * 60));
 }
+
+// The interlock override commands (Goal 6 step 6.4, D67).
+
+#[test]
+fn the_override_commands_default_to_service_on_each_device_that_can_be_overridden() {
+    let p = load("").unwrap();
+    for name in ["gasbox.v_o2", "gasbox.v_h2", "chamber.v_gate"] {
+        for cmd in ["interlock.override", "interlock.release"] {
+            assert_eq!(
+                p.required(id(cmd), device(name)),
+                Level::Service,
+                "{cmd} {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_override_level_is_set_per_device_by_exact_id_or_interlock_star() {
+    let p = load(
+        r#"
+[device."gasbox.v_o2"]
+"interlock.override" = "engineer"
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        p.required(id("interlock.override"), device("gasbox.v_o2")),
+        Level::Engineer
+    );
+    assert_eq!(
+        p.required(id("interlock.release"), device("gasbox.v_o2")),
+        Level::Service
+    );
+    assert_eq!(
+        p.required(id("interlock.override"), device("gasbox.v_h2")),
+        Level::Service
+    );
+
+    let p = load("[system.gasbox]\n\"interlock.*\" = \"admin\"\n").unwrap();
+    for cmd in ["interlock.override", "interlock.release"] {
+        assert_eq!(p.required(id(cmd), device("gasbox.v_h2")), Level::Admin);
+        assert_eq!(
+            p.required(id(cmd), device("chamber.v_gate")),
+            Level::Service
+        );
+    }
+}
+
+#[test]
+fn a_kind_star_does_not_reach_the_override_commands() {
+    let p = load("[commands]\n\"valve.*\" = \"engineer\"\n").unwrap();
+    assert_eq!(
+        p.required(id("valve.open"), device("gasbox.v_o2")),
+        Level::Engineer
+    );
+    assert_eq!(
+        p.required(id("interlock.override"), device("gasbox.v_o2")),
+        Level::Service
+    );
+}
+
+#[test]
+fn lowering_the_override_needs_a_reason() {
+    let (line, problem) = error("\n[commands]\n\"interlock.override\" = \"operator\"\n");
+    assert_eq!(line, Some(3));
+    assert!(problem.contains("lowers interlock.override"), "{problem}");
+    let p = load(
+        "[commands]\n\"interlock.override\" = { level = \"operator\", lower = \"operators run the gas box\" }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        p.required(id("interlock.override"), device("gasbox.v_o2")),
+        Level::Operator
+    );
+    assert_eq!(p.lowerings().len(), 1);
+}
+
+#[test]
+fn a_device_with_nothing_to_override_has_no_override_command() {
+    let (line, problem) =
+        error("[device.\"gasbox.v_ar\"]\n\"interlock.override\" = \"engineer\"\n");
+    assert_eq!(line, Some(2));
+    assert!(
+        problem.contains("is not a command of device gasbox.v_ar"),
+        "{problem}"
+    );
+}

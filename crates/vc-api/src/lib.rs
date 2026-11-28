@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod device;
+pub mod interlock;
 mod io;
 pub mod local;
 mod outcome;
@@ -16,11 +17,13 @@ pub mod registry;
 pub mod toggle;
 
 pub use device::{
-    DeviceCommand, DeviceDescription, DeviceId, DeviceKind, DeviceStatus, SystemDescription,
+    DeviceCommand, DeviceDescription, DeviceId, DeviceKind, DeviceStatus, InterlockDescription,
+    SystemDescription,
 };
+pub use interlock::{ConditionState, InterlockStatus};
 pub use io::{
-    Command, Direction, IoDescription, SignalDescription, SignalId, SignalKind, SlaveDescription,
-    Snapshot,
+    Command, Direction, InterlockAction, IoDescription, SignalDescription, SignalId, SignalKind,
+    SlaveDescription, Snapshot,
 };
 pub use outcome::{CommandResult, Discard, Outcome, OutcomeSink, RejectReason, Request};
 pub use registry::{CommandId, CommandSpec, Level, id_of, spec, specs};

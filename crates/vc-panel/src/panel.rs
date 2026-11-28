@@ -11,8 +11,8 @@ use egui::{
     ScrollArea, Sense, Slider, Ui, Vec2, WidgetInfo,
 };
 use vc_api::{
-    BusState, Command, DeviceId, Direction, IoDescription, OutputMode, SignalDescription, SignalId,
-    SignalKind, SlaveState, Snapshot, toggle,
+    BusState, Command, DeviceId, Direction, InterlockAction, IoDescription, OutputMode,
+    SignalDescription, SignalId, SignalKind, SlaveState, Snapshot, toggle,
 };
 
 use vc_gateway::{Denial, Gateway, Session, Tab};
@@ -44,6 +44,8 @@ pub struct Panel {
     outbox: Vec<Command>,
     /// Why each command is not allowed now, from [`Panel::set_access`].
     access: Access,
+    /// The device whose interlock override waits for a second click.
+    confirm_override: Option<usize>,
 }
 
 /// Why each command the panel can send is not allowed now; `None` where
@@ -51,8 +53,13 @@ pub struct Panel {
 /// device's own state disables a device command.
 #[derive(Debug, Default)]
 struct Access {
-    /// Per device, per command in its list.
+    /// Per device, per command in its list. A flow is checked above zero,
+    /// where an interlock can block it.
     devices: Vec<Vec<Option<String>>>,
+    /// Per device: Flow off, a flow of zero, which no interlock blocks.
+    flow_off: Vec<Option<String>>,
+    /// Per device: Override, then Release (Goal 6).
+    latch: Vec<[Option<String>; 2]>,
     /// Per signal.
     set_digital: Vec<Option<String>>,
     toggle: Vec<Option<String>>,
@@ -62,6 +69,11 @@ struct Access {
 impl Access {
     fn device(&self, device: usize, command: usize) -> Option<&str> {
         self.devices.get(device)?.get(command)?.as_deref()
+    }
+
+    fn latch(&self, device: usize, action: InterlockAction) -> Option<&str> {
+        let n = usize::from(action == InterlockAction::Release);
+        self.latch.get(device)?.get(n)?.as_deref()
     }
 
     fn signal(list: &[Option<String>], signal: usize) -> Option<&str> {
@@ -93,6 +105,7 @@ impl Panel {
             notice: None,
             outbox: Vec::new(),
             access: Access::default(),
+            confirm_override: None,
         }
     }
 
@@ -111,12 +124,36 @@ impl Panel {
                     info.commands
                         .iter()
                         .map(|c| {
+                            let command = match c {
+                                vc_api::DeviceCommand::SetFlow(_) => {
+                                    vc_api::DeviceCommand::SetFlow(1.0)
+                                }
+                                other => *other,
+                            };
                             check(&Command::Device {
                                 device: device(n),
-                                command: *c,
+                                command,
                             })
                         })
                         .collect()
+                })
+                .collect(),
+            flow_off: (0..d.devices.len())
+                .map(|n| {
+                    check(&Command::Device {
+                        device: device(n),
+                        command: vc_api::DeviceCommand::SetFlow(0.0),
+                    })
+                })
+                .collect(),
+            latch: (0..d.devices.len())
+                .map(|n| {
+                    [InterlockAction::Override, InterlockAction::Release].map(|action| {
+                        check(&Command::Interlock {
+                            device: device(n),
+                            action,
+                        })
+                    })
                 })
                 .collect(),
             set_digital: (0..d.signals.len())
@@ -258,10 +295,18 @@ impl Panel {
         ui.add_space(6.0);
         ui.label(RichText::new("Devices").heading());
         let mut commands = Vec::new();
+        let mut latches = Vec::new();
         grid(
             ui,
             ("devices", 0),
-            &["Device", "State", "Timing", "Last", "Commands"],
+            &[
+                "Device",
+                "State",
+                "Timing",
+                "Last",
+                "Commands",
+                "Interlocks",
+            ],
             |ui| {
                 for (n, info) in self.description.devices.iter().enumerate() {
                     let Some(status) = self.snapshot.devices.get(n) else {
@@ -342,8 +387,14 @@ impl Panel {
                                     vc_api::DeviceStatus::Mfc(s)
                                         if s.state == vc_device::MfcState::Idle
                                 );
+                                let off_ok = match self.access.devices.is_empty() {
+                                    true => enabled,
+                                    false => {
+                                        self.access.flow_off.get(n).is_none_or(Option::is_none)
+                                    }
+                                };
                                 let off = Button::new("Flow off");
-                                if ui.add_enabled(enabled && !idle, off).clicked()
+                                if ui.add_enabled(off_ok && !idle, off).clicked()
                                     && let Ok(id) = u16::try_from(n)
                                 {
                                     commands
@@ -352,6 +403,16 @@ impl Panel {
                             }
                         }
                     });
+                    if let Some(latch) = interlock_cell(
+                        ui,
+                        n,
+                        info,
+                        &self.snapshot,
+                        &self.access,
+                        &mut self.confirm_override,
+                    ) {
+                        latches.push(latch);
+                    }
                     ui.end_row();
                 }
             },
@@ -359,8 +420,77 @@ impl Panel {
         for (device, command) in commands {
             self.device_command(device, command);
         }
+        for (device, action) in latches {
+            self.send(Command::Interlock { device, action });
+        }
     }
+}
 
+/// The Interlocks cell of device `n`: what does not hold, whether it is
+/// overridden, and Override (with a second click to confirm) or Release.
+/// Returns a latch command to send.
+fn interlock_cell(
+    ui: &mut Ui,
+    n: usize,
+    info: &vc_api::DeviceDescription,
+    snapshot: &Snapshot,
+    access: &Access,
+    confirm_override: &mut Option<usize>,
+) -> Option<(DeviceId, InterlockAction)> {
+    if info.interlocks.is_empty() {
+        ui.label("");
+        return None;
+    }
+    let status = snapshot.interlocks.get(n).copied().unwrap_or_default();
+    let id = DeviceId(u16::try_from(n).ok()?);
+    let mut out = None;
+    ui.vertical(|ui| {
+        let unmet: Vec<&str> = info
+            .interlocks
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| status.is_unmet(*k))
+            .map(|(_, i)| i.reason.as_str())
+            .collect();
+        if unmet.is_empty() {
+            ui.label("all met");
+        } else {
+            ui.label(format!("not met: {}", unmet.join("; ")));
+        }
+        if !info.can_override() {
+            return;
+        }
+        let action = if status.overridden {
+            ui.colored_label(ui.visuals().warn_fg_color, "overridden");
+            InterlockAction::Release
+        } else {
+            InterlockAction::Override
+        };
+        let reason = access.latch(n, action).map(str::to_owned);
+        let confirming = *confirm_override == Some(n);
+        let label = match (action, confirming) {
+            (InterlockAction::Release, _) => "Release",
+            (InterlockAction::Override, false) => "Override",
+            (InterlockAction::Override, true) => "Confirm override",
+        };
+        let mut response = ui.add_enabled(reason.is_none(), Button::new(label));
+        if let Some(reason) = &reason {
+            response = response.on_disabled_hover_text(reason);
+        }
+        if response.clicked() {
+            match (action, confirming) {
+                (InterlockAction::Override, false) => *confirm_override = Some(n),
+                _ => {
+                    *confirm_override = None;
+                    out = Some((id, action));
+                }
+            }
+        }
+    });
+    out
+}
+
+impl Panel {
     /// Command an analog output, in engineering units.
     pub fn set_analog(&mut self, signal: SignalId, value: f32) {
         if let Some(setpoint) = self.setpoints.get_mut(signal.index()) {
@@ -1556,5 +1686,58 @@ mod tests {
             .collect();
         assert_eq!(ids, [Some("mfc.set_flow")], "{records:?}");
         assert_eq!(h.state().snapshot.rejected_commands, 0);
+    }
+
+    /// The demo tool's interlocks in the device rows: what does not hold,
+    /// and Override with a second click to confirm (Goal 6).
+    #[test]
+    fn override_in_the_device_rows_takes_a_second_click() {
+        use vc_config::{DEMO_BUS, DEMO_DEVICES};
+        let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
+        let devices = vc_config::resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
+        let (client, core) = local::link(vc_io::describe_with_devices(&bus, &devices), 64);
+        let runner = vc_rt::spawn_with_devices(
+            SimBackend::new(&bus, true),
+            &bus,
+            &devices,
+            core,
+            RunnerConfig::for_bus(&bus),
+        )
+        .unwrap();
+        let app = BenchApp::new(client, Some(runner), "sim".into(), RATE_HZ);
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1600.0, 3000.0))
+            .build_ui_state(|ui, app: &mut BenchApp| app.show(ui), app);
+        let h2 = devices
+            .devices
+            .iter()
+            .position(|d| d.full_name() == "gasbox.v_h2")
+            .unwrap();
+        let o2 = h2 - 1;
+        assert_eq!(devices.devices[o2].full_name(), "gasbox.v_o2");
+        settle(&mut h, |s| {
+            matches!(s.devices[h2], vc_api::DeviceStatus::Valve(v) if v.state == vc_device::ValveState::Closed)
+                && s.interlocks.iter().all(|i| i.unmet == 0)
+        });
+        h.state_mut().panel.device_command(
+            DeviceId(u16::try_from(h2).unwrap()),
+            vc_api::DeviceCommand::Open,
+        );
+        settle(&mut h, |s| s.interlocks[o2].unmet == 1);
+        h.get_by_label("not met: H2 valve must be closed");
+        // The first of the three devices that can be overridden is the
+        // gate valve; oxygen is the second.
+        let overrides: Vec<_> = h.get_all_by_label("Override").collect();
+        assert_eq!(overrides.len(), 3);
+        overrides[1].click();
+        drop(overrides);
+        h.step();
+        h.step();
+        assert!(!h.state().panel.snapshot.interlocks[o2].overridden);
+        h.get_by_label("Confirm override").click();
+        settle(&mut h, |s| s.interlocks[o2].overridden);
+        h.get_by_label("overridden");
+        h.get_by_label("Release").click();
+        settle(&mut h, |s| !s.interlocks[o2].overridden);
     }
 }

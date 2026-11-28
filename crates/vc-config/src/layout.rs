@@ -431,7 +431,7 @@ mod tests {
     #[test]
     fn a_system_left_out_is_a_plain_grid() {
         let layout = resolve_layout("l.toml", &chamber(""), &demo()).unwrap();
-        assert_eq!(layout.systems[1].devices.len(), 4);
+        assert_eq!(layout.systems[1].devices.len(), 5);
         assert!(layout.warnings.is_empty());
     }
 
@@ -454,17 +454,25 @@ mod tests {
     #[test]
     fn a_device_moved_to_another_system_keeps_the_layout_loading() {
         let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
-        let moved = DEMO_DEVICES.replacen(
-            "name = \"v_gate\"\nsystem = \"chamber\"",
-            "name = \"v_gate\"\nsystem = \"gasbox\"",
-            1,
-        );
+        // Its interlock's gauge is then in another system, so it needs
+        // the gauge's full name.
+        let moved = DEMO_DEVICES
+            .replacen(
+                "name = \"v_gate\"\nsystem = \"chamber\"",
+                "name = \"v_gate\"\nsystem = \"gasbox\"",
+                1,
+            )
+            .replacen(
+                "device = \"g_chamber\"",
+                "device = \"chamber.g_chamber\"",
+                1,
+            );
         let devices = resolve_devices("devices.toml", &moved, &bus).unwrap();
         let layout = resolve_layout("layout.toml", DEMO_LAYOUT, &devices).unwrap();
         assert_eq!(layout.systems[0].devices.len(), 4);
         assert_eq!(
             layout.systems[1].devices.len(),
-            5,
+            6,
             "drawn in its new system"
         );
         assert_eq!(layout.warnings.len(), 2, "{:?}", layout.warnings);

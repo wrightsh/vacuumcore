@@ -4,6 +4,8 @@
 
 #![allow(clippy::unwrap_used)] // test helpers
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -240,4 +242,17 @@ fn all_off_stops_it_and_bus_loss_faults_it_with_the_output_off() {
         (TurboState::Fault, Some(TurboFault::IoInvalid))
     );
     assert!(!r.start_on(), "off even with hold");
+}
+
+// Interlocks (Goal 6): Start is blocked, Stop never is.
+
+#[test]
+fn the_bench_turbo_interlock_blocks_start_and_never_stop() {
+    common::interlock_blocks_and_releases(
+        BENCH_CONFIG,
+        &common::with_bench_interlock(BENCH_TURBO_DEVICES),
+        "di.ch8",
+        DeviceCommand::Start,
+        DeviceCommand::Stop,
+    );
 }

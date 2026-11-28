@@ -102,7 +102,7 @@ name = "v_h2"
 system = "gasbox"
 type = "valve"
 normally = "closed"
-output = "do.ch8"
+output = "do_h2.ch1"
 open_travel_ms = 250
 close_travel_ms = 250
 on_fault = "off"
@@ -140,7 +140,7 @@ Keys of an interlock:
 |---|---|---|
 | `commands` | required | Registry ids of this device's own kind (`valve.open`). Each must be interlockable (below) |
 | `require` | required | One or more conditions; all must hold |
-| `reason` | optional | Text for the screen and the log. Without it, one is made from the conditions: `gasbox.v_h2 not closed` |
+| `reason` | optional | Text for the screen and the log. Without it, one is made from the conditions: `needs gasbox.v_o2 closed` |
 | `override` | optional, default `true` | `false`: the override button does not bypass this interlock |
 
 Conditions:
@@ -164,7 +164,8 @@ Conditions:
 - Interlocks may point at each other (O₂ and H₂). That is not a loop: each
   is a check made when a command arrives.
 
-A file is refused, with the line, for: an unknown device, signal, state, or
+A file is refused, with a message naming the device, the interlock and
+condition by number, and the key, for: an unknown device, signal, state, or
 command; a command of another kind; a command that cannot be interlocked;
 a device naming itself; a state condition on a gauge or a pressure condition
 on anything else; a signal that is not a digital input; `above` not below
@@ -330,8 +331,9 @@ The check order becomes: resolve, level, state, **interlock**.
 
 ### Demo tool
 
-- `gasbox.v_h2` on `do.ch8`, with travel times like `v_o2`, and the O₂/H₂
-  pair above.
+- `gasbox.v_h2` on `do_h2.ch1`, a second EL2008 at the end of the bus, so
+  `do.ch8` stays free for the raw I/O on Maintenance; travel times like
+  `v_o2`, and the O₂/H₂ pair above.
 - `chamber.v_gate`: open needs `g_chamber` below 0.1 Torr; close needs
   `di_rf.ch5`, renamed `arm_home` in `bus.toml`, on, and cannot be
   overridden. `--sim-force` sets the input and holds the gauge, so every
@@ -342,8 +344,8 @@ The check order becomes: resolve, level, state, **interlock**.
 ### Tests
 
 - Device file: the demo tool's interlocks resolve; one test per bad file in the
-  list above, each naming the line and the key; interlock keys refused
-  outside `[[device.interlock]]`.
+  list above, each naming the device, the interlock, and the key;
+  unknown keys in an interlock or a condition refused.
 - API: every kind's `interlockable` and `condition_states` match the
   tables; no kind lists Reset, a stop, or an off as interlockable.
 - Cyclic task: each condition form met and not met; a fault, invalid I/O,
@@ -362,29 +364,160 @@ The check order becomes: resolve, level, state, **interlock**.
 
 ## Steps
 
-- [ ] **6.1 Decisions and this document.** D64 to D68; the roadmap
+- [x] **6.1 Decisions and this document.** D64 to D68; the roadmap
   renumbered; forward references in AGENTS.md, `docs/architecture.md`, and
   `docs/target-setup.md` follow it.
   *Check:* this document leaves nothing open.
-- [ ] **6.2 Device file.** `[[device.interlock]]` parsed, checked, and
+  *Result (2026-11-27):* settled with the user, including the per-kind
+  tables (D66), and merged in PR #20.
+- [x] **6.2 Device file.** `[[device.interlock]]` parsed, checked, and
   resolved in `vc-config`; `interlockable` and `condition_states` in
   `vc-api`; the demo tool's `v_h2`, `arm_home`, and interlocks.
   *Check:* the device-file and API tests; every existing test passes.
-- [ ] **6.3 The check in the cyclic task.** The fixed table, the check
+  *Result (2026-11-27):* `crates/vc-api/src/interlock.rs` (five tests)
+  and `crates/vc-config/src/interlocks.rs`, with eight tests in
+  `crates/vc-config/tests/interlocks.rs` on the demo bus; `cargo xtask ci`
+  clean. As built:
+  - `vc-api` has `ConditionState`, `DeviceKind::interlockable`,
+    `condition_states`, `condition_state(name)`, and `command_with_id`
+    (a registry id to this kind's command), and the limits
+    `MAX_INTERLOCKS` (16) and `MAX_CONDITIONS` (8). `vc-config` now
+    depends on `vc-api` to read them; there is no cycle, since `vc-api`
+    depends only on `vc-device`.
+  - `ResolvedDevice` has `interlocks: Vec<ResolvedInterlock>` (commands,
+    conditions, reason, overridable) and `kind()`. `Condition` is
+    `State`, `Pressure` (`above`, `below`), or `Signal`. Interlocks are
+    resolved after every device, so a condition can name one further down.
+  - Messages name the device, the interlock and condition by number, and
+    the key (``device `gasbox.v_o2`, interlock 2, condition 2, key
+    `state` ``), like the rest of the device file; not a line, as first
+    written here.
+  - A made reason reads `needs gasbox.v_o2 closed, chamber.g_chamber
+    below 0.1 Torr`. A short name that exists only in another system is
+    refused with a hint to use `<system>.<name>`.
+  - Demo tool: `v_h2` is on a second EL2008, `do_h2`, at the end of the
+    bus, because `do.ch8` was the last free output and the Maintenance
+    tests toggle it. `di_rf.ch5` is renamed `arm_home` and held on by the
+    simulator. Moving `v_gate` to another system in the operator and
+    layout tests now also gives its gauge's full name.
+- [x] **6.3 The check in the cyclic task.** The fixed table, the check
   before a device takes a command, `Interlocked` outcomes,
   `Snapshot::interlocks`.
   *Check:* the cyclic-task tests above, `no_alloc` included.
-- [ ] **6.4 Override.** `Command::Interlock`, the registry ids, the latch,
+  *Result (2026-11-27):* eight tests in `crates/vc-rt/tests/interlocks.rs`
+  on the demo tool, three more in `crates/vc-api/src/interlock.rs`, and
+  `a_cycle_with_interlocks_does_not_allocate` in `no_alloc`; `cargo xtask
+  ci` clean. As built:
+  - Each task device keeps its `ResolvedInterlock`s from the device file,
+    copied once at startup and only read in the cycle. The limits of 16 and
+    8 bound them; there is no separate table format.
+  - The check is in the device loop, just before each device steps: a
+    pending command that an interlock names is dropped with
+    `Rejected(Interlocked)` (new `RejectReason`, text `interlocked`) and
+    counted in `rejected_commands`. `SetFlow` is checked only above zero;
+    not a number is still the device's own refusal.
+  - `vc-api` decides whether a condition holds: `ConditionState::holds`
+    and `interlock::pressure_holds`. A signal condition reads the input's
+    raw level and its validity, as the snapshot does.
+  - `Snapshot::interlocks` has one `InterlockStatus` per device: `unmet`,
+    a bit per interlock, and `overridden` (always false until 6.4).
+    While process data is missing, every interlock counts as unmet.
+  - Found while testing: a valve with travel times and no switches is
+    `Closing` for its travel time after startup, so `closed` does not hold
+    until then. A lost bus does not fault it: with its output off it is
+    still taken to be closed once process data is back. A snapshot taken
+    before the first cycle shows every device in its initial state, so the
+    gateway's first check can pass where the task then refuses; the task
+    decides.
+  - Timing is measured on the target in 6.8.
+- [x] **6.4 Override.** `Command::Interlock`, the registry ids, the latch,
   clearing on release, All off, and bus loss; `access.toml` accepts the
   new ids and `interlock.*`.
   *Check:* the latch tests; the `access.toml` tests for the new ids.
-- [ ] **6.5 Gateway and log.** `Denial::Interlocked`, the release on a
+  *Result (2026-11-27):* six latch tests added to
+  `crates/vc-rt/tests/interlocks.rs` (fourteen in all), five in
+  `crates/vc-gateway/tests/access.rs`, and the registry's `id_of` test;
+  `cargo xtask ci` clean. As built:
+  - `Command::Interlock { device, action }` with `InterlockAction::Override`
+    or `Release`. The registry has `interlock.override` and
+    `interlock.release` (`registry::INTERLOCK_OVERRIDE`, `…_RELEASE`) with
+    a new `Target::Interlock`, at Service.
+  - `DeviceDescription` carries `interlocks: Vec<InterlockDescription>`
+    (commands, reason, overridable) and `can_override()`. `id_of` gives the
+    override ids only for a device that can be overridden; for any other
+    the gateway answers "unknown command or target", and the cyclic task
+    `Rejected(NothingToOverride)` (new `RejectReason`).
+  - The latch is a flag on each task device. Override and Release are
+    applied in the cycle they arrive, and both may be repeated; neither
+    moves the device. All off clears every latch, and so does a lost bus
+    (`BUS_LOSS_CYCLES`); a shorter glitch does not. Without process data
+    the latch cannot be set (`NotExchanging`), like any other command.
+  - `InterlockStatus::overridden` shows the latch; `unmet` still shows
+    the interlocks that do not hold, so the screen can show what is
+    bypassed.
+  - `access.toml`: the two ids apply to each device that can be
+    overridden, by exact id, `interlock.*`, or `*.override`; `valve.*`
+    does not reach them. An entry for a device with nothing to override is
+    an error. `configs/access/access.example.toml` gives an example.
+  - Releasing on a level drop is the gateway's, in 6.5.
+- [x] **6.5 Gateway and log.** `Denial::Interlocked`, the release on a
   level drop, `cause`, the `policy` entries.
   *Check:* the gateway and log tests.
-- [ ] **6.6 Screens.** Tray section, confirmation, icon badge, header
+  *Result (2026-11-27):* eight tests in
+  `crates/vc-gateway/tests/interlocks.rs` against a real cyclic task on
+  the demo tool; `cargo xtask ci` clean. As built:
+  - The check order is resolve, level, state, interlock.
+    `Denial::Interlocked(reason)` reads "Interlocked: H2 valve must be
+    closed" and is logged as `refused: interlocked: <reason>`. The gateway
+    decides it from the snapshot's `unmet` bits and `overridden` flag with
+    the same rule as the task. The reasons are leaked once when the
+    gateway is made, so `Denial` stays `Copy`.
+  - `Gateway::session_changed(&session, cause)` releases every override
+    the new level could not have set, including one sent but not yet in
+    the snapshot. `vc-operator` calls it at login, logout, and
+    auto-logout; `vc-bench` at login and logout. The releases skip the
+    level check and are recorded with the new session's user and level.
+  - `Record::cause` and the log's `cause` key (`login`, `logout`,
+    `auto-logout`) appear only on the gateway's own requests.
+  - At startup, `Body::InterlockPolicy` entries (`kind` `policy`, with
+    `scope`, `key`, and `detail`) list each interlock that cannot be
+    overridden and each device whose override level is not the default.
+    The Datalog tab shows the detail. Other raised levels are still not
+    logged, as in Goal 5.
+- [x] **6.6 Screens.** Tray section, confirmation, icon badge, header
   indicator, Maintenance list, `vc-bench` panel, the three tokens.
   *Check:* the application tests; checked on screen.
-- [ ] **6.7 The add-device skill.** A new section in
+  *Result (2026-11-27):* checked on screen by the operator. Six operator
+  tests (both themes where it matters) and one panel test; `cargo xtask
+  ci` clean. As built:
+  - Tray: an Interlocks section with one row per interlock, `Met: …` or
+    `Not met: …` (the latter in `interlock.blocked`), then `Blocks Open`
+    and `; cannot be overridden` where so. An interlock on Close or Return
+    adds "All off, a fault, or a lost bus still moves it: not a safety
+    function". Then "Interlocks overridden" (in `interlock.overridden`)
+    and Override or Release, enabled by `gateway.check`. A blocked
+    command's hover says "Interlocked: <reason>". The setpoint button of an
+    MFC is checked as a flow above zero; Flow off on its own.
+  - Override opens a modal, "Override interlocks?", listing each
+    interlock as `Bypassed (met|not met): …` or `Still checked: …`, with
+    Override interlocks and Cancel. Release is sent at once.
+  - Canvas: a badge on the icon's top-left corner, opposite the "assumed"
+    ring: a hollow square in `interlock.blocked` while any interlock does
+    not hold, a filled disc in `interlock.overridden` while overridden
+    (the override wins). The icon's accessible label gains
+    `(interlocked)` or `(interlock overridden)`.
+  - Header: "Interlock overridden: gasbox.v_o2", or "N interlocks
+    overridden", left of All off on every tab; clicking it opens the
+    device on Manual.
+  - Maintenance: "Interlocks in the device file", collapsed, one line per
+    interlock. The panel's device rows (Maintenance and `vc-bench`) have an
+    Interlocks column: `all met` or `not met: …`, `overridden`, and
+    Override, which becomes "Confirm override" for a second click, or
+    Release.
+  - Tokens: `color.interlock.blocked` (`{text.secondary}`),
+    `color.interlock.overridden` (`{warning.text}` dark, `{log.denied}`
+    light, for contrast on `panel.sunken`), `size.interlock_badge` (14).
+- [x] **6.7 The add-device skill.** A new section in
   `.claude/skills/add-device/SKILL.md`, written from what 6.2 to 6.6
   built: a new kind fills in `interlockable` and `condition_states` (the
   rule above, with the valve exception for two-way actuators); asks the
@@ -395,6 +528,34 @@ The check order becomes: resolve, level, state, **interlock**.
   file. Also the step-0 question list and the checklist of files.
   *Check:* walking the skill against one existing kind (the turbo pump)
   finds every place this goal touched.
+  *Result (2026-11-27):* a new section 6, "Interlocks", in
+  `.claude/skills/add-device/SKILL.md` (later sections renumbered), the
+  interlock questions in step 0 (always reviewed with the user, as
+  tables), the decision and the bench check. Walked against the turbo
+  pump, it finds each place this goal touched for a kind: its arms in
+  `interlockable`, `condition_states`, and `ConditionState::holds` with
+  their names, the `vc-api` table tests and `KINDS`, `kind_of` in
+  `vc-config`, and its rows in `crates/vc-config/tests/interlocks.rs`
+  (in `DEVICES`, the every-kind test, a state named by another device,
+  `turbo.stop` refused, and its states in a message). The four places
+  that hold the "zero is off" rule and the tray's `towards_rest` list do
+  not apply to it, and the skill says when they do. Everything else Goal 6
+  built is generic. The three things the skill asks of a new kind that the
+  existing kinds lacked were then added for them, at the user's request:
+  - Each bench device file (`bench-devices.toml`, `bench-mfc-devices.toml`,
+    `bench-turbo-devices.toml`, `bench-rf-devices.toml`) ends with a
+    commented interlock to try on the bench, on a spare input: `di.ch8`,
+    played by `relay.ch4`, or `di.ch1`, played by `do.ch1`, for the RF
+    generator, whose file uses `di.ch5` to `di.ch8`.
+  - `crates/vc-rt/tests/common/mod.rs` has `with_bench_interlock` (it
+    uncomments that block, so the tests prove it loads) and
+    `interlock_blocks_and_releases`. Each kind's own test file calls it:
+    valve Open (never Close), MFC a flow (never zero), turbo Start (never
+    Stop), RF on (never RF off), and a two-position device both ways, in
+    `tests/devices.rs`, since it has no bench file of its own.
+  - The valve, MFC, turbo, and RF `no_alloc` cases run with the bench
+    interlock and a stretch where it blocks a command. The two-position
+    device has no case of its own; the valve's covers its machine.
 - [ ] **6.8 On the target.** `configs/bench-interlock-devices.toml`; the
   acceptance criteria; timing. Results into `docs/target-setup.md`.
   *Check:* the acceptance criteria below.
@@ -412,7 +573,7 @@ Interlocks:
 - With the arm-home input off, Close on the gate valve is disabled, and
   Override does not enable it (`override = false`). All off still closes it.
 - A device file with an interlock on `valve.reset` or `turbo.stop` stops
-  startup with a message naming the line.
+  startup with a message naming the device, the interlock, and the key.
 
 Override:
 

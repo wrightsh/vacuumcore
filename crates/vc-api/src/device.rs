@@ -125,6 +125,44 @@ pub struct DeviceDescription {
     /// Lowest and highest value for a command that takes one, such as
     /// `SetFlow`; `None` for a device with no such command.
     pub range: Option<(f32, f32)>,
+    /// What blocks its commands (Goal 6), in device-file order: bit `n` of
+    /// [`InterlockStatus::unmet`](crate::InterlockStatus) is interlock `n`.
+    pub interlocks: Vec<InterlockDescription>,
+}
+
+impl DeviceDescription {
+    /// The device has an interlock its override bypasses, so
+    /// `interlock.override` and `interlock.release` apply to it.
+    pub fn can_override(&self) -> bool {
+        self.interlocks.iter().any(|i| i.overridable)
+    }
+}
+
+/// One interlock of a device, for the screens and the gateway.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InterlockDescription {
+    /// The device's commands it blocks; a value command has a placeholder
+    /// value and stands for every value above zero.
+    pub commands: Vec<DeviceCommand>,
+    /// The device file's reason, or one made from the conditions.
+    pub reason: String,
+    /// The device's override bypasses it.
+    pub overridable: bool,
+}
+
+impl InterlockDescription {
+    /// It blocks `command`. `SetFlow` is blocked only above zero.
+    pub fn blocks(&self, command: DeviceCommand) -> bool {
+        if let DeviceCommand::SetFlow(v) = command
+            && v.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
+        {
+            return false;
+        }
+        let variant = std::mem::discriminant(&command);
+        self.commands
+            .iter()
+            .any(|c| std::mem::discriminant(c) == variant)
+    }
 }
 
 /// A named group of devices. It has no behaviour until Goal 6.

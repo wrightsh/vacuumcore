@@ -2,7 +2,7 @@
 //! theme. State shows in shape as well as colour.
 
 use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
-use vc_api::{DeviceDescription, DeviceKind, DeviceStatus};
+use vc_api::{DeviceDescription, DeviceKind, DeviceStatus, InterlockStatus};
 use vc_device::{GaugeState, MfcState, RfState, TurboState, TwoPositionState, ValveState};
 use vc_theme::Theme;
 
@@ -347,5 +347,67 @@ mod tests {
         assert_eq!(turn(v, 90), Vec2::new(0.0, 1.0));
         assert_eq!(turn(v, 180), Vec2::new(-1.0, 0.0));
         assert_eq!(turn(v, 270), Vec2::new(0.0, -1.0));
+    }
+}
+
+/// The interlock mark on a device's icon (Goal 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    /// An interlock does not hold, so a command of this device is blocked:
+    /// a hollow square.
+    Blocked,
+    /// The device's interlocks are overridden: a filled circle.
+    Overridden,
+}
+
+impl Badge {
+    /// For the icon's accessible label.
+    pub fn text(self) -> &'static str {
+        match self {
+            Badge::Blocked => "interlocked",
+            Badge::Overridden => "interlock overridden",
+        }
+    }
+}
+
+/// The badge for a device's interlocks, if it has one. An override wins:
+/// it is the one to notice.
+pub fn interlock_badge(status: Option<InterlockStatus>) -> Option<Badge> {
+    let status = status?;
+    if status.overridden {
+        Some(Badge::Overridden)
+    } else if status.unmet != 0 {
+        Some(Badge::Blocked)
+    } else {
+        None
+    }
+}
+
+/// Paint `badge` on the top-left corner of the icon in `hit`, opposite the
+/// "assumed" marker. Shape as well as colour: a square for blocked, a disc
+/// for overridden.
+pub fn paint_interlock_badge(painter: &Painter, hit: Rect, badge: Badge, theme: &Theme) {
+    let size = theme.size.interlock_badge;
+    let center = hit.left_top();
+    let stroke_width = theme.size.focus_width;
+    match badge {
+        Badge::Blocked => {
+            let square = Rect::from_center_size(center, Vec2::splat(size));
+            painter.rect_filled(square, theme.radius.s, theme.color.viewport.background);
+            painter.rect_stroke(
+                square,
+                theme.radius.s,
+                Stroke::new(stroke_width, theme.color.interlock.blocked),
+                StrokeKind::Inside,
+            );
+        }
+        Badge::Overridden => {
+            painter.circle_filled(center, size / 2.0, theme.color.interlock.overridden);
+            painter.circle_stroke(
+                center,
+                size / 2.0,
+                Stroke::new(theme.size.border_width, theme.color.viewport.background),
+            );
+        }
     }
 }

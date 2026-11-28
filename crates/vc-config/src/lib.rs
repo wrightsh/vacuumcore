@@ -14,6 +14,7 @@ mod bus;
 mod catalogue;
 mod devices;
 mod error;
+mod interlocks;
 mod layout;
 mod scale;
 
@@ -28,6 +29,7 @@ pub use devices::{
     DeviceSpec, RF_STATUS_INPUTS, ResolvedDevice, ResolvedDevices, ResolvedSystem, resolve_devices,
 };
 pub use error::Error;
+pub use interlocks::{Condition, ResolvedInterlock};
 pub use layout::{Cell, Placement, ResolvedLayout, Shape, SystemLayout, ValueSide, resolve_layout};
 pub use scale::Scale;
 
