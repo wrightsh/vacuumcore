@@ -14,6 +14,7 @@ mod bus;
 mod catalogue;
 mod devices;
 mod error;
+mod interlocks;
 mod layout;
 mod scale;
 
@@ -28,6 +29,7 @@ pub use devices::{
     DeviceSpec, RF_STATUS_INPUTS, ResolvedDevice, ResolvedDevices, ResolvedSystem, resolve_devices,
 };
 pub use error::Error;
+pub use interlocks::{Condition, ResolvedInterlock};
 pub use layout::{Cell, Placement, ResolvedLayout, Shape, SystemLayout, ValueSide, resolve_layout};
 pub use scale::Scale;
 
@@ -52,6 +54,11 @@ pub const BENCH_TURBO_DEVICES: &str = include_str!("../../../configs/bench-turbo
 pub const BENCH_RF_CONFIG: &str = include_str!("../../../configs/bench-rf.toml");
 /// An RF generator on the bench, played by the loopback wires and relays.
 pub const BENCH_RF_DEVICES: &str = include_str!("../../../configs/bench-rf-devices.toml");
+
+/// Software interlocks on the bench (Goal 6 step 6.8): two valves that
+/// block each other, and a gate valve on a played gauge and arm switch.
+pub const BENCH_INTERLOCK_DEVICES: &str =
+    include_str!("../../../configs/bench-interlock-devices.toml");
 
 /// The demo tool, which runs on the simulator with no other files.
 pub const DEMO_BUS: &str = include_str!("../../../configs/demo-tool/bus.toml");

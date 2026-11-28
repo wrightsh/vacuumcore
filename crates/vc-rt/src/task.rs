@@ -1,8 +1,12 @@
 use vc_api::{
     Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceKind, DeviceStatus, Discard,
-    Outcome, OutcomeSink, OutputMode, RejectReason, Request, SignalId, Snapshot, toggle,
+    InterlockAction, InterlockStatus, Outcome, OutcomeSink, OutputMode, RejectReason, Request,
+    SignalId, Snapshot, interlock::pressure_holds, toggle,
 };
-use vc_config::{DeviceSpec, Direction, ResolvedBus, ResolvedDevices, Scale, SignalKind};
+use vc_config::{
+    Condition, DeviceSpec, Direction, ResolvedBus, ResolvedDevices, ResolvedInterlock, Scale,
+    SignalKind,
+};
 use vc_device::{
     BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs,
     Turbo, TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve,
@@ -62,6 +66,12 @@ struct Device {
     pending_seq: Option<u32>,
     /// The raw value of each output the device last asked for.
     raw: [i32; OUTPUTS],
+    /// What blocks its commands (Goal 6). Allocated at startup; the cycle
+    /// only reads it.
+    interlocks: Box<[ResolvedInterlock]>,
+    /// The override latch (D67): interlocks that can be overridden are not
+    /// checked. All off and a lost bus clear it.
+    overridden: bool,
 }
 
 fn scale_of(bus: &ResolvedBus, signal: usize) -> Option<Scale> {
@@ -88,6 +98,8 @@ impl Device {
             pending: Pending::Nothing,
             pending_seq: None,
             raw: [0; OUTPUTS],
+            interlocks: Box::default(),
+            overridden: false,
         }
     }
 
@@ -191,6 +203,7 @@ impl Device {
     /// The outputs go off now; the machine follows at its next step.
     fn all_off(&mut self) {
         self.pending = Pending::AllOff;
+        self.overridden = false;
         match &mut self.machine {
             Machine::TwoPosition(m) => m.clear_output(),
             Machine::Valve(m) => m.clear_output(),
@@ -503,7 +516,10 @@ impl<B: IoBackend> CyclicTask<B> {
             devices: devices
                 .devices
                 .iter()
-                .map(|d| Device::new(&d.spec, bus))
+                .map(|d| Device {
+                    interlocks: d.interlocks.clone().into(),
+                    ..Device::new(&d.spec, bus)
+                })
                 .collect(),
         }
     }
@@ -551,6 +567,7 @@ impl<B: IoBackend> CyclicTask<B> {
                 self.exchanged = false;
                 self.bus_lost = true;
                 self.signals.iter_mut().for_each(Signal::all_off);
+                self.devices.iter_mut().for_each(|d| d.overridden = false);
                 self.bus_losses += 1;
             }
         }
@@ -564,14 +581,35 @@ impl<B: IoBackend> CyclicTask<B> {
         // their outputs then stay as they were. A lost bus faults them.
         if bus.wkc_ok || self.bus_lost {
             let (signals, image) = (&self.signals, &self.image);
-            let input_ok = |slot: usize| {
-                let fault = |f: &usize| image.get(*f) != Some(&0);
-                signals
-                    .get(slot)
-                    .is_some_and(|s| bus.wkc_ok && !s.fault.iter().any(fault))
-            };
-            for device in self.devices.iter_mut() {
-                let valid = device.inputs.iter().flatten().all(|slot| input_ok(*slot));
+            let input_ok = |slot: usize| input_valid(signals, image, slot, bus.wkc_ok);
+            for n in 0..self.devices.len() {
+                // Interlocks are checked just before the device takes its
+                // command, against the others as they are now: those
+                // earlier in the loop have already stepped this cycle, so
+                // two commands in one cycle cannot both pass (D65).
+                if let Pending::Command(command) = self.devices[n].pending
+                    && blocked(&self.devices, n, command, now, &input_ok, image)
+                {
+                    let device = &mut self.devices[n];
+                    device.pending = Pending::Nothing;
+                    self.rejected += 1;
+                    if let Some(seq) = device.pending_seq.take() {
+                        let result = CommandResult::Rejected(RejectReason::Interlocked);
+                        let outcome = Outcome {
+                            seq,
+                            cycle: self.cycle,
+                            result,
+                        };
+                        report(outcomes, &mut self.outcomes_lost, outcome);
+                    }
+                }
+                let device = &mut self.devices[n];
+                // Without process data nothing a device reads is valid,
+                // including a device with no inputs at all (a valve with
+                // travel times), so a lost bus faults every device and its
+                // outputs stay off when the bus comes back.
+                let valid =
+                    bus.wkc_ok && device.inputs.iter().flatten().all(|slot| input_ok(*slot));
                 let rejected = device.step(now, image, valid, !bus.wkc_ok);
                 if rejected {
                     self.rejected += 1;
@@ -614,6 +652,25 @@ impl<B: IoBackend> CyclicTask<B> {
         snapshot.outcomes_lost = self.outcomes_lost;
         for (status, device) in snapshot.devices.iter_mut().zip(&self.devices) {
             *status = device.status(now);
+        }
+        let input_ok = |slot: usize| input_valid(&self.signals, &self.image, slot, bus.wkc_ok);
+        for (n, status) in snapshot.interlocks.iter_mut().enumerate() {
+            let mut unmet = 0u16;
+            if let Some(device) = self.devices.get(n) {
+                for (k, interlock) in device.interlocks.iter().enumerate() {
+                    // Without process data nothing is known to hold, even
+                    // a state inferred from travel time. Commands are
+                    // refused then anyway (`NotExchanging`).
+                    if !bus.wkc_ok || !holds(&self.devices, interlock, now, &input_ok, &self.image)
+                    {
+                        unmet |= 1 << k;
+                    }
+                }
+            }
+            *status = InterlockStatus {
+                unmet,
+                overridden: self.devices.get(n).is_some_and(|d| d.overridden),
+            };
         }
         snapshot.bus_losses = self.bus_losses;
         snapshot.bus = bus;
@@ -684,6 +741,7 @@ impl<B: IoBackend> CyclicTask<B> {
                 .device_command(device, command, request.seq)
                 .err()
                 .map(Err),
+            Command::Interlock { device, action } => Some(self.interlock(device, action)),
         };
         let Some(result) = result else { return };
         let result = match result {
@@ -719,6 +777,19 @@ impl<B: IoBackend> CyclicTask<B> {
         }
         d.pending = Pending::Command(command);
         d.pending_seq = Some(seq);
+        Ok(())
+    }
+
+    /// Set or clear device `device`'s override latch.
+    fn interlock(&mut self, device: DeviceId, action: InterlockAction) -> Result<(), RejectReason> {
+        let d = self
+            .devices
+            .get_mut(device.index())
+            .ok_or(RejectReason::UnknownTarget)?;
+        if !d.interlocks.iter().any(|i| i.overridable) {
+            return Err(RejectReason::NothingToOverride);
+        }
+        d.overridden = action == InterlockAction::Override;
         Ok(())
     }
 
@@ -786,6 +857,70 @@ impl<B: IoBackend> CyclicTask<B> {
 }
 
 /// Push `outcome`, or count it as lost if there is no room. Never waits.
+/// A digital or analog input can be trusted: process data came back and
+/// none of its fault bits is set. A fault slot that does not exist counts
+/// as set.
+fn input_valid(signals: &[Signal], image: &[i32], slot: usize, wkc_ok: bool) -> bool {
+    let fault = |f: &usize| image.get(*f) != Some(&0);
+    signals
+        .get(slot)
+        .is_some_and(|s| wkc_ok && !s.fault.iter().any(fault))
+}
+
+/// Every condition of `interlock` holds, with the devices as they are now.
+fn holds(
+    devices: &[Device],
+    interlock: &ResolvedInterlock,
+    now: BusTime,
+    input_ok: &impl Fn(usize) -> bool,
+    image: &[i32],
+) -> bool {
+    interlock.require.iter().all(|c| match *c {
+        Condition::State { device, state } => devices
+            .get(device)
+            .is_some_and(|d| state.holds(&d.status(now))),
+        Condition::Pressure {
+            device,
+            above,
+            below,
+        } => devices.get(device).is_some_and(|d| match d.status(now) {
+            DeviceStatus::Gauge(g) => pressure_holds(&g, above, below),
+            _ => false,
+        }),
+        Condition::Signal { signal, on } => {
+            input_ok(signal) && image.get(signal).is_some_and(|raw| (*raw != 0) == on)
+        }
+    })
+}
+
+/// An interlock of device `n` blocks `command`: it names the command, one
+/// of its conditions does not hold, and the device's override does not
+/// bypass it. `SetFlow` is blocked only above
+/// zero, since zero is off.
+fn blocked(
+    devices: &[Device],
+    n: usize,
+    command: DeviceCommand,
+    now: BusTime,
+    input_ok: &impl Fn(usize) -> bool,
+    image: &[i32],
+) -> bool {
+    // Zero, below zero (clamped to zero), and not a number (refused by
+    // the device) are never blocked.
+    let above_zero = |v: f32| v.partial_cmp(&0.0) == Some(std::cmp::Ordering::Greater);
+    if let DeviceCommand::SetFlow(v) = command
+        && !above_zero(v)
+    {
+        return false;
+    }
+    devices.get(n).is_some_and(|d| {
+        d.interlocks.iter().any(|i| {
+            let bypassed = d.overridden && i.overridable;
+            !bypassed && i.blocks(command) && !holds(devices, i, now, input_ok, image)
+        })
+    })
+}
+
 fn report(outcomes: &mut impl OutcomeSink, lost: &mut u64, outcome: Outcome) {
     if !outcomes.push(outcome) {
         *lost += 1;

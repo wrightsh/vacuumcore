@@ -1,6 +1,6 @@
 use crate::{
     BusState, CycleStats, DeviceCommand, DeviceDescription, DeviceId, DeviceStatus, OutputMode,
-    SlaveState, SystemDescription,
+    SlaveState, SystemDescription, interlock::InterlockStatus,
 };
 
 /// A signal on the bus: an index into [`IoDescription::signals`] and into
@@ -103,6 +103,22 @@ pub enum Command {
         device: DeviceId,
         command: DeviceCommand,
     },
+    /// Set or clear a device's interlock override (Goal 6, D67). While it
+    /// is set, the device's interlocks that can be overridden are not
+    /// checked. Rejected if the device has none, or process data is not
+    /// being exchanged. All off and a lost bus clear it. The device's
+    /// state machine never sees it.
+    Interlock {
+        device: DeviceId,
+        action: InterlockAction,
+    },
+}
+
+/// What [`Command::Interlock`] does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterlockAction {
+    Override,
+    Release,
 }
 
 /// The state of the I/O at the end of one cycle, published every cycle.
@@ -136,6 +152,10 @@ pub struct Snapshot {
     pub bus: BusState,
     /// One status per device, indexed like [`IoDescription::devices`].
     pub devices: Box<[DeviceStatus]>,
+    /// Which of each device's interlocks do not hold, indexed like
+    /// `devices`. For the screens: the check before a command is made
+    /// again in the cyclic task and is what decides.
+    pub interlocks: Box<[InterlockStatus]>,
     /// One element per slave, indexed like [`IoDescription::slaves`].
     /// A backend may refresh these less often than every cycle.
     pub slaves: Box<[SlaveState]>,
@@ -165,6 +185,7 @@ impl Snapshot {
             .iter()
             .map(|d| DeviceStatus::initial(d.kind))
             .collect();
+        s.interlocks = vec![InterlockStatus::default(); description.devices.len()].into();
         s
     }
 

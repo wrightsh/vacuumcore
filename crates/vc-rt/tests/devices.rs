@@ -3,6 +3,8 @@
 
 #![allow(clippy::unwrap_used)] // test helpers
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -56,9 +58,14 @@ struct Rig {
 
 /// The bench valve with `on_fault` set as given.
 fn rig(on_fault: &str) -> Rig {
-    let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
     let text = BENCH_DEVICES.replace("on_fault = \"off\"", &format!("on_fault = \"{on_fault}\""));
-    let devices = resolve_devices("devices.toml", &text, &bus).unwrap();
+    rig_text(&text)
+}
+
+/// One device, the first of `text`, on the bench.
+fn rig_text(text: &str) -> Rig {
+    let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
+    let devices = resolve_devices("devices.toml", text, &bus).unwrap();
     let description = describe_with_devices(&bus, &devices);
     let plugged = Arc::new(AtomicBool::new(true));
     let backend = Pullable {
@@ -609,4 +616,100 @@ fn a_full_outcome_ring_is_counted_and_control_goes_on() {
     assert_eq!(r.raw("do.ch2"), 1);
     r.step(&[]);
     assert_eq!(r.snap.outcomes_lost, 3, "the count is carried");
+}
+
+// Interlocks (Goal 6): the bench valve with its commented interlock, and a
+// two-position device, which can be interlocked in both directions.
+
+#[test]
+fn the_bench_valve_interlock_blocks_open_and_never_close() {
+    common::interlock_blocks_and_releases(
+        BENCH_CONFIG,
+        &common::with_bench_interlock(BENCH_DEVICES),
+        "di.ch8",
+        DeviceCommand::Open,
+        DeviceCommand::Close,
+    );
+}
+
+/// Either direction can be interlocked; with only Actuate interlocked,
+/// Return is never blocked, and the other way round.
+#[test]
+fn a_two_position_device_can_be_interlocked_either_way() {
+    for (blocked, safe, id) in [
+        (
+            DeviceCommand::Actuate,
+            DeviceCommand::Return,
+            "two_position.actuate",
+        ),
+        (
+            DeviceCommand::Return,
+            DeviceCommand::Actuate,
+            "two_position.return",
+        ),
+    ] {
+        let text = format!(
+            r#"
+[[device]]
+name = "pins"
+type = "two_position"
+output = "do.ch4"
+actuated_travel_ms = 100
+rest_travel_ms = 100
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["{id}"]
+require = [{{ signal = "di.ch8", on = true }}]
+"#
+        );
+        common::interlock_blocks_and_releases(BENCH_CONFIG, &text, "di.ch8", blocked, safe);
+    }
+}
+
+/// Found on the target in Goal 6 step 6.8: a valve with no switches has no
+/// inputs to go invalid, so a lost bus did not fault it, and when the
+/// cable was plugged back in its output came back on. It must fault like
+/// any other device and stay off until Reset and a new command.
+#[test]
+fn bus_loss_faults_a_valve_with_no_switches_and_its_output_stays_off() {
+    for on_fault in ["off", "on", "hold"] {
+        let mut r = rig_text(&format!(
+            r#"
+[[device]]
+name = "v_travel"
+type = "valve"
+normally = "closed"
+output = "do.ch1"
+open_travel_ms = 100
+close_travel_ms = 100
+on_fault = "{on_fault}"
+"#
+        ));
+        r.steps(20);
+        r.command(DeviceCommand::Open);
+        r.steps(20);
+        assert_eq!(r.valve().state, ValveState::Open);
+        assert_eq!(r.wire("do.ch1"), 1);
+
+        r.pull();
+        r.steps(5);
+        let v = r.valve();
+        assert_eq!(
+            (v.state, v.fault),
+            (ValveState::Fault, Some(ValveFault::IoInvalid)),
+            "{on_fault}"
+        );
+        assert_eq!(r.wire("do.ch1"), 0, "{on_fault}");
+
+        r.replug();
+        r.steps(10);
+        assert_eq!(r.valve().state, ValveState::Fault, "{on_fault}");
+        assert_eq!(r.raw("do.ch1"), 0, "{on_fault}: stays off");
+        assert_eq!(r.wire("do.ch1"), 0, "{on_fault}: stays off");
+        r.command(DeviceCommand::Reset);
+        r.steps(20);
+        assert_eq!(r.valve().state, ValveState::Closed, "{on_fault}");
+        assert_eq!(r.wire("do.ch1"), 0);
+    }
 }

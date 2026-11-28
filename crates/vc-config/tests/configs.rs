@@ -45,8 +45,16 @@ fn the_demo_tool_files_on_disk_resolve() {
         vc_config::resolve_layout("layout.toml", &read("layout.toml"), &devices).expect("layout");
     let titles: Vec<_> = devices.systems.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(titles, ["Chamber", "Gas box"]);
-    assert_eq!(devices.devices.len(), 9);
+    assert_eq!(devices.devices.len(), 10);
     assert!(layout.warnings.is_empty());
+    let interlocks = |name: &str| {
+        let d = devices.devices.iter().find(|d| d.full_name() == name);
+        d.expect("a demo device").interlocks.len()
+    };
+    assert_eq!(interlocks("chamber.v_gate"), 2);
+    assert_eq!(interlocks("gasbox.v_o2"), 1);
+    assert_eq!(interlocks("gasbox.v_h2"), 1);
+    assert_eq!(interlocks("gasbox.v_ar"), 0);
 }
 
 #[test]
@@ -162,6 +170,31 @@ fn the_bench_device_file_resolves_against_the_bench() {
     let devices = vc_config::resolve_devices("bench-devices.toml", &text, &bus).expect("resolves");
     assert_eq!(devices.devices.len(), 1);
     assert_eq!(devices.devices[0].name, "v1");
+}
+
+#[test]
+fn the_bench_interlock_file_resolves_against_the_bench() {
+    let bus = load("bench.toml");
+    let devices = vc_config::resolve_devices(
+        "bench-interlock-devices.toml",
+        vc_config::BENCH_INTERLOCK_DEVICES,
+        &bus,
+    )
+    .expect("resolves");
+    let found: Vec<_> = devices
+        .devices
+        .iter()
+        .map(|d| (d.full_name(), d.interlocks.len()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("gasbox.v_o2".to_owned(), 1),
+            ("gasbox.v_h2".to_owned(), 1),
+            ("chamber.g1".to_owned(), 0),
+            ("chamber.v_gate".to_owned(), 2),
+        ]
+    );
 }
 
 #[test]

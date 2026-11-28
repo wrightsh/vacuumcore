@@ -1,6 +1,6 @@
 use vc_api::{
-    DeviceCommand, DeviceDescription, DeviceId, DeviceKind, Direction, IoDescription,
-    SignalDescription, SignalId, SignalKind, SlaveDescription, SystemDescription,
+    DeviceCommand, DeviceDescription, DeviceId, DeviceKind, Direction, InterlockDescription,
+    IoDescription, SignalDescription, SignalId, SignalKind, SlaveDescription, SystemDescription,
 };
 use vc_config::{DeviceSpec, ResolvedBus, ResolvedDevices};
 
@@ -76,6 +76,15 @@ pub fn describe_with_devices(bus: &ResolvedBus, devices: &ResolvedDevices) -> Io
                         .into_iter()
                         .filter_map(|(role, s)| {
                             Some((role.to_owned(), SignalId(u16::try_from(s).ok()?)))
+                        })
+                        .collect(),
+                    interlocks: d
+                        .interlocks
+                        .iter()
+                        .map(|i| InterlockDescription {
+                            commands: i.commands.clone(),
+                            reason: i.reason.clone(),
+                            overridable: i.overridable,
                         })
                         .collect(),
                 }

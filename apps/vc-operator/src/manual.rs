@@ -63,6 +63,19 @@ impl Manual {
         self.selected.get(self.system).copied().flatten()
     }
 
+    /// Show `device`'s system and select it.
+    pub fn select(&mut self, description: &IoDescription, device: DeviceId) {
+        if let Some(n) = description
+            .systems
+            .iter()
+            .position(|s| s.devices.contains(&device))
+            && let Some(slot) = self.selected.get_mut(n)
+        {
+            self.system = n;
+            *slot = Some(device);
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -131,7 +144,11 @@ impl Manual {
                 Sense::click(),
             );
             let state = vc_panel::device_text(status).state;
-            let accessible = format!("{} {state}", info.name);
+            let badge = icons::interlock_badge(snapshot.interlocks.get(place.device).copied());
+            let accessible = match badge {
+                Some(badge) => format!("{} {state} ({})", info.name, badge.text()),
+                None => format!("{} {state}", info.name),
+            };
             response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &accessible));
             if response.clicked() {
                 selection = Some(id);
@@ -158,6 +175,9 @@ impl Manual {
                     icons::position_assumed(info),
                     theme,
                 ),
+            }
+            if let Some(badge) = badge {
+                icons::paint_interlock_badge(&painter, hit, badge, theme);
             }
             if selection == Some(id) {
                 icons::paint_selection(&painter, hit, theme);

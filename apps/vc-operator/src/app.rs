@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use eframe::egui::{self, Align, Button, DragValue, Layout, RadioButton, RichText, TextEdit, Ui};
-use vc_api::{Command, DeviceCommand, DeviceId, IoDescription, Snapshot};
+use vc_api::{Command, DeviceCommand, DeviceId, InterlockAction, IoDescription, Snapshot};
 use vc_config::ResolvedLayout;
 use vc_gateway::{Authenticator, Denial, Gateway, IdleLogout, Session, SessionEvent, Users};
 use vc_panel::{LoginDialog, LoginEvent, Panel, PressureDisplay};
@@ -166,6 +166,8 @@ pub struct OperatorApp {
     dialog: Option<(DialogPurpose, Receiver<Option<PathBuf>>)>,
     users: Arc<Users>,
     login: LoginDialog,
+    /// The device whose interlock override waits for confirmation.
+    confirm_override: Option<DeviceId>,
     settings_open: bool,
     pub(crate) settings_category: SettingsCategory,
     passwords: PasswordForm,
@@ -228,6 +230,7 @@ impl OperatorApp {
             dialog: None,
             users,
             login: LoginDialog::default(),
+            confirm_override: None,
             settings_open: false,
             settings_category: SettingsCategory::Login,
             passwords: PasswordForm::default(),
@@ -255,6 +258,8 @@ impl OperatorApp {
         self.session = session;
         self.gateway
             .session_event(&user, level, SessionEvent::Login, None);
+        // A lower login than before ends the overrides it could not set.
+        self.gateway.session_changed(&self.session, "login");
     }
 
     /// Back to nobody, at Viewer. Every tab stays open to look at; only
@@ -271,6 +276,8 @@ impl OperatorApp {
         }
         self.session = Session::nobody();
         self.passwords.clear();
+        // Overrides last at most as long as a session at their level (D67).
+        self.gateway.session_changed(&self.session, event.text());
     }
 
     /// All off, from the header. Allowed at every level.
@@ -458,12 +465,19 @@ impl OperatorApp {
 
         egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        let mut command: Option<(DeviceId, DeviceCommand)> = None;
+        let mut command: Option<Command> = None;
+        let mut confirm = None;
         let tab = Some(self.tab.access());
         let (gateway, session) = (&self.gateway, &self.session);
         let check = |device: DeviceId, command: DeviceCommand| {
             gateway
                 .check(session, tab, &Command::Device { device, command })
+                .err()
+                .map(|d| d.to_string())
+        };
+        let latch_check = |device: DeviceId, action: InterlockAction| {
+            gateway
+                .check(session, tab, &Command::Interlock { device, action })
                 .err()
                 .map(|d| d.to_string())
         };
@@ -482,8 +496,21 @@ impl OperatorApp {
                         &theme,
                         self.pressure,
                         &|c| check(device, c),
+                        &|a| latch_check(device, a),
                     );
-                    command = clicked.map(|c| (device, c));
+                    match clicked {
+                        Some(tray::Action::Device(c)) => {
+                            command = Some(Command::Device { device, command: c });
+                        }
+                        // Override is confirmed first (D67).
+                        Some(tray::Action::Latch(InterlockAction::Override)) => {
+                            confirm = Some(device);
+                        }
+                        Some(tray::Action::Latch(action)) => {
+                            command = Some(Command::Interlock { device, action });
+                        }
+                        None => {}
+                    }
                 });
         }
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
@@ -498,17 +525,19 @@ impl OperatorApp {
                 );
             }
             Tab::Alarms => {
-                command =
-                    self.alarms
-                        .show(ui, &self.description, &self.snapshot, &theme, &|device| {
-                            check(device, DeviceCommand::Reset)
-                        });
+                command = self
+                    .alarms
+                    .show(ui, &self.description, &self.snapshot, &theme, &|device| {
+                        check(device, DeviceCommand::Reset)
+                    })
+                    .map(|(device, command)| Command::Device { device, command });
             }
             Tab::Datalog => {
                 self.datalog.show(ui, gateway, &self.description, &theme);
             }
             Tab::Maintenance => {
                 lowerings(ui, gateway.policy());
+                interlock_list(ui, &self.description);
                 self.maintenance.refresh(gateway);
                 self.maintenance.set_access_from(gateway, session, tab);
                 self.maintenance.body(ui);
@@ -522,11 +551,22 @@ impl OperatorApp {
             self.maintenance
                 .flush(&mut self.gateway, &self.session, tab);
         }
-        if let Some((device, command)) = command {
-            match self
-                .gateway
-                .submit(&self.session, tab, Command::Device { device, command })
-            {
+        if confirm.is_some() {
+            self.confirm_override = confirm;
+        }
+        if let Some(device) = self.confirm_override
+            && let Some(confirmed) = self.override_dialog(ui.ctx(), device, &theme)
+        {
+            self.confirm_override = None;
+            if confirmed {
+                command = Some(Command::Interlock {
+                    device,
+                    action: InterlockAction::Override,
+                });
+            }
+        }
+        if let Some(command) = command {
+            match self.gateway.submit(&self.session, tab, command) {
                 Ok(_) => {}
                 Err(Denial::QueueFull) => {
                     self.notice = Some("command queue full; command dropped".to_owned());
@@ -565,8 +605,90 @@ impl OperatorApp {
                 if ui.button("All off").clicked() {
                     self.all_off();
                 }
+                self.override_indicator(ui);
             });
         });
+    }
+
+    /// "Interlock overridden: gasbox.v_o2" beside All off, on every tab,
+    /// while any override is on (D67). Clicking it shows the device.
+    fn override_indicator(&mut self, ui: &mut Ui) {
+        let overridden: Vec<usize> = (0..self.snapshot.interlocks.len())
+            .filter(|n| self.snapshot.interlocks[*n].overridden)
+            .collect();
+        let Some(first) = overridden.first().copied() else {
+            return;
+        };
+        let text = match overridden.len() {
+            1 => format!(
+                "Interlock overridden: {}",
+                self.description
+                    .devices
+                    .get(first)
+                    .map_or("?", |d| d.name.as_str())
+            ),
+            n => format!("{n} interlocks overridden"),
+        };
+        ui.separator();
+        let color = self.themes.theme().color.interlock.overridden;
+        let button = Button::new(RichText::new(text).color(color).strong());
+        if ui.add(button).clicked()
+            && let Ok(id) = u16::try_from(first)
+        {
+            self.tab = Tab::Manual;
+            self.manual.select(&self.description, DeviceId(id));
+        }
+    }
+
+    /// Ask before overriding `device`'s interlocks, naming each one it
+    /// bypasses. `Some(true)` to override, `Some(false)` to cancel, `None`
+    /// while it waits.
+    fn override_dialog(
+        &self,
+        ctx: &egui::Context,
+        device: DeviceId,
+        theme: &vc_theme::Theme,
+    ) -> Option<bool> {
+        let info = self.description.devices.get(device.index())?;
+        let status = self
+            .snapshot
+            .interlocks
+            .get(device.index())
+            .copied()
+            .unwrap_or_default();
+        let mut answer = None;
+        let modal = egui::Modal::new(egui::Id::unique("override interlocks")).show(ctx, |ui| {
+            ui.set_max_width(theme.size.tray_width);
+            ui.heading("Override interlocks?");
+            ui.label(format!(
+                "{} will accept the commands these interlocks block, whether they hold or not:",
+                info.name
+            ));
+            ui.add_space(theme.space.s);
+            for (k, interlock) in info.interlocks.iter().enumerate() {
+                let held = if status.is_unmet(k) { "not met" } else { "met" };
+                if interlock.overridable {
+                    ui.label(format!("Bypassed ({held}): {}", interlock.reason));
+                } else {
+                    ui.weak(format!("Still checked: {}", interlock.reason));
+                }
+            }
+            ui.add_space(theme.space.s);
+            ui.weak("It lasts until Release, All off, a lost bus, or logging out.");
+            ui.add_space(theme.space.m);
+            ui.horizontal(|ui| {
+                if ui.button("Override interlocks").clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && answer.is_none() {
+            answer = Some(false);
+        }
+        answer
     }
 
     /// Log in or Log out, and who is at the station.
@@ -929,6 +1051,37 @@ impl eframe::App for OperatorApp {
 
 /// The entries of the access file that lower a level, with their reasons
 /// (D56). Nothing when there are none.
+/// Every interlock of the tool, as the device file gives it (Goal 6).
+fn interlock_list(ui: &mut Ui, description: &IoDescription) {
+    if description.devices.iter().all(|d| d.interlocks.is_empty()) {
+        return;
+    }
+    egui::CollapsingHeader::new("Interlocks in the device file")
+        .default_open(false)
+        .show(ui, |ui| {
+            for d in &description.devices {
+                for interlock in &d.interlocks {
+                    let blocks: Vec<&str> = interlock
+                        .commands
+                        .iter()
+                        .map(|c| vc_api::registry::device_label(d.kind, *c))
+                        .collect();
+                    let can = if interlock.overridable {
+                        "can be overridden"
+                    } else {
+                        "cannot be overridden"
+                    };
+                    ui.label(format!(
+                        "{}: {} needs {} ({can})",
+                        d.name,
+                        blocks.join(", "),
+                        interlock.reason
+                    ));
+                }
+            }
+        });
+}
+
 fn lowerings(ui: &mut Ui, policy: &vc_gateway::Policy) {
     if policy.lowerings().is_empty() {
         return;
@@ -1113,11 +1266,19 @@ mod tests {
 
     #[test]
     fn a_device_moved_in_the_file_appears_under_the_other_system() {
-        let moved = vc_config::DEMO_DEVICES.replacen(
-            "name = \"v_gate\"\nsystem = \"chamber\"",
-            "name = \"v_gate\"\nsystem = \"gasbox\"",
-            1,
-        );
+        // Its interlock's gauge is then in another system, so it needs the
+        // gauge's full name.
+        let moved = vc_config::DEMO_DEVICES
+            .replacen(
+                "name = \"v_gate\"\nsystem = \"chamber\"",
+                "name = \"v_gate\"\nsystem = \"gasbox\"",
+                1,
+            )
+            .replacen(
+                "device = \"g_chamber\"",
+                "device = \"chamber.g_chamber\"",
+                1,
+            );
         let mut h = harness(demo_app(&moved));
         settle(&mut h, |a| a.snapshot.cycle > 0);
         h.get_by_label_contains("chamber.v_rough");
@@ -2236,5 +2397,154 @@ mod tests {
         settle(&mut h, |a| a.snapshot.cycle > 0);
         assert_eq!(h.state().themes.current_id(), "dark");
         h.get_by_label_contains("theme `neon` not applied");
+    }
+
+    // Interlocks (Goal 6 step 6.6).
+
+    fn valve_named(app: &OperatorApp, name: &str) -> Option<ValveState> {
+        let n = app
+            .description
+            .devices
+            .iter()
+            .position(|d| d.name == name)?;
+        match app.snapshot.devices.get(n) {
+            Some(DeviceStatus::Valve(v)) => Some(v.state),
+            _ => None,
+        }
+    }
+
+    /// The demo tool as `session`, on the gas box, with hydrogen open and
+    /// oxygen selected: oxygen's Open is interlocked.
+    fn hydrogen_open(session: Session, theme: &str) -> Harness<'static, OperatorApp> {
+        let mut h = demo_as(Session::login(vc_api::Level::Service), theme);
+        button(&h, "Gas box").click();
+        settle(&mut h, |a| {
+            valve_named(a, "gasbox.v_o2") == Some(ValveState::Closed)
+                && valve_named(a, "gasbox.v_h2") == Some(ValveState::Closed)
+        });
+        h.get_by_label("gasbox.v_h2 Closed").click();
+        steps(&mut h, 2);
+        button(&h, "Open").click();
+        settle(&mut h, |a| {
+            valve_named(a, "gasbox.v_h2") == Some(ValveState::Open)
+        });
+        h.state_mut().log_in(session);
+        h.get_by_label("gasbox.v_o2 Closed (interlocked)").click();
+        steps(&mut h, 3);
+        h
+    }
+
+    #[test]
+    fn the_tray_shows_the_interlocks_and_why_a_command_is_blocked() {
+        for theme in ["dark", "light"] {
+            let mut h = hydrogen_open(Session::login(vc_api::Level::Service), theme);
+            h.get_by_label("Interlocks");
+            h.get_by_label("Not met: H2 valve must be closed");
+            h.get_by_label("Blocks Open");
+            assert!(is_disabled(&button(&h, "Open")));
+            hover_button(&mut h, "Open");
+            h.get_by_label("Interlocked: H2 valve must be closed");
+            assert!(!is_disabled(&button(&h, "Override")));
+
+            // Hydrogen's own tray: its interlock holds.
+            h.get_by_label("gasbox.v_h2 Open").click();
+            steps(&mut h, 3);
+            h.get_by_label("Met: O2 valve must be closed");
+        }
+    }
+
+    #[test]
+    fn override_needs_service_asks_first_and_shows_until_logout() {
+        for theme in ["dark", "light"] {
+            let mut h = hydrogen_open(Session::nobody(), theme);
+            assert!(is_disabled(&button(&h, "Override")));
+            hover_button(&mut h, "Override");
+            h.get_by_label("Needs Service");
+
+            h.state_mut().log_in(Session::login(vc_api::Level::Service));
+            steps(&mut h, 2);
+            button(&h, "Override").click();
+            steps(&mut h, 3);
+            h.get_by_label("Override interlocks?");
+            h.get_by_label("Bypassed (not met): H2 valve must be closed");
+            // Cancel sends nothing.
+            let before = h.state().gateway.records().len();
+            button(&h, "Cancel").click();
+            steps(&mut h, 3);
+            assert!(h.query_by_label("Override interlocks?").is_none());
+            assert_eq!(h.state().gateway.records().len(), before);
+
+            button(&h, "Override").click();
+            steps(&mut h, 3);
+            button(&h, "Override interlocks").click();
+            settle(&mut h, |a| {
+                a.snapshot.interlocks.iter().any(|s| s.overridden)
+            });
+            h.get_by_label("Interlock overridden: gasbox.v_o2");
+            h.get_by_label("Interlocks overridden");
+            h.get_by_label("gasbox.v_o2 Closed (interlock overridden)");
+            assert!(!is_disabled(&button(&h, "Open")));
+            assert!(!is_disabled(&button(&h, "Release")));
+
+            // The indicator is on every tab, and leads back to the device.
+            button(&h, "Alarms").click();
+            steps(&mut h, 2);
+            button(&h, "Interlock overridden: gasbox.v_o2").click();
+            steps(&mut h, 3);
+            assert_eq!(h.state().tab, Tab::Manual);
+            let selected = h.state().manual.selected().unwrap();
+            assert_eq!(
+                h.state().description.devices[selected.index()].name,
+                "gasbox.v_o2"
+            );
+            h.get_by_label("Not met: H2 valve must be closed");
+
+            // Logging out releases it.
+            h.state_mut().log_out();
+            settle(&mut h, |a| {
+                a.snapshot.interlocks.iter().all(|s| !s.overridden)
+            });
+            assert!(
+                h.query_by_label("Interlock overridden: gasbox.v_o2")
+                    .is_none()
+            );
+            h.get_by_label("gasbox.v_o2 Closed (interlocked)");
+        }
+    }
+
+    #[test]
+    fn release_ends_the_override_without_asking() {
+        let mut h = hydrogen_open(Session::login(vc_api::Level::Service), "dark");
+        button(&h, "Override").click();
+        steps(&mut h, 3);
+        button(&h, "Override interlocks").click();
+        settle(&mut h, |a| {
+            a.snapshot.interlocks.iter().any(|s| s.overridden)
+        });
+        button(&h, "Release").click();
+        settle(&mut h, |a| {
+            a.snapshot.interlocks.iter().all(|s| !s.overridden)
+        });
+        assert!(is_disabled(&button(&h, "Open")));
+    }
+
+    #[test]
+    fn a_close_interlock_says_it_is_not_a_safety_function_and_cannot_be_overridden() {
+        let mut h = demo_as(Session::login(vc_api::Level::Service), "dark");
+        h.get_by_label_contains("chamber.v_gate").click();
+        steps(&mut h, 3);
+        h.get_by_label("Blocks Close; cannot be overridden");
+        h.get_by_label_contains("not a safety function");
+    }
+
+    #[test]
+    fn maintenance_lists_every_interlock() {
+        let mut h = demo_as(Session::nobody(), "dark");
+        button(&h, "Maintenance").click();
+        steps(&mut h, 3);
+        h.get_by_label("Interlocks in the device file").click();
+        steps(&mut h, 3);
+        h.get_by_label("gasbox.v_o2: Open needs H2 valve must be closed (can be overridden)");
+        h.get_by_label("chamber.v_gate: Close needs robot arm must be home (cannot be overridden)");
     }
 }

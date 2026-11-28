@@ -63,6 +63,12 @@ pub enum RejectReason {
     RefusedByDevice,
     /// An All off in the same cycle replaced it before the device ran.
     OverriddenByAllOff,
+    /// An interlock of the device blocks it: its conditions did not hold
+    /// when the device was about to take it (Goal 6).
+    Interlocked,
+    /// An interlock override for a device with no interlock that can be
+    /// overridden.
+    NothingToOverride,
 }
 
 impl RejectReason {
@@ -77,6 +83,8 @@ impl RejectReason {
             RejectReason::NotANumber => "not a number",
             RejectReason::RefusedByDevice => "refused by device",
             RejectReason::OverriddenByAllOff => "overridden by all off",
+            RejectReason::Interlocked => "interlocked",
+            RejectReason::NothingToOverride => "nothing to override",
         }
     }
 }

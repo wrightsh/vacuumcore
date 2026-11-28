@@ -1,6 +1,8 @@
 //! The cyclic path does not touch the heap: a full exchange through the
 //! link, with commands, on the bench bus.
 
+mod common;
+
 use assert_no_alloc::{AllocDisabler, assert_no_alloc, violation_count};
 use vc_api::{Command, CycleStats, OutputMode, local};
 use vc_config::{BENCH_CONFIG, Catalogue, resolve};
@@ -70,13 +72,24 @@ fn a_cycle_with_devices_does_not_allocate() {
 
     let catalogue = Catalogue::builtin().unwrap();
     let bus = resolve("bench.toml", BENCH_CONFIG, &catalogue).unwrap();
-    let devices = resolve_devices("bench-devices.toml", BENCH_DEVICES, &bus).unwrap();
+    let devices = resolve_devices(
+        "bench-devices.toml",
+        &common::with_bench_interlock(BENCH_DEVICES),
+        &bus,
+    )
+    .unwrap();
     let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
     let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
     let held = bus.signal("di.ch2").unwrap();
 
     let before = violation_count();
+    let interlock_input = bus.signal("di.ch8").unwrap();
     for cycle in 0..800u32 {
+        // Its bench interlock (Goal 6): met, except for a stretch that
+        // blocks one of the commands below.
+        let met = !(440..460).contains(&cycle);
+        task.backend_mut()
+            .force_input(interlock_input, Some(i32::from(met)));
         // Hold the open switch off for a while to run into a timeout.
         if cycle == 300 {
             task.backend_mut().force_input(held, Some(0));
@@ -152,12 +165,23 @@ fn a_cycle_with_an_mfc_does_not_allocate() {
 
     let catalogue = Catalogue::builtin().unwrap();
     let bus = resolve("bench-mfc.toml", BENCH_MFC_CONFIG, &catalogue).unwrap();
-    let devices = resolve_devices("mfc.toml", BENCH_MFC_DEVICES, &bus).unwrap();
+    let devices = resolve_devices(
+        "mfc.toml",
+        &common::with_bench_interlock(BENCH_MFC_DEVICES),
+        &bus,
+    )
+    .unwrap();
     let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
     let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
 
     let before = violation_count();
+    let interlock_input = bus.signal("di.ch8").unwrap();
     for cycle in 0..600u32 {
+        // Its bench interlock (Goal 6): met, except for a stretch that
+        // blocks one of the commands below.
+        let met = !(440..460).contains(&cycle);
+        task.backend_mut()
+            .force_input(interlock_input, Some(i32::from(met)));
         let command = match cycle % 150 {
             0 => Some(DeviceCommand::SetFlow((cycle % 7) as f32 * 50.0)),
             75 => Some(DeviceCommand::Reset),
@@ -193,13 +217,24 @@ fn a_cycle_with_a_turbo_pump_does_not_allocate() {
 
     let catalogue = Catalogue::builtin().unwrap();
     let bus = resolve("bench.toml", BENCH_CONFIG, &catalogue).unwrap();
-    let devices = resolve_devices("turbo.toml", BENCH_TURBO_DEVICES, &bus).unwrap();
+    let devices = resolve_devices(
+        "turbo.toml",
+        &common::with_bench_interlock(BENCH_TURBO_DEVICES),
+        &bus,
+    )
+    .unwrap();
     let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
     let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
     let at_speed = client.description().signal("relay.ch2").unwrap();
 
     let before = violation_count();
+    let interlock_input = bus.signal("di.ch8").unwrap();
     for cycle in 0..800u32 {
+        // Its bench interlock (Goal 6): met, except for a stretch that
+        // blocks one of the commands below.
+        let met = !(395..410).contains(&cycle);
+        task.backend_mut()
+            .force_input(interlock_input, Some(i32::from(met)));
         let device = |command| Command::Device {
             device: DeviceId(0),
             command,
@@ -238,7 +273,12 @@ fn a_cycle_with_an_rf_generator_does_not_allocate() {
 
     let catalogue = Catalogue::builtin().unwrap();
     let bus = resolve("bench-rf.toml", BENCH_RF_CONFIG, &catalogue).unwrap();
-    let devices = resolve_devices("rf.toml", BENCH_RF_DEVICES, &bus).unwrap();
+    let devices = resolve_devices(
+        "rf.toml",
+        &common::with_bench_interlock(BENCH_RF_DEVICES),
+        &bus,
+    )
+    .unwrap();
     let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
     let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
     let relay = |n: u8| {
@@ -250,7 +290,13 @@ fn a_cycle_with_an_rf_generator_does_not_allocate() {
     let (status, ac) = (relay(1), relay(2));
 
     let before = violation_count();
+    let interlock_input = bus.signal("di.ch1").unwrap();
     for cycle in 0..800u32 {
+        // Its bench interlock (Goal 6): met, except for a stretch that
+        // blocks one of the commands below.
+        let met = !(395..410).contains(&cycle);
+        task.backend_mut()
+            .force_input(interlock_input, Some(i32::from(met)));
         let device = |command| Command::Device {
             device: DeviceId(0),
             command,
@@ -279,4 +325,76 @@ fn a_cycle_with_an_rf_generator_does_not_allocate() {
         });
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
+}
+
+/// The demo tool's interlocks in the cycle: blocked and applied commands
+/// on the oxygen, hydrogen, and gate valves, the gauge and the arm input
+/// changing, and "All off" (Goal 6).
+#[test]
+fn a_cycle_with_interlocks_does_not_allocate() {
+    use vc_api::{DeviceCommand, DeviceId};
+    use vc_config::{DEMO_BUS, DEMO_DEVICES, resolve_devices};
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).unwrap();
+    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
+    assert!(devices.devices.iter().any(|d| !d.interlocks.is_empty()));
+    let description = describe_with_devices(&bus, &devices);
+    let id = |name: &str| {
+        let n = description.devices.iter().position(|d| d.name == name);
+        DeviceId(u16::try_from(n.unwrap()).unwrap())
+    };
+    let (gate, o2, h2) = (id("chamber.v_gate"), id("gasbox.v_o2"), id("gasbox.v_h2"));
+    let (mut client, mut core) = local::link(description.clone(), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let gauge = bus.signal("ai.ch1.value").unwrap();
+    let arm = bus.signal("di_rf.arm_home").unwrap();
+
+    let before = violation_count();
+    let mut interlocked = 0;
+    for cycle in 0..900u32 {
+        match cycle {
+            300 => task.backend_mut().force_input(gauge, Some(22937)), // 10 Torr
+            450 => task.backend_mut().force_input(gauge, None),
+            500 => task.backend_mut().force_input(arm, Some(0)),
+            650 => task.backend_mut().force_input(arm, None),
+            _ => {}
+        }
+        let commands: &[(DeviceId, DeviceCommand)] = match cycle % 100 {
+            40 => &[(o2, DeviceCommand::Open), (h2, DeviceCommand::Open)],
+            50 => &[(gate, DeviceCommand::Open)],
+            70 => &[(o2, DeviceCommand::Close), (h2, DeviceCommand::Close)],
+            80 => &[(h2, DeviceCommand::Open), (gate, DeviceCommand::Close)],
+            90 => &[(h2, DeviceCommand::Close)],
+            _ => &[],
+        };
+        for (device, command) in commands {
+            client
+                .send(Command::Device {
+                    device: *device,
+                    command: *command,
+                })
+                .unwrap();
+        }
+        if cycle == 850 {
+            client.send(Command::AllOff).unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        });
+        interlocked += client
+            .outcomes()
+            .filter(|o| {
+                o.result == vc_api::CommandResult::Rejected(vc_api::RejectReason::Interlocked)
+            })
+            .count();
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+    assert!(
+        interlocked > 5,
+        "the interlocks were exercised: {interlocked}"
+    );
 }

@@ -9,6 +9,8 @@
 
 #![allow(clippy::unwrap_used)] // test helpers
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
@@ -342,5 +344,18 @@ fn shutdown_and_drop_leave_rf_off() {
         ),
         (0, 0),
         "dropped"
+    );
+}
+
+// Interlocks (Goal 6): RF on is blocked, RF off never is.
+
+#[test]
+fn the_bench_rf_interlock_blocks_rf_on_and_never_rf_off() {
+    common::interlock_blocks_and_releases(
+        BENCH_RF_CONFIG,
+        &common::with_bench_interlock(BENCH_RF_DEVICES),
+        "di.ch1",
+        DeviceCommand::RfOn,
+        DeviceCommand::RfOff,
     );
 }

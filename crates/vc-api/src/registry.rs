@@ -11,7 +11,9 @@ use std::fmt;
 
 use vc_device::RfMode;
 
-use crate::{Command, DeviceCommand, DeviceKind, IoDescription, OutputMode, SignalKind};
+use crate::{
+    Command, DeviceCommand, DeviceKind, InterlockAction, IoDescription, OutputMode, SignalKind,
+};
 
 /// Who may do what. Ordered: each level can do everything the levels
 /// below it can.
@@ -120,6 +122,9 @@ pub enum Target {
     Signal(SignalKind),
     /// One device of this kind.
     Device(DeviceKind),
+    /// One device with an interlock that can be overridden, of any kind
+    /// (Goal 6).
+    Interlock,
 }
 
 /// The parameter a command takes.
@@ -254,7 +259,26 @@ static SPECS: &[CommandSpec] = &[
         L::Service,
     ),
     entry("rf.reset", "Reset", D(K::RfGenerator), None, L::Service),
+    entry(
+        "interlock.override",
+        "Override",
+        Target::Interlock,
+        None,
+        L::Service,
+    ),
+    entry(
+        "interlock.release",
+        "Release",
+        Target::Interlock,
+        None,
+        L::Service,
+    ),
 ];
+
+/// `interlock.override` (D67).
+pub const INTERLOCK_OVERRIDE: CommandId = CommandId("interlock.override");
+/// `interlock.release` (D67).
+pub const INTERLOCK_RELEASE: CommandId = CommandId("interlock.release");
 
 /// Every command, in a fixed order.
 pub fn specs() -> &'static [CommandSpec] {
@@ -327,6 +351,13 @@ pub fn id_of(command: &Command, description: &IoDescription) -> Option<CommandId
             let kind = description.devices.get(device.index())?.kind;
             device_command_id(kind, command)
         }
+        Command::Interlock { device, action } => {
+            let d = description.devices.get(device.index())?;
+            d.can_override().then_some(match action {
+                InterlockAction::Override => INTERLOCK_OVERRIDE,
+                InterlockAction::Release => INTERLOCK_RELEASE,
+            })
+        }
     }
 }
 
@@ -362,6 +393,7 @@ mod tests {
                 Target::Tool => panic!("{} targets the tool", s.id),
                 Target::Signal(_) => assert_eq!(kind, "io"),
                 Target::Device(k) => assert_eq!(Some(kind), CommandSpec::kind_name(k)),
+                Target::Interlock => assert_eq!(kind, "interlock"),
             }
         }
     }
@@ -413,6 +445,7 @@ mod tests {
                     signals: Vec::new(),
                     unit: String::new(),
                     range: None,
+                    interlocks: Vec::new(),
                 })
                 .collect(),
             ..IoDescription::default()
@@ -470,6 +503,39 @@ mod tests {
                 assert!(id(Command::Device { device, command }).is_some());
             }
         }
+        // The override commands: only for a device with an interlock that
+        // can be overridden.
+        let mut description = description;
+        description.devices[1].interlocks = vec![crate::InterlockDescription {
+            commands: vec![DeviceCommand::Open],
+            reason: String::new(),
+            overridable: true,
+        }];
+        description.devices[2].interlocks = vec![crate::InterlockDescription {
+            overridable: false,
+            ..description.devices[1].interlocks[0].clone()
+        }];
+        let latch = |n: u16, action| {
+            id_of(
+                &Command::Interlock {
+                    device: DeviceId(n),
+                    action,
+                },
+                &description,
+            )
+        };
+        assert_eq!(
+            latch(1, InterlockAction::Override),
+            Some(INTERLOCK_OVERRIDE)
+        );
+        assert_eq!(latch(1, InterlockAction::Release), Some(INTERLOCK_RELEASE));
+        assert_eq!(latch(0, InterlockAction::Override), None, "no interlocks");
+        assert_eq!(
+            latch(2, InterlockAction::Override),
+            None,
+            "none overridable"
+        );
+        assert_eq!(latch(99, InterlockAction::Release), None);
     }
 
     #[test]
@@ -477,7 +543,7 @@ mod tests {
         for s in specs() {
             let want = match s.target {
                 Target::Tool => Level::Viewer,
-                Target::Device(_) => Level::Service,
+                Target::Device(_) | Target::Interlock => Level::Service,
                 Target::Signal(_) => Level::Engineer,
             };
             assert_eq!(s.default_level, want, "{}", s.id);

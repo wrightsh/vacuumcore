@@ -1,0 +1,87 @@
+# Software interlocks on the bench (Goal 6 step 6.8), for use with
+# configs/bench.toml:
+#
+#   vc-operator --backend igh --rt --rt-cpu 2 --config configs/bench.toml \
+#       --devices configs/bench-interlock-devices.toml
+#
+# Nothing here is real equipment, and these interlocks are equipment
+# protection, not a safety function: on a real tool, oxygen and hydrogen
+# are also kept apart in hardware. The valves have no switches; their
+# outputs are LEDs. The other side is played from the Maintenance tab,
+# whose outputs no device owns:
+#   g1, the chamber gauge:  ao.ch2 plays its voltage into ai.ch2
+#                           (1 V per decade, 6 V at 1 mbar: 5 V is 0.1 mbar)
+#   the robot arm's home switch, di.ch8: played by relay.ch4
+
+[[system]]
+name = "gasbox"
+title = "Gas box"
+
+[[system]]
+name = "chamber"
+title = "Chamber"
+
+[[device]]
+name = "v_o2"
+system = "gasbox"
+type = "valve"
+normally = "closed"
+output = "do.ch2"
+open_travel_ms = 250
+close_travel_ms = 250
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [{ device = "v_h2", state = "closed" }]
+reason = "H2 valve must be closed"
+
+[[device]]
+name = "v_h2"
+system = "gasbox"
+type = "valve"
+normally = "closed"
+output = "do.ch3"
+open_travel_ms = 250
+close_travel_ms = 250
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [{ device = "v_o2", state = "closed" }]
+reason = "O2 valve must be closed"
+
+[[device]]
+name = "g1"
+system = "chamber"
+type = "gauge"
+input = "ai.ch2.value"
+conversion = "log"
+volts_per_decade = 1.0
+offset_v = 6.0
+min = 1e-4
+max = 100.0
+unit = "mbar"
+
+[[device]]
+name = "v_gate"
+system = "chamber"
+type = "valve"
+normally = "closed"
+output = "do.ch5"
+open_travel_ms = 800
+close_travel_ms = 800
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [{ device = "g1", below = 0.1 }]
+reason = "chamber below 0.1 mbar"
+
+# Stops a person or a sequence closing the valve on the arm. All off, a
+# fault, a lost bus, or a power failure still close it (D68).
+[[device.interlock]]
+commands = ["valve.close"]
+require = [{ signal = "di.ch8", on = true }]
+reason = "robot arm must be home"
+override = false

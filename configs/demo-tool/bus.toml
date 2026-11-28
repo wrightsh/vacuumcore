@@ -80,14 +80,25 @@ position = 8
 type = "EL1008"
 name = "di_rf"
 
+# The robot arm's home switch, for the gate valve's close interlock.
+[slave.signal."ch5"]
+name = "arm_home"
+
+# The hydrogen valve's output, on a terminal of its own at the end of the
+# bus, so do.ch8 stays free for the raw I/O on the Maintenance tab.
+[[slave]]
+position = 9
+type = "EL2008"
+name = "do_h2"
+
 # Simulator only: the chamber gauge reads 3 V (1 mTorr). Change it with
 # --sim-force ai.ch1.value=<raw>, where 32767 is 10 V.
 [[sim.input]]
 signal = "ai.ch1.value"
 raw = 9830
 
-# Simulator only: each valve with switches is an actuator. The oxygen valve
-# (do.ch4) has no switches, so it needs no model.
+# Simulator only: each valve with switches is an actuator. The oxygen and
+# hydrogen valves (do.ch4, do_h2.ch1) have no switches, so they need no model.
 [[sim.actuator]]
 output = "do.ch1"
 actuated_input = "di.ch1"
@@ -131,6 +142,12 @@ lag_ms = 50
 
 [[sim.input]]
 signal = "di_rf.ch2"
+raw = 1
+
+# Simulator only: the robot arm is home. Send it out, so the gate valve
+# cannot close, with --sim-force di_rf.arm_home=0.
+[[sim.input]]
+signal = "di_rf.arm_home"
 raw = 1
 
 # Simulator only: each MFC's flow follows its setpoint with a first-order

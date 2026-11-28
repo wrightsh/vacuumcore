@@ -72,6 +72,10 @@
         "selected": "{selection.border}"
       }
     },
+    "interlock": {
+      "blocked": "{text.secondary}",
+      "overridden": "{log.denied}"
+    },
     "log": {
       "denied": "#7a4f00"
     }
@@ -96,6 +100,7 @@
     "gauge_icon": 32,
     "tab_height": 32,
     "tray_width": 280,
+    "interlock_badge": 14,
     "border_width": 1,
     "focus_width": 2
   },

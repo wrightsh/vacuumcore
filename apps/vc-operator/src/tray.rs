@@ -3,18 +3,41 @@
 
 use eframe::egui::{Button, CollapsingHeader, DragValue, Grid, Key, RichText, Ui};
 use vc_api::{
-    DeviceCommand, DeviceId, DeviceKind, Direction, IoDescription, SignalId, SignalKind, Snapshot,
+    DeviceCommand, DeviceId, DeviceKind, Direction, InterlockAction, IoDescription, SignalId,
+    SignalKind, Snapshot,
 };
 use vc_theme::Theme;
 
 use crate::icons;
 
 /// Why a command may not be sent now (the session's level, the device's
-/// state), or `None` if it may.
+/// state, an interlock), or `None` if it may.
 pub type Check<'a> = &'a dyn Fn(DeviceCommand) -> Option<String>;
 
-/// Draw the tray for `device`. Returns the command the operator clicked.
-/// `check` decides which commands are enabled.
+/// The same for the interlock override (Goal 6).
+pub type LatchCheck<'a> = &'a dyn Fn(InterlockAction) -> Option<String>;
+
+/// What the operator clicked in the tray.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Device(DeviceCommand),
+    /// Override asks for confirmation first; Release is sent at once.
+    Latch(InterlockAction),
+}
+
+/// The value a value command is checked with: an interlock blocks a flow
+/// only above zero, so the setpoint button is checked as a flow, and Flow
+/// off on its own.
+fn checked_as(command: DeviceCommand) -> DeviceCommand {
+    match command {
+        DeviceCommand::SetFlow(_) => DeviceCommand::SetFlow(1.0),
+        other => other,
+    }
+}
+
+/// Draw the tray for `device`. Returns what the operator clicked. `check`
+/// and `latch_check` decide which controls are enabled.
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
     device: DeviceId,
@@ -23,7 +46,8 @@ pub fn show(
     theme: &Theme,
     pressure: vc_panel::PressureDisplay,
     check: Check<'_>,
-) -> Option<DeviceCommand> {
+    latch_check: LatchCheck<'_>,
+) -> Option<Action> {
     let info = description.devices.get(device.index())?;
     let status = snapshot.devices.get(device.index())?;
     let text = vc_panel::device_text(status);
@@ -90,18 +114,18 @@ pub fn show(
             if *command == DeviceCommand::Reset && status.refusal(*command).is_some() {
                 continue;
             }
-            let reason = check(*command);
+            let reason = check(checked_as(*command));
             if command.value().is_some() {
                 let label = vc_api::registry::device_label(info.kind, *command);
                 if let Some(value) =
                     setpoint_field(ui, device, info, status, label, reason.as_deref())
                 {
-                    clicked = Some(command.with_value(value));
+                    clicked = Some(Action::Device(command.with_value(value)));
                 }
                 if let DeviceCommand::SetFlow(_) = command
                     && flow_off_button(ui, status, check(DeviceCommand::SetFlow(0.0)).as_deref())
                 {
-                    clicked = Some(DeviceCommand::SetFlow(0.0));
+                    clicked = Some(Action::Device(DeviceCommand::SetFlow(0.0)));
                 }
                 continue;
             }
@@ -111,11 +135,15 @@ pub fn show(
                 response = response.on_disabled_hover_text(reason);
             }
             if response.clicked() {
-                clicked = Some(*command);
+                clicked = Some(Action::Device(*command));
             }
         }
     });
     ui.add_space(theme.space.m);
+
+    if let Some(action) = interlocks(ui, device, info, snapshot, theme, latch_check) {
+        clicked = Some(Action::Latch(action));
+    }
 
     // The signals it owns, with live values.
     CollapsingHeader::new("Signals")
@@ -138,6 +166,79 @@ pub fn show(
                 });
         });
     clicked
+}
+
+/// The Interlocks section, for a device that has any: each interlock with
+/// whether it holds, then Override or Release. Returns the one clicked.
+fn interlocks(
+    ui: &mut Ui,
+    device: DeviceId,
+    info: &vc_api::DeviceDescription,
+    snapshot: &Snapshot,
+    theme: &Theme,
+    latch_check: LatchCheck<'_>,
+) -> Option<InterlockAction> {
+    if info.interlocks.is_empty() {
+        return None;
+    }
+    let status = snapshot
+        .interlocks
+        .get(device.index())
+        .copied()
+        .unwrap_or_default();
+    ui.label(RichText::new("Interlocks").strong());
+    let mut towards_rest = false;
+    for (k, interlock) in info.interlocks.iter().enumerate() {
+        let blocks: Vec<&str> = interlock
+            .commands
+            .iter()
+            .map(|c| vc_api::registry::device_label(info.kind, *c))
+            .collect();
+        towards_rest |= interlock
+            .commands
+            .iter()
+            .any(|c| matches!(c, DeviceCommand::Close | DeviceCommand::Return));
+        // In words as well as colour.
+        let held = !status.is_unmet(k);
+        let mark = if held { "Met" } else { "Not met" };
+        let text = format!("{mark}: {}", interlock.reason);
+        if held {
+            ui.label(text);
+        } else {
+            ui.colored_label(theme.color.interlock.blocked, RichText::new(text).strong());
+        }
+        let mut note = format!("Blocks {}", blocks.join(", "));
+        if !interlock.overridable {
+            note.push_str("; cannot be overridden");
+        }
+        ui.weak(note);
+    }
+    if towards_rest {
+        ui.weak("All off, a fault, or a lost bus still moves it: not a safety function");
+    }
+    if !info.can_override() {
+        return None;
+    }
+    ui.add_space(theme.space.s);
+    let action = if status.overridden {
+        ui.colored_label(
+            theme.color.interlock.overridden,
+            RichText::new("Interlocks overridden").strong(),
+        );
+        InterlockAction::Release
+    } else {
+        InterlockAction::Override
+    };
+    let label = match action {
+        InterlockAction::Override => "Override",
+        InterlockAction::Release => "Release",
+    };
+    let reason = latch_check(action);
+    let mut response = ui.add_enabled(reason.is_none(), Button::new(label));
+    if let Some(reason) = reason {
+        response = response.on_disabled_hover_text(reason);
+    }
+    response.clicked().then_some(action)
 }
 
 /// The setpoint field and its button. The field shows the setpoint the

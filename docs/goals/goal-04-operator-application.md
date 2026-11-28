@@ -189,6 +189,7 @@ Semantic colours:
 | `success` | `text`, `background`, `border` |
 | `viewport` | `background`, `grid`, `line`, `label`, and the device colours below |
 | `log` | `denied` (Goal 5): a denied, refused, or rejected row in the command log; default `{warning.text}` |
+| `interlock` | `blocked` (Goal 6): an interlock that does not hold, in the tray and as an icon badge; default `{text.secondary}`. `overridden`: a device whose interlocks are overridden; `{warning.text}` in the dark theme, `{log.denied}` in the light one, where `warning.text` misses 4.5:1 on `panel.sunken` |
 
 The **viewport** is the Manual canvas. Its device colours are separate
 tokens so a theme can follow a site's convention for what colour "open"
@@ -209,7 +210,7 @@ Metrics:
 |---|---|
 | `space` | `xs`, `s`, `m`, `l`, `xl` |
 | `radius` | `none`, `s`, `m`, `l` |
-| `size` | `control_height`, `icon`, `device_icon`, `gauge_icon`, `tab_height`, `tray_width`, `border_width`, `focus_width` |
+| `size` | `control_height`, `icon`, `device_icon`, `gauge_icon`, `tab_height`, `tray_width`, `interlock_badge` (Goal 6), `border_width`, `focus_width` |
 | `font` | `small`, `body`, `heading`, `value`, `device_value` |
 
 Sizes are tokens so that a theme can suit a touch screen: a "Touch" theme

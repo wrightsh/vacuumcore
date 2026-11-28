@@ -54,6 +54,7 @@ impl eframe::App for BenchApp {
                 self.gateway
                     .session_event(&user, level, SessionEvent::Login, None);
                 self.session = session;
+                self.gateway.session_changed(&self.session, "login");
             }
             Some(LoginEvent::Failed { user, reason }) => {
                 self.gateway.session_event(
@@ -89,6 +90,7 @@ impl eframe::App for BenchApp {
             self.gateway
                 .session_event(&user, level, SessionEvent::Logout, None);
             self.session = Session::nobody();
+            self.gateway.session_changed(&self.session, "logout");
         }
         self.panel.show(
             ui,

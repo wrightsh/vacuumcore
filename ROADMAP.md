@@ -58,19 +58,21 @@ Later goals are sketches and will be rewritten when they become current.
   30 minutes under load, 0 overruns, no bus losses.
   Plan: [docs/goals/goal-05-access-levels-and-command-log.md](docs/goals/goal-05-access-levels-and-command-log.md)
 
-## Next
-
-- **Goal 6 — Software interlocks.** A device refuses a command while
-  conditions on other devices do not hold: the O₂ valve opens only while
+- **Goal 6 — Software interlocks.** Done 2026-11-27.
+  A device refuses a command while conditions on other devices do not hold: the O₂ valve opens only while
   the H₂ valve is closed, a gate valve opens only below a pressure on both
   sides and closes only with the robot arm home. Interlocks are written in
   the device file and decided in the cyclic task; conditions are device
   states, gauge thresholds, and digital inputs. An override, at Service by
   default, is a latch shown on the device and in the header, cleared at
   logout and by All off. Equipment protection, not a safety function.
+  On the target: 150 µs maximum latency over about 15 minutes under load
+  with an override on, 0 overruns (D69). The target run also found and
+  fixed an older fault: a valve with no switches came back on when the
+  bus did (D70).
   Plan: [docs/goals/goal-06-software-interlocks.md](docs/goals/goal-06-software-interlocks.md)
 
-## Later (sketch, order negotiable)
+## Next
 
 The tool is a tree, Tool → System → Device. Systems run behavior trees;
 devices run state machines.
@@ -80,6 +82,9 @@ devices run state machines.
   tree each. Fills the Run tab. Tool-level commands for the Run tab join
   the Goal 5 registry with their own levels. Commands from trees go
   through the Goal 6 interlocks like any other.
+
+## Later (sketch, order negotiable)
+
 - **Goal 8 — Whole-tool configuration, alarms, recipes.** A tool defined
   entirely in config: systems, devices, I/O mapping, trees. Alarm handling
   and history fill the Alarms tab; recipes fill the Recipe tab. Data

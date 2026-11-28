@@ -2,8 +2,10 @@ use std::collections::VecDeque;
 use std::time::SystemTime;
 
 use vc_api::local::ClientEnd;
+use vc_api::registry::{INTERLOCK_OVERRIDE, INTERLOCK_RELEASE};
 use vc_api::{
-    Command, CommandId, IoDescription, Level, Outcome, OutputMode, Request, Snapshot, id_of, toggle,
+    Command, CommandId, DeviceCommand, DeviceId, InterlockAction, IoDescription, Level, Outcome,
+    OutputMode, Request, Snapshot, id_of, toggle,
 };
 
 use crate::log::{Body, CommandLog, Entry, SessionEvent};
@@ -35,6 +37,10 @@ pub enum Denial {
     /// The command queue was full.
     #[error("command queue full")]
     QueueFull,
+    /// An interlock of the device blocks it, as of the latest snapshot;
+    /// the interlock's reason (Goal 6).
+    #[error("Interlocked: {0}")]
+    Interlocked(&'static str),
 }
 
 /// What became of a request.
@@ -69,6 +75,9 @@ pub struct Record {
     /// the frequency in Hz for a toggle.
     pub value: Option<f32>,
     pub result: RecordResult,
+    /// Why the gateway sent it itself, such as `logout` for an override
+    /// released when the level dropped; `None` for a client's request.
+    pub cause: Option<&'static str>,
 }
 
 /// The gateway in front of one link to the cyclic task. Never blocks.
@@ -91,6 +100,10 @@ pub struct Gateway {
     /// Entries written since the start, including those since dropped
     /// from `entries`.
     written: u64,
+    /// Each device's interlock reasons, in device-file order, for
+    /// [`Denial::Interlocked`]. Leaked once here so a denial stays `Copy`;
+    /// a gateway lives as long as its application.
+    reasons: Vec<Vec<&'static str>>,
 }
 
 impl Gateway {
@@ -103,6 +116,17 @@ impl Gateway {
         cycle_rate_hz: f64,
     ) -> Self {
         let snapshot = Snapshot::for_description(client.description());
+        let reasons = client
+            .description()
+            .devices
+            .iter()
+            .map(|d| {
+                d.interlocks
+                    .iter()
+                    .map(|i| &*Box::leak(i.reason.clone().into_boxed_str()))
+                    .collect()
+            })
+            .collect();
         Self {
             client,
             policy,
@@ -115,6 +139,7 @@ impl Gateway {
             log: None,
             entries: VecDeque::new(),
             written: 0,
+            reasons,
         }
     }
 
@@ -125,6 +150,36 @@ impl Gateway {
         let lowerings = self.policy.lowerings().to_vec();
         for lowering in lowerings {
             self.write(Body::Policy(lowering), chrono::Local::now());
+        }
+        // What can be bypassed, and by whom (Goal 6).
+        let mut notes = Vec::new();
+        for (n, d) in self.description().devices.iter().enumerate() {
+            let id = u16::try_from(n).ok().map(DeviceId);
+            for (k, i) in d.interlocks.iter().enumerate() {
+                if !i.overridable {
+                    notes.push(Body::InterlockPolicy {
+                        device: d.name.clone(),
+                        key: format!("interlock {}", k + 1),
+                        detail: format!("{}: cannot be overridden", i.reason),
+                    });
+                }
+            }
+            if d.can_override() {
+                for cmd in [INTERLOCK_OVERRIDE, INTERLOCK_RELEASE] {
+                    let level = self.policy.required(cmd, id);
+                    let default = vc_api::spec(cmd.as_str()).map(|s| s.default_level);
+                    if Some(level) != default {
+                        notes.push(Body::InterlockPolicy {
+                            device: d.name.clone(),
+                            key: cmd.as_str().to_owned(),
+                            detail: format!("needs {}", level.name()),
+                        });
+                    }
+                }
+            }
+        }
+        for body in notes {
+            self.write(body, chrono::Local::now());
         }
     }
 
@@ -215,6 +270,7 @@ impl Gateway {
             command: r.command,
             value: r.value,
             result: r.result,
+            cause: r.cause,
         };
         let time = chrono::DateTime::<chrono::Local>::from(r.time);
         self.write(body, time);
@@ -282,7 +338,7 @@ impl Gateway {
         _tab: Option<Tab>,
         command: &Command,
     ) -> Result<(), Denial> {
-        self.decide(session, command).map(|_| ())
+        self.decide(session, command, true).map(|_| ())
     }
 
     /// Check `command` as [`Gateway::check`] does, record it, and put it on
@@ -293,9 +349,56 @@ impl Gateway {
         tab: Option<Tab>,
         command: Command,
     ) -> Result<u32, Denial> {
+        self.send(session, tab, command, None)
+    }
+
+    /// The session is now `session`, after `cause` (`login`, `logout`,
+    /// `auto-logout`). Release every override the new level could not have
+    /// set (D67): an override lasts at most as long as a session at its
+    /// level. The releases are the gateway's own, sent whatever the level
+    /// and logged with `cause`.
+    pub fn session_changed(&mut self, session: &Session, cause: &'static str) {
+        let description = self.description();
+        let devices: Vec<DeviceId> = (0..description.devices.len())
+            .filter_map(|n| u16::try_from(n).ok().map(DeviceId))
+            .filter(|d| {
+                let overridden = self
+                    .snapshot
+                    .interlocks
+                    .get(d.index())
+                    .is_some_and(|s| s.overridden);
+                // An override sent but not yet in the snapshot counts too.
+                let on_its_way = self.records.iter().any(|r| {
+                    r.command == Some(INTERLOCK_OVERRIDE)
+                        && matches!(r.result, RecordResult::Sent { .. })
+                        && r.target == description.devices[d.index()].name
+                });
+                (overridden || on_its_way)
+                    && session.level() < self.policy.required(INTERLOCK_OVERRIDE, Some(*d))
+            })
+            .collect();
+        for device in devices {
+            let release = Command::Interlock {
+                device,
+                action: InterlockAction::Release,
+            };
+            // Only a full queue can stop it; the log says so.
+            let _ = self.send(session, None, release, Some(cause));
+        }
+    }
+
+    /// Check, record, and send. A request of the gateway's own (`cause`)
+    /// skips the level check.
+    fn send(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        command: Command,
+        cause: Option<&'static str>,
+    ) -> Result<u32, Denial> {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
-        let decided = self.decide(session, &command);
+        let decided = self.decide(session, &command, cause.is_none());
         let result = match decided {
             Err(denial) => Err(denial),
             Ok(_) => self
@@ -322,6 +425,7 @@ impl Gateway {
                 }
                 Err(denial) => RecordResult::Denied(denial),
             },
+            cause,
         };
         let denied = matches!(record.result, RecordResult::Denied(_));
         self.push(record);
@@ -341,28 +445,53 @@ impl Gateway {
         self.records.push_back(record);
     }
 
-    /// The three checks, in order: resolve, level, state. All off skips
-    /// all but the first. The tab is recorded, never checked (D61).
-    fn decide(&self, session: &Session, command: &Command) -> Result<CommandId, Denial> {
+    /// The checks, in order: resolve, level, state, interlock. All off
+    /// skips all but the first; the gateway's own requests skip the level
+    /// (`level` false). The tab is recorded, never checked (D61).
+    fn decide(
+        &self,
+        session: &Session,
+        command: &Command,
+        level: bool,
+    ) -> Result<CommandId, Denial> {
         let id = id_of(command, self.description()).ok_or(Denial::Unknown)?;
         if id == CommandId::ALL_OFF {
             return Ok(id);
         }
         let device = match command {
-            Command::Device { device, .. } => Some(*device),
+            Command::Device { device, .. } | Command::Interlock { device, .. } => Some(*device),
             _ => None,
         };
         let needs = self.policy.required(id, device);
-        if session.level() < needs {
+        if level && session.level() < needs {
             return Err(Denial::Level(needs));
         }
-        if let Command::Device { device, command } = command
-            && let Some(status) = self.snapshot.devices.get(device.index())
-            && let Some(reason) = status.refusal(*command)
-        {
-            return Err(Denial::Refused(reason));
+        if let Command::Device { device, command } = command {
+            if let Some(status) = self.snapshot.devices.get(device.index())
+                && let Some(reason) = status.refusal(*command)
+            {
+                return Err(Denial::Refused(reason));
+            }
+            if let Some(reason) = self.interlocked(*device, *command) {
+                return Err(Denial::Interlocked(reason));
+            }
         }
         Ok(id)
+    }
+
+    /// The reason of the first interlock of `device` that blocks `command`
+    /// in the latest snapshot, as the cyclic task would decide it.
+    fn interlocked(&self, device: DeviceId, command: DeviceCommand) -> Option<&'static str> {
+        let d = self.description().devices.get(device.index())?;
+        let status = self.snapshot.interlocks.get(device.index())?;
+        d.interlocks
+            .iter()
+            .enumerate()
+            .find(|(k, i)| {
+                let bypassed = status.overridden && i.overridable;
+                !bypassed && i.blocks(command) && status.is_unmet(*k)
+            })
+            .and_then(|(k, _)| self.reasons.get(device.index())?.get(k).copied())
     }
 
     fn target_name(&self, command: &Command) -> String {
@@ -373,7 +502,7 @@ impl Gateway {
                 .signals
                 .get(signal.index())
                 .map_or_else(|| format!("signal {}", signal.0), |s| s.name.clone()),
-            Command::Device { device, .. } => description
+            Command::Device { device, .. } | Command::Interlock { device, .. } => description
                 .devices
                 .get(device.index())
                 .map_or_else(|| format!("device {}", device.0), |d| d.name.clone()),
@@ -393,6 +522,7 @@ impl Gateway {
             } => Some(toggle::actual_hz(half_period_cycles, self.cycle_rate_hz) as f32),
             Command::SetAnalog { value, .. } => Some(value),
             Command::Device { command, .. } => command.value(),
+            Command::Interlock { .. } => None,
         }
     }
 }

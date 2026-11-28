@@ -945,6 +945,26 @@ outputs-off rule in AGENTS.md requires. So a normally-closed gate valve
 with a close interlock still closes on a robot arm in those cases;
 protecting the arm needs hardware. The goal document and the tray say so.
 
+**D69 (2026-11-27) — Step 6.8's timing accepted on a 15-minute run.** The
+first 30-minute run gave 387 µs with the monitor allowed to blank, the
+condition behind Goal 4's spikes (D50), so it was not counted. A second
+run, with blanking off, `stress-ng` beside it, and an interlock override
+held throughout, gave 150 µs and 0 overruns over about 15 minutes, better
+than Goal 5's 181 µs. The operator accepted it without a full 30 minutes.
+Recorded so a later goal does not read 6.8 as a full D49 run; the desktop
+wake stalls stay on Goal 4's follow-up list.
+
+**D70 (2026-11-27) — A lost bus faults every device, including one with no
+inputs.** Found on the target in Goal 6 step 6.8: the cyclic task faulted a
+device on a lost bus only through its inputs going invalid, so a valve
+with travel times and no switches stayed `Open` with its output asked
+on, and drove it again when the cable was plugged back in. That broke the
+rule that outputs stay off after a lost bus until commanded (Goal 2). Now
+a lost bus counts as invalid input for every device: it faults with its
+outputs off (bus loss never holds) and stays in Fault until Reset, as a
+valve with switches always did. The Goal 2 to 5 cable pulls used devices
+with inputs, which is why it was not seen before.
+
 ## Open
 
 - **Q4 — API transport for Goal 9.** Unix socket with a compact binary

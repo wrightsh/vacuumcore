@@ -75,12 +75,18 @@ impl Row {
                 format!("policy {}", text("key")),
                 text("scope"),
                 String::new(),
-                format!(
-                    "{} lowered to {}: {}",
-                    text("from"),
-                    text("level"),
-                    text("reason")
-                ),
+                // An interlock note (Goal 6) has a detail; a lowering has
+                // what it lowered.
+                if line["detail"].is_string() {
+                    text("detail")
+                } else {
+                    format!(
+                        "{} lowered to {}: {}",
+                        text("from"),
+                        text("level"),
+                        text("reason")
+                    )
+                },
                 Kind::Other,
             ),
             "shutdown" => (

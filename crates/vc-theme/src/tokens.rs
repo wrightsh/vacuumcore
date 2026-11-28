@@ -98,6 +98,17 @@ pub struct Log {
     pub denied: Color32,
 }
 
+/// How interlocks show (Goal 6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Interlock {
+    /// An interlock that does not hold: its row in the tray, and the badge
+    /// on an icon whose command it blocks.
+    pub blocked: Color32,
+    /// A device whose interlocks are overridden: the badge, the tray, and
+    /// the header indicator.
+    pub overridden: Color32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Colors {
     pub panel: Panel,
@@ -111,6 +122,7 @@ pub struct Colors {
     pub success: Semantic,
     pub viewport: Viewport,
     pub log: Log,
+    pub interlock: Interlock,
 }
 
 /// Spacing, in egui points.
@@ -140,6 +152,8 @@ pub struct Size {
     pub gauge_icon: f32,
     pub tab_height: f32,
     pub tray_width: f32,
+    /// The interlock badge on a device icon (Goal 6).
+    pub interlock_badge: f32,
     pub border_width: f32,
     pub focus_width: f32,
 }
@@ -239,6 +253,8 @@ colors! {
     "viewport.device.fault" => viewport.device.fault,
     "viewport.device.selected" => viewport.device.selected,
     "log.denied" => log.denied,
+    "interlock.blocked" => interlock.blocked,
+    "interlock.overridden" => interlock.overridden,
 }
 
 macro_rules! metrics {
@@ -281,6 +297,7 @@ metrics! {
     "size.gauge_icon" => size.gauge_icon,
     "size.tab_height" => size.tab_height,
     "size.tray_width" => size.tray_width,
+    "size.interlock_badge" => size.interlock_badge,
     "size.border_width" => size.border_width,
     "size.focus_width" => size.focus_width,
     "font.small" => font.small,
@@ -293,8 +310,8 @@ metrics! {
 impl Theme {
     /// Contrast problems: each `text.primary` and `text.secondary` on each
     /// `panel` token, `text.on_accent` on the accent colours, and
-    /// `control.text` on the control backgrounds, and `log.denied` on each
-    /// `panel` token, all of which must reach
+    /// `control.text` on the control backgrounds, and `log.denied` and the
+    /// two `interlock` colours on each `panel` token, all of which must reach
     /// 4.5:1. `text.disabled` is exempt by convention. Built-in themes have
     /// none; a user theme that has some still loads, with these as warnings.
     pub fn contrast_warnings(&self) -> Vec<String> {
@@ -339,6 +356,8 @@ impl Theme {
         }
         for (bg_name, bg) in panels {
             check("log.denied", c.log.denied, bg_name, bg);
+            check("interlock.blocked", c.interlock.blocked, bg_name, bg);
+            check("interlock.overridden", c.interlock.overridden, bg_name, bg);
         }
         out
     }
