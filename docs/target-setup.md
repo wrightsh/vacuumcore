@@ -994,6 +994,28 @@ on until the window closed:
   181 µs, with the override on throughout. Accepted by the operator on
   this shorter run (D69).
 
+Full 30-minute run, after Goal 6 merged (main at `a82d8c5`, which adds
+only the `xtask ci` bench-test build), 2026-11-27: the same command line
+and files. Admin logged in at 22:27:53 and set oxygen's override at
+22:27:57. The override stayed on until the window closed at 22:59:19, and
+the command log has no logout or release for it in between. `stress-ng`
+ran from 22:29:00 to 22:59:01 and completed. X screensaver timeout 0,
+DPMS disabled, the Manual tab showing.
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| Goal 6 step 6.8, second run (about 15 min), for comparison | 2, isolated | 89 312 | 9862 / 10000 / 10134 | 150 µs | 0 |
+| Goal 6, full 30-minute run | 2, isolated | 190 197 | 9782 / 9999 / 10228 | 271 µs | 0 |
+
+- Zero overruns, but the maximum latency (271 µs) is over D49's 200 µs, and
+  higher than Goal 5's 181 µs and the 15-minute run's 150 µs. The screen
+  could not blank, so blanking is not the cause this time. The figure is
+  a single maximum, so this run cannot say when in the 30 minutes it
+  happened.
+- **Not met**, recorded by the operator as a follow-up (D69, revised). Goal
+  6's 150 µs was the shorter run; over the full 30 minutes the criterion
+  does not hold, even with the screen kept on.
+
 
 Faults, real bus, admin logged in, oxygen overridden and open with
 hydrogen and the gate valve open (`do.ch2`, `do.ch3`, `do.ch5` lit), each
