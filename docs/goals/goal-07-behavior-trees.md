@@ -1,6 +1,6 @@
 # Goal 7 — System and tool behavior trees
 
-Status: current; step 7.1 done, 7.2 next. Written 2026-11-28 (D71, D72). The
+Status: current; steps 7.1 and 7.2 done, 7.3 next. Written 2026-11-28 (D71, D72). The
 design was gone through with the user the same day and is settled as D73
 to D82; the table under "Settled in step 7.1" says which decision holds
 each choice.
@@ -89,7 +89,10 @@ crates/vc-theme, themes + tokens for the tree canvas
 configs/demo-tool       + behaviors/, chamber.v_vent, the vessel
 ```
 
-`vc-bt` depends only on `vc-device` (for bus time). `vc-system` depends on
+`vc-bt` depends only on `vc-device` (for bus time). It knows the
+standard nodes; `command`, `run`, and `set_state` are leaves of the
+caller's own type, and conditions are the caller's too, reached through
+one trait (`Leaves`: `holds`, `tick`, `halt`). `vc-system` depends on
 `vc-bt` and `vc-api`, and is tested with no bus, as `vc-device` is.
 
 ### Words
@@ -134,6 +137,13 @@ Every node returns Success, Failure, or Running on a tick.
   node stops the system behavior it started.
 - **Time** is bus time (D29), so `wait` and timeouts have a resolution of
   one cycle.
+- **One tick does bounded work.** Children that finish at once follow
+  each other in the same tick, but a `repeat` starts at most one round
+  per tick, so a `repeat` of something that finishes at once cannot spin
+  inside a cycle.
+- **On the canvas** a halted node goes back to idle; a finished node
+  keeps success or failure. The engine remembers the node the last
+  failure came from, which is where a failed behavior failed.
 - Every node may carry a `title` for the canvas and the log.
 
 Limits, checked when a file loads (fixed tables in the cyclic task): 128
@@ -587,7 +597,7 @@ checked for contrast on the panel colours), `color.behavior.link`,
   against the real-time rules before settling on our own engine (D79). Update the placeholder text of the Run and Recipe tabs and the
   goal numbers in code comments (D71).
   *Check:* this document leaves nothing open.
-- [ ] **7.2 The engine.** `vc-bt`: the standard nodes, tick, halt, node
+- [x] **7.2 The engine.** `vc-bt`: the standard nodes, tick, halt, node
   status, a leaf trait for `command`, `run`, conditions, and `set_state`.
   *Check:* the engine tests; a `no_alloc` tick.
 - [ ] **7.3 Behavior files.** Parse, check, and compile in `vc-config`;
