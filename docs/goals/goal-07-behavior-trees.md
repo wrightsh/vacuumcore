@@ -1,6 +1,6 @@
 # Goal 7 — System and tool behavior trees
 
-Status: current; steps 7.1 and 7.2 done, 7.3 next. Written 2026-11-28 (D71, D72). The
+Status: current; steps 7.1 to 7.3 done, 7.4 next. Written 2026-11-28 (D71, D72). The
 design was gone through with the user the same day and is settled as D73
 to D82; the table under "Settled in step 7.1" says which decision holds
 each choice.
@@ -73,7 +73,8 @@ crates/vc-bt            new: the engine. Node kinds, tick, halt, node status.
 crates/vc-system        new: an owner (a system or the tool) at run time:
                         mode, state, its loaded behaviors, the running one,
                         the leaves' work against a `Devices` trait
-crates/vc-api           + Command::System and Command::Behavior, OwnerStatus
+crates/vc-api           + behavior: the compiled leaves and conditions (7.3);
+                          Command::System and Command::Behavior, OwnerStatus
                           in the snapshot, BehaviorEvent, new RejectReasons,
                           registry ids, Target::System and Target::Behavior
 crates/vc-config        + behavior files: parse, check, compile
@@ -329,6 +330,17 @@ One JSON file per owner, in a behaviors directory: `tool.json`,
   account, like the password file, with the same limit on what that
   protects (D60). The demo tool's files are compiled into the binary and
   used until a file for that owner exists in the directory.
+- **A file for no owner.** In the directory, a `<name>.json` whose name
+  is neither `tool` nor a declared system is left out with a note at
+  startup, not refused: the per-user directory is shared by every tool
+  run on the simulator.
+- **Node keys.** Every node has `kind` and may have `title`. `sequence`,
+  `selector`, `parallel`, `repeat`, and `invert` take `children` (exactly
+  one for `repeat` and `invert`); `repeat` takes `times` or
+  `"forever": true`; `wait` takes `ms`; `check` takes `conditions`;
+  `wait_until` takes `conditions` and may take `timeout_ms`; `set_state`
+  takes `state`; `command` takes `commands` and may take `timeout_ms`;
+  `run` takes `system` and `behavior`. Times are whole milliseconds.
 - **A file is written whole**, through a temporary file.
 - **Names** (`name`, states) are lower-case letters, digits, and `_`, and
   unique within the owner. Titles are free text.
@@ -346,7 +358,9 @@ One JSON file per owner, in a behaviors directory: `tool.json`,
   editor** the same checks run on the draft and the Save button stays
   disabled with the first message.
 - Files are checked together: saving a system file is refused if it
-  removes a behavior or a state a tool behavior names.
+  removes a behavior or a state a tool behavior names. The systems are
+  checked before the tool, so a problem in a system's own file is
+  reported first.
 
 ### In the cyclic task
 
@@ -554,7 +568,7 @@ checked for contrast on the panel colours), `color.behavior.link`,
 
 | Owner | States | Behaviors |
 |---|---|---|
-| `chamber` | `vented`, `pumping_down`, `high_vacuum`, `venting` | `pump_down`: set `pumping_down`; close vent; open rough; wait until below 0.1 Torr (60 s); start the turbo until at speed; set `high_vacuum`. `vent`: set `venting`; RF off and stop the turbo until stopped; close rough; open vent; wait until above 700 Torr; set `vented` |
+| `chamber` | `vented`, `pumping_down`, `high_vacuum`, `venting` | `pump_down`: set `pumping_down`; close vent; open rough; wait until below 0.1 Torr (60 s); start the turbo until at speed; set `high_vacuum`. `vent`: set `venting`; RF off and stop the turbo until stopped; close rough; open vent; wait until above 700 Torr (120 s); set `vented` |
 | `gasbox` | `closed`, `starting`, `flowing`, `stopping` | `argon_oxygen`: the file above. `gas_off`: set `stopping`; both flows to zero until idle; close the valves; set `closed` |
 | `tool` | `idle`, `preparing`, `ready`, `shutting_down` | `prepare`: set `preparing`; run `chamber.pump_down`; run `gasbox.argon_oxygen`; set `ready`. `shut_down`: set `shutting_down`; run `gasbox.gas_off`; run `chamber.vent`; set `idle` |
 
@@ -600,8 +614,9 @@ checked for contrast on the panel colours), `color.behavior.link`,
 - [x] **7.2 The engine.** `vc-bt`: the standard nodes, tick, halt, node
   status, a leaf trait for `command`, `run`, conditions, and `set_state`.
   *Check:* the engine tests; a `no_alloc` tick.
-- [ ] **7.3 Behavior files.** Parse, check, and compile in `vc-config`;
-  the demo tool's three files; `--behaviors`.
+- [x] **7.3 Behavior files.** Parse, check, and compile in `vc-config`;
+  the demo tool's three files, and `chamber.v_vent` with them, since
+  `pump_down` and `vent` name it; `--behaviors`.
   *Check:* the file tests.
 - [ ] **7.4 Systems in the cyclic task.** `vc-system`; mode, state, and
   one running behavior per system; the `command` node through the device
@@ -615,8 +630,9 @@ checked for contrast on the panel colours), `color.behavior.link`,
   `access.toml`, the event ring into the command log, the behavior
   library with save, delete, and the load ring.
   *Check:* the gateway and log tests.
-- [ ] **7.7 Simulator and demo tool.** `[[sim.vessel]]`, `chamber.v_vent`,
-  the demo behaviors running end to end on the simulator.
+- [ ] **7.7 Simulator and demo tool.** `[[sim.vessel]]`, and the demo
+  behaviors running end to end on the simulator. The vent valve's place
+  on the chamber canvas (added in 7.3) is checked on screen here.
   *Check:* a test runs `tool.prepare` and `tool.shut_down` to their states.
 - [ ] **7.8 Behaviors tab: viewing.** The tab, subtabs, the right panel,
   the computed layout, live statuses, Start and Stop, the mode switch

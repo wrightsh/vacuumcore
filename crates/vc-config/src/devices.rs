@@ -995,6 +995,13 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
                 s.name
             ));
         }
+        if s.name == vc_api::behavior::TOOL {
+            return Err(
+                "system `tool`: the name belongs to the tool itself, whose behaviors are in \
+                 `tool.json`; give the system another name"
+                    .to_owned(),
+            );
+        }
         if out.systems.iter().any(|o| o.name == s.name) {
             return Err(format!("system `{}`: the name is used twice", s.name));
         }

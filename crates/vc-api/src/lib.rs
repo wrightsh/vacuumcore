@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod behavior;
 mod device;
 pub mod interlock;
 mod io;

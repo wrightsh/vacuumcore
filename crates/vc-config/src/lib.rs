@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+mod behaviors;
 mod bus;
 mod catalogue;
 mod devices;
@@ -18,6 +19,11 @@ mod interlocks;
 mod layout;
 mod scale;
 
+pub use behaviors::{
+    BehaviorDef, BehaviorProblem, BehaviorSource, CommandDef, ConditionDef, FileDef, NodeDef,
+    OwnerBehaviors, ResolvedBehavior, ResolvedBehaviors, parse_behavior_file, path_text,
+    resolve_behaviors,
+};
 pub use bus::{
     ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimInput, SimLink, resolve,
 };
@@ -64,3 +70,19 @@ pub const BENCH_INTERLOCK_DEVICES: &str =
 pub const DEMO_BUS: &str = include_str!("../../../configs/demo-tool/bus.toml");
 pub const DEMO_DEVICES: &str = include_str!("../../../configs/demo-tool/devices.toml");
 pub const DEMO_LAYOUT: &str = include_str!("../../../configs/demo-tool/layout.toml");
+/// The demo tool's behavior files, as `(owner, text)`: used until a file
+/// for that owner exists in the behaviors directory (Goal 7).
+pub const DEMO_BEHAVIORS: [(&str, &str); 3] = [
+    (
+        "tool",
+        include_str!("../../../configs/demo-tool/behaviors/tool.json"),
+    ),
+    (
+        "chamber",
+        include_str!("../../../configs/demo-tool/behaviors/chamber.json"),
+    ),
+    (
+        "gasbox",
+        include_str!("../../../configs/demo-tool/behaviors/gasbox.json"),
+    ),
+];

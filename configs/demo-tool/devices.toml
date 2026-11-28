@@ -167,3 +167,15 @@ ramp_timeout_ms = 3000
 deviation_ms = 1000
 reflected_limit_w = 100.0
 reflected_ms = 500
+
+# The vent valve (Goal 7), on the second output terminal. No position
+# switches: its position is assumed from the travel time.
+[[device]]
+name = "v_vent"
+system = "chamber"
+type = "valve"
+normally = "closed"
+output = "do_h2.ch2"
+open_travel_ms = 250
+close_travel_ms = 250
+on_fault = "off"

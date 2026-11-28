@@ -9,8 +9,10 @@ publish = false
 
 [dependencies]
 vc-api.workspace = true
+vc-bt.workspace = true
 vc-device.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 

@@ -8,6 +8,9 @@ pub const COMMON_USAGE: &str = "\
   --config <file>       bus file (default: the built-in bench description)
   --devices <file>      device file: the devices on the bus
   --catalog <dir>       extra terminal catalogue files (*.toml); may repeat
+  --behaviors <dir>     behavior files, one <owner>.json per system and
+                        tool.json (default: /var/lib/vacuumcore/behaviors
+                        on the real bus, else in your configuration directory)
   --access <file>       access levels (default: /etc/vacuumcore/access.toml
                         on the real bus if it exists, else built-in levels)
   --users <file>        password file (default: /var/lib/vacuumcore/users.toml
@@ -41,6 +44,8 @@ pub struct CommonArgs {
     pub config: Option<PathBuf>,
     pub devices: Option<PathBuf>,
     pub catalogs: Vec<PathBuf>,
+    /// `--behaviors`: the directory of behavior files.
+    pub behaviors: Option<PathBuf>,
     /// `--access`: the access file.
     pub access: Option<PathBuf>,
     /// `--users`: the password file.
@@ -75,6 +80,7 @@ impl CommonArgs {
             config: None,
             devices: None,
             catalogs: Vec::new(),
+            behaviors: None,
             access: None,
             users: None,
             log_dir: None,
@@ -98,6 +104,7 @@ impl CommonArgs {
                 "--config" => parsed.config = Some(value()?.into()),
                 "--devices" => parsed.devices = Some(value()?.into()),
                 "--catalog" => parsed.catalogs.push(value()?.into()),
+                "--behaviors" => parsed.behaviors = Some(value()?.into()),
                 "--access" => parsed.access = Some(value()?.into()),
                 "--users" => parsed.users = Some(value()?.into()),
                 "--log-dir" => parsed.log_dir = Some(value()?.into()),
@@ -189,6 +196,8 @@ mod tests {
             "a",
             "--catalog",
             "b",
+            "--behaviors",
+            "trees",
             "--sim-force",
             "tc.ch3.error=1",
             "--sim-force",
@@ -199,6 +208,7 @@ mod tests {
         assert_eq!(a.config, Some("my.toml".into()));
         assert_eq!(a.devices, Some("d.toml".into()));
         assert_eq!(a.catalogs, [PathBuf::from("a"), PathBuf::from("b")]);
+        assert_eq!(a.behaviors, Some("trees".into()));
         assert_eq!(
             a.sim_force,
             [("tc.ch3.error".to_owned(), 1), ("x".to_owned(), -5)]
@@ -226,6 +236,7 @@ mod tests {
             &["--backend", "usb"],
             &["--config"],
             &["--devices"],
+            &["--behaviors"],
             &["--sim-force", "nope"],
             &["--sim-force", "a=b"],
             &["--rt-cpu", "x"],

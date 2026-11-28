@@ -11,6 +11,9 @@ pub enum Error {
     #[error("device file {file}: {problem}")]
     Devices { file: String, problem: String },
 
+    #[error("behavior file {file}: {problem}")]
+    Behaviors { file: String, problem: String },
+
     #[error("layout file {file}: {problem}")]
     Layout { file: String, problem: String },
 

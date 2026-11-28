@@ -84,8 +84,9 @@ name = "di_rf"
 [slave.signal."ch5"]
 name = "arm_home"
 
-# The hydrogen valve's output, on a terminal of its own at the end of the
-# bus, so do.ch8 stays free for the raw I/O on the Maintenance tab.
+# The hydrogen valve's output (ch1) and the vent valve's (ch2), on a
+# terminal of their own at the end of the bus, so do.ch8 stays free for
+# the raw I/O on the Maintenance tab.
 [[slave]]
 position = 9
 type = "EL2008"

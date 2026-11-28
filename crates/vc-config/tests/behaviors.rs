@@ -1,0 +1,1042 @@
+//! Behavior files (Goal 7 step 7.3), on the demo tool: its three files
+//! load and compile, and each kind of bad file is refused with a message
+//! naming the owner, the behavior, the node, and the key.
+
+use vc_api::behavior::{BehaviorId, Condition, Leaf, Owner, StateId};
+use vc_api::{ConditionState, DeviceCommand, DeviceId};
+use vc_bt::{Kind, NodeId};
+use vc_config::{
+    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, ResolvedBehaviors,
+    ResolvedBus, ResolvedDevices, resolve, resolve_behaviors, resolve_devices,
+};
+use vc_device::BusDuration;
+
+fn tool() -> (ResolvedBus, ResolvedDevices) {
+    let catalogue = Catalogue::builtin().expect("built-in catalogue");
+    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).expect("demo bus");
+    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).expect("demo devices");
+    (bus, devices)
+}
+
+/// The demo tool's files, with `owner`'s replaced by `text`.
+fn with_demo(owner: &str, text: &str) -> Result<ResolvedBehaviors, String> {
+    let (bus, devices) = tool();
+    let files: Vec<(String, &str)> = DEMO_BEHAVIORS
+        .iter()
+        .map(|(o, demo)| (format!("{o}.json"), if *o == owner { text } else { *demo }))
+        .collect();
+    let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
+        .iter()
+        .zip(&files)
+        .map(|((owner, _), (file, text))| BehaviorSource { owner, file, text })
+        .collect();
+    resolve_behaviors(&sources, &devices, &bus).map_err(|e| e.to_string())
+}
+
+/// `owner`'s file is `text`. The systems otherwise have the demo tool's
+/// files; the tool has the demo's only when it is the one replaced, since
+/// the demo's tool behaviors name what the demo's systems have.
+fn with(owner: &str, text: &str) -> Result<ResolvedBehaviors, String> {
+    if owner == "tool" {
+        return with_demo(owner, text);
+    }
+    let (bus, devices) = tool();
+    let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
+        .iter()
+        .filter(|(o, _)| *o != "tool")
+        .map(|(o, demo)| BehaviorSource {
+            owner: o,
+            file: if *o == "chamber" {
+                "chamber.json"
+            } else {
+                "gasbox.json"
+            },
+            text: if *o == owner { text } else { demo },
+        })
+        .collect();
+    resolve_behaviors(&sources, &devices, &bus).map_err(|e| e.to_string())
+}
+
+fn device(devices: &ResolvedDevices, name: &str) -> DeviceId {
+    let n = devices.devices.iter().position(|d| d.full_name() == name);
+    DeviceId(n.expect("a demo device") as u16)
+}
+
+/// A file for `owner` with one behavior, `test`, whose root is `root`.
+fn file(owner: &str, root: &str) -> String {
+    let states = match owner {
+        "tool" => r#"["idle", "ready"]"#,
+        _ => r#"["vented", "high_vacuum"]"#,
+    };
+    format!(r#"{{ "states": {states}, "behaviors": [ {{ "name": "test", "root": {root} }} ] }}"#)
+}
+
+/// The message `owner`'s file is refused with, when its one behavior has
+/// `root`.
+fn refused(owner: &str, root: &str) -> String {
+    match with(owner, &file(owner, root)) {
+        Ok(_) => panic!("accepted: {root}"),
+        Err(message) => message,
+    }
+}
+
+/// `root` in the chamber's file is refused at the root node, at `key`,
+/// with a message containing `text`.
+#[track_caller]
+fn chamber_refuses(root: &str, key: &str, text: &str) {
+    let message = refused("chamber", root);
+    let place = format!(
+        "behavior file chamber.json: owner `chamber`, behavior `test`, node root, key `{key}`: "
+    );
+    assert!(message.starts_with(&place), "{message}");
+    assert!(message.contains(text), "{message}");
+}
+
+#[track_caller]
+fn tool_refuses(root: &str, key: &str, text: &str) {
+    let message = refused("tool", root);
+    let place =
+        format!("behavior file tool.json: owner `tool`, behavior `test`, node root, key `{key}`: ");
+    assert!(message.starts_with(&place), "{message}");
+    assert!(message.contains(text), "{message}");
+}
+
+// The demo tool's files.
+
+#[test]
+fn the_demo_files_load() {
+    let (bus, devices) = tool();
+    let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
+        .iter()
+        .map(|(owner, text)| BehaviorSource {
+            owner,
+            file: owner,
+            text,
+        })
+        .collect();
+    let all = resolve_behaviors(&sources, &devices, &bus).expect("the demo behaviors");
+
+    let names: Vec<_> = all.owners.iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(names, ["tool", "chamber", "gasbox"], "the tool first");
+    assert_eq!(all.owners[0].owner, Owner::Tool);
+    assert_eq!(all.owners[2].owner, Owner::System(1));
+
+    let behaviors = |owner: &str| -> Vec<String> {
+        let owner = all.owner(owner).expect("an owner");
+        owner.behaviors.iter().map(|b| b.name.clone()).collect()
+    };
+    assert_eq!(behaviors("tool"), ["prepare", "shut_down"]);
+    assert_eq!(behaviors("chamber"), ["pump_down", "vent"]);
+    assert_eq!(behaviors("gasbox"), ["argon_oxygen", "gas_off"]);
+    assert_eq!(
+        all.owner("chamber").expect("chamber").states,
+        ["vented", "pumping_down", "high_vacuum", "venting"]
+    );
+
+    // Every behavior begins with an in-between state and ends with the
+    // state it reached (D74).
+    for owner in &all.owners {
+        for behavior in &owner.behaviors {
+            let tree = &behavior.tree;
+            let children: Vec<_> = tree.children(NodeId(0)).collect();
+            let state = |id: &NodeId| match tree.node(*id).map(|n| n.kind) {
+                Some(Kind::Leaf(Leaf::SetState(state))) => Some(state),
+                _ => None,
+            };
+            let (first, last) = (state(&children[0]), state(&children[children.len() - 1]));
+            assert!(first.is_some() && last.is_some(), "{}", behavior.name);
+            assert_ne!(first, last, "{}", behavior.name);
+            assert_eq!(behavior.titles.len(), tree.len());
+            assert!(!behavior.ignore_device_faults);
+        }
+    }
+}
+
+#[test]
+fn a_command_node_compiles_to_its_devices_commands_and_states() {
+    let (_, devices) = tool();
+    let all = with_demo("", "").expect("the demo behaviors");
+    let gasbox = all.owner("gasbox").expect("gasbox");
+    let behavior = &gasbox.behaviors[0];
+    assert_eq!(behavior.title.as_deref(), Some("Argon and oxygen on"));
+    assert_eq!(
+        behavior.titles,
+        [
+            "Sequence",
+            "Set state starting",
+            "Open gas valves",
+            "Set flows",
+            "Set state flowing"
+        ]
+    );
+    let Some(Kind::Leaf(leaf)) = behavior.tree.node(NodeId(3)).map(|n| n.kind) else {
+        panic!("node 3 is the `Set flows` leaf");
+    };
+    let Leaf::Command { timeout, .. } = leaf else {
+        panic!("a command node");
+    };
+    assert_eq!(timeout, Some(BusDuration::from_millis(10_000)));
+    let commands: Vec<_> = leaf.commands().copied().collect();
+    assert_eq!(commands.len(), 2);
+    assert_eq!(commands[0].device, device(&devices, "gasbox.mfc_ar"));
+    assert_eq!(commands[0].command, DeviceCommand::SetFlow(100.0));
+    assert_eq!(commands[0].until, Some(ConditionState::Controlling));
+    assert_eq!(commands[1].device, device(&devices, "gasbox.mfc_o2"));
+    assert_eq!(commands[1].command, DeviceCommand::SetFlow(20.0));
+
+    // A gauge condition, with its timeout.
+    let pump_down = &all.owner("chamber").expect("chamber").behaviors[0];
+    let wait = NodeId(4);
+    assert_eq!(pump_down.titles[4], "Wait for 0.1 Torr");
+    assert_eq!(
+        pump_down.tree.conditions(wait),
+        [Condition::Pressure {
+            device: device(&devices, "chamber.g_chamber"),
+            above: None,
+            below: Some(0.1),
+        }]
+    );
+    assert!(matches!(
+        pump_down.tree.node(wait).map(|n| n.kind),
+        Some(Kind::WaitUntil { timeout: Some(t), .. }) if t == BusDuration::from_millis(60_000)
+    ));
+}
+
+#[test]
+fn a_tool_behavior_compiles_to_system_behaviors_and_states() {
+    let all = with_demo("", "").expect("the demo behaviors");
+    let prepare = &all.owner("tool").expect("tool").behaviors[0];
+    let leaves: Vec<_> = (0..prepare.tree.len())
+        .filter_map(|n| match prepare.tree.nodes()[n].kind {
+            Kind::Leaf(leaf) => Some(leaf),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        leaves,
+        [
+            Leaf::SetState(StateId(1)),
+            Leaf::Run {
+                system: 0,
+                behavior: BehaviorId(0)
+            },
+            Leaf::Run {
+                system: 1,
+                behavior: BehaviorId(0)
+            },
+            Leaf::SetState(StateId(2)),
+        ]
+    );
+    assert_eq!(prepare.titles[2], "Run chamber.pump_down");
+
+    let root = r#"{ "kind": "check", "conditions": [
+        { "system": "chamber", "state": "high_vacuum" },
+        { "system": "gasbox", "state": "flowing" } ] }"#;
+    let all = with("tool", &file("tool", root)).expect("a tool check");
+    assert_eq!(
+        all.owners[0].behaviors[0].tree.conditions(NodeId(0)),
+        [
+            Condition::SystemState {
+                system: 0,
+                state: StateId(2)
+            },
+            Condition::SystemState {
+                system: 1,
+                state: StateId(2)
+            },
+        ]
+    );
+}
+
+#[test]
+fn every_standard_node_and_condition_form_is_accepted() {
+    let root = r#"{ "kind": "repeat", "forever": true, "title": "Round and round", "children": [
+      { "kind": "sequence", "children": [
+        { "kind": "selector", "children": [ { "kind": "failure" }, { "kind": "success" } ] },
+        { "kind": "parallel", "children": [
+          { "kind": "wait", "ms": 10 },
+          { "kind": "invert", "children": [ { "kind": "failure" } ] } ] },
+        { "kind": "repeat", "times": 3, "children": [ { "kind": "wait", "ms": 250 } ] },
+        { "kind": "check", "conditions": [
+          { "device": "v_rough", "state": "closed" },
+          { "device": "gasbox.v_h2", "state": "closed" },
+          { "device": "g_chamber", "above": 0.001, "below": 10 },
+          { "signal": "di_rf.arm_home", "on": true } ] },
+        { "kind": "wait_until", "conditions": [ { "device": "tmp", "state": "stopped" } ] },
+        { "kind": "command", "commands": [
+          { "device": "chamber.v_rough", "command": "valve.reset" },
+          { "device": "rf", "command": "rf.set_power", "value": 150 } ] },
+        { "kind": "set_state", "state": "vented" } ] } ] }"#;
+    let all = with("chamber", &file("chamber", root)).expect("every form");
+    let behavior = &all.owner("chamber").expect("chamber").behaviors[0];
+    assert_eq!(
+        behavior.titles,
+        [
+            "Round and round",
+            "Sequence",
+            "Selector",
+            "Failure",
+            "Success",
+            "Parallel",
+            "Wait 0.01 s",
+            "Invert",
+            "Failure",
+            "Repeat 3 times",
+            "Wait 0.25 s",
+            "Check",
+            "Wait until",
+            "2 commands",
+            "Set state vented",
+        ]
+    );
+    assert_eq!(behavior.tree.len(), 15);
+}
+
+#[test]
+fn on_device_fault_is_a_systems_key() {
+    let text = |owner: &str, value: &str| {
+        file(owner, r#"{ "kind": "success" }"#).replace(
+            r#""name": "test""#,
+            &format!(r#""name": "test", "on_device_fault": "{value}""#),
+        )
+    };
+    let all = with("chamber", &text("chamber", "ignore")).expect("ignore");
+    assert!(all.owners[1].behaviors[0].ignore_device_faults);
+    let all = with("chamber", &text("chamber", "fail")).expect("fail");
+    assert!(!all.owners[1].behaviors[0].ignore_device_faults);
+
+    let message = with("chamber", &text("chamber", "retry")).expect_err("refused");
+    assert!(
+        message.contains("behavior `test`, key `on_device_fault`: `retry`"),
+        "{message}"
+    );
+    let message = with("tool", &text("tool", "ignore")).expect_err("refused");
+    assert!(
+        message.contains("key `on_device_fault`: applies only to a system's behavior"),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_owner_with_no_file_has_no_behaviors() {
+    let (bus, devices) = tool();
+    let all = resolve_behaviors(&[], &devices, &bus).expect("no files");
+    assert_eq!(all.owners.len(), 3);
+    assert!(
+        all.owners
+            .iter()
+            .all(|o| o.states.is_empty() && o.behaviors.is_empty())
+    );
+}
+
+// Bad files, in the order of the goal document's list.
+
+#[test]
+fn not_json_and_wrong_types() {
+    let message = with("chamber", "{ \"states\": [").expect_err("refused");
+    assert!(
+        message.starts_with("behavior file chamber.json: owner `chamber`, not valid JSON: "),
+        "{message}"
+    );
+    let message = with("chamber", r#"{ "states": "vented" }"#).expect_err("refused");
+    assert!(
+        message.contains("key `states`: must be a list"),
+        "{message}"
+    );
+    let message = with("chamber", r#"{ "states": [1] }"#).expect_err("refused");
+    assert!(
+        message.contains("key `states[0]`: must be text"),
+        "{message}"
+    );
+    chamber_refuses(r#"{ "kind": "wait", "ms": "long" }"#, "ms", "whole number");
+    chamber_refuses(r#"{ "kind": "wait", "ms": -5 }"#, "ms", "whole number");
+    chamber_refuses(r#"{ "kind": 7 }"#, "kind", "text in quotes");
+    chamber_refuses(r#"{ "title": "No kind" }"#, "kind", "missing");
+    let message = refused("chamber", r#"["sequence"]"#);
+    assert!(
+        message.contains("behavior `test`, node root: must be an object"),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_unknown_kind() {
+    chamber_refuses(
+        r#"{ "kind": "loop" }"#,
+        "kind",
+        "there is no kind `loop`; use sequence, selector",
+    );
+}
+
+#[test]
+fn an_unknown_key_at_every_level() {
+    let message = with("chamber", r#"{ "state": [] }"#).expect_err("refused");
+    assert!(message.ends_with("key `state`: unknown key"), "{message}");
+
+    let text = r#"{ "behaviors": [ { "name": "a", "root": { "kind": "success" } },
+                                   { "name": "b", "root": { "kind": "success" }, "level": 3 } ] }"#;
+    let message = with("chamber", text).expect_err("refused");
+    assert!(
+        message.ends_with("key `behaviors[1].level`: unknown key"),
+        "{message}"
+    );
+
+    chamber_refuses(
+        r#"{ "kind": "wait", "ms": 100, "sec": 1 }"#,
+        "sec",
+        "unknown key",
+    );
+    chamber_refuses(
+        r#"{ "kind": "command", "commands": [
+             { "device": "v_rough", "command": "valve.open" },
+             { "device": "tmp", "command": "turbo.start", "wait": true } ] }"#,
+        "commands[1].wait",
+        "unknown key",
+    );
+    chamber_refuses(
+        r#"{ "kind": "check", "conditions": [ { "device": "tmp", "is": "stopped" } ] }"#,
+        "conditions[0].is",
+        "unknown key",
+    );
+}
+
+#[test]
+fn a_key_that_does_not_apply_to_the_kind() {
+    chamber_refuses(
+        r#"{ "kind": "sequence", "ms": 100, "children": [ { "kind": "success" } ] }"#,
+        "ms",
+        "does not apply to a `sequence` node",
+    );
+    chamber_refuses(
+        r#"{ "kind": "wait", "ms": 100, "timeout_ms": 500 }"#,
+        "timeout_ms",
+        "does not apply to a `wait` node",
+    );
+    chamber_refuses(
+        r#"{ "kind": "success", "children": [] }"#,
+        "children",
+        "does not apply to a `success` node",
+    );
+}
+
+#[test]
+fn the_node_is_named_by_its_path() {
+    let root = r#"{ "kind": "sequence", "children": [
+        { "kind": "success" },
+        { "kind": "selector", "children": [
+            { "kind": "wait", "ms": 100 },
+            { "kind": "parallel", "children": [
+                { "kind": "success" },
+                { "kind": "set_state", "state": "warm" } ] } ] } ] }"#;
+    let message = refused("chamber", root);
+    assert!(
+        message.contains(
+            "behavior `test`, node root.children[1].children[1].children[1], key `state`: \
+             `warm` is not a state of this owner"
+        ),
+        "{message}"
+    );
+    // Stage 1 names it the same way.
+    let message = refused(
+        "chamber",
+        &root.replace(r#""state": "warm""#, r#""state": 4"#),
+    );
+    assert!(
+        message.contains("node root.children[1].children[1].children[1], key `state`: must be"),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_unknown_device_signal_command_or_state() {
+    let command = |device: &str, command: &str| {
+        format!(
+            r#"{{ "kind": "command", "commands": [ {{ "device": "{device}", "command": "{command}" }} ] }}"#
+        )
+    };
+    chamber_refuses(
+        &command("v_x", "valve.open"),
+        "commands[0].device",
+        "there is no device `v_x`",
+    );
+    chamber_refuses(
+        &command("v_ar", "valve.open"),
+        "commands[0].device",
+        "there is no device `v_ar` in this system; name one in another system by its full name",
+    );
+    chamber_refuses(
+        &command("v_rough", "valve.fly"),
+        "commands[0].command",
+        "there is no command `valve.fly`",
+    );
+    chamber_refuses(
+        r#"{ "kind": "command", "commands": [ { "command": "valve.open" } ] }"#,
+        "commands[0].device",
+        "missing",
+    );
+    chamber_refuses(
+        r#"{ "kind": "command", "commands": [ { "device": "v_rough" } ] }"#,
+        "commands[0].command",
+        "missing",
+    );
+    chamber_refuses(
+        r#"{ "kind": "check", "conditions": [ { "signal": "di.nope", "on": true } ] }"#,
+        "conditions[0].signal",
+        "there is no signal `di.nope` on the bus",
+    );
+    chamber_refuses(
+        r#"{ "kind": "check", "conditions": [ { "signal": "do.ch1", "on": true } ] }"#,
+        "conditions[0].signal",
+        "is not a digital input",
+    );
+    chamber_refuses(
+        r#"{ "kind": "check", "conditions": [ { "device": "nothing", "state": "open" } ] }"#,
+        "conditions[0].device",
+        "there is no device `nothing`",
+    );
+    chamber_refuses(
+        r#"{ "kind": "set_state", "state": "warm" }"#,
+        "state",
+        "`warm` is not a state of this owner; declare it in `states`",
+    );
+    chamber_refuses(r#"{ "kind": "set_state" }"#, "state", "missing");
+}
+
+#[test]
+fn an_unknown_system_or_behavior() {
+    tool_refuses(
+        r#"{ "kind": "run", "system": "loadlock", "behavior": "vent" }"#,
+        "system",
+        "there is no system `loadlock`",
+    );
+    tool_refuses(
+        r#"{ "kind": "run", "system": "chamber", "behavior": "bake" }"#,
+        "behavior",
+        "system `chamber` has no behavior `bake`",
+    );
+    tool_refuses(
+        r#"{ "kind": "run", "system": "chamber" }"#,
+        "behavior",
+        "missing",
+    );
+    tool_refuses(
+        r#"{ "kind": "check", "conditions": [ { "system": "loadlock", "state": "vented" } ] }"#,
+        "conditions[0].system",
+        "there is no system `loadlock`",
+    );
+    tool_refuses(
+        r#"{ "kind": "check", "conditions": [ { "system": "gasbox", "state": "vented" } ] }"#,
+        "conditions[0].state",
+        "`vented` is not a state of system `gasbox`",
+    );
+}
+
+#[test]
+fn a_kind_or_a_condition_not_allowed_in_that_owner() {
+    tool_refuses(
+        r#"{ "kind": "command", "commands": [ { "device": "chamber.v_rough", "command": "valve.open" } ] }"#,
+        "kind",
+        "a tool behavior cannot have a `command` node",
+    );
+    chamber_refuses(
+        r#"{ "kind": "run", "system": "gasbox", "behavior": "gas_off" }"#,
+        "kind",
+        "a system behavior cannot have a `run` node",
+    );
+    tool_refuses(
+        r#"{ "kind": "check", "conditions": [ { "device": "chamber.tmp", "state": "stopped" } ] }"#,
+        "conditions[0].device",
+        "a tool behavior reads system states only",
+    );
+    tool_refuses(
+        r#"{ "kind": "wait_until", "conditions": [ { "signal": "di_rf.arm_home", "on": true } ] }"#,
+        "conditions[0].signal",
+        "a tool behavior reads system states only",
+    );
+    chamber_refuses(
+        r#"{ "kind": "check", "conditions": [ { "system": "gasbox", "state": "flowing" } ] }"#,
+        "conditions[0].system",
+        "applies only to the tool's behaviors",
+    );
+}
+
+#[test]
+fn unknown_cannot_be_named_as_a_state() {
+    let message = with("chamber", r#"{ "states": ["vented", "unknown"] }"#).expect_err("refused");
+    assert!(
+        message.ends_with("key `states[1]`: `unknown` is built in and cannot be declared"),
+        "{message}"
+    );
+    chamber_refuses(
+        r#"{ "kind": "set_state", "state": "unknown" }"#,
+        "state",
+        "`unknown` cannot be named",
+    );
+    tool_refuses(
+        r#"{ "kind": "check", "conditions": [ { "system": "chamber", "state": "unknown" } ] }"#,
+        "conditions[0].state",
+        "`unknown` cannot be named",
+    );
+}
+
+#[test]
+fn a_command_or_a_state_of_another_device_kind() {
+    chamber_refuses(
+        r#"{ "kind": "command", "commands": [ { "device": "v_rough", "command": "turbo.start" } ] }"#,
+        "commands[0].command",
+        "`turbo.start` is not a command of `v_rough`",
+    );
+    chamber_refuses(
+        r#"{ "kind": "command", "commands": [ { "device": "g_chamber", "command": "valve.open" } ] }"#,
+        "commands[0].command",
+        "`valve.open` is not a command of `g_chamber`",
+    );
+    chamber_refuses(
+        r#"{ "kind": "command", "commands": [
+             { "device": "v_rough", "command": "valve.open", "until": "at_speed" } ] }"#,
+        "commands[0].until",
+        "`at_speed` is not a state of `v_rough`; use \"open\" or \"closed\"",
+    );
+    chamber_refuses(
+        r#"{ "kind": "check", "conditions": [ { "device": "tmp", "state": "open" } ] }"#,
+        "conditions[0].state",
+        "`open` is not a state of `tmp`; use \"stopped\" or \"at_speed\"",
+    );
+    // A transient state is not a settled one.
+    chamber_refuses(
+        r#"{ "kind": "check", "conditions": [ { "device": "v_rough", "state": "opening" } ] }"#,
+        "conditions[0].state",
+        "`opening` is not a state of `v_rough`",
+    );
+}
+
+#[test]
+fn condition_forms_that_do_not_go_together() {
+    let check =
+        |condition: &str| format!(r#"{{ "kind": "check", "conditions": [ {condition} ] }}"#);
+    chamber_refuses(
+        &check(r#"{ "device": "g_chamber", "state": "open" }"#),
+        "conditions[0].state",
+        "`g_chamber` is a gauge; use `below` or `above`",
+    );
+    chamber_refuses(
+        &check(r#"{ "device": "g_chamber" }"#),
+        "conditions[0].below",
+        "missing; give `below`, `above`, or both",
+    );
+    chamber_refuses(
+        &check(r#"{ "device": "g_chamber", "above": 5, "below": 1 }"#),
+        "conditions[0].above",
+        "5 must be below `below` (1)",
+    );
+    chamber_refuses(
+        &check(r#"{ "device": "g_chamber", "below": 1e39 }"#),
+        "conditions[0].below",
+        "must be a finite number",
+    );
+    chamber_refuses(
+        &check(r#"{ "device": "tmp", "below": 1 }"#),
+        "conditions[0].below",
+        "`tmp` is not a gauge; name a `state`",
+    );
+    chamber_refuses(
+        &check(r#"{ "device": "tmp" }"#),
+        "conditions[0].state",
+        "missing; use \"stopped\" or \"at_speed\"",
+    );
+    chamber_refuses(
+        &check(r#"{ "device": "tmp", "state": "stopped", "on": true }"#),
+        "conditions[0].on",
+        "applies only to a `signal`",
+    );
+    chamber_refuses(
+        &check(r#"{ "signal": "di_rf.arm_home", "state": "open" }"#),
+        "conditions[0].state",
+        "does not apply to a signal; use `on`",
+    );
+    chamber_refuses(
+        &check(r#"{ "signal": "di_rf.arm_home" }"#),
+        "conditions[0].on",
+        "missing",
+    );
+    chamber_refuses(
+        &check(r#"{ "device": "tmp", "signal": "di_rf.arm_home", "on": true }"#),
+        "conditions[0].signal",
+        "a condition names one of",
+    );
+    chamber_refuses(
+        &check("{ }"),
+        "conditions[0].device",
+        "missing; a condition names a `device` or a `signal`",
+    );
+    tool_refuses(
+        &check("{ }"),
+        "conditions[0].system",
+        "missing; a tool condition names a `system`",
+    );
+    tool_refuses(
+        &check(r#"{ "system": "chamber", "state": "vented", "below": 1 }"#),
+        "conditions[0].below",
+        "does not apply to a system",
+    );
+    tool_refuses(
+        &check(r#"{ "system": "chamber" }"#),
+        "conditions[0].state",
+        "missing",
+    );
+}
+
+#[test]
+fn a_device_of_another_system_can_be_read_but_not_commanded() {
+    chamber_refuses(
+        r#"{ "kind": "command", "commands": [ { "device": "gasbox.v_ar", "command": "valve.open" } ] }"#,
+        "commands[0].device",
+        "`gasbox.v_ar` belongs to another system; a behavior commands only its own",
+    );
+    let root =
+        r#"{ "kind": "check", "conditions": [ { "device": "gasbox.v_ar", "state": "closed" } ] }"#;
+    with("chamber", &file("chamber", root)).expect("reading another system's device");
+}
+
+#[test]
+fn a_device_named_twice_in_one_node() {
+    chamber_refuses(
+        r#"{ "kind": "command", "commands": [
+             { "device": "v_rough", "command": "valve.close" },
+             { "device": "tmp", "command": "turbo.stop" },
+             { "device": "chamber.v_rough", "command": "valve.open" } ] }"#,
+        "commands[2].device",
+        "`chamber.v_rough` is named twice; a device takes one command a cycle",
+    );
+}
+
+#[test]
+fn a_commands_value() {
+    let gasbox = |command: &str| {
+        let root = format!(r#"{{ "kind": "command", "commands": [ {command} ] }}"#);
+        refused("gasbox", &root)
+    };
+    let message = gasbox(r#"{ "device": "v_ar", "command": "valve.open", "value": 1 }"#);
+    assert!(
+        message.contains("key `commands[0].value`: `valve.open` takes no value"),
+        "{message}"
+    );
+    let message = gasbox(r#"{ "device": "mfc_ar", "command": "mfc.set_flow" }"#);
+    assert!(
+        message.contains("key `commands[0].value`: missing; `mfc.set_flow` takes a value"),
+        "{message}"
+    );
+    let message = gasbox(r#"{ "device": "mfc_ar", "command": "mfc.set_flow", "value": 1e39 }"#);
+    assert!(
+        message.contains("key `commands[0].value`: must be a finite number"),
+        "{message}"
+    );
+    let message = gasbox(r#"{ "device": "mfc_ar", "command": "mfc.set_flow", "value": "high" }"#);
+    assert!(
+        message.contains("key `commands[0].value`: must be a number"),
+        "{message}"
+    );
+}
+
+#[test]
+fn wrong_child_counts() {
+    for kind in ["sequence", "selector"] {
+        chamber_refuses(
+            &format!(r#"{{ "kind": "{kind}", "children": [] }}"#),
+            "children",
+            "needs at least one child",
+        );
+        chamber_refuses(
+            &format!(r#"{{ "kind": "{kind}" }}"#),
+            "children",
+            "needs at least one child",
+        );
+    }
+    chamber_refuses(
+        r#"{ "kind": "parallel", "children": [ { "kind": "success" } ] }"#,
+        "children",
+        "needs at least two children",
+    );
+    chamber_refuses(
+        r#"{ "kind": "invert", "children": [] }"#,
+        "children",
+        "needs exactly one child",
+    );
+    chamber_refuses(
+        r#"{ "kind": "repeat", "times": 2, "children": [ { "kind": "success" }, { "kind": "success" } ] }"#,
+        "children",
+        "needs exactly one child",
+    );
+}
+
+#[test]
+fn repeat_needs_times_or_forever_and_not_both() {
+    let repeat = |keys: &str| {
+        format!(r#"{{ "kind": "repeat", {keys} "children": [ {{ "kind": "success" }} ] }}"#)
+    };
+    chamber_refuses(&repeat(""), "times", "missing; give `times`");
+    chamber_refuses(
+        &repeat(r#""forever": false,"#),
+        "times",
+        "missing; give `times`",
+    );
+    chamber_refuses(
+        &repeat(r#""times": 3, "forever": true,"#),
+        "forever",
+        "`times` and `forever` are both given",
+    );
+    chamber_refuses(&repeat(r#""times": 0,"#), "times", "must be at least 1");
+    chamber_refuses(&repeat(r#""times": 5000000000,"#), "times", "too large");
+}
+
+#[test]
+fn a_duration_of_zero_or_below_one_cycle() {
+    // The demo bus runs at 10 ms.
+    chamber_refuses(r#"{ "kind": "wait", "ms": 0 }"#, "ms", "must be above zero");
+    chamber_refuses(
+        r#"{ "kind": "wait", "ms": 9 }"#,
+        "ms",
+        "9 ms is below one cycle (10 ms)",
+    );
+    chamber_refuses(r#"{ "kind": "wait" }"#, "ms", "missing");
+    let wait_until = |ms: u32| {
+        format!(
+            r#"{{ "kind": "wait_until", "timeout_ms": {ms},
+                  "conditions": [ {{ "device": "tmp", "state": "stopped" }} ] }}"#
+        )
+    };
+    chamber_refuses(&wait_until(0), "timeout_ms", "must be above zero");
+    chamber_refuses(&wait_until(5), "timeout_ms", "below one cycle");
+    chamber_refuses(
+        r#"{ "kind": "command", "timeout_ms": 1,
+             "commands": [ { "device": "v_rough", "command": "valve.open" } ] }"#,
+        "timeout_ms",
+        "below one cycle",
+    );
+    with(
+        "chamber",
+        &file("chamber", r#"{ "kind": "wait", "ms": 10 }"#),
+    )
+    .expect("one cycle");
+}
+
+#[test]
+fn the_limits() {
+    let successes = |n: usize| vec![r#"{ "kind": "success" }"#; n].join(", ");
+    // 128 nodes: a sequence and 127 children.
+    let wide = |n: usize| {
+        format!(
+            r#"{{ "kind": "sequence", "children": [ {} ] }}"#,
+            successes(n)
+        )
+    };
+    with("chamber", &file("chamber", &wide(127))).expect("128 nodes");
+    let message = refused("chamber", &wide(128));
+    assert!(
+        message.contains("behavior `test`, node root.children[127]: more than 128 nodes"),
+        "{message}"
+    );
+
+    // Depth 16: fifteen inverts over a success.
+    let deep = |inverts: usize| {
+        (0..inverts).fold(r#"{ "kind": "success" }"#.to_owned(), |child, _| {
+            format!(r#"{{ "kind": "invert", "children": [ {child} ] }}"#)
+        })
+    };
+    with("chamber", &file("chamber", &deep(15))).expect("depth 16");
+    let message = refused("chamber", &deep(16));
+    assert!(message.contains("deeper than 16 levels"), "{message}");
+
+    let conditions = |n: usize| {
+        let all = vec![r#"{ "device": "tmp", "state": "stopped" }"#; n].join(", ");
+        format!(r#"{{ "kind": "check", "conditions": [ {all} ] }}"#)
+    };
+    with("chamber", &file("chamber", &conditions(8))).expect("8 conditions");
+    chamber_refuses(
+        &conditions(9),
+        "conditions",
+        "9 conditions; a node can have at most 8",
+    );
+    chamber_refuses(&conditions(0), "conditions", "empty");
+    chamber_refuses(r#"{ "kind": "check" }"#, "conditions", "missing");
+
+    // Nine commands need nine devices; the demo tool has eleven.
+    let commands = |n: usize| {
+        let all = vec![r#"{ "device": "v_rough", "command": "valve.reset" }"#; n].join(", ");
+        format!(r#"{{ "kind": "command", "commands": [ {all} ] }}"#)
+    };
+    chamber_refuses(
+        &commands(9),
+        "commands",
+        "9 commands; a node can have at most 8",
+    );
+    chamber_refuses(&commands(0), "commands", "empty");
+    chamber_refuses(r#"{ "kind": "command" }"#, "commands", "missing");
+
+    let behaviors = |n: usize| {
+        let all: Vec<String> = (0..n)
+            .map(|k| format!(r#"{{ "name": "b{k}", "root": {{ "kind": "success" }} }}"#))
+            .collect();
+        format!(r#"{{ "behaviors": [ {} ] }}"#, all.join(", "))
+    };
+    let all = with("gasbox", &behaviors(32)).expect("32 behaviors");
+    assert_eq!(all.owners[2].behaviors.len(), 32);
+    let message = with("gasbox", &behaviors(33)).expect_err("refused");
+    assert!(
+        message.contains(
+            "owner `gasbox`, key `behaviors`: 33 behaviors; an owner can have at most 32"
+        ),
+        "{message}"
+    );
+
+    let states = |n: usize| {
+        let all: Vec<String> = (0..n).map(|k| format!(r#""s{k}""#)).collect();
+        format!(r#"{{ "states": [ {} ] }}"#, all.join(", "))
+    };
+    let message = with("gasbox", &states(17)).expect_err("refused");
+    assert!(
+        message.contains("key `states`: 17 states; an owner can have at most 16"),
+        "{message}"
+    );
+}
+
+#[test]
+fn names() {
+    let two = |a: &str, b: &str| {
+        format!(
+            r#"{{ "behaviors": [ {{ "name": "{a}", "root": {{ "kind": "success" }} }},
+                                 {{ "name": "{b}", "root": {{ "kind": "success" }} }} ] }}"#
+        )
+    };
+    let message = with("chamber", &two("vent", "vent")).expect_err("refused");
+    assert!(
+        message.contains("behavior `vent`, key `name`: the name is used twice"),
+        "{message}"
+    );
+    for bad in ["Pump-Down", "pump down", "", "pump.down"] {
+        let message = with("chamber", &two("vent", bad)).expect_err("refused");
+        assert!(
+            message.contains("key `behaviors[1].name`") && message.contains("lower-case letters"),
+            "{bad}: {message}"
+        );
+    }
+    let message = with("chamber", r#"{ "states": ["vented", "vented"] }"#).expect_err("refused");
+    assert!(
+        message.ends_with("key `states[1]`: `vented` is declared twice"),
+        "{message}"
+    );
+    let message = with("chamber", r#"{ "states": ["High Vacuum"] }"#).expect_err("refused");
+    assert!(message.contains("key `states[0]`"), "{message}");
+    let message = with(
+        "chamber",
+        r#"{ "behaviors": [ { "root": { "kind": "success" } } ] }"#,
+    )
+    .expect_err("refused");
+    assert!(
+        message.ends_with("key `behaviors[0].name`: missing"),
+        "{message}"
+    );
+    let message =
+        with("chamber", r#"{ "behaviors": [ { "name": "vent" } ] }"#).expect_err("refused");
+    assert!(
+        message.contains("behavior `vent`, key `root`: missing"),
+        "{message}"
+    );
+}
+
+// Files are checked together.
+
+#[test]
+fn a_system_file_cannot_drop_what_a_tool_behavior_names() {
+    // The demo tool's `prepare` runs chamber.pump_down.
+    let text = r#"{ "states": ["vented", "high_vacuum"],
+                    "behaviors": [ { "name": "vent", "root": { "kind": "success" } } ] }"#;
+    let message = with_demo("chamber", text).expect_err("refused");
+    assert_eq!(
+        message,
+        "behavior file tool.json: owner `tool`, behavior `prepare`, node root.children[1], \
+         key `behavior`: system `chamber` has no behavior `pump_down`"
+    );
+
+    // A state the tool reads.
+    let check =
+        r#"{ "kind": "check", "conditions": [ { "system": "gasbox", "state": "flowing" } ] }"#;
+    let (bus, devices) = tool();
+    let tool_file = file("tool", check);
+    let gasbox = r#"{ "states": ["closed"] }"#;
+    let sources = [
+        BehaviorSource {
+            owner: "tool",
+            file: "tool.json",
+            text: &tool_file,
+        },
+        BehaviorSource {
+            owner: "gasbox",
+            file: "gasbox.json",
+            text: gasbox,
+        },
+    ];
+    let message = resolve_behaviors(&sources, &devices, &bus)
+        .expect_err("refused")
+        .to_string();
+    assert!(
+        message.contains("tool.json")
+            && message.contains("`flowing` is not a state of system `gasbox`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_file_for_no_owner_and_a_second_file() {
+    let (bus, devices) = tool();
+    let source = |owner: &'static str, file: &'static str| BehaviorSource {
+        owner,
+        file,
+        text: "{}",
+    };
+    let message = resolve_behaviors(&[source("loadlock", "loadlock.json")], &devices, &bus)
+        .expect_err("refused")
+        .to_string();
+    assert_eq!(
+        message,
+        "behavior file loadlock.json: there is no system `loadlock` in the device file"
+    );
+    let message = resolve_behaviors(
+        &[
+            source("chamber", "a/chamber.json"),
+            source("chamber", "b/chamber.json"),
+        ],
+        &devices,
+        &bus,
+    )
+    .expect_err("refused")
+    .to_string();
+    assert_eq!(
+        message,
+        "behavior file b/chamber.json: owner `chamber` has a second file"
+    );
+}
+
+#[test]
+fn a_device_file_with_no_systems_has_only_the_tool() {
+    let catalogue = Catalogue::builtin().expect("built-in catalogue");
+    let bus = resolve("bench.toml", vc_config::BENCH_CONFIG, &catalogue).expect("bench bus");
+    let devices =
+        resolve_devices("bench-devices.toml", vc_config::BENCH_DEVICES, &bus).expect("devices");
+    let all = resolve_behaviors(&[], &devices, &bus).expect("no files");
+    let names: Vec<_> = all.owners.iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(names, ["tool"], "the implicit group stays manual");
+}
+
+#[test]
+fn a_system_cannot_be_named_tool() {
+    let (bus, _) = tool();
+    let text = DEMO_DEVICES.replace("\"gasbox\"", "\"tool\"");
+    let message = resolve_devices("devices.toml", &text, &bus)
+        .expect_err("refused")
+        .to_string();
+    assert!(
+        message.contains("system `tool`: the name belongs to the tool itself"),
+        "{message}"
+    );
+}
