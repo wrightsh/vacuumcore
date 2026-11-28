@@ -100,6 +100,47 @@ were taken on the Goal 1 machine below, running Debian 12.
   told to leave it alone (`/etc/NetworkManager/conf.d/90-ethercat.conf`).
 - The `ethercat` systemd service is enabled and started.
 
+### After a kernel update
+
+The IgH modules are built for one kernel and are not rebuilt on their own
+(no DKMS). After a kernel update and a reboot, `ethercat.service` fails,
+`/dev/EtherCAT0` is missing, and VacuumCore reports that the master is not
+running. `ls /lib/modules/$(uname -r)/ethercat` shows nothing for the new
+kernel. Seen on 2026-11-27, `6.12.117` to `6.12.118` RT.
+
+Rebuild only the modules, against the running kernel. Its headers come
+with the kernel package. If they are missing, install
+`linux-headers-$(uname -r)`.
+
+```
+cd ~/src/ethercat
+./configure --prefix=/usr/local --sysconfdir=/etc \
+    --enable-generic --disable-eoe --disable-initd \
+    --with-systemdsystemunitdir=yes
+make -j"$(nproc)" all modules
+sudo make modules_install
+sudo depmod
+sudo systemctl restart ethercat
+ethercat slaves
+```
+
+- Rerun `configure`: it records the kernel's header directory
+  (`LINUX_SOURCE_DIR` in `config.log`), so a plain `make` builds for the old
+  kernel again.
+- Use `modules_install`, not `install`. `make install` also replaces
+  `/etc/ethercat.conf` with IgH's template, which blanks `MASTER0_DEVICE`,
+  `DEVICE_MODULES`, and `UPDOWN_INTERFACES`, and the service then fails to
+  start. If that happens, put back the three lines shown above (the MAC of
+  `enp1s0`, `generic`, `enp1s0`), then run `sudo systemctl daemon-reload` and
+  restart the service. `sudo docs/target-setup.sh install` does both
+  (rebuild and configuration) in one go, at the cost of a full reinstall.
+- `modules_install` prints `SSL error … signing_key.pem` for each module.
+  The modules are left unsigned, which is fine on this machine: it boots
+  without EFI Secure Boot and kernel lockdown is `[none]`
+  (`cat /sys/kernel/security/lockdown`).
+- The previous kernel's modules stay in place, so booting the older kernel
+  from the boot menu also works until it is removed.
+
 ## 4. Permissions
 
 - Group `vacuumcore`; the installing user is added to it. Log out and in
