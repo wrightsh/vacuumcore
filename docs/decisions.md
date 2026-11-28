@@ -973,9 +973,154 @@ outputs off (bus loss never holds) and stays in Fault until Reset, as a
 valve with switches always did. The Goal 2 to 5 cable pulls used devices
 with inputs, which is why it was not seen before.
 
+**D71 (2026-11-28) — Goal order from Goal 7: behavior trees, the recipe
+editor, the run screen.** Supersedes the goal order in D64 from Goal 8 on.
+Goal 7 is system and tool behavior trees with their editor, a Behaviors
+tab. It no longer fills the Run tab. Goal 8 is the recipe editor and
+Goal 9 the run screen, each a goal of its own because each is a screen
+people work in, and the run screen needs recipes and behaviors to exist
+first. What the old Goal 8 held besides recipes (whole-tool
+configuration, alarms, process data) becomes Goal 10, and the service
+split and agents Goal 11; the user gave Goals 7 to 9, and the two numbers
+after them are to be confirmed in step 7.1. ROADMAP.md,
+`docs/architecture.md`, and the open questions follow the new numbers.
+Goal documents and decisions written before this one keep the numbers
+they were written with: in Goals 5 and 6 and in D51 to D70, "Goal 8"
+(configuration, alarms, recipes) and "Goal 9" (the service split) mean
+the new 10 and 11, with recipes now Goal 8 and the Run tab Goal 9.
+
+**D72 (2026-11-28) — Behavior trees at two levels, system states, and a
+manual or behavior mode per system (Goal 7).** Given by the user; the
+detail is in `docs/goals/goal-07-behavior-trees.md`, and what that
+document proposes beyond this entry is settled in its step 7.1.
+- A behavior is a named behavior tree. Each system has its own behaviors
+  and so does the tool. Trees have the standard nodes: sequence, selector,
+  repeat, success, failure.
+- A system tree has a node that sends device commands and can wait for
+  their states: set a flow on two MFCs and wait until both are
+  controlling.
+- A system has a state of its own. Tool trees run system behaviors and
+  look at system states; they do not reach past a system to its devices,
+  which is the rule in `docs/architecture.md` that a node only commands
+  its direct children.
+- Each system has a toggle: its devices are controlled by hand, or it
+  runs behaviors. Not both at once.
+- The operator application gets a Behaviors tab next to Manual, with a
+  subtab for the tool and one per system. A panel on the right lists that
+  owner's behaviors, and a canvas draws the selected one as a graphic,
+  both to edit it and to watch it run.
+- This settles the tool's row in the tool tree: the tool runs behavior
+  trees over its systems, from Goal 7, in place of "top-level modes" from
+  the old Goal 8.
+
+**D73 (2026-11-28) — The nodes of a behavior tree (Goal 7).** Settled
+with the user in step 7.1. Beyond D72's sequence, selector, repeat,
+success, and failure: parallel, invert, wait, check, wait until, and set
+state. No reactive nodes, retry, or timeout decorator in this goal; a
+waiting leaf has its own timeout. Sequence and selector remember: while a
+child is Running the next tick goes back to it, and children already
+finished are not run again, so a condition is checked when its node is
+reached and not watched afterwards. A `command` node that has one command
+refused fails and undoes nothing; the tree decides what follows. A tree
+may send every command of its system's own devices, Reset included. It
+cannot set or release an interlock override, which stays a person's
+decision. When an interlock refuses a tree's command, the cyclic task
+reports which interlock, so the failed node can give its reason.
+
+**D74 (2026-11-28) — System states are claims made by behaviors (Goal
+7).** A tool tree reads system states only, never a device or a signal
+(D72). An owner declares its states in its behavior file; `unknown` is
+built in, is the state at startup, and cannot be named in a file. Only a
+`set_state` node sets a state. A system's state goes back to `unknown`
+when the claim can no longer be trusted: the system is switched to
+Manual, its behavior fails or is stopped, All off, a lost bus, and when
+one of its devices goes to Fault, whether a behavior is running or not
+(added by the user's review: a chamber idle at `high_vacuum` whose turbo
+faults must not go on saying so). Starting a behavior does not change the
+state. A behavior therefore begins with a `set_state` to an in-between
+state of its own (`pumping_down`, `venting`) and ends with the state it
+reached, so the state always says what the system is doing. The demo
+tool's behaviors are written this way.
+
+**D75 (2026-11-28) — Manual and Behavior (Goal 7).** The two modes of a
+system are named Manual and Behavior. Every system starts in Manual and
+the mode is never saved. In Behavior, device commands from people are
+refused, Reset and the interlock override included; clearing a fault by
+hand means switching to Manual first. Switching to Behavior is refused
+while one of the system's devices has an override on. Switching to Manual
+is always allowed and stops a running behavior first. Switching moves no
+device. All off and a lost bus put every system in Manual.
+
+**D76 (2026-11-28) — Stop, failure, and device faults (Goal 7).** An
+owner runs one behavior at a time: one per system and one for the tool,
+with parallel work inside one tree. Stop and a failure leave devices as
+they are; All off is the button that switches things off. A failure can
+be caught by a selector in the tree. A Stop cannot, so stopping a
+behavior halfway can leave gas flowing with the state `unknown`; this is
+accepted for Goal 7 and written in the goal document, and a behavior to
+run on Stop can come with the Run tab (Goal 9). A device of the system
+going to Fault while its behavior runs fails the behavior, unless the
+behavior is marked `"on_device_fault": "ignore"`.
+
+**D77 (2026-11-28) — Levels for behaviors (Goal 7).** `system.set_manual`,
+`system.set_behavior`, `behavior.start`, and `behavior.stop` default to
+Service. `behavior.save` and `behavior.delete` default to **Admin**: the
+user counts a behavior as part of the tool's definition (D61), where the
+goal document had proposed Engineer. A tree's own device commands are
+not checked against a level; the person who started it needed
+`behavior.start`. A behavior keeps running when the station logs out or
+drops below the level that started it.
+
+**D78 (2026-11-28) — Behavior files and the canvas (Goal 7).** Behaviors
+are JSON, one file per owner in a behaviors directory: `tool.json`, and
+one file named after each system. A file holds that owner's states and
+all of its behaviors, so states and the behaviors that name them are
+always saved together; one file per behavior was considered and not
+taken. The directory is written by the station account (as the password
+file, D60). Node positions on the canvas are computed by the program and
+never saved.
+
+**D79 (2026-11-28) — Our own engine, ticked every cycle (Goal 7).** The
+engine is a new crate, `vc-bt`. The existing Rust crates were looked at
+first. `bonsai-bt`, the most used, allocates during a tick (its `If` and
+`While` nodes rebuild a child's state from a clone of the behavior, read
+in its `state.rs` on 2026-11-28) and takes its time from update events.
+`behaviortree` has an async `tick` and loads XML. Neither gives a flat
+array of `Copy` nodes that can be swapped whole, a status per node by a
+stable index for the canvas, or bus time as the clock. Every running tree
+is ticked every cycle. An edited tree is compiled outside the real-time
+thread, reaches the task boxed on a wait-free ring, is swapped in only
+while that behavior is not running, and the old box goes back on a second
+ring to be freed outside the cycle.
+
+**D80 (2026-11-28) — The simulator's vessel; a physical chamber model is
+an optional step of Goal 7.** Goal 7 adds `[[sim.vessel]]` as its document
+describes (a pressure that falls and rises at rates in decades per
+second) and a vent valve, `chamber.v_vent`, so the demo tool can pump
+down and vent. At the user's request, Goal 7 gains an optional last
+step, 7.13: a chamber modelled with a volume, a backing pump and a turbo
+pump each with a pumping speed and a base pressure, a vent line, and one
+MFC. Its details are settled with the user when the step is reached, and
+the goal can be accepted without it, as Goal 2 was without step 2.8.
+
+**D81 (2026-11-28) — Goals 10 and 11 confirmed.** As D71 proposed: Goal
+10 is whole-tool configuration, alarms, and process data; Goal 11 is the
+split into service and client, and agents.
+
+**D82 (2026-11-28) — Goal 7's timing criterion compares two runs made on
+one day.** The goal document first asked for no worse than Goal 5's
+181 µs. Goal 6's full 30-minute run gave 271 µs (D69, revised), so that
+figure no longer says anything about trees. Step 7.12 makes two
+30-minute runs on the same day with Goal 6's setup, one with no behavior
+and one with a behavior repeating on the bench and the Behaviors tab
+visible. The criterion is 0 overruns and a maximum latency with the
+behavior no worse than without. The 200 µs figure stays not met from
+Goals 4 and 6 and stays on Goal 4's follow-up list. The user has also
+tried other BIOS settings on the target, without much gain.
+
 ## Open
 
-- **Q4 — API transport for Goal 9.** Unix socket with a compact binary
+- **Q4 — API transport for Goal 11.** Unix socket with a compact binary
   protocol, gRPC, or something else. The operator application is Rust
   (D28), so it can share the `vc-api` types; whether it runs on the same
   machine is still open.

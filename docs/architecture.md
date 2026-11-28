@@ -18,7 +18,7 @@ VacuumCore must keep the tool in a defined state whether or not any client is
 connected. A client crash never affects control.
 
 Both programs are in this repository and both are Rust; the operator
-application uses egui (D28). Until the service split (Goal 9) the operator
+application uses egui (D28). Until the service split (Goal 11) the operator
 application hosts the cyclic task in its own process, as `vc-bench` does,
 and uses only the `vc-api` types to reach it, so the split moves that
 boundary onto a socket without changing either side.
@@ -32,7 +32,7 @@ boundary onto a socket without changing either side.
                     ^ <──── outcomes ─────────│
   config loader     └─> command log           │   1. receive process data
   logging / data recorder <── snapshots ──────│   2. read inputs into image
-                                              │   3. tick system trees
+                                              │   3. tick tool and system trees
                                               │   4. step device state machines
                                               │   5. write outputs to image
                                               │   6. send process data
@@ -64,8 +64,8 @@ boundary onto a socket without changing either side.
 |---|---|---|---|
 | I/O point | one process-image signal, scaling, units | nothing | Goal 1 (digital), Goal 2 (analog) |
 | Device | a set of I/O points | a state machine over its I/O | Goal 3 |
-| System | a set of devices | a behavior tree over its devices | Goal 4 (grouping), Goal 7 (trees) |
-| Tool | a set of systems, global config | top-level modes | Goal 8 |
+| System | a set of devices, a state, a mode (Manual or Behavior) | behavior trees over its devices | Goal 4 (grouping), Goal 7 (trees) |
+| Tool | a set of systems, a state, global config | behavior trees over its systems | Goal 7 (trees), Goal 10 (config) |
 
 Rules that keep the tree honest:
 
@@ -107,17 +107,28 @@ function.
 
 ## Behavior trees
 
-Systems run behavior trees. A tree sequences the system's devices by
-sending them commands and reading their states; it never writes I/O.
+Systems and the tool run behavior trees (Goal 7, D72). A behavior is a
+named tree that belongs to one system or to the tool.
+
+- A system's tree sequences that system's devices by sending them
+  commands and reading their states; it never writes I/O. Its commands go
+  through the software interlocks like a person's.
+- The tool's tree runs system behaviors and reads system states. It never
+  names a device.
+- A system has a state of its own, set by its behaviors, and a mode:
+  Manual, where people command its devices, or Behavior, where it runs
+  behaviors and refuses device commands from people. All off always works
+  and stops every behavior.
 
 Trees are ticked from the cyclic task, so tree nodes obey the real-time rules:
 no allocation, no blocking, bounded work per tick. Long actions (waiting for a
 pressure, a pump-down) are `Running` across ticks and measure time in bus
 time, like devices.
 
-Whether every tree ticks every cycle or slower trees tick at a divided rate
-is decided in Goal 7. Whether to use an existing crate or write a small
-purpose-built engine is also decided there, against the real-time rules.
+Every running tree is ticked every cycle by our own engine, `vc-bt`. An
+edited tree is compiled outside the real-time thread and handed to the
+task whole over a wait-free ring, to be swapped in while that behavior is
+not running (D79).
 
 ## Planned workspace
 
@@ -125,7 +136,7 @@ purpose-built engine is also decided there, against the real-time rules.
 apps/
   vc-bench/        egui bench and diagnostic panel            (Goal 1)
   vc-operator/     the operator application, egui             (Goal 4)
-  vacuumcored/     the headless service                       (Goal 9)
+  vacuumcored/     the headless service                       (Goal 11)
 crates/
   vc-igh-sys/      raw FFI to libethercat (ecrt.h)            (Goal 1)
   vc-ethercat/     safe wrapper, terminal definitions, domain (Goal 1)
@@ -140,7 +151,7 @@ crates/
   vc-device/       device state machines, no I/O              (Goal 3)
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)
-  vc-system/       systems and the tool                       (Goal 7+)
+  vc-system/       systems and the tool at run time           (Goal 7)
 xtask/             cargo xtask ci
 ```
 
@@ -148,9 +159,11 @@ xtask/             cargo xtask ci
 
 `vc-bench` is a bench and diagnostic tool: it shows raw I/O and, from Goal
 3, a plain list of devices. `vc-operator` (Goal 4) is the operator
-application: Run, Manual, Recipe, Alarms, and Maintenance tabs, with the Manual tab a
-graphic of the tool. It is drawn entirely from a theme (D30): code names
-semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 9 and
-both use only the command queue and snapshot types from `vc-api`. In Goal 9
+application: Run, Manual, Behaviors (Goal 7), Recipe, Alarms, Datalog, and
+Maintenance tabs, with the Manual tab a graphic of the tool and the
+Behaviors tab a graphic of each behavior tree. Recipe is filled by Goal 8
+and Run by Goal 9 (D71). It is drawn entirely from a theme (D30): code names
+semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 11 and
+both use only the command queue and snapshot types from `vc-api`. In Goal 11
 that boundary moves onto a socket, the cyclic task moves into
 `vacuumcored`, and both become clients with no change to their panels.

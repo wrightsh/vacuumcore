@@ -163,7 +163,7 @@ impl ResolvedDevice {
     }
 }
 
-/// A named group of devices. It has no behaviour until Goal 6.
+/// A named group of devices. It has no behaviour until Goal 7.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedSystem {
     /// Empty for the implicit group of devices with no `system` key, in a
