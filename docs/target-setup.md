@@ -1085,6 +1085,93 @@ to 10 V never flags its channel, and pulling the cable stops every
 command anyway; the simulator tests cover it
 (`crates/vc-rt/tests/interlocks.rs`).
 
+### Behaviors on the target (Goal 7 step 7.12)
+
+2026-11-29, the same machine and kernel, main at `6f6180e`. The bench as a
+small tool with behaviors: `configs/bench-tool-devices.toml` on
+`configs/bench-mfc.toml`, with `configs/bench-behaviors/` (D86, D87). The
+demo-tool checks run on the simulator on the same machine.
+
+Before the bench: `cargo test --release -p vc-bench --features igh
+--no-run` builds all seven bench tests, `bench_behavior` included, and
+`vc-operator` builds with `--features igh`.
+
+Startup with a bad behavior file, simulator, `vc-operator --behaviors
+<dir>` with the demo's three files copied and one changed:
+
+| Check | Result |
+|---|---|
+| An unknown key, `colour`, on `pump_down`'s first `command` node | Stops: "behavior file …/chamber.json: owner `chamber`, behavior `pump_down`, node root.children[1], key `colour`: unknown key" |
+| A `command` node in `tool.json`, first in `prepare` | Stops: "behavior file …/tool.json: owner `tool`, behavior `prepare`, node root.children[0], key `kind`: a tool behavior cannot have a `command` node: the tool commands no device; run a system's behavior with a `run` node" |
+
+Bench test, real bus (`cargo test --release -p vc-bench --features igh
+--test bench_behavior -- --ignored --test-threads 1 --nocapture`): passed,
+the behaviors run in 10.3 s, 1312 cycles, 13.2 s with opening the bus. In
+order: `exercise` refused in Manual, then in Behavior run to `Succeeded`
+(v2 open, the MFC controlling at 100 sccm over the loopback, then idle and
+closed); `cycle` through three openings of v2 with the flow stepping
+between 100 and 200 sccm, then stopped; `rest` to `Succeeded`; `spin` with
+the turbo's at speed played from `relay.ch2`, to `Succeeded` with the pump
+`Stopped`; back to Manual, no event lost.
+
+Acceptance at the screen, demo tool on the simulator (`vc-operator
+--behaviors <empty dir>`, so the demo's built-in files, and saves into that
+directory), each checked and passed by the operator:
+
+| Check | Result |
+|---|---|
+| `tool.prepare` with both systems in Behavior | Ends with the tool `ready`, the chamber `high_vacuum`, the gas box `flowing`; `pumping_down` and `starting` on the way; each node shown running in turn on the Tool, Chamber, and Gas box subtabs |
+| `v_h2` opened by hand, then `argon_oxygen` | Fails at "Open gas valves" with "interlocked: H2 valve must be closed", on the node and in the log |
+| `--sim-force ai_mfc.ar_flow=0`, then `argon_oxygen` | Fails at "Set flows", naming `mfc_ar` |
+| `--sim-force ai.ch1.value=19661` (1 Torr), then `tool.prepare` | `pump_down` fails at its wait after 60 s, the chamber `unknown`, and `tool.prepare` fails with it |
+| Modes | In Behavior, Open in the tray disabled with "Chamber is in Behavior mode"; in Manual, Start disabled with "Chamber is in Manual"; with an override on `gasbox.v_o2` the gas box cannot go to Behavior; the chamber to Manual during `pump_down` stops it, the cause in the log |
+| Levels | As Viewer and Operator, the switch, Start, and Stop say "Needs Service" and Edit "Needs Admin"; with `[behavior."chamber.vent"]` lowered to Operator (`--access`), Operator starts `chamber.vent` and no other |
+| Editing, as Admin | A new behavior of a `command` node and a `wait` saves, is in the list and in `chamber.json`, and runs; a `command` node with no device cannot be saved; Save refused while it runs; still there after a restart |
+
+Faults, real bus, `vc-operator --backend igh --rt --config
+configs/bench-mfc.toml --devices configs/bench-tool-devices.toml
+--behaviors configs/bench-behaviors`: as Engineer, `do.ch3` on and v1
+reset from Maintenance, Bench to Behavior, `cycle` running (v2 on `do.ch5`
+blinking, the MFC stepping, every command `applied` in the log), each
+checked by the operator at the bench:
+
+| Check | Result |
+|---|---|
+| Close the window | Every output off; `shutdown` in the log (10:58:23) |
+| `pkill -9 -x vc-operator` | Every output off |
+| Pull the EtherCAT cable, plug it back | Every output off at the pull and after; no behavior running and Bench in Manual after the cable was back |
+
+The first of these sessions printed 9368 cycles, period 9881 / 10000 /
+10136 µs, max latency 149 µs, 0 overruns, with `cycle` running for its
+last 22 s (not a timing run).
+
+Timing (D82): two runs on the same day, the same command line with `--rt
+--rt-cpu 5` (the isolated core is now 5: `isolcpus=managed_irq,domain,5
+nohz_full=5 rcu_nocbs=5 irqaffinity=0 threadirqs`), `stress-ng --cpu 5
+--io 1 --vm 1 --timeout 1800` beside it, X screensaver timeout 0 and DPMS
+disabled. Run A has no behavior and the Manual tab showing; run B has
+`cycle` running on Bench and the Behaviors tab showing.
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| A: no behavior, 2026-11-29, about 11:02 to 11:28 | 5, isolated | 155 463 | 9866 / 10000 / 10134 | 141 µs | 0 |
+| B: `cycle` running, 2026-11-29, later the same day | 5, isolated | 218 133 | 9879 / 10000 / 10137 | 152 µs | 0 |
+
+- Run A ended early, after 25.9 minutes (the operator had to leave), not
+  30. The command log has no behavior entry in it.
+- The screen locked and went black at about 20 to 25 minutes, although
+  `xset q` had shown the screensaver timeout 0 and DPMS disabled at the
+  start. The desktop is XFCE: `xfce4-power-manager` has DPMS enabled in
+  its own settings and `light-locker` was running, so either can blank
+  and lock past `xset`. Goal 4's latency spikes came with blanking (D50);
+  this run's 141 µs maximum includes that stretch.
+- Run B ran 36.4 minutes, longer than `stress-ng`'s 30, with the screen
+  blanking and lock turned off.
+- Against D82: 0 overruns in both, but run B's maximum latency is 11 µs
+  above run A's, so the criterion as written is not met. The two runs
+  differ in more than the behavior: A was shorter and had the screen blank,
+  B was longer and did not.
+
 ### Open issue: rare segfault at panel startup
 
 2026-11-17: `vc-bench --backend igh --rt` crashed with "Segmentation

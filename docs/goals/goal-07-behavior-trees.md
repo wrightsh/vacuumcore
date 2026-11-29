@@ -1,6 +1,6 @@
 # Goal 7 — System and tool behavior trees
 
-Status: current; steps 7.1 to 7.11 done, 7.12 next. Written 2026-11-28 (D71, D72). The
+Status: current; steps 7.1 to 7.12 done, optional 7.13 or acceptance next. Written 2026-11-28 (D71, D72). The
 design was gone through with the user the same day and is settled as D73
 to D82; the table under "Settled in step 7.1" says which decision holds
 each choice.
@@ -744,9 +744,11 @@ checked for contrast on the panel colours), `color.behavior.link`,
   fills, so the section says how to check that and adds the kind to a
   bench behavior.
   *Check:* walking the skill against one existing kind.
-- [ ] **7.12 On the target.** The acceptance criteria; timing. Results
+- [x] **7.12 On the target.** The acceptance criteria; timing. Results
   into `docs/target-setup.md`.
-  *Check:* the acceptance criteria below.
+  *Check:* the acceptance criteria below. All passed but timing, where
+  the run with a behavior was 11 µs over the run without, 152 against
+  141 µs with 0 overruns, accepted by the user (D88).
 - [ ] **7.13 (optional) A physical chamber in the simulator.** In place
   of the vessel's fixed rates: a chamber volume, a backing pump and a
   turbo pump each with a pumping speed and a base pressure, a vent line,
