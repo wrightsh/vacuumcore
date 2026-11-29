@@ -1234,6 +1234,21 @@ the turbo pump gave the bench file a fourth behavior, `spin` (start until
 at speed, a second, stop until stopped, with the state `spinning`), and
 the bench test plays its at-speed relay.
 
+**D88 (2026-11-29) — Goal 7's target results, timing accepted 11 µs
+over.** As run in step 7.12 (`docs/target-setup.md`, "Behaviors on the
+target"). The startup checks of bad behavior files, the real-bus bench
+test, the demo-tool checks at the screen, and the faults during a running
+behavior all passed. Timing, same day, cyclic task on isolated core 5,
+`stress-ng` beside it: run A, no behavior, 25.9 minutes, 141 µs maximum
+latency, 0 overruns; run B, `cycle` running and the Behaviors tab showing,
+36.4 minutes, 152 µs, 0 overruns. D82's criterion as written is not met.
+The user accepted it as close enough: the runs differ in more than the
+behavior (A was cut short and had the screen blank partway through; B was
+longer, with blanking and the XFCE lock off), and both are well under
+Goal 6's 271 µs (D69). The criterion stays as written for later goals.
+The XFCE desktop blanks past `xset`, through `xfce4-power-manager` and
+`light-locker`; timing runs turn both off.
+
 ## Open
 
 - **Q4 — API transport for Goal 11.** Unix socket with a compact binary
