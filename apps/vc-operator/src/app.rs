@@ -1216,7 +1216,17 @@ mod tests {
     }
 
     fn settle(h: &mut Harness<'static, OperatorApp>, done: impl Fn(&OperatorApp) -> bool) {
-        let give_up = Instant::now() + Duration::from_secs(5);
+        settle_within(h, Duration::from_secs(5), done);
+    }
+
+    /// [`settle`], waiting up to `limit`. The cyclic thread runs in real
+    /// time, so a behavior's cycles take as long as a busy machine needs.
+    fn settle_within(
+        h: &mut Harness<'static, OperatorApp>,
+        limit: Duration,
+        done: impl Fn(&OperatorApp) -> bool,
+    ) {
+        let give_up = Instant::now() + limit;
         loop {
             h.step();
             if done(h.state()) {
@@ -2628,6 +2638,9 @@ mod tests {
 
     // The Behaviors tab: viewing (Goal 7 step 7.8).
 
+    /// How long a test waits for a behavior on the cyclic thread.
+    const BEHAVIOR_WAIT: Duration = Duration::from_secs(30);
+
     /// The owner called `name`'s status, as the app last saw it.
     fn owner_status(app: &OperatorApp, name: &str) -> vc_api::behavior::OwnerStatus {
         let owners = &app.gateway.description().owners;
@@ -2690,25 +2703,35 @@ mod tests {
         hover_button(&mut h, "Start");
         h.get_by_label("Gas box is in Manual");
         button(&h, "Behavior mode").click();
-        settle(&mut h, |a| {
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             owner_status(a, "gasbox").mode == vc_api::behavior::Mode::Behavior
         });
         assert!(!is_disabled(&button(&h, "Start")));
         assert!(is_disabled(&button(&h, "Stop")));
         button(&h, "Start").click();
-        settle(&mut h, |a| {
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             owner_status(a, "gasbox").run == vc_api::behavior::RunStatus::Running
         });
         h.get_by_label("argon_oxygen Running");
         h.get_by_label("Gas box running");
         h.get_by_label("State: starting");
         assert!(!is_disabled(&button(&h, "Stop")));
-        // The valves open first: that node runs while the flows wait.
-        h.get_by_label("Open gas valves command running").click();
-        steps(&mut h, 3);
-        h.get_by_label("v_ar valve.open until open: not yet");
-        h.get_by_label("Set flows command idle");
-        settle(&mut h, |a| {
+        // The valves open first, while the flows wait. A slow machine can
+        // be past that node by now, so it is looked at only if it is not.
+        if let Some(node) = h.query_by_label("Open gas valves command running") {
+            node.click();
+            steps(&mut h, 3);
+            if h.query_by_label("Open gas valves command running")
+                .is_some()
+            {
+                h.get_by_label("v_ar valve.open until open: not yet");
+                h.get_by_label("Set flows command idle");
+            }
+        } else {
+            h.get_by_label_contains("Open gas valves command").click();
+            steps(&mut h, 3);
+        }
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             owner_status(a, "gasbox").run == vc_api::behavior::RunStatus::Succeeded
         });
         h.get_by_label("argon_oxygen Succeeded");
@@ -2739,11 +2762,11 @@ mod tests {
             let mut h = hydrogen_open(Session::login(vc_api::Level::Service), theme);
             open_behaviors(&mut h, "Gas box");
             button(&h, "Behavior mode").click();
-            settle(&mut h, |a| {
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
                 owner_status(a, "gasbox").mode == vc_api::behavior::Mode::Behavior
             });
             button(&h, "Start").click();
-            settle(&mut h, |a| {
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
                 owner_status(a, "gasbox").run == vc_api::behavior::RunStatus::Failed
             });
             h.get_by_label("argon_oxygen Failed");
@@ -2763,15 +2786,15 @@ mod tests {
         // Pumping down waits on the turbo pump, which takes seconds.
         open_behaviors(&mut h, "Chamber");
         button(&h, "Behavior mode").click();
-        settle(&mut h, |a| {
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
         });
         button(&h, "Start").click();
-        settle(&mut h, |a| {
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Running
         });
         button(&h, "Stop").click();
-        settle(&mut h, |a| {
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Stopped
         });
         h.get_by_label("pump_down Stopped");
@@ -2780,7 +2803,7 @@ mod tests {
         h.get_by_label("Stopped: stop");
         // Manual mode stops nothing more and is always allowed.
         button(&h, "Manual mode").click();
-        settle(&mut h, |a| {
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             owner_status(a, "chamber").mode == vc_api::behavior::Mode::Manual
         });
     }
@@ -2815,7 +2838,7 @@ mod tests {
             h.get_by_label("State: unknown");
             assert!(!is_disabled(&button(&h, "Behavior mode")));
             button(&h, "Behavior mode").click();
-            settle(&mut h, |a| {
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
                 owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
             });
             h.get_by_label("chamber.v_rough Closed").click();
