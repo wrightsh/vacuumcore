@@ -2697,49 +2697,49 @@ mod tests {
     #[test]
     fn a_behavior_started_here_is_seen_running_node_by_node_to_success() {
         let mut h = demo_as(Session::login(vc_api::Level::Service), "dark");
-        open_behaviors(&mut h, "Gas box");
+        // Pump down: the turbo pump takes 6 s of bus time to reach speed,
+        // long enough to see the behavior running on any machine. (The
+        // gauge is held at 1 mTorr, so the wait for 0.1 Torr passes.) A
+        // short behavior can start and end between two frames.
+        open_behaviors(&mut h, "Chamber");
         // In Manual it cannot start.
         assert!(is_disabled(&button(&h, "Start")));
         hover_button(&mut h, "Start");
-        h.get_by_label("Gas box is in Manual");
+        h.get_by_label("Chamber is in Manual");
         button(&h, "Behavior mode").click();
         settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-            owner_status(a, "gasbox").mode == vc_api::behavior::Mode::Behavior
+            owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
         });
         assert!(!is_disabled(&button(&h, "Start")));
         assert!(is_disabled(&button(&h, "Stop")));
         button(&h, "Start").click();
+        // The turbo pump's node is index 5: the root, set_state, two
+        // valves, the wait, then it.
         settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-            owner_status(a, "gasbox").run == vc_api::behavior::RunStatus::Running
+            let status = owner_status(a, "chamber");
+            status.run != vc_api::behavior::RunStatus::Idle
+                && status.nodes[5] != vc_bt::NodeStatus::Idle
         });
-        h.get_by_label("argon_oxygen Running");
-        h.get_by_label("Gas box running");
-        h.get_by_label("State: starting");
+        h.get_by_label("pump_down Running");
+        h.get_by_label("Chamber running");
+        h.get_by_label("State: pumping_down");
         assert!(!is_disabled(&button(&h, "Stop")));
-        // The valves open first, while the flows wait. A slow machine can
-        // be past that node by now, so it is looked at only if it is not.
-        if let Some(node) = h.query_by_label("Open gas valves command running") {
-            node.click();
-            steps(&mut h, 3);
-            if h.query_by_label("Open gas valves command running")
-                .is_some()
-            {
-                h.get_by_label("v_ar valve.open until open: not yet");
-                h.get_by_label("Set flows command idle");
-            }
-        } else {
-            h.get_by_label_contains("Open gas valves command").click();
-            steps(&mut h, 3);
-        }
+        // The nodes before it have succeeded; it runs; the last waits.
+        h.get_by_label("Open roughing valve command success");
+        h.get_by_label("Wait for 0.1 Torr wait_until success");
+        h.get_by_label("Set state high_vacuum set_state idle");
+        h.get_by_label("Start turbo pump command running").click();
+        steps(&mut h, 3);
+        h.get_by_label("tmp turbo.start until at_speed: not yet");
         settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-            owner_status(a, "gasbox").run == vc_api::behavior::RunStatus::Succeeded
+            owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Succeeded
         });
-        h.get_by_label("argon_oxygen Succeeded");
-        h.get_by_label("State: flowing");
-        h.get_by_label("Open gas valves command success");
-        h.get_by_label("Set flows command success");
-        h.get_by_label("v_ar valve.open until open: reached");
-        assert!(h.query_by_label("Gas box running").is_none());
+        h.get_by_label("pump_down Succeeded");
+        h.get_by_label("State: high_vacuum");
+        h.get_by_label("Start turbo pump command success");
+        h.get_by_label("Set state high_vacuum set_state success");
+        h.get_by_label("tmp turbo.start until at_speed: reached");
+        assert!(h.query_by_label("Chamber running").is_none());
         // The start is in the log as the person's command, from this tab.
         let log = h.state().gateway.entries();
         let start = log.iter().find_map(|e| match &e.body {
