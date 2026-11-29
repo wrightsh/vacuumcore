@@ -1,4 +1,3 @@
-use vc_api::behavior::{BehaviorDescription, OwnerDescription};
 use vc_api::{
     DeviceCommand, DeviceDescription, DeviceId, DeviceKind, Direction, InterlockDescription,
     IoDescription, SignalDescription, SignalId, SignalKind, SlaveDescription, SystemDescription,
@@ -26,24 +25,7 @@ pub fn describe_tool(
     behaviors: &ResolvedBehaviors,
 ) -> IoDescription {
     IoDescription {
-        owners: behaviors
-            .owners
-            .iter()
-            .map(|o| OwnerDescription {
-                owner: o.owner,
-                name: o.name.clone(),
-                states: o.states.clone(),
-                behaviors: o
-                    .behaviors
-                    .iter()
-                    .map(|b| BehaviorDescription {
-                        name: b.name.clone(),
-                        title: b.title.clone(),
-                        nodes: b.titles.clone(),
-                    })
-                    .collect(),
-            })
-            .collect(),
+        owners: behaviors.describe(),
         systems: devices
             .systems
             .iter()

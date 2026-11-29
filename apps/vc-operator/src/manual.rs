@@ -3,7 +3,7 @@
 use eframe::egui::{
     self, Align2, Button, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
 };
-use vc_api::{DeviceId, DeviceStatus, IoDescription, Snapshot};
+use vc_api::{Command, DeviceId, DeviceStatus, IoDescription, Snapshot};
 use vc_config::{Cell, ResolvedLayout, Shape, SystemLayout, ValueSide};
 use vc_theme::Theme;
 
@@ -76,6 +76,9 @@ impl Manual {
         }
     }
 
+    /// The subtabs, `switch` for the system showing (its mode, if it has
+    /// one), and the canvas. Returns what `switch` asked for.
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -84,10 +87,11 @@ impl Manual {
         theme: &Theme,
         pressure: vc_panel::PressureDisplay,
         mfc_reading: MfcReading,
-    ) {
+        switch: impl FnOnce(&mut Ui, usize) -> Option<Command>,
+    ) -> Option<Command> {
         if description.systems.is_empty() {
             ui.label("This tool has no devices.");
-            return;
+            return None;
         }
         ui.horizontal(|ui| {
             for (n, system) in description.systems.iter().enumerate() {
@@ -98,12 +102,13 @@ impl Manual {
             }
         });
         ui.add_space(theme.space.s);
+        let asked = switch(ui, self.system);
 
         let (Some(system), Some(drawn)) = (
             description.systems.get(self.system),
             self.layout.systems.get(self.system),
         ) else {
-            return;
+            return asked;
         };
         let rect = ui.available_rect_before_wrap();
         let canvas = ui.allocate_rect(rect, Sense::click());
@@ -221,6 +226,7 @@ impl Manual {
         if let Some(slot) = self.selected.get_mut(self.system) {
             *slot = selection;
         }
+        asked
     }
 }
 

@@ -207,6 +207,7 @@ impl Tool {
         status.failure = self.failure;
         status.version = self.run_version;
         status.nodes = *self.run.statuses();
+        status.node_started = *self.run.starts();
     }
 
     /// As [`System::can_load`].

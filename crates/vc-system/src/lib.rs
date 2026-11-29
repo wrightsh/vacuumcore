@@ -449,6 +449,7 @@ impl System {
         status.failure = self.failure;
         status.version = self.run_version;
         status.nodes = *self.run.statuses();
+        status.node_started = *self.run.starts();
     }
 
     /// Whether a load may change slot `slot` now, and the list of states

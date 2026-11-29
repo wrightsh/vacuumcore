@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDate};
 use serde_json::{Map, Value, json};
-use vc_api::{CommandId, CommandResult, Level};
+use vc_api::behavior::FailReason;
+use vc_api::{CommandId, CommandResult, DeviceId, IoDescription, Level, RejectReason};
 
 use crate::{Denial, Lowering, RecordResult, Tab};
 
@@ -122,6 +123,60 @@ pub enum Body {
     Shutdown,
     /// Entries that could not be kept.
     Lost { count: u64 },
+}
+
+/// Why a behavior failed, in words, as the log and the screen say it.
+pub fn failure_text(description: &IoDescription, reason: FailReason) -> String {
+    let device_name = |d: DeviceId| {
+        description
+            .devices
+            .get(d.index())
+            .map_or_else(|| format!("device {}", d.0), |d| d.name.clone())
+    };
+    let system_name = |s: u16| {
+        description
+            .systems
+            .get(usize::from(s))
+            .map_or_else(|| format!("system {s}"), |s| s.name.clone())
+    };
+    match reason {
+        FailReason::Node => "the node failed".to_owned(),
+        FailReason::TimedOut => "timed out".to_owned(),
+        FailReason::Rejected {
+            device,
+            reason,
+            interlock,
+        } => format!(
+            "{} {}",
+            device_name(device),
+            rejected_text(description, device, reason, interlock)
+        ),
+        FailReason::DeviceFault { device } => format!("device fault: {}", device_name(device)),
+        FailReason::NotStarted { system, reason } => {
+            format!("{} not started: {}", system_name(system), reason.text())
+        }
+        FailReason::Child { system } => {
+            format!("{}'s behavior failed or was stopped", system_name(system))
+        }
+    }
+}
+
+/// A device command a behavior sent that `device` did not take: the
+/// reason, and for an interlock what it requires.
+pub fn rejected_text(
+    description: &IoDescription,
+    device: DeviceId,
+    reason: RejectReason,
+    interlock: Option<u8>,
+) -> String {
+    let why = interlock
+        .and_then(|k| {
+            let d = description.devices.get(device.index())?;
+            d.interlocks.get(usize::from(k))
+        })
+        .map(|i| format!(": {}", i.reason))
+        .unwrap_or_default();
+    format!("rejected: {}{why}", reason.text())
 }
 
 /// What a result reads as in the log and on screen.

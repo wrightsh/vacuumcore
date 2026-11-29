@@ -19,6 +19,7 @@ pollster.workspace = true
 rfd.workspace = true
 serde_json.workspace = true
 vc-api.workspace = true
+vc-bt.workspace = true
 vc-config.workspace = true
 vc-gateway.workspace = true
 vc-device.workspace = true

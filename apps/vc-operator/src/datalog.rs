@@ -210,6 +210,9 @@ pub struct Filters {
     pub result: ResultFilter,
     /// Session, policy, shutdown, and lost rows.
     pub show_other: bool,
+    /// What behaviors did (Goal 7): their device commands, and their
+    /// starts, ends, states, and modes.
+    pub show_behaviors: bool,
 }
 
 impl Default for Filters {
@@ -220,6 +223,7 @@ impl Default for Filters {
             target: None,
             result: ResultFilter::All,
             show_other: true,
+            show_behaviors: true,
         }
     }
 }
@@ -231,7 +235,19 @@ impl Filters {
         {
             return false;
         }
+        let behavior = row.source == "behavior";
+        if behavior && !self.show_behaviors {
+            return false;
+        }
+        let target_ok = |target: &str| {
+            self.target
+                .as_ref()
+                .is_none_or(|t| target == t || target.starts_with(&format!("{t}.")))
+        };
         match row.kind {
+            // A behavior's own rows name its owner: a system's are kept
+            // with that system's devices.
+            Kind::Other if behavior => target_ok(&row.target) && self.result == ResultFilter::All,
             Kind::Other => {
                 self.show_other && self.target.is_none() && self.result == ResultFilter::All
             }
@@ -241,11 +257,7 @@ impl Filters {
                     ResultFilter::Applied => kind == Kind::Applied,
                     ResultFilter::NotApplied => kind == Kind::NotApplied,
                 };
-                let target_ok = self
-                    .target
-                    .as_ref()
-                    .is_none_or(|t| row.target == *t || row.target.starts_with(&format!("{t}.")));
-                result_ok && target_ok
+                result_ok && target_ok(&row.target)
             }
         }
     }
@@ -461,6 +473,7 @@ impl Datalog {
                 &mut self.filters.show_other,
                 "Sessions and policy",
             ));
+            ui.add(Checkbox::new(&mut self.filters.show_behaviors, "Behaviors"));
             if gateway.log_dir().is_none() {
                 ui.weak("No log file: today only, from memory.");
             }
@@ -579,6 +592,46 @@ mod tests {
 
     fn row(line: &str) -> Row {
         Row::from_json(&serde_json::from_str(line).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn behavior_rows_have_a_filter_of_their_own_and_follow_the_system() {
+        let state = row(
+            r#"{"kind":"behavior","time":"2026-11-28T10:00:01.000-05:00","source":"vc-operator","event":"state","target":"chamber","detail":"high_vacuum","cycle":7}"#,
+        );
+        let sent = row(
+            r#"{"kind":"behavior","time":"2026-11-28T10:00:01.000-05:00","source":"vc-operator","event":"command","target":"chamber.v_rough","command":"valve.open","result":"applied","user":"service","cycle":8}"#,
+        );
+        let person = row(
+            r#"{"kind":"command","time":"2026-11-28T10:00:01.000-05:00","user":"service","target":"chamber.v_rough","command":"valve.open","result":"applied"}"#,
+        );
+        let login = row(
+            r#"{"kind":"session","time":"2026-11-28T10:00:01.000-05:00","user":"service","event":"login"}"#,
+        );
+        let mut f = Filters::default();
+        assert!([&state, &sent, &person, &login].iter().all(|r| f.keeps(r)));
+        // Sessions off leaves behaviors; behaviors off leaves the person's.
+        f.show_other = false;
+        assert!(f.keeps(&state) && f.keeps(&sent) && !f.keeps(&login));
+        f.show_behaviors = false;
+        assert!(!f.keeps(&state) && !f.keeps(&sent) && f.keeps(&person));
+        // A system keeps its own behavior rows and its devices'.
+        let f = Filters {
+            target: Some("chamber".into()),
+            ..Filters::default()
+        };
+        assert!(f.keeps(&state) && f.keeps(&sent) && f.keeps(&person));
+        let f = Filters {
+            target: Some("gasbox".into()),
+            ..Filters::default()
+        };
+        assert!(!f.keeps(&state) && !f.keeps(&sent));
+        // A result filter keeps a behavior's commands, not its states.
+        let f = Filters {
+            result: ResultFilter::Applied,
+            ..Filters::default()
+        };
+        assert!(f.keeps(&sent) && !f.keeps(&state));
     }
 
     #[test]

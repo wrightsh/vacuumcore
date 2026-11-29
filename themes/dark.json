@@ -78,6 +78,13 @@
     },
     "log": {
       "denied": "{warning.text}"
+    },
+    "behavior": {
+      "idle": "{text.secondary}",
+      "running": "{accent.300}",
+      "succeeded": "{success.text}",
+      "failed": "{error.text}",
+      "link": "{viewport.line}"
     }
   },
   "space": {
@@ -101,6 +108,9 @@
     "tab_height": 32,
     "tray_width": 280,
     "interlock_badge": 14,
+    "behavior_node": 176,
+    "behavior_gap": 24,
+    "behavior_panel_width": 300,
     "border_width": 1,
     "focus_width": 2
   },

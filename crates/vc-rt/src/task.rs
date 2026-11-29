@@ -785,6 +785,7 @@ impl<B: IoBackend> CyclicTask<B> {
         self.backend.send();
 
         snapshot.cycle = self.cycle;
+        snapshot.now = now;
         snapshot.rejected_commands = self.rejected;
         snapshot.outcomes_lost = self.outcomes_lost;
         for (status, device) in snapshot.devices.iter_mut().zip(&self.devices) {

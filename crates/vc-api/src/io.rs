@@ -3,6 +3,7 @@ use crate::{
     BusState, CycleStats, DeviceCommand, DeviceDescription, DeviceId, DeviceStatus, OutputMode,
     SlaveState, SystemDescription, interlock::InterlockStatus,
 };
+use vc_device::BusTime;
 
 /// A signal on the bus: an index into [`IoDescription::signals`] and into
 /// the per-signal slices of a [`Snapshot`].
@@ -152,6 +153,9 @@ pub enum InterlockAction {
 pub struct Snapshot {
     /// Cycle number, counting from 0.
     pub cycle: u64,
+    /// The bus time of this cycle (Goal 7): what a behavior's start and a
+    /// node's are measured against.
+    pub now: BusTime,
     /// Raw value: as read for inputs, as written for outputs. Digital
     /// signals are 0 or 1.
     pub raw: Box<[i32]>,

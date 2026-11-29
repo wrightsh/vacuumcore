@@ -626,6 +626,7 @@ mod tests {
                     name: format!("b{n}"),
                     title: None,
                     nodes: Vec::new(),
+                    tree: crate::behavior::Tree::build(vc_bt::Spec::Success).unwrap(),
                 })
                 .collect(),
         };
