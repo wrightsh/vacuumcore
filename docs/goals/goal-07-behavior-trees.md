@@ -1,6 +1,6 @@
 # Goal 7 — System and tool behavior trees
 
-Status: current; steps 7.1 to 7.7 done, 7.8 next. Written 2026-11-28 (D71, D72). The
+Status: current; steps 7.1 to 7.8 done, 7.9 next. Written 2026-11-28 (D71, D72). The
 design was gone through with the user the same day and is settled as D73
 to D82; the table under "Settled in step 7.1" says which decision holds
 each choice.
@@ -596,6 +596,16 @@ tree version is the one drawn.
 - The owner's states are edited in the same panel: add, rename, delete;
   each refused while a behavior names the state.
 
+**As built (step 7.8, D84).** The list's New, Duplicate, Rename, and
+Delete, and the header's Edit, arrive with editing in step 7.9. Status
+marks are drawn shapes. The canvas pans by dragging and zooms with the
+pointer's zoom gesture (Ctrl and the wheel), and fits when a behavior is
+first shown. The selected node's panel shows elapsed time against its
+timeout, each condition met or not met, each command `reached`, `not
+yet`, or `sent` (no `until`), a `run` node's system status, and why it
+failed or was stopped. The Datalog tab's filters gain "Behaviors"; with a
+system picked, its behavior rows are kept with its devices' rows.
+
 **Manual tab.** Each system subtab shows the system's mode and the same
 switch. In Behavior mode the tray's buttons are disabled with "Chamber is
 in Behavior mode", and the canvas shows the devices moving as the behavior
@@ -702,7 +712,7 @@ checked for contrast on the panel colours), `color.behavior.link`,
   behaviors running end to end on the simulator. The vent valve's place
   on the chamber canvas (added in 7.3) is checked on screen here.
   *Check:* a test runs `tool.prepare` and `tool.shut_down` to their states.
-- [ ] **7.8 Behaviors tab: viewing.** The tab, subtabs, the right panel,
+- [x] **7.8 Behaviors tab: viewing.** The tab, subtabs, the right panel,
   the computed layout, live statuses, Start and Stop, the mode switch
   here and on Manual, the tokens.
   *Check:* the application tests for viewing; checked on screen.

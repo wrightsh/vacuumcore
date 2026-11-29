@@ -2861,6 +2861,7 @@ dependencies = [
  "rfd",
  "serde_json",
  "vc-api",
+ "vc-bt",
  "vc-config",
  "vc-device",
  "vc-gateway",

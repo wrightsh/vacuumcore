@@ -211,6 +211,30 @@ pub struct ResolvedBehaviors {
 }
 
 impl ResolvedBehaviors {
+    /// What a client is told of each owner: the tool first, then each
+    /// declared system.
+    pub fn describe(&self) -> Vec<vc_api::behavior::OwnerDescription> {
+        use vc_api::behavior::{BehaviorDescription, OwnerDescription};
+        self.owners
+            .iter()
+            .map(|o| OwnerDescription {
+                owner: o.owner,
+                name: o.name.clone(),
+                states: o.states.clone(),
+                behaviors: o
+                    .behaviors
+                    .iter()
+                    .map(|b| BehaviorDescription {
+                        name: b.name.clone(),
+                        title: b.title.clone(),
+                        nodes: b.titles.clone(),
+                        tree: b.tree.clone(),
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     pub fn owner(&self, name: &str) -> Option<&OwnerBehaviors> {
         self.owners.iter().find(|o| o.name == name)
     }

@@ -308,6 +308,10 @@ pub struct OwnerStatus {
     /// The status of each node of that behavior, indexed like its tree.
     /// Kept after the behavior ends, until the owner's next start.
     pub nodes: [NodeStatus; MAX_NODES],
+    /// When each node was last entered, in bus time, indexed like `nodes`:
+    /// with [`Snapshot::now`](crate::Snapshot), how long a running node
+    /// has run.
+    pub node_started: [BusTime; MAX_NODES],
 }
 
 impl Default for OwnerStatus {
@@ -322,22 +326,25 @@ impl Default for OwnerStatus {
             failure: None,
             version: 0,
             nodes: [NodeStatus::Idle; MAX_NODES],
+            node_started: [BusTime(0); MAX_NODES],
         }
     }
 }
 
-/// What a client needs to know about one behavior to list it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a client needs to know about one behavior to list and draw it.
+#[derive(Clone, Debug, PartialEq)]
 pub struct BehaviorDescription {
     pub name: String,
     pub title: Option<String>,
     /// A title per node, indexed like the behavior's tree.
     pub nodes: Vec<String>,
+    /// The compiled tree, as the cyclic task runs it.
+    pub tree: Tree,
 }
 
 /// What a client needs to know about one owner. Sent once with the bus
 /// description, in the order of [`Snapshot::owners`](crate::Snapshot).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OwnerDescription {
     pub owner: Owner,
     /// `tool`, or the system's name.

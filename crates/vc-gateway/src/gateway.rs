@@ -2,8 +2,7 @@ use std::collections::VecDeque;
 use std::time::SystemTime;
 
 use vc_api::behavior::{
-    BehaviorAction, BehaviorDescription, BehaviorEvent, BehaviorId, EventKind, FailReason, Failure,
-    Load, Mode, Owner, OwnerDescription, RunStatus,
+    BehaviorAction, BehaviorEvent, BehaviorId, EventKind, Failure, Load, Mode, Owner, RunStatus,
 };
 use vc_api::local::ClientEnd;
 use vc_api::registry::{
@@ -428,24 +427,7 @@ impl Gateway {
         library.write(owner, &file).map_err(EditError::File)?;
 
         let version = library.version.wrapping_add(1);
-        self.description.owners = new
-            .owners
-            .iter()
-            .map(|o| OwnerDescription {
-                owner: o.owner,
-                name: o.name.clone(),
-                states: o.states.clone(),
-                behaviors: o
-                    .behaviors
-                    .iter()
-                    .map(|b| BehaviorDescription {
-                        name: b.name.clone(),
-                        title: b.title.clone(),
-                        nodes: b.titles.clone(),
-                    })
-                    .collect(),
-            })
-            .collect();
+        self.description.owners = new.describe();
         if let Some(library) = self.library.as_mut() {
             library.saved(new, version, &entries);
         }
@@ -704,18 +686,8 @@ impl Gateway {
                 .get(d.index())
                 .map_or_else(|| format!("device {}", d.0), |d| d.name.clone())
         };
-        let system_name = |s: u16| {
-            description
-                .systems
-                .get(usize::from(s))
-                .map_or_else(|| format!("system {s}"), |s| s.name.clone())
-        };
         let rejected = |device: DeviceId, reason: RejectReason, interlock: Option<u8>| {
-            let why = interlock
-                .and_then(|k| self.reasons.get(device.index())?.get(usize::from(k)))
-                .map(|reason| format!(": {reason}"))
-                .unwrap_or_default();
-            format!("rejected: {}{why}", reason.text())
+            crate::log::rejected_text(description, device, reason, interlock)
         };
         // A system behavior the tool started is the tool's starter's.
         if let EventKind::Started { by_tool, .. } = e.kind {
@@ -787,28 +759,7 @@ impl Gateway {
                     *event = "failed";
                     *behavior = Some(behavior_name(b));
                     *node = node_title(b, at);
-                    *detail = Some(match reason {
-                        FailReason::Node => "the node failed".to_owned(),
-                        FailReason::TimedOut => "timed out".to_owned(),
-                        FailReason::Rejected {
-                            device,
-                            reason,
-                            interlock,
-                        } => format!(
-                            "{} {}",
-                            device_name(device),
-                            rejected(device, reason, interlock)
-                        ),
-                        FailReason::DeviceFault { device } => {
-                            format!("device fault: {}", device_name(device))
-                        }
-                        FailReason::NotStarted { system, reason } => {
-                            format!("{} not started: {}", system_name(system), reason.text())
-                        }
-                        FailReason::Child { system } => {
-                            format!("{}'s behavior failed or was stopped", system_name(system))
-                        }
-                    });
+                    *detail = Some(crate::log::failure_text(description, reason));
                 }
                 EventKind::Stopped {
                     behavior: b,

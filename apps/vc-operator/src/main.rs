@@ -8,6 +8,7 @@
 
 mod alarms;
 mod app;
+mod behaviors;
 mod datalog;
 mod icons;
 mod manual;

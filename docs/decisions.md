@@ -1130,6 +1130,29 @@ output, not by how far it has travelled, and has one rate each way; a
 physical model is optional step 7.13. Tests that are not about pumping
 down hold the gauge at 1 mTorr with a forced input.
 
+**D84 (2026-11-28) — How the Behaviors tab shows a tree.** As built in
+step 7.8:
+- A status is shown by a drawn mark as well as a colour: a ring for idle,
+  a dot for running, a tick for success, a cross for failure. Drawn, not
+  typed, so a font without the symbol cannot show a box instead. Subtab
+  marks use the dot and the cross.
+- The layout gives each leaf a column of its own and centres each parent
+  over its children, a row per depth as tall as its tallest box. Wider
+  than a compact layout, but no two boxes can overlap and a node never
+  moves when a sibling's sub-tree grows.
+- A client draws from the description: each behavior's compiled tree is
+  now in `BehaviorDescription`, and the gateway's copy follows each save.
+  For elapsed times the snapshot carries the cycle's bus time and, per
+  owner, when each node was last entered.
+- The mode switch reads "Manual mode" and "Behavior mode", on the
+  Behaviors tab and the Manual tab alike.
+- When an owner starts a behavior, by a person or by the tool's `run`
+  node, its subtab shows that behavior; otherwise the one picked stays.
+- The colours: `behavior.running` is the accent's 700 step in the light
+  theme and its 300 step in the dark one, and `behavior.succeeded` in the
+  light theme is `#14632f`, darker than `success.text`, which misses 4.5:1
+  on `panel.sunken`.
+
 ## Open
 
 - **Q4 — API transport for Goal 11.** Unix socket with a compact binary

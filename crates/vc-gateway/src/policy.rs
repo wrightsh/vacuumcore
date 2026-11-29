@@ -12,6 +12,7 @@ use vc_api::{CommandId, DeviceId, Level};
 pub enum Tab {
     Run,
     Manual,
+    Behaviors,
     Recipe,
     Alarms,
     Datalog,
@@ -20,9 +21,10 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 7] = [
+    pub const ALL: [Tab; 8] = [
         Tab::Run,
         Tab::Manual,
+        Tab::Behaviors,
         Tab::Recipe,
         Tab::Alarms,
         Tab::Datalog,
@@ -35,6 +37,7 @@ impl Tab {
         match self {
             Tab::Run => "run",
             Tab::Manual => "manual",
+            Tab::Behaviors => "behaviors",
             Tab::Recipe => "recipe",
             Tab::Alarms => "alarms",
             Tab::Datalog => "datalog",

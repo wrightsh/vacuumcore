@@ -14,6 +14,7 @@ use vc_rt::RunnerHandle;
 use vc_theme::{ExportForm, Origin};
 
 use crate::alarms::Alarms;
+use crate::behaviors::Behaviors;
 use crate::datalog::Datalog;
 use crate::manual::Manual;
 use crate::settings::{MfcReading, Settings, Storage};
@@ -24,6 +25,7 @@ use crate::tray;
 pub enum Tab {
     Run,
     Manual,
+    Behaviors,
     Recipe,
     Alarms,
     Datalog,
@@ -31,9 +33,10 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [
+    pub const ALL: [Tab; 7] = [
         Tab::Run,
         Tab::Manual,
+        Tab::Behaviors,
         Tab::Recipe,
         Tab::Alarms,
         Tab::Datalog,
@@ -44,6 +47,7 @@ impl Tab {
         match self {
             Tab::Run => "Run",
             Tab::Manual => "Manual",
+            Tab::Behaviors => "Behaviors",
             Tab::Recipe => "Recipe",
             Tab::Alarms => "Alarms",
             Tab::Datalog => "Datalog",
@@ -56,6 +60,7 @@ impl Tab {
         match self {
             Tab::Run => vc_gateway::Tab::Run,
             Tab::Manual => vc_gateway::Tab::Manual,
+            Tab::Behaviors => vc_gateway::Tab::Behaviors,
             Tab::Recipe => vc_gateway::Tab::Recipe,
             Tab::Alarms => vc_gateway::Tab::Alarms,
             Tab::Datalog => vc_gateway::Tab::Datalog,
@@ -68,7 +73,7 @@ impl Tab {
         match self {
             Tab::Run => Some("Run: filled by Goal 9 (the run screen)."),
             Tab::Recipe => Some("Recipe: filled by Goal 8 (the recipe editor)."),
-            Tab::Manual | Tab::Alarms | Tab::Datalog | Tab::Maintenance => None,
+            Tab::Manual | Tab::Behaviors | Tab::Alarms | Tab::Datalog | Tab::Maintenance => None,
         }
     }
 }
@@ -146,6 +151,7 @@ pub struct OperatorApp {
     description: IoDescription,
     maintenance: Panel,
     manual: Manual,
+    pub(crate) behaviors: Behaviors,
     alarms: Alarms,
     pub(crate) datalog: Datalog,
     pub tab: Tab,
@@ -210,6 +216,7 @@ impl OperatorApp {
         let mut app = OperatorApp {
             maintenance: Panel::new(description.clone(), cycle_rate_hz),
             manual: Manual::new(layout),
+            behaviors: Behaviors::default(),
             alarms: Alarms::new(description.devices.len()),
             datalog: Datalog::default(),
             description,
@@ -513,16 +520,58 @@ impl OperatorApp {
                     }
                 });
         }
+        if self.tab == Tab::Behaviors {
+            egui::Panel::right("behaviors panel")
+                .resizable(false)
+                .exact_size(theme.size.behavior_panel_width)
+                .show(ui, |ui| {
+                    if let Some(asked) = self.behaviors.panel(ui, gateway, session, &theme) {
+                        command = Some(asked);
+                    }
+                });
+        }
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
             Tab::Manual => {
-                self.manual.show(
+                // A system that can run behaviors shows its mode, with the
+                // same switch as the Behaviors tab (D75).
+                let switch = |ui: &mut Ui, n: usize| {
+                    let system = u16::try_from(n).ok()?;
+                    let owner = vc_api::behavior::Owner::System(system);
+                    let (o, described) = gateway.description().owner(owner)?;
+                    let status = gateway.snapshot().owners.get(o).copied()?;
+                    let mut asked = None;
+                    ui.horizontal(|ui| {
+                        asked = crate::behaviors::mode_switch(
+                            ui,
+                            gateway,
+                            session,
+                            system,
+                            status.mode,
+                        );
+                        let state = status
+                            .state
+                            .and_then(|s| described.states.get(usize::from(s.0)))
+                            .map_or("unknown", String::as_str);
+                        ui.label(format!("State: {state}"));
+                    });
+                    asked
+                };
+                if let Some(asked) = self.manual.show(
                     ui,
                     &self.description,
                     &self.snapshot,
                     &theme,
                     self.pressure,
                     self.mfc_reading,
-                );
+                    switch,
+                ) {
+                    command = Some(asked);
+                }
+            }
+            Tab::Behaviors => {
+                if let Some(asked) = self.behaviors.canvas(ui, gateway, session, &theme) {
+                    command = Some(asked);
+                }
             }
             Tab::Alarms => {
                 command = self
@@ -1167,7 +1216,17 @@ mod tests {
     }
 
     fn settle(h: &mut Harness<'static, OperatorApp>, done: impl Fn(&OperatorApp) -> bool) {
-        let give_up = Instant::now() + Duration::from_secs(5);
+        settle_within(h, Duration::from_secs(5), done);
+    }
+
+    /// [`settle`], waiting up to `limit`. The cyclic thread runs in real
+    /// time, so a behavior's cycles take as long as a busy machine needs.
+    fn settle_within(
+        h: &mut Harness<'static, OperatorApp>,
+        limit: Duration,
+        done: impl Fn(&OperatorApp) -> bool,
+    ) {
+        let give_up = Instant::now() + limit;
         loop {
             h.step();
             if done(h.state()) {
@@ -1219,22 +1278,48 @@ mod tests {
     }
 
     /// The same, with inputs held at a raw value.
-    fn demo_app_forced(devices: &str, forced: &[(&str, i32)]) -> OperatorApp {
+    fn demo_app_forced(devices_text: &str, forced: &[(&str, i32)]) -> OperatorApp {
         let catalogue = Catalogue::builtin().unwrap();
         let bus = resolve("bus.toml", vc_config::DEMO_BUS, &catalogue).unwrap();
-        let devices = resolve_devices("devices.toml", devices, &bus).unwrap();
+        let devices = resolve_devices("devices.toml", devices_text, &bus).unwrap();
         let layout =
             vc_config::resolve_layout("layout.toml", vc_config::DEMO_LAYOUT, &devices).unwrap();
-        let (client, core) = local::link(vc_io::describe_with_devices(&bus, &devices), 64);
+        // The demo behaviors, as `main` loads them, for the demo's own
+        // device file; another device file runs without.
+        let behaviors = if devices_text == vc_config::DEMO_DEVICES {
+            let sources: Vec<vc_config::BehaviorSource<'_>> = vc_config::DEMO_BEHAVIORS
+                .iter()
+                .map(|(owner, text)| vc_config::BehaviorSource {
+                    owner,
+                    file: owner,
+                    text,
+                })
+                .collect();
+            vc_config::resolve_behaviors(&sources, &devices, &bus).unwrap()
+        } else {
+            vc_config::ResolvedBehaviors::default()
+        };
+        let (client, core) = local::link(vc_io::describe_tool(&bus, &devices, &behaviors), 64);
         let mut sim = SimBackend::new(&bus, true);
         for (name, raw) in forced {
             sim.force_input(bus.signal(name).unwrap(), Some(*raw));
         }
-        let runner =
-            vc_rt::spawn_with_devices(sim, &bus, &devices, core, RunnerConfig::for_bus(&bus))
-                .unwrap();
+        let runner = vc_rt::spawn_with_behaviors(
+            sim,
+            &bus,
+            &devices,
+            &behaviors,
+            core,
+            RunnerConfig::for_bus(&bus),
+        )
+        .unwrap();
+        let mut gateway = Gateway::new(client, vc_gateway::Policy::defaults(), "test", RATE_HZ);
+        // Nothing is saved in these tests; the directory is never made.
+        let dir =
+            std::env::temp_dir().join(format!("vc-operator-behaviors-{}", std::process::id()));
+        gateway.set_library(vc_gateway::Library::new(dir, &devices, &bus, &behaviors));
         OperatorApp::new(
-            Gateway::new(client, vc_gateway::Policy::defaults(), "test", RATE_HZ),
+            gateway,
             Session::login(vc_api::Level::Admin),
             Some(runner),
             Host {
@@ -1703,6 +1788,7 @@ mod tests {
             ("Run", "Run: filled by Goal 9"),
             ("Recipe", "Recipe: filled by Goal 8"),
             ("Alarms", "No alarms."),
+            ("Behaviors", "This tool has no behaviors."),
             ("Manual", "Tool canvas"),
         ] {
             button(&h, tab).click();
@@ -2548,5 +2634,224 @@ mod tests {
         steps(&mut h, 3);
         h.get_by_label("gasbox.v_o2: Open needs H2 valve must be closed (can be overridden)");
         h.get_by_label("chamber.v_gate: Close needs robot arm must be home (cannot be overridden)");
+    }
+
+    // The Behaviors tab: viewing (Goal 7 step 7.8).
+
+    /// How long a test waits for a behavior on the cyclic thread.
+    const BEHAVIOR_WAIT: Duration = Duration::from_secs(30);
+
+    /// The owner called `name`'s status, as the app last saw it.
+    fn owner_status(app: &OperatorApp, name: &str) -> vc_api::behavior::OwnerStatus {
+        let owners = &app.gateway.description().owners;
+        let n = owners.iter().position(|o| o.name == name).unwrap();
+        app.snapshot.owners[n]
+    }
+
+    fn open_behaviors(h: &mut Harness<'static, OperatorApp>, subtab: &str) {
+        button(h, "Behaviors").click();
+        steps(h, 2);
+        button(h, subtab).click();
+        steps(h, 3);
+    }
+
+    #[test]
+    fn the_tab_shows_each_owners_behaviors_and_their_trees() {
+        for theme in ["dark", "light"] {
+            let mut h = demo_as(Session::login(vc_api::Level::Service), theme);
+            open_behaviors(&mut h, "Tool");
+            for subtab in ["Tool", "Chamber", "Gas box"] {
+                button(&h, subtab);
+            }
+            h.get_by_label("State: unknown");
+            h.get_by_label("prepare Idle");
+            h.get_by_label("shut_down Idle");
+            // The first behavior is drawn, its nodes by their titles.
+            h.get_by_label("prepare tree");
+            h.get_by_label("Sequence sequence idle");
+            h.get_by_label("Set state preparing set_state idle");
+            h.get_by_label("Run chamber.pump_down run idle");
+            // The tool has no mode; a system does.
+            assert!(h.query_by_label("Behavior mode").is_none());
+
+            button(&h, "Chamber").click();
+            steps(&mut h, 3);
+            h.get_by_label("pump_down Idle");
+            h.get_by_label("vent Idle");
+            h.get_by_label("pump_down tree");
+            h.get_by_label("Wait for 0.1 Torr wait_until idle");
+            assert!(!is_disabled(&button(&h, "Behavior mode")));
+            // Another behavior of the list is drawn when clicked.
+            h.get_by_label("vent Idle").click();
+            steps(&mut h, 3);
+            h.get_by_label("vent tree");
+            h.get_by_label("Open vent valve command idle");
+            // Clicking a node shows what it is.
+            h.get_by_label("Wait for 700 Torr wait_until idle").click();
+            steps(&mut h, 3);
+            h.get_by_label("Node");
+            h.get_by_label("g_chamber above 700 Torr: not met");
+        }
+    }
+
+    #[test]
+    fn a_behavior_started_here_is_seen_running_node_by_node_to_success() {
+        let mut h = demo_as(Session::login(vc_api::Level::Service), "dark");
+        // Pump down: the turbo pump takes 6 s of bus time to reach speed,
+        // long enough to see the behavior running on any machine. (The
+        // gauge is held at 1 mTorr, so the wait for 0.1 Torr passes.) A
+        // short behavior can start and end between two frames.
+        open_behaviors(&mut h, "Chamber");
+        // In Manual it cannot start.
+        assert!(is_disabled(&button(&h, "Start")));
+        hover_button(&mut h, "Start");
+        h.get_by_label("Chamber is in Manual");
+        button(&h, "Behavior mode").click();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
+        });
+        assert!(!is_disabled(&button(&h, "Start")));
+        assert!(is_disabled(&button(&h, "Stop")));
+        button(&h, "Start").click();
+        // The turbo pump's node is index 5: the root, set_state, two
+        // valves, the wait, then it.
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            let status = owner_status(a, "chamber");
+            status.run != vc_api::behavior::RunStatus::Idle
+                && status.nodes[5] != vc_bt::NodeStatus::Idle
+        });
+        h.get_by_label("pump_down Running");
+        h.get_by_label("Chamber running");
+        h.get_by_label("State: pumping_down");
+        assert!(!is_disabled(&button(&h, "Stop")));
+        // The nodes before it have succeeded; it runs; the last waits.
+        h.get_by_label("Open roughing valve command success");
+        h.get_by_label("Wait for 0.1 Torr wait_until success");
+        h.get_by_label("Set state high_vacuum set_state idle");
+        h.get_by_label("Start turbo pump command running").click();
+        steps(&mut h, 3);
+        h.get_by_label("tmp turbo.start until at_speed: not yet");
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Succeeded
+        });
+        h.get_by_label("pump_down Succeeded");
+        h.get_by_label("State: high_vacuum");
+        h.get_by_label("Start turbo pump command success");
+        h.get_by_label("Set state high_vacuum set_state success");
+        h.get_by_label("tmp turbo.start until at_speed: reached");
+        assert!(h.query_by_label("Chamber running").is_none());
+        // The start is in the log as the person's command, from this tab.
+        let log = h.state().gateway.entries();
+        let start = log.iter().find_map(|e| match &e.body {
+            vc_gateway::log::Body::Command {
+                command, tab, user, ..
+            } if command.map(|c| c.as_str()) == Some("behavior.start") => {
+                Some((*tab, user.clone()))
+            }
+            _ => None,
+        });
+        assert_eq!(
+            start,
+            Some((Some(vc_gateway::Tab::Behaviors), "service".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_failure_is_shown_on_its_node_with_the_reason() {
+        for theme in ["dark", "light"] {
+            let mut h = hydrogen_open(Session::login(vc_api::Level::Service), theme);
+            open_behaviors(&mut h, "Gas box");
+            button(&h, "Behavior mode").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "gasbox").mode == vc_api::behavior::Mode::Behavior
+            });
+            button(&h, "Start").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "gasbox").run == vc_api::behavior::RunStatus::Failed
+            });
+            h.get_by_label("argon_oxygen Failed");
+            h.get_by_label("Gas box failed");
+            h.get_by_label("State: unknown");
+            h.get_by_label("Open gas valves command failure").click();
+            steps(&mut h, 3);
+            h.get_by_label("Failed: gasbox.v_o2 rejected: interlocked: H2 valve must be closed");
+            // The nodes it never reached stay idle.
+            h.get_by_label("Set flows command idle");
+        }
+    }
+
+    #[test]
+    fn stop_ends_a_behavior_where_it_is() {
+        let mut h = demo_as(Session::login(vc_api::Level::Service), "light");
+        // Pumping down waits on the turbo pump, which takes seconds.
+        open_behaviors(&mut h, "Chamber");
+        button(&h, "Behavior mode").click();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
+        });
+        button(&h, "Start").click();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Running
+        });
+        button(&h, "Stop").click();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Stopped
+        });
+        h.get_by_label("pump_down Stopped");
+        h.get_by_label("Sequence sequence idle").click();
+        steps(&mut h, 3);
+        h.get_by_label("Stopped: stop");
+        // Manual mode stops nothing more and is always allowed.
+        button(&h, "Manual mode").click();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").mode == vc_api::behavior::Mode::Manual
+        });
+    }
+
+    #[test]
+    fn as_viewer_the_tab_shows_everything_and_each_action_says_what_it_needs() {
+        for theme in ["dark", "light"] {
+            let mut h = demo_as(Session::nobody(), theme);
+            open_behaviors(&mut h, "Chamber");
+            h.get_by_label("pump_down Idle");
+            h.get_by_label("Close vent valve command idle");
+            for label in ["Start", "Behavior mode"] {
+                assert!(is_disabled(&button(&h, label)), "{label}");
+            }
+            hover_button(&mut h, "Behavior mode");
+            h.get_by_label("Needs Service");
+            // Viewing needs nothing: another subtab, another behavior, a node.
+            button(&h, "Tool").click();
+            steps(&mut h, 3);
+            h.get_by_label("shut_down Idle").click();
+            steps(&mut h, 3);
+            h.get_by_label("shut_down tree");
+            assert!(!is_disabled(&button(&h, "Fit")));
+        }
+    }
+
+    #[test]
+    fn the_manual_tab_shows_the_mode_and_behavior_mode_locks_the_tray() {
+        for theme in ["dark", "light"] {
+            let mut h = demo_as(Session::login(vc_api::Level::Service), theme);
+            assert_eq!(h.state().tab, Tab::Manual);
+            h.get_by_label("State: unknown");
+            assert!(!is_disabled(&button(&h, "Behavior mode")));
+            button(&h, "Behavior mode").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
+            });
+            h.get_by_label("chamber.v_rough Closed").click();
+            steps(&mut h, 3);
+            assert!(is_disabled(&button(&h, "Open")));
+            hover_button(&mut h, "Open");
+            h.get_by_label("Chamber is in Behavior mode");
+            // The other system is still in Manual.
+            button(&h, "Gas box").click();
+            steps(&mut h, 3);
+            h.get_by_label("gasbox.v_ar Closed").click();
+            steps(&mut h, 3);
+            assert!(!is_disabled(&button(&h, "Open")));
+        }
     }
 }

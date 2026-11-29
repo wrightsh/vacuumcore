@@ -139,6 +139,11 @@ impl Run {
         self.failed
     }
 
+    /// The bus time each node was last entered, indexed like the tree.
+    pub fn starts(&self) -> &[BusTime; MAX_NODES] {
+        &self.started
+    }
+
     /// The bus time `node` was last entered, for elapsed times on screen.
     pub fn started(&self, node: NodeId) -> BusTime {
         self.started.get(node.index()).copied().unwrap_or_default()
