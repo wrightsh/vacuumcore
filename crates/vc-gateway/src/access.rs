@@ -10,6 +10,11 @@ use std::time::Duration;
 
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
+use vc_api::behavior::Owner;
+use vc_api::registry::{
+    BEHAVIOR_DELETE, BEHAVIOR_SAVE, BEHAVIOR_START, BEHAVIOR_STOP, SYSTEM_SET_BEHAVIOR,
+    SYSTEM_SET_MANUAL,
+};
 use vc_api::{CommandId, DeviceId, IoDescription, Level, registry::Target};
 
 use crate::policy::{Lowering, Policy};
@@ -49,6 +54,9 @@ enum Scope {
     Commands,
     System(String),
     Device(usize),
+    /// One behavior: its owner's place in the description's owners, and
+    /// its place among the owner's behaviors.
+    Behavior(usize, usize),
 }
 
 #[derive(Clone, Debug)]
@@ -246,10 +254,24 @@ impl Parser<'_> {
     }
 }
 
-/// One command a device or a signal can be sent: a place a level applies.
+/// Where a command can be sent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// A signal.
+    Signal,
+    Device(usize),
+    /// An owner, by its place in the description's owners: a system's
+    /// mode, stopping, and the behavior commands where a behavior has no
+    /// entry of its own.
+    Owner(usize),
+    /// One behavior of that owner.
+    Behavior(usize, usize),
+}
+
+/// One command at one place: where a level applies.
 #[derive(Clone, Copy)]
 struct Slot {
-    device: Option<usize>,
+    at: At,
     id: CommandId,
 }
 
@@ -360,6 +382,36 @@ impl Policy {
                         )?;
                     }
                 }
+                "behavior" => {
+                    for (k, v) in p.table(value, name)? {
+                        let behavior: &str = k.get_ref().as_ref();
+                        let found = description
+                            .owners
+                            .iter()
+                            .enumerate()
+                            .find_map(|(o, owner)| {
+                                let name = behavior.strip_prefix(owner.name.as_str())?;
+                                let name = name.strip_prefix('.')?;
+                                let b = owner.behaviors.iter().position(|b| b.name == name)?;
+                                Some((o, b))
+                            });
+                        let Some((owner, b)) = found else {
+                            return p.err(
+                                k.span().start,
+                                format!(
+                                    "unknown behavior \"{behavior}\"; write the owner and the behavior in quotes, as [behavior.\"chamber.vent\"]"
+                                ),
+                            );
+                        };
+                        let table = p.table(v, behavior)?;
+                        p.entries(
+                            Scope::Behavior(owner, b),
+                            format!("behavior.\"{behavior}\""),
+                            table,
+                            &mut entries,
+                        )?;
+                    }
+                }
                 "all_off" => {
                     return p.err(
                         at,
@@ -370,7 +422,7 @@ impl Policy {
                     return p.err(
                         at,
                         format!(
-                            "unknown table `{other}`; expected session, commands, system, or device"
+                            "unknown table `{other}`; expected session, commands, system, device, or behavior"
                         ),
                     );
                 }
@@ -406,10 +458,10 @@ fn resolve(
             if let Some(id) = vc_api::registry::device_command_id(device.kind, command)
                 && !slots
                     .iter()
-                    .any(|s: &Slot| s.device == Some(n) && s.id == id)
+                    .any(|s: &Slot| s.at == At::Device(n) && s.id == id)
             {
                 slots.push(Slot {
-                    device: Some(n),
+                    at: At::Device(n),
                     id,
                 });
             }
@@ -424,7 +476,7 @@ fn resolve(
                 vc_api::registry::INTERLOCK_RELEASE,
             ] {
                 slots.push(Slot {
-                    device: Some(n),
+                    at: At::Device(n),
                     id,
                 });
             }
@@ -433,17 +485,50 @@ fn resolve(
     for spec in vc_api::specs() {
         if let Target::Signal(_) = spec.target {
             slots.push(Slot {
-                device: None,
+                at: At::Signal,
                 id: spec.id,
             });
         }
     }
+    // The mode of each system that can run behaviors, and the behavior
+    // commands (Goal 7): at each behavior, and at its owner for stopping
+    // and for a behavior made later.
+    const OF_A_BEHAVIOR: [CommandId; 3] = [BEHAVIOR_START, BEHAVIOR_SAVE, BEHAVIOR_DELETE];
+    for (o, owner) in description.owners.iter().enumerate() {
+        let mut at_owner = vec![BEHAVIOR_STOP];
+        at_owner.extend(OF_A_BEHAVIOR);
+        if let Owner::System(_) = owner.owner {
+            at_owner.extend([SYSTEM_SET_MANUAL, SYSTEM_SET_BEHAVIOR]);
+        }
+        slots.extend(at_owner.into_iter().map(|id| Slot {
+            at: At::Owner(o),
+            id,
+        }));
+        for b in 0..owner.behaviors.len() {
+            slots.extend(OF_A_BEHAVIOR.map(|id| Slot {
+                at: At::Behavior(o, b),
+                id,
+            }));
+        }
+    }
+    let system_scope = |o: usize| match description.owners[o].owner {
+        Owner::Tool => None,
+        Owner::System(_) => Some(Scope::System(description.owners[o].name.clone())),
+    };
     let scopes = |slot: Slot| -> Vec<Scope> {
         let mut scopes = Vec::new();
-        if let Some(d) = slot.device {
-            scopes.push(Scope::Device(d));
-            if let Some(system) = system_of.get(&d) {
-                scopes.push(Scope::System((*system).to_owned()));
+        match slot.at {
+            At::Signal => {}
+            At::Device(d) => {
+                scopes.push(Scope::Device(d));
+                if let Some(system) = system_of.get(&d) {
+                    scopes.push(Scope::System((*system).to_owned()));
+                }
+            }
+            At::Owner(o) => scopes.extend(system_scope(o)),
+            At::Behavior(o, b) => {
+                scopes.push(Scope::Behavior(o, b));
+                scopes.extend(system_scope(o));
             }
         }
         scopes.push(Scope::Commands);
@@ -494,9 +579,14 @@ fn resolve(
         if level < without {
             let e = &entries[w];
             if e.lower.is_none() {
-                let place = match slot.device {
-                    Some(d) => format!(" on {}", description.devices[d].name),
-                    None => String::new(),
+                let place = match slot.at {
+                    At::Signal => String::new(),
+                    At::Device(d) => format!(" on {}", description.devices[d].name),
+                    At::Owner(o) => format!(" on {}", description.owners[o].name),
+                    At::Behavior(o, b) => {
+                        let owner = &description.owners[o];
+                        format!(" of {}.{}", owner.name, owner.behaviors[b].name)
+                    }
                 };
                 return p.err_line(
                     e.line,
@@ -515,23 +605,37 @@ fn resolve(
             *from = (*from).max(without);
         }
         let default = vc_api::spec(slot.id.as_str()).map_or(Level::Admin, |s| s.default_level);
-        if level != default {
-            policy.commands.insert(
-                (
-                    slot.device
-                        .and_then(|d| u16::try_from(d).ok())
-                        .map(DeviceId),
-                    slot.id,
-                ),
-                level,
-            );
+        match slot.at {
+            At::Signal if level != default => {
+                policy.commands.insert((None, slot.id), level);
+            }
+            At::Device(d) if level != default => {
+                let device = u16::try_from(d).ok().map(DeviceId);
+                policy.commands.insert((device, slot.id), level);
+            }
+            At::Owner(o) if level != default => {
+                let owner = description.owners[o].owner;
+                policy.owners.insert((owner, slot.id), level);
+            }
+            // Always kept: it stands over the owner's level, which may
+            // itself differ from the default.
+            At::Behavior(o, b) => {
+                let owner = &description.owners[o];
+                let name = owner.behaviors[b].name.clone();
+                policy.behaviors.push((owner.owner, name, slot.id, level));
+            }
+            _ => {}
         }
     }
     for (n, e) in entries.iter().enumerate() {
         if !used[n] {
             let what = match &e.scope {
                 Scope::Device(d) => format!("device {}", description.devices[*d].name),
-                Scope::System(s) => format!("any device of system {s}"),
+                Scope::System(s) => format!("system {s} or any device of it"),
+                Scope::Behavior(o, b) => {
+                    let owner = &description.owners[*o];
+                    format!("behavior {}.{}", owner.name, owner.behaviors[*b].name)
+                }
                 // A general rule may name commands this tool does not have.
                 Scope::Commands => continue,
             };

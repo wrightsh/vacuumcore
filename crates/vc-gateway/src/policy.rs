@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::time::Duration;
 
+use vc_api::behavior::Owner;
 use vc_api::{CommandId, DeviceId, Level};
 
 /// The operator application's tabs, for the record of where a request
@@ -54,8 +55,8 @@ impl Tab {
 pub struct Lowering {
     /// Line of the entry in the file.
     pub line: usize,
-    /// The table it is in: `commands`, `system.<name>`, or
-    /// `device."<name>"`.
+    /// The table it is in: `commands`, `system.<name>`,
+    /// `device."<name>"`, or `behavior."<owner>.<name>"`.
     pub scope: String,
     /// The command key, as written.
     pub key: String,
@@ -81,6 +82,18 @@ impl fmt::Display for Lowering {
     }
 }
 
+/// Where a command is sent, for the level it needs there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place<'a> {
+    /// A signal, or the tool as a whole.
+    None,
+    Device(DeviceId),
+    /// A system's mode, or stopping whatever an owner runs.
+    Owner(Owner),
+    /// One behavior of an owner, by name: start, save, delete.
+    Behavior(Owner, &'a str),
+}
+
 /// Which level each command needs, and the idle time before logout. The
 /// code defaults, with what `access.toml` sets over them.
 #[derive(Clone, Debug)]
@@ -89,6 +102,13 @@ pub struct Policy {
     /// Levels that differ from the command's default, by device (`None`
     /// for a signal command).
     pub(crate) commands: HashMap<(Option<DeviceId>, CommandId), Level>,
+    /// Levels that differ from the default for an owner: a system's mode
+    /// commands, and the behavior commands of every behavior of the owner
+    /// that has no entry of its own (one made later included).
+    pub(crate) owners: HashMap<(Owner, CommandId), Level>,
+    /// Levels for one behavior, by name, from `[behavior."<owner>.<name>"]`
+    /// or wherever they differ from the owner's.
+    pub(crate) behaviors: Vec<(Owner, String, CommandId, Level)>,
     pub(crate) lowerings: Vec<Lowering>,
 }
 
@@ -108,6 +128,8 @@ impl Policy {
         Self {
             idle_logout: Duration::from_secs(Self::DEFAULT_IDLE_LOGOUT_MIN * 60),
             commands: HashMap::new(),
+            owners: HashMap::new(),
+            behaviors: Vec::new(),
             lowerings: Vec::new(),
         }
     }
@@ -115,13 +137,26 @@ impl Policy {
     /// The level needed to send `id` to `device` (`None` for a signal or
     /// the tool). All off is always Viewer.
     pub fn required(&self, id: CommandId, device: Option<DeviceId>) -> Level {
+        self.required_at(id, device.map_or(Place::None, Place::Device))
+    }
+
+    /// The level needed to send `id` at `place`. All off is always Viewer.
+    pub fn required_at(&self, id: CommandId, place: Place<'_>) -> Level {
         if id == CommandId::ALL_OFF {
             return Level::Viewer;
         }
-        if let Some(level) = self.commands.get(&(device, id)) {
-            return *level;
-        }
-        vc_api::spec(id.as_str()).map_or(Level::Admin, |s| s.default_level)
+        let set = match place {
+            Place::None => self.commands.get(&(None, id)).copied(),
+            Place::Device(device) => self.commands.get(&(Some(device), id)).copied(),
+            Place::Owner(owner) => self.owners.get(&(owner, id)).copied(),
+            Place::Behavior(owner, name) => self
+                .behaviors
+                .iter()
+                .find(|(o, n, i, _)| *o == owner && n == name && *i == id)
+                .map(|(_, _, _, level)| *level)
+                .or_else(|| self.owners.get(&(owner, id)).copied()),
+        };
+        set.unwrap_or_else(|| vc_api::spec(id.as_str()).map_or(Level::Admin, |s| s.default_level))
     }
 
     pub fn idle_logout(&self) -> Duration {

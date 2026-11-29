@@ -401,7 +401,10 @@ fn a_cycle_with_interlocks_does_not_allocate() {
 
 /// The demo tool's systems running their behaviors (Goal 7): a behavior
 /// through its `command` nodes, conditions, and states; one that fails on
-/// an interlock; a stop; the mode switched both ways; and "All off".
+/// an interlock; a stop; the mode switched both ways; "All off"; the
+/// tool's own behaviors through their `run` nodes, one to its end and one
+/// stopped; every event reported on the ring; and a tree swapped in, with
+/// a swap refused.
 #[test]
 fn a_cycle_with_behaviors_does_not_allocate() {
     use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, RunStatus};
@@ -435,6 +438,26 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         &behaviors,
         100.0,
     );
+    task.set_events(core.take_events().unwrap());
+    // Loads are made here and freed here, outside the cycle: gas_off
+    // (the gas box's second behavior) replaced by a copy of itself.
+    let gas_off = &behaviors.owners[2].behaviors[1];
+    let replacement = |version| {
+        Box::new(vc_api::behavior::Load {
+            version,
+            entries: vec![vc_api::behavior::LoadEntry {
+                owner: Owner::System(1),
+                slot: BehaviorId(1),
+                behavior: Some(Box::new(vc_api::behavior::Behavior {
+                    tree: gas_off.tree.clone(),
+                    ignore_device_faults: false,
+                })),
+            }],
+            states: Vec::new(),
+            result: None,
+        })
+    };
+    let (mut swapped, mut refused, mut events) = (0, 0, 0);
     // Systems 0 and 1 are the chamber and the gas box; each has two
     // behaviors.
     let mode = |system, mode| Command::System { system, mode };
@@ -443,12 +466,17 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         behavior: BehaviorId(behavior),
         action,
     };
+    let tool = |behavior, action| Command::Behavior {
+        owner: Owner::Tool,
+        behavior: BehaviorId(behavior),
+        action,
+    };
     use BehaviorAction::{Start, Stop};
 
     let before = violation_count();
     let (mut succeeded, mut failed, mut stopped) = (0, 0, 0);
-    let mut last = [RunStatus::Idle; 2];
-    for cycle in 0..4000u32 {
+    let mut last = [RunStatus::Idle; 3];
+    for cycle in 0..6500u32 {
         let commands: &[Command] = match cycle {
             50 => &[mode(0, Mode::Behavior), mode(1, Mode::Behavior)],
             // Pump down, and the gases on and off again.
@@ -470,19 +498,40 @@ fn a_cycle_with_behaviors_does_not_allocate() {
             // Vent cannot reach 700 Torr on a fixed gauge; all off ends it.
             2500 => &[run(0, 1, Start)],
             3500 => &[Command::AllOff],
+            // The tool prepares: pump down, then the gases.
+            3600 => &[mode(0, Mode::Behavior), mode(1, Mode::Behavior)],
+            3610 => &[tool(0, Start)],
+            // It shuts down as far as the vent, and is stopped there with
+            // the chamber's behavior.
+            5500 => &[tool(1, Start)],
+            6000 => &[tool(1, Stop)],
+            6400 => &[Command::AllOff],
             _ => &[],
         };
         for command in commands {
             client.send(*command).unwrap();
         }
+        // Idle at 1400; gas_off is running at 1610.
+        if cycle == 1400 || cycle == 1610 {
+            client.send_load(replacement(cycle)).unwrap();
+        }
         assert_no_alloc(|| {
+            core.loads(|load| task.load(load));
             core.exchange(|requests, snapshot, mut outcomes| {
                 task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
             });
         });
+        for load in client.loaded() {
+            match load.result {
+                Some(Ok(())) => swapped += 1,
+                _ => refused += 1,
+            }
+        }
+        events += client.events().count();
         let snapshot = client.latest();
+        assert_eq!(snapshot.events_lost, 0);
         for (n, was) in last.iter_mut().enumerate() {
-            let now = snapshot.owners[n + 1].run;
+            let now = snapshot.owners[n].run;
             if now != *was {
                 match now {
                     RunStatus::Succeeded => succeeded += 1,
@@ -502,9 +551,14 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         }
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
-    assert!(succeeded >= 3, "behaviors ran to their end: {succeeded}");
+    assert_eq!((swapped, refused), (1, 1), "one load taken, one refused");
+    assert!(events >= 50, "events were reported: {events}");
+    assert!(succeeded >= 7, "behaviors ran to their end: {succeeded}");
     assert_eq!(failed, 1, "one failed on the interlock");
-    assert_eq!(stopped, 2, "one by Stop, one by All off");
+    assert_eq!(
+        stopped, 4,
+        "one by Stop, one by All off, the tool's and the chamber's with it"
+    );
     assert!(
         client.latest().owners[1..]
             .iter()

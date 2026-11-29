@@ -92,6 +92,7 @@ fn main() -> Result<()> {
     let backend_label = format!("{backend_label}, {}", runner.rt_status());
     let mut gateway = Gateway::new(client, policy, "vc-operator", cycle_rate_hz);
     gateway.set_log(vc_host::start_log(&args)?);
+    gateway.set_library(vc_host::library(&args, &tool, &behaviors)?);
     // Nobody is logged in at the start: the station is at Viewer (D60).
     let session = Session::nobody();
     let users = Arc::new(vc_host::users(&args)?);

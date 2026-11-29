@@ -11,6 +11,7 @@ use std::fmt;
 
 use vc_device::RfMode;
 
+use crate::behavior::{BehaviorAction, Mode, Owner};
 use crate::{
     Command, DeviceCommand, DeviceKind, InterlockAction, IoDescription, OutputMode, SignalKind,
 };
@@ -125,6 +126,11 @@ pub enum Target {
     /// One device with an interlock that can be overridden, of any kind
     /// (Goal 6).
     Interlock,
+    /// One declared system that can run behaviors (Goal 7).
+    System,
+    /// One behavior of the tool or of a system; for `behavior.stop`, its
+    /// owner (Goal 7).
+    Behavior,
 }
 
 /// The parameter a command takes.
@@ -273,12 +279,57 @@ static SPECS: &[CommandSpec] = &[
         None,
         L::Service,
     ),
+    entry(
+        "system.set_manual",
+        "Manual",
+        Target::System,
+        None,
+        L::Service,
+    ),
+    entry(
+        "system.set_behavior",
+        "Behavior",
+        Target::System,
+        None,
+        L::Service,
+    ),
+    entry(
+        "behavior.start",
+        "Start",
+        Target::Behavior,
+        None,
+        L::Service,
+    ),
+    entry("behavior.stop", "Stop", Target::Behavior, None, L::Service),
+    // A behavior is part of the tool's definition (D77).
+    entry("behavior.save", "Save", Target::Behavior, None, L::Admin),
+    entry(
+        "behavior.delete",
+        "Delete",
+        Target::Behavior,
+        None,
+        L::Admin,
+    ),
 ];
 
 /// `interlock.override` (D67).
 pub const INTERLOCK_OVERRIDE: CommandId = CommandId("interlock.override");
 /// `interlock.release` (D67).
 pub const INTERLOCK_RELEASE: CommandId = CommandId("interlock.release");
+
+/// `system.set_manual` (D75).
+pub const SYSTEM_SET_MANUAL: CommandId = CommandId("system.set_manual");
+/// `system.set_behavior` (D75).
+pub const SYSTEM_SET_BEHAVIOR: CommandId = CommandId("system.set_behavior");
+/// `behavior.start`.
+pub const BEHAVIOR_START: CommandId = CommandId("behavior.start");
+/// `behavior.stop`: stops whatever its owner is running.
+pub const BEHAVIOR_STOP: CommandId = CommandId("behavior.stop");
+/// `behavior.save`. It never reaches the command queue: the gateway
+/// writes the file and hands the tree to the task (D77).
+pub const BEHAVIOR_SAVE: CommandId = CommandId("behavior.save");
+/// `behavior.delete`; like [`BEHAVIOR_SAVE`].
+pub const BEHAVIOR_DELETE: CommandId = CommandId("behavior.delete");
 
 /// Every command, in a fixed order.
 pub fn specs() -> &'static [CommandSpec] {
@@ -358,8 +409,29 @@ pub fn id_of(command: &Command, description: &IoDescription) -> Option<CommandId
                 InterlockAction::Release => INTERLOCK_RELEASE,
             })
         }
-        // Their ids join the registry with the gateway's checks (step 7.6).
-        Command::System { .. } | Command::Behavior { .. } => None,
+        // Only a system that can run behaviors has a mode.
+        Command::System { system, mode } => {
+            let owner = Owner::System(system);
+            description.owner(owner).map(|_| match mode {
+                Mode::Manual => SYSTEM_SET_MANUAL,
+                Mode::Behavior => SYSTEM_SET_BEHAVIOR,
+            })
+        }
+        Command::Behavior {
+            owner,
+            behavior,
+            action,
+        } => {
+            let (_, o) = description.owner(owner)?;
+            match action {
+                BehaviorAction::Start => o
+                    .behaviors
+                    .get(usize::from(behavior.0))
+                    .map(|_| BEHAVIOR_START),
+                // Stop does not look at the behavior.
+                BehaviorAction::Stop => Some(BEHAVIOR_STOP),
+            }
+        }
     }
 }
 
@@ -396,6 +468,8 @@ mod tests {
                 Target::Signal(_) => assert_eq!(kind, "io"),
                 Target::Device(k) => assert_eq!(Some(kind), CommandSpec::kind_name(k)),
                 Target::Interlock => assert_eq!(kind, "interlock"),
+                Target::System => assert_eq!(kind, "system"),
+                Target::Behavior => assert_eq!(kind, "behavior"),
             }
         }
     }
@@ -541,12 +615,59 @@ mod tests {
     }
 
     #[test]
+    fn mode_and_behavior_commands_resolve_only_for_what_exists() {
+        use crate::behavior::{BehaviorDescription, BehaviorId, OwnerDescription};
+        let owner = |owner, name: &str, behaviors: usize| OwnerDescription {
+            owner,
+            name: name.to_owned(),
+            states: Vec::new(),
+            behaviors: (0..behaviors)
+                .map(|n| BehaviorDescription {
+                    name: format!("b{n}"),
+                    title: None,
+                    nodes: Vec::new(),
+                })
+                .collect(),
+        };
+        // System 0 declares no behaviors file and is no owner.
+        let description = IoDescription {
+            owners: vec![
+                owner(Owner::Tool, "tool", 1),
+                owner(Owner::System(1), "gasbox", 2),
+            ],
+            ..IoDescription::default()
+        };
+        let id = |c: Command| id_of(&c, &description).map(CommandId::as_str);
+        let mode = |system, mode| Command::System { system, mode };
+        assert_eq!(id(mode(1, Mode::Manual)), Some("system.set_manual"));
+        assert_eq!(id(mode(1, Mode::Behavior)), Some("system.set_behavior"));
+        assert_eq!(id(mode(0, Mode::Behavior)), None);
+        let run = |owner, behavior, action| Command::Behavior {
+            owner,
+            behavior: BehaviorId(behavior),
+            action,
+        };
+        use BehaviorAction::{Start, Stop};
+        assert_eq!(id(run(Owner::Tool, 0, Start)), Some("behavior.start"));
+        assert_eq!(id(run(Owner::Tool, 1, Start)), None, "no such behavior");
+        assert_eq!(id(run(Owner::System(1), 1, Start)), Some("behavior.start"));
+        assert_eq!(id(run(Owner::System(0), 0, Start)), None);
+        assert_eq!(id(run(Owner::System(1), 99, Stop)), Some("behavior.stop"));
+        assert_eq!(id(run(Owner::System(0), 0, Stop)), None);
+    }
+
+    #[test]
     fn device_commands_default_to_service_and_raw_io_to_engineer() {
         for s in specs() {
             let want = match s.target {
                 Target::Tool => Level::Viewer,
-                Target::Device(_) | Target::Interlock => Level::Service,
+                Target::Device(_) | Target::Interlock | Target::System => Level::Service,
                 Target::Signal(_) => Level::Engineer,
+                // Running one is Service's; changing one is Admin's (D77).
+                Target::Behavior => match s.id.verb() {
+                    Some("save" | "delete") => Level::Admin,
+                    _ => Level::Service,
+                },
             };
             assert_eq!(s.default_level, want, "{}", s.id);
         }

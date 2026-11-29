@@ -1,4 +1,5 @@
-use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, StopCause};
+use vc_api::behavior::{BehaviorAction, BehaviorEvent, BehaviorId, Load, Mode, Owner, StopCause};
+use vc_api::local::EventSender;
 use vc_api::{
     Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceKind, DeviceStatus, Discard,
     InterlockAction, InterlockStatus, Outcome, OutcomeSink, OutputMode, RejectReason, Request,
@@ -14,7 +15,7 @@ use vc_device::{
     ValveCommand, ValveInputs,
 };
 use vc_io::IoBackend;
-use vc_system::{Behavior, Devices, System, Taken};
+use vc_system::{Behavior, Devices, System, Taken, Tool};
 
 /// A device state machine.
 enum Machine {
@@ -478,6 +479,16 @@ pub struct CyclicTask<B: IoBackend> {
     systems: Box<[System]>,
     /// For each system of the device file, its place in `systems`.
     system_slots: Box<[Option<usize>]>,
+    /// For each of `systems`, its place among the device file's systems.
+    system_numbers: Box<[u16]>,
+    /// The tool as an owner, when the task was given behaviors. Ticked
+    /// before the systems.
+    tool: Option<Tool>,
+    /// Where behavior events go; without it they are dropped uncounted.
+    events: Option<EventSender>,
+    /// Behavior events that found the ring full, or did not fit in an
+    /// owner's room for one cycle.
+    events_lost: u64,
 }
 
 impl<B: IoBackend> CyclicTask<B> {
@@ -512,6 +523,7 @@ impl<B: IoBackend> CyclicTask<B> {
         cycle_rate_hz: f64,
     ) -> Self {
         let mut system_slots = vec![None; devices.systems.len()];
+        let mut system_numbers = Vec::new();
         let mut systems = Vec::new();
         for owner in &behaviors.owners {
             let Owner::System(n) = owner.owner else {
@@ -534,8 +546,17 @@ impl<B: IoBackend> CyclicTask<B> {
                 })
                 .collect();
             system_slots[usize::from(n)] = Some(systems.len());
+            system_numbers.push(n);
             systems.push(System::new(&ids, owner.states.len(), trees));
         }
+        let tool = behaviors
+            .owners
+            .iter()
+            .find(|o| o.owner == Owner::Tool)
+            .map(|owner| {
+                let trees = owner.behaviors.iter().map(|b| b.tree.clone()).collect();
+                Tool::new(owner.states.len(), trees, &system_slots)
+            });
         let slot_of = |device: usize| {
             let system = devices
                 .systems
@@ -592,6 +613,10 @@ impl<B: IoBackend> CyclicTask<B> {
                 .collect(),
             systems: systems.into(),
             system_slots: system_slots.into(),
+            system_numbers: system_numbers.into(),
+            tool,
+            events: None,
+            events_lost: 0,
         }
     }
 
@@ -641,9 +666,7 @@ impl<B: IoBackend> CyclicTask<B> {
                 self.devices.iter_mut().for_each(|d| d.overridden = false);
                 // Every behavior stops and every system goes to Manual;
                 // nothing restarts when the bus returns (D75).
-                self.systems
-                    .iter_mut()
-                    .for_each(|s| s.release(StopCause::BusLost));
+                self.release(StopCause::BusLost);
                 self.bus_losses += 1;
             }
         }
@@ -652,10 +675,15 @@ impl<B: IoBackend> CyclicTask<B> {
         }
         self.backend.read_inputs(&mut self.image);
 
-        // Systems: each ticks its running behavior, which reads the device
-        // states the last cycle left and this cycle's inputs, and hands
-        // its commands to the devices for the loop below (D79).
+        // The tool, then the systems: each ticks its running behavior. The
+        // tool's reads system states and starts system behaviors, which
+        // have their first tick below. A system's reads the device states
+        // the last cycle left and this cycle's inputs, and hands its
+        // commands to the devices for the loop below (D79).
         if bus.wkc_ok {
+            if let Some(tool) = self.tool.as_mut() {
+                tool.tick(now, &mut self.systems);
+            }
             let mut devices = TaskDevices {
                 devices: &mut self.devices,
                 signals: &self.signals,
@@ -781,10 +809,11 @@ impl<B: IoBackend> CyclicTask<B> {
                 overridden: self.devices.get(n).is_some_and(|d| d.overridden),
             };
         }
-        // Owner 0 is the tool, whose trees come in step 7.5; then the
-        // systems.
-        if let Some(tool) = snapshot.owners.first_mut() {
-            tool.mode = Mode::Behavior;
+        self.report_events();
+        snapshot.events_lost = self.events_lost;
+        // Owner 0 is the tool; then the systems.
+        if let (Some(status), Some(tool)) = (snapshot.owners.first_mut(), self.tool.as_ref()) {
+            tool.fill(status);
         }
         for (status, system) in snapshot.owners.iter_mut().skip(1).zip(&self.systems) {
             system.fill(status);
@@ -857,9 +886,7 @@ impl<B: IoBackend> CyclicTask<B> {
                 self.devices.iter_mut().for_each(Device::all_off);
                 // Every behavior stops and every system goes to Manual
                 // (D75).
-                self.systems
-                    .iter_mut()
-                    .for_each(|s| s.release(StopCause::AllOff));
+                self.release(StopCause::AllOff);
                 Some(Ok(()))
             }
             // To Manual and Stop are never refused for want of a bus.
@@ -927,6 +954,117 @@ impl<B: IoBackend> CyclicTask<B> {
         Ok(())
     }
 
+    /// Apply `load` whole, or not at all, and say which in its `result`
+    /// (D79). It is refused if it would change a behavior that is
+    /// running, or the states of an owner that is running one. What each
+    /// slot held is left in the load, for its sender to free. Call it
+    /// between two cycles. Never blocks, allocates, or frees.
+    pub fn load(&mut self, load: &mut Load) {
+        let states_of = |owner: Owner| load.states.iter().any(|(o, _)| *o == owner);
+        let mut refused = None;
+        let owners = load
+            .entries
+            .iter()
+            .map(|e| (e.owner, Some(e.slot)))
+            .chain(load.states.iter().map(|(o, _)| (*o, None)));
+        for (owner, slot) in owners {
+            // An owner's states alone are checked against slot 0, which
+            // every owner has.
+            let slot = slot.unwrap_or(BehaviorId(0));
+            let states = states_of(owner);
+            let ok = match owner {
+                Owner::Tool => self.tool.as_ref().map(|t| t.can_load(slot, states)),
+                Owner::System(n) => self
+                    .system_slots
+                    .get(usize::from(n))
+                    .copied()
+                    .flatten()
+                    .and_then(|s| self.systems.get(s))
+                    .map(|s| s.can_load(slot, states)),
+            };
+            match ok {
+                Some(true) => {}
+                Some(false) => refused = refused.or(Some(RejectReason::BehaviorRunning)),
+                None => refused = Some(RejectReason::UnknownTarget),
+            }
+        }
+        if let Some(reason) = refused {
+            load.result = Some(Err(reason));
+            return;
+        }
+        let version = load.version;
+        for entry in load.entries.iter_mut() {
+            match entry.owner {
+                Owner::Tool => {
+                    if let Some(tool) = self.tool.as_mut() {
+                        tool.load(entry.slot, &mut entry.behavior, version);
+                    }
+                }
+                Owner::System(n) => {
+                    if let Ok(system) = self.system_mut(n) {
+                        system.load(entry.slot, &mut entry.behavior, version);
+                    }
+                }
+            }
+        }
+        for (owner, states) in load.states.iter() {
+            match *owner {
+                Owner::Tool => {
+                    if let Some(tool) = self.tool.as_mut() {
+                        tool.set_states(*states);
+                    }
+                }
+                Owner::System(n) => {
+                    if let Ok(system) = self.system_mut(n) {
+                        system.set_states(*states);
+                    }
+                }
+            }
+        }
+        load.result = Some(Ok(()));
+    }
+
+    /// Report behavior events on `events` from now on (Goal 7). Call it
+    /// before the first cycle.
+    pub fn set_events(&mut self, events: EventSender) {
+        self.events = Some(events);
+    }
+
+    /// Hand what the owners did this cycle to the event ring: the tool's,
+    /// then each system's. Never waits: what does not fit is counted.
+    fn report_events(&mut self) {
+        let cycle = self.cycle;
+        let mut ring = self.events.as_mut();
+        let mut lost = 0u64;
+        let mut send = |owner: Owner, kind| {
+            // With nobody listening the owners' lists are emptied all
+            // the same, and nothing is counted.
+            if let Some(ring) = ring.as_mut()
+                && !ring.push(BehaviorEvent { cycle, owner, kind })
+            {
+                lost += 1;
+            }
+        };
+        let mut unsent = 0u64;
+        if let Some(tool) = self.tool.as_mut() {
+            unsent += u64::from(tool.drain_events(|kind| send(Owner::Tool, kind)));
+        }
+        for (system, n) in self.systems.iter_mut().zip(self.system_numbers.iter()) {
+            unsent += u64::from(system.drain_events(|kind| send(Owner::System(*n), kind)));
+        }
+        self.events_lost += lost + unsent;
+    }
+
+    /// All off, or a lost bus: every behavior stops, every system goes to
+    /// Manual, and every state becomes `unknown` (D75). The systems
+    /// first, so each records `cause` and not the tool's stopping.
+    fn release(&mut self, cause: StopCause) {
+        self.systems.iter_mut().for_each(|s| s.release(cause));
+        if let Some(tool) = self.tool.as_mut() {
+            tool.release(cause, &mut self.systems);
+        }
+    }
+
     /// The system at `system` of the device file, if it can run behaviors.
     fn system_mut(&mut self, system: u16) -> Result<&mut System, RejectReason> {
         self.system_slots
@@ -959,15 +1097,23 @@ impl<B: IoBackend> CyclicTask<B> {
         now: BusTime,
     ) -> Result<(), RejectReason> {
         match owner {
-            // The tool's trees come in step 7.5.
-            Owner::Tool => Err(RejectReason::UnknownTarget),
+            Owner::Tool => self
+                .tool
+                .as_mut()
+                .ok_or(RejectReason::UnknownTarget)?
+                .start(behavior, now),
             Owner::System(system) => self.system_mut(system)?.start(behavior, now),
         }
     }
 
     fn stop_behavior(&mut self, owner: Owner) -> Result<(), RejectReason> {
         match owner {
-            Owner::Tool => Err(RejectReason::UnknownTarget),
+            // The system behaviors its `run` nodes started stop with it.
+            Owner::Tool => self
+                .tool
+                .as_mut()
+                .ok_or(RejectReason::UnknownTarget)?
+                .stop(StopCause::Stop, &mut self.systems),
             Owner::System(system) => self.system_mut(system)?.stop(StopCause::Stop),
         }
     }

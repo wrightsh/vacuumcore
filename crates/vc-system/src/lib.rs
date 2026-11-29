@@ -1,19 +1,25 @@
-//! A system at run time (Goal 7, D74 to D76): its mode, its state, its
-//! behaviors, and the one it is running.
+//! An owner at run time (Goal 7, D74 to D76): a system or the tool, its
+//! state, its behaviors, and the one it is running.
 //!
 //! A [`System`] is plain data and a `tick`, like a device. It reaches its
 //! devices only through [`Devices`], so it is tested with no bus and no
-//! cyclic task. It allocates when it is made and never after: `tick` and
-//! every command obey the real-time rules.
+//! cyclic task. The [`Tool`] is the same, over the systems: its trees run
+//! system behaviors and read system states, and never name a device. Both
+//! allocate when they are made and never after: `tick` and every command
+//! obey the real-time rules.
 //!
 //! A behavior is sequencing for equipment protection and process
 //! correctness. It is not a safety function.
 
 #![forbid(unsafe_code)]
 
+mod tool;
+
+pub use tool::Tool;
+
 use vc_api::behavior::{
-    BehaviorId, Condition, FailReason, Failure, Leaf, Mode, OwnerStatus, RunStatus, StateId,
-    StopCause, Tree,
+    BehaviorId, Condition, EventKind, FailReason, Failure, Leaf, MAX_BEHAVIORS,
+    MAX_EVENTS_PER_CYCLE, Mode, OwnerStatus, RunStatus, StateId, StopCause, Tree,
 };
 use vc_api::interlock::pressure_holds;
 use vc_api::{DeviceCommand, DeviceId, DeviceStatus, RejectReason, SignalId};
@@ -54,12 +60,95 @@ pub trait Devices {
     fn taken(&self, device: DeviceId) -> Option<Taken>;
 }
 
-/// One behavior, ready to run.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Behavior {
-    pub tree: Tree,
-    /// A device of the system going to Fault does not fail it (D76).
-    pub ignore_device_faults: bool,
+pub use vc_api::behavior::Behavior;
+
+/// An owner's behaviors: a fixed number of slots, each empty or holding
+/// one. A [`BehaviorId`] is a slot. What is in a slot changes only by a
+/// swap, so nothing is allocated or freed after the owner is made.
+#[derive(Debug)]
+pub(crate) struct Slots {
+    list: Box<[Option<Box<Behavior>>]>,
+    /// Per slot, the load that last filled it; 0 since startup.
+    versions: Box<[u32]>,
+}
+
+impl Slots {
+    pub(crate) fn new(behaviors: Vec<Behavior>) -> Self {
+        let mut list: Vec<Option<Box<Behavior>>> =
+            behaviors.into_iter().map(Box::new).map(Some).collect();
+        list.resize_with(MAX_BEHAVIORS.max(list.len()), || None);
+        Slots {
+            versions: vec![0; list.len()].into(),
+            list: list.into(),
+        }
+    }
+
+    pub(crate) fn get(&self, id: BehaviorId) -> Option<&Behavior> {
+        self.list.get(usize::from(id.0))?.as_deref()
+    }
+
+    pub(crate) fn has_slot(&self, id: BehaviorId) -> bool {
+        usize::from(id.0) < self.list.len()
+    }
+
+    pub(crate) fn version(&self, id: BehaviorId) -> u32 {
+        self.versions.get(usize::from(id.0)).copied().unwrap_or(0)
+    }
+
+    /// Put `behavior` in the slot and leave what was there in its place.
+    pub(crate) fn swap(
+        &mut self,
+        id: BehaviorId,
+        behavior: &mut Option<Box<Behavior>>,
+        version: u32,
+    ) {
+        let n = usize::from(id.0);
+        if let (Some(slot), Some(v)) = (self.list.get_mut(n), self.versions.get_mut(n)) {
+            std::mem::swap(slot, behavior);
+            *v = version;
+        }
+    }
+}
+
+/// What an owner has to report, kept until the cyclic task takes it at
+/// the end of the cycle. Its room is made once; more than fits is counted.
+#[derive(Debug)]
+pub(crate) struct Events {
+    list: Vec<EventKind>,
+    lost: u32,
+}
+
+impl Events {
+    pub(crate) fn new() -> Self {
+        Events {
+            list: Vec::with_capacity(MAX_EVENTS_PER_CYCLE),
+            lost: 0,
+        }
+    }
+
+    /// Never allocates: the list does not grow past the room it was made
+    /// with.
+    pub(crate) fn push(&mut self, event: EventKind) {
+        if self.list.len() < self.list.capacity() {
+            self.list.push(event);
+        } else {
+            self.lost = self.lost.saturating_add(1);
+        }
+    }
+
+    /// Hand every event to `take`, oldest first; how many were lost.
+    pub(crate) fn drain(&mut self, take: impl FnMut(EventKind)) -> u32 {
+        self.list.drain(..).for_each(take);
+        std::mem::take(&mut self.lost)
+    }
+}
+
+/// Set `state` to `to`, and report it if that changes it.
+pub(crate) fn set_state(state: &mut Option<StateId>, to: Option<StateId>, events: &mut Events) {
+    if *state != to {
+        *state = to;
+        events.push(EventKind::State(to));
+    }
 }
 
 /// One declared system.
@@ -71,7 +160,9 @@ pub struct System {
     faulted: Box<[bool]>,
     /// How many states it declares.
     states: u8,
-    behaviors: Box<[Behavior]>,
+    behaviors: Slots,
+    /// The load that filled the slot of the behavior running or last run.
+    run_version: u32,
     mode: Mode,
     state: Option<StateId>,
     status: RunStatus,
@@ -80,7 +171,14 @@ pub struct System {
     started: BusTime,
     stopped_by: Option<StopCause>,
     failure: Option<Failure>,
+    /// A `run` node of the tool started the behavior that is running, or
+    /// that ran last.
+    from_tool: bool,
+    /// How the last behavior the tool started here stands. A behavior a
+    /// person starts afterwards does not change it.
+    tool_run: RunStatus,
     run: Box<Run>,
+    events: Events,
 }
 
 impl System {
@@ -91,7 +189,8 @@ impl System {
             devices: devices.into(),
             faulted: vec![false; devices.len()].into(),
             states: u8::try_from(states).unwrap_or(u8::MAX),
-            behaviors: behaviors.into(),
+            behaviors: Slots::new(behaviors),
+            run_version: 0,
             mode: Mode::Manual,
             state: None,
             status: RunStatus::Idle,
@@ -99,7 +198,10 @@ impl System {
             started: BusTime(0),
             stopped_by: None,
             failure: None,
+            from_tool: false,
+            tool_run: RunStatus::Idle,
             run: Box::new(Run::new()),
+            events: Events::new(),
         }
     }
 
@@ -132,24 +234,70 @@ impl System {
         match mode {
             Mode::Manual => {
                 self.halt(StopCause::Manual);
-                self.mode = Mode::Manual;
-                self.state = None;
+                self.switch_mode(Mode::Manual);
+                set_state(&mut self.state, None, &mut self.events);
             }
             Mode::Behavior => {
                 if self.devices.iter().any(|d| overridden(*d)) {
                     return Err(RejectReason::OverrideOn);
                 }
-                self.mode = Mode::Behavior;
+                self.switch_mode(Mode::Behavior);
             }
         }
         Ok(())
+    }
+
+    fn switch_mode(&mut self, mode: Mode) {
+        if self.mode != mode {
+            self.mode = mode;
+            self.events.push(EventKind::Mode(mode));
+        }
+    }
+
+    /// Hand what happened since the last call to `take`, oldest first;
+    /// how many events did not fit and were lost. Call it once a cycle.
+    pub fn drain_events(&mut self, take: impl FnMut(EventKind)) -> u32 {
+        self.events.drain(take)
     }
 
     /// Start `behavior`. Refused in Manual, while another is running, and
     /// for a behavior the system does not have. Its first tick is the next
     /// [`tick`](Self::tick). The state is not changed (D74).
     pub fn start(&mut self, behavior: BehaviorId, now: BusTime) -> Result<(), RejectReason> {
-        if usize::from(behavior.0) >= self.behaviors.len() {
+        self.begin(behavior, now, false)
+    }
+
+    /// [`start`](Self::start), for a `run` node of the tool. How that
+    /// behavior stands is then [`tool_run`](Self::tool_run).
+    pub fn start_from_tool(
+        &mut self,
+        behavior: BehaviorId,
+        now: BusTime,
+    ) -> Result<(), RejectReason> {
+        self.begin(behavior, now, true)
+    }
+
+    /// How the last behavior the tool started here stands: running, or how
+    /// it ended.
+    pub fn tool_run(&self) -> RunStatus {
+        self.tool_run
+    }
+
+    /// The tool's `run` node was halted: stop the behavior it started, if
+    /// that is still the one running.
+    pub fn stop_from_tool(&mut self) {
+        if self.from_tool {
+            self.halt(StopCause::Parent);
+        }
+    }
+
+    fn begin(
+        &mut self,
+        behavior: BehaviorId,
+        now: BusTime,
+        from_tool: bool,
+    ) -> Result<(), RejectReason> {
+        if self.behaviors.get(behavior).is_none() {
             return Err(RejectReason::UnknownTarget);
         }
         if self.mode == Mode::Manual {
@@ -159,11 +307,17 @@ impl System {
             return Err(RejectReason::Busy);
         }
         self.run.start();
-        self.status = RunStatus::Running;
+        self.from_tool = from_tool;
+        self.run_version = self.behaviors.version(behavior);
+        self.set_status(RunStatus::Running);
         self.behavior = Some(behavior);
         self.started = now;
         self.stopped_by = None;
         self.failure = None;
+        self.events.push(EventKind::Started {
+            behavior,
+            by_tool: from_tool,
+        });
         Ok(())
     }
 
@@ -181,8 +335,8 @@ impl System {
     /// Manual, and its state becomes `unknown`. Nothing restarts.
     pub fn release(&mut self, cause: StopCause) {
         self.halt(cause);
-        self.mode = Mode::Manual;
-        self.state = None;
+        self.switch_mode(Mode::Manual);
+        set_state(&mut self.state, None, &mut self.events);
     }
 
     /// Halt the running behavior, if any, and forget what it claimed.
@@ -190,21 +344,21 @@ impl System {
         if !self.is_running() {
             return;
         }
-        if let Some(behavior) = self
-            .behavior
-            .and_then(|b| self.behaviors.get(usize::from(b.0)))
-        {
+        if let Some(behavior) = self.behavior.and_then(|b| self.behaviors.get(b)) {
             // A halted `command` node sends nothing and leaves its devices
             // as they are, so the halt needs nothing from the devices.
             self.run.halt(&behavior.tree, &mut Halting);
         }
-        self.status = RunStatus::Stopped;
+        set_state(&mut self.state, None, &mut self.events);
+        self.set_status(RunStatus::Stopped);
         self.stopped_by = Some(cause);
-        self.state = None;
+        if let Some(behavior) = self.behavior {
+            self.events.push(EventKind::Stopped { behavior, cause });
+        }
     }
 
     fn current(&self) -> Option<&Behavior> {
-        self.behaviors.get(usize::from(self.behavior?.0))
+        self.behaviors.get(self.behavior?)
     }
 
     /// One cycle: see which devices have gone to Fault, then tick the
@@ -224,13 +378,10 @@ impl System {
             *was = is;
         }
         if let Some(device) = fault {
-            self.state = None;
+            set_state(&mut self.state, None, &mut self.events);
             let ignore = self.current().is_some_and(|b| b.ignore_device_faults);
             if self.is_running() && !ignore {
-                if let Some(behavior) = self
-                    .behavior
-                    .and_then(|b| self.behaviors.get(usize::from(b.0)))
-                {
+                if let Some(behavior) = self.behavior.and_then(|b| self.behaviors.get(b)) {
                     self.run.halt(&behavior.tree, &mut Halting);
                 }
                 self.fail(Failure {
@@ -243,45 +394,48 @@ impl System {
         if !self.is_running() {
             return;
         }
-        let Some(behavior) = self
-            .behavior
-            .and_then(|b| self.behaviors.get(usize::from(b.0)))
-        else {
+        let Some(behavior) = self.behavior.and_then(|b| self.behaviors.get(b)) else {
             return;
         };
         let mut leaves = SystemLeaves {
             devices,
             states: self.states,
             state: &mut self.state,
+            events: &mut self.events,
+            behavior: self.behavior.unwrap_or(BehaviorId(0)),
             failure: None,
         };
         let status = self.run.tick(&behavior.tree, &mut leaves, now);
         let reported = leaves.failure;
         match status {
             Status::Running => {}
-            Status::Success => self.status = RunStatus::Succeeded,
+            Status::Success => {
+                self.set_status(RunStatus::Succeeded);
+                if let Some(behavior) = self.behavior {
+                    self.events.push(EventKind::Succeeded { behavior });
+                }
+            }
             Status::Failure => {
-                // Where it failed is the engine's to say; why is the
-                // leaf's, if the failure came from one of ours.
-                let node = self.run.failed_at().map_or(0, |n| n.0);
-                let timed_out = matches!(
-                    behavior.tree.node(NodeId(node)).map(|n| n.kind),
-                    Some(Kind::WaitUntil { .. })
-                );
-                let reason = match reported {
-                    Some(failure) if failure.node == node => failure.reason,
-                    _ if timed_out => FailReason::TimedOut,
-                    _ => FailReason::Node,
-                };
-                self.fail(Failure { node, reason });
+                let failure = failure_of(&self.run, &behavior.tree, reported);
+                self.fail(failure);
             }
         }
     }
 
+    fn set_status(&mut self, status: RunStatus) {
+        self.status = status;
+        if self.from_tool {
+            self.tool_run = status;
+        }
+    }
+
     fn fail(&mut self, failure: Failure) {
-        self.status = RunStatus::Failed;
+        set_state(&mut self.state, None, &mut self.events);
+        self.set_status(RunStatus::Failed);
         self.failure = Some(failure);
-        self.state = None;
+        if let Some(behavior) = self.behavior {
+            self.events.push(EventKind::Failed { behavior, failure });
+        }
     }
 
     /// Write this system's part of the snapshot.
@@ -293,8 +447,48 @@ impl System {
         status.started = self.started;
         status.stopped_by = self.stopped_by;
         status.failure = self.failure;
+        status.version = self.run_version;
         status.nodes = *self.run.statuses();
     }
+
+    /// Whether a load may change slot `slot` now, and the list of states
+    /// if `states`: not the slot of the behavior that is running, and for
+    /// the states, nothing running at all.
+    pub fn can_load(&self, slot: BehaviorId, states: bool) -> bool {
+        self.behaviors.has_slot(slot)
+            && !(self.is_running() && (states || self.behavior == Some(slot)))
+    }
+
+    /// Put `behavior` in `slot` and leave what was there in its place, to
+    /// be freed outside the real-time thread. Check
+    /// [`can_load`](Self::can_load) first.
+    pub fn load(&mut self, slot: BehaviorId, behavior: &mut Option<Box<Behavior>>, version: u32) {
+        self.behaviors.swap(slot, behavior, version);
+    }
+
+    /// The list of states changed: there are now `states`, and the state
+    /// is `unknown`, since a number no longer means what it did.
+    pub fn set_states(&mut self, states: u8) {
+        self.states = states;
+        set_state(&mut self.state, None, &mut self.events);
+    }
+}
+
+/// Where and why a tree failed in the tick just made. Where is the
+/// engine's to say; why is the leaf's, if the failure came from one of
+/// ours.
+fn failure_of(run: &Run, tree: &Tree, reported: Option<Failure>) -> Failure {
+    let node = run.failed_at().map_or(0, |n| n.0);
+    let timed_out = matches!(
+        tree.node(NodeId(node)).map(|n| n.kind),
+        Some(Kind::WaitUntil { .. })
+    );
+    let reason = match reported {
+        Some(failure) if failure.node == node => failure.reason,
+        _ if timed_out => FailReason::TimedOut,
+        _ => FailReason::Node,
+    };
+    Failure { node, reason }
 }
 
 /// The leaves of a halt: a halted node of ours does nothing.
@@ -317,11 +511,31 @@ struct SystemLeaves<'a, D> {
     devices: &'a mut D,
     states: u8,
     state: &'a mut Option<StateId>,
+    events: &'a mut Events,
+    /// The behavior being ticked, for its events.
+    behavior: BehaviorId,
     /// Why a leaf failed in this tick, with its node.
     failure: Option<Failure>,
 }
 
 impl<D: Devices> SystemLeaves<'_, D> {
+    /// Report what `device` made of a command of node `node`.
+    fn sent(
+        &mut self,
+        node: NodeId,
+        device: DeviceId,
+        command: DeviceCommand,
+        rejected: Option<(RejectReason, Option<u8>)>,
+    ) {
+        self.events.push(EventKind::Command {
+            behavior: self.behavior,
+            node: node.0,
+            device,
+            command,
+            rejected,
+        });
+    }
+
     fn fail(&mut self, node: NodeId, reason: FailReason) -> Status {
         self.failure = Some(Failure {
             node: node.0,
@@ -358,7 +572,7 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                 if state.0 >= self.states {
                     return self.fail(node, FailReason::Node);
                 }
-                *self.state = Some(*state);
+                set_state(self.state, Some(*state), self.events);
                 Status::Success
             }
             Leaf::Command { timeout, .. } => {
@@ -369,6 +583,7 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                     let mut refused = None;
                     for c in leaf.commands() {
                         if let Err(reason) = self.devices.command(c.device, c.command) {
+                            self.sent(node, c.device, c.command, Some((reason, None)));
                             refused = refused.or(Some((c.device, reason)));
                         }
                     }
@@ -386,17 +601,25 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                 }
                 if at.ticks == 1 {
                     // The devices have stepped since: what did they say?
+                    // Every command is reported; the first refusal fails
+                    // the node.
+                    let mut refused = None;
                     for c in leaf.commands() {
-                        if let Some(Taken::Rejected { reason, interlock }) =
-                            self.devices.taken(c.device)
-                        {
-                            let reason = FailReason::Rejected {
-                                device: c.device,
-                                reason,
-                                interlock,
-                            };
-                            return self.fail(node, reason);
+                        match self.devices.taken(c.device) {
+                            Some(Taken::Applied) => self.sent(node, c.device, c.command, None),
+                            Some(Taken::Rejected { reason, interlock }) => {
+                                self.sent(node, c.device, c.command, Some((reason, interlock)));
+                                refused = refused.or(Some(FailReason::Rejected {
+                                    device: c.device,
+                                    reason,
+                                    interlock,
+                                }));
+                            }
+                            None => {}
                         }
+                    }
+                    if let Some(reason) = refused {
+                        return self.fail(node, reason);
                     }
                 }
                 let mut settled = true;

@@ -78,7 +78,7 @@ Later goals are sketches and will be rewritten when they become current.
 The tool is a tree, Tool → System → Device. The tool and its systems run
 behavior trees; devices run state machines.
 
-- **Goal 7 — System and tool behavior trees.** Current; step 7.5 next.
+- **Goal 7 — System and tool behavior trees.** Current; step 7.7 next.
   Each system has named behaviors: trees of standard nodes (sequence,
   selector, repeat, success, failure, and a few more) with a command node
   that sends device commands and can wait for their states. Systems have

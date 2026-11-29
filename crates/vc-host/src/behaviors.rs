@@ -44,6 +44,22 @@ pub fn load_behaviors(
     Ok(behaviors)
 }
 
+/// The library the gateway saves behaviors to: `behaviors` as
+/// [`load_behaviors`] gave them, in the same directory.
+pub fn library(
+    args: &CommonArgs,
+    tool: &Tool,
+    behaviors: &ResolvedBehaviors,
+) -> Result<vc_gateway::Library> {
+    let dir = behaviors_dir(args)?;
+    Ok(vc_gateway::Library::new(
+        dir,
+        &tool.devices,
+        &tool.bus,
+        behaviors,
+    ))
+}
+
 /// [`load_behaviors`] from `dir`, which need not exist. Also returns a
 /// note for each `*.json` file left out because this tool has no owner of
 /// that name: the per-user directory is shared by every tool run on the

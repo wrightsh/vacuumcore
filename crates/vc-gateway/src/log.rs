@@ -91,6 +91,33 @@ pub enum Body {
         key: String,
         detail: String,
     },
+    /// Something a behavior did, as the cyclic task reported it (Goal 7).
+    Behavior {
+        /// `started`, `succeeded`, `failed`, `stopped`, `command`,
+        /// `state`, or `mode`.
+        event: &'static str,
+        /// The owner; for `command`, the device.
+        target: String,
+        /// `chamber.pump_down`.
+        behavior: Option<String>,
+        /// The node's title.
+        node: Option<String>,
+        /// For `command`: the device command and its value.
+        command: Option<CommandId>,
+        value: Option<f32>,
+        /// For `command`: `applied`, or why the device did not take it.
+        result: Option<String>,
+        /// The state or the mode it went to, why it failed, or who
+        /// started it when that was the tool.
+        detail: Option<String>,
+        /// For `stopped`: `stop`, `manual`, `all off`, `bus lost`,
+        /// `parent`.
+        cause: Option<&'static str>,
+        /// The session that started the behavior; for one the tool
+        /// started, the one that started the tool's.
+        user: Option<String>,
+        cycle: u64,
+    },
     /// The application closed.
     Shutdown,
     /// Entries that could not be kept.
@@ -107,6 +134,7 @@ pub fn result_text(result: &RecordResult) -> String {
         RecordResult::Denied(Denial::Interlocked(reason)) => {
             format!("refused: interlocked: {reason}")
         }
+        RecordResult::Denied(Denial::Mode(text)) => format!("refused: {text}"),
         RecordResult::Sent { .. } => "sent".to_owned(),
         RecordResult::Done(outcome) => match outcome.result {
             CommandResult::Applied => "applied".to_owned(),
@@ -191,6 +219,47 @@ impl Entry {
                 put("scope", json!(format!("device.\"{device}\"")));
                 put("key", json!(key));
                 put("detail", json!(detail));
+            }
+            Body::Behavior {
+                event,
+                target,
+                behavior,
+                node,
+                command,
+                value,
+                result,
+                detail,
+                cause,
+                user,
+                cycle,
+            } => {
+                put("kind", json!("behavior"));
+                put("source", json!(self.source));
+                put("event", json!(event));
+                put("target", json!(target));
+                if let Some(behavior) = behavior {
+                    put("behavior", json!(behavior));
+                }
+                if let Some(node) = node {
+                    put("node", json!(node));
+                }
+                if let Some(command) = command {
+                    put("command", json!(command.as_str()));
+                    put("value", json!(value));
+                }
+                if let Some(result) = result {
+                    put("result", json!(result));
+                }
+                if let Some(detail) = detail {
+                    put("detail", json!(detail));
+                }
+                if let Some(cause) = cause {
+                    put("cause", json!(cause));
+                }
+                if let Some(user) = user {
+                    put("user", json!(user));
+                }
+                put("cycle", json!(cycle));
             }
             Body::Shutdown => {
                 put("kind", json!("shutdown"));

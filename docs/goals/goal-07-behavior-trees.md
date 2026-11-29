@@ -1,6 +1,6 @@
 # Goal 7 — System and tool behavior trees
 
-Status: current; steps 7.1 to 7.4 done, 7.5 next. Written 2026-11-28 (D71, D72). The
+Status: current; steps 7.1 to 7.6 done, 7.7 next. Written 2026-11-28 (D71, D72). The
 design was gone through with the user the same day and is settled as D73
 to D82; the table under "Settled in step 7.1" says which decision holds
 each choice.
@@ -209,7 +209,22 @@ already has (`ConditionState::holds`, `interlock::pressure_holds`).
 - Fails at once if the system is in Manual, or is running a behavior
   already.
 - A person may stop a system behavior the tool started; the run node then
-  fails.
+  fails. So does switching the system to Manual.
+- The node follows only the behavior it started. If a person stops that
+  one and starts another on the system, the node fails and the person's
+  behavior is left alone.
+- A halted run node (the tool's behavior was stopped, or a `parallel`
+  node failed) stops the behavior it started, with the cause `parent`.
+  The system stays in Behavior mode.
+- Two run nodes cannot run one system at once: the second fails, as on
+  any system that is already running a behavior.
+- The tool is ticked before the systems. A behavior a run node starts has
+  its first tick in the same cycle; the tool sees its result, and any
+  state it set, on the tool's next tick.
+- The tool has no mode. Starting a tool behavior is refused only while
+  another runs; a run node on a system in Manual then fails.
+- The failure names the system, not the cause: the system's own status
+  says why its behavior failed or who stopped it.
 - A tool tree has no `command` node and no device or signal conditions
   (D72). What the tool needs to know about a system, the system says
   through its state.
@@ -393,6 +408,19 @@ receive · bus time · apply requests · read inputs
   outside the real-time thread. Nothing is allocated or freed in the
   cycle. A change to an owner's list of states needs the owner idle and
   sets its state to `unknown`.
+  As built (step 7.6): each owner has 32 slots, and a behavior's slot is
+  its place in its owner's file. One save is one load, which can change
+  several slots: a delete moves the behaviors after it, and a change to a
+  system's states or behaviors can change the tool's compiled trees. The
+  task applies a load whole between two cycles, or refuses it whole if
+  any slot it changes is running. The gateway checks the same against
+  the snapshot first and refuses the save (`the behavior is running`);
+  if a behavior starts in between, the task refuses the load and the
+  gateway sends it again until it is taken, since the file is already
+  written. Each load has a version; `OwnerStatus::version` is the one
+  that filled the slot of the behavior last run, so a client can tell
+  when the node statuses are of a tree it no longer draws
+  (`Gateway::statuses_current`).
 - **Events out.** A third ring carries `BehaviorEvent`s (`Copy`): started,
   succeeded, failed with the node and a reason, stopped with a cause, a
   device command sent by a node with its result, a state set, a mode
@@ -408,7 +436,9 @@ receive · bus time · apply requests · read inputs
   stopped behavior carries its cause, and a failed one its node and
   reason: a node that returned Failure, a timeout, a command a device did
   not take (with the device, the reject reason, and the interlock's
-  index), or a device fault. A fault that fails the whole behavior is
+  index), a device fault, a run node that could not start its behavior
+  (with the system and the reject reason), or a run node whose behavior
+  failed or was stopped (with the system). A fault that fails the whole behavior is
   recorded at the root.
 - **Without process data** (a glitch shorter than a lost bus) trees are
   not ticked, as devices are not stepped. To Manual and Stop are still
@@ -442,6 +472,15 @@ receive · bus time · apply requests · read inputs
   `[behavior."chamber.vent"]`, the most specific. So a site can let
   operators start one behavior with a `lower` reason. Operator's own
   defaults arrive with the Run tab (Goal 9).
+- `behavior.stop` stops whatever its owner is running, so its level is
+  the owner's: set it in `[system.<name>]` or `[commands]`. A behavior's
+  own table takes start, save, and delete.
+- A behavior made later, by a save, takes its owner's levels until the
+  file names it. The file is checked at startup against the behaviors
+  that exist then, so one that names a behavior since deleted stops
+  startup, like any other unknown name.
+- A verb key reaches the new ids too: `"*.start"` is `turbo.start` and
+  `behavior.start`.
 - When the station drops below the level that started a behavior, the
   behavior keeps running. A sequence half done is not better stopped
   because someone logged out; Stop and All off are there.
@@ -464,8 +503,18 @@ receive · bus time · apply requests · read inputs
   behavior the tool started, the one that started the tool's.
 - Stop causes: `stop`, `manual`, `all off`, `bus lost`, `parent` (the
   tool's behavior was stopped or its run node halted).
-- The Datalog Commands subtab shows behavior entries with the rest, and
-  its filters gain "behavior" as a source.
+- The Datalog Commands subtab shows behavior entries with the rest, with
+  `behavior` as their source. A filter on it is left for step 7.8, where
+  it can be looked at on screen with the tab.
+- As built (step 7.6): a `mode` entry is written whenever a system's mode
+  changes, All off and a lost bus included; a `state` entry whenever a
+  state changes, to `unknown` included. A failure's detail says what
+  failed in words (`timed out`, the device and the interlock's reason, a
+  device fault, the system a `run` node could not start); it does not
+  repeat the conditions of a `wait_until`, which the node's title names.
+  A save or a delete that is refused for a problem in the file is logged
+  as `refused: the behavior has a problem`; the full message goes to the
+  person saving.
 
 ### Screens
 
@@ -635,10 +684,10 @@ checked for contrast on the panel colours), `color.behavior.link`,
   load ring with the tree's version in `OwnerStatus`, and the registry
   ids of the two commands (until then the gateway denies them as
   unknown; the tests send them to the task directly).
-- [ ] **7.5 The tool's trees.** The tool as an owner; the run node;
+- [x] **7.5 The tool's trees.** The tool as an owner; the run node;
   conditions on system states; the tool's state.
   *Check:* the cyclic-task tests for the tool.
-- [ ] **7.6 Gateway, access, and log.** Registry ids, the mode check,
+- [x] **7.6 Gateway, access, and log.** Registry ids, the mode check,
   `access.toml`, the event ring into the command log, the behavior
   library with save, delete, and the load ring.
   *Check:* the gateway and log tests.

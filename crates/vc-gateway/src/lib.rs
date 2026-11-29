@@ -14,14 +14,18 @@
 
 mod access;
 mod gateway;
+mod library;
 pub mod log;
 mod policy;
 mod session;
 mod users;
 
 pub use access::{AccessError, ownership_problem};
-pub use gateway::{Denial, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, Record, RecordResult};
+pub use gateway::{
+    Denial, Edit, EditError, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, Record, RecordResult,
+};
+pub use library::Library;
 pub use log::{CommandLog, SessionEvent};
-pub use policy::{Lowering, Policy, Tab};
+pub use policy::{Lowering, Place, Policy, Tab};
 pub use session::Session;
 pub use users::{Authenticator, IdleLogout, LoginError, MIN_PASSWORD_CHARS, PasswordError, Users};

@@ -24,58 +24,93 @@ use vc_device::BusDuration;
 use crate::{Direction, Error, ResolvedBus, ResolvedDevices, SignalKind};
 
 /// A behavior file as written.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct FileDef {
     pub states: Vec<String>,
     pub behaviors: Vec<BehaviorDef>,
 }
 
+impl FileDef {
+    /// The file as it is written to disk: JSON that
+    /// [`parse_behavior_file`] reads back as this.
+    pub fn to_json(&self) -> String {
+        // Strings, numbers, and booleans in structs: it cannot fail.
+        let mut text = serde_json::to_string_pretty(self).unwrap_or_default();
+        text.push('\n');
+        text
+    }
+}
+
 /// One behavior as written.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct BehaviorDef {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// `"fail"` (the default) or `"ignore"`; systems only.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub on_device_fault: Option<String>,
     pub root: NodeDef,
 }
 
 /// One node as written. Which keys apply depends on `kind`; the check
 /// refuses the others.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct NodeDef {
     pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    pub children: Option<Vec<NodeDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub times: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub forever: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub conditions: Option<Vec<ConditionDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub commands: Option<Vec<CommandDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub system: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub behavior: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub children: Option<Vec<NodeDef>>,
 }
 
 /// One condition as written.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct ConditionDef {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub signal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub system: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub below: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub above: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
 }
 
 /// One command of a `command` node as written.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct CommandDef {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
 }
 
@@ -147,6 +182,15 @@ pub struct OwnerBehaviors {
 }
 
 impl OwnerBehaviors {
+    /// The owner's file as written: its states and each behavior's
+    /// definition.
+    pub fn file(&self) -> FileDef {
+        FileDef {
+            states: self.states.clone(),
+            behaviors: self.behaviors.iter().map(|b| b.def.clone()).collect(),
+        }
+    }
+
     pub fn behavior(&self, name: &str) -> Option<BehaviorId> {
         let n = self.behaviors.iter().position(|b| b.name == name)?;
         u8::try_from(n).ok().map(BehaviorId)

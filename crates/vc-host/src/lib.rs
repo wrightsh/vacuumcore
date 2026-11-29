@@ -17,7 +17,9 @@ mod users;
 pub use access::{TARGET_ACCESS_FILE, load_policy};
 pub use args::{Backend, COMMON_USAGE, CommonArgs};
 pub use backend::open_backend;
-pub use behaviors::{TARGET_BEHAVIORS_DIR, behaviors_dir, load_behaviors, load_behaviors_from};
+pub use behaviors::{
+    TARGET_BEHAVIORS_DIR, behaviors_dir, library, load_behaviors, load_behaviors_from,
+};
 pub use load::{BuiltInTool, Tool, load_catalogue, load_tool};
 pub use signals::{SignalExit, exit_on_signal};
 pub use users::{
