@@ -1,5 +1,5 @@
 {
-  "states": ["stopped", "exercising", "cycling"],
+  "states": ["stopped", "exercising", "cycling", "spinning"],
   "behaviors": [
     {
       "name": "exercise",
@@ -69,6 +69,28 @@
             "commands": [
               { "device": "mfc1", "command": "mfc.set_flow", "value": 0.0, "until": "idle" },
               { "device": "v2", "command": "valve.close", "until": "closed" }
+            ],
+            "timeout_ms": 5000 },
+          { "kind": "set_state", "state": "stopped" }
+        ]
+      }
+    },
+    {
+      "name": "spin",
+      "title": "Turbo up and down",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "spinning" },
+          { "kind": "command", "title": "Start tmp1",
+            "commands": [
+              { "device": "tmp1", "command": "turbo.start", "until": "at_speed" }
+            ],
+            "timeout_ms": 10000 },
+          { "kind": "wait", "ms": 1000 },
+          { "kind": "command", "title": "Stop tmp1",
+            "commands": [
+              { "device": "tmp1", "command": "turbo.stop", "until": "stopped" }
             ],
             "timeout_ms": 5000 },
           { "kind": "set_state", "state": "stopped" }

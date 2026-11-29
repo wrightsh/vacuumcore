@@ -9,7 +9,8 @@ Read this before changing anything. Then read the current goal document in
   note to that goal's sketch in `ROADMAP.md` and leave the code alone.
 - Do not build abstractions for the Tool / System / Device layers before the
   goal that needs them. Goals 1 and 2 have I/O only; devices arrive in
-  Goal 3, systems in Goal 4 (grouping) and Goal 7 (behavior trees).
+  Goal 3, systems in Goal 4 (grouping) and Goal 7 (behavior trees). The
+  recipe layer is Goal 8 and the Run tab Goal 9 (D71).
 - When a decision changes, update `docs/decisions.md` in the same change.
 
 ## Clean-room rule
@@ -31,8 +32,15 @@ These apply to everything that runs inside the cyclic task.
   wait-free channels (commands in, snapshots out).
 - The UI never writes process data directly. It sends commands, and only
   through `vc-gateway` (D53).
-- Timing behaviour (toggling, later ramps and timeouts) is computed in the
-  cyclic task from the cycle counter, never from UI timers.
+- Timing behaviour (toggling, ramps, timeouts, a behavior's `wait`) is
+  computed in the cyclic task from bus time or the cycle counter, never
+  from UI timers.
+- Behavior trees are ticked inside the cyclic task, so `vc-bt`,
+  `vc-system`, and the leaves obey these rules. A tree is compiled and
+  boxed outside it and reaches the task only through the load ring, which
+  the task applies between cycles; a replaced tree goes back on the return
+  ring to be freed outside (D79). Events go out on a ring with a fixed
+  capacity and are counted when they do not fit, never waited for.
 
 ## Safety rules
 
@@ -43,6 +51,10 @@ These apply to everything that runs inside the cyclic task.
   correctness. Personnel safety belongs in hardwired interlocks and safety
   relays. Never document a software feature as a safety function.
 - Bench hardware in early goals drives indicator loads only.
+- Behaviors are sequencing, like interlocks, not a safety function. A
+  behavior's commands go through the interlocks as a person's do. All off
+  and a lost bus stop every behavior and put every system in Manual; after
+  a restart no behavior is running and every system is in Manual (D75).
 
 ## Code conventions
 
@@ -92,13 +104,32 @@ the token tables and the theme file format are in
   change still needs the user to look at it on screen before its step is
   ticked.
 
+## Behaviors
+
+Decisions D72 to D86 hold the reasons; the design is in
+`docs/goals/goal-07-behavior-trees.md`.
+
+- A system's tree commands only its own system's devices; the tool's tree
+  runs system behaviors and reads system states, and never names a device
+  or a signal (D74). The behavior files' checks enforce both; keep them.
+- Nothing in the behavior code names a device kind. A kind reaches the
+  `command` node through `DeviceKind::commands`, its registry ids, and
+  `DeviceKind::condition_states`; a new kind follows the add-device skill,
+  step 7.
+- Behaviors are saved only through the gateway's library (`Edit` in
+  `vc-gateway`), which checks, writes the owner's file, and loads the task
+  in one step. No other code writes the behavior files.
+- Behavior files are JSON, one per owner (`tool.json`, `<system>.json`).
+  An unknown key is an error, naming the owner, the behavior, the node,
+  and the key. Node positions on the canvas are never saved (D78).
+
 ## Layout
 
 ```
 apps/        binaries
 crates/      libraries
 catalog/     terminal type descriptions (data)
-configs/     bus configuration files
+configs/     bus, device, layout, and behavior files
 xtask/       CI and developer tasks
 docs/        architecture, goals, setup, decisions
 ```

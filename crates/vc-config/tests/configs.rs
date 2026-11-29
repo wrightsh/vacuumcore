@@ -243,7 +243,7 @@ fn the_bench_behaviors_resolve_against_the_bench_tool() {
         .find(|o| o.owner == vc_api::behavior::Owner::System(0))
         .expect("the bench system");
     let names: Vec<_> = bench.behaviors.iter().map(|b| b.name.as_str()).collect();
-    assert_eq!(names, ["exercise", "cycle", "rest"]);
+    assert_eq!(names, ["exercise", "cycle", "rest", "spin"]);
 }
 
 #[test]

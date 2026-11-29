@@ -1,6 +1,6 @@
 # Goal 7 — System and tool behavior trees
 
-Status: current; steps 7.1 to 7.10 done, 7.11 next. Written 2026-11-28 (D71, D72). The
+Status: current; steps 7.1 to 7.11 done, 7.12 next. Written 2026-11-28 (D71, D72). The
 design was gone through with the user the same day and is settled as D73
 to D82; the table under "Settled in step 7.1" says which decision holds
 each choice.
@@ -738,7 +738,7 @@ checked for contrast on the panel colours), `color.behavior.link`,
   the real bus.
   *Check:* the panel test; the bench test compiles and passes on the
   simulator.
-- [ ] **7.11 Documents and the add-device skill.** `docs/architecture.md`
+- [x] **7.11 Documents and the add-device skill.** `docs/architecture.md`
   and AGENTS.md as built. The add-device skill: a new kind's commands and
   settled states reach the `command` node from the tables it already
   fills, so the section says how to check that and adds the kind to a
