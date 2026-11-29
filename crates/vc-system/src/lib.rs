@@ -1,15 +1,21 @@
-//! A system at run time (Goal 7, D74 to D76): its mode, its state, its
-//! behaviors, and the one it is running.
+//! An owner at run time (Goal 7, D74 to D76): a system or the tool, its
+//! state, its behaviors, and the one it is running.
 //!
 //! A [`System`] is plain data and a `tick`, like a device. It reaches its
 //! devices only through [`Devices`], so it is tested with no bus and no
-//! cyclic task. It allocates when it is made and never after: `tick` and
-//! every command obey the real-time rules.
+//! cyclic task. The [`Tool`] is the same, over the systems: its trees run
+//! system behaviors and read system states, and never name a device. Both
+//! allocate when they are made and never after: `tick` and every command
+//! obey the real-time rules.
 //!
 //! A behavior is sequencing for equipment protection and process
 //! correctness. It is not a safety function.
 
 #![forbid(unsafe_code)]
+
+mod tool;
+
+pub use tool::Tool;
 
 use vc_api::behavior::{
     BehaviorId, Condition, FailReason, Failure, Leaf, Mode, OwnerStatus, RunStatus, StateId,
@@ -80,6 +86,12 @@ pub struct System {
     started: BusTime,
     stopped_by: Option<StopCause>,
     failure: Option<Failure>,
+    /// A `run` node of the tool started the behavior that is running, or
+    /// that ran last.
+    from_tool: bool,
+    /// How the last behavior the tool started here stands. A behavior a
+    /// person starts afterwards does not change it.
+    tool_run: RunStatus,
     run: Box<Run>,
 }
 
@@ -99,6 +111,8 @@ impl System {
             started: BusTime(0),
             stopped_by: None,
             failure: None,
+            from_tool: false,
+            tool_run: RunStatus::Idle,
             run: Box::new(Run::new()),
         }
     }
@@ -149,6 +163,39 @@ impl System {
     /// for a behavior the system does not have. Its first tick is the next
     /// [`tick`](Self::tick). The state is not changed (D74).
     pub fn start(&mut self, behavior: BehaviorId, now: BusTime) -> Result<(), RejectReason> {
+        self.begin(behavior, now, false)
+    }
+
+    /// [`start`](Self::start), for a `run` node of the tool. How that
+    /// behavior stands is then [`tool_run`](Self::tool_run).
+    pub fn start_from_tool(
+        &mut self,
+        behavior: BehaviorId,
+        now: BusTime,
+    ) -> Result<(), RejectReason> {
+        self.begin(behavior, now, true)
+    }
+
+    /// How the last behavior the tool started here stands: running, or how
+    /// it ended.
+    pub fn tool_run(&self) -> RunStatus {
+        self.tool_run
+    }
+
+    /// The tool's `run` node was halted: stop the behavior it started, if
+    /// that is still the one running.
+    pub fn stop_from_tool(&mut self) {
+        if self.from_tool {
+            self.halt(StopCause::Parent);
+        }
+    }
+
+    fn begin(
+        &mut self,
+        behavior: BehaviorId,
+        now: BusTime,
+        from_tool: bool,
+    ) -> Result<(), RejectReason> {
         if usize::from(behavior.0) >= self.behaviors.len() {
             return Err(RejectReason::UnknownTarget);
         }
@@ -159,7 +206,8 @@ impl System {
             return Err(RejectReason::Busy);
         }
         self.run.start();
-        self.status = RunStatus::Running;
+        self.from_tool = from_tool;
+        self.set_status(RunStatus::Running);
         self.behavior = Some(behavior);
         self.started = now;
         self.stopped_by = None;
@@ -198,7 +246,7 @@ impl System {
             // as they are, so the halt needs nothing from the devices.
             self.run.halt(&behavior.tree, &mut Halting);
         }
-        self.status = RunStatus::Stopped;
+        self.set_status(RunStatus::Stopped);
         self.stopped_by = Some(cause);
         self.state = None;
     }
@@ -259,27 +307,23 @@ impl System {
         let reported = leaves.failure;
         match status {
             Status::Running => {}
-            Status::Success => self.status = RunStatus::Succeeded,
+            Status::Success => self.set_status(RunStatus::Succeeded),
             Status::Failure => {
-                // Where it failed is the engine's to say; why is the
-                // leaf's, if the failure came from one of ours.
-                let node = self.run.failed_at().map_or(0, |n| n.0);
-                let timed_out = matches!(
-                    behavior.tree.node(NodeId(node)).map(|n| n.kind),
-                    Some(Kind::WaitUntil { .. })
-                );
-                let reason = match reported {
-                    Some(failure) if failure.node == node => failure.reason,
-                    _ if timed_out => FailReason::TimedOut,
-                    _ => FailReason::Node,
-                };
-                self.fail(Failure { node, reason });
+                let failure = failure_of(&self.run, &behavior.tree, reported);
+                self.fail(failure);
             }
         }
     }
 
+    fn set_status(&mut self, status: RunStatus) {
+        self.status = status;
+        if self.from_tool {
+            self.tool_run = status;
+        }
+    }
+
     fn fail(&mut self, failure: Failure) {
-        self.status = RunStatus::Failed;
+        self.set_status(RunStatus::Failed);
         self.failure = Some(failure);
         self.state = None;
     }
@@ -295,6 +339,23 @@ impl System {
         status.failure = self.failure;
         status.nodes = *self.run.statuses();
     }
+}
+
+/// Where and why a tree failed in the tick just made. Where is the
+/// engine's to say; why is the leaf's, if the failure came from one of
+/// ours.
+fn failure_of(run: &Run, tree: &Tree, reported: Option<Failure>) -> Failure {
+    let node = run.failed_at().map_or(0, |n| n.0);
+    let timed_out = matches!(
+        tree.node(NodeId(node)).map(|n| n.kind),
+        Some(Kind::WaitUntil { .. })
+    );
+    let reason = match reported {
+        Some(failure) if failure.node == node => failure.reason,
+        _ if timed_out => FailReason::TimedOut,
+        _ => FailReason::Node,
+    };
+    Failure { node, reason }
 }
 
 /// The leaves of a halt: a halted node of ours does nothing.

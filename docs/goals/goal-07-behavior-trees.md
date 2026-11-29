@@ -1,6 +1,6 @@
 # Goal 7 — System and tool behavior trees
 
-Status: current; steps 7.1 to 7.4 done, 7.5 next. Written 2026-11-28 (D71, D72). The
+Status: current; steps 7.1 to 7.5 done, 7.6 next. Written 2026-11-28 (D71, D72). The
 design was gone through with the user the same day and is settled as D73
 to D82; the table under "Settled in step 7.1" says which decision holds
 each choice.
@@ -209,7 +209,22 @@ already has (`ConditionState::holds`, `interlock::pressure_holds`).
 - Fails at once if the system is in Manual, or is running a behavior
   already.
 - A person may stop a system behavior the tool started; the run node then
-  fails.
+  fails. So does switching the system to Manual.
+- The node follows only the behavior it started. If a person stops that
+  one and starts another on the system, the node fails and the person's
+  behavior is left alone.
+- A halted run node (the tool's behavior was stopped, or a `parallel`
+  node failed) stops the behavior it started, with the cause `parent`.
+  The system stays in Behavior mode.
+- Two run nodes cannot run one system at once: the second fails, as on
+  any system that is already running a behavior.
+- The tool is ticked before the systems. A behavior a run node starts has
+  its first tick in the same cycle; the tool sees its result, and any
+  state it set, on the tool's next tick.
+- The tool has no mode. Starting a tool behavior is refused only while
+  another runs; a run node on a system in Manual then fails.
+- The failure names the system, not the cause: the system's own status
+  says why its behavior failed or who stopped it.
 - A tool tree has no `command` node and no device or signal conditions
   (D72). What the tool needs to know about a system, the system says
   through its state.
@@ -408,7 +423,9 @@ receive · bus time · apply requests · read inputs
   stopped behavior carries its cause, and a failed one its node and
   reason: a node that returned Failure, a timeout, a command a device did
   not take (with the device, the reject reason, and the interlock's
-  index), or a device fault. A fault that fails the whole behavior is
+  index), a device fault, a run node that could not start its behavior
+  (with the system and the reject reason), or a run node whose behavior
+  failed or was stopped (with the system). A fault that fails the whole behavior is
   recorded at the root.
 - **Without process data** (a glitch shorter than a lost bus) trees are
   not ticked, as devices are not stepped. To Manual and Stop are still
@@ -635,7 +652,7 @@ checked for contrast on the panel colours), `color.behavior.link`,
   load ring with the tree's version in `OwnerStatus`, and the registry
   ids of the two commands (until then the gateway denies them as
   unknown; the tests send them to the task directly).
-- [ ] **7.5 The tool's trees.** The tool as an owner; the run node;
+- [x] **7.5 The tool's trees.** The tool as an owner; the run node;
   conditions on system states; the tool's state.
   *Check:* the cyclic-task tests for the tool.
 - [ ] **7.6 Gateway, access, and log.** Registry ids, the mode check,

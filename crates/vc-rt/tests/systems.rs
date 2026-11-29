@@ -1,7 +1,8 @@
-//! Systems in the cyclic task (Goal 7 step 7.4), on the demo tool: modes,
-//! states, one running behavior per system, the `command` node through
-//! the device loop and its interlocks, device faults, All off, and a lost
-//! bus.
+//! Systems and the tool in the cyclic task (Goal 7 steps 7.4 and 7.5), on
+//! the demo tool: modes, states, one running behavior per owner, the
+//! `command` node through the device loop and its interlocks, device
+//! faults, All off, a lost bus, and the tool's `run` node and its
+//! conditions on system states.
 
 #![allow(clippy::unwrap_used)] // test helpers
 
@@ -104,12 +105,46 @@ const CHAMBER: &str = r#"{
   ]
 }"#;
 
+/// Tool behaviors for the tests, over [`CHAMBER`] and the demo gas box.
+const TOOL: &str = r#"{
+  "states": ["idle", "busy", "done"],
+  "behaviors": [
+    { "name": "hold_chamber", "root": { "kind": "sequence", "children": [
+        { "kind": "set_state", "state": "busy" },
+        { "kind": "run", "title": "Hold", "system": "chamber", "behavior": "hold" },
+        { "kind": "set_state", "state": "done" } ] } },
+    { "name": "claim_chamber", "root": { "kind": "sequence", "children": [
+        { "kind": "set_state", "state": "busy" },
+        { "kind": "run", "title": "Claim", "system": "chamber", "behavior": "claim" },
+        { "kind": "check", "title": "Chamber at high vacuum", "conditions": [
+            { "system": "chamber", "state": "high_vacuum" } ] },
+        { "kind": "set_state", "state": "done" } ] } },
+    { "name": "check_vacuum", "root": { "kind": "sequence", "children": [
+        { "kind": "check", "title": "Chamber at high vacuum", "conditions": [
+            { "system": "chamber", "state": "high_vacuum" } ] },
+        { "kind": "set_state", "state": "done" } ] } },
+    { "name": "wait_for_vacuum", "root": {
+        "kind": "wait_until", "title": "Wait for high vacuum", "timeout_ms": 200,
+        "conditions": [ { "system": "chamber", "state": "high_vacuum" } ] } },
+    { "name": "both", "root": { "kind": "parallel", "children": [
+        { "kind": "run", "title": "Hold", "system": "chamber", "behavior": "hold" },
+        { "kind": "run", "title": "Gases", "system": "gasbox", "behavior": "argon_oxygen" } ] } },
+    { "name": "twice", "root": { "kind": "parallel", "children": [
+        { "kind": "run", "title": "First", "system": "chamber", "behavior": "hold" },
+        { "kind": "run", "title": "Second", "system": "chamber", "behavior": "claim" } ] } }
+  ]
+}"#;
+
 fn rig_with(chamber: &str) -> Rig {
+    rig_files(chamber, None)
+}
+
+fn rig_files(chamber: &str, tool: Option<&str>) -> Rig {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
     let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
-    // The tool's own trees are step 7.5; its demo file names chamber
-    // behaviors the test file does not have, so it is left out.
-    let sources = [
+    // The demo tool's own file names chamber behaviors the test file does
+    // not have, so the tool's file is the caller's to give.
+    let mut sources = vec![
         BehaviorSource {
             owner: "chamber",
             file: "chamber.json",
@@ -121,6 +156,13 @@ fn rig_with(chamber: &str) -> Rig {
             text: DEMO_BEHAVIORS[2].1,
         },
     ];
+    if let Some(text) = tool {
+        sources.push(BehaviorSource {
+            owner: "tool",
+            file: "tool.json",
+            text,
+        });
+    }
     let behaviors = resolve_behaviors(&sources, &devices, &bus).unwrap();
     let description = describe_tool(&bus, &devices, &behaviors);
     let plugged = Arc::new(AtomicBool::new(true));
@@ -149,9 +191,17 @@ fn rig() -> Rig {
     rig_with(CHAMBER)
 }
 
-/// The demo tool's own files for both systems.
+/// The demo tool's own files: the tool's and both systems'.
 fn demo() -> Rig {
-    rig_with(DEMO_BEHAVIORS[1].1)
+    rig_files(DEMO_BEHAVIORS[1].1, Some(DEMO_BEHAVIORS[0].1))
+}
+
+/// The test behaviors for the tool and the chamber, the demo's for the
+/// gas box, and both systems in Behavior.
+fn tooled() -> Rig {
+    let mut r = rig_files(CHAMBER, Some(TOOL));
+    r.behavior_mode();
+    r
 }
 
 impl Rig {
@@ -212,9 +262,17 @@ impl Rig {
         BehaviorId(u8::try_from(n).unwrap())
     }
 
+    /// `tool`, or a system by name.
+    fn owner_id(&self, name: &str) -> Owner {
+        match name {
+            "tool" => Owner::Tool,
+            _ => Owner::System(self.system(name)),
+        }
+    }
+
     fn start(&mut self, owner: &str, behavior: &str) -> CommandResult {
         let command = Command::Behavior {
-            owner: Owner::System(self.system(owner)),
+            owner: self.owner_id(owner),
             behavior: self.behavior_id(owner, behavior),
             action: BehaviorAction::Start,
         };
@@ -223,7 +281,7 @@ impl Rig {
 
     fn stop(&mut self, owner: &str) -> CommandResult {
         let command = Command::Behavior {
-            owner: Owner::System(self.system(owner)),
+            owner: self.owner_id(owner),
             behavior: BehaviorId(0),
             action: BehaviorAction::Stop,
         };
@@ -464,7 +522,7 @@ fn unknown_systems_and_behaviors_are_refused() {
     };
     assert_eq!(r.command(start(Owner::System(0), 99)), unknown);
     assert_eq!(r.command(start(Owner::System(9), 0)), unknown);
-    // The tool's own behaviors are step 7.5.
+    // This rig has no tool file, so the tool has no behaviors.
     assert_eq!(r.command(start(Owner::Tool, 0)), unknown);
 }
 
@@ -1028,4 +1086,423 @@ fn a_task_built_without_behaviors_stays_manual() {
     );
     assert_eq!(outcomes[0].result, Rejected(RejectReason::UnknownTarget));
     assert!(snap.owners.is_empty());
+}
+
+// The tool: its run node, its conditions on system states, its state.
+
+#[test]
+fn the_tool_starts_with_its_state_unknown_and_nothing_running() {
+    let r = tooled();
+    let tool = r.owner("tool");
+    assert_eq!(tool.mode, Mode::Behavior, "the tool has no mode");
+    assert_eq!(tool.state, None);
+    assert_eq!(tool.run, RunStatus::Idle);
+    assert_eq!(tool.behavior, None);
+}
+
+#[test]
+fn prepare_runs_each_systems_behavior_in_turn_to_ready() {
+    let mut r = demo();
+    r.behavior_mode();
+    assert_eq!(r.start("tool", "prepare"), Applied);
+    // The run node starts the chamber's behavior in the tool's own first
+    // tick, and that behavior has its first tick in the same cycle.
+    assert_eq!(r.state("tool"), Some("preparing"));
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+    assert_eq!(r.state("chamber"), Some("pumping_down"));
+    assert_eq!(r.owner("gasbox").run, RunStatus::Idle, "not yet");
+    let nodes = r.owner("tool").nodes;
+    assert_eq!(nodes[1], NodeStatus::Success, "set_state");
+    assert_eq!(nodes[2], NodeStatus::Running, "run chamber.pump_down");
+    assert_eq!(nodes[3], NodeStatus::Idle, "run gasbox.argon_oxygen");
+
+    assert_eq!(r.finish("chamber", 2000), RunStatus::Succeeded);
+    // The tool sees it on its next tick and starts the gases.
+    r.step(&[]);
+    assert_eq!(r.owner("tool").nodes[2], NodeStatus::Success);
+    assert_eq!(r.owner("gasbox").run, RunStatus::Running);
+    assert_eq!(r.state("tool"), Some("preparing"));
+
+    assert_eq!(r.finish("tool", 2000), RunStatus::Succeeded);
+    assert_eq!(r.state("tool"), Some("ready"));
+    assert_eq!(r.state("chamber"), Some("high_vacuum"));
+    assert_eq!(r.state("gasbox"), Some("flowing"));
+    let nodes = r.owner("tool").nodes;
+    assert!(nodes[..5].iter().all(|n| *n == NodeStatus::Success));
+    // Both systems are still in Behavior, with nothing running.
+    for name in ["chamber", "gasbox"] {
+        assert_eq!(r.owner(name).mode, Mode::Behavior);
+        assert_eq!(r.owner(name).run, RunStatus::Succeeded);
+    }
+}
+
+#[test]
+fn a_run_node_fails_at_once_on_a_system_in_manual() {
+    let mut r = tooled();
+    assert_eq!(r.mode("chamber", Mode::Manual), Applied);
+    // The tool has no mode: the start is accepted, and the node fails.
+    assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+    assert_eq!(
+        r.failure("tool"),
+        Failure {
+            node: r.node_index("tool", "Hold"),
+            reason: FailReason::NotStarted {
+                system: r.system("chamber"),
+                reason: RejectReason::SystemInManual,
+            },
+        }
+    );
+    assert_eq!(r.state("tool"), None, "a failure leaves the state unknown");
+    assert_eq!(r.owner("chamber").run, RunStatus::Idle);
+}
+
+#[test]
+fn a_run_node_fails_at_once_on_a_system_that_is_running() {
+    let mut r = tooled();
+    assert_eq!(r.start("chamber", "hold"), Applied);
+    assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+    assert_eq!(
+        r.failure("tool").reason,
+        FailReason::NotStarted {
+            system: r.system("chamber"),
+            reason: RejectReason::Busy,
+        }
+    );
+    // The behavior the person started is not the tool's to stop.
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+    assert_eq!(r.state("chamber"), Some("holding"));
+}
+
+#[test]
+fn two_run_nodes_on_one_system_at_once() {
+    let mut r = tooled();
+    assert_eq!(r.start("tool", "twice"), Applied);
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+    assert_eq!(
+        r.failure("tool"),
+        Failure {
+            node: r.node_index("tool", "Second"),
+            reason: FailReason::NotStarted {
+                system: r.system("chamber"),
+                reason: RejectReason::Busy,
+            },
+        }
+    );
+    // The parallel node halted the first, and with it its behavior.
+    assert_eq!(r.owner("chamber").run, RunStatus::Stopped);
+    assert_eq!(r.owner("chamber").stopped_by, Some(StopCause::Parent));
+}
+
+#[test]
+fn a_run_nodes_result_is_the_behaviors_result() {
+    let mut r = tooled();
+    assert_eq!(r.start("tool", "claim_chamber"), Applied);
+    assert_eq!(r.state("tool"), Some("busy"));
+    assert_eq!(r.finish("tool", 10), RunStatus::Succeeded);
+    assert_eq!(r.state("tool"), Some("done"));
+    assert_eq!(r.state("chamber"), Some("high_vacuum"));
+    assert_eq!(r.node("tool", "Claim"), NodeStatus::Success);
+    assert_eq!(
+        r.node("tool", "Chamber at high vacuum"),
+        NodeStatus::Success
+    );
+    // Starting another does not change the state (D74) until it sets one.
+    assert_eq!(r.start("tool", "check_vacuum"), Applied);
+    assert_eq!(r.state("tool"), Some("done"));
+}
+
+#[test]
+fn a_system_behavior_that_fails_fails_the_run_node() {
+    let mut r = demo();
+    // Hydrogen is opened by hand first, so the gas box's behavior fails
+    // on the oxygen valve's interlock.
+    assert_eq!(r.device("gasbox.v_h2", DeviceCommand::Open), Applied);
+    r.settle("gasbox.v_h2", ValveState::Open);
+    r.behavior_mode();
+    assert_eq!(r.start("tool", "prepare"), Applied);
+    assert_eq!(r.finish("tool", 3000), RunStatus::Failed);
+    assert_eq!(
+        r.failure("tool"),
+        Failure {
+            node: 3,
+            reason: FailReason::Child {
+                system: r.system("gasbox"),
+            },
+        }
+    );
+    assert_eq!(r.state("tool"), None);
+    // Why is on the system: its own failure names the valve.
+    assert_eq!(r.owner("gasbox").run, RunStatus::Failed);
+    assert!(matches!(
+        r.failure("gasbox").reason,
+        FailReason::Rejected {
+            reason: RejectReason::Interlocked,
+            ..
+        }
+    ));
+    // The chamber finished its part, and still says so.
+    assert_eq!(r.state("chamber"), Some("high_vacuum"));
+    assert_eq!(r.valve("chamber.v_rough"), ValveState::Open);
+}
+
+#[test]
+fn a_device_fault_in_a_system_fails_the_tools_behavior() {
+    let mut r = tooled();
+    assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    r.fault_rough();
+    // The chamber sees the fault on its next tick. The tool ticks before
+    // the systems, so it sees the chamber's failure the cycle after.
+    r.step(&[]);
+    assert_eq!(r.owner("chamber").run, RunStatus::Failed);
+    assert_eq!(r.owner("tool").run, RunStatus::Running);
+    r.step(&[]);
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+    assert_eq!(
+        r.failure("tool"),
+        Failure {
+            node: r.node_index("tool", "Hold"),
+            reason: FailReason::Child {
+                system: r.system("chamber"),
+            },
+        }
+    );
+    assert_eq!(r.state("tool"), None);
+}
+
+#[test]
+fn a_person_stopping_the_systems_behavior_fails_the_run_node() {
+    let mut r = tooled();
+    assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    r.steps(5);
+    assert_eq!(r.owner("tool").run, RunStatus::Running);
+    assert_eq!(r.stop("chamber"), Applied);
+    assert_eq!(r.owner("chamber").run, RunStatus::Stopped);
+    assert_eq!(r.owner("chamber").stopped_by, Some(StopCause::Stop));
+    // The tool ticks after the request is applied, in the same cycle.
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+    assert_eq!(
+        r.failure("tool").reason,
+        FailReason::Child {
+            system: r.system("chamber"),
+        }
+    );
+    assert_eq!(r.state("tool"), None);
+}
+
+#[test]
+fn switching_the_system_to_manual_fails_the_run_node() {
+    let mut r = tooled();
+    assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    r.steps(5);
+    assert_eq!(r.mode("chamber", Mode::Manual), Applied);
+    assert_eq!(r.owner("chamber").stopped_by, Some(StopCause::Manual));
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+    assert_eq!(r.node("tool", "Hold"), NodeStatus::Failure);
+}
+
+#[test]
+fn a_behavior_a_person_starts_next_is_not_the_run_nodes() {
+    let mut r = tooled();
+    assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    r.steps(5);
+    // Stop and start again in one cycle: the chamber is running when the
+    // tool ticks, but not what the run node started.
+    let chamber = Owner::System(r.system("chamber"));
+    let behavior = r.behavior_id("chamber", "hold");
+    r.step(&[
+        Command::Behavior {
+            owner: chamber,
+            behavior,
+            action: BehaviorAction::Stop,
+        },
+        Command::Behavior {
+            owner: chamber,
+            behavior,
+            action: BehaviorAction::Start,
+        },
+    ]);
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+    r.steps(5);
+    assert_eq!(r.owner("chamber").run, RunStatus::Running, "left alone");
+}
+
+#[test]
+fn stopping_the_tool_stops_what_its_run_node_started() {
+    let mut r = tooled();
+    assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    r.steps(5);
+    assert_eq!(r.state("tool"), Some("busy"));
+    assert_eq!(r.stop("tool"), Applied);
+    let tool = *r.owner("tool");
+    assert_eq!(tool.run, RunStatus::Stopped);
+    assert_eq!(tool.stopped_by, Some(StopCause::Stop));
+    assert_eq!(tool.state, None);
+    assert_eq!(r.node("tool", "Hold"), NodeStatus::Idle, "halted");
+    let chamber = *r.owner("chamber");
+    assert_eq!(chamber.run, RunStatus::Stopped);
+    assert_eq!(chamber.stopped_by, Some(StopCause::Parent));
+    assert_eq!(chamber.state, None);
+    assert_eq!(chamber.mode, Mode::Behavior, "the mode is not touched");
+    // Nothing is running now.
+    assert_eq!(r.stop("tool"), Rejected(RejectReason::NotRunning));
+}
+
+#[test]
+fn stopping_the_tool_leaves_a_behavior_it_did_not_start() {
+    let mut r = tooled();
+    assert_eq!(r.start("gasbox", "argon_oxygen"), Applied);
+    assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    assert_eq!(r.stop("tool"), Applied);
+    assert_eq!(r.owner("chamber").run, RunStatus::Stopped);
+    assert_eq!(r.owner("gasbox").run, RunStatus::Running);
+}
+
+#[test]
+fn a_parallel_node_that_fails_stops_the_other_run() {
+    let mut r = tooled();
+    assert_eq!(r.mode("gasbox", Mode::Manual), Applied);
+    assert_eq!(r.start("tool", "both"), Applied);
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+    assert_eq!(
+        r.failure("tool"),
+        Failure {
+            node: r.node_index("tool", "Gases"),
+            reason: FailReason::NotStarted {
+                system: r.system("gasbox"),
+                reason: RejectReason::SystemInManual,
+            },
+        }
+    );
+    assert_eq!(r.owner("chamber").run, RunStatus::Stopped);
+    assert_eq!(r.owner("chamber").stopped_by, Some(StopCause::Parent));
+}
+
+#[test]
+fn the_tool_runs_one_behavior_at_a_time() {
+    let mut r = tooled();
+    assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    assert_eq!(
+        r.start("tool", "check_vacuum"),
+        Rejected(RejectReason::Busy)
+    );
+    let unknown = Command::Behavior {
+        owner: Owner::Tool,
+        behavior: BehaviorId(99),
+        action: BehaviorAction::Start,
+    };
+    assert_eq!(r.command(unknown), Rejected(RejectReason::UnknownTarget));
+    assert_eq!(r.owner("tool").run, RunStatus::Running);
+}
+
+#[test]
+fn a_tool_condition_holds_only_on_the_declared_state() {
+    let mut r = tooled();
+    // `unknown` is no state a condition can hold on.
+    assert_eq!(r.start("tool", "check_vacuum"), Applied);
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+    assert_eq!(
+        r.failure("tool"),
+        Failure {
+            node: r.node_index("tool", "Chamber at high vacuum"),
+            reason: FailReason::Node,
+        }
+    );
+    // Another declared state is not it either.
+    assert_eq!(r.start("chamber", "hold"), Applied);
+    assert_eq!(r.state("chamber"), Some("holding"));
+    assert_eq!(r.start("tool", "check_vacuum"), Applied);
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+    assert_eq!(r.stop("chamber"), Applied);
+
+    assert_eq!(r.start("chamber", "claim"), Applied);
+    assert_eq!(r.state("chamber"), Some("high_vacuum"));
+    assert_eq!(r.start("tool", "check_vacuum"), Applied);
+    assert_eq!(r.owner("tool").run, RunStatus::Succeeded);
+    assert_eq!(r.state("tool"), Some("done"));
+}
+
+#[test]
+fn a_tool_wait_until_waits_for_a_system_state_and_times_out() {
+    let mut r = tooled();
+    assert_eq!(r.start("tool", "wait_for_vacuum"), Applied);
+    r.steps(5);
+    assert_eq!(r.owner("tool").run, RunStatus::Running);
+    assert_eq!(r.start("chamber", "claim"), Applied);
+    // The chamber ticks after the tool; the tool sees the state next cycle.
+    r.step(&[]);
+    assert_eq!(r.owner("tool").run, RunStatus::Succeeded);
+
+    // The claim is gone once the chamber is in Manual: 200 ms at 10 ms.
+    assert_eq!(r.mode("chamber", Mode::Manual), Applied);
+    assert_eq!(r.start("tool", "wait_for_vacuum"), Applied);
+    assert_eq!(r.finish("tool", 30), RunStatus::Failed);
+    assert_eq!(
+        r.failure("tool"),
+        Failure {
+            node: 0,
+            reason: FailReason::TimedOut,
+        }
+    );
+}
+
+#[test]
+fn all_off_stops_the_tool_and_each_system_says_all_off() {
+    let mut r = tooled();
+    assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    r.steps(5);
+    assert_eq!(r.command(Command::AllOff), Applied);
+    let tool = *r.owner("tool");
+    assert_eq!(tool.run, RunStatus::Stopped);
+    assert_eq!(tool.stopped_by, Some(StopCause::AllOff));
+    assert_eq!(tool.state, None);
+    let chamber = *r.owner("chamber");
+    assert_eq!(chamber.run, RunStatus::Stopped);
+    assert_eq!(chamber.stopped_by, Some(StopCause::AllOff), "not `parent`");
+    assert_eq!(chamber.mode, Mode::Manual);
+    r.steps(50);
+    assert_eq!(r.owner("tool").run, RunStatus::Stopped, "nothing restarts");
+}
+
+#[test]
+fn all_off_makes_an_idle_tools_state_unknown() {
+    let mut r = tooled();
+    assert_eq!(r.start("tool", "claim_chamber"), Applied);
+    assert_eq!(r.finish("tool", 10), RunStatus::Succeeded);
+    assert_eq!(r.state("tool"), Some("done"));
+    assert_eq!(r.command(Command::AllOff), Applied);
+    assert_eq!(r.state("tool"), None);
+    assert_eq!(r.owner("tool").run, RunStatus::Succeeded, "it had ended");
+}
+
+#[test]
+fn a_lost_bus_stops_the_tool_and_nothing_restarts() {
+    let mut r = tooled();
+    assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    r.steps(5);
+    r.plugged.store(false, Ordering::Relaxed);
+    // A short loss of process data ticks no tree and stops nothing.
+    r.steps(BUS_LOSS_CYCLES - 1);
+    assert_eq!(r.owner("tool").run, RunStatus::Running);
+    r.step(&[]);
+    let tool = *r.owner("tool");
+    assert_eq!(tool.run, RunStatus::Stopped);
+    assert_eq!(tool.stopped_by, Some(StopCause::BusLost));
+    assert_eq!(tool.state, None);
+    assert_eq!(r.owner("chamber").stopped_by, Some(StopCause::BusLost));
+
+    // Without process data a start is refused; Stop never is, though
+    // here nothing runs.
+    assert_eq!(
+        r.start("tool", "hold_chamber"),
+        Rejected(RejectReason::NotExchanging)
+    );
+    assert_eq!(r.stop("tool"), Rejected(RejectReason::NotRunning));
+
+    r.plugged.store(true, Ordering::Relaxed);
+    r.steps(200);
+    assert_eq!(r.owner("tool").run, RunStatus::Stopped, "nothing restarts");
+    assert_eq!(r.owner("chamber").mode, Mode::Manual);
 }

@@ -401,7 +401,9 @@ fn a_cycle_with_interlocks_does_not_allocate() {
 
 /// The demo tool's systems running their behaviors (Goal 7): a behavior
 /// through its `command` nodes, conditions, and states; one that fails on
-/// an interlock; a stop; the mode switched both ways; and "All off".
+/// an interlock; a stop; the mode switched both ways; "All off"; and the
+/// tool's own behaviors through their `run` nodes, one to its end and one
+/// stopped.
 #[test]
 fn a_cycle_with_behaviors_does_not_allocate() {
     use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, RunStatus};
@@ -443,12 +445,17 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         behavior: BehaviorId(behavior),
         action,
     };
+    let tool = |behavior, action| Command::Behavior {
+        owner: Owner::Tool,
+        behavior: BehaviorId(behavior),
+        action,
+    };
     use BehaviorAction::{Start, Stop};
 
     let before = violation_count();
     let (mut succeeded, mut failed, mut stopped) = (0, 0, 0);
-    let mut last = [RunStatus::Idle; 2];
-    for cycle in 0..4000u32 {
+    let mut last = [RunStatus::Idle; 3];
+    for cycle in 0..6500u32 {
         let commands: &[Command] = match cycle {
             50 => &[mode(0, Mode::Behavior), mode(1, Mode::Behavior)],
             // Pump down, and the gases on and off again.
@@ -470,6 +477,14 @@ fn a_cycle_with_behaviors_does_not_allocate() {
             // Vent cannot reach 700 Torr on a fixed gauge; all off ends it.
             2500 => &[run(0, 1, Start)],
             3500 => &[Command::AllOff],
+            // The tool prepares: pump down, then the gases.
+            3600 => &[mode(0, Mode::Behavior), mode(1, Mode::Behavior)],
+            3610 => &[tool(0, Start)],
+            // It shuts down as far as the vent, and is stopped there with
+            // the chamber's behavior.
+            5500 => &[tool(1, Start)],
+            6000 => &[tool(1, Stop)],
+            6400 => &[Command::AllOff],
             _ => &[],
         };
         for command in commands {
@@ -482,7 +497,7 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         });
         let snapshot = client.latest();
         for (n, was) in last.iter_mut().enumerate() {
-            let now = snapshot.owners[n + 1].run;
+            let now = snapshot.owners[n].run;
             if now != *was {
                 match now {
                     RunStatus::Succeeded => succeeded += 1,
@@ -502,9 +517,12 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         }
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
-    assert!(succeeded >= 3, "behaviors ran to their end: {succeeded}");
+    assert!(succeeded >= 7, "behaviors ran to their end: {succeeded}");
     assert_eq!(failed, 1, "one failed on the interlock");
-    assert_eq!(stopped, 2, "one by Stop, one by All off");
+    assert_eq!(
+        stopped, 4,
+        "one by Stop, one by All off, the tool's and the chamber's with it"
+    );
     assert!(
         client.latest().owners[1..]
             .iter()

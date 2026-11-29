@@ -183,6 +183,12 @@ pub enum FailReason {
     /// `command` node waiting on it, or the root when the fault failed the
     /// whole behavior.
     DeviceFault { device: DeviceId },
+    /// A `run` node of the tool could not start its behavior: the system
+    /// is in Manual, or is running a behavior already.
+    NotStarted { system: u16, reason: RejectReason },
+    /// The behavior a `run` node started on that system failed or was
+    /// stopped. The system's own status says how.
+    Child { system: u16 },
 }
 
 /// Where and why a behavior failed.
@@ -196,7 +202,8 @@ pub struct Failure {
 /// One owner in every snapshot: the tool first, then each declared system.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OwnerStatus {
-    /// Always [`Mode::Behavior`] for the tool, which has no mode.
+    /// Always [`Mode::Behavior`] for the tool, which has no mode: it can
+    /// always be started, and its `run` nodes fail on a system in Manual.
     pub mode: Mode,
     /// `None`: `unknown`.
     pub state: Option<StateId>,
