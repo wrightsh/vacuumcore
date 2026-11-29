@@ -1,0 +1,16 @@
+[package]
+name = "vc-system"
+version = "0.0.0"
+description = "A system at run time: its mode, its state, and the behavior it is running"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+vc-api.workspace = true
+vc-bt.workspace = true
+vc-device.workspace = true
+
+[lints]
+workspace = true

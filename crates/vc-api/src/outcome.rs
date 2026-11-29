@@ -69,6 +69,18 @@ pub enum RejectReason {
     /// An interlock override for a device with no interlock that can be
     /// overridden.
     NothingToOverride,
+    /// A person's command to a device whose system is in Behavior mode
+    /// (Goal 7, D75).
+    SystemInBehavior,
+    /// A behavior was started on a system in Manual.
+    SystemInManual,
+    /// The owner is already running a behavior.
+    Busy,
+    /// A system was switched to Behavior while one of its devices has an
+    /// interlock override on.
+    OverrideOn,
+    /// A Stop for an owner that is running nothing.
+    NotRunning,
 }
 
 impl RejectReason {
@@ -85,6 +97,11 @@ impl RejectReason {
             RejectReason::OverriddenByAllOff => "overridden by all off",
             RejectReason::Interlocked => "interlocked",
             RejectReason::NothingToOverride => "nothing to override",
+            RejectReason::SystemInBehavior => "system in behavior mode",
+            RejectReason::SystemInManual => "system in manual",
+            RejectReason::Busy => "busy",
+            RejectReason::OverrideOn => "an interlock override is on",
+            RejectReason::NotRunning => "not running",
         }
     }
 }

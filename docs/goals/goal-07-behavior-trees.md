@@ -1,6 +1,6 @@
 # Goal 7 — System and tool behavior trees
 
-Status: current; steps 7.1 to 7.3 done, 7.4 next. Written 2026-11-28 (D71, D72). The
+Status: current; steps 7.1 to 7.4 done, 7.5 next. Written 2026-11-28 (D71, D72). The
 design was gone through with the user the same day and is settled as D73
 to D82; the table under "Settled in step 7.1" says which decision holds
 each choice.
@@ -404,7 +404,15 @@ receive · bus time · apply requests · read inputs
 - **Snapshot.** One `OwnerStatus` per owner, the tool first: mode, state,
   run status with the behavior and its start in bus time, the version of
   the loaded tree, and one status per node of the behavior last run
-  (idle, running, success, failure). Sized when the link is made.
+  (idle, running, success, failure). Sized when the link is made. A
+  stopped behavior carries its cause, and a failed one its node and
+  reason: a node that returned Failure, a timeout, a command a device did
+  not take (with the device, the reject reason, and the interlock's
+  index), or a device fault. A fault that fails the whole behavior is
+  recorded at the root.
+- **Without process data** (a glitch shorter than a lost bus) trees are
+  not ticked, as devices are not stepped. To Manual and Stop are still
+  accepted; to Behavior and Start are refused.
 
 ### Commands, registry, and access
 
@@ -618,11 +626,15 @@ checked for contrast on the panel colours), `color.behavior.link`,
   the demo tool's three files, and `chamber.v_vent` with them, since
   `pump_down` and `vent` name it; `--behaviors`.
   *Check:* the file tests.
-- [ ] **7.4 Systems in the cyclic task.** `vc-system`; mode, state, and
+- [x] **7.4 Systems in the cyclic task.** `vc-system`; mode, state, and
   one running behavior per system; the `command` node through the device
   loop; the device-fault rule; All off and a lost bus; `OwnerStatus` in
   the snapshot; `Command::System` and `Command::Behavior`.
   *Check:* the cyclic-task tests for systems, `no_alloc` included.
+  Left for step 7.6, where the gateway reads them: the event ring, the
+  load ring with the tree's version in `OwnerStatus`, and the registry
+  ids of the two commands (until then the gateway denies them as
+  unknown; the tests send them to the task directly).
 - [ ] **7.5 The tool's trees.** The tool as an owner; the run node;
   conditions on system states; the tool's state.
   *Check:* the cyclic-task tests for the tool.

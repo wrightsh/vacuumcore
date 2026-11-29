@@ -14,6 +14,7 @@ members = [
     "crates/vc-io",
     "crates/vc-panel",
     "crates/vc-rt",
+    "crates/vc-system",
     "crates/vc-theme",
     "xtask",
 ]
@@ -35,6 +36,7 @@ vc-io = { path = "crates/vc-io" }
 vc-theme = { path = "crates/vc-theme" }
 vc-panel = { path = "crates/vc-panel" }
 vc-rt = { path = "crates/vc-rt" }
+vc-system = { path = "crates/vc-system" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 assert_no_alloc = { version = "1.1", features = ["warn_debug"] }

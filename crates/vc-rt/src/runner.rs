@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use vc_api::CycleStats;
 use vc_api::local::CoreEnd;
-use vc_config::{ResolvedBus, ResolvedDevices};
+use vc_config::{ResolvedBehaviors, ResolvedBus, ResolvedDevices};
 use vc_io::IoBackend;
 
 use crate::rt::{self, DmaLatency};
@@ -159,6 +159,24 @@ pub fn spawn_with_devices<B>(
     backend: B,
     bus: &ResolvedBus,
     devices: &ResolvedDevices,
+    link: CoreEnd,
+    config: RunnerConfig,
+) -> std::io::Result<RunnerHandle>
+where
+    B: IoBackend + Send + 'static,
+{
+    let none = ResolvedBehaviors::default();
+    spawn_with_behaviors(backend, bus, devices, &none, link, config)
+}
+
+/// [`spawn_with_devices`], with the systems of `behaviors` able to run
+/// their behaviors (Goal 7). `link` must have been made from a description
+/// that includes the same owners ([`vc_io::describe_tool`]).
+pub fn spawn_with_behaviors<B>(
+    backend: B,
+    bus: &ResolvedBus,
+    devices: &ResolvedDevices,
+    behaviors: &ResolvedBehaviors,
     mut link: CoreEnd,
     config: RunnerConfig,
 ) -> std::io::Result<RunnerHandle>
@@ -169,7 +187,7 @@ where
     // Everything the loop needs is allocated here, before the thread
     // starts. The task is dropped on the cyclic thread when the loop ends,
     // including by panic.
-    let mut task = CyclicTask::with_devices(backend, bus, devices, cycle_rate_hz);
+    let mut task = CyclicTask::with_behaviors(backend, bus, devices, behaviors, cycle_rate_hz);
     let cycle = move |shutdown: bool, timing: CycleStats| {
         link.exchange(|requests, snapshot, mut outcomes| {
             if shutdown {

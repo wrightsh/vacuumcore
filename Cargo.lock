@@ -2892,9 +2892,20 @@ dependencies = [
  "assert_no_alloc",
  "libc",
  "vc-api",
+ "vc-bt",
  "vc-config",
  "vc-device",
  "vc-io",
+ "vc-system",
+]
+
+[[package]]
+name = "vc-system"
+version = "0.0.0"
+dependencies = [
+ "vc-api",
+ "vc-bt",
+ "vc-device",
 ]
 
 [[package]]

@@ -129,6 +129,7 @@ mod tests {
             slaves: Vec::new(),
             devices: Vec::new(),
             systems: Vec::new(),
+            owners: Vec::new(),
             signals: (0..signals)
                 .map(|n| SignalDescription {
                     name: format!("s{n}"),
