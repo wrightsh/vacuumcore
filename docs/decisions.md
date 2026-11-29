@@ -1217,6 +1217,23 @@ built in Goal 7 step 7.10.
   the simulator, and on the real bus with `--features igh -- --ignored`,
   unlike the earlier bench tests, which run only on the real bus.
 
+**D87 (2026-11-29) — How a new device kind reaches behaviors.** As
+built in Goal 7 step 7.11. Behaviors take a kind's commands from
+`DeviceKind::commands` and their registry ids, and its states from
+`DeviceKind::condition_states`, the tables a kind already fills for the
+screens and for interlocks, so a new kind needs no behavior code; the
+states a behavior can wait for are the settled states approved for its
+interlocks (D66). The add-device skill gains a step for it (step 7):
+`every_command_and_settled_state_of_every_kind_reaches_a_command_node` in
+`crates/vc-config/tests/behaviors.rs` compiles every command and state of
+every demo-tool device into a behavior, and its `kind_index` does not
+compile until a new kind is listed; the demo tool has no two-position
+device, so the test adds one. The kind is then added to a bench behavior
+and to `apps/vc-bench/tests/bench_behavior.rs`. Walking the skill against
+the turbo pump gave the bench file a fourth behavior, `spin` (start until
+at speed, a second, stop until stopped, with the state `spinning`), and
+the bench test plays its at-speed relay.
+
 ## Open
 
 - **Q4 — API transport for Goal 11.** Unix socket with a compact binary

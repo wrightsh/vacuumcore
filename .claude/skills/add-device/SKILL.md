@@ -1,6 +1,6 @@
 ---
 name: add-device
-description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6.
+description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7.
 ---
 
 # Adding a device type
@@ -175,9 +175,65 @@ the lists from the answers in step 0:
   commented "interlock to try on the bench", in the same four lines as
   the others (`# [[device.interlock]]`, `# commands = `, `# require = `,
   `# reason = `), on a spare digital input the bench can play. The
-  tests uncomment it; the bench check in step 10 uncomments it by hand.
+  tests uncomment it; the bench check in step 11 uncomments it by hand.
 
-## 7. Screens
+## 7. Behaviors (Goal 7)
+
+A kind reaches behavior trees through the tables of steps 2 and 6.
+Nothing in the behavior code (`vc-config/src/behaviors.rs`, `vc-system`,
+the editor) names a kind, so there is nothing to write; check that it
+arrived:
+
+- A `command` node names a command by its registry id
+  (`device_command_id` in `crates/vc-api/src/registry.rs`), found among
+  `DeviceKind::commands` by `DeviceKind::command_with_id`. A value command
+  takes `"value"`.
+- Its `until`, and a `check` or `wait_until` on the device, name a state
+  of `DeviceKind::condition_states`, decided by `ConditionState::holds`.
+  So the states a behavior can wait for are the settled states the user
+  approved for interlocks in step 0. A kind with none, as a gauge, is
+  waited on by its reading, which needs a condition form of its own (as
+  `Condition::Pressure`): plan it with the user, as for interlocks.
+- A device going to Fault fails its system's running behavior (D76),
+  through `DeviceStatus::is_fault` from step 2.
+- The Behaviors tab's pickers (`apps/vc-operator/src/edit_panel.rs`) read
+  the same lists.
+
+Check it:
+
+- `kind_index` in `crates/vc-config/tests/behaviors.rs` does not compile
+  until the kind is added to it. Then
+  `every_command_and_settled_state_of_every_kind_reaches_a_command_node`
+  must pass: it puts every command and every state of every demo-tool
+  device in a behavior and checks what each compiles to, and fails while
+  no device of the kind is in the demo tool (step 9). If the kind is not
+  going into the demo tool, add one in the test on a spare signal, as it
+  does for the two-position device.
+- On screen (the user looks, step 12): in the Behaviors tab, a draft of
+  the device's system gets a `command` node; the device, each command,
+  and each `until` state are in its pickers, and Save is accepted.
+
+Add the kind to a bench behavior:
+
+- If the bench can play the device's other side, add the device to
+  `configs/bench-tool-devices.toml` (system `bench`), with `[[sim.link]]`
+  entries in `configs/bench-mfc.toml` for the wires that play it, and a
+  behavior to `configs/bench-behaviors/bench.json`: a `command` node that
+  moves it away from rest with an `until`, a `wait`, and one that brings
+  it back with an `until`. `spin`, for the turbo pump, is the pattern. End
+  at rest, so the next behavior and All off start from there.
+- Then fix the lists this changes: the device names in
+  `the_bench_tool_file_resolves_on_the_mfc_bus` and the behavior names in
+  `the_bench_behaviors_resolve_against_the_bench_tool`
+  (`crates/vc-config/tests/configs.rs`), and the device indices in
+  `apps/vc-bench/tests/bench_behavior.rs` if the new device is not last.
+- In `run_the_bench_behaviors` in `apps/vc-bench/tests/bench_behavior.rs`,
+  start the behavior, play the device's inputs from the relays or
+  loopbacks as its own bench test does (`Rig::play`), and check that it
+  succeeds and the state it leaves. The test runs on the simulator with
+  every `cargo test`, and on the bench in step 11.
+
+## 8. Screens
 
 - `crates/vc-panel/src/devices.rs`: the row text (state, fault, timing,
   last time), `value_text` for a reading, `command_label`; `kind_text` in
@@ -189,7 +245,7 @@ the lists from the answers in step 0:
   dispatch in `manual.rs`, the kind label in `tray.rs`, and an
   `egui_kittest` test that drives it from the tray under both themes.
 
-## 8. Demo tool (`configs/demo-tool/`)
+## 9. Demo tool (`configs/demo-tool/`)
 
 - Simulated terminals in `bus.toml` (renamed, scaled signals) and the
   model; the device in `devices.toml`; a place in `layout.toml`.
@@ -197,7 +253,7 @@ the lists from the answers in step 0:
   `vc-config/src/layout.rs` (the `chamber()` helper and the device counts)
   and the device count in `vc-config/tests/configs.rs`.
 
-## 9. Docs, then CI
+## 10. Docs, then CI
 
 - The goal document's device section: what was settled, a device-file
   example, the icon and tray. The simulator section if a model was added.
@@ -207,7 +263,7 @@ the lists from the answers in step 0:
   approved them.
 - `cargo fmt`, then `cargo xtask ci` clean.
 
-## 10. Bench check (the user runs it)
+## 11. Bench check (the user runs it)
 
 - `apps/vc-bench/tests/bench_<device>.rs`, `#![cfg(feature = "igh")]`,
   `#[ignore]`: wait for 100 quiet cycles after opening, play the device's
@@ -222,10 +278,13 @@ the lists from the answers in step 0:
 - With the bench file's interlock: the blocked command is disabled with
   its reason, the override (as Service) lets it through, and logging out
   releases it.
+- The bench behavior test with the device in it (step 7):
+  `cargo test --release -p vc-bench --features igh --test bench_behavior
+  -- --ignored --test-threads 1 --nocapture`.
 - Record every run in `docs/target-setup.md`, failures and unexplained
   results included, as they happened.
 
-## 11. Closing the step
+## 12. Closing the step
 
 - Tick the step in the goal document only after the user confirms the
   screen and the bench.

@@ -4,8 +4,9 @@
 //!
 //! On the simulator it runs with every `cargo test`. On the real bus it is
 //! ignored by default; run it on the target with the bench wiring of Goal 4
-//! step 4.11 (the `ao.ch1` to `ai.ch1` loopback plays the MFC, and
-//! `do.ch3` to `di.ch3` plays v1's closed switch):
+//! step 4.11 (the `ao.ch1` to `ai.ch1` loopback plays the MFC,
+//! `do.ch3` to `di.ch3` plays v1's closed switch, and `relay.ch2` to
+//! `di.ch6` plays the turbo's at speed):
 //!
 //! ```text
 //! cargo test --release -p vc-bench --features igh --test bench_behavior \
@@ -27,7 +28,7 @@ use vc_config::{
     BENCH_BEHAVIORS, BENCH_MFC_CONFIG, BENCH_TOOL_DEVICES, BehaviorSource, Catalogue,
     ResolvedBehaviors, ResolvedBus, ResolvedDevices, resolve, resolve_behaviors, resolve_devices,
 };
-use vc_device::{MfcState, ValveState};
+use vc_device::{MfcState, TurboState, ValveState};
 use vc_io::{IoBackend, describe_tool};
 use vc_rt::CyclicTask;
 
@@ -134,6 +135,12 @@ impl<B: IoBackend> Rig<B> {
         }
     }
 
+    fn run(&mut self, cycles: u32) {
+        for _ in 0..cycles {
+            self.step(&[]);
+        }
+    }
+
     fn bench(&self) -> OwnerStatus {
         self.snap.owners[BENCH_STATUS]
     }
@@ -151,6 +158,22 @@ impl<B: IoBackend> Rig<B> {
             DeviceStatus::Valve(v) => v.state,
             other => panic!("not a valve: {other:?}"),
         }
+    }
+
+    fn turbo(&self) -> vc_device::TurboState {
+        match self.snap.devices[4] {
+            DeviceStatus::TurboPump(t) => t.state,
+            other => panic!("not a turbo pump: {other:?}"),
+        }
+    }
+
+    /// Play an output no device owns, such as a relay wired to an input.
+    fn play(&mut self, name: &str, on: bool) {
+        let signal = self.id(name);
+        self.step(&[Command::SetDigital {
+            signal,
+            mode: OutputMode::Manual { on },
+        }]);
     }
 
     fn mfc(&self) -> vc_device::MfcStatus {
@@ -198,8 +221,9 @@ impl<B: IoBackend> Drop for Rig<B> {
     }
 }
 
-/// Exercise once, then cycle and stop it, then rest: what each does to
-/// the outputs, the system's state, and how each ends.
+/// Exercise once, then cycle and stop it, then rest, then spin the
+/// turbo: what each does to the outputs, the system's state, and how each
+/// ends.
 fn run_the_bench_behaviors<B: IoBackend>(rig: &mut Rig<B>) {
     let v2_out = rig.id("do.ch5");
     let start = rig.snap.rejected_commands;
@@ -257,6 +281,26 @@ fn run_the_bench_behaviors<B: IoBackend>(rig: &mut Rig<B>) {
     assert_eq!(rig.state(), "stopped");
     assert!(!rig.snap.is_on(v2_out));
     assert_eq!(rig.mfc().state, MfcState::Idle);
+
+    // Spin: the turbo's at-speed input is played from relay.ch2 once the
+    // behavior has started it, and released once it is stopping.
+    rig.behavior("spin", BehaviorAction::Start);
+    rig.wait_for(Duration::from_secs(2), "accelerating", |r| {
+        r.turbo() == TurboState::Accelerating
+    });
+    assert_eq!(rig.state(), "spinning");
+    rig.run(20);
+    rig.play("relay.ch2", true);
+    rig.wait_for(Duration::from_secs(3), "decelerating", |r| {
+        r.turbo() == TurboState::Decelerating
+    });
+    rig.play("relay.ch2", false);
+    rig.wait_for(Duration::from_secs(5), "spin", |r| {
+        r.bench().run != RunStatus::Running
+    });
+    assert_eq!(rig.bench().run, RunStatus::Succeeded, "{:?}", rig.bench());
+    assert_eq!(rig.turbo(), TurboState::Stopped);
+    assert_eq!(rig.state(), "stopped");
 
     rig.step(&[Command::System {
         system: 0,

@@ -1040,3 +1040,147 @@ fn a_system_cannot_be_named_tool() {
         "{message}"
     );
 }
+
+/// Where a kind sits in [`every_command_and_settled_state_of_every_kind_reaches_a_command_node`]'s
+/// list. A new kind does not compile here until it is added, and the test
+/// then fails until the demo tool (or the device added below) has one.
+fn kind_index(kind: vc_api::DeviceKind) -> usize {
+    use vc_api::DeviceKind as K;
+    match kind {
+        K::TwoPosition => 0,
+        K::Valve => 1,
+        K::Gauge => 2,
+        K::Mfc => 3,
+        K::TurboPump => 4,
+        K::RfGenerator => 5,
+    }
+}
+
+/// A kind reaches the `command` node from the tables it already fills
+/// (Goal 7 step 7.11, the add-device skill): every command in
+/// `DeviceKind::commands` by its registry id, and every state in
+/// `DeviceKind::condition_states` as a command's `until` and in a `check`.
+/// One behavior per system of the demo tool does all of them, and each
+/// compiles to the command and state it names.
+#[test]
+fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
+    let catalogue = Catalogue::builtin().expect("built-in catalogue");
+    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).expect("demo bus");
+    // The demo tool has no two-position device: one on a spare output,
+    // with travel times so it needs no inputs.
+    let text = format!(
+        "{DEMO_DEVICES}\n[[device]]\nname = \"lift\"\nsystem = \"chamber\"\n\
+         type = \"two_position\"\noutput = \"do.ch8\"\nactuated_travel_ms = 100\n\
+         rest_travel_ms = 100\non_fault = \"off\"\n"
+    );
+    let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
+    let mut seen = [false; 6];
+    // Per system: the nodes, and what each command node must compile to.
+    let mut nodes: Vec<(String, Vec<String>, Vec<vc_api::behavior::NodeCommand>)> = Vec::new();
+    for (n, d) in devices.devices.iter().enumerate() {
+        let system = d.system.clone().expect("every demo device has a system");
+        let at = match nodes.iter().position(|(s, ..)| *s == system) {
+            Some(at) => at,
+            None => {
+                nodes.push((system, Vec::new(), Vec::new()));
+                nodes.len() - 1
+            }
+        };
+        let (_, json, expected) = &mut nodes[at];
+        let kind = d.kind();
+        seen[kind_index(kind)] = true;
+        let id = DeviceId(n as u16);
+        let command_json = |command: DeviceCommand, until: Option<&str>| {
+            let name = vc_api::registry::device_command_id(kind, command)
+                .expect("every command of a kind has a registry id")
+                .as_str();
+            let value = command
+                .value()
+                .map_or(String::new(), |_| ", \"value\": 1.0".into());
+            let until = until.map_or(String::new(), |s| format!(", \"until\": \"{s}\""));
+            format!(
+                r#"{{ "kind": "command", "commands": [ {{ "device": "{}", "command": "{name}"{value}{until} }} ] }}"#,
+                d.name
+            )
+        };
+        let with_value = |c: DeviceCommand| match c.value() {
+            Some(_) => c.with_value(1.0),
+            None => c,
+        };
+        for command in kind.commands() {
+            json.push(command_json(*command, None));
+            expected.push(vc_api::behavior::NodeCommand {
+                device: id,
+                command: with_value(*command),
+                until: None,
+            });
+        }
+        for state in kind.condition_states() {
+            let first = *kind
+                .commands()
+                .first()
+                .expect("a kind with states has commands");
+            json.push(command_json(first, Some(state.name())));
+            expected.push(vc_api::behavior::NodeCommand {
+                device: id,
+                command: with_value(first),
+                until: Some(*state),
+            });
+            json.push(format!(
+                r#"{{ "kind": "check", "conditions": [ {{ "device": "{}", "state": "{}" }} ] }}"#,
+                d.name,
+                state.name()
+            ));
+        }
+    }
+    assert!(seen.iter().all(|s| *s), "a kind with no device: {seen:?}");
+
+    let files: Vec<(String, String)> = nodes
+        .iter()
+        .map(|(system, json, _)| {
+            (
+                system.clone(),
+                format!(
+                    r#"{{ "states": ["s"], "behaviors": [ {{ "name": "all", "root": {{ "kind": "sequence", "children": [ {} ] }} }} ] }}"#,
+                    json.join(", ")
+                ),
+            )
+        })
+        .collect();
+    let sources: Vec<BehaviorSource<'_>> = files
+        .iter()
+        .map(|(owner, text)| BehaviorSource {
+            owner,
+            file: owner,
+            text,
+        })
+        .collect();
+    let all =
+        resolve_behaviors(&sources, &devices, &bus).expect("every kind's commands and states");
+    for (system, _, expected) in &nodes {
+        let tree = &all.owner(system).expect("the system").behaviors[0].tree;
+        let compiled: Vec<_> = (0..tree.len())
+            .filter_map(|n| match tree.node(NodeId(n as u16)).map(|n| n.kind) {
+                Some(Kind::Leaf(leaf @ Leaf::Command { .. })) => {
+                    Some(leaf.commands().copied().collect::<Vec<_>>())
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(&compiled, expected, "{system}");
+        let checks: usize = (0..tree.len())
+            .map(|n| {
+                tree.conditions(NodeId(n as u16))
+                    .iter()
+                    .filter(|c| matches!(c, Condition::State { .. }))
+                    .count()
+            })
+            .sum();
+        assert_eq!(
+            checks,
+            expected.iter().filter(|c| c.until.is_some()).count(),
+            "{system}"
+        );
+    }
+}

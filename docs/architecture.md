@@ -1,7 +1,8 @@
 # Architecture
 
-This describes where VacuumCore is heading and the structural rules that hold
-from Goal 1 onward. Only the parts marked **(Goal 1)** exist in the first goal.
+This describes VacuumCore as built through Goal 7, where it is heading, and
+the structural rules that hold from Goal 1 onward. Each part is marked with
+the goal that brought it; the parts of later goals are marked as planned.
 
 ## Two programs
 
@@ -29,31 +30,42 @@ boundary onto a socket without changing either side.
             non-real-time                     │        real-time
                                               │
   API server ── gateway ── command queue ────>│  cyclic task (fixed period)
-                    ^ <──── outcomes ─────────│
-  config loader     └─> command log           │   1. receive process data
-  logging / data recorder <── snapshots ──────│   2. read inputs into image
-                                              │   3. tick tool and system trees
-                                              │   4. step device state machines
-                                              │   5. write outputs to image
-                                              │   6. send process data
+   (Goal 11)    │   ^ <──── outcomes ─────────│
+                │   │ <──── behavior events ──│   1. receive process data
+                │   └─> command log           │   2. take the bus time
+  behavior      ├──── loads ─────────────────>│   3. apply requests
+  library ──────┘ <── old trees, freed ───────│   4. read inputs into image
+                                              │   5. tick the tool's tree
+  config loader                               │   6. tick each system's tree
+  data recorder <──── snapshots ──────────────│   7. step device state machines
+                                              │   8. write outputs to image
+                                              │   9. send process data
+                                              │  10. publish the snapshot
 ```
 
 - **Cyclic task (Goal 1).** One thread, `SCHED_FIFO`, fixed period on
   `CLOCK_MONOTONIC` with absolute sleeps. Owns the EtherCAT domain.
 - **Process image (Goal 1).** A typed view of all inputs and outputs for one
   cycle. Devices and the UI see the image, never the bus.
-- **Command queue / snapshot (Goal 1).** The only crossing between the two
-  sides. Commands are small `Copy` values, each numbered as a `Request`, in
+- **Command queue / snapshot (Goal 1).** The main crossing between the
+  two sides; the behavior rings below are the only others. Commands are small `Copy` values, each numbered as a `Request`, in
   a bounded SPSC queue; a second SPSC ring returns one `Outcome` per
   request (Goal 5). Snapshots are the latest image plus cycle statistics,
   published wait-free.
 - **Command gateway (Goal 5).** Every client reaches the command queue
   through it. It knows who is asking and at what level, checks the
-  command against the access policy and the device's state, logs it, and
+  command against the access policy, the system's mode (Goal 7), the
+  device's state, and its interlocks, logs it, and
   only then queues it. The cyclic task sends back one outcome per command.
   Users, levels, and command names never cross into the real-time side.
   All off is never refused. Access levels are an operational control, not
   a safety function.
+- **Behavior rings (Goal 7).** Three more bounded wait-free rings: loads
+  of compiled behaviors in, the trees they replace back out to be freed,
+  and behavior events (a mode switched, a behavior started, succeeded,
+  failed, or stopped, a state set, each command a tree sent) out to the
+  command log. Loads are applied between two cycles; an event
+  that does not fit is counted in the snapshot, never waited for.
 - **I/O backend (Goal 1).** A trait with two implementations: `igh` (real
   bus) and `sim` (in-memory, optional output-to-input loopback). The rest of
   the program does not know which is in use.
@@ -108,35 +120,62 @@ function.
 ## Behavior trees
 
 Systems and the tool run behavior trees (Goal 7, D72). A behavior is a
-named tree that belongs to one system or to the tool.
+named tree that belongs to one system or to the tool, its **owner**.
 
 - A system's tree sequences that system's devices by sending them
-  commands and reading their states; it never writes I/O. Its commands go
-  through the software interlocks like a person's.
-- The tool's tree runs system behaviors and reads system states. It never
-  names a device.
-- A system has a state of its own, set by its behaviors, and a mode:
-  Manual, where people command its devices, or Behavior, where it runs
-  behaviors and refuses device commands from people. All off always works
-  and stops every behavior.
+  commands and reading their states; it never writes I/O and never names
+  another system's device. Its commands go through the software
+  interlocks like a person's, but not through the access levels: whoever
+  started it needed `behavior.start` (D77).
+- The tool's tree runs system behaviors (the `run` node) and reads system
+  states. It never names a device or a signal (D74).
+- Each owner has a state of its own, from the list in its file, set only
+  by `set_state` nodes, and `unknown` whenever the claim can no longer be
+  trusted (D74). A system also has a mode: Manual, where people command
+  its devices, or Behavior, where it runs behaviors and refuses device
+  commands from people (D75). Every system starts in Manual. All off and a
+  lost bus put every system in Manual and stop every behavior.
+- An owner runs one behavior at a time. Stop and a failure leave the
+  devices as they are; a device of the system going to Fault fails its
+  behavior (D76).
 
-Trees are ticked from the cyclic task, so tree nodes obey the real-time rules:
-no allocation, no blocking, bounded work per tick. Long actions (waiting for a
-pressure, a pump-down) are `Running` across ticks and measure time in bus
-time, like devices.
+Where it lives:
 
-Every running tree is ticked every cycle by our own engine, `vc-bt`. An
-edited tree is compiled outside the real-time thread and handed to the
-task whole over a wait-free ring, to be swapped in while that behavior is
-not running (D79).
+- **`vc-bt`** is the engine (D79): a tree is a flat array of `Copy` nodes
+  in depth-first order with a status per node; the standard nodes are its
+  own, and the leaves and conditions are the caller's types. It knows
+  nothing of devices.
+- **`vc-system`** is an owner at run time: a system or the tool, with its
+  mode, state, behavior slots, and the running one, ticked once a cycle
+  against the devices. It reports events into a fixed list per cycle.
+- **`vc-config`** parses and checks the behavior files, one JSON file per
+  owner (`tool.json`, `<system>.json`) in a behaviors directory (D78), and
+  compiles them against the device file. A bad file stops startup with
+  the owner, the behavior, the node, and the key.
+- **`vc-gateway`** keeps the library of saved behaviors. A save is
+  checked, written to its file, compiled, and handed to the task whole as
+  a load; the task applies it, or refuses all of it while one of the
+  behaviors it replaces is running. The gateway also turns behavior
+  events into command-log entries with names.
+- Nothing in the behavior code names a device kind. A `command` node
+  reaches a kind's commands by their registry ids and its settled states
+  through the tables interlocks already use (`DeviceKind::commands`,
+  `DeviceKind::condition_states`); the add-device skill says how a new kind
+  is checked.
 
-## Planned workspace
+Trees are ticked from the cyclic task, so tree nodes obey the real-time
+rules: no allocation, no blocking, bounded work per tick. Long actions
+(waiting for a pressure, a pump-down) are `Running` across ticks and
+measure time in bus time, like devices. Every running tree is ticked every
+cycle.
+
+## Workspace
 
 ```
 apps/
   vc-bench/        egui bench and diagnostic panel            (Goal 1)
   vc-operator/     the operator application, egui             (Goal 4)
-  vacuumcored/     the headless service                       (Goal 11)
+  vacuumcored/     the headless service                       (Goal 11, planned)
 crates/
   vc-igh-sys/      raw FFI to libethercat (ecrt.h)            (Goal 1)
   vc-ethercat/     safe wrapper, terminal definitions, domain (Goal 1)
@@ -152,16 +191,22 @@ crates/
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)
   vc-system/       systems and the tool at run time           (Goal 7)
+configs/
+  demo-tool/       the demo tool: bus, devices, layout, behaviors/
+  bench-*.toml     the bench's bus and device files
+  bench-behaviors/ the bench system's behaviors              (Goal 7)
 xtask/             cargo xtask ci
 ```
 
 ## Two GUIs
 
 `vc-bench` is a bench and diagnostic tool: it shows raw I/O and, from Goal
-3, a plain list of devices. `vc-operator` (Goal 4) is the operator
+3, a plain list of devices; from Goal 7, a row per system with its mode,
+state, and behavior, and Start and Stop, but no tree canvas. `vc-operator` (Goal 4) is the operator
 application: Run, Manual, Behaviors (Goal 7), Recipe, Alarms, Datalog, and
 Maintenance tabs, with the Manual tab a graphic of the tool and the
-Behaviors tab a graphic of each behavior tree. Recipe is filled by Goal 8
+Behaviors tab a graphic of each behavior tree, watched as it runs and
+edited in place (D84, D85). Recipe is filled by Goal 8
 and Run by Goal 9 (D71). It is drawn entirely from a theme (D30): code names
 semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 11 and
 both use only the command queue and snapshot types from `vc-api`. In Goal 11
