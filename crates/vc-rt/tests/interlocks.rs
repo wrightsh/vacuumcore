@@ -67,8 +67,11 @@ fn rig_with(devices: &str) -> Rig {
     let devices = resolve_devices("devices.toml", devices, &bus).unwrap();
     let description = describe_with_devices(&bus, &devices);
     let plugged = Arc::new(AtomicBool::new(true));
+    // The chamber held at 1 mTorr (3 V): these tests are not about pumping down.
+    let mut sim = SimBackend::new(&bus, true);
+    sim.force_input(bus.signal("ai.ch1.value").unwrap(), Some(9830));
     let backend = Pullable {
-        sim: SimBackend::new(&bus, true),
+        sim,
         plugged: Arc::clone(&plugged),
     };
     let mut r = Rig {

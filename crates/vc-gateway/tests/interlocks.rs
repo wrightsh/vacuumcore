@@ -33,7 +33,10 @@ fn rig(access: &str) -> Rig {
     let description = describe_with_devices(&bus, &devices);
     let policy = Policy::from_toml("access.toml", access, &description).unwrap();
     let (client, core) = local::link(description, 64);
-    let task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    // The chamber held at 1 mTorr (3 V): these tests are not about pumping down.
+    let mut sim = SimBackend::new(&bus, true);
+    sim.force_input(bus.signal("ai.ch1.value").unwrap(), Some(9830));
+    let task = CyclicTask::with_devices(sim, &bus, &devices, 100.0);
     let mut r = Rig {
         gateway: Gateway::new(client, policy, "test", 100.0),
         core,

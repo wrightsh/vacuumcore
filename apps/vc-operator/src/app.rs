@@ -1213,7 +1213,9 @@ mod tests {
 
     /// The demo tool with `devices` as its device file.
     fn demo_app(devices: &str) -> OperatorApp {
-        demo_app_forced(devices, &[])
+        // The chamber held at 1 mTorr (3 V): the simulator's vessel starts
+        // at atmosphere, and these tests are not about pumping down.
+        demo_app_forced(devices, &[("ai.ch1.value", 9830)])
     }
 
     /// The same, with inputs held at a raw value.

@@ -495,8 +495,8 @@ fn a_cycle_with_behaviors_does_not_allocate() {
             }],
             2100 => &[mode(1, Mode::Behavior)],
             2110 => &[run(1, 0, Start)],
-            // Vent cannot reach 700 Torr on a fixed gauge; all off ends it.
-            2500 => &[run(0, 1, Start)],
+            // Vent takes some seconds; all off ends it part way.
+            3450 => &[run(0, 1, Start)],
             3500 => &[Command::AllOff],
             // The tool prepares: pump down, then the gases.
             3600 => &[mode(0, Mode::Behavior), mode(1, Mode::Behavior)],

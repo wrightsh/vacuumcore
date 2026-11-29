@@ -92,11 +92,22 @@ position = 9
 type = "EL2008"
 name = "do_h2"
 
-# Simulator only: the chamber gauge reads 3 V (1 mTorr). Change it with
-# --sim-force ai.ch1.value=<raw>, where 32767 is 10 V.
-[[sim.input]]
-signal = "ai.ch1.value"
-raw = 9830
+# Simulator only: the chamber as a vessel. It starts at atmosphere. Its
+# pressure falls a decade a second towards 1 mTorr while the roughing
+# valve's output (do.ch1) is on, and rises two decades a second towards
+# 760 Torr while the vent valve's (do_h2.ch2) is on. The gauge puts out
+# 6 V at 1 Torr and 1 V per decade, as the device file reads it. Hold the
+# reading with --sim-force ai.ch1.value=<raw>, where 32767 is 10 V.
+[[sim.vessel]]
+gauge = "ai.ch1.value"
+pump = "do.ch1"
+vent = "do_h2.ch2"
+volts_per_decade = 1.0
+offset_v = 6.0
+base = 1e-3
+atmosphere = 760.0
+pump_decades_per_s = 1.0
+vent_decades_per_s = 2.0
 
 # Simulator only: each valve with switches is an actuator. The oxygen and
 # hydrogen valves (do.ch4, do_h2.ch1) have no switches, so they need no model.

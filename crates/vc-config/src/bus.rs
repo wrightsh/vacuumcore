@@ -113,6 +113,32 @@ pub struct SimRf {
     pub lag_ms: u32,
 }
 
+/// Simulator model of a vessel with a pressure gauge on an analog input
+/// (Goal 7, D80). The pressure falls towards `base` while the pump
+/// valve's output is on and rises towards `atmosphere` while the vent
+/// valve's output is on, each at a rate in decades per second; with both
+/// on it rises, and with neither it holds. The gauge puts out
+/// `offset_v` volts at a pressure of 1 and `volts_per_decade` more for
+/// each decade above, as a log gauge device reads it. Pressures are in
+/// the gauge's unit. Indices are into [`ResolvedBus::signals`].
+///
+/// This is the simple model: it knows a valve by its output, not by how
+/// far it has travelled, and one rate each way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimVessel {
+    pub gauge: usize,
+    pub pump: usize,
+    pub vent: usize,
+    pub volts_per_decade: f32,
+    pub offset_v: f32,
+    pub base: f32,
+    pub atmosphere: f32,
+    /// The pressure at startup.
+    pub start: f32,
+    pub pump_decades_per_s: f32,
+    pub vent_decades_per_s: f32,
+}
+
 /// Simulator only: an input with no model behind it reads this raw value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimInput {
@@ -133,6 +159,7 @@ pub struct ResolvedBus {
     pub sim_actuators: Vec<SimActuator>,
     pub sim_pumps: Vec<SimPump>,
     pub sim_rf: Vec<SimRf>,
+    pub sim_vessels: Vec<SimVessel>,
     pub sim_inputs: Vec<SimInput>,
 }
 
@@ -151,6 +178,7 @@ impl ResolvedBus {
             || self.sim_rf.iter().any(|g| {
                 g.forward == signal || g.reflected == Some(signal) || g.rf_status == Some(signal)
             })
+            || self.sim_vessels.iter().any(|v| v.gauge == signal)
     }
 
     /// Index of the signal called `name`.
@@ -206,7 +234,25 @@ struct RawSim {
     #[serde(default)]
     rf: Vec<RawRf>,
     #[serde(default)]
+    vessel: Vec<RawVessel>,
+    #[serde(default)]
     input: Vec<RawSimInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawVessel {
+    gauge: String,
+    pump: String,
+    vent: String,
+    volts_per_decade: f32,
+    offset_v: f32,
+    base: f32,
+    atmosphere: f32,
+    /// Atmosphere when left out.
+    start: Option<f32>,
+    pump_decades_per_s: f32,
+    vent_decades_per_s: f32,
 }
 
 #[derive(Deserialize)]
@@ -301,6 +347,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         sim_actuators: Vec::new(),
         sim_pumps: Vec::new(),
         sim_rf: Vec::new(),
+        sim_vessels: Vec::new(),
         sim_inputs: Vec::new(),
     };
 
@@ -600,6 +647,67 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         });
     }
 
+    for v in raw.sim.vessel {
+        let at = format!("sim vessel on `{}`", v.gauge);
+        let find = |key: &str, name: &str, dir: Direction, kind: SignalKind| {
+            let idx = bus
+                .signal(name)
+                .ok_or_else(|| format!("{at}: `{key}`: there is no signal `{name}`"))?;
+            let sig = &bus.signals[idx];
+            if sig.kind() != kind || sig.direction != dir {
+                let want = match kind {
+                    SignalKind::Digital => "a digital output",
+                    SignalKind::Analog => "an analog input",
+                };
+                return Err(format!("{at}: `{key}`: `{name}` must be {want}"));
+            }
+            Ok(idx)
+        };
+        let gauge = find("gauge", &v.gauge, Direction::Input, SignalKind::Analog)?;
+        let pump = find("pump", &v.pump, Direction::Output, SignalKind::Digital)?;
+        let vent = find("vent", &v.vent, Direction::Output, SignalKind::Digital)?;
+        if pump == vent {
+            return Err(format!("{at}: `pump` and `vent` must differ"));
+        }
+        let positive = |key: &str, value: f32| {
+            if value.is_finite() && value > 0.0 {
+                Ok(value)
+            } else {
+                Err(format!("{at}: `{key}` must be more than 0"))
+            }
+        };
+        let base = positive("base", v.base)?;
+        let atmosphere = positive("atmosphere", v.atmosphere)?;
+        if base >= atmosphere {
+            return Err(format!("{at}: `base` must be below `atmosphere`"));
+        }
+        let start = positive("start", v.start.unwrap_or(atmosphere))?;
+        if !(base..=atmosphere).contains(&start) {
+            return Err(format!("{at}: `start` must be from `base` to `atmosphere`"));
+        }
+        if !v.offset_v.is_finite() {
+            return Err(format!("{at}: `offset_v` must be a number"));
+        }
+        if bus.driven(gauge) {
+            return Err(format!(
+                "{at}: `{}` already has a source",
+                bus.signals[gauge].name
+            ));
+        }
+        bus.sim_vessels.push(SimVessel {
+            gauge,
+            pump,
+            vent,
+            volts_per_decade: positive("volts_per_decade", v.volts_per_decade)?,
+            offset_v: v.offset_v,
+            base,
+            atmosphere,
+            start,
+            pump_decades_per_s: positive("pump_decades_per_s", v.pump_decades_per_s)?,
+            vent_decades_per_s: positive("vent_decades_per_s", v.vent_decades_per_s)?,
+        });
+    }
+
     for i in raw.sim.input {
         let at = format!("sim input `{}`", i.signal);
         let signal = bus
@@ -758,6 +866,82 @@ mod tests {
         assert_eq!(bus.cycle_ms, 10);
         assert_eq!(bus.slaves[0].name, "ek1100_0");
         assert_eq!(bus.signals[0].name, "el2624_1.ch1");
+    }
+
+    #[test]
+    fn the_demo_tools_vessel() {
+        let bus = resolve("bus.toml", crate::DEMO_BUS, &catalogue()).unwrap();
+        assert_eq!(bus.sim_vessels.len(), 1);
+        let vessel = bus.sim_vessels[0];
+        assert_eq!(vessel.gauge, bus.signal("ai.ch1.value").unwrap());
+        assert_eq!(vessel.pump, bus.signal("do.ch1").unwrap());
+        assert_eq!(vessel.vent, bus.signal("do_h2.ch2").unwrap());
+        assert_eq!((vessel.base, vessel.atmosphere), (1e-3, 760.0));
+        assert_eq!(vessel.start, 760.0, "atmosphere when left out");
+
+        // Each mistake in the section, by what replaces a line of it.
+        let wrong = |from: &str, to: &str| {
+            assert!(crate::DEMO_BUS.contains(from), "{from}");
+            let text = crate::DEMO_BUS.replace(from, to);
+            resolve("bus.toml", &text, &catalogue())
+                .unwrap_err()
+                .to_string()
+        };
+        let cases = [
+            (
+                "gauge = \"ai.ch1.value\"",
+                "gauge = \"ai.nope\"",
+                "there is no signal `ai.nope`",
+            ),
+            (
+                "gauge = \"ai.ch1.value\"",
+                "gauge = \"di.ch1\"",
+                "`di.ch1` must be an analog input",
+            ),
+            (
+                "pump = \"do.ch1\"",
+                "pump = \"di.ch1\"",
+                "`di.ch1` must be a digital output",
+            ),
+            (
+                "pump = \"do.ch1\"",
+                "pump = \"do_h2.ch2\"",
+                "`pump` and `vent` must differ",
+            ),
+            ("base = 1e-3", "base = 0.0", "`base` must be more than 0"),
+            (
+                "base = 1e-3",
+                "base = 1e3",
+                "`base` must be below `atmosphere`",
+            ),
+            (
+                "base = 1e-3",
+                "base = 1e-3\nstart = 1e-6",
+                "`start` must be from `base` to `atmosphere`",
+            ),
+            (
+                "pump_decades_per_s = 1.0",
+                "pump_decades_per_s = -1.0",
+                "`pump_decades_per_s` must be more than 0",
+            ),
+            (
+                "vent_decades_per_s = 2.0",
+                "vent_decades_per_s = 2.0\nleak = 1",
+                "unknown field `leak`",
+            ),
+            (
+                "[[sim.vessel]]",
+                "[[sim.input]]\nsignal = \"ai.ch1.value\"\nraw = 1\n\n[[sim.vessel]]",
+                "sim input `ai.ch1.value`: the signal already has a source",
+            ),
+        ];
+        for (from, to, want) in cases {
+            let problem = wrong(from, to);
+            assert!(problem.contains(want), "{to}: {problem}");
+        }
+        let text = crate::DEMO_BUS.replace("base = 1e-3", "base = 1e-3\nstart = 0.5");
+        let bus = resolve("bus.toml", &text, &catalogue()).unwrap();
+        assert_eq!(bus.sim_vessels[0].start, 0.5);
     }
 
     #[test]

@@ -69,6 +69,27 @@ struct Rf {
     value: f32,
 }
 
+/// A vessel: the common logarithm of its pressure moves down while the
+/// pump valve's output is on and up while the vent valve's is.
+#[derive(Clone, Debug)]
+struct Vessel {
+    gauge: usize,
+    pump: usize,
+    vent: usize,
+    /// Volts at a pressure of 1, and per decade above it.
+    offset_v: f32,
+    volts_per_decade: f32,
+    /// The gauge input's electrical scale (volts to raw); `None` writes
+    /// the volts as the raw value.
+    scale: Option<Scale>,
+    log_base: f32,
+    log_atmosphere: f32,
+    /// Decades per cycle, each way.
+    down: f32,
+    up: f32,
+    log_pressure: f32,
+}
+
 /// An in-memory bus that is always operational, built from the same
 /// resolved bus as the real one.
 ///
@@ -91,6 +112,7 @@ pub struct SimBackend {
     actuators: Box<[Actuator]>,
     pumps: Box<[Pump]>,
     rf: Box<[Rf]>,
+    vessels: Box<[Vessel]>,
     slaves: u16,
     cycle_ms: u32,
     /// Process-data exchanges so far (`receive` calls).
@@ -203,6 +225,27 @@ impl SimBackend {
                     }
                 })
                 .collect(),
+            vessels: bus
+                .sim_vessels
+                .iter()
+                .filter(|_| loopback)
+                .map(|v| {
+                    let cycle_s = bus.cycle_ms.max(1) as f32 / 1000.0;
+                    Vessel {
+                        gauge: v.gauge,
+                        pump: v.pump,
+                        vent: v.vent,
+                        offset_v: v.offset_v,
+                        volts_per_decade: v.volts_per_decade,
+                        scale: electrical(v.gauge).cloned(),
+                        log_base: v.base.log10(),
+                        log_atmosphere: v.atmosphere.log10(),
+                        down: v.pump_decades_per_s * cycle_s,
+                        up: v.vent_decades_per_s * cycle_s,
+                        log_pressure: v.start.log10(),
+                    }
+                })
+                .collect(),
             slaves: u16::try_from(bus.slaves.len()).unwrap_or(u16::MAX),
             cycle_ms: bus.cycle_ms,
             exchanges: 0,
@@ -288,6 +331,21 @@ impl IoBackend for SimBackend {
             if let Some(input) = g.rf_status {
                 self.inputs[input] = i32::from(on);
             }
+        }
+        // A vessel: venting wins over pumping, and with neither it holds.
+        for v in &mut self.vessels {
+            if self.on_bus[v.vent] != 0 {
+                v.log_pressure = (v.log_pressure + v.up).min(v.log_atmosphere);
+            } else if self.on_bus[v.pump] != 0 {
+                v.log_pressure = (v.log_pressure - v.down).max(v.log_base);
+            }
+            let volts = v.offset_v + v.volts_per_decade * v.log_pressure;
+            let raw = match &v.scale {
+                Some(scale) => scale.to_raw(volts),
+                None => volts.round() as i32,
+            };
+            let (lo, hi) = self.range[v.gauge];
+            self.inputs[v.gauge] = raw.clamp(lo, hi);
         }
         for link in &mut self.links {
             let out = self.on_bus[link.from];
@@ -399,6 +457,108 @@ mod tests {
         fn get(&self, name: &str) -> i32 {
             self.image[self.id(name)]
         }
+    }
+
+    /// The pressure the demo tool's gauge input reads, in Torr: 6 V at
+    /// 1 Torr and 1 V per decade, with 32767 at 10 V.
+    fn torr(rig: &Rig) -> f32 {
+        let volts = rig.get("ai.ch1.value") as f32 / 32767.0 * 10.0;
+        10f32.powf(volts - 6.0)
+    }
+
+    #[test]
+    fn a_vessel_pumps_down_vents_and_holds() {
+        let bus = resolve(
+            "bus.toml",
+            vc_config::DEMO_BUS,
+            &Catalogue::builtin().unwrap(),
+        )
+        .unwrap();
+        let mut rig = Rig::new(bus, true);
+        let near = |rig: &Rig, want: f32| {
+            let got = torr(rig);
+            // An output takes a cycle to reach the bus, which is 2 % of
+            // a reading at a decade a second.
+            assert!((got / want - 1.0).abs() < 0.06, "{got} Torr, not {want}");
+        };
+        // It starts at atmosphere and holds there with both valves shut.
+        for _ in 0..50 {
+            rig.cycle(&[]);
+        }
+        near(&rig, 760.0);
+
+        // The roughing valve's output on: a decade a second, at 10 ms a
+        // cycle. One cycle to reach the bus, then 100 for the decade.
+        let pump = [("do.ch1", 1)];
+        for _ in 0..101 {
+            rig.cycle(&pump);
+        }
+        near(&rig, 76.0);
+        for _ in 0..200 {
+            rig.cycle(&pump);
+        }
+        near(&rig, 0.76);
+        // With neither it holds. An output stays as last written, so it
+        // is switched off by name.
+        for _ in 0..300 {
+            rig.cycle(&[("do.ch1", 0)]);
+        }
+        near(&rig, 0.76);
+        // It stops at its base, 1 mTorr.
+        for _ in 0..1000 {
+            rig.cycle(&pump);
+        }
+        near(&rig, 1e-3);
+
+        // The vent valve's output on: two decades a second, to atmosphere
+        // and no further.
+        let vent = [("do.ch1", 0), ("do_h2.ch2", 1)];
+        for _ in 0..101 {
+            rig.cycle(&vent);
+        }
+        near(&rig, 0.1);
+        for _ in 0..1000 {
+            rig.cycle(&vent);
+        }
+        near(&rig, 760.0);
+        // Both on: venting wins.
+        for _ in 0..300 {
+            rig.cycle(&[("do.ch1", 1), ("do_h2.ch2", 1)]);
+        }
+        near(&rig, 760.0);
+    }
+
+    #[test]
+    fn a_forced_gauge_holds_over_the_vessel_and_follows_it_again_after() {
+        let bus = resolve(
+            "bus.toml",
+            vc_config::DEMO_BUS,
+            &Catalogue::builtin().unwrap(),
+        )
+        .unwrap();
+        let gauge = bus.signal("ai.ch1.value").unwrap();
+        let mut rig = Rig::new(bus, true);
+        rig.sim.force_input(gauge, Some(9830));
+        for _ in 0..201 {
+            rig.cycle(&[("do.ch1", 1)]);
+        }
+        assert_eq!(rig.get("ai.ch1.value"), 9830);
+        // The vessel went on pumping meanwhile: two decades down.
+        rig.sim.force_input(gauge, None);
+        rig.cycle(&[("do.ch1", 0)]);
+        rig.cycle(&[]);
+        let got = torr(&rig);
+        assert!((got / 7.6 - 1.0).abs() < 0.05, "{got} Torr");
+        // Without loopback there is no vessel: the input reads 0.
+        let bus = resolve(
+            "bus.toml",
+            vc_config::DEMO_BUS,
+            &Catalogue::builtin().unwrap(),
+        )
+        .unwrap();
+        let mut rig = Rig::new(bus, false);
+        rig.cycle(&[]);
+        assert_eq!(rig.get("ai.ch1.value"), 0);
     }
 
     #[test]

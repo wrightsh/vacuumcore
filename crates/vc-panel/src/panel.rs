@@ -1696,14 +1696,13 @@ mod tests {
         let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
         let devices = vc_config::resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
         let (client, core) = local::link(vc_io::describe_with_devices(&bus, &devices), 64);
-        let runner = vc_rt::spawn_with_devices(
-            SimBackend::new(&bus, true),
-            &bus,
-            &devices,
-            core,
-            RunnerConfig::for_bus(&bus),
-        )
-        .unwrap();
+        // The chamber held at 1 mTorr (3 V), so the gate valve's interlock
+        // holds without pumping down first.
+        let mut sim = SimBackend::new(&bus, true);
+        sim.force_input(bus.signal("ai.ch1.value").unwrap(), Some(9830));
+        let runner =
+            vc_rt::spawn_with_devices(sim, &bus, &devices, core, RunnerConfig::for_bus(&bus))
+                .unwrap();
         let app = BenchApp::new(client, Some(runner), "sim".into(), RATE_HZ);
         let mut h = Harness::builder()
             .with_size(Vec2::new(1600.0, 3000.0))
