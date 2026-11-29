@@ -200,12 +200,50 @@ fn the_bench_interlock_file_resolves_against_the_bench() {
 #[test]
 fn the_bench_tool_file_resolves_on_the_mfc_bus() {
     let bus = load("bench-mfc.toml");
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs/bench-tool-devices.toml");
-    let text = std::fs::read_to_string(path).expect("read the device file");
-    let devices =
-        vc_config::resolve_devices("bench-tool-devices.toml", &text, &bus).expect("devices");
+    let devices = vc_config::resolve_devices(
+        "bench-tool-devices.toml",
+        vc_config::BENCH_TOOL_DEVICES,
+        &bus,
+    )
+    .expect("devices");
     let names: Vec<_> = devices.devices.iter().map(|d| d.full_name()).collect();
-    assert_eq!(names, ["bench.v1", "bench.g1", "bench.mfc1", "bench.tmp1"]);
+    assert_eq!(
+        names,
+        [
+            "bench.v1",
+            "bench.v2",
+            "bench.g1",
+            "bench.mfc1",
+            "bench.tmp1"
+        ]
+    );
+}
+
+#[test]
+fn the_bench_behaviors_resolve_against_the_bench_tool() {
+    let bus = load("bench-mfc.toml");
+    let devices = vc_config::resolve_devices(
+        "bench-tool-devices.toml",
+        vc_config::BENCH_TOOL_DEVICES,
+        &bus,
+    )
+    .expect("devices");
+    let sources: Vec<_> = vc_config::BENCH_BEHAVIORS
+        .iter()
+        .map(|(owner, text)| vc_config::BehaviorSource {
+            owner,
+            file: owner,
+            text,
+        })
+        .collect();
+    let behaviors = vc_config::resolve_behaviors(&sources, &devices, &bus).expect("behaviors");
+    let bench = behaviors
+        .owners
+        .iter()
+        .find(|o| o.owner == vc_api::behavior::Owner::System(0))
+        .expect("the bench system");
+    let names: Vec<_> = bench.behaviors.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, ["exercise", "cycle", "rest"]);
 }
 
 #[test]

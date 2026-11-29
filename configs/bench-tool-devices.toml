@@ -8,10 +8,15 @@
 # Nothing here is real equipment. The other side of each device is played
 # from the Maintenance tab, whose outputs no device owns:
 #   valve v1:   do.ch2 and do.ch3 play its open and closed switches
+#   valve v2:   no switches; it takes its travel time (an LED on do.ch5),
+#               so a behavior can cycle it with nobody at the bench
 #   gauge g1:   ao.ch2 plays its output voltage into ai.ch2
 #   mfc1:       the loopback wire is the MFC
 #   turbo tmp1: relay.ch2 plays at speed, relay.ch3 accelerating
 # The RF generator is left out: it needs ao.ch1 too.
+#
+# Its behaviors are in configs/bench-behaviors/ (Goal 7); add
+# `--behaviors configs/bench-behaviors` to run them.
 
 [[system]]
 name = "bench"
@@ -27,6 +32,16 @@ open_input = "di.ch2"
 closed_input = "di.ch3"
 open_timeout_ms = 2000
 close_timeout_ms = 2000
+on_fault = "off"
+
+[[device]]
+name = "v2"
+system = "bench"
+type = "valve"
+normally = "closed"
+output = "do.ch5"
+open_travel_ms = 300
+close_travel_ms = 300
 on_fault = "off"
 
 # 1 V per decade, with 6 V at 1 mbar.

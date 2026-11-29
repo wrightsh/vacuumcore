@@ -1,0 +1,294 @@
+//! A behavior on the bench (Goal 7 step 7.10): the bench as a small tool
+//! (`configs/bench-tool-devices.toml` on `configs/bench-mfc.toml`) runs the
+//! behaviors of `configs/bench-behaviors/bench.json`.
+//!
+//! On the simulator it runs with every `cargo test`. On the real bus it is
+//! ignored by default; run it on the target with the bench wiring of Goal 4
+//! step 4.11 (the `ao.ch1` to `ai.ch1` loopback plays the MFC, and
+//! `do.ch3` to `di.ch3` plays v1's closed switch):
+//!
+//! ```text
+//! cargo test --release -p vc-bench --features igh --test bench_behavior \
+//!     -- --ignored --test-threads 1 --nocapture
+//! ```
+//!
+//! v2 has no switches and takes its travel time, so nothing has to be
+//! played while a behavior runs; v1's closed switch is held on so v1 does
+//! not fault, which would fail every behavior of the system (D76).
+
+#![allow(clippy::unwrap_used, clippy::expect_used)] // test helpers
+
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, OwnerStatus, RunStatus};
+use vc_api::{Command, CycleStats, DeviceStatus, OutputMode, SignalId, Snapshot};
+use vc_config::{
+    BENCH_BEHAVIORS, BENCH_MFC_CONFIG, BENCH_TOOL_DEVICES, BehaviorSource, Catalogue,
+    ResolvedBehaviors, ResolvedBus, ResolvedDevices, resolve, resolve_behaviors, resolve_devices,
+};
+use vc_device::{MfcState, ValveState};
+use vc_io::{IoBackend, describe_tool};
+use vc_rt::CyclicTask;
+
+const CYCLE: Duration = Duration::from_millis(10);
+const BENCH: Owner = Owner::System(0);
+/// The bench system's place in the snapshot: the tool comes first.
+const BENCH_STATUS: usize = 1;
+
+struct Tool {
+    bus: ResolvedBus,
+    devices: ResolvedDevices,
+    behaviors: ResolvedBehaviors,
+}
+
+fn tool() -> Tool {
+    let catalogue = Catalogue::builtin().expect("built-in catalogue");
+    let bus = resolve("bench-mfc.toml", BENCH_MFC_CONFIG, &catalogue).expect("bus file");
+    let devices =
+        resolve_devices("bench-tool-devices.toml", BENCH_TOOL_DEVICES, &bus).expect("devices");
+    let sources: Vec<BehaviorSource<'_>> = BENCH_BEHAVIORS
+        .iter()
+        .map(|(owner, text)| BehaviorSource {
+            owner,
+            file: owner,
+            text,
+        })
+        .collect();
+    let behaviors = resolve_behaviors(&sources, &devices, &bus).expect("behaviors");
+    Tool {
+        bus,
+        devices,
+        behaviors,
+    }
+}
+
+struct Rig<B: IoBackend> {
+    tool: Tool,
+    task: CyclicTask<B>,
+    snap: Snapshot,
+    /// On the real bus each cycle waits for its place on a 10 ms grid;
+    /// the simulator's bus time counts cycles and needs no waiting.
+    real: bool,
+    next: Instant,
+}
+
+impl<B: IoBackend> Rig<B> {
+    fn new(tool: Tool, backend: B, real: bool) -> Self {
+        let description = describe_tool(&tool.bus, &tool.devices, &tool.behaviors);
+        let task =
+            CyclicTask::with_behaviors(backend, &tool.bus, &tool.devices, &tool.behaviors, 100.0);
+        let mut rig = Rig {
+            snap: Snapshot::for_description(&description),
+            tool,
+            task,
+            real,
+            next: Instant::now(),
+        };
+        // Operational and quiet, with v1's closed switch played on. As on
+        // the valve test, the first cycles after opening the master can
+        // cost a bus loss, which faults v1; wait that out and reset it.
+        let give_up = Instant::now() + Duration::from_secs(15);
+        let closed = rig.id("do.ch3");
+        let mut quiet = 0;
+        let mut losses = 0;
+        while quiet < 100 {
+            assert!(Instant::now() < give_up, "the bus never settled");
+            rig.step(&[Command::SetDigital {
+                signal: closed,
+                mode: OutputMode::Manual { on: true },
+            }]);
+            if rig.snap.bus.is_operational() && rig.snap.bus_losses == losses {
+                quiet += 1;
+            } else {
+                quiet = 0;
+                losses = rig.snap.bus_losses;
+            }
+        }
+        if rig.valve(0) == ValveState::Fault {
+            rig.step(&[Command::Device {
+                device: vc_api::DeviceId(0),
+                command: vc_api::DeviceCommand::Reset,
+            }]);
+        }
+        rig.wait_for(Duration::from_secs(3), "v1 closed", |r| {
+            r.valve(0) == ValveState::Closed
+        });
+        rig
+    }
+
+    fn id(&self, name: &str) -> SignalId {
+        SignalId(u16::try_from(self.tool.bus.signal(name).expect("signal")).unwrap())
+    }
+
+    fn step(&mut self, commands: &[Command]) {
+        self.task.step(
+            commands.iter().copied().map(vc_api::Request::from),
+            CycleStats::default(),
+            &mut self.snap,
+            &mut vc_api::Discard,
+        );
+        if self.real {
+            self.next += CYCLE;
+            sleep(self.next.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    fn bench(&self) -> OwnerStatus {
+        self.snap.owners[BENCH_STATUS]
+    }
+
+    fn state(&self) -> &str {
+        let owner = &self.tool.behaviors.owners[BENCH_STATUS];
+        self.bench()
+            .state
+            .map_or("unknown", |s| owner.states[usize::from(s.0)].as_str())
+    }
+
+    /// Device `n`, which must be a valve.
+    fn valve(&self, n: usize) -> ValveState {
+        match self.snap.devices[n] {
+            DeviceStatus::Valve(v) => v.state,
+            other => panic!("not a valve: {other:?}"),
+        }
+    }
+
+    fn mfc(&self) -> vc_device::MfcStatus {
+        match self.snap.devices[3] {
+            DeviceStatus::Mfc(m) => m,
+            other => panic!("not an MFC: {other:?}"),
+        }
+    }
+
+    /// Step until `done`, failing after `limit` of bus time.
+    fn wait_for(&mut self, limit: Duration, what: &str, mut done: impl FnMut(&Self) -> bool) {
+        let cycles = limit.as_millis() / CYCLE.as_millis();
+        for _ in 0..cycles {
+            if done(self) {
+                return;
+            }
+            self.step(&[]);
+        }
+        panic!("{what}: gave up; {:?}", self.bench());
+    }
+
+    fn behavior(&mut self, name: &str, action: BehaviorAction) {
+        let n = self.tool.behaviors.owners[BENCH_STATUS]
+            .behaviors
+            .iter()
+            .position(|b| b.name == name)
+            .expect("a bench behavior");
+        self.step(&[Command::Behavior {
+            owner: BENCH,
+            behavior: BehaviorId(u8::try_from(n).unwrap()),
+            action,
+        }]);
+    }
+}
+
+impl<B: IoBackend> Drop for Rig<B> {
+    fn drop(&mut self) {
+        for _ in 0..3 {
+            self.task
+                .shutdown_step(CycleStats::default(), &mut self.snap);
+            if self.real {
+                sleep(CYCLE);
+            }
+        }
+    }
+}
+
+/// Exercise once, then cycle and stop it, then rest: what each does to
+/// the outputs, the system's state, and how each ends.
+fn run_the_bench_behaviors<B: IoBackend>(rig: &mut Rig<B>) {
+    let v2_out = rig.id("do.ch5");
+    let start = rig.snap.rejected_commands;
+    // In Manual a behavior is refused.
+    rig.behavior("exercise", BehaviorAction::Start);
+    rig.step(&[]);
+    assert_eq!(rig.bench().run, RunStatus::Idle);
+    assert_eq!(rig.snap.rejected_commands, start + 1);
+
+    rig.step(&[Command::System {
+        system: 0,
+        mode: Mode::Behavior,
+    }]);
+    assert_eq!(rig.bench().mode, Mode::Behavior);
+
+    rig.behavior("exercise", BehaviorAction::Start);
+    assert_eq!(rig.bench().run, RunStatus::Running);
+    assert_eq!(rig.state(), "exercising");
+    let (mut v2_on, mut flowed) = (false, false);
+    rig.wait_for(Duration::from_secs(10), "exercise", |r| {
+        v2_on |= r.snap.is_on(v2_out);
+        flowed |= r.mfc().state == MfcState::Controlling
+            && r.mfc().flow.is_some_and(|f| (f - 100.0).abs() < 2.0);
+        r.bench().run != RunStatus::Running
+    });
+    assert_eq!(rig.bench().run, RunStatus::Succeeded, "{:?}", rig.bench());
+    assert!(v2_on, "v2 was opened");
+    assert!(flowed, "the MFC controlled at 100 sccm");
+    assert_eq!(rig.state(), "stopped");
+    assert_eq!(rig.valve(1), ValveState::Closed);
+    assert_eq!(rig.mfc().state, MfcState::Idle);
+
+    // Cycle: two whole rounds, each opening and closing v2 and stepping
+    // the MFC from 100 to 200 sccm, then Stop.
+    rig.behavior("cycle", BehaviorAction::Start);
+    let mut opened = 0;
+    let mut was_on = false;
+    rig.wait_for(Duration::from_secs(15), "two rounds", |r| {
+        let on = r.snap.is_on(v2_out);
+        opened += usize::from(on && !was_on);
+        was_on = on;
+        opened >= 3
+    });
+    assert_eq!(rig.bench().run, RunStatus::Running);
+    assert_eq!(rig.state(), "cycling");
+    rig.behavior("cycle", BehaviorAction::Stop);
+    assert_eq!(rig.bench().run, RunStatus::Stopped);
+
+    // Rest: the flow off and v2 closed, from wherever cycle stopped.
+    rig.behavior("rest", BehaviorAction::Start);
+    rig.wait_for(Duration::from_secs(10), "rest", |r| {
+        r.bench().run != RunStatus::Running
+    });
+    assert_eq!(rig.bench().run, RunStatus::Succeeded, "{:?}", rig.bench());
+    assert_eq!(rig.state(), "stopped");
+    assert!(!rig.snap.is_on(v2_out));
+    assert_eq!(rig.mfc().state, MfcState::Idle);
+
+    rig.step(&[Command::System {
+        system: 0,
+        mode: Mode::Manual,
+    }]);
+    assert_eq!(rig.bench().mode, Mode::Manual);
+    assert_eq!(rig.snap.events_lost, 0);
+}
+
+#[test]
+fn the_bench_behaviors_run_on_the_simulator() {
+    let tool = tool();
+    let mut sim = vc_io::SimBackend::new(&tool.bus, true);
+    // The simulator has no wire from do.ch3: hold v1's closed switch.
+    sim.force_input(tool.bus.signal("di.ch3").unwrap(), Some(1));
+    let mut rig = Rig::new(tool, sim, false);
+    run_the_bench_behaviors(&mut rig);
+}
+
+#[cfg(feature = "igh")]
+#[test]
+#[ignore = "needs the bench hardware"]
+fn the_bench_behaviors_run_on_the_real_bus() {
+    let tool = tool();
+    let catalogue = Catalogue::builtin().expect("built-in catalogue");
+    let igh = vc_ethercat::IghBackend::open(0, &tool.bus, &catalogue).expect("open the bus");
+    let mut rig = Rig::new(tool, igh, true);
+    let begun = Instant::now();
+    run_the_bench_behaviors(&mut rig);
+    println!(
+        "ran in {:.1} s, {} cycles",
+        begun.elapsed().as_secs_f32(),
+        rig.snap.cycle
+    );
+}
