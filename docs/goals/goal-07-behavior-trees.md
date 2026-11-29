@@ -1,6 +1,6 @@
 # Goal 7 — System and tool behavior trees
 
-Status: current; steps 7.1 to 7.8 done, 7.9 next. Written 2026-11-28 (D71, D72). The
+Status: current; steps 7.1 to 7.9 done, 7.10 next. Written 2026-11-28 (D71, D72). The
 design was gone through with the user the same day and is settled as D73
 to D82; the table under "Settled in step 7.1" says which decision holds
 each choice.
@@ -606,6 +606,18 @@ yet`, or `sent` (no `until`), a `run` node's system status, and why it
 failed or was stopped. The Datalog tab's filters gain "Behaviors"; with a
 system picked, its behavior rows are kept with its devices' rows.
 
+**As built (step 7.9, D85).** Edit opens a draft; the header then has
+Save, Discard, Undo, Redo, and Fit. The right panel has the owner's
+states (pick one, then Add, Rename, or Delete with a name), the
+behavior's name (before its first save), title, and for a system
+"Run on through device faults", then the selected node's fields and the
+palette: "Add <kind>" as its last child, "Wrap in <kind>", Move left and
+right, Delete node, Cut, Copy, and Paste. A node is dragged onto another
+to become its last child. New starts a sequence that succeeds; Duplicate
+copies the selected behavior as `<name>_copy`; Rename and Delete ask
+first. The gateway gains `Edit::Rename` and `Library::check`, and a
+behavior file's problem now carries its owner and node for the editor.
+
 **Manual tab.** Each system subtab shows the system's mode and the same
 switch. In Behavior mode the tray's buttons are disabled with "Chamber is
 in Behavior mode", and the canvas shows the devices moving as the behavior
@@ -716,7 +728,7 @@ checked for contrast on the panel colours), `color.behavior.link`,
   the computed layout, live statuses, Start and Stop, the mode switch
   here and on Manual, the tokens.
   *Check:* the application tests for viewing; checked on screen.
-- [ ] **7.9 Behaviors tab: editing.** Drafts, the palette, the fields,
+- [x] **7.9 Behaviors tab: editing.** Drafts, the palette, the fields,
   problems on nodes, undo, Save, New, Duplicate, Rename, Delete, states.
   *Check:* the application tests for editing; checked on screen.
 - [ ] **7.10 `vc-bench` and the bench files.** The system rows in the

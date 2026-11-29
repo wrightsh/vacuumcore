@@ -12,7 +12,13 @@ pub enum Error {
     Devices { file: String, problem: String },
 
     #[error("behavior file {file}: {problem}")]
-    Behaviors { file: String, problem: String },
+    Behaviors {
+        file: String,
+        problem: String,
+        /// Whose file, and where in it, for an editor to mark the node.
+        /// `None` for a file that names no owner of this tool.
+        at: Option<Box<(String, crate::BehaviorProblem)>>,
+    },
 
     #[error("layout file {file}: {problem}")]
     Layout { file: String, problem: String },

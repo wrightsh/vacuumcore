@@ -14,7 +14,7 @@ use vc_rt::RunnerHandle;
 use vc_theme::{ExportForm, Origin};
 
 use crate::alarms::Alarms;
-use crate::behaviors::Behaviors;
+use crate::behaviors::{Asked, Behaviors};
 use crate::datalog::Datalog;
 use crate::manual::Manual;
 use crate::settings::{MfcReading, Settings, Storage};
@@ -473,6 +473,8 @@ impl OperatorApp {
         egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         let mut command: Option<Command> = None;
+        // A save, rename, or delete from the Behaviors tab.
+        let mut edit: Option<(String, vc_gateway::Edit)> = None;
         let mut confirm = None;
         let tab = Some(self.tab.access());
         let (gateway, session) = (&self.gateway, &self.session);
@@ -525,8 +527,10 @@ impl OperatorApp {
                 .resizable(false)
                 .exact_size(theme.size.behavior_panel_width)
                 .show(ui, |ui| {
-                    if let Some(asked) = self.behaviors.panel(ui, gateway, session, &theme) {
-                        command = Some(asked);
+                    match self.behaviors.panel(ui, gateway, session, &theme) {
+                        Some(Asked::Command(c)) => command = Some(c),
+                        Some(Asked::Edit { owner, edit: e }) => edit = Some((owner, e)),
+                        None => {}
                     }
                 });
         }
@@ -568,11 +572,11 @@ impl OperatorApp {
                     command = Some(asked);
                 }
             }
-            Tab::Behaviors => {
-                if let Some(asked) = self.behaviors.canvas(ui, gateway, session, &theme) {
-                    command = Some(asked);
-                }
-            }
+            Tab::Behaviors => match self.behaviors.canvas(ui, gateway, session, &theme) {
+                Some(Asked::Command(c)) => command = Some(c),
+                Some(Asked::Edit { owner, edit: e }) => edit = Some((owner, e)),
+                None => {}
+            },
             Tab::Alarms => {
                 command = self
                     .alarms
@@ -614,6 +618,17 @@ impl OperatorApp {
                 });
             }
         }
+        if let Some((owner, e)) = edit {
+            let what = match &e {
+                vc_gateway::Edit::Save { behavior, .. } => {
+                    format!("Saved {owner}.{}", behavior.name)
+                }
+                vc_gateway::Edit::Delete { name } => format!("Deleted {owner}.{name}"),
+                vc_gateway::Edit::Rename { from, to } => format!("Renamed {owner}.{from} to {to}"),
+            };
+            let result = self.gateway.edit_behavior(&self.session, tab, &owner, e);
+            self.behaviors.edited(result, &what);
+        }
         if let Some(command) = command {
             match self.gateway.submit(&self.session, tab, command) {
                 Ok(_) => {}
@@ -638,6 +653,10 @@ impl OperatorApp {
             for tab in Tab::ALL {
                 let title = match (tab, faults) {
                     (Tab::Alarms, n) if n > 0 => format!("Alarms ({n})"),
+                    // A draft open there is not forgotten behind another tab.
+                    (Tab::Behaviors, _) if self.behaviors.editing() => {
+                        "Behaviors (editing)".to_owned()
+                    }
                     _ => tab.title().to_owned(),
                 };
                 if ui.add(Button::selectable(self.tab == tab, title)).clicked() {
@@ -1314,9 +1333,16 @@ mod tests {
         )
         .unwrap();
         let mut gateway = Gateway::new(client, vc_gateway::Policy::defaults(), "test", RATE_HZ);
-        // Nothing is saved in these tests; the directory is never made.
-        let dir =
-            std::env::temp_dir().join(format!("vc-operator-behaviors-{}", std::process::id()));
+        // A directory of its own: the editing tests save into it.
+        let dir = {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir()
+                .join(format!("vc-operator-behaviors-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            dir
+        };
         gateway.set_library(vc_gateway::Library::new(dir, &devices, &bus, &behaviors));
         OperatorApp::new(
             gateway,
@@ -2853,5 +2879,238 @@ mod tests {
             steps(&mut h, 3);
             assert!(!is_disabled(&button(&h, "Open")));
         }
+    }
+
+    // The Behaviors tab: editing (Goal 7 step 7.9).
+
+    /// The demo tool at Admin on the Behaviors tab, on `subtab`.
+    fn editing_as_admin(theme: &str, subtab: &str) -> Harness<'static, OperatorApp> {
+        let mut h = demo_as(Session::login(vc_api::Level::Admin), theme);
+        open_behaviors(&mut h, subtab);
+        h
+    }
+
+    #[test]
+    fn an_edit_from_new_to_save_then_runs() {
+        for theme in ["dark", "light"] {
+            let mut h = editing_as_admin(theme, "Gas box");
+            button(&h, "New").click();
+            steps(&mut h, 3);
+            h.get_by_label("Editing new_behavior");
+            h.get_by_label("Behaviors (editing)");
+            h.get_by_label("new_behavior draft");
+            // A new behavior is a sequence that succeeds.
+            h.get_by_label("Success success idle");
+            // Add a command under the root: the first gas box device that
+            // takes one, with its first command.
+            h.get_by_label("Sequence sequence idle").click();
+            steps(&mut h, 3);
+            button(&h, "Add Command").click();
+            steps(&mut h, 3);
+            h.get_by_label("Open v_ar command idle");
+            assert!(!is_disabled(&button(&h, "Save")));
+            // Another subtab waits for the draft.
+            assert!(is_disabled(&button(&h, "Chamber")));
+            button(&h, "Save").click();
+            steps(&mut h, 4);
+            h.get_by_label("Saved gasbox.new_behavior");
+            h.get_by_label("new_behavior Idle");
+            h.get_by_label("new_behavior tree");
+            assert!(h.query_by_label("Behaviors (editing)").is_none());
+
+            // It runs.
+            button(&h, "Behavior mode").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "gasbox").mode == vc_api::behavior::Mode::Behavior
+            });
+            button(&h, "Start").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "gasbox").run == vc_api::behavior::RunStatus::Succeeded
+            });
+            settle(&mut h, |a| {
+                valve_named(a, "gasbox.v_ar") == Some(ValveState::Open)
+            });
+            h.get_by_label("new_behavior Succeeded");
+            h.get_by_label("Open v_ar command success");
+        }
+    }
+
+    #[test]
+    fn a_draft_with_a_problem_cannot_be_saved_and_undo_takes_it_back() {
+        for theme in ["dark", "light"] {
+            let mut h = editing_as_admin(theme, "Chamber");
+            button(&h, "Edit").click();
+            steps(&mut h, 3);
+            h.get_by_label("Editing pump_down");
+            // Nothing changed yet: nothing to save.
+            assert!(is_disabled(&button(&h, "Save")));
+            assert!(is_disabled(&button(&h, "Undo")));
+            // A new check comes with a condition; without it, it has a
+            // problem, shown on its node.
+            h.get_by_label("Sequence sequence idle").click();
+            steps(&mut h, 3);
+            button(&h, "Add Check").click();
+            steps(&mut h, 3);
+            h.get_by_label("Check check idle");
+            button(&h, "Remove condition").click();
+            steps(&mut h, 3);
+            h.get_by_label("Check check problem");
+            assert!(is_disabled(&button(&h, "Save")));
+            hover_button(&mut h, "Save");
+            assert!(
+                h.query_all_by_label_contains("empty; give at least one condition")
+                    .next()
+                    .is_some()
+            );
+
+            // Undo takes the removal back, then the node; Redo brings
+            // both back.
+            button(&h, "Undo").click();
+            steps(&mut h, 3);
+            h.get_by_label("Check check idle");
+            button(&h, "Undo").click();
+            steps(&mut h, 3);
+            assert!(h.query_by_label("Check check idle").is_none());
+            assert!(is_disabled(&button(&h, "Save")), "back as opened");
+            button(&h, "Redo").click();
+            steps(&mut h, 3);
+            button(&h, "Redo").click();
+            steps(&mut h, 3);
+            h.get_by_label("Check check problem").click();
+            steps(&mut h, 3);
+            // A condition fixes it.
+            button(&h, "Add condition").click();
+            steps(&mut h, 3);
+            h.get_by_label("Check check idle");
+            assert!(!is_disabled(&button(&h, "Save")));
+
+            // Discard asks first, then leaves pump_down as it was.
+            button(&h, "Discard").click();
+            steps(&mut h, 3);
+            h.get_by_label("Discard the changes?");
+            button(&h, "Discard changes").click();
+            steps(&mut h, 3);
+            h.get_by_label("pump_down tree");
+            assert!(h.query_by_label("Check check idle").is_none());
+            assert!(h.query_by_label("Behaviors (editing)").is_none());
+        }
+    }
+
+    #[test]
+    fn duplicate_rename_and_delete_and_the_states() {
+        let mut h = editing_as_admin("dark", "Chamber");
+        button(&h, "Duplicate").click();
+        steps(&mut h, 3);
+        h.get_by_label("Editing pump_down_copy");
+        // The owner's states: a new one is added with the draft.
+        h.get_by_role_and_label(egui::Role::TextInput, "State name")
+            .click();
+        steps(&mut h, 2);
+        h.get_by_role_and_label(egui::Role::TextInput, "State name")
+            .type_text("baking");
+        steps(&mut h, 3);
+        button(&h, "Add state").click();
+        steps(&mut h, 3);
+        h.get_by_label("vented, pumping_down, high_vacuum, venting, baking");
+        button(&h, "Save").click();
+        steps(&mut h, 4);
+        h.get_by_label("Saved chamber.pump_down_copy");
+        h.get_by_label("pump_down_copy Idle").click();
+        steps(&mut h, 3);
+
+        button(&h, "Rename").click();
+        steps(&mut h, 3);
+        h.get_by_label("Rename pump_down_copy");
+        h.get_by_role_and_label(egui::Role::TextInput, "New name")
+            .click();
+        steps(&mut h, 2);
+        h.get_by_role_and_label(egui::Role::TextInput, "New name")
+            .type_text("_fast");
+        steps(&mut h, 3);
+        button(&h, "Rename behavior").click();
+        steps(&mut h, 4);
+        h.get_by_label("Renamed chamber.pump_down_copy to pump_down_copy_fast");
+        h.get_by_label("pump_down_copy_fast Idle");
+
+        button(&h, "Delete").click();
+        steps(&mut h, 3);
+        h.get_by_label("Delete pump_down_copy_fast?");
+        button(&h, "Delete behavior").click();
+        steps(&mut h, 4);
+        h.get_by_label("Deleted chamber.pump_down_copy_fast");
+        assert!(h.query_by_label("pump_down_copy_fast Idle").is_none());
+
+        // A behavior the tool runs cannot be deleted: the gateway says why,
+        // naming the tool's behavior that needs it.
+        h.get_by_label("vent Idle").click();
+        steps(&mut h, 3);
+        button(&h, "Delete").click();
+        steps(&mut h, 3);
+        button(&h, "Delete behavior").click();
+        steps(&mut h, 4);
+        h.get_by_label_contains("shut_down");
+        h.get_by_label("vent Idle");
+    }
+
+    #[test]
+    fn editing_needs_admin_and_says_so() {
+        for theme in ["dark", "light"] {
+            let mut h = demo_as(Session::login(vc_api::Level::Service), theme);
+            open_behaviors(&mut h, "Chamber");
+            for label in ["Edit", "New", "Duplicate", "Rename", "Delete"] {
+                assert!(is_disabled(&button(&h, label)), "{label}");
+            }
+            hover_button(&mut h, "Edit");
+            h.get_by_label("Needs Admin");
+        }
+    }
+
+    #[test]
+    fn a_number_typed_in_a_field_is_applied_on_enter_and_only_then() {
+        let mut h = editing_as_admin("dark", "Chamber");
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        h.get_by_label("Sequence sequence idle").click();
+        steps(&mut h, 3);
+        button(&h, "Add Wait").click();
+        steps(&mut h, 3);
+        h.get_by_label("Wait 1 s wait idle");
+        let field = || egui::Role::SpinButton;
+        // Type `digits` one key at a time into the field, as a person does.
+        // "2" alone would be shorter than a cycle; nothing typed is applied
+        // yet, so nothing is a problem.
+        let type_in = |h: &mut Harness<'static, OperatorApp>, digits: &str| {
+            h.get_by_role_and_label(field(), "Milliseconds").click();
+            steps(h, 3);
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            for digit in digits.chars() {
+                h.get_by_role_and_label(field(), "Milliseconds")
+                    .type_text(&digit.to_string());
+                steps(h, 2);
+                h.get_by_label("Wait 1 s wait idle");
+                assert!(h.query_by_label_contains("wait problem").is_none());
+            }
+        };
+
+        // Esc puts the number back.
+        type_in(&mut h, "2500");
+        h.key_press(egui::Key::Escape);
+        steps(&mut h, 3);
+        h.get_by_label("Wait 1 s wait idle");
+        // So does clicking away, here into the title.
+        type_in(&mut h, "2500");
+        h.get_by_role_and_label(egui::Role::TextInput, "Node title")
+            .click();
+        steps(&mut h, 3);
+        h.get_by_label("Wait 1 s wait idle");
+
+        // Enter applies it, as one change that one Undo takes back.
+        type_in(&mut h, "2500");
+        h.key_press(egui::Key::Enter);
+        steps(&mut h, 3);
+        h.get_by_label("Wait 2.5 s wait idle");
+        button(&h, "Undo").click();
+        steps(&mut h, 3);
+        h.get_by_label("Wait 1 s wait idle");
     }
 }

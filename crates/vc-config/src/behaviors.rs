@@ -260,6 +260,13 @@ pub fn resolve_behaviors(
     let err = |source: &BehaviorSource<'_>, problem: String| Error::Behaviors {
         file: source.file.to_owned(),
         problem,
+        at: None,
+    };
+    // A problem inside an owner's file, with where it is.
+    let at = |source: &BehaviorSource<'_>, p: BehaviorProblem| Error::Behaviors {
+        file: source.file.to_owned(),
+        problem: format!("owner `{}`, {p}", source.owner),
+        at: Some(Box::new((source.owner.to_owned(), p))),
     };
     // The owners: the tool, then every declared system. The implicit group
     // of a device file with no systems has an empty name and no behaviors.
@@ -284,8 +291,7 @@ pub fn resolve_behaviors(
                 format!("owner `{}` has a second file", source.owner),
             ));
         }
-        let file = parse_behavior_file(source.text)
-            .map_err(|p| err(source, format!("owner `{}`, {p}", source.owner)))?;
+        let file = parse_behavior_file(source.text).map_err(|p| at(source, p))?;
         files[slot] = Some((source, file));
     }
 
@@ -318,9 +324,7 @@ pub fn resolve_behaviors(
                 states: Vec::new(),
                 behaviors: Vec::new(),
             },
-            Some((source, file)) => scope
-                .owner(*owner, name, file)
-                .map_err(|p| err(source, format!("owner `{name}`, {p}")))?,
+            Some((source, file)) => scope.owner(*owner, name, file).map_err(|p| at(source, p))?,
         };
         out.owners.push(resolved);
     }

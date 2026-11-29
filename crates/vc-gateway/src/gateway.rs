@@ -70,6 +70,9 @@ pub enum Edit {
     },
     /// Delete the owner's behavior called `name`.
     Delete { name: String },
+    /// Give the owner's behavior `from` the name `to`. Refused if a
+    /// behavior of the tool names it, as a save would be.
+    Rename { from: String, to: String },
 }
 
 /// Why a change to the behavior library was not made.
@@ -344,6 +347,7 @@ impl Gateway {
         let (name, id) = match &edit {
             Edit::Save { behavior, .. } => (behavior.name.clone(), BEHAVIOR_SAVE),
             Edit::Delete { name } => (name.clone(), BEHAVIOR_DELETE),
+            Edit::Rename { from, .. } => (from.clone(), BEHAVIOR_SAVE),
         };
         let result = self.try_edit(session, owner, &name, id, edit);
         let record = Record {
@@ -407,6 +411,15 @@ impl Gateway {
             Edit::Delete { name } => {
                 let n = file.behaviors.iter().position(|b| b.name == name);
                 file.behaviors.remove(n.ok_or(unknown)?);
+            }
+            Edit::Rename { from, to } => {
+                if file.behaviors.iter().any(|b| b.name == to) {
+                    return Err(EditError::Problem(format!(
+                        "owner `{owner}` already has a behavior `{to}`"
+                    )));
+                }
+                let behavior = file.behaviors.iter_mut().find(|b| b.name == from);
+                behavior.ok_or(unknown)?.name = to;
             }
         }
         let new = library.resolve_with(o, &file).map_err(EditError::Problem)?;

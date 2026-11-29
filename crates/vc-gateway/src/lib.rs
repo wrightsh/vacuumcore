@@ -24,7 +24,7 @@ pub use access::{AccessError, ownership_problem};
 pub use gateway::{
     Denial, Edit, EditError, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, Record, RecordResult,
 };
-pub use library::Library;
+pub use library::{DraftProblem, Library};
 pub use log::{CommandLog, SessionEvent};
 pub use policy::{Lowering, Place, Policy, Tab};
 pub use session::Session;
