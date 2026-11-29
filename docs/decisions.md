@@ -1118,6 +1118,18 @@ behavior no worse than without. The 200 µs figure stays not met from
 Goals 4 and 6 and stays on Goal 4's follow-up list. The user has also
 tried other BIOS settings on the target, without much gain.
 
+**D83 (2026-11-28) — The demo chamber starts at atmosphere.** With the
+vessel of D80 built (step 7.7), the demo tool's chamber gauge is no longer
+the fixed 1 mTorr of D40: the vessel starts at 760 Torr, falls a decade a
+second towards 1 mTorr while the roughing valve's output is on, and rises
+two decades a second while the vent valve's is. So on the simulator the
+gate valve's interlock (chamber below 0.1 Torr) holds only after a pump
+down, by hand or by `pump_down`, as on a real tool. A vessel can be given
+another starting pressure with `start`. The vessel knows a valve by its
+output, not by how far it has travelled, and has one rate each way; a
+physical model is optional step 7.13. Tests that are not about pumping
+down hold the gauge at 1 mTorr with a forced input.
+
 ## Open
 
 - **Q4 — API transport for Goal 11.** Unix socket with a compact binary

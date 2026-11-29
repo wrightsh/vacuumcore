@@ -1,6 +1,6 @@
 # Goal 7 — System and tool behavior trees
 
-Status: current; steps 7.1 to 7.6 done, 7.7 next. Written 2026-11-28 (D71, D72). The
+Status: current; steps 7.1 to 7.7 done, 7.8 next. Written 2026-11-28 (D71, D72). The
 design was gone through with the user the same day and is settled as D73
 to D82; the table under "Settled in step 7.1" says which decision holds
 each choice.
@@ -619,6 +619,13 @@ checked for contrast on the panel colours), `color.behavior.link`,
   down cannot be shown. `--sim-force` still holds the input.
 - The vessel is the simple model. Optional step 7.13 replaces it with a
   physical one (D80).
+- As built (step 7.7): keys `gauge`, `pump`, `vent`, `volts_per_decade`,
+  `offset_v` (the gauge's log output, as the device file reads it),
+  `base`, `atmosphere`, `pump_decades_per_s`, `vent_decades_per_s`, and
+  optionally `start`, which is atmosphere when left out. Venting wins
+  over pumping, and with neither valve on the pressure holds. The demo
+  chamber starts at atmosphere (D83), pumps a decade a second to 1 mTorr,
+  and vents two decades a second.
 - **`chamber.v_vent`**, a valve with travel times on a free output of the
   second EL2008, with a place in the layout.
 - **Behaviors:**
@@ -691,7 +698,7 @@ checked for contrast on the panel colours), `color.behavior.link`,
   `access.toml`, the event ring into the command log, the behavior
   library with save, delete, and the load ring.
   *Check:* the gateway and log tests.
-- [ ] **7.7 Simulator and demo tool.** `[[sim.vessel]]`, and the demo
+- [x] **7.7 Simulator and demo tool.** `[[sim.vessel]]`, and the demo
   behaviors running end to end on the simulator. The vent valve's place
   on the chamber canvas (added in 7.3) is checked on screen here.
   *Check:* a test runs `tool.prepare` and `tool.shut_down` to their states.

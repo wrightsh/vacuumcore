@@ -838,7 +838,9 @@ fn a_command_node_fails_when_its_device_faults_even_if_faults_are_ignored() {
 fn conditions_read_devices_gauges_and_signals_as_interlocks_do() {
     let mut r = rig();
     r.behavior_mode();
-    // The demo gauge reads 1 mTorr, the arm is home, hydrogen is closed.
+    // The gauge held at 1 mTorr (3 V), the arm home, hydrogen closed.
+    r.force("ai.ch1.value", Some(gauge_raw(3.0)));
+    r.steps(2);
     assert_eq!(r.start("chamber", "checks"), Applied);
     assert_eq!(r.owner("chamber").run, RunStatus::Succeeded);
 
@@ -854,7 +856,7 @@ fn conditions_read_devices_gauges_and_signals_as_interlocks_do() {
         }
     );
 
-    r.force("ai.ch1.value", None);
+    r.force("ai.ch1.value", Some(gauge_raw(3.0)));
     r.force("di_rf.arm_home", Some(0));
     r.steps(2);
     assert_eq!(r.start("chamber", "checks"), Applied);
@@ -1705,4 +1707,83 @@ fn a_full_event_ring_drops_and_counts() {
     assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
     assert_eq!(client.events().count(), 1);
     assert_eq!(r.snap.events_lost, 10);
+}
+
+// The demo tool end to end on the simulator's vessel (step 7.7).
+
+impl Rig {
+    /// The chamber gauge's reading in Torr.
+    fn pressure(&self) -> f32 {
+        match self.snap.devices[self.id("chamber.g_chamber").index()] {
+            DeviceStatus::Gauge(g) => g.pressure.expect("a valid reading"),
+            other => panic!("not a gauge: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn prepare_and_shut_down_run_to_their_states() {
+    let mut r = demo();
+    // The chamber starts at atmosphere with everything closed.
+    assert!(r.pressure() > 700.0, "{} Torr", r.pressure());
+    r.behavior_mode();
+
+    assert_eq!(r.start("tool", "prepare"), Applied);
+    assert_eq!(r.state("tool"), Some("preparing"));
+    // Roughing takes about 4 s from atmosphere to 0.1 Torr.
+    r.steps(100);
+    assert_eq!(r.state("chamber"), Some("pumping_down"));
+    assert!(r.pressure() < 760.0 && r.pressure() > 0.1);
+    assert_eq!(r.node("chamber", "Wait for 0.1 Torr"), NodeStatus::Running);
+    assert_eq!(r.finish("tool", 3000), RunStatus::Succeeded);
+    assert_eq!(r.state("tool"), Some("ready"));
+    assert_eq!(r.state("chamber"), Some("high_vacuum"));
+    assert_eq!(r.state("gasbox"), Some("flowing"));
+    assert!(r.pressure() < 0.1, "{} Torr", r.pressure());
+    assert_eq!(r.valve("chamber.v_rough"), ValveState::Open);
+    assert_eq!(r.valve("gasbox.v_ar"), ValveState::Open);
+
+    assert_eq!(r.start("tool", "shut_down"), Applied);
+    assert_eq!(r.state("tool"), Some("shutting_down"));
+    assert_eq!(r.finish("tool", 3000), RunStatus::Succeeded);
+    assert_eq!(r.state("tool"), Some("idle"));
+    assert_eq!(r.state("gasbox"), Some("closed"));
+    assert_eq!(r.state("chamber"), Some("vented"));
+    assert!(r.pressure() > 700.0, "{} Torr", r.pressure());
+    assert_eq!(r.valve("chamber.v_rough"), ValveState::Closed);
+    assert_eq!(r.valve("chamber.v_vent"), ValveState::Open);
+    assert_eq!(r.valve("gasbox.v_ar"), ValveState::Closed);
+    let DeviceStatus::TurboPump(turbo) = r.snap.devices[r.id("chamber.tmp").index()] else {
+        panic!("a turbo pump");
+    };
+    assert_eq!(turbo.state, TurboState::Stopped);
+
+    // And round again: pump_down closes the vent valve first.
+    assert_eq!(r.start("tool", "prepare"), Applied);
+    assert_eq!(r.finish("tool", 3000), RunStatus::Succeeded);
+    assert_eq!(r.valve("chamber.v_vent"), ValveState::Closed);
+    assert!(r.pressure() < 0.1);
+}
+
+#[test]
+fn a_vent_that_cannot_reach_atmosphere_times_out_and_the_tool_fails_with_it() {
+    let mut r = demo();
+    r.behavior_mode();
+    assert_eq!(r.start("chamber", "pump_down"), Applied);
+    assert_eq!(r.finish("chamber", 3000), RunStatus::Succeeded);
+    // The gauge stuck at 1 mTorr: the vent waits its 120 s and fails.
+    r.force("ai.ch1.value", Some(gauge_raw(3.0)));
+    assert_eq!(r.start("tool", "shut_down"), Applied);
+    assert_eq!(r.finish("tool", 14_000), RunStatus::Failed);
+    assert_eq!(
+        r.failure("chamber"),
+        Failure {
+            node: r.node_index("chamber", "Wait for 700 Torr"),
+            reason: FailReason::TimedOut,
+        }
+    );
+    assert_eq!(r.state("chamber"), None);
+    assert_eq!(r.state("tool"), None);
+    // Failure leaves devices as they are: the vent valve stays open.
+    assert_eq!(r.valve("chamber.v_vent"), ValveState::Open);
 }
