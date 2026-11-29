@@ -506,6 +506,23 @@ impl Gateway {
                 .devices
                 .get(device.index())
                 .map_or_else(|| format!("device {}", device.0), |d| d.name.clone()),
+            Command::System { system, .. } => description
+                .systems
+                .get(usize::from(system))
+                .map_or_else(|| format!("system {system}"), |s| s.name.clone()),
+            Command::Behavior {
+                owner, behavior, ..
+            } => description
+                .owners
+                .iter()
+                .find(|o| o.owner == owner)
+                .map_or_else(
+                    || "behavior".to_owned(),
+                    |o| match o.behaviors.get(usize::from(behavior.0)) {
+                        Some(b) => format!("{}.{}", o.name, b.name),
+                        None => o.name.clone(),
+                    },
+                ),
         }
     }
 
@@ -522,7 +539,7 @@ impl Gateway {
             } => Some(toggle::actual_hz(half_period_cycles, self.cycle_rate_hz) as f32),
             Command::SetAnalog { value, .. } => Some(value),
             Command::Device { command, .. } => command.value(),
-            Command::Interlock { .. } => None,
+            Command::Interlock { .. } | Command::System { .. } | Command::Behavior { .. } => None,
         }
     }
 }

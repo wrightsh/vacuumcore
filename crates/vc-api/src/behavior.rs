@@ -7,9 +7,10 @@
 //! Both are `Copy` and name things by index, so a compiled tree can be
 //! handed to the cyclic task whole and ticked without allocating.
 
-use vc_device::BusDuration;
+use vc_bt::{MAX_NODES, NodeStatus};
+use vc_device::{BusDuration, BusTime};
 
-use crate::{ConditionState, DeviceCommand, DeviceId, SignalId};
+use crate::{ConditionState, DeviceCommand, DeviceId, RejectReason, SignalId};
 
 /// The most commands in one `command` node.
 pub const MAX_COMMANDS: usize = 8;
@@ -102,3 +103,150 @@ pub enum Condition {
 
 /// A compiled behavior.
 pub type Tree = vc_bt::Tree<Leaf, Condition>;
+
+/// Who commands a system's devices (D75).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// People command its devices; it runs no behavior. Every system
+    /// starts here.
+    #[default]
+    Manual,
+    /// It runs behaviors and refuses device commands from people.
+    Behavior,
+}
+
+/// What [`Command::Behavior`](crate::Command::Behavior) does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BehaviorAction {
+    Start,
+    /// Stops whatever the owner is running; the command's behavior is
+    /// not looked at.
+    Stop,
+}
+
+/// Whether an owner is running a behavior, or how the last one ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RunStatus {
+    /// Nothing has run since startup.
+    #[default]
+    Idle,
+    Running,
+    Succeeded,
+    Failed,
+    Stopped,
+}
+
+/// Why a behavior was stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopCause {
+    /// Someone pressed Stop.
+    Stop,
+    /// The system was switched to Manual.
+    Manual,
+    AllOff,
+    BusLost,
+    /// The tool's behavior that started it was stopped, or its `run` node
+    /// was halted.
+    Parent,
+}
+
+impl StopCause {
+    /// Short text for the command log and the screen.
+    pub fn text(self) -> &'static str {
+        match self {
+            StopCause::Stop => "stop",
+            StopCause::Manual => "manual",
+            StopCause::AllOff => "all off",
+            StopCause::BusLost => "bus lost",
+            StopCause::Parent => "parent",
+        }
+    }
+}
+
+/// Why a behavior failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailReason {
+    /// The node returned Failure: a `check` that did not hold, a `failure`
+    /// node, an `invert` whose child succeeded.
+    Node,
+    /// A `wait_until` or a `command` node passed its timeout.
+    TimedOut,
+    /// A device did not take a command of a `command` node. For
+    /// [`RejectReason::Interlocked`], `interlock` is the interlock's place
+    /// among the device's, so its reason can be shown (D73).
+    Rejected {
+        device: DeviceId,
+        reason: RejectReason,
+        interlock: Option<u8>,
+    },
+    /// A device of the system went to Fault (D76). `node` is then the
+    /// `command` node waiting on it, or the root when the fault failed the
+    /// whole behavior.
+    DeviceFault { device: DeviceId },
+}
+
+/// Where and why a behavior failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Failure {
+    /// The node, as an index into the behavior's tree.
+    pub node: u16,
+    pub reason: FailReason,
+}
+
+/// One owner in every snapshot: the tool first, then each declared system.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OwnerStatus {
+    /// Always [`Mode::Behavior`] for the tool, which has no mode.
+    pub mode: Mode,
+    /// `None`: `unknown`.
+    pub state: Option<StateId>,
+    pub run: RunStatus,
+    /// The behavior that is running, or that ran last.
+    pub behavior: Option<BehaviorId>,
+    /// When that behavior started, in bus time.
+    pub started: BusTime,
+    /// For [`RunStatus::Stopped`].
+    pub stopped_by: Option<StopCause>,
+    /// For [`RunStatus::Failed`].
+    pub failure: Option<Failure>,
+    /// The status of each node of that behavior, indexed like its tree.
+    /// Kept after the behavior ends, until the owner's next start.
+    pub nodes: [NodeStatus; MAX_NODES],
+}
+
+impl Default for OwnerStatus {
+    fn default() -> Self {
+        OwnerStatus {
+            mode: Mode::Manual,
+            state: None,
+            run: RunStatus::Idle,
+            behavior: None,
+            started: BusTime(0),
+            stopped_by: None,
+            failure: None,
+            nodes: [NodeStatus::Idle; MAX_NODES],
+        }
+    }
+}
+
+/// What a client needs to know about one behavior to list it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BehaviorDescription {
+    pub name: String,
+    pub title: Option<String>,
+    /// A title per node, indexed like the behavior's tree.
+    pub nodes: Vec<String>,
+}
+
+/// What a client needs to know about one owner. Sent once with the bus
+/// description, in the order of [`Snapshot::owners`](crate::Snapshot).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnerDescription {
+    pub owner: Owner,
+    /// `tool`, or the system's name.
+    pub name: String,
+    /// Declared states; a [`StateId`] is an index into it.
+    pub states: Vec<String>,
+    /// A [`BehaviorId`] is an index into it.
+    pub behaviors: Vec<BehaviorDescription>,
+}

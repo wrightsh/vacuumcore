@@ -65,14 +65,13 @@ fn main() -> Result<()> {
             vc_config::BENCH_DEVICES,
         )),
     )?;
-    // Checked here so a bad behavior file stops startup, like a bad device
-    // file. The cyclic task takes them in step 7.4.
+    // A bad behavior file stops startup, like a bad device file.
     let demo_behaviors: &[(&str, &str)] = if uses_demo {
         &vc_config::DEMO_BEHAVIORS
     } else {
         &[]
     };
-    let _behaviors = vc_host::load_behaviors(&args, &tool, demo_behaviors)?;
+    let behaviors = vc_host::load_behaviors(&args, &tool, demo_behaviors)?;
     let layout = load_layout(&args, &tool, uses_demo)?;
     for warning in &layout.warnings {
         eprintln!("warning: {warning}");
@@ -80,11 +79,12 @@ fn main() -> Result<()> {
     let (backend, backend_label) = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
     let config = vc_host::runner_config(&args, &tool.bus);
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
-    let description = vc_io::describe_with_devices(&tool.bus, &tool.devices);
+    let description = vc_io::describe_tool(&tool.bus, &tool.devices, &behaviors);
     let policy = vc_host::load_policy(&args, &description)?;
     let (client, core) = local::link(description, COMMAND_CAPACITY);
-    let runner = vc_rt::spawn_with_devices(backend, &tool.bus, &tool.devices, core, config)
-        .context("starting the cyclic thread")?;
+    let runner =
+        vc_rt::spawn_with_behaviors(backend, &tool.bus, &tool.devices, &behaviors, core, config)
+            .context("starting the cyclic thread")?;
     let signal_exit = vc_host::exit_on_signal(runner.stopper())?;
     for warning in &runner.rt_status().warnings {
         eprintln!("warning: {warning}");

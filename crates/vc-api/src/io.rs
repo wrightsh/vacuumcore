@@ -1,3 +1,4 @@
+use crate::behavior::{BehaviorAction, BehaviorId, Mode, Owner, OwnerDescription, OwnerStatus};
 use crate::{
     BusState, CycleStats, DeviceCommand, DeviceDescription, DeviceId, DeviceStatus, OutputMode,
     SlaveState, SystemDescription, interlock::InterlockStatus,
@@ -70,6 +71,9 @@ pub struct IoDescription {
     pub signals: Vec<SignalDescription>,
     pub devices: Vec<DeviceDescription>,
     pub systems: Vec<SystemDescription>,
+    /// Who can have behaviors (Goal 7): the tool, then each declared
+    /// system. Empty when the task was built without behaviors.
+    pub owners: Vec<OwnerDescription>,
 }
 
 impl IoDescription {
@@ -111,6 +115,19 @@ pub enum Command {
     Interlock {
         device: DeviceId,
         action: InterlockAction,
+    },
+    /// Switch a system between Manual and Behavior (Goal 7, D75).
+    /// `system` is an index into [`IoDescription::systems`]. To Manual is
+    /// always accepted and stops a running behavior; to Behavior is
+    /// rejected while one of its devices has an interlock override on.
+    System { system: u16, mode: Mode },
+    /// Start a behavior of an owner, or stop the one it is running. Start
+    /// is rejected if a system is in Manual or the owner is already
+    /// running one.
+    Behavior {
+        owner: Owner,
+        behavior: BehaviorId,
+        action: BehaviorAction,
     },
 }
 
@@ -156,6 +173,8 @@ pub struct Snapshot {
     /// `devices`. For the screens: the check before a command is made
     /// again in the cyclic task and is what decides.
     pub interlocks: Box<[InterlockStatus]>,
+    /// One per owner, indexed like [`IoDescription::owners`].
+    pub owners: Box<[OwnerStatus]>,
     /// One element per slave, indexed like [`IoDescription::slaves`].
     /// A backend may refresh these less often than every cycle.
     pub slaves: Box<[SlaveState]>,
@@ -186,6 +205,7 @@ impl Snapshot {
             .map(|d| DeviceStatus::initial(d.kind))
             .collect();
         s.interlocks = vec![InterlockStatus::default(); description.devices.len()].into();
+        s.owners = vec![OwnerStatus::default(); description.owners.len()].into();
         s
     }
 

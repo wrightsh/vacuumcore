@@ -398,3 +398,116 @@ fn a_cycle_with_interlocks_does_not_allocate() {
         "the interlocks were exercised: {interlocked}"
     );
 }
+
+/// The demo tool's systems running their behaviors (Goal 7): a behavior
+/// through its `command` nodes, conditions, and states; one that fails on
+/// an interlock; a stop; the mode switched both ways; and "All off".
+#[test]
+fn a_cycle_with_behaviors_does_not_allocate() {
+    use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, RunStatus};
+    use vc_api::{DeviceCommand, DeviceId};
+    use vc_config::{BehaviorSource, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, resolve_devices};
+    use vc_io::describe_tool;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).unwrap();
+    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
+    let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
+        .iter()
+        .map(|(owner, text)| BehaviorSource {
+            owner,
+            file: owner,
+            text,
+        })
+        .collect();
+    let behaviors = vc_config::resolve_behaviors(&sources, &devices, &bus).unwrap();
+    let description = describe_tool(&bus, &devices, &behaviors);
+    let h2 = description
+        .devices
+        .iter()
+        .position(|d| d.name == "gasbox.v_h2");
+    let h2 = DeviceId(u16::try_from(h2.unwrap()).unwrap());
+    let (mut client, mut core) = local::link(description, 64);
+    let mut task = CyclicTask::with_behaviors(
+        SimBackend::new(&bus, true),
+        &bus,
+        &devices,
+        &behaviors,
+        100.0,
+    );
+    // Systems 0 and 1 are the chamber and the gas box; each has two
+    // behaviors.
+    let mode = |system, mode| Command::System { system, mode };
+    let run = |system, behavior, action| Command::Behavior {
+        owner: Owner::System(system),
+        behavior: BehaviorId(behavior),
+        action,
+    };
+    use BehaviorAction::{Start, Stop};
+
+    let before = violation_count();
+    let (mut succeeded, mut failed, mut stopped) = (0, 0, 0);
+    let mut last = [RunStatus::Idle; 2];
+    for cycle in 0..4000u32 {
+        let commands: &[Command] = match cycle {
+            50 => &[mode(0, Mode::Behavior), mode(1, Mode::Behavior)],
+            // Pump down, and the gases on and off again.
+            60 => &[run(0, 0, Start), run(1, 0, Start)],
+            900 => &[run(1, 1, Start)],
+            // Stopped part way.
+            1500 => &[run(1, 0, Start)],
+            1520 => &[run(1, 0, Stop)],
+            1600 => &[run(1, 1, Start)],
+            // Hydrogen opened by hand, so the oxygen valve's interlock
+            // fails the behavior.
+            2000 => &[mode(1, Mode::Manual)],
+            2010 => &[Command::Device {
+                device: h2,
+                command: DeviceCommand::Open,
+            }],
+            2100 => &[mode(1, Mode::Behavior)],
+            2110 => &[run(1, 0, Start)],
+            // Vent cannot reach 700 Torr on a fixed gauge; all off ends it.
+            2500 => &[run(0, 1, Start)],
+            3500 => &[Command::AllOff],
+            _ => &[],
+        };
+        for command in commands {
+            client.send(*command).unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        });
+        let snapshot = client.latest();
+        for (n, was) in last.iter_mut().enumerate() {
+            let now = snapshot.owners[n + 1].run;
+            if now != *was {
+                match now {
+                    RunStatus::Succeeded => succeeded += 1,
+                    RunStatus::Failed => failed += 1,
+                    RunStatus::Stopped => stopped += 1,
+                    _ => {}
+                }
+            }
+            *was = now;
+        }
+        for outcome in client.outcomes() {
+            assert_eq!(
+                outcome.result,
+                vc_api::CommandResult::Applied,
+                "cycle {cycle}"
+            );
+        }
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+    assert!(succeeded >= 3, "behaviors ran to their end: {succeeded}");
+    assert_eq!(failed, 1, "one failed on the interlock");
+    assert_eq!(stopped, 2, "one by Stop, one by All off");
+    assert!(
+        client.latest().owners[1..]
+            .iter()
+            .all(|o| o.mode == Mode::Manual)
+    );
+}

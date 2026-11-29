@@ -1,8 +1,9 @@
+use vc_api::behavior::{BehaviorDescription, OwnerDescription};
 use vc_api::{
     DeviceCommand, DeviceDescription, DeviceId, DeviceKind, Direction, InterlockDescription,
     IoDescription, SignalDescription, SignalId, SignalKind, SlaveDescription, SystemDescription,
 };
-use vc_config::{DeviceSpec, ResolvedBus, ResolvedDevices};
+use vc_config::{DeviceSpec, ResolvedBehaviors, ResolvedBus, ResolvedDevices};
 
 /// What clients are told about a bus. Signal `n` of the description is
 /// signal `n` of `bus` and slot `n` of the process image.
@@ -13,7 +14,36 @@ pub fn describe(bus: &ResolvedBus) -> IoDescription {
 /// [`describe`], with the devices of `devices` and the owner of each
 /// signal. Device `n` of the description is device `n` of `devices`.
 pub fn describe_with_devices(bus: &ResolvedBus, devices: &ResolvedDevices) -> IoDescription {
+    describe_tool(bus, devices, &ResolvedBehaviors::default())
+}
+
+/// [`describe_with_devices`], with the owners of `behaviors` and what each
+/// can run (Goal 7). Owner `n` of the description is owner `n` of
+/// `behaviors`: the tool, then each declared system.
+pub fn describe_tool(
+    bus: &ResolvedBus,
+    devices: &ResolvedDevices,
+    behaviors: &ResolvedBehaviors,
+) -> IoDescription {
     IoDescription {
+        owners: behaviors
+            .owners
+            .iter()
+            .map(|o| OwnerDescription {
+                owner: o.owner,
+                name: o.name.clone(),
+                states: o.states.clone(),
+                behaviors: o
+                    .behaviors
+                    .iter()
+                    .map(|b| BehaviorDescription {
+                        name: b.name.clone(),
+                        title: b.title.clone(),
+                        nodes: b.titles.clone(),
+                    })
+                    .collect(),
+            })
+            .collect(),
         systems: devices
             .systems
             .iter()

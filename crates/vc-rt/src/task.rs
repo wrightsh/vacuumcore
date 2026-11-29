@@ -1,11 +1,12 @@
+use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, StopCause};
 use vc_api::{
     Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceKind, DeviceStatus, Discard,
     InterlockAction, InterlockStatus, Outcome, OutcomeSink, OutputMode, RejectReason, Request,
     SignalId, Snapshot, interlock::pressure_holds, toggle,
 };
 use vc_config::{
-    Condition, DeviceSpec, Direction, ResolvedBus, ResolvedDevices, ResolvedInterlock, Scale,
-    SignalKind,
+    Condition, DeviceSpec, Direction, ResolvedBehaviors, ResolvedBus, ResolvedDevices,
+    ResolvedInterlock, Scale, SignalKind,
 };
 use vc_device::{
     BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs,
@@ -13,6 +14,7 @@ use vc_device::{
     ValveCommand, ValveInputs,
 };
 use vc_io::IoBackend;
+use vc_system::{Behavior, Devices, System, Taken};
 
 /// A device state machine.
 enum Machine {
@@ -64,6 +66,15 @@ struct Device {
     pending: Pending,
     /// The request that set `pending` to a command, for its outcome.
     pending_seq: Option<u32>,
+    /// A behavior tree set `pending` (Goal 7). Its result goes to `taken`
+    /// instead of an outcome.
+    from_tree: bool,
+    /// What became of the last command a tree handed over, for its
+    /// `command` node to read on its next tick.
+    taken: Option<Taken>,
+    /// The device's system, as an index into the task's systems, when the
+    /// system can run behaviors.
+    system: Option<usize>,
     /// The raw value of each output the device last asked for.
     raw: [i32; OUTPUTS],
     /// What blocks its commands (Goal 6). Allocated at startup; the cycle
@@ -97,6 +108,9 @@ impl Device {
             invert: [false; INPUTS],
             pending: Pending::Nothing,
             pending_seq: None,
+            from_tree: false,
+            taken: None,
+            system: None,
             raw: [0; OUTPUTS],
             interlocks: Box::default(),
             overridden: false,
@@ -203,6 +217,7 @@ impl Device {
     /// The outputs go off now; the machine follows at its next step.
     fn all_off(&mut self) {
         self.pending = Pending::AllOff;
+        self.from_tree = false;
         self.overridden = false;
         match &mut self.machine {
             Machine::TwoPosition(m) => m.clear_output(),
@@ -458,6 +473,11 @@ pub struct CyclicTask<B: IoBackend> {
     /// The bus was declared lost and process data has not come back.
     bus_lost: bool,
     devices: Box<[Device]>,
+    /// The systems that can run behaviors (Goal 7): one per declared
+    /// system, in the device file's order. Ticked before the devices.
+    systems: Box<[System]>,
+    /// For each system of the device file, its place in `systems`.
+    system_slots: Box<[Option<usize>]>,
 }
 
 impl<B: IoBackend> CyclicTask<B> {
@@ -476,6 +496,53 @@ impl<B: IoBackend> CyclicTask<B> {
         devices: &ResolvedDevices,
         cycle_rate_hz: f64,
     ) -> Self {
+        let none = ResolvedBehaviors::default();
+        Self::with_behaviors(backend, bus, devices, &none, cycle_rate_hz)
+    }
+
+    /// [`with_devices`](Self::with_devices), with the behaviors of
+    /// `behaviors`, which must have been resolved against the same
+    /// devices. Each of its systems starts in Manual with its state
+    /// `unknown`; a system it does not list stays manual for good.
+    pub fn with_behaviors(
+        backend: B,
+        bus: &ResolvedBus,
+        devices: &ResolvedDevices,
+        behaviors: &ResolvedBehaviors,
+        cycle_rate_hz: f64,
+    ) -> Self {
+        let mut system_slots = vec![None; devices.systems.len()];
+        let mut systems = Vec::new();
+        for owner in &behaviors.owners {
+            let Owner::System(n) = owner.owner else {
+                continue;
+            };
+            let Some(system) = devices.systems.get(usize::from(n)) else {
+                continue;
+            };
+            let ids: Vec<DeviceId> = system
+                .devices
+                .iter()
+                .filter_map(|d| u16::try_from(*d).ok().map(DeviceId))
+                .collect();
+            let trees = owner
+                .behaviors
+                .iter()
+                .map(|b| Behavior {
+                    tree: b.tree.clone(),
+                    ignore_device_faults: b.ignore_device_faults,
+                })
+                .collect();
+            system_slots[usize::from(n)] = Some(systems.len());
+            systems.push(System::new(&ids, owner.states.len(), trees));
+        }
+        let slot_of = |device: usize| {
+            let system = devices
+                .systems
+                .iter()
+                .position(|s| s.devices.contains(&device))?;
+            system_slots[system]
+        };
         let signals: Box<[Signal]> = bus
             .signals
             .iter()
@@ -516,11 +583,15 @@ impl<B: IoBackend> CyclicTask<B> {
             devices: devices
                 .devices
                 .iter()
-                .map(|d| Device {
+                .enumerate()
+                .map(|(n, d)| Device {
                     interlocks: d.interlocks.clone().into(),
+                    system: slot_of(n),
                     ..Device::new(&d.spec, bus)
                 })
                 .collect(),
+            systems: systems.into(),
+            system_slots: system_slots.into(),
         }
     }
 
@@ -568,13 +639,33 @@ impl<B: IoBackend> CyclicTask<B> {
                 self.bus_lost = true;
                 self.signals.iter_mut().for_each(Signal::all_off);
                 self.devices.iter_mut().for_each(|d| d.overridden = false);
+                // Every behavior stops and every system goes to Manual;
+                // nothing restarts when the bus returns (D75).
+                self.systems
+                    .iter_mut()
+                    .for_each(|s| s.release(StopCause::BusLost));
                 self.bus_losses += 1;
             }
         }
         for request in requests {
-            self.apply(request, bus.wkc_ok, outcomes);
+            self.apply(request, bus.wkc_ok, now, outcomes);
         }
         self.backend.read_inputs(&mut self.image);
+
+        // Systems: each ticks its running behavior, which reads the device
+        // states the last cycle left and this cycle's inputs, and hands
+        // its commands to the devices for the loop below (D79).
+        if bus.wkc_ok {
+            let mut devices = TaskDevices {
+                devices: &mut self.devices,
+                signals: &self.signals,
+                image: &self.image,
+                now,
+            };
+            for system in self.systems.iter_mut() {
+                system.tick(now, &mut devices);
+            }
+        }
 
         // Devices: inputs from the image, outputs back into it. Not while
         // process data is briefly missing or the bus is still starting up;
@@ -588,11 +679,18 @@ impl<B: IoBackend> CyclicTask<B> {
                 // earlier in the loop have already stepped this cycle, so
                 // two commands in one cycle cannot both pass (D65).
                 if let Pending::Command(command) = self.devices[n].pending
-                    && blocked(&self.devices, n, command, now, &input_ok, image)
+                    && let Some(interlock) =
+                        blocked(&self.devices, n, command, now, &input_ok, image)
                 {
                     let device = &mut self.devices[n];
                     device.pending = Pending::Nothing;
                     self.rejected += 1;
+                    if std::mem::take(&mut device.from_tree) {
+                        device.taken = Some(Taken::Rejected {
+                            reason: RejectReason::Interlocked,
+                            interlock: u8::try_from(interlock).ok(),
+                        });
+                    }
                     if let Some(seq) = device.pending_seq.take() {
                         let result = CommandResult::Rejected(RejectReason::Interlocked);
                         let outcome = Outcome {
@@ -610,9 +708,20 @@ impl<B: IoBackend> CyclicTask<B> {
                 // outputs stay off when the bus comes back.
                 let valid =
                     bus.wkc_ok && device.inputs.iter().flatten().all(|slot| input_ok(*slot));
+                let from_tree = std::mem::take(&mut device.from_tree);
                 let rejected = device.step(now, image, valid, !bus.wkc_ok);
                 if rejected {
                     self.rejected += 1;
+                }
+                if from_tree {
+                    device.taken = Some(if rejected {
+                        Taken::Rejected {
+                            reason: RejectReason::RefusedByDevice,
+                            interlock: None,
+                        }
+                    } else {
+                        Taken::Applied
+                    });
                 }
                 if let Some(seq) = device.pending_seq.take() {
                     let result = if rejected {
@@ -672,6 +781,14 @@ impl<B: IoBackend> CyclicTask<B> {
                 overridden: self.devices.get(n).is_some_and(|d| d.overridden),
             };
         }
+        // Owner 0 is the tool, whose trees come in step 7.5; then the
+        // systems.
+        if let Some(tool) = snapshot.owners.first_mut() {
+            tool.mode = Mode::Behavior;
+        }
+        for (status, system) in snapshot.owners.iter_mut().skip(1).zip(&self.systems) {
+            system.fill(status);
+        }
         snapshot.bus_losses = self.bus_losses;
         snapshot.bus = bus;
         self.backend.slave_states(&mut snapshot.slaves);
@@ -715,7 +832,13 @@ impl<B: IoBackend> CyclicTask<B> {
     }
 
     /// `exchanging`: process data came back complete this cycle.
-    fn apply(&mut self, request: Request, exchanging: bool, outcomes: &mut impl OutcomeSink) {
+    fn apply(
+        &mut self,
+        request: Request,
+        exchanging: bool,
+        now: BusTime,
+        outcomes: &mut impl OutcomeSink,
+    ) {
         // Nothing is logged in the cycle; rejected commands are counted and
         // reported as outcomes. A device command accepted here gets its
         // outcome when the device steps, later in the cycle.
@@ -732,9 +855,28 @@ impl<B: IoBackend> CyclicTask<B> {
                 }
                 self.signals.iter_mut().for_each(Signal::all_off);
                 self.devices.iter_mut().for_each(Device::all_off);
+                // Every behavior stops and every system goes to Manual
+                // (D75).
+                self.systems
+                    .iter_mut()
+                    .for_each(|s| s.release(StopCause::AllOff));
                 Some(Ok(()))
             }
+            // To Manual and Stop are never refused for want of a bus.
+            Command::System {
+                system,
+                mode: Mode::Manual,
+            } => Some(self.set_mode(system, Mode::Manual)),
+            Command::Behavior {
+                owner,
+                action: BehaviorAction::Stop,
+                ..
+            } => Some(self.stop_behavior(owner)),
             _ if !exchanging => Some(Err(RejectReason::NotExchanging)),
+            Command::System { system, mode } => Some(self.set_mode(system, mode)),
+            Command::Behavior {
+                owner, behavior, ..
+            } => Some(self.start_behavior(owner, behavior, now)),
             Command::SetDigital { signal, mode } => Some(self.set_digital(signal, mode)),
             Command::SetAnalog { signal, value } => Some(self.set_analog(signal, value)),
             Command::Device { device, command } => self
@@ -772,12 +914,62 @@ impl<B: IoBackend> CyclicTask<B> {
         if !d.kind.accepts(command) {
             return Err(RejectReason::WrongKind);
         }
+        // In Behavior mode the system's trees command its devices, and
+        // people do not (D75).
+        if in_behavior(&self.systems, d) {
+            return Err(RejectReason::SystemInBehavior);
+        }
         if d.pending != Pending::Nothing {
             return Err(RejectReason::AlreadyPending);
         }
         d.pending = Pending::Command(command);
         d.pending_seq = Some(seq);
         Ok(())
+    }
+
+    /// The system at `system` of the device file, if it can run behaviors.
+    fn system_mut(&mut self, system: u16) -> Result<&mut System, RejectReason> {
+        self.system_slots
+            .get(usize::from(system))
+            .copied()
+            .flatten()
+            .and_then(|slot| self.systems.get_mut(slot))
+            .ok_or(RejectReason::UnknownTarget)
+    }
+
+    fn set_mode(&mut self, system: u16, mode: Mode) -> Result<(), RejectReason> {
+        let slot = self
+            .system_slots
+            .get(usize::from(system))
+            .copied()
+            .flatten()
+            .ok_or(RejectReason::UnknownTarget)?;
+        let devices = &self.devices;
+        let overridden = |d: DeviceId| devices.get(d.index()).is_some_and(|d| d.overridden);
+        self.systems
+            .get_mut(slot)
+            .ok_or(RejectReason::UnknownTarget)?
+            .set_mode(mode, overridden)
+    }
+
+    fn start_behavior(
+        &mut self,
+        owner: Owner,
+        behavior: BehaviorId,
+        now: BusTime,
+    ) -> Result<(), RejectReason> {
+        match owner {
+            // The tool's trees come in step 7.5.
+            Owner::Tool => Err(RejectReason::UnknownTarget),
+            Owner::System(system) => self.system_mut(system)?.start(behavior, now),
+        }
+    }
+
+    fn stop_behavior(&mut self, owner: Owner) -> Result<(), RejectReason> {
+        match owner {
+            Owner::Tool => Err(RejectReason::UnknownTarget),
+            Owner::System(system) => self.system_mut(system)?.stop(StopCause::Stop),
+        }
     }
 
     /// Set or clear device `device`'s override latch.
@@ -788,6 +980,10 @@ impl<B: IoBackend> CyclicTask<B> {
             .ok_or(RejectReason::UnknownTarget)?;
         if !d.interlocks.iter().any(|i| i.overridable) {
             return Err(RejectReason::NothingToOverride);
+        }
+        // An override stays a person's decision made in Manual (D75).
+        if in_behavior(&self.systems, d) {
+            return Err(RejectReason::SystemInBehavior);
         }
         d.overridden = action == InterlockAction::Override;
         Ok(())
@@ -893,10 +1089,61 @@ fn holds(
     })
 }
 
-/// An interlock of device `n` blocks `command`: it names the command, one
-/// of its conditions does not hold, and the device's override does not
-/// bypass it. `SetFlow` is blocked only above
-/// zero, since zero is off.
+/// The device's system is in Behavior mode.
+fn in_behavior(systems: &[System], device: &Device) -> bool {
+    device
+        .system
+        .and_then(|slot| systems.get(slot))
+        .is_some_and(|s| s.mode() == Mode::Behavior)
+}
+
+/// The devices and inputs as a system's trees see them (Goal 7).
+struct TaskDevices<'a> {
+    devices: &'a mut [Device],
+    signals: &'a [Signal],
+    image: &'a [i32],
+    now: BusTime,
+}
+
+impl Devices for TaskDevices<'_> {
+    fn status(&self, device: DeviceId) -> Option<DeviceStatus> {
+        self.devices.get(device.index()).map(|d| d.status(self.now))
+    }
+
+    fn input(&self, signal: SignalId) -> Option<bool> {
+        let slot = signal.index();
+        // Trees are ticked only while process data is exchanged.
+        input_valid(self.signals, self.image, slot, true)
+            .then(|| self.image.get(slot).is_some_and(|raw| *raw != 0))
+    }
+
+    fn command(&mut self, device: DeviceId, command: DeviceCommand) -> Result<(), RejectReason> {
+        let d = self
+            .devices
+            .get_mut(device.index())
+            .ok_or(RejectReason::UnknownTarget)?;
+        if !d.kind.accepts(command) {
+            return Err(RejectReason::WrongKind);
+        }
+        if d.pending != Pending::Nothing {
+            return Err(RejectReason::AlreadyPending);
+        }
+        d.pending = Pending::Command(command);
+        d.pending_seq = None;
+        d.from_tree = true;
+        d.taken = None;
+        Ok(())
+    }
+
+    fn taken(&self, device: DeviceId) -> Option<Taken> {
+        self.devices.get(device.index()).and_then(|d| d.taken)
+    }
+}
+
+/// The interlock of device `n` that blocks `command`, by its place among
+/// the device's: it names the command, one of its conditions does not
+/// hold, and the device's override does not bypass it. `SetFlow` is
+/// blocked only above zero, since zero is off.
 fn blocked(
     devices: &[Device],
     n: usize,
@@ -904,20 +1151,19 @@ fn blocked(
     now: BusTime,
     input_ok: &impl Fn(usize) -> bool,
     image: &[i32],
-) -> bool {
+) -> Option<usize> {
     // Zero, below zero (clamped to zero), and not a number (refused by
     // the device) are never blocked.
     let above_zero = |v: f32| v.partial_cmp(&0.0) == Some(std::cmp::Ordering::Greater);
     if let DeviceCommand::SetFlow(v) = command
         && !above_zero(v)
     {
-        return false;
+        return None;
     }
-    devices.get(n).is_some_and(|d| {
-        d.interlocks.iter().any(|i| {
-            let bypassed = d.overridden && i.overridable;
-            !bypassed && i.blocks(command) && !holds(devices, i, now, input_ok, image)
-        })
+    let d = devices.get(n)?;
+    d.interlocks.iter().position(|i| {
+        let bypassed = d.overridden && i.overridable;
+        !bypassed && i.blocks(command) && !holds(devices, i, now, input_ok, image)
     })
 }
 

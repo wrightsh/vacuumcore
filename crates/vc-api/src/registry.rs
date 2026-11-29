@@ -358,6 +358,8 @@ pub fn id_of(command: &Command, description: &IoDescription) -> Option<CommandId
                 InterlockAction::Release => INTERLOCK_RELEASE,
             })
         }
+        // Their ids join the registry with the gateway's checks (step 7.6).
+        Command::System { .. } | Command::Behavior { .. } => None,
     }
 }
 
