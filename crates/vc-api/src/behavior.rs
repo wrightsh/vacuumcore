@@ -104,6 +104,41 @@ pub enum Condition {
 /// A compiled behavior.
 pub type Tree = vc_bt::Tree<Leaf, Condition>;
 
+/// One behavior, ready to run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Behavior {
+    pub tree: Tree,
+    /// A device of the system going to Fault does not fail it (D76).
+    /// Nothing to a tool behavior.
+    pub ignore_device_faults: bool,
+}
+
+/// One behavior to put in an owner's slot, or to take out of it.
+#[derive(Debug)]
+pub struct LoadEntry {
+    pub owner: Owner,
+    pub slot: BehaviorId,
+    /// What to load; `None` empties the slot. After the task has applied
+    /// the load, what was there before, to be freed by the receiver.
+    pub behavior: Option<Box<Behavior>>,
+}
+
+/// A change to the behaviors the cyclic task holds, applied whole in one
+/// cycle or not at all (D79). It is made, and later freed, outside the
+/// real-time thread: the task only swaps what is in it with what it has.
+#[derive(Debug)]
+pub struct Load {
+    /// Counts the loads; each slot it changes remembers it, and an owner's
+    /// status says which one the behavior it last ran was loaded by.
+    pub version: u32,
+    pub entries: Vec<LoadEntry>,
+    /// Owners whose list of states changed, with how many they now have.
+    /// It needs the owner idle and makes its state `unknown`.
+    pub states: Vec<(Owner, u8)>,
+    /// Filled in by the task: applied, or why not.
+    pub result: Option<Result<(), RejectReason>>,
+}
+
 /// Who commands a system's devices (D75).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -199,6 +234,56 @@ pub struct Failure {
     pub reason: FailReason,
 }
 
+/// Most events one owner can report in one cycle; more are counted as
+/// lost.
+pub const MAX_EVENTS_PER_CYCLE: usize = 32;
+
+/// What happened to an owner, for the command log. The cyclic task
+/// reports these on a ring of their own and never waits for a reader: a
+/// full ring drops and counts ([`Snapshot::events_lost`](crate::Snapshot)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EventKind {
+    /// The system's mode changed, by a command, All off, or a lost bus.
+    Mode(Mode),
+    /// A behavior started; `by_tool` when a `run` node of the tool
+    /// started it.
+    Started {
+        behavior: BehaviorId,
+        by_tool: bool,
+    },
+    Succeeded {
+        behavior: BehaviorId,
+    },
+    Failed {
+        behavior: BehaviorId,
+        failure: Failure,
+    },
+    Stopped {
+        behavior: BehaviorId,
+        cause: StopCause,
+    },
+    /// The owner's state changed; `None` is `unknown`.
+    State(Option<StateId>),
+    /// A `command` node sent `command` to `device`, and what the device
+    /// made of it: `None` when it was taken, otherwise the reason and,
+    /// for an interlock, its place among the device's.
+    Command {
+        behavior: BehaviorId,
+        node: u16,
+        device: DeviceId,
+        command: DeviceCommand,
+        rejected: Option<(RejectReason, Option<u8>)>,
+    },
+}
+
+/// One [`EventKind`], with whose it is and when.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BehaviorEvent {
+    pub cycle: u64,
+    pub owner: Owner,
+    pub kind: EventKind,
+}
+
 /// One owner in every snapshot: the tool first, then each declared system.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OwnerStatus {
@@ -216,6 +301,10 @@ pub struct OwnerStatus {
     pub stopped_by: Option<StopCause>,
     /// For [`RunStatus::Failed`].
     pub failure: Option<Failure>,
+    /// The [`Load::version`] that put that behavior in its slot; 0 for
+    /// one there since startup. If the slot has been loaded again since,
+    /// `nodes` are of a tree that is no longer the one a client draws.
+    pub version: u32,
     /// The status of each node of that behavior, indexed like its tree.
     /// Kept after the behavior ends, until the owner's next start.
     pub nodes: [NodeStatus; MAX_NODES],
@@ -231,6 +320,7 @@ impl Default for OwnerStatus {
             started: BusTime(0),
             stopped_by: None,
             failure: None,
+            version: 0,
             nodes: [NodeStatus::Idle; MAX_NODES],
         }
     }

@@ -62,6 +62,7 @@ fn main() -> Result<()> {
     let backend_label = format!("{backend_label}, {}", runner.rt_status());
     let mut gateway = Gateway::new(client, policy, "vc-bench", cycle_rate_hz);
     gateway.set_log(vc_host::start_log(&args)?);
+    gateway.set_library(vc_host::library(&args, &tool, &behaviors)?);
     let users = Arc::new(vc_host::users(&args)?);
     let app = BenchApp::new(gateway, users, Some(runner), backend_label, cycle_rate_hz);
 

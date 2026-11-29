@@ -89,6 +89,23 @@ impl Row {
                 },
                 Kind::Other,
             ),
+            // What a behavior did (Goal 7): a device command it sent reads
+            // like a person's; anything else names what happened.
+            "behavior" => {
+                let event = text("event");
+                let about: Vec<String> = ["behavior", "node", "result", "detail", "cause"]
+                    .iter()
+                    .map(|key| text(key))
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                let value = line["value"].as_f64().map(number).unwrap_or_default();
+                let (command, kind) = match event.as_str() {
+                    "command" if text("result") == "applied" => (text("command"), Kind::Applied),
+                    "command" => (text("command"), Kind::NotApplied),
+                    _ => (event, Kind::Other),
+                };
+                (command, text("target"), value, about.join(" · "), kind)
+            }
             "shutdown" => (
                 "shutdown".into(),
                 String::new(),
@@ -112,7 +129,12 @@ impl Row {
             time,
             user: text("user"),
             level: text("level"),
-            source: text("source"),
+            // A behavior's entries name it as their source: a tree's device
+            // command then reads apart from a person's.
+            source: match line["kind"].as_str() {
+                Some("behavior") => "behavior".to_owned(),
+                _ => text("source"),
+            },
             target,
             command,
             value,
@@ -557,6 +579,45 @@ mod tests {
 
     fn row(line: &str) -> Row {
         Row::from_json(&serde_json::from_str(line).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_behaviors_entries_become_rows() {
+        let sent = row(
+            r#"{"kind":"behavior","time":"2026-11-28T10:00:01.000-05:00","source":"vc-operator","event":"command","target":"chamber.v_rough","behavior":"chamber.pump_down","node":"Open roughing valve","command":"valve.open","value":null,"result":"applied","user":"service","cycle":184930}"#,
+        );
+        assert_eq!(sent.kind, Kind::Applied);
+        assert_eq!(sent.source, "behavior");
+        assert_eq!(sent.command, "valve.open");
+        assert_eq!(sent.target, "chamber.v_rough");
+        assert_eq!(sent.user, "service");
+        assert_eq!(
+            sent.result,
+            "chamber.pump_down · Open roughing valve · applied"
+        );
+        let refused = row(
+            r#"{"kind":"behavior","time":"2026-11-28T10:00:01.000-05:00","source":"vc-operator","event":"command","target":"gasbox.v_o2","behavior":"gasbox.argon_oxygen","node":"Open gas valves","command":"valve.open","value":null,"result":"rejected: interlocked: H2 valve must be closed","cycle":5}"#,
+        );
+        assert_eq!(refused.kind, Kind::NotApplied);
+        let failed = row(
+            r#"{"kind":"behavior","time":"2026-11-28T10:01:01.000-05:00","source":"vc-operator","event":"failed","target":"chamber","behavior":"chamber.pump_down","node":"Wait for 0.1 Torr","detail":"timed out","user":"service","cycle":190930}"#,
+        );
+        assert_eq!(failed.kind, Kind::Other);
+        assert_eq!(failed.command, "failed");
+        assert_eq!(failed.target, "chamber");
+        assert_eq!(
+            failed.result,
+            "chamber.pump_down · Wait for 0.1 Torr · timed out"
+        );
+        let stopped = row(
+            r#"{"kind":"behavior","time":"2026-11-28T10:01:01.000-05:00","source":"vc-operator","event":"stopped","target":"chamber","behavior":"chamber.pump_down","cause":"all off","cycle":7}"#,
+        );
+        assert_eq!(stopped.result, "chamber.pump_down · all off");
+        let state = row(
+            r#"{"kind":"behavior","time":"2026-11-28T10:01:01.000-05:00","source":"vc-operator","event":"state","target":"chamber","detail":"high_vacuum","cycle":7}"#,
+        );
+        assert_eq!(state.command, "state");
+        assert_eq!(state.result, "high_vacuum");
     }
 
     #[test]

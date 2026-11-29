@@ -5,9 +5,13 @@
 
 use std::time::Duration;
 
+use vc_api::behavior::Owner;
 use vc_api::{CommandId, DeviceId, IoDescription, Level};
-use vc_config::{Catalogue, DEMO_BUS, DEMO_DEVICES, resolve, resolve_devices};
-use vc_gateway::{AccessError, Policy};
+use vc_config::{
+    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, resolve, resolve_behaviors,
+    resolve_devices,
+};
+use vc_gateway::{AccessError, Place, Policy};
 
 fn demo() -> IoDescription {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
@@ -258,7 +262,10 @@ fn a_command_that_does_not_fit_its_device_or_system_is_an_error() {
         "{problem}"
     );
     let (_, problem) = error("[system.gasbox]\n\"turbo.*\" = \"admin\"\n");
-    assert!(problem.contains("any device of system gasbox"), "{problem}");
+    assert!(
+        problem.contains("system gasbox or any device of it"),
+        "{problem}"
+    );
     // A general rule may name a kind this tool does not have.
     load("[commands]\n\"two_position.*\" = \"admin\"\n").unwrap();
 }
@@ -422,5 +429,158 @@ fn a_device_with_nothing_to_override_has_no_override_command() {
     assert!(
         problem.contains("is not a command of device gasbox.v_ar"),
         "{problem}"
+    );
+}
+
+// Systems and behaviors (Goal 7).
+
+/// The demo tool with its behaviors: the tool's, the chamber's, the gas
+/// box's.
+fn demo_with_behaviors() -> IoDescription {
+    let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
+    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
+    let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
+        .iter()
+        .map(|(owner, text)| BehaviorSource {
+            owner,
+            file: owner,
+            text,
+        })
+        .collect();
+    let behaviors = resolve_behaviors(&sources, &devices, &bus).unwrap();
+    vc_io::describe_tool(&bus, &devices, &behaviors)
+}
+
+fn load_behaviors(text: &str) -> Result<Policy, AccessError> {
+    Policy::from_toml("access.toml", text, &demo_with_behaviors())
+}
+
+const CHAMBER: Owner = Owner::System(0);
+const GASBOX: Owner = Owner::System(1);
+
+#[test]
+fn mode_and_behavior_commands_default_to_service_and_saving_to_admin() {
+    let p = load_behaviors("").unwrap();
+    for command in ["system.set_manual", "system.set_behavior", "behavior.stop"] {
+        assert_eq!(
+            p.required_at(id(command), Place::Owner(CHAMBER)),
+            Level::Service
+        );
+    }
+    let at = Place::Behavior(CHAMBER, "pump_down");
+    assert_eq!(p.required_at(id("behavior.start"), at), Level::Service);
+    assert_eq!(p.required_at(id("behavior.save"), at), Level::Admin);
+    assert_eq!(p.required_at(id("behavior.delete"), at), Level::Admin);
+    let at = Place::Behavior(Owner::Tool, "prepare");
+    assert_eq!(p.required_at(id("behavior.start"), at), Level::Service);
+}
+
+#[test]
+fn one_behavior_can_be_lowered_for_operators() {
+    let text = r#"
+[behavior."chamber.vent"]
+"behavior.start" = { level = "operator", lower = "operators vent to load" }
+"#;
+    let p = load_behaviors(text).unwrap();
+    let start = id("behavior.start");
+    assert_eq!(
+        p.required_at(start, Place::Behavior(CHAMBER, "vent")),
+        Level::Operator
+    );
+    // No other behavior, and nothing else about this one.
+    assert_eq!(
+        p.required_at(start, Place::Behavior(CHAMBER, "pump_down")),
+        Level::Service
+    );
+    assert_eq!(
+        p.required_at(id("behavior.save"), Place::Behavior(CHAMBER, "vent")),
+        Level::Admin
+    );
+    assert_eq!(p.lowerings().len(), 1);
+    assert_eq!(p.lowerings()[0].scope, "behavior.\"chamber.vent\"");
+    assert_eq!(p.lowerings()[0].from, Level::Service);
+}
+
+#[test]
+fn behavior_then_system_then_commands_then_default() {
+    let text = r#"
+[commands]
+"behavior.*" = "admin"
+"system.*" = "engineer"
+
+[system.gasbox]
+"behavior.start" = { level = "engineer", lower = "gas sequences are engineering's" }
+"system.set_manual" = { level = "service", lower = "service takes the gas box by hand" }
+
+[behavior."gasbox.gas_off"]
+"behavior.start" = { level = "operator", lower = "anyone may turn the gases off" }
+
+[behavior."tool.shut_down"]
+"behavior.start" = { level = "operator", lower = "anyone may shut down" }
+"#;
+    let p = load_behaviors(text).unwrap();
+    let start = |owner, name| p.required_at(id("behavior.start"), Place::Behavior(owner, name));
+    assert_eq!(start(GASBOX, "gas_off"), Level::Operator);
+    assert_eq!(start(GASBOX, "argon_oxygen"), Level::Engineer);
+    assert_eq!(start(CHAMBER, "pump_down"), Level::Admin);
+    assert_eq!(start(Owner::Tool, "shut_down"), Level::Operator);
+    assert_eq!(start(Owner::Tool, "prepare"), Level::Admin);
+    // A behavior made later takes its owner's level.
+    assert_eq!(start(GASBOX, "made_later"), Level::Engineer);
+    assert_eq!(start(CHAMBER, "made_later"), Level::Admin);
+    // Stopping is the owner's.
+    let stop = |owner| p.required_at(id("behavior.stop"), Place::Owner(owner));
+    assert_eq!(stop(GASBOX), Level::Admin);
+    let mode = |command, owner| p.required_at(id(command), Place::Owner(owner));
+    assert_eq!(mode("system.set_manual", GASBOX), Level::Service);
+    assert_eq!(mode("system.set_behavior", GASBOX), Level::Engineer);
+    assert_eq!(mode("system.set_manual", CHAMBER), Level::Engineer);
+}
+
+#[test]
+fn lowering_a_behavior_command_needs_a_reason() {
+    let (line, problem) = {
+        let e =
+            load_behaviors("[system.chamber]\n\"behavior.start\" = \"operator\"\n").unwrap_err();
+        (e.line, e.problem)
+    };
+    assert_eq!(line, Some(2));
+    assert!(problem.contains("lowers behavior.start"), "{problem}");
+    assert!(problem.contains("from service to operator"), "{problem}");
+    // Raising needs none, and saving can be raised no further.
+    load_behaviors("[commands]\n\"behavior.save\" = \"admin\"\n").unwrap();
+    let e = load_behaviors("[commands]\n\"behavior.save\" = \"engineer\"\n").unwrap_err();
+    assert!(
+        e.problem.contains("from admin to engineer"),
+        "{}",
+        e.problem
+    );
+}
+
+#[test]
+fn an_unknown_behavior_or_a_command_that_is_not_a_behaviors_is_an_error() {
+    let problem = |text: &str| load_behaviors(text).unwrap_err().problem;
+    let p = problem("[behavior.\"chamber.bake\"]\n\"behavior.start\" = \"admin\"\n");
+    assert!(p.contains("unknown behavior \"chamber.bake\""), "{p}");
+    // Written without quotes, the name arrives as `chamber`.
+    let p = problem("[behavior.chamber.vent]\n\"behavior.start\" = \"admin\"\n");
+    assert!(p.contains("in quotes"), "{p}");
+    let p = problem("[behavior.\"chamber.vent\"]\n\"valve.open\" = \"admin\"\n");
+    assert!(
+        p.contains("is not a command of behavior chamber.vent"),
+        "{p}"
+    );
+    // Stopping is its owner's, not one behavior's.
+    let p = problem("[behavior.\"chamber.vent\"]\n\"behavior.stop\" = \"admin\"\n");
+    assert!(
+        p.contains("is not a command of behavior chamber.vent"),
+        "{p}"
+    );
+    // A tool with no behaviors has no system commands to set.
+    let e = load("[system.chamber]\n\"system.set_behavior\" = \"admin\"\n").unwrap_err();
+    assert!(
+        e.problem.contains("is not a command of system chamber"),
+        "{}",
+        e.problem
     );
 }

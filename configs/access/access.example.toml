@@ -12,6 +12,13 @@
 # interlocks ("interlock.override", "interlock.release", or "interlock.*")
 # needs service, on each device with an interlock that can be overridden.
 #
+# Behaviors: switching a system between Manual and Behavior mode
+# ("system.set_manual", "system.set_behavior") and starting or stopping a
+# behavior ("behavior.start", "behavior.stop") need service. Saving or
+# deleting one ("behavior.save", "behavior.delete") needs admin. The
+# device commands a behavior sends are not checked against a level: the
+# person who started it needed "behavior.start".
+#
 # Raising a level is always accepted. Lowering one below what would apply
 # without the entry needs a reason, written as
 #     "<key>" = { level = "<level>", lower = "<why>" }
@@ -20,8 +27,12 @@
 #
 # Keys: an exact command ("valve.open"), every command of one kind
 # ("valve.*"), or one verb of every kind ("*.reset"). Write them in quotes.
-# The most specific table wins: [device."<system>.<name>"], then
-# [system.<name>], then [commands], then the default.
+# The most specific table wins: [device."<system>.<name>"] or
+# [behavior."<owner>.<name>"], then [system.<name>], then [commands], then
+# the default. A behavior's table takes "behavior.start", "behavior.save",
+# and "behavior.delete"; stopping is set for its system or in [commands].
+# A verb key reaches every kind: "*.start" is turbo.start and
+# behavior.start, "*.stop" is turbo.stop and behavior.stop.
 
 [session]
 # Minutes without input before a level with no idle logout of its own is
@@ -40,3 +51,6 @@ idle_logout_min = 15
 
 # [device."gasbox.v_o2"]
 # "interlock.override" = "engineer"
+
+# [behavior."chamber.vent"]
+# "behavior.start" = { level = "operator", lower = "operators vent to load" }

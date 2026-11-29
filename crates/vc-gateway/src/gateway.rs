@@ -1,15 +1,22 @@
 use std::collections::VecDeque;
 use std::time::SystemTime;
 
-use vc_api::local::ClientEnd;
-use vc_api::registry::{INTERLOCK_OVERRIDE, INTERLOCK_RELEASE};
-use vc_api::{
-    Command, CommandId, DeviceCommand, DeviceId, InterlockAction, IoDescription, Level, Outcome,
-    OutputMode, Request, Snapshot, id_of, toggle,
+use vc_api::behavior::{
+    BehaviorAction, BehaviorDescription, BehaviorEvent, BehaviorId, EventKind, FailReason, Failure,
+    Load, Mode, Owner, OwnerDescription, RunStatus,
 };
+use vc_api::local::ClientEnd;
+use vc_api::registry::{
+    BEHAVIOR_DELETE, BEHAVIOR_SAVE, BEHAVIOR_START, INTERLOCK_OVERRIDE, INTERLOCK_RELEASE,
+};
+use vc_api::{
+    Command, CommandId, CommandResult, DeviceCommand, DeviceId, InterlockAction, IoDescription,
+    Level, Outcome, OutputMode, RejectReason, Request, Snapshot, id_of, toggle,
+};
+use vc_config::BehaviorDef;
 
 use crate::log::{Body, CommandLog, Entry, SessionEvent};
-use crate::{Policy, Session, Tab};
+use crate::{Library, Place, Policy, Session, Tab};
 
 /// Records kept in memory, oldest dropped first. The command log on disk
 /// (step 5.7) keeps everything.
@@ -19,6 +26,9 @@ pub const MAX_RECORDS: usize = 10_000;
 /// [`RecordResult::NoOutcome`]. The cyclic task answers in the cycle it
 /// takes the request, so this is far more than a queue's worth.
 pub const NO_OUTCOME_CYCLES: u64 = 100;
+
+/// The refusal of a change to a behavior that is running.
+const BEHAVIOR_RUNNING: &str = "the behavior is running";
 
 /// Why the gateway did not send a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -41,6 +51,40 @@ pub enum Denial {
     /// the interlock's reason (Goal 6).
     #[error("Interlocked: {0}")]
     Interlocked(&'static str),
+    /// The system's mode does not allow it (D75): a person's device
+    /// command in Behavior mode, or a start in Manual. The text names the
+    /// system: "Chamber is in Behavior mode".
+    #[error("{0}")]
+    Mode(&'static str),
+}
+
+/// A change to the behavior library (D77). It never reaches the command
+/// queue: the gateway checks it, writes the owner's file, and hands the
+/// compiled trees to the cyclic task.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    /// Save `behavior`, replacing the owner's behavior of that name or
+    /// adding it, with `states` as the owner's whole list of states.
+    Save {
+        states: Vec<String>,
+        behavior: Box<BehaviorDef>,
+    },
+    /// Delete the owner's behavior called `name`.
+    Delete { name: String },
+}
+
+/// Why a change to the behavior library was not made.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum EditError {
+    #[error("{0}")]
+    Denied(Denial),
+    /// The owner's file would not load with the change. The message
+    /// names the owner, the behavior, the node, and the key.
+    #[error("{0}")]
+    Problem(String),
+    /// The owner's file could not be written; nothing was changed.
+    #[error("{0}")]
+    File(String),
 }
 
 /// What became of a request.
@@ -83,6 +127,16 @@ pub struct Record {
 /// The gateway in front of one link to the cyclic task. Never blocks.
 pub struct Gateway {
     client: ClientEnd,
+    /// The link's description, with its owners as last saved.
+    description: IoDescription,
+    /// The behaviors as saved, when they can be changed here.
+    library: Option<Library>,
+    /// Loads for the cyclic task, oldest first. One is sent at a time,
+    /// and one the task refused is sent again: its file is written, so
+    /// the task must come to hold it.
+    loads: VecDeque<Box<Load>>,
+    /// The front of `loads` has been sent and not yet come back.
+    load_sent: bool,
     policy: Policy,
     source: &'static str,
     cycle_rate_hz: f64,
@@ -104,6 +158,13 @@ pub struct Gateway {
     /// [`Denial::Interlocked`]. Leaked once here so a denial stays `Copy`;
     /// a gateway lives as long as its application.
     reasons: Vec<Vec<&'static str>>,
+    /// Per system of the device file, the two [`Denial::Mode`] texts: in
+    /// Behavior mode, in Manual. Leaked once, like `reasons`.
+    modes: Vec<[&'static str; 2]>,
+    /// Per owner, in the description's order: who started the behavior it
+    /// is running or ran last, and whether it is still running, as the
+    /// events say. For the `user` of a behavior's log entries.
+    started_by: Vec<(Option<String>, bool)>,
 }
 
 impl Gateway {
@@ -127,7 +188,28 @@ impl Gateway {
                     .collect()
             })
             .collect();
+        let modes = client
+            .description()
+            .systems
+            .iter()
+            .map(|s| {
+                let name = if s.title.is_empty() {
+                    &s.name
+                } else {
+                    &s.title
+                };
+                [
+                    format!("{name} is in Behavior mode"),
+                    format!("{name} is in Manual"),
+                ]
+                .map(|text| &*Box::leak(text.into_boxed_str()))
+            })
+            .collect();
         Self {
+            description: client.description().clone(),
+            library: None,
+            loads: VecDeque::new(),
+            load_sent: false,
             client,
             policy,
             source,
@@ -140,6 +222,8 @@ impl Gateway {
             entries: VecDeque::new(),
             written: 0,
             reasons,
+            modes,
+            started_by: Vec::new(),
         }
     }
 
@@ -180,6 +264,237 @@ impl Gateway {
         }
         for body in notes {
             self.write(body, chrono::Local::now());
+        }
+    }
+
+    /// Let behaviors be saved and deleted here, in `library`.
+    pub fn set_library(&mut self, library: Library) {
+        self.library = Some(library);
+    }
+
+    /// The behaviors as saved, with their definitions for the editor.
+    pub fn library(&self) -> Option<&Library> {
+        self.library.as_ref()
+    }
+
+    /// Whether the node statuses in owner `owner`'s part of the snapshot
+    /// are of the tree now saved for that behavior: `false` once the
+    /// behavior it last ran has been saved again or moved.
+    pub fn statuses_current(&self, owner: usize) -> bool {
+        let Some(status) = self.snapshot.owners.get(owner) else {
+            return false;
+        };
+        match (&self.library, status.behavior) {
+            (Some(library), Some(b)) => library.slot_version(owner, b) == status.version,
+            _ => true,
+        }
+    }
+
+    /// Whether [`Gateway::edit_behavior`] would be let through the level
+    /// and the running check now, for a button: `id` is `behavior.save`
+    /// or `behavior.delete`. The file check is made only by the edit.
+    pub fn check_edit(
+        &self,
+        session: &Session,
+        owner: &str,
+        name: &str,
+        id: CommandId,
+    ) -> Result<(), Denial> {
+        let (o, described) = self
+            .description
+            .owners
+            .iter()
+            .enumerate()
+            .find(|(_, d)| d.name == owner)
+            .ok_or(Denial::Unknown)?;
+        if self.library.is_none() || ![BEHAVIOR_SAVE, BEHAVIOR_DELETE].contains(&id) {
+            return Err(Denial::Unknown);
+        }
+        let needs = self
+            .policy
+            .required_at(id, Place::Behavior(described.owner, name));
+        if session.level() < needs {
+            return Err(Denial::Level(needs));
+        }
+        let slot = described.behaviors.iter().position(|b| b.name == name);
+        let status = self.snapshot.owners.get(o);
+        let running = status.is_some_and(|s| {
+            s.run == RunStatus::Running && s.behavior.map(|b| usize::from(b.0)) == slot
+        });
+        if running {
+            return Err(Denial::Refused(BEHAVIOR_RUNNING));
+        }
+        Ok(())
+    }
+
+    /// Save or delete a behavior of `owner` (`tool`, or a system's name):
+    /// check the level, check the owner's file with the change against
+    /// every other owner's, refuse a change to anything that is running,
+    /// write the file, and hand the compiled trees to the cyclic task.
+    /// Recorded and logged like a command, as `behavior.save` or
+    /// `behavior.delete` (D77).
+    pub fn edit_behavior(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        owner: &str,
+        edit: Edit,
+    ) -> Result<(), EditError> {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        let (name, id) = match &edit {
+            Edit::Save { behavior, .. } => (behavior.name.clone(), BEHAVIOR_SAVE),
+            Edit::Delete { name } => (name.clone(), BEHAVIOR_DELETE),
+        };
+        let result = self.try_edit(session, owner, &name, id, edit);
+        let record = Record {
+            seq,
+            time: SystemTime::now(),
+            user: session.user().to_owned(),
+            level: session.level(),
+            source: self.source,
+            tab,
+            target: format!("{owner}.{name}"),
+            command: Some(id),
+            value: None,
+            result: match &result {
+                Ok(()) => RecordResult::Done(Outcome {
+                    seq,
+                    cycle: self.snapshot.cycle,
+                    result: CommandResult::Applied,
+                }),
+                Err(EditError::Denied(denial)) => RecordResult::Denied(*denial),
+                Err(EditError::Problem(_)) => {
+                    RecordResult::Denied(Denial::Refused("the behavior has a problem"))
+                }
+                Err(EditError::File(_)) => {
+                    RecordResult::Denied(Denial::Refused("the file could not be written"))
+                }
+            },
+            cause: None,
+        };
+        self.push(record);
+        self.write_record(self.records.len() - 1);
+        result
+    }
+
+    fn try_edit(
+        &mut self,
+        session: &Session,
+        owner: &str,
+        name: &str,
+        id: CommandId,
+        edit: Edit,
+    ) -> Result<(), EditError> {
+        self.check_edit(session, owner, name, id)
+            .map_err(EditError::Denied)?;
+        let unknown = EditError::Denied(Denial::Unknown);
+        let library = self.library.as_ref().ok_or(unknown.clone())?;
+        let o = library
+            .behaviors()
+            .owners
+            .iter()
+            .position(|b| b.name == owner)
+            .ok_or(unknown.clone())?;
+        let mut file = library.behaviors().owners[o].file();
+        match edit {
+            Edit::Save { states, behavior } => {
+                file.states = states;
+                match file.behaviors.iter_mut().find(|b| b.name == behavior.name) {
+                    Some(old) => *old = *behavior,
+                    None => file.behaviors.push(*behavior),
+                }
+            }
+            Edit::Delete { name } => {
+                let n = file.behaviors.iter().position(|b| b.name == name);
+                file.behaviors.remove(n.ok_or(unknown)?);
+            }
+        }
+        let new = library.resolve_with(o, &file).map_err(EditError::Problem)?;
+        let (entries, states) = library.diff(&new);
+        // Nothing that is running changes under it, whichever owner's.
+        for (n, owner) in new.owners.iter().enumerate() {
+            let Some(status) = self.snapshot.owners.get(n) else {
+                continue;
+            };
+            let touched = states.iter().any(|(o, _)| *o == owner.owner)
+                || entries
+                    .iter()
+                    .any(|e| e.owner == owner.owner && Some(e.slot) == status.behavior);
+            if touched && status.run == RunStatus::Running {
+                return Err(EditError::Denied(Denial::Refused(BEHAVIOR_RUNNING)));
+            }
+        }
+        library.write(owner, &file).map_err(EditError::File)?;
+
+        let version = library.version.wrapping_add(1);
+        self.description.owners = new
+            .owners
+            .iter()
+            .map(|o| OwnerDescription {
+                owner: o.owner,
+                name: o.name.clone(),
+                states: o.states.clone(),
+                behaviors: o
+                    .behaviors
+                    .iter()
+                    .map(|b| BehaviorDescription {
+                        name: b.name.clone(),
+                        title: b.title.clone(),
+                        nodes: b.titles.clone(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        if let Some(library) = self.library.as_mut() {
+            library.saved(new, version, &entries);
+        }
+        self.loads.push_back(Box::new(Load {
+            version,
+            entries,
+            states,
+            result: None,
+        }));
+        self.exchange_loads();
+        Ok(())
+    }
+
+    /// Take back the load the task has dealt with, and send the next. One
+    /// the task refused, because a behavior started between the check
+    /// here and the load there, stays first and is sent again.
+    fn exchange_loads(&mut self) {
+        let returned: Vec<Box<Load>> = self.client.loaded().collect();
+        for load in returned {
+            self.load_sent = false;
+            match load.result {
+                // Dropping it frees what the task had before.
+                Some(Ok(())) => {
+                    self.loads.pop_front();
+                }
+                _ => {
+                    if let Some(front) = self.loads.front_mut() {
+                        *front = load;
+                    }
+                }
+            }
+        }
+        if self.load_sent {
+            return;
+        }
+        // While it is with the task, an empty one stands in its place.
+        let Some(front) = self.loads.front_mut() else {
+            return;
+        };
+        let placeholder = Box::new(Load {
+            version: front.version,
+            entries: Vec::new(),
+            states: Vec::new(),
+            result: None,
+        });
+        let load = std::mem::replace(front, placeholder);
+        match self.client.send_load(load) {
+            Ok(()) => self.load_sent = true,
+            Err(load) => *front = load,
         }
     }
 
@@ -276,9 +591,11 @@ impl Gateway {
         self.write(body, time);
     }
 
-    /// The bus this gateway's link was made for.
+    /// The tool this gateway's link was made for. Its owners' states and
+    /// behaviors are as last saved (Goal 7); everything else is as at
+    /// startup.
     pub fn description(&self) -> &IoDescription {
-        self.client.description()
+        &self.description
     }
 
     pub fn policy(&self) -> &Policy {
@@ -300,6 +617,7 @@ impl Gateway {
     pub fn poll(&mut self) {
         self.snapshot.clone_from(self.client.latest());
         let mut done = Vec::new();
+        let mut applied = Vec::new();
         for outcome in self.client.outcomes() {
             let sent = self.records.iter().rposition(|r| {
                 r.seq == outcome.seq && matches!(r.result, RecordResult::Sent { .. })
@@ -308,7 +626,13 @@ impl Gateway {
                 self.records[n].result = RecordResult::Done(outcome);
                 self.waiting -= 1;
                 done.push(n);
+                if outcome.result == CommandResult::Applied {
+                    applied.push(n);
+                }
             }
+        }
+        for n in applied {
+            self.started(n);
         }
         if self.waiting > 0 {
             let now = self.snapshot.cycle;
@@ -326,6 +650,209 @@ impl Gateway {
         for n in done {
             self.write_record(n);
         }
+        // After the outcomes: a start's entry comes before what the
+        // behavior then did, and names who started it.
+        self.exchange_loads();
+        let events: Vec<BehaviorEvent> = self.client.events().collect();
+        for event in events {
+            self.log_event(event);
+        }
+    }
+
+    /// Record `n` was applied: if it started a behavior, remember whose
+    /// it is.
+    fn started(&mut self, n: usize) {
+        let Some(record) = self.records.get(n) else {
+            return;
+        };
+        if record.command != Some(BEHAVIOR_START) {
+            return;
+        }
+        let Some((owner, _)) = record.target.rsplit_once('.') else {
+            return;
+        };
+        let owners = &self.description.owners;
+        if let Some(o) = owners.iter().position(|o| o.name == owner) {
+            let user = record.user.clone();
+            self.started_by.resize(owners.len(), (None, false));
+            self.started_by[o] = (Some(user), true);
+        }
+    }
+
+    /// Write one behavior event to the log, with names for its numbers.
+    fn log_event(&mut self, e: BehaviorEvent) {
+        let description = &self.description;
+        let Some((o, owner)) = description.owner(e.owner) else {
+            return;
+        };
+        self.started_by
+            .resize(description.owners.len(), (None, false));
+        let behavior_name = |b: BehaviorId| {
+            let name = owner
+                .behaviors
+                .get(usize::from(b.0))
+                .map(|b| b.name.as_str());
+            format!("{}.{}", owner.name, name.unwrap_or("?"))
+        };
+        let node_title = |b: BehaviorId, node: u16| {
+            let behavior = owner.behaviors.get(usize::from(b.0))?;
+            behavior.nodes.get(usize::from(node)).cloned()
+        };
+        let device_name = |d: DeviceId| {
+            description
+                .devices
+                .get(d.index())
+                .map_or_else(|| format!("device {}", d.0), |d| d.name.clone())
+        };
+        let system_name = |s: u16| {
+            description
+                .systems
+                .get(usize::from(s))
+                .map_or_else(|| format!("system {s}"), |s| s.name.clone())
+        };
+        let rejected = |device: DeviceId, reason: RejectReason, interlock: Option<u8>| {
+            let why = interlock
+                .and_then(|k| self.reasons.get(device.index())?.get(usize::from(k)))
+                .map(|reason| format!(": {reason}"))
+                .unwrap_or_default();
+            format!("rejected: {}{why}", reason.text())
+        };
+        // A system behavior the tool started is the tool's starter's.
+        if let EventKind::Started { by_tool, .. } = e.kind {
+            if by_tool {
+                let user = self.started_by.first().and_then(|t| t.0.clone());
+                self.started_by[o] = (user, true);
+            } else {
+                self.started_by[o].1 = true;
+            }
+        }
+        let (user, running) = self.started_by[o].clone();
+        let user = user.filter(|_| running);
+        let mut body = Body::Behavior {
+            event: "",
+            target: owner.name.clone(),
+            behavior: None,
+            node: None,
+            command: None,
+            value: None,
+            result: None,
+            detail: None,
+            cause: None,
+            user,
+            cycle: e.cycle,
+        };
+        if let Body::Behavior {
+            event,
+            target,
+            behavior,
+            node,
+            command,
+            value,
+            result,
+            detail,
+            cause,
+            user,
+            ..
+        } = &mut body
+        {
+            match e.kind {
+                EventKind::Mode(mode) => {
+                    *event = "mode";
+                    *detail = Some(
+                        match mode {
+                            Mode::Manual => "manual",
+                            Mode::Behavior => "behavior",
+                        }
+                        .to_owned(),
+                    );
+                    // A mode is not a behavior's doing.
+                    *user = None;
+                }
+                EventKind::Started {
+                    behavior: b,
+                    by_tool,
+                } => {
+                    *event = "started";
+                    *behavior = Some(behavior_name(b));
+                    *detail = by_tool.then(|| "by the tool".to_owned());
+                }
+                EventKind::Succeeded { behavior: b } => {
+                    *event = "succeeded";
+                    *behavior = Some(behavior_name(b));
+                }
+                EventKind::Failed {
+                    behavior: b,
+                    failure: Failure { node: at, reason },
+                } => {
+                    *event = "failed";
+                    *behavior = Some(behavior_name(b));
+                    *node = node_title(b, at);
+                    *detail = Some(match reason {
+                        FailReason::Node => "the node failed".to_owned(),
+                        FailReason::TimedOut => "timed out".to_owned(),
+                        FailReason::Rejected {
+                            device,
+                            reason,
+                            interlock,
+                        } => format!(
+                            "{} {}",
+                            device_name(device),
+                            rejected(device, reason, interlock)
+                        ),
+                        FailReason::DeviceFault { device } => {
+                            format!("device fault: {}", device_name(device))
+                        }
+                        FailReason::NotStarted { system, reason } => {
+                            format!("{} not started: {}", system_name(system), reason.text())
+                        }
+                        FailReason::Child { system } => {
+                            format!("{}'s behavior failed or was stopped", system_name(system))
+                        }
+                    });
+                }
+                EventKind::Stopped {
+                    behavior: b,
+                    cause: why,
+                } => {
+                    *event = "stopped";
+                    *behavior = Some(behavior_name(b));
+                    *cause = Some(why.text());
+                }
+                EventKind::State(state) => {
+                    *event = "state";
+                    let name = state.and_then(|s| owner.states.get(usize::from(s.0)));
+                    *detail = Some(name.map_or("unknown", String::as_str).to_owned());
+                }
+                EventKind::Command {
+                    behavior: b,
+                    node: at,
+                    device,
+                    command: sent,
+                    rejected: refusal,
+                } => {
+                    *event = "command";
+                    *target = device_name(device);
+                    *behavior = Some(behavior_name(b));
+                    *node = node_title(b, at);
+                    *command = description
+                        .devices
+                        .get(device.index())
+                        .and_then(|d| vc_api::registry::device_command_id(d.kind, sent));
+                    *value = sent.value();
+                    *result = Some(match refusal {
+                        None => "applied".to_owned(),
+                        Some((reason, interlock)) => rejected(device, reason, interlock),
+                    });
+                }
+            }
+        }
+        if matches!(
+            e.kind,
+            EventKind::Succeeded { .. } | EventKind::Failed { .. } | EventKind::Stopped { .. }
+        ) {
+            self.started_by[o].1 = false;
+        }
+        self.write(body, chrono::Local::now());
     }
 
     /// Whether [`Gateway::submit`] would send `command` now, without
@@ -445,9 +972,11 @@ impl Gateway {
         self.records.push_back(record);
     }
 
-    /// The checks, in order: resolve, level, state, interlock. All off
-    /// skips all but the first; the gateway's own requests skip the level
-    /// (`level` false). The tab is recorded, never checked (D61).
+    /// The checks, in order: resolve, level, mode, state, interlock. All
+    /// off skips all but the first; the gateway's own requests skip the
+    /// level (`level` false). The tab is recorded, never checked (D61).
+    /// Each check after the level is what the cyclic task would decide,
+    /// as of the latest snapshot.
     fn decide(
         &self,
         session: &Session,
@@ -458,14 +987,28 @@ impl Gateway {
         if id == CommandId::ALL_OFF {
             return Ok(id);
         }
-        let device = match command {
-            Command::Device { device, .. } | Command::Interlock { device, .. } => Some(*device),
-            _ => None,
+        let description = self.description();
+        let place = match *command {
+            Command::Device { device, .. } | Command::Interlock { device, .. } => {
+                Place::Device(device)
+            }
+            Command::System { system, .. } => Place::Owner(Owner::System(system)),
+            Command::Behavior {
+                owner,
+                behavior,
+                action: BehaviorAction::Start,
+            } => description
+                .owner(owner)
+                .and_then(|(_, o)| o.behaviors.get(usize::from(behavior.0)))
+                .map_or(Place::Owner(owner), |b| Place::Behavior(owner, &b.name)),
+            Command::Behavior { owner, .. } => Place::Owner(owner),
+            _ => Place::None,
         };
-        let needs = self.policy.required(id, device);
+        let needs = self.policy.required_at(id, place);
         if level && session.level() < needs {
             return Err(Denial::Level(needs));
         }
+        self.mode_allows(command)?;
         if let Command::Device { device, command } = command {
             if let Some(status) = self.snapshot.devices.get(device.index())
                 && let Some(reason) = status.refusal(*command)
@@ -477,6 +1020,87 @@ impl Gateway {
             }
         }
         Ok(id)
+    }
+
+    /// The mode check (D75), as the cyclic task makes it.
+    fn mode_allows(&self, command: &Command) -> Result<(), Denial> {
+        let description = self.description();
+        // The status of the system at `system` of the device file, if it
+        // can run behaviors.
+        let status = |system: u16| {
+            let (n, _) = description.owner(Owner::System(system))?;
+            self.snapshot.owners.get(n)
+        };
+        let text = |system: u16, mode: Mode| {
+            let texts = self.modes.get(usize::from(system));
+            texts.map_or("", |t| t[usize::from(mode == Mode::Manual)])
+        };
+        match *command {
+            // In Behavior mode the system's trees command its devices,
+            // and an override stays a decision made in Manual.
+            Command::Device { device, .. } | Command::Interlock { device, .. } => {
+                let system = description
+                    .systems
+                    .iter()
+                    .position(|s| s.devices.contains(&device))
+                    .and_then(|n| u16::try_from(n).ok());
+                if let Some(system) = system
+                    && status(system).is_some_and(|s| s.mode == Mode::Behavior)
+                {
+                    return Err(Denial::Mode(text(system, Mode::Behavior)));
+                }
+            }
+            Command::System {
+                system,
+                mode: Mode::Behavior,
+            } => {
+                let overridden = description
+                    .systems
+                    .get(usize::from(system))
+                    .is_some_and(|s| {
+                        s.devices.iter().any(|d| {
+                            let latch = self.snapshot.interlocks.get(d.index());
+                            latch.is_some_and(|i| i.overridden)
+                        })
+                    });
+                if overridden {
+                    return Err(Denial::Refused("an interlock override is on"));
+                }
+            }
+            Command::Behavior {
+                owner,
+                action: BehaviorAction::Start,
+                ..
+            } => {
+                let running = description
+                    .owner(owner)
+                    .and_then(|(n, _)| self.snapshot.owners.get(n))
+                    .is_some_and(|s| s.run == RunStatus::Running);
+                if let Owner::System(system) = owner
+                    && status(system).is_some_and(|s| s.mode == Mode::Manual)
+                {
+                    return Err(Denial::Mode(text(system, Mode::Manual)));
+                }
+                if running {
+                    return Err(Denial::Refused("a behavior is running"));
+                }
+            }
+            Command::Behavior {
+                owner,
+                action: BehaviorAction::Stop,
+                ..
+            } => {
+                let running = description
+                    .owner(owner)
+                    .and_then(|(n, _)| self.snapshot.owners.get(n))
+                    .is_some_and(|s| s.run == RunStatus::Running);
+                if !running {
+                    return Err(Denial::Refused("no behavior is running"));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// The reason of the first interlock of `device` that blocks `command`

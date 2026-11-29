@@ -401,9 +401,10 @@ fn a_cycle_with_interlocks_does_not_allocate() {
 
 /// The demo tool's systems running their behaviors (Goal 7): a behavior
 /// through its `command` nodes, conditions, and states; one that fails on
-/// an interlock; a stop; the mode switched both ways; "All off"; and the
+/// an interlock; a stop; the mode switched both ways; "All off"; the
 /// tool's own behaviors through their `run` nodes, one to its end and one
-/// stopped.
+/// stopped; every event reported on the ring; and a tree swapped in, with
+/// a swap refused.
 #[test]
 fn a_cycle_with_behaviors_does_not_allocate() {
     use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, RunStatus};
@@ -437,6 +438,26 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         &behaviors,
         100.0,
     );
+    task.set_events(core.take_events().unwrap());
+    // Loads are made here and freed here, outside the cycle: gas_off
+    // (the gas box's second behavior) replaced by a copy of itself.
+    let gas_off = &behaviors.owners[2].behaviors[1];
+    let replacement = |version| {
+        Box::new(vc_api::behavior::Load {
+            version,
+            entries: vec![vc_api::behavior::LoadEntry {
+                owner: Owner::System(1),
+                slot: BehaviorId(1),
+                behavior: Some(Box::new(vc_api::behavior::Behavior {
+                    tree: gas_off.tree.clone(),
+                    ignore_device_faults: false,
+                })),
+            }],
+            states: Vec::new(),
+            result: None,
+        })
+    };
+    let (mut swapped, mut refused, mut events) = (0, 0, 0);
     // Systems 0 and 1 are the chamber and the gas box; each has two
     // behaviors.
     let mode = |system, mode| Command::System { system, mode };
@@ -490,12 +511,25 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         for command in commands {
             client.send(*command).unwrap();
         }
+        // Idle at 1400; gas_off is running at 1610.
+        if cycle == 1400 || cycle == 1610 {
+            client.send_load(replacement(cycle)).unwrap();
+        }
         assert_no_alloc(|| {
+            core.loads(|load| task.load(load));
             core.exchange(|requests, snapshot, mut outcomes| {
                 task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
             });
         });
+        for load in client.loaded() {
+            match load.result {
+                Some(Ok(())) => swapped += 1,
+                _ => refused += 1,
+            }
+        }
+        events += client.events().count();
         let snapshot = client.latest();
+        assert_eq!(snapshot.events_lost, 0);
         for (n, was) in last.iter_mut().enumerate() {
             let now = snapshot.owners[n].run;
             if now != *was {
@@ -517,6 +551,8 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         }
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
+    assert_eq!((swapped, refused), (1, 1), "one load taken, one refused");
+    assert!(events >= 50, "events were reported: {events}");
     assert!(succeeded >= 7, "behaviors ran to their end: {succeeded}");
     assert_eq!(failed, 1, "one failed on the interlock");
     assert_eq!(

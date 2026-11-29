@@ -77,6 +77,14 @@ pub struct IoDescription {
 }
 
 impl IoDescription {
+    /// What `owner` can run, and where it is in [`Snapshot::owners`].
+    pub fn owner(&self, owner: Owner) -> Option<(usize, &OwnerDescription)> {
+        self.owners
+            .iter()
+            .enumerate()
+            .find(|(_, o)| o.owner == owner)
+    }
+
     /// The signal called `name`.
     pub fn signal(&self, name: &str) -> Option<SignalId> {
         let n = self.signals.iter().position(|s| s.name == name)?;
@@ -166,6 +174,10 @@ pub struct Snapshot {
     /// task to switch every output to its safe value. Outputs stay at it
     /// until commanded again.
     pub bus_losses: u64,
+    /// Behavior events dropped because their ring was full or an owner
+    /// reported too many in one cycle, since the task started. The command
+    /// log has a gap there.
+    pub events_lost: u64,
     pub bus: BusState,
     /// One status per device, indexed like [`IoDescription::devices`].
     pub devices: Box<[DeviceStatus]>,

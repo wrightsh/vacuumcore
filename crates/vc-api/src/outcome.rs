@@ -81,6 +81,9 @@ pub enum RejectReason {
     OverrideOn,
     /// A Stop for an owner that is running nothing.
     NotRunning,
+    /// A load would change a behavior that is running, or the states of
+    /// an owner that is running one.
+    BehaviorRunning,
 }
 
 impl RejectReason {
@@ -102,6 +105,7 @@ impl RejectReason {
             RejectReason::Busy => "busy",
             RejectReason::OverrideOn => "an interlock override is on",
             RejectReason::NotRunning => "not running",
+            RejectReason::BehaviorRunning => "the behavior is running",
         }
     }
 }

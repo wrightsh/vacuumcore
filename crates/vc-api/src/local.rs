@@ -2,9 +2,11 @@
 //!
 //! Requests travel to the task through a bounded SPSC ring buffer, and
 //! their outcomes back through another; snapshots through a triple buffer
-//! that always holds the latest one. All are wait-free on both sides and
-//! allocate only in [`link`].
+//! that always holds the latest one; behavior events through a ring of
+//! their own. All are wait-free on both sides and allocate only in
+//! [`link`].
 
+use crate::behavior::{BehaviorEvent, Load};
 use crate::{IoDescription, Outcome, OutcomeSink, Request, Snapshot};
 
 /// The command queue was full; the request was not sent.
@@ -17,6 +19,14 @@ pub struct QueueFull(pub Request);
 /// before outcomes are lost.
 pub const OUTCOMES_PER_COMMAND: usize = 4;
 
+/// Behavior events the ring holds between two reads by the client. A
+/// client that reads once a frame sees a few a cycle at most.
+pub const EVENT_CAPACITY: usize = 1024;
+
+/// Loads in flight each way. A save makes one, and the client takes each
+/// back before it sends many more.
+pub const LOAD_CAPACITY: usize = 8;
+
 /// Create a connected pair for the bus in `description`.
 /// `command_capacity` bounds the number of requests in flight; the outcome
 /// ring holds [`OUTCOMES_PER_COMMAND`] times as many.
@@ -25,17 +35,26 @@ pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, 
     let (out_tx, out_rx) =
         rtrb::RingBuffer::new(command_capacity.saturating_mul(OUTCOMES_PER_COMMAND));
     let (snap_tx, snap_rx) = triple_buffer::triple_buffer(&Snapshot::for_description(&description));
+    let (event_tx, event_rx) = rtrb::RingBuffer::new(EVENT_CAPACITY);
+    let (load_tx, load_rx) = rtrb::RingBuffer::new(LOAD_CAPACITY);
+    let (back_tx, back_rx) = rtrb::RingBuffer::new(LOAD_CAPACITY);
     (
         ClientEnd {
             description,
             commands: cmd_tx,
             outcomes: out_rx,
             snapshots: snap_rx,
+            events: event_rx,
+            loads: load_tx,
+            loaded: back_rx,
         },
         CoreEnd {
             commands: cmd_rx,
             outcomes: out_tx,
             snapshots: snap_tx,
+            events: Some(EventSender(event_tx)),
+            loads: load_rx,
+            loaded: back_tx,
         },
     )
 }
@@ -46,6 +65,9 @@ pub struct ClientEnd {
     commands: rtrb::Producer<Request>,
     outcomes: rtrb::Consumer<Outcome>,
     snapshots: triple_buffer::Output<Snapshot>,
+    events: rtrb::Consumer<BehaviorEvent>,
+    loads: rtrb::Producer<Box<Load>>,
+    loaded: rtrb::Consumer<Box<Load>>,
 }
 
 impl ClientEnd {
@@ -66,6 +88,28 @@ impl ClientEnd {
     /// blocks.
     pub fn outcomes(&mut self) -> impl Iterator<Item = Outcome> + '_ {
         std::iter::from_fn(|| self.outcomes.pop().ok())
+    }
+
+    /// The behavior events reported since the last call, oldest first.
+    /// Never blocks.
+    pub fn events(&mut self) -> impl Iterator<Item = BehaviorEvent> + '_ {
+        std::iter::from_fn(|| self.events.pop().ok())
+    }
+
+    /// Hand `load` to the cyclic task, which applies it whole or not at
+    /// all and sends it back ([`ClientEnd::loaded`]). Given back if the
+    /// ring is full. Never blocks.
+    pub fn send_load(&mut self, load: Box<Load>) -> Result<(), Box<Load>> {
+        self.loads
+            .push(load)
+            .map_err(|rtrb::PushError::Full(load)| load)
+    }
+
+    /// The loads the task has dealt with since the last call, each with
+    /// its result, and holding what it replaced. Dropping them here is
+    /// what frees the old trees, outside the real-time thread.
+    pub fn loaded(&mut self) -> impl Iterator<Item = Box<Load>> + '_ {
+        std::iter::from_fn(|| self.loaded.pop().ok())
     }
 
     /// The most recently published snapshot. Never blocks.
@@ -94,14 +138,51 @@ impl OutcomeSink for Outcomes<'_> {
     }
 }
 
+/// The cyclic task's end of the behavior event ring. The task keeps it
+/// for as long as it runs.
+pub struct EventSender(rtrb::Producer<BehaviorEvent>);
+
+impl EventSender {
+    /// Report `event`; `false` if the ring was full and it was dropped.
+    /// Never blocks or allocates.
+    pub fn push(&mut self, event: BehaviorEvent) -> bool {
+        self.0.push(event).is_ok()
+    }
+}
+
 /// The cyclic-task side.
 pub struct CoreEnd {
     commands: rtrb::Consumer<Request>,
     outcomes: rtrb::Producer<Outcome>,
     snapshots: triple_buffer::Input<Snapshot>,
+    events: Option<EventSender>,
+    loads: rtrb::Consumer<Box<Load>>,
+    loaded: rtrb::Producer<Box<Load>>,
 }
 
 impl CoreEnd {
+    /// Let `apply` deal with each waiting load, between two cycles, and
+    /// send it back. A load is taken only when there is room to send it
+    /// back, so nothing is ever freed here. Never blocks or allocates.
+    pub fn loads(&mut self, mut apply: impl FnMut(&mut Load)) {
+        while self.loaded.slots() > 0 {
+            let Ok(mut load) = self.loads.pop() else {
+                return;
+            };
+            apply(&mut load);
+            // There is room: it was checked, and only this end pushes.
+            if let Err(rtrb::PushError::Full(load)) = self.loaded.push(load) {
+                std::mem::forget(load);
+            }
+        }
+    }
+
+    /// The sending end of the behavior event ring, once: the cyclic task
+    /// takes it when it is made.
+    pub fn take_events(&mut self) -> Option<EventSender> {
+        self.events.take()
+    }
+
     /// One cycle's exchange: `cycle` drains the pending requests, reports
     /// their outcomes, and fills the snapshot in place, and the snapshot is
     /// then published, replacing any the client has not read. Never blocks

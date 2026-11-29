@@ -188,7 +188,14 @@ where
     // starts. The task is dropped on the cyclic thread when the loop ends,
     // including by panic.
     let mut task = CyclicTask::with_behaviors(backend, bus, devices, behaviors, cycle_rate_hz);
+    if let Some(events) = link.take_events() {
+        task.set_events(events);
+    }
     let cycle = move |shutdown: bool, timing: CycleStats| {
+        // A saved behavior is swapped in between two cycles (D79).
+        if !shutdown {
+            link.loads(|load| task.load(load));
+        }
         link.exchange(|requests, snapshot, mut outcomes| {
             if shutdown {
                 task.shutdown_step(timing, snapshot);

@@ -3,13 +3,13 @@
 
 use vc_api::RejectReason;
 use vc_api::behavior::{
-    BehaviorId, Condition, FailReason, Failure, Leaf, Mode, OwnerStatus, RunStatus, StateId,
-    StopCause, Tree,
+    BehaviorId, Condition, EventKind, FailReason, Failure, Leaf, Mode, OwnerStatus, RunStatus,
+    StateId, StopCause, Tree,
 };
 use vc_bt::{LeafTick, Leaves, NodeId, Run, Status};
 use vc_device::BusTime;
 
-use crate::{System, failure_of};
+use crate::{Behavior, Events, Slots, System, failure_of, set_state};
 
 /// The tool as an owner. It has no mode and no devices: it can always be
 /// started, and a `run` node fails on a system that is in Manual.
@@ -17,7 +17,9 @@ use crate::{System, failure_of};
 pub struct Tool {
     /// How many states it declares.
     states: u8,
-    behaviors: Box<[Tree]>,
+    behaviors: Slots,
+    /// The load that filled the slot of the behavior running or last run.
+    run_version: u32,
     /// For each system of the device file, its place among the systems
     /// handed to [`tick`](Self::tick), if it can run behaviors.
     slots: Box<[Option<usize>]>,
@@ -29,6 +31,7 @@ pub struct Tool {
     stopped_by: Option<StopCause>,
     failure: Option<Failure>,
     run: Box<Run>,
+    events: Events,
 }
 
 impl Tool {
@@ -39,7 +42,16 @@ impl Tool {
     pub fn new(states: usize, behaviors: Vec<Tree>, slots: &[Option<usize>]) -> Self {
         Tool {
             states: u8::try_from(states).unwrap_or(u8::MAX),
-            behaviors: behaviors.into(),
+            behaviors: Slots::new(
+                behaviors
+                    .into_iter()
+                    .map(|tree| Behavior {
+                        tree,
+                        ignore_device_faults: false,
+                    })
+                    .collect(),
+            ),
+            run_version: 0,
             slots: slots.into(),
             state: None,
             status: RunStatus::Idle,
@@ -48,7 +60,14 @@ impl Tool {
             stopped_by: None,
             failure: None,
             run: Box::new(Run::new()),
+            events: Events::new(),
         }
+    }
+
+    /// Hand what happened since the last call to `take`, oldest first;
+    /// how many events did not fit and were lost. Call it once a cycle.
+    pub fn drain_events(&mut self, take: impl FnMut(EventKind)) -> u32 {
+        self.events.drain(take)
     }
 
     /// `None`: `unknown`.
@@ -68,18 +87,23 @@ impl Tool {
     /// behavior the tool does not have. Its first tick is the next
     /// [`tick`](Self::tick). The state is not changed (D74).
     pub fn start(&mut self, behavior: BehaviorId, now: BusTime) -> Result<(), RejectReason> {
-        if usize::from(behavior.0) >= self.behaviors.len() {
+        if self.behaviors.get(behavior).is_none() {
             return Err(RejectReason::UnknownTarget);
         }
         if self.is_running() {
             return Err(RejectReason::Busy);
         }
         self.run.start();
+        self.run_version = self.behaviors.version(behavior);
         self.status = RunStatus::Running;
         self.behavior = Some(behavior);
         self.started = now;
         self.stopped_by = None;
         self.failure = None;
+        self.events.push(EventKind::Started {
+            behavior,
+            by_tool: false,
+        });
         Ok(())
     }
 
@@ -99,7 +123,7 @@ impl Tool {
     /// records that cause and not the tool's stopping.
     pub fn release(&mut self, cause: StopCause, systems: &mut [System]) {
         self.halt(cause, systems);
-        self.state = None;
+        set_state(&mut self.state, None, &mut self.events);
     }
 
     fn halt(&mut self, cause: StopCause, systems: &mut [System]) {
@@ -108,20 +132,25 @@ impl Tool {
         }
         if let Some(tree) = self
             .behavior
-            .and_then(|b| self.behaviors.get(usize::from(b.0)))
+            .and_then(|b| self.behaviors.get(b))
+            .map(|b| &b.tree)
         {
             let mut leaves = ToolLeaves {
                 systems,
                 slots: &self.slots,
                 states: self.states,
                 state: &mut self.state,
+                events: &mut self.events,
                 failure: None,
             };
             self.run.halt(tree, &mut leaves);
         }
+        set_state(&mut self.state, None, &mut self.events);
         self.status = RunStatus::Stopped;
         self.stopped_by = Some(cause);
-        self.state = None;
+        if let Some(behavior) = self.behavior {
+            self.events.push(EventKind::Stopped { behavior, cause });
+        }
     }
 
     /// One cycle: tick the running behavior. Call it every cycle, before
@@ -133,7 +162,8 @@ impl Tool {
         }
         let Some(tree) = self
             .behavior
-            .and_then(|b| self.behaviors.get(usize::from(b.0)))
+            .and_then(|b| self.behaviors.get(b))
+            .map(|b| &b.tree)
         else {
             return;
         };
@@ -142,17 +172,26 @@ impl Tool {
             slots: &self.slots,
             states: self.states,
             state: &mut self.state,
+            events: &mut self.events,
             failure: None,
         };
         let status = self.run.tick(tree, &mut leaves, now);
         let reported = leaves.failure;
+        let Some(behavior) = self.behavior else {
+            return;
+        };
         match status {
             Status::Running => {}
-            Status::Success => self.status = RunStatus::Succeeded,
+            Status::Success => {
+                self.status = RunStatus::Succeeded;
+                self.events.push(EventKind::Succeeded { behavior });
+            }
             Status::Failure => {
+                let failure = failure_of(&self.run, tree, reported);
+                set_state(&mut self.state, None, &mut self.events);
                 self.status = RunStatus::Failed;
-                self.failure = Some(failure_of(&self.run, tree, reported));
-                self.state = None;
+                self.failure = Some(failure);
+                self.events.push(EventKind::Failed { behavior, failure });
             }
         }
     }
@@ -166,7 +205,25 @@ impl Tool {
         status.started = self.started;
         status.stopped_by = self.stopped_by;
         status.failure = self.failure;
+        status.version = self.run_version;
         status.nodes = *self.run.statuses();
+    }
+
+    /// As [`System::can_load`].
+    pub fn can_load(&self, slot: BehaviorId, states: bool) -> bool {
+        self.behaviors.has_slot(slot)
+            && !(self.is_running() && (states || self.behavior == Some(slot)))
+    }
+
+    /// As [`System::load`].
+    pub fn load(&mut self, slot: BehaviorId, behavior: &mut Option<Box<Behavior>>, version: u32) {
+        self.behaviors.swap(slot, behavior, version);
+    }
+
+    /// As [`System::set_states`].
+    pub fn set_states(&mut self, states: u8) {
+        self.states = states;
+        set_state(&mut self.state, None, &mut self.events);
     }
 }
 
@@ -176,6 +233,7 @@ struct ToolLeaves<'a> {
     slots: &'a [Option<usize>],
     states: u8,
     state: &'a mut Option<StateId>,
+    events: &'a mut Events,
     /// Why a leaf failed in this tick, with its node.
     failure: Option<Failure>,
 }
@@ -216,7 +274,7 @@ impl Leaves<Leaf, Condition> for ToolLeaves<'_> {
                 if state.0 >= self.states {
                     return self.fail(node, FailReason::Node);
                 }
-                *self.state = Some(state);
+                set_state(self.state, Some(state), self.events);
                 Status::Success
             }
             Leaf::Run { system, behavior } => {

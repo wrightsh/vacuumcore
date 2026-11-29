@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use vc_api::CommandResult::{Applied, Rejected};
 use vc_api::behavior::{
-    BehaviorAction, BehaviorId, FailReason, Failure, Mode, Owner, OwnerStatus, RunStatus, StopCause,
+    Behavior, BehaviorAction, BehaviorId, EventKind, FailReason, Failure, Leaf, Load, LoadEntry,
+    Mode, Owner, OwnerStatus, RunStatus, StateId, StopCause, Tree,
 };
 use vc_api::{
     BusState, Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceStatus,
@@ -1505,4 +1506,203 @@ fn a_lost_bus_stops_the_tool_and_nothing_restarts() {
     r.steps(200);
     assert_eq!(r.owner("tool").run, RunStatus::Stopped, "nothing restarts");
     assert_eq!(r.owner("chamber").mode, Mode::Manual);
+}
+
+// Loading a tree while the task runs, and the event ring.
+
+/// A one-node behavior that sets state `state`.
+fn sets(state: u8) -> Option<Box<Behavior>> {
+    let tree = Tree::build(vc_bt::Spec::Leaf(Leaf::SetState(StateId(state)))).unwrap();
+    Some(Box::new(Behavior {
+        tree,
+        ignore_device_faults: false,
+    }))
+}
+
+fn load_of(owner: Owner, slot: u8, behavior: Option<Box<Behavior>>, version: u32) -> Load {
+    Load {
+        version,
+        entries: vec![LoadEntry {
+            owner,
+            slot: BehaviorId(slot),
+            behavior,
+        }],
+        states: Vec::new(),
+        result: None,
+    }
+}
+
+#[test]
+fn a_tree_is_swapped_while_idle_and_refused_while_running() {
+    let mut r = rig();
+    r.behavior_mode();
+    let chamber = Owner::System(r.system("chamber"));
+    let hold = r.behavior_id("chamber", "hold");
+    let claim = r.behavior_id("chamber", "claim");
+    assert_eq!(r.start("chamber", "hold"), Applied);
+    assert_eq!(r.owner("chamber").version, 0, "there since startup");
+
+    // Over the one that is running: refused, and nothing changes.
+    let mut load = load_of(chamber, hold.0, sets(0), 7);
+    r.task.load(&mut load);
+    assert_eq!(load.result, Some(Err(RejectReason::BehaviorRunning)));
+    assert!(
+        load.entries[0].behavior.is_some(),
+        "it keeps what it brought"
+    );
+    r.steps(3);
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+
+    // A load is whole or nothing: one entry over the running behavior
+    // refuses the other too.
+    let mut both = load_of(chamber, claim.0, sets(0), 8);
+    both.entries.push(LoadEntry {
+        owner: chamber,
+        slot: hold,
+        behavior: sets(0),
+    });
+    r.task.load(&mut both);
+    assert_eq!(both.result, Some(Err(RejectReason::BehaviorRunning)));
+
+    // Over another slot while one runs: taken. `claim` set high_vacuum;
+    // it now sets vented.
+    let mut load = load_of(chamber, claim.0, sets(0), 9);
+    r.task.load(&mut load);
+    assert_eq!(load.result, Some(Ok(())));
+    assert!(
+        load.entries[0].behavior.is_some(),
+        "what was there comes back"
+    );
+    assert_eq!(r.stop("chamber"), Applied);
+    assert_eq!(r.start("chamber", "claim"), Applied);
+    assert_eq!(r.state("chamber"), Some("vented"));
+    assert_eq!(r.owner("chamber").version, 9);
+
+    // An empty slot filled, and a filled one emptied.
+    let mut load = load_of(chamber, 20, sets(1), 10);
+    r.task.load(&mut load);
+    assert_eq!(load.result, Some(Ok(())));
+    assert!(load.entries[0].behavior.is_none(), "nothing was there");
+    let start = |behavior| Command::Behavior {
+        owner: chamber,
+        behavior: BehaviorId(behavior),
+        action: BehaviorAction::Start,
+    };
+    assert_eq!(r.command(start(20)), Applied);
+    assert_eq!(r.state("chamber"), Some("holding"));
+    let mut load = load_of(chamber, 20, None, 11);
+    r.task.load(&mut load);
+    assert_eq!(load.result, Some(Ok(())));
+    assert_eq!(r.command(start(20)), Rejected(RejectReason::UnknownTarget));
+
+    // No such owner, or no such slot.
+    let mut load = load_of(Owner::System(9), 0, sets(0), 12);
+    r.task.load(&mut load);
+    assert_eq!(load.result, Some(Err(RejectReason::UnknownTarget)));
+    let mut load = load_of(chamber, 200, sets(0), 13);
+    r.task.load(&mut load);
+    assert_eq!(load.result, Some(Err(RejectReason::BehaviorRunning)));
+}
+
+#[test]
+fn a_change_of_states_needs_the_owner_idle_and_forgets_the_state() {
+    let mut r = rig();
+    r.behavior_mode();
+    let chamber = Owner::System(r.system("chamber"));
+    assert_eq!(r.start("chamber", "hold"), Applied);
+    let states = |count| Load {
+        version: 1,
+        entries: Vec::new(),
+        states: vec![(chamber, count)],
+        result: None,
+    };
+    let mut load = states(1);
+    r.task.load(&mut load);
+    assert_eq!(load.result, Some(Err(RejectReason::BehaviorRunning)));
+
+    assert_eq!(r.stop("chamber"), Applied);
+    assert_eq!(r.start("chamber", "claim"), Applied);
+    assert_eq!(r.state("chamber"), Some("high_vacuum"));
+    let mut load = states(1);
+    r.task.load(&mut load);
+    assert_eq!(load.result, Some(Ok(())));
+    r.step(&[]);
+    assert_eq!(r.state("chamber"), None);
+    // `claim` sets the third state; there is now one.
+    assert_eq!(r.start("chamber", "claim"), Applied);
+    assert_eq!(r.owner("chamber").run, RunStatus::Failed);
+}
+
+#[test]
+fn the_task_reports_what_each_owner_did() {
+    let mut r = tooled();
+    let description = r.description.clone();
+    let (_client, mut core) = vc_api::local::link(description, 4);
+    r.task.set_events(core.take_events().unwrap());
+    let mut client = _client;
+    assert_eq!(r.start("tool", "claim_chamber"), Applied);
+    assert_eq!(r.finish("tool", 10), RunStatus::Succeeded);
+    let events: Vec<_> = client.events().collect();
+    let chamber = Owner::System(r.system("chamber"));
+    let kinds = |owner| -> Vec<EventKind> {
+        let of = events.iter().filter(|e| e.owner == owner);
+        of.map(|e| e.kind).collect()
+    };
+    let claim_chamber = r.behavior_id("tool", "claim_chamber");
+    let claim = r.behavior_id("chamber", "claim");
+    assert_eq!(
+        kinds(Owner::Tool),
+        [
+            EventKind::Started {
+                behavior: claim_chamber,
+                by_tool: false
+            },
+            EventKind::State(Some(StateId(1))),
+            EventKind::State(Some(StateId(2))),
+            EventKind::Succeeded {
+                behavior: claim_chamber
+            },
+        ]
+    );
+    assert_eq!(
+        kinds(chamber),
+        [
+            EventKind::Started {
+                behavior: claim,
+                by_tool: true
+            },
+            EventKind::State(Some(StateId(2))),
+            EventKind::Succeeded { behavior: claim },
+        ]
+    );
+    // In one cycle the tool comes first; cycles do not go backwards.
+    assert!(events.windows(2).all(|w| w[0].cycle <= w[1].cycle));
+    assert_eq!(r.snap.events_lost, 0);
+}
+
+#[test]
+fn a_full_event_ring_drops_and_counts() {
+    let mut r = rig();
+    let (mut client, mut core) = vc_api::local::link(r.description.clone(), 4);
+    r.task.set_events(core.take_events().unwrap());
+    // Nobody reads: every mode change is one event.
+    let changes = u64::try_from(vc_api::local::EVENT_CAPACITY).unwrap() + 10;
+    for n in 0..changes {
+        let mode = if n % 2 == 0 {
+            Mode::Behavior
+        } else {
+            Mode::Manual
+        };
+        assert_eq!(r.mode("chamber", mode), Applied);
+    }
+    assert_eq!(r.snap.events_lost, 10);
+    assert_eq!(
+        client.events().count(),
+        vc_api::local::EVENT_CAPACITY,
+        "the oldest are kept"
+    );
+    // With room again, events flow and the count stays.
+    assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
+    assert_eq!(client.events().count(), 1);
+    assert_eq!(r.snap.events_lost, 10);
 }
