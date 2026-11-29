@@ -1,6 +1,6 @@
 # Goal 7 — System and tool behavior trees
 
-Status: current; steps 7.1 to 7.9 done, 7.10 next. Written 2026-11-28 (D71, D72). The
+Status: current; steps 7.1 to 7.10 done, 7.11 next. Written 2026-11-28 (D71, D72). The
 design was gone through with the user the same day and is settled as D73
 to D82; the table under "Settled in step 7.1" says which decision holds
 each choice.
@@ -61,7 +61,9 @@ No new terminals. The bench runs as the small tool of Goal 4 step 4.11
 (`configs/bench-tool-devices.toml`: valve, gauge, MFC, turbo pump), given
 one declared system, `bench`, and a behaviors directory
 `configs/bench-behaviors/`. The other sides of the devices are played from
-relays and loopbacks as in Goals 4 and 6.
+relays and loopbacks as in Goals 4 and 6. A second valve, `v2` on
+`do.ch5`, has no switches and takes its travel time, so a behavior can
+cycle it with nobody playing switches (D86).
 
 ## Design for this goal
 
@@ -731,7 +733,7 @@ checked for contrast on the panel colours), `color.behavior.link`,
 - [x] **7.9 Behaviors tab: editing.** Drafts, the palette, the fields,
   problems on nodes, undo, Save, New, Duplicate, Rename, Delete, states.
   *Check:* the application tests for editing; checked on screen.
-- [ ] **7.10 `vc-bench` and the bench files.** The system rows in the
+- [x] **7.10 `vc-bench` and the bench files.** The system rows in the
   panel; `configs/bench-behaviors/`; a bench test that runs a behavior on
   the real bus.
   *Check:* the panel test; the bench test compiles and passes on the

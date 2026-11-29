@@ -1184,6 +1184,39 @@ step 7.9:
   field had. Dragging the number applies as it goes. At the user's
   request after trying it on screen.
 
+**D86 (2026-11-29) — The bench's behaviors and its system rows.** As
+built in Goal 7 step 7.10.
+
+- `vc-bench` shows a Systems section above the devices: a row per system
+  (and for the tool, only when it has behaviors) with the mode and its
+  switch, the state, the behavior running or last run and how it ended
+  (`exercise: Failed at Open v2: …`), a picker, Start behavior, and Stop
+  behavior. Every control is enabled by the gateway's check, with its
+  reason on hover, as on the device rows. The buttons say "behavior"
+  because a turbo pump's row has Start and Stop of its own. No canvas:
+  that is the operator application's Behaviors tab, so the operator's
+  Maintenance tab, which draws the same panel, leaves the section out.
+- The bench tool (`configs/bench-tool-devices.toml`) gains a second
+  valve, `v2` on `do.ch5`, with no switches: it takes its 300 ms travel
+  time. A behavior can then cycle a valve with nobody at the bench to
+  play its switches, which the 30-minute timing run with a behavior
+  (Goal 7 acceptance) needs. `v1` stays as it was, and its closed switch
+  must still be played on (`do.ch3`), or `v1` faults on its startup close
+  and the fault fails every behavior of the system (D76). The simulated
+  bench (`configs/bench-mfc.toml`) gains the two wires of the valve test,
+  `do.ch2` to `di.ch2` and `do.ch3` to `di.ch3`, so the switches are
+  played there as on the real bench.
+- `configs/bench-behaviors/bench.json` has three behaviors: `exercise`
+  (v2 open, 100 sccm, half a second, flow off and v2 closed), `cycle`
+  (forever: v2 open with 100 sccm, a second, v2 closed with 200 sccm, a
+  second), and `rest` (flow off, v2 closed). Its states are `stopped`,
+  `exercising`, and `cycling`. Both files are built in as
+  `vc_config::BENCH_TOOL_DEVICES` and `BENCH_BEHAVIORS` for the tests.
+- The bench test of a behavior (`apps/vc-bench/tests/bench_behavior.rs`)
+  is one test body over any backend: it runs with every `cargo test` on
+  the simulator, and on the real bus with `--features igh -- --ignored`,
+  unlike the earlier bench tests, which run only on the real bus.
+
 ## Open
 
 - **Q4 — API transport for Goal 11.** Unix socket with a compact binary

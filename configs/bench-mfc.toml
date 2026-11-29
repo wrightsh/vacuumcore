@@ -66,6 +66,16 @@ name = "relay"
 from = "do.ch1"
 to = "di.ch1"
 
+# The two extra wires of the valve test (Goal 3 step 3.7), which play
+# v1's switches in configs/bench-tool-devices.toml.
+[[sim.link]]
+from = "do.ch2"
+to = "di.ch2"
+
+[[sim.link]]
+from = "do.ch3"
+to = "di.ch3"
+
 [[sim.link]]
 from = "relay.ch1"
 to = "di.ch5"

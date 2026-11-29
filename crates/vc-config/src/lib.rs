@@ -66,6 +66,16 @@ pub const BENCH_RF_DEVICES: &str = include_str!("../../../configs/bench-rf-devic
 pub const BENCH_INTERLOCK_DEVICES: &str =
     include_str!("../../../configs/bench-interlock-devices.toml");
 
+/// The bench as a small tool (Goal 4 step 4.11), on [`BENCH_MFC_CONFIG`]:
+/// one system, `bench`, with two valves, a gauge, an MFC, and a turbo pump.
+pub const BENCH_TOOL_DEVICES: &str = include_str!("../../../configs/bench-tool-devices.toml");
+/// The bench system's behaviors (Goal 7), as `(owner, text)` like
+/// [`DEMO_BEHAVIORS`].
+pub const BENCH_BEHAVIORS: [(&str, &str); 1] = [(
+    "bench",
+    include_str!("../../../configs/bench-behaviors/bench.json"),
+)];
+
 /// The demo tool, which runs on the simulator with no other files.
 pub const DEMO_BUS: &str = include_str!("../../../configs/demo-tool/bus.toml");
 pub const DEMO_DEVICES: &str = include_str!("../../../configs/demo-tool/devices.toml");

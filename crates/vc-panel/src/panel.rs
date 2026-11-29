@@ -10,6 +10,7 @@ use egui::{
     self, Align, Button, CollapsingHeader, Color32, DragValue, Grid, Layout, Response, RichText,
     ScrollArea, Sense, Slider, Ui, Vec2, WidgetInfo,
 };
+use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, OwnerStatus, RunStatus};
 use vc_api::{
     BusState, Command, DeviceId, Direction, InterlockAction, IoDescription, OutputMode,
     SignalDescription, SignalId, SignalKind, SlaveState, Snapshot, toggle,
@@ -46,6 +47,9 @@ pub struct Panel {
     access: Access,
     /// The device whose interlock override waits for a second click.
     confirm_override: Option<usize>,
+    /// The behavior picked in each owner's row, indexed like
+    /// [`IoDescription::owners`].
+    picked: Vec<usize>,
 }
 
 /// Why each command the panel can send is not allowed now; `None` where
@@ -64,6 +68,19 @@ struct Access {
     set_digital: Vec<Option<String>>,
     toggle: Vec<Option<String>>,
     set_analog: Vec<Option<String>>,
+    /// Per owner (Goal 7).
+    owners: Vec<OwnerAccess>,
+}
+
+/// Why each command of an owner's row is not allowed now.
+#[derive(Debug, Default)]
+struct OwnerAccess {
+    /// To Manual, then to Behavior. Both `None` for the tool, which has no
+    /// mode.
+    mode: [Option<String>; 2],
+    /// Start, per behavior.
+    start: Vec<Option<String>>,
+    stop: Option<String>,
 }
 
 impl Access {
@@ -87,6 +104,7 @@ impl Panel {
     pub fn new(description: IoDescription, cycle_rate_hz: f64) -> Self {
         let signals = description.signals.len();
         let devices = description.devices.len();
+        let owners = description.owners.len();
         let snapshot = Snapshot::for_description(&description);
         let mut by_slave = vec![Vec::new(); description.slaves.len()];
         for (n, signal) in description.signals.iter().enumerate() {
@@ -106,6 +124,7 @@ impl Panel {
             outbox: Vec::new(),
             access: Access::default(),
             confirm_override: None,
+            picked: vec![0; owners],
         }
     }
 
@@ -182,6 +201,27 @@ impl Panel {
                     })
                 })
                 .collect(),
+            owners: d
+                .owners
+                .iter()
+                .map(|o| {
+                    let behavior = |b: usize, action| Command::Behavior {
+                        owner: o.owner,
+                        behavior: BehaviorId(u8::try_from(b).unwrap_or(u8::MAX)),
+                        action,
+                    };
+                    OwnerAccess {
+                        mode: [Mode::Manual, Mode::Behavior].map(|mode| match o.owner {
+                            Owner::System(system) => check(&Command::System { system, mode }),
+                            Owner::Tool => None,
+                        }),
+                        start: (0..o.behaviors.len())
+                            .map(|b| check(&behavior(b, BehaviorAction::Start)))
+                            .collect(),
+                        stop: check(&behavior(0, BehaviorAction::Stop)),
+                    }
+                })
+                .collect(),
         };
     }
 
@@ -244,7 +284,7 @@ impl Panel {
             self.set_notice("cyclic thread stopped; outputs are off");
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, backend_label));
-        egui::CentralPanel::default().show(ui, |ui| self.body(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.body_with(ui, true));
         self.flush(gateway, session, None);
 
         // Repaint at display rate; the snapshot changes every cycle.
@@ -253,11 +293,21 @@ impl Panel {
 
     /// The "All off" button, the Devices section, and a group per slave.
     pub fn body(&mut self, ui: &mut Ui) {
+        self.body_with(ui, false);
+    }
+
+    /// [`body`](Self::body), with the Systems section above the devices
+    /// when `systems` is set: `vc-bench` shows it, the operator
+    /// application has its Behaviors tab instead.
+    fn body_with(&mut self, ui: &mut Ui, systems: bool) {
         if ui.button("All off").clicked() {
             self.all_off();
         }
         ui.add_space(4.0);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            if systems {
+                self.systems_section(ui);
+            }
             self.devices_section(ui);
             for slave in 0..self.by_slave.len() {
                 self.slave(ui, slave);
@@ -423,6 +473,199 @@ impl Panel {
         for (device, action) in latches {
             self.send(Command::Interlock { device, action });
         }
+    }
+}
+
+impl Panel {
+    /// One row per owner with behaviors (Goal 7): its mode with the
+    /// switch, its state, the behavior running or last run and how it
+    /// stands, a picker, Start behavior, and Stop behavior (the device
+    /// rows have Start and Stop of their own). No canvas: that is the operator
+    /// application's Behaviors tab.
+    fn systems_section(&mut self, ui: &mut Ui) {
+        let d = &self.description;
+        let shown: Vec<usize> = (0..d.owners.len())
+            .filter(|n| {
+                let o = &d.owners[*n];
+                matches!(o.owner, Owner::System(_)) || !o.behaviors.is_empty()
+            })
+            .collect();
+        if shown.is_empty() {
+            return;
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new("Systems").heading());
+        let mut asked = Vec::new();
+        grid(
+            ui,
+            ("systems", 0),
+            &["System", "Mode", "State", "Behavior", "Run"],
+            |ui| {
+                for n in shown {
+                    let (d, access) = (&self.description, &self.access);
+                    let owner = &d.owners[n];
+                    let status = self.snapshot.owners.get(n).copied().unwrap_or_default();
+                    let mine = access.owners.get(n);
+                    let title = owner_title(d, n);
+                    ui.label(&title);
+                    match owner.owner {
+                        Owner::System(system) => {
+                            ui.horizontal(|ui| {
+                                for (k, (label, mode)) in [
+                                    ("Manual mode", Mode::Manual),
+                                    ("Behavior mode", Mode::Behavior),
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    let on = status.mode == mode;
+                                    let reason = mine.and_then(|a| a.mode[k].clone());
+                                    let enabled = !on && reason.is_none();
+                                    let mut response =
+                                        ui.add_enabled(enabled, Button::selectable(on, label));
+                                    if let Some(reason) = &reason
+                                        && !on
+                                    {
+                                        response = response.on_disabled_hover_text(reason);
+                                    }
+                                    if response.clicked() {
+                                        asked.push(Command::System { system, mode });
+                                    }
+                                }
+                            });
+                        }
+                        Owner::Tool => {
+                            ui.label("—");
+                        }
+                    }
+                    let state = status
+                        .state
+                        .and_then(|s| owner.states.get(usize::from(s.0)))
+                        .map_or(vc_api::behavior::UNKNOWN, String::as_str);
+                    ui.label(state);
+                    let run = run_text(d, n, &status);
+                    match status.run {
+                        RunStatus::Failed => ui.colored_label(ui.visuals().error_fg_color, run),
+                        _ => ui.label(run),
+                    };
+                    ui.horizontal(|ui| {
+                        let Some(picked) = self.picked.get_mut(n) else {
+                            return;
+                        };
+                        let name = |b: &vc_api::behavior::BehaviorDescription| {
+                            b.title.clone().unwrap_or_else(|| b.name.clone())
+                        };
+                        let shown = owner.behaviors.get(*picked).map(name).unwrap_or_default();
+                        let label = ui.label("behavior");
+                        egui::ComboBox::from_id_salt(("behavior picker", n))
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                for (b, behavior) in owner.behaviors.iter().enumerate() {
+                                    ui.selectable_value(picked, b, name(behavior));
+                                }
+                            })
+                            .response
+                            .labelled_by(label.id);
+                        let behavior = BehaviorId(u8::try_from(*picked).unwrap_or(u8::MAX));
+                        let start_reason = match mine {
+                            Some(a) => a.start.get(*picked).cloned().flatten(),
+                            None => (status.run == RunStatus::Running)
+                                .then(|| "a behavior is running".to_owned()),
+                        };
+                        let start_reason = start_reason.or_else(|| {
+                            owner
+                                .behaviors
+                                .is_empty()
+                                .then(|| "no behaviors".to_owned())
+                        });
+                        let response =
+                            ui.add_enabled(start_reason.is_none(), Button::new("Start behavior"));
+                        let response = match &start_reason {
+                            Some(r) => response.on_disabled_hover_text(r),
+                            None => response,
+                        };
+                        if response.clicked() {
+                            asked.push(Command::Behavior {
+                                owner: owner.owner,
+                                behavior,
+                                action: BehaviorAction::Start,
+                            });
+                        }
+                        let stop_reason = match mine {
+                            Some(a) => a.stop.clone(),
+                            None => (status.run != RunStatus::Running)
+                                .then(|| "no behavior is running".to_owned()),
+                        };
+                        let response =
+                            ui.add_enabled(stop_reason.is_none(), Button::new("Stop behavior"));
+                        let response = match &stop_reason {
+                            Some(r) => response.on_disabled_hover_text(r),
+                            None => response,
+                        };
+                        if response.clicked() {
+                            asked.push(Command::Behavior {
+                                owner: owner.owner,
+                                behavior: status.behavior.unwrap_or(behavior),
+                                action: BehaviorAction::Stop,
+                            });
+                        }
+                    });
+                    ui.end_row();
+                }
+            },
+        );
+        for command in asked {
+            self.send(command);
+        }
+    }
+}
+
+/// `Tool`, or the system's title.
+fn owner_title(description: &IoDescription, n: usize) -> String {
+    let Some(owner) = description.owners.get(n) else {
+        return String::new();
+    };
+    match owner.owner {
+        Owner::Tool => "Tool".to_owned(),
+        Owner::System(s) => description
+            .systems
+            .get(usize::from(s))
+            .map_or_else(|| owner.name.clone(), |s| s.title.clone()),
+    }
+}
+
+/// The behavior owner `n` is running or last ran, and how it stands:
+/// `exercise: Running`, `exercise: Failed at Open v2: …`,
+/// `cycle: Stopped (stop)`; `—` when nothing has run.
+fn run_text(description: &IoDescription, n: usize, status: &OwnerStatus) -> String {
+    let Some(owner) = description.owners.get(n) else {
+        return String::new();
+    };
+    let Some(behavior) = status
+        .behavior
+        .and_then(|b| owner.behaviors.get(usize::from(b.0)))
+    else {
+        return "—".to_owned();
+    };
+    let name = &behavior.name;
+    match status.run {
+        RunStatus::Idle => "—".to_owned(),
+        RunStatus::Running => format!("{name}: Running"),
+        RunStatus::Succeeded => format!("{name}: Succeeded"),
+        RunStatus::Stopped => match status.stopped_by {
+            Some(cause) => format!("{name}: Stopped ({})", cause.text()),
+            None => format!("{name}: Stopped"),
+        },
+        RunStatus::Failed => match status.failure {
+            Some(failure) => {
+                let why = vc_gateway::log::failure_text(description, failure.reason);
+                match behavior.nodes.get(usize::from(failure.node)) {
+                    Some(node) => format!("{name}: Failed at {node}: {why}"),
+                    None => format!("{name}: Failed: {why}"),
+                }
+            }
+            None => format!("{name}: Failed"),
+        },
     }
 }
 
@@ -1686,6 +1929,116 @@ mod tests {
             .collect();
         assert_eq!(ids, [Some("mfc.set_flow")], "{records:?}");
         assert_eq!(h.state().snapshot.rejected_commands, 0);
+    }
+
+    /// The bench as a small tool with its behaviors (Goal 7).
+    fn systems_harness() -> Harness<'static, BenchApp> {
+        let catalogue = Catalogue::builtin().unwrap();
+        let bus = resolve("bench-mfc.toml", vc_config::BENCH_MFC_CONFIG, &catalogue).unwrap();
+        let devices =
+            vc_config::resolve_devices("devices.toml", vc_config::BENCH_TOOL_DEVICES, &bus)
+                .unwrap();
+        let sources: Vec<_> = vc_config::BENCH_BEHAVIORS
+            .iter()
+            .map(|(owner, text)| vc_config::BehaviorSource {
+                owner,
+                file: owner,
+                text,
+            })
+            .collect();
+        let behaviors = vc_config::resolve_behaviors(&sources, &devices, &bus).unwrap();
+        let description = vc_io::describe_tool(&bus, &devices, &behaviors);
+        let (client, core) = local::link(description, 64);
+        // v1's closed switch held on, as the bench plays it from do.ch3:
+        // otherwise v1 times out closing and its fault fails every
+        // behavior of the system (D76).
+        let mut sim = SimBackend::new(&bus, true);
+        sim.force_input(bus.signal("di.ch3").unwrap(), Some(1));
+        let runner = vc_rt::spawn_with_behaviors(
+            sim,
+            &bus,
+            &devices,
+            &behaviors,
+            core,
+            RunnerConfig::for_bus(&bus),
+        )
+        .unwrap();
+        let app = BenchApp::new(client, Some(runner), "sim".into(), RATE_HZ);
+        Harness::builder()
+            .with_size(Vec2::new(1600.0, 2000.0))
+            .build_ui_state(|ui, app: &mut BenchApp| app.show(ui), app)
+    }
+
+    fn bench_status(s: &Snapshot) -> OwnerStatus {
+        // The tool comes first, then the bench system.
+        s.owners.get(1).copied().unwrap_or_default()
+    }
+
+    /// The behavior the picker shows.
+    fn picker(h: &Harness<'static, BenchApp>) -> Option<String> {
+        h.get_by_role_and_label(egui::Role::ComboBox, "behavior")
+            .accesskit_node()
+            .value()
+    }
+
+    #[test]
+    fn a_system_row_switches_mode_and_starts_and_stops_a_behavior() {
+        let mut h = systems_harness();
+        settle(&mut h, |s| s.cycle > 0);
+        h.get_by_label("Systems");
+        h.get_by_label("Bench");
+        state_label(&h, "unknown");
+        // The tool has no behaviors on the bench: no row of its own.
+        assert!(h.query_by_label("Tool").is_none());
+        // In Manual the system runs nothing.
+        assert!(button(&h, "Start behavior").accesskit_node().is_disabled());
+        assert!(button(&h, "Stop behavior").accesskit_node().is_disabled());
+        assert!(
+            h.get_all_by_label("Open")
+                .all(|b| !b.accesskit_node().is_disabled())
+        );
+
+        h.get_by_label("Behavior mode").click();
+        settle(&mut h, |s| bench_status(s).mode == Mode::Behavior);
+        // In Behavior people's device commands are refused.
+        assert!(
+            h.get_all_by_label("Open")
+                .all(|b| b.accesskit_node().is_disabled())
+        );
+        assert!(!button(&h, "Start behavior").accesskit_node().is_disabled());
+
+        // The first behavior is picked: Exercise once.
+        assert_eq!(picker(&h).as_deref(), Some("Exercise once"));
+        button(&h, "Start behavior").click();
+        settle(&mut h, |s| bench_status(s).run == RunStatus::Running);
+        h.get_by_label("exercise: Running");
+        assert!(!button(&h, "Stop behavior").accesskit_node().is_disabled());
+        settle(&mut h, |s| bench_status(s).run == RunStatus::Succeeded);
+        h.get_by_label("exercise: Succeeded");
+        state_label(&h, "stopped");
+
+        // Pick the other one and stop it while it runs.
+        h.get_by_role_and_label(egui::Role::ComboBox, "behavior")
+            .click();
+        h.step();
+        h.step();
+        h.get_by_label("Cycle forever").click();
+        h.step();
+        h.step();
+        assert_eq!(picker(&h).as_deref(), Some("Cycle forever"));
+        button(&h, "Start behavior").click();
+        settle(&mut h, |s| bench_status(s).run == RunStatus::Running);
+        state_label(&h, "cycling");
+        button(&h, "Stop behavior").click();
+        settle(&mut h, |s| bench_status(s).run == RunStatus::Stopped);
+        h.get_by_label("cycle: Stopped (stop)");
+
+        h.get_by_label("Manual mode").click();
+        settle(&mut h, |s| bench_status(s).mode == Mode::Manual);
+        assert!(
+            h.get_all_by_label("Open")
+                .all(|b| !b.accesskit_node().is_disabled())
+        );
     }
 
     /// The demo tool's interlocks in the device rows: what does not hold,

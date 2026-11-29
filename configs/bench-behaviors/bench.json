@@ -1,0 +1,79 @@
+{
+  "states": ["stopped", "exercising", "cycling"],
+  "behaviors": [
+    {
+      "name": "exercise",
+      "title": "Exercise once",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "exercising" },
+          { "kind": "command", "title": "Open v2",
+            "commands": [
+              { "device": "v2", "command": "valve.open", "until": "open" }
+            ],
+            "timeout_ms": 2000 },
+          { "kind": "command", "title": "Flow 100 sccm",
+            "commands": [
+              { "device": "mfc1", "command": "mfc.set_flow", "value": 100.0, "until": "controlling" }
+            ],
+            "timeout_ms": 5000 },
+          { "kind": "wait", "ms": 500 },
+          { "kind": "command", "title": "Flow off and close v2",
+            "commands": [
+              { "device": "mfc1", "command": "mfc.set_flow", "value": 0.0, "until": "idle" },
+              { "device": "v2", "command": "valve.close", "until": "closed" }
+            ],
+            "timeout_ms": 5000 },
+          { "kind": "set_state", "state": "stopped" }
+        ]
+      }
+    },
+    {
+      "name": "cycle",
+      "title": "Cycle forever",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "cycling" },
+          { "kind": "repeat", "forever": true,
+            "children": [
+              { "kind": "sequence",
+                "children": [
+                  { "kind": "command", "title": "Open v2, flow 100 sccm",
+                    "commands": [
+                      { "device": "v2", "command": "valve.open", "until": "open" },
+                      { "device": "mfc1", "command": "mfc.set_flow", "value": 100.0, "until": "controlling" }
+                    ],
+                    "timeout_ms": 5000 },
+                  { "kind": "wait", "ms": 1000 },
+                  { "kind": "command", "title": "Close v2, flow 200 sccm",
+                    "commands": [
+                      { "device": "v2", "command": "valve.close", "until": "closed" },
+                      { "device": "mfc1", "command": "mfc.set_flow", "value": 200.0, "until": "controlling" }
+                    ],
+                    "timeout_ms": 5000 },
+                  { "kind": "wait", "ms": 1000 }
+                ] }
+            ] }
+        ]
+      }
+    },
+    {
+      "name": "rest",
+      "title": "Flow off, v2 closed",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "command", "title": "Flow off and close v2",
+            "commands": [
+              { "device": "mfc1", "command": "mfc.set_flow", "value": 0.0, "until": "idle" },
+              { "device": "v2", "command": "valve.close", "until": "closed" }
+            ],
+            "timeout_ms": 5000 },
+          { "kind": "set_state", "state": "stopped" }
+        ]
+      }
+    }
+  ]
+}
