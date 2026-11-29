@@ -413,7 +413,13 @@ fn a_cycle_with_behaviors_does_not_allocate() {
     use vc_io::describe_tool;
 
     let catalogue = Catalogue::builtin().unwrap();
-    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).unwrap();
+    // A roughing pump ten times the demo's, so a pump down takes about
+    // 10 s and the schedule below stays short; the timing is not what
+    // this test is about.
+    let fast = DEMO_BUS
+        .replace("pump_speed = 8.0", "pump_speed = 80.0")
+        .replace("conductance = 40.0", "conductance = 400.0");
+    let bus = resolve("bus.toml", &fast, &catalogue).unwrap();
     let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
     let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
         .iter()
@@ -480,8 +486,12 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         let commands: &[Command] = match cycle {
             50 => &[mode(0, Mode::Behavior), mode(1, Mode::Behavior)],
             // Pump down, and the gases on and off again.
-            60 => &[run(0, 0, Start), run(1, 0, Start)],
-            900 => &[run(1, 1, Start)],
+            // The gases go off and stay off until the gate is open: gas
+            // into the shut chamber would hold it above the gate valve's
+            // 0.1 Torr (D89).
+            60 => &[run(0, 0, Start), run(1, 1, Start)],
+            1150 => &[run(1, 0, Start)],
+            1365 => &[run(1, 1, Start)],
             // Stopped part way.
             1500 => &[run(1, 0, Start)],
             1520 => &[run(1, 0, Stop)],

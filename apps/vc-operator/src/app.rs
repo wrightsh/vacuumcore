@@ -167,6 +167,8 @@ pub struct OperatorApp {
     pub pressure: PressureDisplay,
     /// What an MFC's icon shows; saved with the theme choice.
     pub mfc_reading: MfcReading,
+    /// Whether the Manual canvas leaves out device names; saved too.
+    pub hide_device_names: bool,
     notice: Option<String>,
     /// A file dialog open on its own thread, so the screen keeps updating.
     dialog: Option<(DialogPurpose, Receiver<Option<PathBuf>>)>,
@@ -233,6 +235,7 @@ impl OperatorApp {
             settings_path,
             pressure: saved.pressure,
             mfc_reading: saved.mfc_reading,
+            hide_device_names: saved.hide_device_names,
             notice,
             dialog: None,
             users,
@@ -320,6 +323,13 @@ impl OperatorApp {
         self.save_settings();
     }
 
+    /// Show or hide the device names on the Manual canvas and remember it.
+    pub fn select_device_names(&mut self, show: bool) {
+        self.hide_device_names = !show;
+        self.notice = None;
+        self.save_settings();
+    }
+
     fn save_settings(&mut self) {
         let Some(path) = &self.settings_path else {
             return;
@@ -328,6 +338,7 @@ impl OperatorApp {
             theme: Some(self.themes.current_id().to_owned()),
             pressure: self.pressure,
             mfc_reading: self.mfc_reading,
+            hide_device_names: self.hide_device_names,
         };
         if let Err(e) = settings.save(path) {
             self.notice = Some(format!("could not save the settings: {e}"));
@@ -567,6 +578,7 @@ impl OperatorApp {
                     &theme,
                     self.pressure,
                     self.mfc_reading,
+                    !self.hide_device_names,
                     switch,
                 ) {
                     command = Some(asked);
@@ -1038,6 +1050,13 @@ impl OperatorApp {
         if let Some(reading) = picked {
             self.select_mfc_reading(reading);
         }
+
+        ui.separator();
+        ui.label(RichText::new("Device names").strong());
+        let mut show = !self.hide_device_names;
+        if ui.checkbox(&mut show, "Show device names").changed() {
+            self.select_device_names(show);
+        }
     }
 
     fn status_bar(&self, ui: &mut Ui) {
@@ -1289,11 +1308,22 @@ mod tests {
         }
     }
 
+    /// Every valve has settled closed: the first at startup, and those
+    /// with travel times, whose closing the foreline valve's and roughing
+    /// valve's interlocks wait for.
+    fn all_closed(app: &OperatorApp) -> bool {
+        app.snapshot.devices.iter().all(|d| match d {
+            DeviceStatus::Valve(v) => v.state == ValveState::Closed,
+            _ => true,
+        })
+    }
+
     /// The demo tool with `devices` as its device file.
     fn demo_app(devices: &str) -> OperatorApp {
-        // The chamber held at 1 mTorr (3 V): the simulator's vessel starts
-        // at atmosphere, and these tests are not about pumping down.
-        demo_app_forced(devices, &[("ai.ch1.value", 9830)])
+        // The chamber held at 1 mTorr (3 V) and the foreline at 10 mTorr
+        // (4 V): the simulator's chamber starts at atmosphere, and these
+        // tests are not about pumping down.
+        demo_app_forced(devices, &[("ai.ch1.value", 9830), ("ai.ch2.value", 13107)])
     }
 
     /// The same, with inputs held at a raw value.
@@ -1363,9 +1393,7 @@ mod tests {
     #[test]
     fn the_demo_tool_starts_on_the_simulator_with_its_systems() {
         let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
-        settle(&mut h, |a| {
-            a.snapshot.cycle > 0 && valve(a) == Some(ValveState::Closed)
-        });
+        settle(&mut h, |a| a.snapshot.cycle > 0 && all_closed(a));
         h.get_by_label_contains("Tool: demo-tool");
         h.get_by_label("chamber.v_rough Closed");
         h.get_by_label("chamber.v_gate Closed");
@@ -1412,7 +1440,7 @@ mod tests {
         let mut a = demo_app(&text);
         a.select_theme(theme);
         let mut h = harness(a);
-        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        settle(&mut h, all_closed);
         h
     }
 
@@ -1424,7 +1452,7 @@ mod tests {
                 a.select_theme(theme);
                 a
             });
-            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            settle(&mut h, all_closed);
             assert!(
                 h.query_by_role_and_label(egui::Role::Button, "Open")
                     .is_none()
@@ -1463,7 +1491,7 @@ mod tests {
     #[test]
     fn the_selection_survives_a_subtab_change_and_the_canvas_closes_the_tray() {
         let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
-        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        settle(&mut h, all_closed);
         h.get_by_label("chamber.v_gate Closed").click();
         h.step();
         h.step();
@@ -1517,7 +1545,7 @@ mod tests {
             assert!(h.query_by_label_contains("Alarms (").is_none());
 
             button(&h, "Manual").click();
-            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            settle(&mut h, all_closed);
             h.get_by_label("chamber.v_rough Closed");
             assert!(
                 h.query_by_role_and_label(egui::Role::Button, "Reset")
@@ -1560,7 +1588,7 @@ mod tests {
                 .iter()
                 .position(|d| d.name == "gasbox.mfc_ar")
                 .unwrap();
-            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            settle(&mut h, all_closed);
             button(&h, "Gas box").click();
             h.step();
             h.step();
@@ -1608,9 +1636,32 @@ mod tests {
     }
 
     #[test]
+    fn device_names_on_the_canvas_can_be_hidden_and_the_icons_still_work() {
+        let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
+        settle(&mut h, all_closed);
+        assert!(!h.state().hide_device_names, "shown by default");
+        open_settings_at(&mut h, SettingsCategory::ManualCanvas);
+        h.get_by_label("Show device names").click();
+        steps(&mut h, 2);
+        assert!(h.state().hide_device_names);
+        h.state_mut().settings_open = false;
+        steps(&mut h, 2);
+        // The names are only painted; each icon keeps its accessible
+        // label and still opens its tray.
+        h.get_by_label("chamber.g_fore Ok").click();
+        steps(&mut h, 2);
+        h.get_by_label("Pressure gauge");
+        h.get_by_label("10.0 mTorr");
+        open_settings_at(&mut h, SettingsCategory::ManualCanvas);
+        h.get_by_label("Show device names").click();
+        steps(&mut h, 2);
+        assert!(!h.state().hide_device_names);
+    }
+
+    #[test]
     fn the_mfc_canvas_reading_is_a_setting_and_the_tray_keeps_both() {
         let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
-        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        settle(&mut h, all_closed);
         assert_eq!(h.state().mfc_reading, MfcReading::FlowAndSetpoint);
         open_settings_at(&mut h, SettingsCategory::ManualCanvas);
         h.get_by_label("Flow only").click();
@@ -1642,7 +1693,7 @@ mod tests {
             let mut a = demo_app(vc_config::DEMO_DEVICES);
             a.select_theme(theme);
             let mut h = harness(a);
-            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            settle(&mut h, all_closed);
             h.get_by_label("chamber.tmp Stopped").click();
             h.step();
             h.step();
@@ -1680,7 +1731,7 @@ mod tests {
             let mut a = demo_app(vc_config::DEMO_DEVICES);
             a.select_theme(theme);
             let mut h = harness(a);
-            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            settle(&mut h, all_closed);
             h.get_by_label("chamber.rf Off").click();
             h.step();
             h.step();
@@ -1730,7 +1781,7 @@ mod tests {
             let mut a = demo_app(vc_config::DEMO_DEVICES);
             a.select_theme(theme);
             let mut h = harness(a);
-            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            settle(&mut h, all_closed);
             h.get_by_label("chamber.g_chamber Ok").click();
             h.step();
             h.step();
@@ -1748,7 +1799,7 @@ mod tests {
     #[test]
     fn the_pressure_setting_changes_every_reading() {
         let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
-        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        settle(&mut h, all_closed);
         h.get_by_label("chamber.g_chamber Ok").click();
         h.step();
         h.step();
@@ -1772,7 +1823,7 @@ mod tests {
         // 10 V is 1e4 Torr, above the gauge's 1000.
         let forced = [("ai.ch1.value", 32767)];
         let mut h = harness(demo_app_forced(vc_config::DEMO_DEVICES, &forced));
-        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        settle(&mut h, all_closed);
         h.get_by_label("chamber.g_chamber OverRange").click();
         h.step();
         h.step();
@@ -1783,7 +1834,7 @@ mod tests {
         // is an alarm with no Reset.
         let forced = [("ai.ch1.error", 1)];
         let mut h = harness(demo_app_forced(vc_config::DEMO_DEVICES, &forced));
-        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        settle(&mut h, all_closed);
         h.get_by_label("chamber.g_chamber Invalid").click();
         h.step();
         h.step();
@@ -1857,7 +1908,7 @@ mod tests {
         a.select_theme(theme);
         a.log_in(session);
         let mut h = harness(a);
-        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        settle(&mut h, all_closed);
         h
     }
 
@@ -1915,7 +1966,7 @@ mod tests {
             let mut a = demo_app(&text);
             a.select_theme(theme);
             let mut h = harness(a);
-            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            settle(&mut h, all_closed);
             // Fault the valve as admin, then look at it as process.
             h.get_by_label("chamber.v_rough Closed").click();
             steps(&mut h, 2);
@@ -2013,7 +2064,7 @@ mod tests {
             .set_password(vc_api::Level::Service, "service-pass")
             .unwrap();
         let mut h = harness(a);
-        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        settle(&mut h, all_closed);
 
         log_in_with(&mut h, "service", "wrong-password");
         h.get_by_label("wrong name or password");
@@ -2044,7 +2095,7 @@ mod tests {
             .set_idle_logout(vc_api::Level::Operator, IdleLogout::Minutes(2))
             .unwrap();
         let mut h = harness(a);
-        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        settle(&mut h, all_closed);
 
         // Service never logs out, however long it sits.
         h.state_mut().log_in(Session::login(vc_api::Level::Service));
@@ -2171,7 +2222,7 @@ mod tests {
             a.select_theme(theme);
             a.log_out();
             let mut h = harness(a);
-            settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+            settle(&mut h, all_closed);
             // A denied Open as Viewer, then as Service an applied one.
             h.get_by_label("chamber.v_rough Closed").click();
             steps(&mut h, 2);
@@ -2245,7 +2296,7 @@ mod tests {
             );
         }
         let mut h = harness(a);
-        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        settle(&mut h, all_closed);
         button(&h, "Datalog").click();
         steps(&mut h, 3);
         let over_table = button(&h, "Commands").rect().center() + egui::Vec2::Y * 200.0;
@@ -2302,7 +2353,7 @@ mod tests {
         a.gateway
             .set_log(vc_gateway::CommandLog::start(&dir).unwrap());
         let mut h = harness(a);
-        settle(&mut h, |a| valve(a) == Some(ValveState::Closed));
+        settle(&mut h, all_closed);
         button(&h, "Datalog").click();
         steps(&mut h, 3);
         h.state_mut().datalog.filters.day = Some(day);
@@ -2337,6 +2388,7 @@ mod tests {
         open_settings_at(&mut h, SettingsCategory::ManualCanvas);
         h.get_by_label("Pressure");
         h.get_by_label("MFC on the canvas");
+        h.get_by_label("Show device names");
         assert!(h.query_by_label("Reload themes").is_none());
     }
 
@@ -2705,7 +2757,7 @@ mod tests {
             h.get_by_label("pump_down Idle");
             h.get_by_label("vent Idle");
             h.get_by_label("pump_down tree");
-            h.get_by_label("Wait for 0.1 Torr wait_until idle");
+            h.get_by_label("Wait for 0.05 Torr wait_until idle");
             assert!(!is_disabled(&button(&h, "Behavior mode")));
             // Another behavior of the list is drawn when clicked.
             h.get_by_label("vent Idle").click();
@@ -2725,7 +2777,7 @@ mod tests {
         let mut h = demo_as(Session::login(vc_api::Level::Service), "dark");
         // Pump down: the turbo pump takes 6 s of bus time to reach speed,
         // long enough to see the behavior running on any machine. (The
-        // gauge is held at 1 mTorr, so the wait for 0.1 Torr passes.) A
+        // gauge is held at 1 mTorr, so the wait for 0.05 Torr passes.) A
         // short behavior can start and end between two frames.
         open_behaviors(&mut h, "Chamber");
         // In Manual it cannot start.
@@ -2739,12 +2791,13 @@ mod tests {
         assert!(!is_disabled(&button(&h, "Start")));
         assert!(is_disabled(&button(&h, "Stop")));
         button(&h, "Start").click();
-        // The turbo pump's node is index 5: the root, set_state, two
-        // valves, the wait, then it.
+        // The turbo pump's node is index 7: the root, set_state, the
+        // three valves closed, roughing open, the wait, roughing closed,
+        // the foreline open, then it.
         settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             let status = owner_status(a, "chamber");
             status.run != vc_api::behavior::RunStatus::Idle
-                && status.nodes[5] != vc_bt::NodeStatus::Idle
+                && status.nodes[7] != vc_bt::NodeStatus::Idle
         });
         h.get_by_label("pump_down Running");
         h.get_by_label("Chamber running");
@@ -2752,7 +2805,9 @@ mod tests {
         assert!(!is_disabled(&button(&h, "Stop")));
         // The nodes before it have succeeded; it runs; the last waits.
         h.get_by_label("Open roughing valve command success");
-        h.get_by_label("Wait for 0.1 Torr wait_until success");
+        h.get_by_label("Wait for 0.05 Torr wait_until success");
+        h.get_by_label("Open foreline valve command success");
+        h.get_by_label("Open gate valve command idle");
         h.get_by_label("Set state high_vacuum set_state idle");
         h.get_by_label("Start turbo pump command running").click();
         steps(&mut h, 3);
@@ -2763,6 +2818,7 @@ mod tests {
         h.get_by_label("pump_down Succeeded");
         h.get_by_label("State: high_vacuum");
         h.get_by_label("Start turbo pump command success");
+        h.get_by_label("Open gate valve command success");
         h.get_by_label("Set state high_vacuum set_state success");
         h.get_by_label("tmp turbo.start until at_speed: reached");
         assert!(h.query_by_label("Chamber running").is_none());
@@ -2840,7 +2896,7 @@ mod tests {
             let mut h = demo_as(Session::nobody(), theme);
             open_behaviors(&mut h, "Chamber");
             h.get_by_label("pump_down Idle");
-            h.get_by_label("Close vent valve command idle");
+            h.get_by_label("Close vent, gate, and foreline valves command idle");
             for label in ["Start", "Behavior mode"] {
                 assert!(is_disabled(&button(&h, label)), "{label}");
             }

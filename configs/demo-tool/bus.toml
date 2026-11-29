@@ -84,7 +84,8 @@ name = "di_rf"
 [slave.signal."ch5"]
 name = "arm_home"
 
-# The hydrogen valve's output (ch1) and the vent valve's (ch2), on a
+# The hydrogen valve's output (ch1), the vent valve's (ch2), and the
+# foreline valve's (ch3), on a
 # terminal of their own at the end of the bus, so do.ch8 stays free for
 # the raw I/O on the Maintenance tab.
 [[slave]]
@@ -92,22 +93,53 @@ position = 9
 type = "EL2008"
 name = "do_h2"
 
-# Simulator only: the chamber as a vessel. It starts at atmosphere. Its
-# pressure falls a decade a second towards 1 mTorr while the roughing
-# valve's output (do.ch1) is on, and rises two decades a second towards
-# 760 Torr while the vent valve's (do_h2.ch2) is on. The gauge puts out
-# 6 V at 1 Torr and 1 V per decade, as the device file reads it. Hold the
-# reading with --sim-force ai.ch1.value=<raw>, where 32767 is 10 V.
-[[sim.vessel]]
+# Simulator only: the chamber and its foreline (D89), both starting at
+# atmosphere. The roughing pump always runs and pumps the foreline; the
+# roughing valve (do.ch1) joins the foreline to the chamber; the turbo
+# (do.ch5) pumps the chamber into the foreline while the gate (do.ch2) and
+# the foreline valve (do_h2.ch3) are open, once spun up, at most
+# 2 Torr·l/s, and not with the foreline at 1 Torr or more. The vent valve
+# (do_h2.ch2), a small leak, and each gas line while its valve is open come
+# into the chamber. Pressures are in Torr, volumes in litres, speeds and
+# conductances in l/s, the leak in Torr·l/s. Roughing takes about 30 s to
+# 0.1 Torr; the base is about 1e-5 Torr; venting takes about 13 s.
+#
+# Both gauges put out 6 V at 1 Torr and 1 V per decade, as the device file
+# reads them. Hold a reading with --sim-force ai.ch1.value=<raw> (the
+# chamber) or ai.ch2.value=<raw> (the foreline), where 32767 is 10 V.
+[[sim.chamber]]
 gauge = "ai.ch1.value"
-pump = "do.ch1"
-vent = "do_h2.ch2"
 volts_per_decade = 1.0
 offset_v = 6.0
-base = 1e-3
+volume_l = 20.0
 atmosphere = 760.0
-pump_decades_per_s = 1.0
-vent_decades_per_s = 2.0
+leak = 2.5e-3
+vent = { valve = "do_h2.ch2", conductance = 4.0 }
+rough = { valve = "do.ch1", conductance = 40.0 }
+
+[sim.chamber.foreline]
+gauge = "ai.ch2.value"
+volts_per_decade = 1.0
+offset_v = 6.0
+volume_l = 2.0
+pump_speed = 8.0
+pump_base = 0.02
+
+[sim.chamber.turbo]
+pump = "do.ch5"
+gate = "do.ch2"
+fore = "do_h2.ch3"
+speed = 250.0
+max_foreline = 1.0
+max_throughput = 2.0
+
+[[sim.chamber.gas]]
+flow = "ai_mfc.ar_flow"
+valve = "do.ch3"
+
+[[sim.chamber.gas]]
+flow = "ai_mfc.o2_flow"
+valve = "do.ch4"
 
 # Simulator only: each valve with switches is an actuator. The oxygen and
 # hydrogen valves (do.ch4, do_h2.ch1) have no switches, so they need no model.

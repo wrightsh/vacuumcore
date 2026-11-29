@@ -1,6 +1,6 @@
 # Goal 7 — System and tool behavior trees
 
-Status: current; steps 7.1 to 7.12 done, optional 7.13 or acceptance next. Written 2026-11-28 (D71, D72). The
+Status: current; steps 7.1 to 7.13 done, acceptance next. Written 2026-11-28 (D71, D72). The
 design was gone through with the user the same day and is settled as D73
 to D82; the table under "Settled in step 7.1" says which decision holds
 each choice.
@@ -85,11 +85,13 @@ crates/vc-rt            + owners in the task, ticked before the devices; the
 crates/vc-gateway       + the mode check, the behavior library (load, save,
                           hand to the task), events into the command log,
                           access.toml scopes
-crates/vc-io            + the simulator's vessel model
+crates/vc-io            + the simulator's vessel model (a chamber with a
+                          foreline from step 7.13)
 crates/vc-panel         + a row per system: mode, state, behavior (vc-bench)
 apps/vc-operator        + the Behaviors tab; the mode on the Manual tab
 crates/vc-theme, themes + tokens for the tree canvas
-configs/demo-tool       + behaviors/, chamber.v_vent, the vessel
+configs/demo-tool       + behaviors/, chamber.v_vent, the vessel (7.13:
+                          the chamber, v_fore, g_fore)
 ```
 
 `vc-bt` depends only on `vc-device` (for bus time). It knows the
@@ -642,7 +644,7 @@ checked for contrast on the panel colours), `color.behavior.link`,
   per second. Without it the demo gauge is a fixed value (D40) and a pump
   down cannot be shown. `--sim-force` still holds the input.
 - The vessel is the simple model. Optional step 7.13 replaces it with a
-  physical one (D80).
+  physical one (D80); as built there, `[[sim.chamber]]` (D89).
 - As built (step 7.7): keys `gauge`, `pump`, `vent`, `volts_per_decade`,
   `offset_v` (the gauge's log output, as the device file reads it),
   `base`, `atmosphere`, `pump_decades_per_s`, `vent_decades_per_s`, and
@@ -749,13 +751,51 @@ checked for contrast on the panel colours), `color.behavior.link`,
   *Check:* the acceptance criteria below. All passed but timing, where
   the run with a behavior was 11 µs over the run without, 152 against
   141 µs with 0 overruns, accepted by the user (D88).
-- [ ] **7.13 (optional) A physical chamber in the simulator.** In place
+- [x] **7.13 (optional) A physical chamber in the simulator.** In place
   of the vessel's fixed rates: a chamber volume, a backing pump and a
   turbo pump each with a pumping speed and a base pressure, a vent line,
   and one MFC, so a simulated pump down and a gas flow behave like the
   real thing (D80). The details are settled with the user when this step
   is reached. The goal can be accepted without it.
-  *Check:* written when the step is designed.
+  Settled with the user on 2026-11-29 (D89):
+  - **`[[sim.chamber]]` replaces `[[sim.vessel]]`.** Two volumes, the
+    chamber and its foreline, each with a log gauge. The roughing pump
+    (always running in the simulator) pumps the foreline; `v_rough`
+    joins the foreline to the chamber; the turbo pumps from the chamber
+    into the foreline while the gate and the foreline valve are open, by
+    how far it has spun up, at most 2 Torr·l/s, and not at all with the
+    foreline at 1 Torr or more. The vent, a leak, and each gas line (an MFC's readback, while
+    its gas valve's output is on; every MFC listed) come into the
+    chamber. Each cycle is one implicit step of the two pressures:
+    bounded work, no allocation. A valve is known by its output, as
+    before.
+  - **Demo-fast numbers:** a 20 l chamber, a 2 l foreline, roughing
+    8 l/s to 0.02 Torr, the turbo 250 l/s; about 30 s to 0.1 Torr, a base
+    near 1e-5 Torr, 50 sccm of argon at a few mTorr, about 13 s to vent.
+    As built: 29.5 s to 0.1 Torr, a base of 1.0e-5 Torr, 50 sccm of
+    argon at 2.5 mTorr, 12.7 s to 700 Torr.
+  - **The demo tool** gains `v_fore` (the foreline valve, between the
+    turbo and the roughing pump, with travel times) and `g_fore` (the
+    foreline gauge). Interlocks: the turbo starts only with the foreline
+    below 1 Torr; `v_rough` opens only with `v_fore` closed, and `v_fore`
+    only with `v_rough` closed.
+  - **Behaviors:** `pump_down` closes the vent, the gate, and `v_fore`;
+    opens `v_rough` and waits for 0.05 Torr; closes `v_rough`, opens
+    `v_fore`, starts the turbo until at speed, and opens the gate.
+    `vent` turns RF off, closes the gate, stops the turbo, closes
+    `v_rough` and `v_fore`, and opens the vent. The wait is 0.05 Torr,
+    not 0.1: the leak and the valves' travel take the chamber a little
+    up while the turbo spins up behind the shut gate, and the gate opens
+    only below 0.1 Torr.
+  - **The Manual tab's chamber** is redrawn: the turbo below the
+    chamber through the gate, `v_fore` below the turbo, the foreline and
+    its gauge below that, and the roughing pump, a labelled shape, at the
+    bottom; `v_rough` on a line from the foreline up to the chamber.
+  *Check:* simulator tests of the model (roughing, the turbo, the
+  foreline limit, gas, venting, a forced gauge); the demo tool's
+  `tool.prepare` end to end on it; the Manual tab looked at by the user.
+  Done 2026-11-29, looked at by the user, with a setting to hide device
+  names on the canvas added at the user's request (D90).
 
 ## Acceptance criteria
 

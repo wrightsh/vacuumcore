@@ -87,6 +87,7 @@ impl Manual {
         theme: &Theme,
         pressure: vc_panel::PressureDisplay,
         mfc_reading: MfcReading,
+        names: bool,
         switch: impl FnOnce(&mut Ui, usize) -> Option<Command>,
     ) -> Option<Command> {
         if description.systems.is_empty() {
@@ -189,14 +190,23 @@ impl Manual {
             } else if response.hovered() {
                 icons::paint_hover(&painter, hit, theme);
             }
-            let short = info.name.rsplit('.').next().unwrap_or(&info.name);
-            let name = painter.text(
-                center + Vec2::Y * (size / 2.0 + theme.space.xs),
-                Align2::CENTER_TOP,
-                short,
-                FontId::proportional(theme.font.small),
-                theme.color.viewport.label,
-            );
+            // The name under the icon, unless the setting hides it; a
+            // reading below goes under the name, or under the icon.
+            let under = center + Vec2::Y * (size / 2.0 + theme.space.xs);
+            let below = if names {
+                let short = info.name.rsplit('.').next().unwrap_or(&info.name);
+                painter
+                    .text(
+                        under,
+                        Align2::CENTER_TOP,
+                        short,
+                        FontId::proportional(theme.font.small),
+                        theme.color.viewport.label,
+                    )
+                    .center_bottom()
+            } else {
+                under
+            };
             let reading = match mfc_reading {
                 MfcReading::FlowOnly => vc_panel::flow_text(status, &info.unit),
                 MfcReading::FlowAndSetpoint => None,
@@ -212,7 +222,7 @@ impl Manual {
                         center - Vec2::Y * (size / 2.0 + theme.space.xs),
                         Align2::CENTER_BOTTOM,
                     ),
-                    ValueSide::Below => (name.center_bottom(), Align2::CENTER_TOP),
+                    ValueSide::Below => (below, Align2::CENTER_TOP),
                 };
                 painter.text(
                     at,

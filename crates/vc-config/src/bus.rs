@@ -113,30 +113,85 @@ pub struct SimRf {
     pub lag_ms: u32,
 }
 
-/// Simulator model of a vessel with a pressure gauge on an analog input
-/// (Goal 7, D80). The pressure falls towards `base` while the pump
-/// valve's output is on and rises towards `atmosphere` while the vent
-/// valve's output is on, each at a rate in decades per second; with both
-/// on it rises, and with neither it holds. The gauge puts out
-/// `offset_v` volts at a pressure of 1 and `volts_per_decade` more for
-/// each decade above, as a log gauge device reads it. Pressures are in
-/// the gauge's unit. Indices are into [`ResolvedBus::signals`].
-///
-/// This is the simple model: it knows a valve by its output, not by how
-/// far it has travelled, and one rate each way.
+/// A log gauge the simulator drives: `offset_v` volts at a pressure of 1
+/// and `volts_per_decade` more for each decade above, as a log gauge
+/// device reads it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SimVessel {
-    pub gauge: usize,
-    pub pump: usize,
-    pub vent: usize,
+pub struct SimLogGauge {
+    /// Index into [`ResolvedBus::signals`]: an analog input.
+    pub input: usize,
     pub volts_per_decade: f32,
     pub offset_v: f32,
-    pub base: f32,
+}
+
+/// A line with a valve, known by its output: a conductance in l/s while
+/// the output is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimLine {
+    /// Index into [`ResolvedBus::signals`]: a digital output.
+    pub valve: usize,
+    pub conductance: f32,
+}
+
+/// The chamber's foreline: its own volume and gauge, pumped by the
+/// roughing pump, which always runs in the simulator.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimForeline {
+    pub gauge: SimLogGauge,
+    pub volume_l: f32,
+    /// The roughing pump's speed in l/s and its base pressure.
+    pub pump_speed: f32,
+    pub pump_base: f32,
+}
+
+/// The turbo pump: it pumps from the chamber into the foreline at `speed`
+/// l/s, scaled by how far it has spun up, while the gate and foreline
+/// valves' outputs are both on and the foreline is below `max_foreline`.
+/// It moves at most `max_throughput` Torr·l/s, so it cannot empty a
+/// chamber at atmosphere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimTurbo {
+    /// Index into [`ResolvedBus::sim_pumps`]: the spin.
+    pub pump: usize,
+    /// Indices into [`ResolvedBus::signals`]: digital outputs.
+    pub gate: usize,
+    pub fore: usize,
+    pub speed: f32,
+    pub max_foreline: f32,
+    pub max_throughput: f32,
+}
+
+/// A gas line into the chamber: the flow an MFC reads back, in sccm,
+/// while the gas valve's output is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimGas {
+    /// Indices into [`ResolvedBus::signals`]: an analog input scaled in
+    /// sccm, and a digital output.
+    pub flow: usize,
+    pub valve: usize,
+}
+
+/// Simulator model of a vacuum chamber (Goal 7 step 7.13, D89): the
+/// chamber and its foreline, two volumes whose pressures follow the
+/// pumps, the valves, the vent, a leak, and the gas lines. Pressures are
+/// in Torr and volumes in litres; a valve is known by its output, not by
+/// how far it has travelled.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimChamber {
+    pub gauge: SimLogGauge,
+    pub volume_l: f32,
     pub atmosphere: f32,
-    /// The pressure at startup.
+    /// Both pressures at startup.
     pub start: f32,
-    pub pump_decades_per_s: f32,
-    pub vent_decades_per_s: f32,
+    /// Torr·l/s into the chamber at all times.
+    pub leak: f32,
+    /// From atmosphere into the chamber.
+    pub vent: SimLine,
+    /// Between the chamber and the foreline.
+    pub rough: SimLine,
+    pub foreline: SimForeline,
+    pub turbo: SimTurbo,
+    pub gas: Vec<SimGas>,
 }
 
 /// Simulator only: an input with no model behind it reads this raw value.
@@ -159,7 +214,7 @@ pub struct ResolvedBus {
     pub sim_actuators: Vec<SimActuator>,
     pub sim_pumps: Vec<SimPump>,
     pub sim_rf: Vec<SimRf>,
-    pub sim_vessels: Vec<SimVessel>,
+    pub sim_chambers: Vec<SimChamber>,
     pub sim_inputs: Vec<SimInput>,
 }
 
@@ -178,7 +233,10 @@ impl ResolvedBus {
             || self.sim_rf.iter().any(|g| {
                 g.forward == signal || g.reflected == Some(signal) || g.rf_status == Some(signal)
             })
-            || self.sim_vessels.iter().any(|v| v.gauge == signal)
+            || self
+                .sim_chambers
+                .iter()
+                .any(|c| c.gauge.input == signal || c.foreline.gauge.input == signal)
     }
 
     /// Index of the signal called `name`.
@@ -234,25 +292,64 @@ struct RawSim {
     #[serde(default)]
     rf: Vec<RawRf>,
     #[serde(default)]
-    vessel: Vec<RawVessel>,
+    chamber: Vec<RawChamber>,
     #[serde(default)]
     input: Vec<RawSimInput>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawVessel {
+struct RawChamber {
     gauge: String,
-    pump: String,
-    vent: String,
     volts_per_decade: f32,
     offset_v: f32,
-    base: f32,
+    volume_l: f32,
     atmosphere: f32,
     /// Atmosphere when left out.
     start: Option<f32>,
-    pump_decades_per_s: f32,
-    vent_decades_per_s: f32,
+    leak: f32,
+    vent: RawLine,
+    rough: RawLine,
+    foreline: RawForeline,
+    turbo: RawTurbo,
+    #[serde(default)]
+    gas: Vec<RawGas>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLine {
+    valve: String,
+    conductance: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawForeline {
+    gauge: String,
+    volts_per_decade: f32,
+    offset_v: f32,
+    volume_l: f32,
+    pump_speed: f32,
+    pump_base: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTurbo {
+    pump: String,
+    gate: String,
+    fore: String,
+    speed: f32,
+    max_foreline: f32,
+    max_throughput: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGas {
+    flow: String,
+    valve: String,
 }
 
 #[derive(Deserialize)]
@@ -347,7 +444,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         sim_actuators: Vec::new(),
         sim_pumps: Vec::new(),
         sim_rf: Vec::new(),
-        sim_vessels: Vec::new(),
+        sim_chambers: Vec::new(),
         sim_inputs: Vec::new(),
     };
 
@@ -647,65 +744,9 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         });
     }
 
-    for v in raw.sim.vessel {
-        let at = format!("sim vessel on `{}`", v.gauge);
-        let find = |key: &str, name: &str, dir: Direction, kind: SignalKind| {
-            let idx = bus
-                .signal(name)
-                .ok_or_else(|| format!("{at}: `{key}`: there is no signal `{name}`"))?;
-            let sig = &bus.signals[idx];
-            if sig.kind() != kind || sig.direction != dir {
-                let want = match kind {
-                    SignalKind::Digital => "a digital output",
-                    SignalKind::Analog => "an analog input",
-                };
-                return Err(format!("{at}: `{key}`: `{name}` must be {want}"));
-            }
-            Ok(idx)
-        };
-        let gauge = find("gauge", &v.gauge, Direction::Input, SignalKind::Analog)?;
-        let pump = find("pump", &v.pump, Direction::Output, SignalKind::Digital)?;
-        let vent = find("vent", &v.vent, Direction::Output, SignalKind::Digital)?;
-        if pump == vent {
-            return Err(format!("{at}: `pump` and `vent` must differ"));
-        }
-        let positive = |key: &str, value: f32| {
-            if value.is_finite() && value > 0.0 {
-                Ok(value)
-            } else {
-                Err(format!("{at}: `{key}` must be more than 0"))
-            }
-        };
-        let base = positive("base", v.base)?;
-        let atmosphere = positive("atmosphere", v.atmosphere)?;
-        if base >= atmosphere {
-            return Err(format!("{at}: `base` must be below `atmosphere`"));
-        }
-        let start = positive("start", v.start.unwrap_or(atmosphere))?;
-        if !(base..=atmosphere).contains(&start) {
-            return Err(format!("{at}: `start` must be from `base` to `atmosphere`"));
-        }
-        if !v.offset_v.is_finite() {
-            return Err(format!("{at}: `offset_v` must be a number"));
-        }
-        if bus.driven(gauge) {
-            return Err(format!(
-                "{at}: `{}` already has a source",
-                bus.signals[gauge].name
-            ));
-        }
-        bus.sim_vessels.push(SimVessel {
-            gauge,
-            pump,
-            vent,
-            volts_per_decade: positive("volts_per_decade", v.volts_per_decade)?,
-            offset_v: v.offset_v,
-            base,
-            atmosphere,
-            start,
-            pump_decades_per_s: positive("pump_decades_per_s", v.pump_decades_per_s)?,
-            vent_decades_per_s: positive("vent_decades_per_s", v.vent_decades_per_s)?,
-        });
+    for c in raw.sim.chamber {
+        let chamber = resolve_chamber(&bus, c)?;
+        bus.sim_chambers.push(chamber);
     }
 
     for i in raw.sim.input {
@@ -728,6 +769,128 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
     }
 
     Ok(bus)
+}
+
+/// One `[[sim.chamber]]`, checked against the bus as resolved so far.
+fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, String> {
+    let at = format!("sim chamber on `{}`", c.gauge);
+    let find = |key: &str, name: &str, dir: Direction, kind: SignalKind| {
+        let idx = bus
+            .signal(name)
+            .ok_or_else(|| format!("{at}: `{key}`: there is no signal `{name}`"))?;
+        let sig = &bus.signals[idx];
+        if sig.kind() != kind || sig.direction != dir {
+            let want = match kind {
+                SignalKind::Digital => "a digital output",
+                SignalKind::Analog => "an analog input",
+            };
+            return Err(format!("{at}: `{key}`: `{name}` must be {want}"));
+        }
+        Ok(idx)
+    };
+    let output = |key: &str, name: &str| find(key, name, Direction::Output, SignalKind::Digital);
+    let positive = |key: &str, value: f32| {
+        if value.is_finite() && value > 0.0 {
+            Ok(value)
+        } else {
+            Err(format!("{at}: `{key}` must be more than 0"))
+        }
+    };
+    let gauge = |key: &str, name: &str, volts_per_decade: f32, offset_v: f32| {
+        let input = find(key, name, Direction::Input, SignalKind::Analog)?;
+        if bus.driven(input) {
+            return Err(format!("{at}: `{key}`: `{name}` already has a source"));
+        }
+        if !offset_v.is_finite() {
+            return Err(format!("{at}: `{key}`'s `offset_v` must be a number"));
+        }
+        Ok(SimLogGauge {
+            input,
+            volts_per_decade: positive("volts_per_decade", volts_per_decade)?,
+            offset_v,
+        })
+    };
+    let line = |key: &str, l: &RawLine| {
+        Ok::<_, String>(SimLine {
+            valve: output(&format!("{key}.valve"), &l.valve)?,
+            conductance: positive(&format!("{key}.conductance"), l.conductance)?,
+        })
+    };
+
+    let chamber_gauge = gauge("gauge", &c.gauge, c.volts_per_decade, c.offset_v)?;
+    let f = &c.foreline;
+    let fore_gauge = gauge("foreline.gauge", &f.gauge, f.volts_per_decade, f.offset_v)?;
+    if fore_gauge.input == chamber_gauge.input {
+        return Err(format!("{at}: the two gauges must differ"));
+    }
+    let atmosphere = positive("atmosphere", c.atmosphere)?;
+    let start = positive("start", c.start.unwrap_or(atmosphere))?;
+    if start > atmosphere {
+        return Err(format!("{at}: `start` must be at most `atmosphere`"));
+    }
+    if !(c.leak.is_finite() && c.leak >= 0.0) {
+        return Err(format!("{at}: `leak` must be 0 or more"));
+    }
+    let foreline = SimForeline {
+        gauge: fore_gauge,
+        volume_l: positive("foreline.volume_l", f.volume_l)?,
+        pump_speed: positive("foreline.pump_speed", f.pump_speed)?,
+        pump_base: positive("foreline.pump_base", f.pump_base)?,
+    };
+    if foreline.pump_base >= atmosphere {
+        return Err(format!(
+            "{at}: `foreline.pump_base` must be below `atmosphere`"
+        ));
+    }
+    let t = &c.turbo;
+    let spin = output("turbo.pump", &t.pump)?;
+    let pump = bus
+        .sim_pumps
+        .iter()
+        .position(|p| p.output == spin)
+        .ok_or_else(|| format!("{at}: `turbo.pump`: `{}` has no [[sim.pump]]", t.pump))?;
+    let turbo = SimTurbo {
+        pump,
+        gate: output("turbo.gate", &t.gate)?,
+        fore: output("turbo.fore", &t.fore)?,
+        speed: positive("turbo.speed", t.speed)?,
+        max_foreline: positive("turbo.max_foreline", t.max_foreline)?,
+        max_throughput: positive("turbo.max_throughput", t.max_throughput)?,
+    };
+    let vent = line("vent", &c.vent)?;
+    let rough = line("rough", &c.rough)?;
+    let valves = [vent.valve, rough.valve, turbo.gate, turbo.fore];
+    if (1..valves.len()).any(|i| valves[..i].contains(&valves[i])) {
+        return Err(format!(
+            "{at}: `vent.valve`, `rough.valve`, `turbo.gate`, and `turbo.fore` must differ"
+        ));
+    }
+    let mut gas = Vec::with_capacity(c.gas.len());
+    for g in &c.gas {
+        let flow = find("gas.flow", &g.flow, Direction::Input, SignalKind::Analog)?;
+        if bus.signals[flow].scale.as_ref().map(|s| s.unit.as_str()) != Some("sccm") {
+            return Err(format!(
+                "{at}: `gas.flow`: `{}` must be scaled in sccm",
+                g.flow
+            ));
+        }
+        gas.push(SimGas {
+            flow,
+            valve: output("gas.valve", &g.valve)?,
+        });
+    }
+    Ok(SimChamber {
+        gauge: chamber_gauge,
+        volume_l: positive("volume_l", c.volume_l)?,
+        atmosphere,
+        start,
+        leak: c.leak,
+        vent,
+        rough,
+        foreline,
+        turbo,
+        gas,
+    })
 }
 
 #[cfg(test)]
@@ -869,15 +1032,32 @@ mod tests {
     }
 
     #[test]
-    fn the_demo_tools_vessel() {
+    fn the_demo_tools_chamber() {
         let bus = resolve("bus.toml", crate::DEMO_BUS, &catalogue()).unwrap();
-        assert_eq!(bus.sim_vessels.len(), 1);
-        let vessel = bus.sim_vessels[0];
-        assert_eq!(vessel.gauge, bus.signal("ai.ch1.value").unwrap());
-        assert_eq!(vessel.pump, bus.signal("do.ch1").unwrap());
-        assert_eq!(vessel.vent, bus.signal("do_h2.ch2").unwrap());
-        assert_eq!((vessel.base, vessel.atmosphere), (1e-3, 760.0));
-        assert_eq!(vessel.start, 760.0, "atmosphere when left out");
+        assert_eq!(bus.sim_chambers.len(), 1);
+        let c = &bus.sim_chambers[0];
+        let id = |name: &str| bus.signal(name).unwrap();
+        assert_eq!(c.gauge.input, id("ai.ch1.value"));
+        assert_eq!(c.foreline.gauge.input, id("ai.ch2.value"));
+        assert_eq!(
+            (c.vent.valve, c.rough.valve),
+            (id("do_h2.ch2"), id("do.ch1"))
+        );
+        assert_eq!(
+            (c.turbo.gate, c.turbo.fore),
+            (id("do.ch2"), id("do_h2.ch3"))
+        );
+        assert_eq!(bus.sim_pumps[c.turbo.pump].output, id("do.ch5"));
+        assert_eq!((c.volume_l, c.foreline.volume_l), (20.0, 2.0));
+        assert_eq!(c.start, 760.0, "atmosphere when left out");
+        let gas: Vec<_> = c.gas.iter().map(|g| (g.flow, g.valve)).collect();
+        assert_eq!(
+            gas,
+            [
+                (id("ai_mfc.ar_flow"), id("do.ch3")),
+                (id("ai_mfc.o2_flow"), id("do.ch4"))
+            ]
+        );
 
         // Each mistake in the section, by what replaces a line of it.
         let wrong = |from: &str, to: &str| {
@@ -891,57 +1071,77 @@ mod tests {
             (
                 "gauge = \"ai.ch1.value\"",
                 "gauge = \"ai.nope\"",
-                "there is no signal `ai.nope`",
+                "`gauge`: there is no signal `ai.nope`",
             ),
             (
-                "gauge = \"ai.ch1.value\"",
+                "gauge = \"ai.ch2.value\"",
                 "gauge = \"di.ch1\"",
-                "`di.ch1` must be an analog input",
+                "`foreline.gauge`: `di.ch1` must be an analog input",
             ),
             (
-                "pump = \"do.ch1\"",
-                "pump = \"di.ch1\"",
-                "`di.ch1` must be a digital output",
+                "gauge = \"ai.ch2.value\"",
+                "gauge = \"ai.ch1.value\"",
+                "the two gauges must differ",
             ),
             (
-                "pump = \"do.ch1\"",
-                "pump = \"do_h2.ch2\"",
-                "`pump` and `vent` must differ",
-            ),
-            ("base = 1e-3", "base = 0.0", "`base` must be more than 0"),
-            (
-                "base = 1e-3",
-                "base = 1e3",
-                "`base` must be below `atmosphere`",
+                "valve = \"do.ch1\"",
+                "valve = \"di.ch1\"",
+                "`rough.valve`: `di.ch1` must be a digital output",
             ),
             (
-                "base = 1e-3",
-                "base = 1e-3\nstart = 1e-6",
-                "`start` must be from `base` to `atmosphere`",
+                "fore = \"do_h2.ch3\"",
+                "fore = \"do.ch1\"",
+                "`vent.valve`, `rough.valve`, `turbo.gate`, and `turbo.fore` must differ",
             ),
             (
-                "pump_decades_per_s = 1.0",
-                "pump_decades_per_s = -1.0",
-                "`pump_decades_per_s` must be more than 0",
+                "pump = \"do.ch5\"",
+                "pump = \"do.ch6\"",
+                "`turbo.pump`: `do.ch6` has no [[sim.pump]]",
             ),
             (
-                "vent_decades_per_s = 2.0",
-                "vent_decades_per_s = 2.0\nleak = 1",
-                "unknown field `leak`",
+                "volume_l = 20.0",
+                "volume_l = 0.0",
+                "`volume_l` must be more than 0",
             ),
             (
-                "[[sim.vessel]]",
-                "[[sim.input]]\nsignal = \"ai.ch1.value\"\nraw = 1\n\n[[sim.vessel]]",
-                "sim input `ai.ch1.value`: the signal already has a source",
+                "pump_base = 0.02",
+                "pump_base = 800.0",
+                "`foreline.pump_base` must be below `atmosphere`",
+            ),
+            ("leak = 2.5e-3", "leak = -1.0", "`leak` must be 0 or more"),
+            (
+                "leak = 2.5e-3",
+                "leak = 2.5e-3\nstart = 1000.0",
+                "`start` must be at most `atmosphere`",
+            ),
+            (
+                "max_throughput = 2.0",
+                "max_throughput = 0.0",
+                "`turbo.max_throughput` must be more than 0",
+            ),
+            (
+                "flow = \"ai_mfc.ar_flow\"",
+                "flow = \"ai.ch1.value\"",
+                "`gas.flow`: `ai.ch1.value` must be scaled in sccm",
+            ),
+            (
+                "max_foreline = 1.0",
+                "max_foreline = 1.0\ncompression = 1e7",
+                "unknown field `compression`",
+            ),
+            (
+                "[[sim.chamber]]",
+                "[[sim.input]]\nsignal = \"ai.ch2.value\"\nraw = 1\n\n[[sim.chamber]]",
+                "sim input `ai.ch2.value`: the signal already has a source",
             ),
         ];
         for (from, to, want) in cases {
             let problem = wrong(from, to);
             assert!(problem.contains(want), "{to}: {problem}");
         }
-        let text = crate::DEMO_BUS.replace("base = 1e-3", "base = 1e-3\nstart = 0.5");
+        let text = crate::DEMO_BUS.replace("leak = 2.5e-3", "leak = 2.5e-3\nstart = 0.5");
         let bus = resolve("bus.toml", &text, &catalogue()).unwrap();
-        assert_eq!(bus.sim_vessels[0].start, 0.5);
+        assert_eq!(bus.sim_chambers[0].start, 0.5);
     }
 
     #[test]

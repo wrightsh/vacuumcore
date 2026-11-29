@@ -181,7 +181,12 @@ fn rig_files(chamber: &str, tool: Option<&str>) -> Rig {
     };
     // Valves with no switches spend their travel time closing at startup.
     r.steps(2);
-    for name in ["gasbox.v_o2", "gasbox.v_h2", "chamber.v_vent"] {
+    for name in [
+        "gasbox.v_o2",
+        "gasbox.v_h2",
+        "chamber.v_vent",
+        "chamber.v_fore",
+    ] {
         r.settle(name, ValveState::Closed);
     }
     r
@@ -877,11 +882,11 @@ fn pump_down_times_out_at_its_wait_with_the_gauge_held_high() {
     assert_eq!(
         r.failure("chamber"),
         Failure {
-            node: r.node_index("chamber", "Wait for 0.1 Torr"),
+            node: r.node_index("chamber", "Wait for 0.05 Torr"),
             reason: FailReason::TimedOut,
         }
     );
-    assert_eq!(r.node("chamber", "Wait for 0.1 Torr"), NodeStatus::Failure);
+    assert_eq!(r.node("chamber", "Wait for 0.05 Torr"), NodeStatus::Failure);
     assert_eq!(r.node("chamber", "Start turbo pump"), NodeStatus::Idle);
     assert_eq!(r.state("chamber"), None);
     // Devices stay as they are: the roughing valve is still open.
@@ -894,18 +899,21 @@ fn the_demo_behaviors_run_to_their_states() {
     r.behavior_mode();
     assert_eq!(r.start("chamber", "pump_down"), Applied);
     assert_eq!(r.state("chamber"), Some("pumping_down"));
-    // The turbo takes 6 s to reach speed on the simulator.
-    assert_eq!(r.finish("chamber", 2000), RunStatus::Succeeded);
+    // Roughing takes about 30 s on the simulator's chamber, and the turbo
+    // 6 s to reach speed.
+    assert_eq!(r.finish("chamber", 6000), RunStatus::Succeeded);
     assert_eq!(r.state("chamber"), Some("high_vacuum"));
-    assert_eq!(r.valve("chamber.v_rough"), ValveState::Open);
+    assert_eq!(r.valve("chamber.v_rough"), ValveState::Closed);
+    assert_eq!(r.valve("chamber.v_fore"), ValveState::Open);
+    assert_eq!(r.valve("chamber.v_gate"), ValveState::Open);
     assert_eq!(r.valve("chamber.v_vent"), ValveState::Closed);
     let DeviceStatus::TurboPump(turbo) = r.snap.devices[r.id("chamber.tmp").index()] else {
         panic!("a turbo pump");
     };
     assert_eq!(turbo.state, TurboState::AtSpeed);
     let nodes = &r.owner("chamber").nodes;
-    assert!(nodes[..7].iter().all(|n| *n == NodeStatus::Success));
-    assert!(nodes[7..].iter().all(|n| *n == NodeStatus::Idle));
+    assert!(nodes[..10].iter().all(|n| *n == NodeStatus::Success));
+    assert!(nodes[10..].iter().all(|n| *n == NodeStatus::Idle));
 
     assert_eq!(r.start("gasbox", "argon_oxygen"), Applied);
     assert_eq!(r.state("gasbox"), Some("starting"));
@@ -1119,7 +1127,7 @@ fn prepare_runs_each_systems_behavior_in_turn_to_ready() {
     assert_eq!(nodes[2], NodeStatus::Running, "run chamber.pump_down");
     assert_eq!(nodes[3], NodeStatus::Idle, "run gasbox.argon_oxygen");
 
-    assert_eq!(r.finish("chamber", 2000), RunStatus::Succeeded);
+    assert_eq!(r.finish("chamber", 6000), RunStatus::Succeeded);
     // The tool sees it on its next tick and starts the gases.
     r.step(&[]);
     assert_eq!(r.owner("tool").nodes[2], NodeStatus::Success);
@@ -1225,7 +1233,7 @@ fn a_system_behavior_that_fails_fails_the_run_node() {
     r.settle("gasbox.v_h2", ValveState::Open);
     r.behavior_mode();
     assert_eq!(r.start("tool", "prepare"), Applied);
-    assert_eq!(r.finish("tool", 3000), RunStatus::Failed);
+    assert_eq!(r.finish("tool", 7000), RunStatus::Failed);
     assert_eq!(
         r.failure("tool"),
         Failure {
@@ -1247,7 +1255,7 @@ fn a_system_behavior_that_fails_fails_the_run_node() {
     ));
     // The chamber finished its part, and still says so.
     assert_eq!(r.state("chamber"), Some("high_vacuum"));
-    assert_eq!(r.valve("chamber.v_rough"), ValveState::Open);
+    assert_eq!(r.valve("chamber.v_gate"), ValveState::Open);
 }
 
 #[test]
@@ -1709,7 +1717,7 @@ fn a_full_event_ring_drops_and_counts() {
     assert_eq!(r.snap.events_lost, 10);
 }
 
-// The demo tool end to end on the simulator's vessel (step 7.7).
+// The demo tool end to end on the simulator's chamber (steps 7.7, 7.13).
 
 impl Rig {
     /// The chamber gauge's reading in Torr.
@@ -1730,27 +1738,31 @@ fn prepare_and_shut_down_run_to_their_states() {
 
     assert_eq!(r.start("tool", "prepare"), Applied);
     assert_eq!(r.state("tool"), Some("preparing"));
-    // Roughing takes about 4 s from atmosphere to 0.1 Torr.
+    // Roughing takes about 30 s from atmosphere to 0.1 Torr.
     r.steps(100);
     assert_eq!(r.state("chamber"), Some("pumping_down"));
     assert!(r.pressure() < 760.0 && r.pressure() > 0.1);
-    assert_eq!(r.node("chamber", "Wait for 0.1 Torr"), NodeStatus::Running);
-    assert_eq!(r.finish("tool", 3000), RunStatus::Succeeded);
+    assert_eq!(r.node("chamber", "Wait for 0.05 Torr"), NodeStatus::Running);
+    assert_eq!(r.finish("tool", 7000), RunStatus::Succeeded);
     assert_eq!(r.state("tool"), Some("ready"));
     assert_eq!(r.state("chamber"), Some("high_vacuum"));
     assert_eq!(r.state("gasbox"), Some("flowing"));
-    assert!(r.pressure() < 0.1, "{} Torr", r.pressure());
-    assert_eq!(r.valve("chamber.v_rough"), ValveState::Open);
+    // The turbo against both gases: a few mTorr.
+    assert!(r.pressure() < 0.01, "{} Torr", r.pressure());
+    assert_eq!(r.valve("chamber.v_rough"), ValveState::Closed);
+    assert_eq!(r.valve("chamber.v_gate"), ValveState::Open);
     assert_eq!(r.valve("gasbox.v_ar"), ValveState::Open);
 
     assert_eq!(r.start("tool", "shut_down"), Applied);
     assert_eq!(r.state("tool"), Some("shutting_down"));
-    assert_eq!(r.finish("tool", 3000), RunStatus::Succeeded);
+    assert_eq!(r.finish("tool", 4000), RunStatus::Succeeded);
     assert_eq!(r.state("tool"), Some("idle"));
     assert_eq!(r.state("gasbox"), Some("closed"));
     assert_eq!(r.state("chamber"), Some("vented"));
     assert!(r.pressure() > 700.0, "{} Torr", r.pressure());
     assert_eq!(r.valve("chamber.v_rough"), ValveState::Closed);
+    assert_eq!(r.valve("chamber.v_gate"), ValveState::Closed);
+    assert_eq!(r.valve("chamber.v_fore"), ValveState::Closed);
     assert_eq!(r.valve("chamber.v_vent"), ValveState::Open);
     assert_eq!(r.valve("gasbox.v_ar"), ValveState::Closed);
     let DeviceStatus::TurboPump(turbo) = r.snap.devices[r.id("chamber.tmp").index()] else {
@@ -1760,7 +1772,7 @@ fn prepare_and_shut_down_run_to_their_states() {
 
     // And round again: pump_down closes the vent valve first.
     assert_eq!(r.start("tool", "prepare"), Applied);
-    assert_eq!(r.finish("tool", 3000), RunStatus::Succeeded);
+    assert_eq!(r.finish("tool", 7000), RunStatus::Succeeded);
     assert_eq!(r.valve("chamber.v_vent"), ValveState::Closed);
     assert!(r.pressure() < 0.1);
 }
@@ -1770,7 +1782,7 @@ fn a_vent_that_cannot_reach_atmosphere_times_out_and_the_tool_fails_with_it() {
     let mut r = demo();
     r.behavior_mode();
     assert_eq!(r.start("chamber", "pump_down"), Applied);
-    assert_eq!(r.finish("chamber", 3000), RunStatus::Succeeded);
+    assert_eq!(r.finish("chamber", 6000), RunStatus::Succeeded);
     // The gauge stuck at 1 mTorr: the vent waits its 120 s and fails.
     r.force("ai.ch1.value", Some(gauge_raw(3.0)));
     assert_eq!(r.start("tool", "shut_down"), Applied);

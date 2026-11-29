@@ -8,20 +8,34 @@
         "kind": "sequence",
         "children": [
           { "kind": "set_state", "state": "pumping_down" },
-          { "kind": "command", "title": "Close vent valve",
+          { "kind": "command", "title": "Close vent, gate, and foreline valves",
             "commands": [
-              { "device": "v_vent", "command": "valve.close", "until": "closed" }
+              { "device": "v_vent", "command": "valve.close", "until": "closed" },
+              { "device": "v_gate", "command": "valve.close", "until": "closed" },
+              { "device": "v_fore", "command": "valve.close", "until": "closed" }
             ] },
           { "kind": "command", "title": "Open roughing valve",
             "commands": [
               { "device": "v_rough", "command": "valve.open", "until": "open" }
             ] },
-          { "kind": "wait_until", "title": "Wait for 0.1 Torr",
-            "conditions": [ { "device": "g_chamber", "below": 0.1 } ],
+          { "kind": "wait_until", "title": "Wait for 0.05 Torr",
+            "conditions": [ { "device": "g_chamber", "below": 0.05 } ],
             "timeout_ms": 60000 },
+          { "kind": "command", "title": "Close roughing valve",
+            "commands": [
+              { "device": "v_rough", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "command", "title": "Open foreline valve",
+            "commands": [
+              { "device": "v_fore", "command": "valve.open", "until": "open" }
+            ] },
           { "kind": "command", "title": "Start turbo pump",
             "commands": [
               { "device": "tmp", "command": "turbo.start", "until": "at_speed" }
+            ] },
+          { "kind": "command", "title": "Open gate valve",
+            "commands": [
+              { "device": "v_gate", "command": "valve.open", "until": "open" }
             ] },
           { "kind": "set_state", "state": "high_vacuum" }
         ]
@@ -34,14 +48,19 @@
         "kind": "sequence",
         "children": [
           { "kind": "set_state", "state": "venting" },
-          { "kind": "command", "title": "RF off and stop turbo pump",
+          { "kind": "command", "title": "RF off and close gate valve",
             "commands": [
               { "device": "rf", "command": "rf.off", "until": "off" },
+              { "device": "v_gate", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "command", "title": "Stop turbo pump",
+            "commands": [
               { "device": "tmp", "command": "turbo.stop", "until": "stopped" }
             ] },
-          { "kind": "command", "title": "Close roughing valve",
+          { "kind": "command", "title": "Close roughing and foreline valves",
             "commands": [
-              { "device": "v_rough", "command": "valve.close", "until": "closed" }
+              { "device": "v_rough", "command": "valve.close", "until": "closed" },
+              { "device": "v_fore", "command": "valve.close", "until": "closed" }
             ] },
           { "kind": "command", "title": "Open vent valve",
             "commands": [

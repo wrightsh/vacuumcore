@@ -187,13 +187,13 @@ fn a_command_node_compiles_to_its_devices_commands_and_states() {
     // A gauge condition, with its timeout.
     let pump_down = &all.owner("chamber").expect("chamber").behaviors[0];
     let wait = NodeId(4);
-    assert_eq!(pump_down.titles[4], "Wait for 0.1 Torr");
+    assert_eq!(pump_down.titles[4], "Wait for 0.05 Torr");
     assert_eq!(
         pump_down.tree.conditions(wait),
         [Condition::Pressure {
             device: device(&devices, "chamber.g_chamber"),
             above: None,
-            below: Some(0.1),
+            below: Some(0.05),
         }]
     );
     assert!(matches!(
