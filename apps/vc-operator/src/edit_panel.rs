@@ -1,0 +1,753 @@
+//! The Behaviors tab's right panel while a draft is open (Goal 7 step
+//! 7.9): the owner's states, the behavior's own fields, the selected
+//! node's fields, and the palette. Devices, commands, states, systems, and
+//! behaviors are picked from lists of what exists, so most mistakes cannot
+//! be typed.
+
+use eframe::egui::{self, Checkbox, ComboBox, DragValue, RichText, TextEdit, Ui};
+use vc_api::{DeviceCommand, DeviceKind, Direction, IoDescription, SignalKind};
+use vc_config::{BehaviorDef, CommandDef, ConditionDef, NodeDef};
+use vc_theme::Theme;
+
+use crate::editor::{
+    self, Content, Draft, WRAPPERS, add_child, has_room, kind_label, kinds_for, move_to, new_node,
+    node_at, node_at_mut, remove, shift, state_users, wrap,
+};
+
+/// What can be picked, for one owner.
+pub struct Choices {
+    pub tool: bool,
+    /// The owner's own devices, by short name: what a command can name.
+    own: Vec<Device>,
+    /// Every device a condition can name: the owner's by short name, the
+    /// others' by full name.
+    readable: Vec<Device>,
+    /// Digital inputs, by name.
+    signals: Vec<String>,
+    /// Systems with behaviors: name, states, behaviors.
+    systems: Vec<(String, Vec<String>, Vec<String>)>,
+}
+
+#[derive(Clone)]
+struct Device {
+    name: String,
+    kind: DeviceKind,
+    commands: Vec<DeviceCommand>,
+}
+
+impl Choices {
+    /// For owner `owner` of `description`.
+    pub fn new(description: &IoDescription, owner: usize) -> Self {
+        let described = description.owners.get(owner);
+        let tool = described.is_some_and(|o| o.owner == vc_api::behavior::Owner::Tool);
+        let own_name = described.map(|o| o.name.clone()).unwrap_or_default();
+        let device = |d: &vc_api::DeviceDescription, name: String| Device {
+            name,
+            kind: d.kind,
+            commands: d.commands.clone(),
+        };
+        let own: Vec<Device> = description
+            .devices
+            .iter()
+            .filter_map(|d| {
+                let (system, short) = d.name.split_once('.')?;
+                (system == own_name).then(|| device(d, short.to_owned()))
+            })
+            .collect();
+        let readable = description
+            .devices
+            .iter()
+            .filter(|d| !d.kind.condition_states().is_empty() || d.kind == DeviceKind::Gauge)
+            .map(|d| match d.name.split_once('.') {
+                Some((system, short)) if system == own_name => device(d, short.to_owned()),
+                _ => device(d, d.name.clone()),
+            })
+            .collect();
+        let signals = description
+            .signals
+            .iter()
+            .filter(|s| s.direction == Direction::Input && s.kind == SignalKind::Digital)
+            .map(|s| s.name.clone())
+            .collect();
+        let systems = description
+            .owners
+            .iter()
+            .filter(|o| o.owner != vc_api::behavior::Owner::Tool)
+            .map(|o| {
+                let behaviors = o.behaviors.iter().map(|b| b.name.clone()).collect();
+                (o.name.clone(), o.states.clone(), behaviors)
+            })
+            .collect();
+        Choices {
+            tool,
+            own,
+            readable,
+            signals,
+            systems,
+        }
+    }
+
+    fn readable(&self, name: &str) -> Option<&Device> {
+        self.readable.iter().find(|d| d.name == name)
+    }
+
+    fn own(&self, name: &str) -> Option<&Device> {
+        self.own.iter().find(|d| d.name == name)
+    }
+}
+
+/// The other behaviors that can name the draft owner's states: the
+/// owner's saved ones but the draft's own, and the tool's.
+pub struct Others<'a> {
+    pub owner: &'a [BehaviorDef],
+    pub tool: &'a [BehaviorDef],
+}
+
+/// A sub-tree cut or copied, and whose it is: it is pasted only within
+/// that owner.
+pub type Clipboard = Option<(String, NodeDef)>;
+
+/// The draft's panel. Returns nothing: every change is made on the draft.
+#[allow(clippy::too_many_arguments)]
+pub fn show(
+    ui: &mut Ui,
+    theme: &Theme,
+    draft: &mut Draft,
+    choices: &Choices,
+    others: &Others<'_>,
+    clipboard: &mut Clipboard,
+    state_text: &mut String,
+    state_picked: &mut Option<String>,
+) {
+    states(ui, theme, draft, others, state_text, state_picked);
+    ui.separator();
+    behavior_fields(ui, draft, choices);
+    ui.separator();
+    if let Some(path) = draft.selected_path() {
+        structure(ui, theme, draft, choices, &path, clipboard);
+        ui.separator();
+        node_fields(ui, theme, draft, choices, &path);
+    } else {
+        ui.label(RichText::new("Click a node to edit it.").color(theme.color.text.secondary));
+    }
+}
+
+/// The owner's states: add one, and rename or delete one no behavior
+/// names.
+fn states(
+    ui: &mut Ui,
+    theme: &Theme,
+    draft: &mut Draft,
+    others: &Others<'_>,
+    text: &mut String,
+    picked: &mut Option<String>,
+) {
+    ui.label(RichText::new("States").strong());
+    let states = draft.content().states.clone();
+    if states.is_empty() {
+        ui.label(RichText::new("None declared.").color(theme.color.text.secondary));
+    } else {
+        ui.label(states.join(", "));
+    }
+    if picked.as_ref().is_some_and(|p| !states.contains(p)) {
+        *picked = None;
+    }
+    ComboBox::from_label("State to change")
+        .selected_text(picked.clone().unwrap_or_else(|| "—".to_owned()))
+        .show_ui(ui, |ui| {
+            for s in &states {
+                ui.selectable_value(picked, Some(s.clone()), s);
+            }
+        });
+    let label = ui.label("State name");
+    ui.add(TextEdit::singleline(text).desired_width(f32::INFINITY))
+        .labelled_by(label.id);
+    let name = text.trim().to_owned();
+    // Who names the picked state, in the draft and in the saved files.
+    let users = picked.as_ref().map(|state| {
+        let mut owner: Vec<&BehaviorDef> = others.owner.iter().collect();
+        owner.push(&draft.content().behavior);
+        state_users(
+            &draft.owner_name,
+            state,
+            &owner,
+            &others.tool.iter().collect::<Vec<_>>(),
+        )
+    });
+    let named = users.as_ref().filter(|u| !u.is_empty());
+    let named_text = named.map(|u| format!("Named by {}", u.join(", ")));
+    ui.horizontal(|ui| {
+        let can_add = !name.is_empty() && !states.contains(&name);
+        if ui
+            .add_enabled(can_add, egui::Button::new("Add state"))
+            .clicked()
+        {
+            draft.edit(|c| c.states.push(name.clone()));
+            text.clear();
+        }
+        let can_rename = picked.is_some() && named.is_none() && can_add;
+        let rename = ui
+            .add_enabled(can_rename, egui::Button::new("Rename state"))
+            .on_disabled_hover_text(named_text.clone().unwrap_or_default());
+        if rename.clicked()
+            && let Some(old) = picked.clone()
+        {
+            draft.edit(|c| {
+                if let Some(s) = c.states.iter_mut().find(|s| **s == old) {
+                    *s = name.clone();
+                }
+            });
+            *picked = Some(name.clone());
+            text.clear();
+        }
+        let can_delete = picked.is_some() && named.is_none();
+        let delete = ui
+            .add_enabled(can_delete, egui::Button::new("Delete state"))
+            .on_disabled_hover_text(named_text.unwrap_or_default());
+        if delete.clicked()
+            && let Some(old) = picked.take()
+        {
+            draft.edit(|c| c.states.retain(|s| *s != old));
+        }
+    });
+}
+
+/// The behavior's name (only before its first save), title, and for a
+/// system what a device fault does.
+fn behavior_fields(ui: &mut Ui, draft: &mut Draft, choices: &Choices) {
+    ui.label(RichText::new("Behavior").strong());
+    let new = draft.original.is_none();
+    draft.edit(|c| {
+        let label = ui.label("Name");
+        ui.add_enabled(
+            new,
+            TextEdit::singleline(&mut c.behavior.name).desired_width(f32::INFINITY),
+        )
+        .labelled_by(label.id);
+        title_field(ui, "Behavior title", &mut c.behavior.title);
+        if !choices.tool {
+            let mut ignore = c.behavior.on_device_fault.as_deref() == Some("ignore");
+            if ui
+                .add(Checkbox::new(&mut ignore, "Run on through device faults"))
+                .changed()
+            {
+                c.behavior.on_device_fault = ignore.then(|| "ignore".to_owned());
+            }
+        }
+    });
+}
+
+/// A title: empty means none, and a made one is shown.
+fn title_field(ui: &mut Ui, label: &str, title: &mut Option<String>) {
+    let mut text = title.clone().unwrap_or_default();
+    let shown = ui.label(label);
+    let response = ui
+        .add(TextEdit::singleline(&mut text).desired_width(f32::INFINITY))
+        .labelled_by(shown.id);
+    if response.changed() {
+        *title = (!text.trim().is_empty()).then_some(text);
+    }
+}
+
+/// The palette and the structural edits on the selected node.
+fn structure(
+    ui: &mut Ui,
+    theme: &Theme,
+    draft: &mut Draft,
+    choices: &Choices,
+    path: &[usize],
+    clipboard: &mut Clipboard,
+) {
+    let Some(node) = node_at(&draft.content().behavior.root, path).cloned() else {
+        return;
+    };
+    let states = draft.content().states.clone();
+    let room = has_room(&node);
+    let root = path.is_empty();
+    ui.label(RichText::new("Add as its last child").strong());
+    ui.horizontal_wrapped(|ui| {
+        for kind in kinds_for(choices.tool) {
+            let label = format!("Add {}", kind_label(kind));
+            if ui.add_enabled(room, egui::Button::new(label)).clicked() {
+                let mut child = new_node(kind, &states);
+                fill_defaults(&mut child, choices);
+                if let Ok(at) = draft.edit(|c| add_child(&mut c.behavior.root, path, child)) {
+                    draft.select_path(&at);
+                }
+            }
+        }
+    });
+    ui.label(RichText::new("Wrap it in").strong());
+    ui.horizontal_wrapped(|ui| {
+        for kind in WRAPPERS {
+            let label = format!("Wrap in {}", kind_label(kind));
+            if ui.button(label).clicked() {
+                let _ = draft.edit(|c| wrap(&mut c.behavior.root, path, kind, &states));
+                draft.select_path(path);
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        let first = path.last() == Some(&0);
+        let siblings = path
+            .split_last()
+            .and_then(|(_, parent)| node_at(&draft.content().behavior.root, parent))
+            .and_then(|p| p.children.as_ref())
+            .map_or(0, Vec::len);
+        let last = path.last().is_some_and(|n| n + 1 >= siblings);
+        for (label, by, enabled) in [
+            ("Move left", -1, !root && !first),
+            ("Move right", 1, !root && !last),
+        ] {
+            if ui.add_enabled(enabled, egui::Button::new(label)).clicked()
+                && let Ok(at) = draft.edit(|c| shift(&mut c.behavior.root, path, by))
+            {
+                draft.select_path(&at);
+            }
+        }
+        let delete = ui
+            .add_enabled(!root, egui::Button::new("Delete node"))
+            .on_disabled_hover_text("A behavior keeps its root; wrap or replace its children");
+        if delete.clicked() && draft.edit(|c| remove(&mut c.behavior.root, path)).is_ok() {
+            draft.selected = None;
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        if ui.add_enabled(!root, egui::Button::new("Cut")).clicked()
+            && let Ok(cut) = draft.edit(|c| remove(&mut c.behavior.root, path))
+        {
+            *clipboard = Some((draft.owner_name.clone(), cut));
+            draft.selected = None;
+        }
+        if ui.button("Copy").clicked() {
+            *clipboard = Some((draft.owner_name.clone(), node.clone()));
+        }
+        let pasteable = clipboard
+            .as_ref()
+            .filter(|(owner, _)| *owner == draft.owner_name)
+            .map(|(_, n)| n.clone());
+        let paste = ui
+            .add_enabled(room && pasteable.is_some(), egui::Button::new("Paste"))
+            .on_disabled_hover_text(
+                "Paste puts what was cut or copied in this owner under a node with room",
+            );
+        if paste.clicked()
+            && let Some(n) = pasteable
+            && let Ok(at) = draft.edit(|c| add_child(&mut c.behavior.root, path, n))
+        {
+            draft.select_path(&at);
+        }
+    });
+    let _ = theme;
+}
+
+/// A new node names what exists, where the palette can tell, so it can
+/// be saved as it is: a `run` its first system behavior, a `command` the
+/// first device that takes one, a `check` or `wait_until` a first
+/// condition.
+fn fill_defaults(node: &mut NodeDef, choices: &Choices) {
+    match node.kind.as_str() {
+        "run" => {
+            if let Some((system, _, behaviors)) = choices.systems.iter().find(|s| !s.2.is_empty()) {
+                node.system = Some(system.clone());
+                node.behavior = behaviors.first().cloned();
+            }
+        }
+        "command" => {
+            if let Some(d) = choices.own.iter().find(|d| !d.commands.is_empty()) {
+                let mut c = CommandDef::default();
+                set_command_device(&mut c, d);
+                node.commands = Some(vec![c]);
+            }
+        }
+        "check" | "wait_until" => {
+            if let Some(c) = first_condition(choices) {
+                node.conditions = Some(vec![c]);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A condition on the first thing the owner can read.
+fn first_condition(choices: &Choices) -> Option<ConditionDef> {
+    if choices.tool {
+        let (system, states, _) = choices.systems.first()?;
+        return Some(ConditionDef {
+            system: Some(system.clone()),
+            state: states.first().cloned(),
+            ..ConditionDef::default()
+        });
+    }
+    let d = choices.readable.first()?;
+    let mut c = ConditionDef::default();
+    set_device(&mut c, d);
+    Some(c)
+}
+
+/// The selected node's fields, by its kind.
+fn node_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices, path: &[usize]) {
+    let states = draft.content().states.clone();
+    draft.edit(|c: &mut Content| {
+        let Some(node) = node_at_mut(&mut c.behavior.root, path) else {
+            return;
+        };
+        ui.label(RichText::new(format!("{} node", kind_label(&node.kind))).strong());
+        title_field(ui, "Node title", &mut node.title);
+        match node.kind.as_str() {
+            "repeat" => {
+                let mut forever = node.forever == Some(true);
+                if ui.add(Checkbox::new(&mut forever, "Forever")).changed() {
+                    node.forever = forever.then_some(true);
+                    node.times = (!forever).then_some(2);
+                }
+                if let Some(times) = node.times.as_mut() {
+                    ui.horizontal(|ui| {
+                        ui.label("Times");
+                        number_field(ui, times, |d| d.range(1..=u32::MAX as u64));
+                    });
+                }
+            }
+            "wait" => {
+                let ms = node.ms.get_or_insert(1000);
+                ui.horizontal(|ui| {
+                    let label = ui.label("Milliseconds");
+                    number_field(ui, ms, |d| d.range(0..=u32::MAX as u64)).labelled_by(label.id);
+                });
+            }
+            "set_state" => {
+                ComboBox::from_label("State")
+                    .selected_text(node.state.clone().unwrap_or_else(|| "—".to_owned()))
+                    .show_ui(ui, |ui| {
+                        for s in &states {
+                            ui.selectable_value(&mut node.state, Some(s.clone()), s);
+                        }
+                    });
+            }
+            "check" | "wait_until" => {
+                conditions(ui, theme, node, choices);
+                if node.kind == "wait_until" {
+                    timeout(ui, node);
+                }
+            }
+            "command" => {
+                commands(ui, node, choices);
+                timeout(ui, node);
+            }
+            "run" => run(ui, node, choices),
+            _ => {}
+        }
+    });
+}
+
+/// A number field that applies what is typed only on Enter: typing 1000
+/// is not checked at 1, and Esc or clicking away puts back the number it
+/// had. Dragging still applies as it goes. `shape` sets its range or speed.
+fn number_field<N: egui::emath::Numeric>(
+    ui: &mut Ui,
+    value: &mut N,
+    shape: impl FnOnce(DragValue<'_>) -> DragValue<'_>,
+) -> egui::Response {
+    let before = *value;
+    let response = ui.add(shape(DragValue::new(value).update_while_editing(false)));
+    // egui applies the text when the field loses focus, unless Esc did
+    // it; only Enter is to apply, so any other loss of focus undoes it.
+    if response.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        *value = before;
+    }
+    response
+}
+
+fn timeout(ui: &mut Ui, node: &mut NodeDef) {
+    let mut on = node.timeout_ms.is_some();
+    if ui.add(Checkbox::new(&mut on, "Timeout")).changed() {
+        node.timeout_ms = on.then_some(10_000);
+    }
+    if let Some(ms) = node.timeout_ms.as_mut() {
+        ui.horizontal(|ui| {
+            ui.label("Timeout ms");
+            number_field(ui, ms, |d| d.range(1..=u32::MAX as u64));
+        });
+    }
+}
+
+fn conditions(ui: &mut Ui, theme: &Theme, node: &mut NodeDef, choices: &Choices) {
+    ui.label(RichText::new("Conditions").strong());
+    let list = node.conditions.get_or_insert_with(Vec::new);
+    let mut drop = None;
+    for (n, c) in list.iter_mut().enumerate() {
+        ui.push_id(("condition", n), |ui| {
+            ui.group(|ui| {
+                condition(ui, c, choices);
+                if ui.button("Remove condition").clicked() {
+                    drop = Some(n);
+                }
+            });
+        });
+    }
+    if let Some(n) = drop {
+        list.remove(n);
+    }
+    if list.len() < vc_bt::MAX_CONDITIONS
+        && ui.button("Add condition").clicked()
+        && let Some(c) = first_condition(choices)
+    {
+        list.push(c);
+    }
+    let _ = theme;
+}
+
+/// Name `device` in condition `c`, with a first state or a threshold.
+fn set_device(c: &mut ConditionDef, d: &Device) {
+    *c = ConditionDef {
+        device: Some(d.name.clone()),
+        ..ConditionDef::default()
+    };
+    if d.kind == DeviceKind::Gauge {
+        c.below = Some(1.0);
+    } else {
+        c.state = d
+            .kind
+            .condition_states()
+            .first()
+            .map(|s| s.name().to_owned());
+    }
+}
+
+fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices) {
+    if choices.tool {
+        let current = c.system.clone().unwrap_or_default();
+        ComboBox::from_label("System")
+            .selected_text(if current.is_empty() { "—" } else { &current })
+            .show_ui(ui, |ui| {
+                for (system, states, _) in &choices.systems {
+                    if ui.selectable_label(current == *system, system).clicked() {
+                        c.system = Some(system.clone());
+                        c.state = states.first().cloned();
+                    }
+                }
+            });
+        let states = choices
+            .systems
+            .iter()
+            .find(|s| Some(&s.0) == c.system.as_ref())
+            .map(|s| s.1.clone())
+            .unwrap_or_default();
+        ComboBox::from_label("Is in state")
+            .selected_text(c.state.clone().unwrap_or_else(|| "—".to_owned()))
+            .show_ui(ui, |ui| {
+                for s in &states {
+                    ui.selectable_value(&mut c.state, Some(s.clone()), s);
+                }
+            });
+        return;
+    }
+    // A device or a digital input.
+    let subject = c
+        .device
+        .clone()
+        .or_else(|| c.signal.as_ref().map(|s| format!("signal {s}")))
+        .unwrap_or_else(|| "—".to_owned());
+    ComboBox::from_label("Reads")
+        .selected_text(&subject)
+        .show_ui(ui, |ui| {
+            for d in &choices.readable {
+                if ui
+                    .selectable_label(c.device.as_ref() == Some(&d.name), &d.name)
+                    .clicked()
+                {
+                    set_device(c, d);
+                }
+            }
+            for s in &choices.signals {
+                let text = format!("signal {s}");
+                if ui
+                    .selectable_label(c.signal.as_ref() == Some(s), text)
+                    .clicked()
+                {
+                    *c = ConditionDef {
+                        signal: Some(s.clone()),
+                        on: Some(true),
+                        ..ConditionDef::default()
+                    };
+                }
+            }
+        });
+    if c.signal.is_some() {
+        let mut on = c.on != Some(false);
+        if ui.add(Checkbox::new(&mut on, "On")).changed() {
+            c.on = Some(on);
+        }
+        return;
+    }
+    let Some(device) = c
+        .device
+        .as_deref()
+        .and_then(|d| choices.readable(d))
+        .cloned()
+    else {
+        return;
+    };
+    if device.kind == DeviceKind::Gauge {
+        for (label, side) in [("Below", &mut c.below), ("Above", &mut c.above)] {
+            let mut on = side.is_some();
+            ui.horizontal(|ui| {
+                if ui.add(Checkbox::new(&mut on, label)).changed() {
+                    *side = on.then_some(1.0);
+                }
+                if let Some(v) = side.as_mut() {
+                    number_field(ui, v, |d| d.speed(0.01));
+                }
+            });
+        }
+    } else {
+        ComboBox::from_label("Is")
+            .selected_text(c.state.clone().unwrap_or_else(|| "—".to_owned()))
+            .show_ui(ui, |ui| {
+                for s in device.kind.condition_states() {
+                    ui.selectable_value(&mut c.state, Some(s.name().to_owned()), s.name());
+                }
+            });
+    }
+}
+
+fn commands(ui: &mut Ui, node: &mut NodeDef, choices: &Choices) {
+    ui.label(RichText::new("Commands").strong());
+    let list = node.commands.get_or_insert_with(Vec::new);
+    let mut drop = None;
+    for (n, c) in list.iter_mut().enumerate() {
+        ui.push_id(("command", n), |ui| {
+            ui.group(|ui| {
+                command(ui, c, choices);
+                if ui.button("Remove command").clicked() {
+                    drop = Some(n);
+                }
+            });
+        });
+    }
+    if let Some(n) = drop {
+        list.remove(n);
+    }
+    let can_add = list.len() < vc_api::behavior::MAX_COMMANDS && !choices.own.is_empty();
+    if ui
+        .add_enabled(can_add, egui::Button::new("Add command"))
+        .clicked()
+    {
+        // The first device not already named, with its first command.
+        let free = choices
+            .own
+            .iter()
+            .filter(|d| !d.commands.is_empty())
+            .find(|d| !list.iter().any(|c| c.device.as_deref() == Some(&d.name)));
+        let mut c = CommandDef::default();
+        if let Some(d) = free {
+            set_command_device(&mut c, d);
+        }
+        list.push(c);
+    }
+}
+
+fn command_id(kind: DeviceKind, command: DeviceCommand) -> Option<&'static str> {
+    vc_api::registry::device_command_id(kind, command).map(|id| id.as_str())
+}
+
+fn set_command_device(c: &mut CommandDef, d: &Device) {
+    c.device = Some(d.name.clone());
+    let first = d.commands.first().copied();
+    c.command = first
+        .and_then(|cmd| command_id(d.kind, cmd))
+        .map(str::to_owned);
+    c.value = first.and_then(DeviceCommand::value).map(|_| 0.0);
+    c.until = None;
+}
+
+fn command(ui: &mut Ui, c: &mut CommandDef, choices: &Choices) {
+    ComboBox::from_label("Device")
+        .selected_text(c.device.clone().unwrap_or_else(|| "—".to_owned()))
+        .show_ui(ui, |ui| {
+            for d in choices.own.iter().filter(|d| !d.commands.is_empty()) {
+                if ui
+                    .selectable_label(c.device.as_ref() == Some(&d.name), &d.name)
+                    .clicked()
+                {
+                    set_command_device(c, d);
+                }
+            }
+        });
+    let Some(device) = c.device.as_deref().and_then(|d| choices.own(d)).cloned() else {
+        return;
+    };
+    ComboBox::from_label("Command")
+        .selected_text(c.command.clone().unwrap_or_else(|| "—".to_owned()))
+        .show_ui(ui, |ui| {
+            for cmd in &device.commands {
+                let Some(id) = command_id(device.kind, *cmd) else {
+                    continue;
+                };
+                if ui
+                    .selectable_label(c.command.as_deref() == Some(id), id)
+                    .clicked()
+                {
+                    c.command = Some(id.to_owned());
+                    c.value = cmd.value().map(|_| c.value.unwrap_or(0.0));
+                }
+            }
+        });
+    if let Some(v) = c.value.as_mut() {
+        ui.horizontal(|ui| {
+            ui.label("Value");
+            number_field(ui, v, |d| d.speed(0.1));
+        });
+    }
+    ComboBox::from_label("Until")
+        .selected_text(c.until.clone().unwrap_or_else(|| "— (sent)".to_owned()))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut c.until, None, "— (sent)");
+            for s in device.kind.condition_states() {
+                ui.selectable_value(&mut c.until, Some(s.name().to_owned()), s.name());
+            }
+        });
+}
+
+fn run(ui: &mut Ui, node: &mut NodeDef, choices: &Choices) {
+    let current = node.system.clone().unwrap_or_default();
+    ComboBox::from_label("System")
+        .selected_text(if current.is_empty() { "—" } else { &current })
+        .show_ui(ui, |ui| {
+            for (system, _, behaviors) in &choices.systems {
+                if ui.selectable_label(current == *system, system).clicked() {
+                    node.system = Some(system.clone());
+                    node.behavior = behaviors.first().cloned();
+                }
+            }
+        });
+    let behaviors = choices
+        .systems
+        .iter()
+        .find(|s| Some(&s.0) == node.system.as_ref())
+        .map(|s| s.2.clone())
+        .unwrap_or_default();
+    ComboBox::from_label("Behavior")
+        .selected_text(node.behavior.clone().unwrap_or_else(|| "—".to_owned()))
+        .show_ui(ui, |ui| {
+            for b in &behaviors {
+                ui.selectable_value(&mut node.behavior, Some(b.clone()), b);
+            }
+        });
+}
+
+/// Move node `from` onto node `to` of the draft, by their places in
+/// [`editor::paths`]; `true` if it moved.
+pub fn drop_onto(draft: &mut Draft, from: usize, to: usize) -> bool {
+    let paths = editor::paths(&draft.content().behavior.root);
+    let (Some(from), Some(to)) = (paths.get(from).cloned(), paths.get(to).cloned()) else {
+        return false;
+    };
+    match draft.edit(|c| move_to(&mut c.behavior.root, &from, &to)) {
+        Ok(at) => {
+            draft.select_path(&at);
+            true
+        }
+        Err(_) => false,
+    }
+}

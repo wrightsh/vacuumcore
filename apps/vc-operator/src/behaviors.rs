@@ -13,11 +13,16 @@ use vc_api::behavior::{
     OwnerDescription, OwnerStatus, RunStatus, Tree,
 };
 use vc_api::interlock::pressure_holds;
+use vc_api::registry::{BEHAVIOR_DELETE, BEHAVIOR_SAVE};
 use vc_api::{Command, DeviceStatus, IoDescription, Snapshot};
 use vc_bt::{Kind, NodeId, NodeStatus};
+use vc_config::{BehaviorDef, FileDef};
 use vc_device::BusTime;
-use vc_gateway::{Gateway, Session};
+use vc_gateway::{Denial, DraftProblem, Edit, EditError, Gateway, Session};
 use vc_theme::Theme;
+
+use crate::edit_panel::{self, Choices, Clipboard, Others};
+use crate::editor::{self, Draft, KINDS, new_behavior, unique_name};
 
 /// How far a canvas zooms out and in.
 const MIN_ZOOM: f32 = 0.25;
@@ -57,44 +62,140 @@ struct Shown {
     seen: Option<(BehaviorId, BusTime)>,
 }
 
+/// A question asked before something that cannot be undone.
+#[derive(Clone, Debug, PartialEq)]
+enum Confirm {
+    /// Drop a draft that has changes.
+    Discard,
+    /// Delete the owner's behavior of this name.
+    Delete(String),
+    /// Rename behavior `from`; the text is the new name.
+    Rename { from: String, to: String },
+}
+
 /// The Behaviors tab.
 #[derive(Debug, Default)]
 pub struct Behaviors {
     /// The owner showing: its place in the description's owners.
     owner: usize,
     shown: Vec<Shown>,
+    /// The behavior being edited, if any. One at a time.
+    draft: Option<Draft>,
+    /// Its view: a draft is drawn in a view of its own.
+    draft_view: View,
+    /// The draft's last check, and the change it was made for.
+    checked: Option<(u64, Result<(), DraftProblem>)>,
+    /// A node being dragged onto another, by its place in the draft.
+    dragging: Option<usize>,
+    clipboard: Clipboard,
+    /// The states editor's text and the state it changes.
+    state_text: String,
+    state_picked: Option<String>,
+    confirm: Option<Confirm>,
+    /// What the last save, rename, or delete did.
+    message: Option<Result<String, String>>,
+    /// Show this behavior once the description has it.
+    select: Option<String>,
+    /// The name of the owner showing, as of this frame.
+    shown_owner_name: Option<String>,
 }
 
 /// What a click on the tab asks for.
-pub type Asked = Option<Command>;
+#[derive(Clone, Debug, PartialEq)]
+pub enum Asked {
+    Command(Command),
+    /// A change to the behavior library, made by the gateway.
+    Edit {
+        owner: String,
+        edit: Edit,
+    },
+}
+
+impl From<Command> for Asked {
+    fn from(c: Command) -> Self {
+        Asked::Command(c)
+    }
+}
 
 impl Behaviors {
+    /// A draft is open.
+    pub fn editing(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    /// The gateway's answer to the last [`Asked::Edit`].
+    pub fn edited(&mut self, result: Result<(), EditError>, what: &str) {
+        match result {
+            Ok(()) => {
+                if let Some(draft) = self.draft.take() {
+                    self.select = Some(draft.content().behavior.name.clone());
+                }
+                self.checked = None;
+                self.message = Some(Ok(what.to_owned()));
+            }
+            Err(e) => self.message = Some(Err(e.to_string())),
+        }
+    }
+
     /// The right panel: the mode switch and state, the list of behaviors,
-    /// and the selected node. Draw it before [`canvas`](Self::canvas).
+    /// and the selected node, or the draft's fields. Draw it before
+    /// [`canvas`](Self::canvas).
     pub fn panel(
         &mut self,
         ui: &mut Ui,
         gateway: &Gateway,
         session: &Session,
         theme: &Theme,
-    ) -> Asked {
+    ) -> Option<Asked> {
         let description = gateway.description();
         let snapshot = gateway.snapshot();
         self.follow(description, snapshot);
         let owner = description.owners.get(self.owner)?;
         let status = snapshot.owners.get(self.owner).copied().unwrap_or_default();
         let mut asked = None;
-        ui.heading(owner_title(description, owner));
-        if let Owner::System(system) = owner.owner {
-            asked = mode_switch(ui, gateway, session, system, status.mode);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.heading(owner_title(description, owner));
+            if let Owner::System(system) = owner.owner {
+                asked = mode_switch(ui, gateway, session, system, status.mode).map(Asked::from);
+            }
+            let state = status
+                .state
+                .and_then(|s| owner.states.get(usize::from(s.0)))
+                .map_or("unknown", String::as_str);
+            ui.label(format!("State: {state}"));
+            if let Some(message) = &self.message {
+                let (text, color) = match message {
+                    Ok(t) => (t.as_str(), theme.color.success.text),
+                    Err(t) => (t.as_str(), theme.color.error.text),
+                };
+                ui.label(RichText::new(text).color(color));
+            }
+            ui.add_space(theme.space.m);
+            if self.draft.is_some() {
+                self.draft_panel(ui, gateway, theme);
+            } else {
+                asked = asked.take().or(self.list(ui, gateway, session, theme));
+            }
+        });
+        if let Some(confirmed) = self.confirm_window(ui.ctx(), theme) {
+            asked = Some(confirmed);
         }
-        let state = status
-            .state
-            .and_then(|s| owner.states.get(usize::from(s.0)))
-            .map_or("unknown", String::as_str);
-        ui.label(format!("State: {state}"));
-        ui.add_space(theme.space.m);
+        asked
+    }
 
+    /// The list of the owner's behaviors, with New, Duplicate, Rename,
+    /// and Delete; then the selected node.
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        gateway: &Gateway,
+        session: &Session,
+        theme: &Theme,
+    ) -> Option<Asked> {
+        let description = gateway.description();
+        let snapshot = gateway.snapshot();
+        let owner = description.owners.get(self.owner)?;
+        let status = snapshot.owners.get(self.owner).copied().unwrap_or_default();
         ui.label(RichText::new("Behaviors").strong());
         let shown = self.shown_mut();
         if owner.behaviors.is_empty() {
@@ -109,6 +210,61 @@ impl Behaviors {
                 shown.view.fit = true;
             }
         }
+        let selected = owner.behaviors.get(shown.behavior).map(|b| b.name.clone());
+        // Editing needs the level of a save; the gateway refuses a save of
+        // a running behavior when it comes.
+        let level = |name: &str, id| match gateway.check_edit(session, &owner.name, name, id) {
+            Err(Denial::Refused(_)) => Ok(()),
+            other => other,
+        };
+        let full = |name: &str, id| gateway.check_edit(session, &owner.name, name, id);
+        let reason = |r: &Result<(), Denial>| (*r).err().map(|d| d.to_string()).unwrap_or_default();
+        let taken: Vec<&str> = owner.behaviors.iter().map(|b| b.name.as_str()).collect();
+        let mut asked = None;
+        ui.horizontal_wrapped(|ui| {
+            let new = unique_name("new_behavior", &taken);
+            let can = level(&new, BEHAVIOR_SAVE);
+            if ui
+                .add_enabled(can.is_ok(), Button::new("New"))
+                .on_disabled_hover_text(reason(&can))
+                .clicked()
+            {
+                self.open(gateway, None, Some(new_behavior(&new)));
+            }
+            if let Some(name) = &selected {
+                let can = level(name, BEHAVIOR_SAVE);
+                if ui
+                    .add_enabled(can.is_ok(), Button::new("Duplicate"))
+                    .on_disabled_hover_text(reason(&can))
+                    .clicked()
+                {
+                    let copy = unique_name(&format!("{name}_copy"), &taken);
+                    if let Some(mut def) = saved_def(gateway, &owner.name, name) {
+                        def.name = copy;
+                        self.open(gateway, None, Some(def));
+                    }
+                }
+                let can = full(name, BEHAVIOR_SAVE);
+                if ui
+                    .add_enabled(can.is_ok(), Button::new("Rename"))
+                    .on_disabled_hover_text(reason(&can))
+                    .clicked()
+                {
+                    self.confirm = Some(Confirm::Rename {
+                        from: name.clone(),
+                        to: name.clone(),
+                    });
+                }
+                let can = full(name, BEHAVIOR_DELETE);
+                if ui
+                    .add_enabled(can.is_ok(), Button::new("Delete"))
+                    .on_disabled_hover_text(reason(&can))
+                    .clicked()
+                {
+                    self.confirm = Some(Confirm::Delete(name.clone()));
+                }
+            }
+        });
         ui.add_space(theme.space.m);
 
         let shown = self.shown.get(self.owner).cloned().unwrap_or_default();
@@ -125,17 +281,200 @@ impl Behaviors {
                 live,
             );
         }
-        asked
+        asked.take()
     }
 
-    /// The subtabs, the behavior's header with Start and Stop, and its tree.
+    /// Open a draft of the owner's behavior `name` as saved, or of `def`
+    /// for one not yet saved.
+    fn open(&mut self, gateway: &Gateway, name: Option<&str>, def: Option<BehaviorDef>) {
+        let description = gateway.description();
+        let Some(owner) = description.owners.get(self.owner) else {
+            return;
+        };
+        let Some(library) = gateway.library() else {
+            self.message = Some(Err("behaviors cannot be changed here".to_owned()));
+            return;
+        };
+        let states = library
+            .behaviors()
+            .owner(&owner.name)
+            .map(|o| o.states.clone())
+            .unwrap_or_default();
+        let behavior = match (name, def) {
+            (_, Some(def)) => def,
+            (Some(name), None) => match saved_def(gateway, &owner.name, name) {
+                Some(def) => def,
+                None => return,
+            },
+            (None, None) => return,
+        };
+        self.draft = Some(Draft::open(
+            self.owner,
+            &owner.name,
+            name.map(str::to_owned),
+            states,
+            behavior,
+        ));
+        self.draft_view = View::default();
+        self.checked = None;
+        self.message = None;
+        self.state_text.clear();
+        self.state_picked = None;
+    }
+
+    /// The draft's problem, checked once per change.
+    fn problem(&mut self, gateway: &Gateway) -> Option<DraftProblem> {
+        let draft = self.draft.as_ref()?;
+        if self.checked.as_ref().map(|c| c.0) != Some(draft.generation) {
+            let result = match gateway.library() {
+                Some(library) => library.check(&draft.owner_name, &draft_file(library, draft)),
+                None => Ok(()),
+            };
+            self.checked = Some((draft.generation, result));
+        }
+        self.checked.as_ref().and_then(|(_, r)| r.clone().err())
+    }
+
+    /// The draft's states, its own fields, and the selected node's.
+    fn draft_panel(&mut self, ui: &mut Ui, gateway: &Gateway, theme: &Theme) {
+        let problem = self.problem(gateway);
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        let description = gateway.description();
+        let choices = Choices::new(description, draft.owner);
+        let saved = gateway
+            .library()
+            .map(|l| l.behaviors().clone())
+            .unwrap_or_default();
+        let own: Vec<BehaviorDef> = saved
+            .owner(&draft.owner_name)
+            .map(|o| {
+                o.behaviors
+                    .iter()
+                    .filter(|b| Some(&b.name) != draft.original.as_ref())
+                    .map(|b| b.def.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tool: Vec<BehaviorDef> = saved
+            .owner(vc_api::behavior::TOOL)
+            .map(|o| o.behaviors.iter().map(|b| b.def.clone()).collect())
+            .unwrap_or_default();
+        if let Some(problem) = &problem {
+            ui.label(RichText::new(&problem.text).color(theme.color.error.text));
+            ui.add_space(theme.space.s);
+        }
+        edit_panel::show(
+            ui,
+            theme,
+            draft,
+            &choices,
+            &Others {
+                owner: &own,
+                tool: &tool,
+            },
+            &mut self.clipboard,
+            &mut self.state_text,
+            &mut self.state_picked,
+        );
+    }
+
+    /// The question before Discard, Delete, or Rename; what it asks for
+    /// once answered.
+    fn confirm_window(&mut self, ctx: &egui::Context, theme: &Theme) -> Option<Asked> {
+        let confirm = self.confirm.clone()?;
+        let owner = self
+            .draft
+            .as_ref()
+            .map(|d| d.owner_name.clone())
+            .or_else(|| self.shown_owner_name.clone())?;
+        let mut answer: Option<bool> = None;
+        let mut to = match &confirm {
+            Confirm::Rename { to, .. } => to.clone(),
+            _ => String::new(),
+        };
+        let title = match &confirm {
+            Confirm::Discard => "Discard the changes?".to_owned(),
+            Confirm::Delete(name) => format!("Delete {name}?"),
+            Confirm::Rename { from, .. } => format!("Rename {from}"),
+        };
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                let (yes, text) = match &confirm {
+                    Confirm::Discard => ("Discard changes", "The draft's changes are lost."),
+                    Confirm::Delete(_) => (
+                        "Delete behavior",
+                        "Its owner's file is written without it. A delete cannot be undone.",
+                    ),
+                    Confirm::Rename { .. } => ("Rename behavior", "The new name:"),
+                };
+                ui.label(text);
+                if let Confirm::Rename { .. } = confirm {
+                    let label = ui.label("New name");
+                    ui.text_edit_singleline(&mut to).labelled_by(label.id);
+                }
+                ui.add_space(theme.space.s);
+                ui.horizontal(|ui| {
+                    if ui.button(yes).clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+        if let Confirm::Rename { from, .. } = &confirm {
+            self.confirm = Some(Confirm::Rename {
+                from: from.clone(),
+                to: to.clone(),
+            });
+        }
+        match answer {
+            None => None,
+            Some(false) => {
+                self.confirm = None;
+                None
+            }
+            Some(true) => {
+                self.confirm = None;
+                match confirm {
+                    Confirm::Discard => {
+                        self.draft = None;
+                        self.checked = None;
+                        None
+                    }
+                    Confirm::Delete(name) => Some(Asked::Edit {
+                        owner,
+                        edit: Edit::Delete { name },
+                    }),
+                    Confirm::Rename { from, .. } => {
+                        self.select = Some(to.trim().to_owned());
+                        Some(Asked::Edit {
+                            owner,
+                            edit: Edit::Rename {
+                                from,
+                                to: to.trim().to_owned(),
+                            },
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    /// The subtabs, the behavior's header with Start, Stop, and Edit, or
+    /// the draft's with Save and Discard, and the tree.
     pub fn canvas(
         &mut self,
         ui: &mut Ui,
         gateway: &Gateway,
         session: &Session,
         theme: &Theme,
-    ) -> Asked {
+    ) -> Option<Asked> {
         let description = gateway.description();
         let snapshot = gateway.snapshot();
         if description.owners.is_empty() {
@@ -144,6 +483,9 @@ impl Behaviors {
         }
         self.subtabs(ui, description, snapshot, theme);
         ui.add_space(theme.space.s);
+        if self.draft.is_some() {
+            return self.draft_canvas(ui, gateway, session, theme);
+        }
         let owner = description.owners.get(self.owner)?;
         let status = snapshot.owners.get(self.owner).copied().unwrap_or_default();
         let index = self.shown_mut().behavior;
@@ -157,6 +499,7 @@ impl Behaviors {
         let live = live(gateway, &status, self.owner, index);
         let id = BehaviorId(u8::try_from(index).unwrap_or(u8::MAX));
         let mut asked = None;
+        let mut edit = false;
         ui.horizontal(|ui| {
             let title = behavior.title.as_deref().unwrap_or(&behavior.name);
             ui.label(RichText::new(title).strong());
@@ -170,6 +513,20 @@ impl Behaviors {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Fit").clicked() {
                     self.shown_mut().view.fit = true;
+                }
+                // Edit needs the level of a save, and opens a draft even
+                // of a running behavior; the save waits for it to end.
+                let can =
+                    match gateway.check_edit(session, &owner.name, &behavior.name, BEHAVIOR_SAVE) {
+                        Err(Denial::Refused(_)) => Ok(()),
+                        other => other,
+                    };
+                if ui
+                    .add_enabled(can.is_ok(), Button::new("Edit"))
+                    .on_disabled_hover_text(can.err().map(|d| d.to_string()).unwrap_or_default())
+                    .clicked()
+                {
+                    edit = true;
                 }
                 for (label, action) in [
                     ("Stop", BehaviorAction::Stop),
@@ -187,19 +544,118 @@ impl Behaviors {
                             check.err().map(|d| d.to_string()).unwrap_or_default(),
                         );
                     if response.clicked() {
-                        asked = Some(command);
+                        asked = Some(Asked::Command(command));
                     }
                 }
             });
         });
+        if edit {
+            let name = behavior.name.clone();
+            self.open(gateway, Some(&name), None);
+            return asked;
+        }
         ui.add_space(theme.space.s);
-        let statuses = live.then_some(&status);
-        self.tree(ui, description, theme, behavior, statuses);
+        let nodes = saved_nodes(description, behavior, live.then_some(&status));
+        let label = format!("{} tree", behavior.name);
+        let shown = self.shown_mut();
+        let selected = shown.node.map(usize::from);
+        let out = draw_tree(ui, theme, &label, &nodes, &mut shown.view, selected, None);
+        if let Some(select) = out.select {
+            shown.node = select.and_then(|n| u16::try_from(n).ok());
+        }
+        asked
+    }
+
+    /// The draft's header and tree.
+    fn draft_canvas(
+        &mut self,
+        ui: &mut Ui,
+        gateway: &Gateway,
+        session: &Session,
+        theme: &Theme,
+    ) -> Option<Asked> {
+        let problem = self.problem(gateway);
+        let draft = self.draft.as_mut()?;
+        let name = draft.content().behavior.name.clone();
+        let mut asked = None;
+        let mut discard = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Editing {name}")).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Fit").clicked() {
+                    self.draft_view.fit = true;
+                }
+                if ui
+                    .add_enabled(draft.can_redo(), Button::new("Redo"))
+                    .clicked()
+                {
+                    draft.redo();
+                }
+                if ui
+                    .add_enabled(draft.can_undo(), Button::new("Undo"))
+                    .clicked()
+                {
+                    draft.undo();
+                }
+                if ui.button("Discard").clicked() {
+                    discard = true;
+                }
+                let check = gateway.check_edit(session, &draft.owner_name, &name, BEHAVIOR_SAVE);
+                let why = match (&problem, &check, draft.changed()) {
+                    (Some(p), _, _) => Some(p.text.clone()),
+                    (_, Err(d), _) => Some(d.to_string()),
+                    (_, _, false) => Some("Nothing has changed".to_owned()),
+                    _ => None,
+                };
+                if ui
+                    .add_enabled(why.is_none(), Button::new("Save"))
+                    .on_disabled_hover_text(why.unwrap_or_default())
+                    .clicked()
+                {
+                    let content = draft.content().clone();
+                    asked = Some(Asked::Edit {
+                        owner: draft.owner_name.clone(),
+                        edit: Edit::Save {
+                            states: content.states,
+                            behavior: Box::new(content.behavior),
+                        },
+                    });
+                }
+            });
+        });
+        if discard {
+            if draft.changed() {
+                self.confirm = Some(Confirm::Discard);
+            } else {
+                self.draft = None;
+                self.checked = None;
+            }
+            return asked;
+        }
+        ui.add_space(theme.space.s);
+        let draft = self.draft.as_mut()?;
+        let nodes = draft_nodes(draft, problem.as_ref());
+        let label = format!("{name} draft");
+        let out = draw_tree(
+            ui,
+            theme,
+            &label,
+            &nodes,
+            &mut self.draft_view,
+            draft.selected,
+            Some(&mut self.dragging),
+        );
+        if let Some(select) = out.select {
+            draft.selected = select;
+        }
+        if let Some((from, to)) = out.dropped {
+            edit_panel::drop_onto(draft, from, to);
+        }
         asked
     }
 
     /// The owners' subtabs, each with a mark while it runs a behavior and
-    /// after one failed.
+    /// after one failed. Locked while a draft is open.
     fn subtabs(
         &mut self,
         ui: &mut Ui,
@@ -207,11 +663,14 @@ impl Behaviors {
         snapshot: &Snapshot,
         theme: &Theme,
     ) {
+        let editing = self.draft.is_some();
         ui.horizontal(|ui| {
             for (n, owner) in description.owners.iter().enumerate() {
                 let title = owner_title(description, owner);
+                let tab = Button::selectable(self.owner == n, &title);
                 if ui
-                    .add(Button::selectable(self.owner == n, &title))
+                    .add_enabled(!editing || self.owner == n, tab)
+                    .on_disabled_hover_text("Save or discard the draft first")
                     .clicked()
                 {
                     self.owner = n;
@@ -238,132 +697,39 @@ impl Behaviors {
                 }
             }
         });
+        self.shown_owner_name = description.owners.get(self.owner).map(|o| o.name.clone());
     }
 
-    /// The tree, laid out, with pan, zoom, and selection.
-    fn tree(
-        &mut self,
-        ui: &mut Ui,
-        description: &IoDescription,
-        theme: &Theme,
-        behavior: &BehaviorDescription,
-        statuses: Option<&OwnerStatus>,
-    ) {
-        let rect = ui.available_rect_before_wrap();
-        let canvas = ui.allocate_rect(rect, Sense::click_and_drag());
-        let label = format!("{} tree", behavior.name);
-        canvas.widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, &label));
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, theme.radius.m, theme.color.viewport.background);
-
-        // The boxes at a zoom of 1, measured with the theme's fonts.
-        let contents: Vec<NodeText> = (0..behavior.tree.len())
-            .map(|n| node_text(description, behavior, n))
-            .collect();
-        let heights: Vec<f32> = contents.iter().map(|c| c.height(theme)).collect();
-        let boxes = layout(
-            &behavior.tree,
-            &heights,
-            theme.size.behavior_node,
-            theme.size.behavior_gap,
-        );
-        let bounds = boxes.iter().fold(Rect::NOTHING, |b, r| b.union(*r));
-
-        let shown = self.shown_mut();
-        let view = &mut shown.view;
-        if view.fit && bounds.is_positive() {
-            let margin = theme.size.behavior_gap;
-            let room = rect.shrink(margin).size();
-            view.zoom = (room.x / bounds.width())
-                .min(room.y / bounds.height())
-                .clamp(MIN_ZOOM, 1.0);
-            let drawn = bounds.size() * view.zoom;
-            view.offset = Vec2::new((rect.width() - drawn.x) / 2.0, margin)
-                - bounds.min.to_vec2() * view.zoom;
-            view.fit = false;
-        }
-        if canvas.dragged() {
-            view.offset += canvas.drag_delta();
-        }
-        if canvas.hovered() {
-            let zoom = ui.input(|i| i.zoom_delta());
-            if zoom != 1.0 {
-                let pointer = ui.input(|i| i.pointer.hover_pos()).unwrap_or(rect.center());
-                let at = pointer - rect.min;
-                let new = (view.zoom * zoom).clamp(MIN_ZOOM, MAX_ZOOM);
-                // Keep the point under the pointer where it is.
-                view.offset = at - (at - view.offset) * (new / view.zoom);
-                view.zoom = new;
-            }
-        }
-        let (offset, zoom) = (view.offset, view.zoom);
-        let to_screen = |r: Rect| {
-            Rect::from_min_size(rect.min + offset + r.min.to_vec2() * zoom, r.size() * zoom)
-        };
-
-        // Links first, under the boxes.
-        let link = Stroke::new(theme.size.border_width, theme.color.behavior.link);
-        for (n, parent) in boxes.iter().enumerate() {
-            let parent = to_screen(*parent);
-            let children: Vec<NodeId> = behavior.tree.children(node_id(n)).collect();
-            for child in children {
-                let Some(child) = boxes.get(child.index()) else {
-                    continue;
-                };
-                let child = to_screen(*child);
-                let middle = (parent.bottom() + child.top()) / 2.0;
-                let points = vec![
-                    parent.center_bottom(),
-                    Pos2::new(parent.center().x, middle),
-                    Pos2::new(child.center().x, middle),
-                    child.center_top(),
-                ];
-                painter.add(egui::Shape::line(points, link));
-            }
-        }
-
-        let mut selected = shown.node;
-        if canvas.clicked() {
-            selected = None;
-        }
-        for (n, (place, text)) in boxes.iter().zip(&contents).enumerate() {
-            let screen = to_screen(*place);
-            let status = statuses.map_or(NodeStatus::Idle, |s| {
-                s.nodes.get(n).copied().unwrap_or_default()
-            });
-            let response = ui.interact(
-                screen.intersect(rect),
-                ui.scope_id().with(("behavior node", n)),
-                Sense::click(),
-            );
-            let accessible = format!("{} {} {}", text.title, text.kind, status_word(status));
-            response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &accessible));
-            if response.clicked() {
-                selected = u16::try_from(n).ok();
-            }
-            let is_selected = selected == u16::try_from(n).ok();
-            paint_node(
-                &painter,
-                screen,
-                text,
-                status,
-                is_selected,
-                response.hovered(),
-                theme,
-                zoom,
-            );
-        }
-        shown.node = selected;
-    }
-
-    /// When an owner starts a behavior, show it.
+    /// When an owner starts a behavior, show it; after a save or a rename,
+    /// show the behavior saved.
     fn follow(&mut self, description: &IoDescription, snapshot: &Snapshot) {
         self.shown
             .resize_with(description.owners.len(), Shown::default);
         if self.owner >= description.owners.len() {
             self.owner = 0;
         }
-        for (shown, status) in self.shown.iter_mut().zip(snapshot.owners.iter()) {
+        self.shown_owner_name = description.owners.get(self.owner).map(|o| o.name.clone());
+        if let Some(name) = self.select.take()
+            && let Some(owner) = description.owners.get(self.owner)
+            && let Some(n) = owner.behaviors.iter().position(|b| b.name == name)
+            && let Some(shown) = self.shown.get_mut(self.owner)
+        {
+            shown.behavior = n;
+            shown.node = None;
+            shown.view.fit = true;
+        }
+        let count = |o: usize| description.owners.get(o).map_or(0, |o| o.behaviors.len());
+        for (o, (shown, status)) in self
+            .shown
+            .iter_mut()
+            .zip(snapshot.owners.iter())
+            .enumerate()
+        {
+            // A delete can leave the selection past the end.
+            if shown.behavior >= count(o) {
+                shown.behavior = 0;
+                shown.node = None;
+            }
             let Some(behavior) = status.behavior else {
                 continue;
             };
@@ -387,6 +753,268 @@ impl Behaviors {
     }
 }
 
+/// The owner's behavior `name` as written, from the library.
+fn saved_def(gateway: &Gateway, owner: &str, name: &str) -> Option<BehaviorDef> {
+    let library = gateway.library()?;
+    let owner = library.behaviors().owner(owner)?;
+    owner
+        .behaviors
+        .iter()
+        .find(|b| b.name == name)
+        .map(|b| b.def.clone())
+}
+
+/// The draft owner's file with the draft in it: in place of the behavior
+/// it was opened from, or added.
+fn draft_file(library: &vc_gateway::Library, draft: &Draft) -> FileDef {
+    let mut file = library
+        .behaviors()
+        .owner(&draft.owner_name)
+        .map(|o| o.file())
+        .unwrap_or_default();
+    let content = draft.content();
+    file.states = content.states.clone();
+    match draft
+        .original
+        .as_ref()
+        .and_then(|name| file.behaviors.iter().position(|b| b.name == *name))
+    {
+        Some(n) => file.behaviors[n] = content.behavior.clone(),
+        None => file.behaviors.push(content.behavior.clone()),
+    }
+    file
+}
+
+/// One box to draw.
+struct DrawNode {
+    text: NodeText,
+    children: Vec<usize>,
+    status: NodeStatus,
+    /// Why the draft cannot be saved, on the node it is about.
+    problem: Option<String>,
+}
+
+/// A saved behavior's boxes, with their statuses when they are live.
+fn saved_nodes(
+    description: &IoDescription,
+    behavior: &BehaviorDescription,
+    statuses: Option<&OwnerStatus>,
+) -> Vec<DrawNode> {
+    (0..behavior.tree.len())
+        .map(|n| DrawNode {
+            text: node_text(description, behavior, n),
+            children: behavior
+                .tree
+                .children(node_id(n))
+                .map(|c| c.index())
+                .collect(),
+            status: statuses.map_or(NodeStatus::Idle, |s| {
+                s.nodes.get(n).copied().unwrap_or_default()
+            }),
+            problem: None,
+        })
+        .collect()
+}
+
+/// A draft's boxes, as written, with its problem on its node.
+fn draft_nodes(draft: &Draft, problem: Option<&DraftProblem>) -> Vec<DrawNode> {
+    let root = &draft.content().behavior.root;
+    let paths = editor::paths(root);
+    let on = problem.and_then(|p| {
+        let at = p.at.as_ref()?;
+        let ours = p.owner.as_deref() == Some(draft.owner_name.as_str())
+            && at.behavior.as_deref() == Some(draft.content().behavior.name.as_str());
+        let path = at.node.as_ref().filter(|_| ours)?;
+        let n = paths.iter().position(|p| p == path)?;
+        Some((n, at.to_string()))
+    });
+    paths
+        .iter()
+        .enumerate()
+        .filter_map(|(n, path)| {
+            let node = editor::node_at(root, path)?;
+            let (title, lines) = editor::written_text(node);
+            let children = (0..node.children.as_ref().map_or(0, Vec::len))
+                .filter_map(|c| {
+                    let mut child = path.clone();
+                    child.push(c);
+                    paths.iter().position(|p| *p == child)
+                })
+                .collect();
+            let kind = KINDS
+                .iter()
+                .find(|k| **k == node.kind)
+                .copied()
+                .unwrap_or("unknown");
+            Some(DrawNode {
+                text: NodeText {
+                    kind,
+                    kind_label: editor::kind_label(&node.kind),
+                    title,
+                    lines,
+                },
+                children,
+                status: NodeStatus::Idle,
+                problem: on
+                    .as_ref()
+                    .filter(|(at, _)| *at == n)
+                    .map(|(_, text)| text.clone()),
+            })
+        })
+        .collect()
+}
+
+/// What a click or a drag on the tree did.
+#[derive(Default)]
+struct TreeOut {
+    /// A node was clicked (`Some`), or the background (`None`).
+    select: Option<Option<usize>>,
+    /// A node was dropped onto another.
+    dropped: Option<(usize, usize)>,
+}
+
+/// Draw `nodes`, laid out, with pan, zoom, and selection; with
+/// `dragging`, a node can be dragged onto another.
+fn draw_tree(
+    ui: &mut Ui,
+    theme: &Theme,
+    label: &str,
+    nodes: &[DrawNode],
+    view: &mut View,
+    selected: Option<usize>,
+    mut dragging: Option<&mut Option<usize>>,
+) -> TreeOut {
+    let mut out = TreeOut::default();
+    let rect = ui.available_rect_before_wrap();
+    let canvas = ui.allocate_rect(rect, Sense::click_and_drag());
+    canvas.widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, label));
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, theme.radius.m, theme.color.viewport.background);
+
+    let heights: Vec<f32> = nodes
+        .iter()
+        .map(|n| n.text.height(theme) + n.problem.as_ref().map_or(0.0, |_| theme.font.small * LINE))
+        .collect();
+    let children: Vec<Vec<usize>> = nodes.iter().map(|n| n.children.clone()).collect();
+    let boxes = layout(
+        &children,
+        &heights,
+        theme.size.behavior_node,
+        theme.size.behavior_gap,
+    );
+    let bounds = boxes.iter().fold(Rect::NOTHING, |b, r| b.union(*r));
+
+    if view.fit && bounds.is_positive() {
+        let margin = theme.size.behavior_gap;
+        let room = rect.shrink(margin).size();
+        view.zoom = (room.x / bounds.width())
+            .min(room.y / bounds.height())
+            .clamp(MIN_ZOOM, 1.0);
+        let drawn = bounds.size() * view.zoom;
+        view.offset =
+            Vec2::new((rect.width() - drawn.x) / 2.0, margin) - bounds.min.to_vec2() * view.zoom;
+        view.fit = false;
+    }
+    if canvas.dragged() {
+        view.offset += canvas.drag_delta();
+    }
+    if canvas.hovered() {
+        let zoom = ui.input(|i| i.zoom_delta());
+        if zoom != 1.0 {
+            let pointer = ui.input(|i| i.pointer.hover_pos()).unwrap_or(rect.center());
+            let at = pointer - rect.min;
+            let new = (view.zoom * zoom).clamp(MIN_ZOOM, MAX_ZOOM);
+            // Keep the point under the pointer where it is.
+            view.offset = at - (at - view.offset) * (new / view.zoom);
+            view.zoom = new;
+        }
+    }
+    let (offset, zoom) = (view.offset, view.zoom);
+    let to_screen =
+        |r: Rect| Rect::from_min_size(rect.min + offset + r.min.to_vec2() * zoom, r.size() * zoom);
+
+    // Links first, under the boxes.
+    let link = Stroke::new(theme.size.border_width, theme.color.behavior.link);
+    for (parent, node) in boxes.iter().zip(nodes) {
+        let parent = to_screen(*parent);
+        for child in &node.children {
+            let Some(child) = boxes.get(*child) else {
+                continue;
+            };
+            let child = to_screen(*child);
+            let middle = (parent.bottom() + child.top()) / 2.0;
+            let points = vec![
+                parent.center_bottom(),
+                Pos2::new(parent.center().x, middle),
+                Pos2::new(child.center().x, middle),
+                child.center_top(),
+            ];
+            painter.add(egui::Shape::line(points, link));
+        }
+    }
+
+    if canvas.clicked() {
+        out.select = Some(None);
+    }
+    let pointer = ui.input(|i| i.pointer.interact_pos());
+    let released = ui.input(|i| i.pointer.any_released());
+    let sense = if dragging.is_some() {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let mut under = None;
+    for (n, (place, node)) in boxes.iter().zip(nodes).enumerate() {
+        let screen = to_screen(*place);
+        let response = ui.interact(
+            screen.intersect(rect),
+            ui.scope_id().with(("behavior node", n)),
+            sense,
+        );
+        let word = if node.problem.is_some() {
+            "problem"
+        } else {
+            status_word(node.status)
+        };
+        let accessible = format!("{} {} {}", node.text.title, node.text.kind, word);
+        response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &accessible));
+        if response.clicked() {
+            out.select = Some(Some(n));
+        }
+        if let Some(drag) = dragging.as_deref_mut()
+            && response.drag_started()
+        {
+            *drag = Some(n);
+        }
+        if pointer.is_some_and(|p| screen.contains(p)) {
+            under = Some(n);
+        }
+        let target = dragging
+            .as_deref()
+            .and_then(|d| *d)
+            .is_some_and(|from| from != n && under == Some(n));
+        paint_node(
+            &painter,
+            screen,
+            &node.text,
+            node.status,
+            node.problem.as_deref(),
+            selected == Some(n),
+            response.hovered() || target,
+            theme,
+            zoom,
+        );
+    }
+    if let Some(drag) = dragging
+        && released
+        && let Some(from) = drag.take()
+        && let Some(to) = under.filter(|to| *to != from)
+    {
+        out.dropped = Some((from, to));
+    }
+    out
+}
+
 /// The Manual / Behavior switch for system `system` (D75), each side
 /// enabled by the gateway's check, with its reason on hover.
 pub fn mode_switch(
@@ -395,7 +1023,7 @@ pub fn mode_switch(
     session: &Session,
     system: u16,
     mode: Mode,
-) -> Asked {
+) -> Option<Command> {
     let mut asked = None;
     ui.horizontal(|ui| {
         for (label, side) in [
@@ -738,32 +1366,31 @@ fn condition_holds(
 /// tallest box. Each leaf has a column of its own and each parent is
 /// centred over its children, so no two boxes overlap. Rect `n` is node
 /// `n`'s. Nothing about positions is saved.
-pub fn layout(tree: &Tree, heights: &[f32], width: f32, gap: f32) -> Vec<Rect> {
-    let n = tree.len();
+pub fn layout(children: &[Vec<usize>], heights: &[f32], width: f32, gap: f32) -> Vec<Rect> {
+    let n = children.len();
     let mut depth = vec![0usize; n];
     let mut x = vec![0.0f32; n];
     let mut next = 0.0f32;
-    // Nodes are stored depth first, a parent before its children, so one
+    // Nodes are in depth-first order, a parent before its children, so one
     // pass sets depths and a pass backwards sets each parent from its
     // children; leaves take columns in order on the way.
     for id in 0..n {
         let below = depth[id] + 1;
-        for child in tree.children(node_id(id)) {
-            if let Some(d) = depth.get_mut(child.index()) {
+        for child in &children[id] {
+            if let Some(d) = depth.get_mut(*child) {
                 *d = below;
             }
         }
     }
     for (id, x) in x.iter_mut().enumerate() {
-        if tree.children(node_id(id)).next().is_none() {
+        if children[id].is_empty() {
             *x = next;
             next += width + gap;
         }
     }
     for id in (0..n).rev() {
-        let children: Vec<NodeId> = tree.children(node_id(id)).collect();
-        if let (Some(first), Some(last)) = (children.first(), children.last()) {
-            x[id] = (x[first.index()] + x[last.index()]) / 2.0;
+        if let (Some(first), Some(last)) = (children[id].first(), children[id].last()) {
+            x[id] = (x[*first] + x[*last]) / 2.0;
         }
     }
     let rows = depth.iter().max().map_or(0, |d| d + 1);
@@ -829,6 +1456,7 @@ fn paint_node(
     rect: Rect,
     text: &NodeText,
     status: NodeStatus,
+    problem: Option<&str>,
     selected: bool,
     hovered: bool,
     theme: &Theme,
@@ -838,6 +1466,7 @@ fn paint_node(
     painter.rect_filled(rect, theme.radius.m * zoom, c.panel.raised);
     let (width, color) = match (selected, status) {
         (true, _) => (theme.size.focus_width, c.selection.border),
+        (false, _) if problem.is_some() => (theme.size.focus_width, c.behavior.failed),
         (false, NodeStatus::Idle) if hovered => (theme.size.border_width, c.border.focus),
         (false, NodeStatus::Idle) => (theme.size.border_width, c.border.strong),
         (false, status) => (theme.size.focus_width, status_color(status, theme)),
@@ -853,11 +1482,18 @@ fn paint_node(
     let small = FontId::proportional(theme.font.small * zoom);
     let body = FontId::proportional(theme.font.body * zoom);
     let radius = theme.font.small * MARK * zoom / 2.0;
+    // A problem is marked as a failure would be, so it does not rest on
+    // colour alone.
+    let mark = if problem.is_some() {
+        NodeStatus::Failure
+    } else {
+        status
+    };
     paint_mark(
         painter,
         rect.right_top() + Vec2::new(-pad - radius, pad + radius),
         radius,
-        status,
+        mark,
         theme,
         zoom,
     );
@@ -891,6 +1527,15 @@ fn paint_node(
             c.text.secondary,
         );
         y += theme.font.small * LINE * zoom;
+    }
+    if let Some(problem) = problem {
+        clip.text(
+            Pos2::new(left, y),
+            Align2::LEFT_TOP,
+            problem,
+            small,
+            c.behavior.failed,
+        );
     }
 }
 
@@ -995,6 +1640,12 @@ mod tests {
 
     use super::*;
 
+    fn children(tree: &Tree) -> Vec<Vec<usize>> {
+        (0..tree.len())
+            .map(|n| tree.children(node_id(n)).map(|c| c.index()).collect())
+            .collect()
+    }
+
     fn leaf() -> Spec<Leaf, Condition> {
         Spec::Success
     }
@@ -1009,7 +1660,7 @@ mod tests {
         ]))
         .unwrap();
         let heights = vec![40.0; tree.len()];
-        let boxes = layout(&tree, &heights, 100.0, 20.0);
+        let boxes = layout(&children(&tree), &heights, 100.0, 20.0);
         assert_eq!(boxes.len(), tree.len());
         // The root is above everything, and centred over its children.
         let root = boxes[0];
@@ -1035,12 +1686,15 @@ mod tests {
     #[test]
     fn a_row_is_as_tall_as_its_tallest_box() {
         let tree = Tree::build(Spec::Sequence(vec![leaf(), leaf()])).unwrap();
-        let boxes = layout(&tree, &[30.0, 50.0, 80.0], 100.0, 10.0);
+        let boxes = layout(&children(&tree), &[30.0, 50.0, 80.0], 100.0, 10.0);
         assert_eq!(boxes[1].top(), boxes[2].top());
         assert_eq!(boxes[1].top(), 40.0);
         assert_eq!(boxes[2].height(), 80.0);
         // One node alone is at the origin.
         let one = Tree::build(leaf()).unwrap();
-        assert_eq!(layout(&one, &[30.0], 100.0, 10.0)[0].min, Pos2::ZERO);
+        assert_eq!(
+            layout(&children(&one), &[30.0], 100.0, 10.0)[0].min,
+            Pos2::ZERO
+        );
     }
 }

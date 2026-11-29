@@ -790,3 +790,102 @@ fn a_load_the_task_refuses_is_sent_again() {
     let (gasbox, _) = r.owner("gasbox");
     assert!(r.gateway.statuses_current(gasbox));
 }
+
+// Renaming, and checking a draft (step 7.9).
+
+#[test]
+fn a_behavior_is_renamed_unless_the_tool_names_it() {
+    let mut r = rig("rename", "");
+    let saved = r
+        .gateway
+        .edit_behavior(&admin(), None, "gasbox", save(ARGON_ONLY));
+    assert_eq!(saved, Ok(()));
+    let rename = |from: &str, to: &str| Edit::Rename {
+        from: from.to_owned(),
+        to: to.to_owned(),
+    };
+    // Needs the level of a save.
+    let result = r
+        .gateway
+        .edit_behavior(&service(), None, "gasbox", rename("argon_only", "argon"));
+    assert_eq!(result, Err(EditError::Denied(Denial::Level(Level::Admin))));
+    // Not over another behavior.
+    let result = r
+        .gateway
+        .edit_behavior(&admin(), None, "gasbox", rename("argon_only", "gas_off"));
+    assert!(matches!(result, Err(EditError::Problem(p)) if p.contains("already has")));
+    // Not one the tool names: shut_down runs gas_off.
+    let result = r
+        .gateway
+        .edit_behavior(&admin(), None, "gasbox", rename("gas_off", "gases_off"));
+    let Err(EditError::Problem(problem)) = result else {
+        panic!("{result:?}");
+    };
+    assert!(problem.contains("gas_off"), "{problem}");
+
+    let result = r
+        .gateway
+        .edit_behavior(&admin(), None, "gasbox", rename("argon_only", "argon"));
+    assert_eq!(result, Ok(()));
+    let (gasbox, _) = r.owner("gasbox");
+    let names: Vec<&str> = r.gateway.description().owners[gasbox]
+        .behaviors
+        .iter()
+        .map(|b| b.name.as_str())
+        .collect();
+    assert_eq!(names, ["argon_oxygen", "gas_off", "argon"]);
+    let text = std::fs::read_to_string(r.dir.join("gasbox.json")).unwrap();
+    assert!(text.contains("\"argon\"") && !text.contains("argon_only"));
+    // It runs under its new name.
+    r.cycles(2);
+    r.behavior_mode();
+    let start = r.start("gasbox", "argon");
+    r.send(start);
+    assert_eq!(r.finish("gasbox"), RunStatus::Succeeded);
+    let log = r.log();
+    let renamed = log
+        .iter()
+        .filter(|l| l["command"] == "behavior.save" && l["target"] == "gasbox.argon_only");
+
+    let results: Vec<&str> = renamed.map(|l| l["result"].as_str().unwrap()).collect();
+    // The save that made it, then the three renames from it.
+    assert_eq!(
+        results,
+        [
+            "applied",
+            "denied: needs admin",
+            "refused: the behavior has a problem",
+            "applied"
+        ]
+    );
+}
+
+#[test]
+fn a_draft_is_checked_against_every_owner_with_the_node_named() {
+    let r = rig("check", "");
+    let library = r.gateway.library().unwrap();
+    let gasbox = library.behaviors().owner("gasbox").unwrap();
+    let mut file = gasbox.file();
+    assert_eq!(library.check("gasbox", &file), Ok(()));
+
+    // A device that does not exist: the draft's own node.
+    file.behaviors
+        .push(behavior(&ARGON_ONLY.replace("v_ar", "v_argon")));
+    let problem = library.check("gasbox", &file).unwrap_err();
+    assert_eq!(problem.owner.as_deref(), Some("gasbox"));
+    let at = problem.at.unwrap();
+    assert_eq!(at.behavior.as_deref(), Some("argon_only"));
+    assert_eq!(at.node, Some(vec![1]));
+    assert_eq!(at.key.as_deref(), Some("commands[0].device"));
+    assert!(problem.text.contains("v_argon"), "{}", problem.text);
+
+    // Taking away what the tool names: the tool's node.
+    let mut file = gasbox.file();
+    file.behaviors.retain(|b| b.name != "gas_off");
+    let problem = library.check("gasbox", &file).unwrap_err();
+    assert_eq!(problem.owner.as_deref(), Some("tool"));
+    assert_eq!(problem.at.unwrap().behavior.as_deref(), Some("shut_down"));
+    // Nothing was written.
+    assert!(!r.dir.join("gasbox.json").exists());
+    assert!(library.check("nobody", &file).unwrap_err().owner.is_none());
+}

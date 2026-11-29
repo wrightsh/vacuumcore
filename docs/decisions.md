@@ -1153,6 +1153,37 @@ step 7.8:
   light theme is `#14632f`, darker than `success.text`, which misses 4.5:1
   on `panel.sunken`.
 
+**D85 (2026-11-29) — How a behavior is edited on screen.** As built in
+step 7.9:
+- A draft is the behavior as written (its JSON definition) with its
+  owner's states. It is checked by the same code as a save, against every
+  other owner's saved file, after each change, so the problem shown is
+  the one a save would give. A problem inside the draft is marked on its
+  node by the failure mark and its message; one in another owner's file
+  (a tool behavior that runs what the draft takes away) is shown above
+  the fields.
+- A new node is usable at once: a `command` names the owner's first
+  device that takes a command, with its first command; a `check` or
+  `wait_until` has one condition on the first thing the owner can read; a
+  `run` names the first system behavior. The person changes them.
+- One draft at a time. While it is open, the other subtabs and the list
+  are locked and the tab reads "Behaviors (editing)", so a draft is not
+  forgotten behind another tab.
+- Opening a draft needs only the level of `behavior.save`; the save is
+  refused while the behavior runs.
+- A behavior's name is set before its first save; after that it changes
+  only by Rename, a gateway edit of its own (`Edit::Rename`, at the level
+  of a save). A rename is refused while a tool behavior names it, as a
+  state's rename or delete is refused while a behavior names the state:
+  nothing is renamed behind a person's back.
+- Undo and redo keep every change the draft has seen, a keystroke in a
+  title included.
+- A number typed into a field (a wait, a timeout, a count, a value, a
+  threshold) is applied only on Enter, not on each keystroke, so typing
+  1000 is not checked at 1. Esc or clicking away puts back the number the
+  field had. Dragging the number applies as it goes. At the user's
+  request after trying it on screen.
+
 ## Open
 
 - **Q4 — API transport for Goal 11.** Unix socket with a compact binary

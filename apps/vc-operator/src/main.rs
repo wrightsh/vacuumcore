@@ -10,6 +10,8 @@ mod alarms;
 mod app;
 mod behaviors;
 mod datalog;
+mod edit_panel;
+mod editor;
 mod icons;
 mod manual;
 mod settings;

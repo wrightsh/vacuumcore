@@ -9,8 +9,20 @@ use std::path::{Path, PathBuf};
 
 use vc_api::behavior::{Behavior, BehaviorId, LoadEntry, MAX_BEHAVIORS, Owner};
 use vc_config::{
-    BehaviorSource, FileDef, ResolvedBehaviors, ResolvedBus, ResolvedDevices, resolve_behaviors,
+    BehaviorProblem, BehaviorSource, FileDef, ResolvedBehaviors, ResolvedBus, ResolvedDevices,
+    resolve_behaviors,
 };
+
+/// What is wrong with a draft: the whole message, and, when it is inside
+/// an owner's file, whose and where, so an editor can mark the node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftProblem {
+    /// The owner whose file has the problem: the draft's, or another's
+    /// that names what the draft takes away.
+    pub owner: Option<String>,
+    pub at: Option<Box<BehaviorProblem>>,
+    pub text: String,
+}
 
 /// The behaviors as saved, and where their files are.
 #[derive(Clone, Debug)]
@@ -74,6 +86,31 @@ impl Library {
         owner: usize,
         file: &FileDef,
     ) -> Result<ResolvedBehaviors, String> {
+        self.resolve_file(owner, file).map_err(|e| e.text)
+    }
+
+    /// What is wrong with owner `owner`'s file if it were `file`, checked
+    /// against every other owner's as saved, as a save would check it.
+    /// For an editor, to mark the node and to disable Save.
+    pub fn check(&self, owner: &str, file: &FileDef) -> Result<(), DraftProblem> {
+        let n = self
+            .current
+            .owners
+            .iter()
+            .position(|o| o.name == owner)
+            .ok_or_else(|| DraftProblem {
+                owner: None,
+                at: None,
+                text: format!("there is no owner `{owner}`"),
+            })?;
+        self.resolve_file(n, file).map(|_| ())
+    }
+
+    fn resolve_file(
+        &self,
+        owner: usize,
+        file: &FileDef,
+    ) -> Result<ResolvedBehaviors, DraftProblem> {
         let texts: Vec<Option<(String, String)>> = self
             .current
             .owners
@@ -100,7 +137,24 @@ impl Library {
                 })
             })
             .collect();
-        resolve_behaviors(&sources, &self.devices, &self.bus).map_err(|e| e.to_string())
+        resolve_behaviors(&sources, &self.devices, &self.bus).map_err(|e| {
+            let text = e.to_string();
+            match e {
+                vc_config::Error::Behaviors { at: Some(at), .. } => {
+                    let (owner, problem) = *at;
+                    DraftProblem {
+                        owner: Some(owner),
+                        at: Some(Box::new(problem)),
+                        text,
+                    }
+                }
+                _ => DraftProblem {
+                    owner: None,
+                    at: None,
+                    text,
+                },
+            }
+        })
     }
 
     /// What the cyclic task must swap to go from the behaviors as saved
