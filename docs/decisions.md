@@ -1278,9 +1278,65 @@ each icon and its reading without the name under it; a reading placed
 below goes under the icon. Each icon keeps its accessible label, and the
 tray still names the device.
 
+**D91 (2026-11-30) — Interlock trips become Goal 8; later goals move
+down one.** The user raised a turbo pump joined to a chamber by a gate
+valve: Goal 6 can keep the valve from opening above a pressure, but
+cannot close it when the pressure rises afterwards. D65 left that for
+later. It comes before the recipe editor, as its own goal, because it
+changes what the cyclic task does to devices, and recipes and the run
+screen will be built on tools that need it. The recipe editor becomes
+Goal 9, the run screen Goal 10, whole-tool configuration, alarms, and
+process data Goal 11, and the service split and agents Goal 12.
+ROADMAP.md, AGENTS.md, `docs/architecture.md`, `docs/target-setup.md`,
+and the forward references in code follow the new numbers. The Goal 7
+document and D71 to D90 keep the numbers they were written with: in
+them, Goals 8, 9, 10, and 11 mean the new 9, 10, 11, and 12.
+
+**D92 (2026-11-30) — `on_lost`: a trip is a command of the interlock's
+own device, sent while its conditions do not hold (Goal 8).** Settled with the user
+in step 8.1. Revises D65, where interlocks only block. An
+interlock can carry `on_lost`, the registry id of one command of its
+device: valve close or open, two-position return or actuate, MFC flow
+zero, turbo stop, RF off; never Reset. The list is data in `vc-api`
+beside D66's. The cyclic task sends the command when the conditions have
+failed for `on_lost_delay_ms` (default 0, at most 60 s) and the device is not already
+there or in Fault. It follows the level, not the edge: while the
+conditions fail, the command the trip undoes is blocked as well, whether
+or not `commands` lists it, so `commands` becomes optional. Nothing moves
+back when the conditions return. Because a condition holds only when
+positively true, an invalid reading trips. A trip acts on its own device
+only, and all of a device's trips send the same command. A second
+threshold is a second interlock.
+
+**D93 (2026-11-30) — The override suspends a trip, and a trip goes
+through the device's other interlocks (Goal 8).** Chosen by the user.
+While a device's override latch is on,
+its overridable interlocks neither block nor trip; otherwise an
+overridden valve would open and close again a cycle later. When the
+latch clears, by release, All off, a bus loss, or a level drop (D67),
+the trip is live at once, so a logout can close a valve; the override's
+confirmation says so. A trip is a command, not a fault reaction: another
+interlock of the device can block it (the gate valve's close while the
+robot arm is not home). It is then held, logged once, shown, and retried
+every cycle. D68 is unchanged: All off, fault reactions, a lost bus, and
+shutdown are never interlocked, and no trip delays them.
+
+**D94 (2026-11-30) — A trip fails the system's running behavior and is
+reported like one (Goal 8).** Chosen by the user. As a device fault does (D76): the behavior of the tripped
+device's system fails with a reason naming the device and the interlock,
+and the system's state goes to `unknown`, running or not. There is no
+`ignore` for trips yet. A trip acts in Manual and in Behavior, since it
+is the task's command and not a person's. The task reports it on the
+Goal 7 event ring as an event with a device and no owner; the gateway
+writes a `trip` entry with the interlock's reason. The snapshot carries
+a tripped bit per interlock, cleared when the device next takes a
+command, for the icon's badge, the tray, and the Alarms tab. Trips are
+equipment protection, not a safety function: a turbo pump also needs its
+own protection.
+
 ## Open
 
-- **Q4 — API transport for Goal 11.** Unix socket with a compact binary
+- **Q4 — API transport for Goal 12.** Unix socket with a compact binary
   protocol, gRPC, or something else. The operator application is Rust
   (D28), so it can share the `vc-api` types; whether it runs on the same
   machine is still open.

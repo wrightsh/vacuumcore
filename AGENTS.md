@@ -10,7 +10,7 @@ Read this before changing anything. Then read the current goal document in
 - Do not build abstractions for the Tool / System / Device layers before the
   goal that needs them. Goals 1 and 2 have I/O only; devices arrive in
   Goal 3, systems in Goal 4 (grouping) and Goal 7 (behavior trees). The
-  recipe layer is Goal 8 and the Run tab Goal 9 (D71).
+  recipe layer is Goal 9 and the Run tab Goal 10 (D71, D91).
 - When a decision changes, update `docs/decisions.md` in the same change.
 
 ## Clean-room rule
