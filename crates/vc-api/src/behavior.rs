@@ -238,7 +238,8 @@ pub struct Failure {
 /// lost.
 pub const MAX_EVENTS_PER_CYCLE: usize = 32;
 
-/// What happened to an owner, for the command log. The cyclic task
+/// What happened to an owner, or to a device an interlock moved, for the
+/// command log. The cyclic task
 /// reports these on a ring of their own and never waits for a reader: a
 /// full ring drops and counts ([`Snapshot::events_lost`](crate::Snapshot)).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -273,6 +274,18 @@ pub enum EventKind {
         device: DeviceId,
         command: DeviceCommand,
         rejected: Option<(RejectReason, Option<u8>)>,
+    },
+    /// Interlock `interlock` of `device` lost its conditions and sent
+    /// `command`, its `on_lost` (Goal 8, D92). With `held_by`, it did
+    /// not: that interlock of the device blocks the command (D93), and
+    /// this is reported once, when the hold begins. The event's owner is
+    /// the device's system, or the tool for a device whose system runs no
+    /// behaviors; a trip needs no owner to be logged.
+    Trip {
+        device: DeviceId,
+        interlock: u8,
+        command: DeviceCommand,
+        held_by: Option<u8>,
     },
 }
 

@@ -359,3 +359,17 @@ fn the_bench_rf_interlock_blocks_rf_on_and_never_rf_off() {
         DeviceCommand::RfOff,
     );
 }
+
+// Trips (Goal 8): losing the input turns RF off.
+
+#[test]
+fn the_bench_rf_goes_off_when_its_interlock_is_lost() {
+    let text = common::with_bench_interlock(BENCH_RF_DEVICES) + "on_lost = \"rf.off\"\n";
+    common::trip_sends_on_lost(
+        BENCH_RF_CONFIG,
+        &text,
+        "di.ch1",
+        &[DeviceCommand::SetPower(500.0)],
+        DeviceCommand::RfOn,
+    );
+}

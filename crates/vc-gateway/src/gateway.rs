@@ -676,6 +676,10 @@ impl Gateway {
 
     /// Write one behavior event to the log, with names for its numbers.
     fn log_event(&mut self, e: BehaviorEvent) {
+        // A trip is logged from Goal 8 step 8.5 on.
+        if matches!(e.kind, EventKind::Trip { .. }) {
+            return;
+        }
         let description = &self.description;
         let Some((o, owner)) = description.owner(e.owner) else {
             return;
@@ -808,6 +812,8 @@ impl Gateway {
                         Some((reason, interlock)) => rejected(device, reason, interlock),
                     });
                 }
+                // Returned for above.
+                EventKind::Trip { .. } => {}
             }
         }
         if matches!(

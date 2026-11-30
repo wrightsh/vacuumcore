@@ -1,4 +1,7 @@
-use vc_api::behavior::{BehaviorAction, BehaviorEvent, BehaviorId, Load, Mode, Owner, StopCause};
+use vc_api::behavior::{
+    BehaviorAction, BehaviorEvent, BehaviorId, EventKind, Load, Mode, Owner, StopCause,
+};
+use vc_api::interlock::MAX_INTERLOCKS;
 use vc_api::local::EventSender;
 use vc_api::{
     Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceKind, DeviceStatus, Discard,
@@ -10,9 +13,9 @@ use vc_config::{
     ResolvedInterlock, Scale, SignalKind,
 };
 use vc_device::{
-    BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs,
-    Turbo, TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve,
-    ValveCommand, ValveInputs,
+    BusDuration, BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator,
+    RfInputs, Turbo, TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs,
+    Valve, ValveCommand, ValveInputs,
 };
 use vc_io::IoBackend;
 use vc_system::{Behavior, Devices, System, Taken, Tool};
@@ -84,6 +87,15 @@ struct Device {
     /// The override latch (D67): interlocks that can be overridden are not
     /// checked. All off and a lost bus clear it.
     overridden: bool,
+    /// When each interlock with `on_lost` was first seen not to hold, for
+    /// its delay (Goal 8). `None` while it holds or is overridden.
+    lost_since: [Option<BusTime>; MAX_INTERLOCKS],
+    /// A bit per interlock that has sent its `on_lost` command, until the
+    /// device next takes a command from a person or a tree.
+    tripped: u16,
+    /// A bit per interlock whose `on_lost` command another interlock of
+    /// the device blocks (D93).
+    held: u16,
 }
 
 fn scale_of(bus: &ResolvedBus, signal: usize) -> Option<Scale> {
@@ -115,6 +127,9 @@ impl Device {
             raw: [0; OUTPUTS],
             interlocks: Box::default(),
             overridden: false,
+            lost_since: [None; MAX_INTERLOCKS],
+            tripped: 0,
+            held: 0,
         }
     }
 
@@ -220,6 +235,7 @@ impl Device {
         self.pending = Pending::AllOff;
         self.from_tree = false;
         self.overridden = false;
+        self.forget_trips();
         match &mut self.machine {
             Machine::TwoPosition(m) => m.clear_output(),
             Machine::Valve(m) => m.clear_output(),
@@ -235,6 +251,14 @@ impl Device {
         if let Machine::Rf(_) = self.machine {
             self.raw[1] = self.to_raw(1, 0.0);
         }
+    }
+
+    /// All off and a lost bus: nothing is tripped or held, and every
+    /// delay starts again.
+    fn forget_trips(&mut self) {
+        self.lost_since = [None; MAX_INTERLOCKS];
+        self.tripped = 0;
+        self.held = 0;
     }
 
     fn status(&self, now: BusTime) -> DeviceStatus {
@@ -663,7 +687,10 @@ impl<B: IoBackend> CyclicTask<B> {
                 self.exchanged = false;
                 self.bus_lost = true;
                 self.signals.iter_mut().for_each(Signal::all_off);
-                self.devices.iter_mut().for_each(|d| d.overridden = false);
+                self.devices.iter_mut().for_each(|d| {
+                    d.overridden = false;
+                    d.forget_trips();
+                });
                 // Every behavior stops and every system goes to Manual;
                 // nothing restarts when the bus returns (D75).
                 self.release(StopCause::BusLost);
@@ -702,6 +729,34 @@ impl<B: IoBackend> CyclicTask<B> {
             let (signals, image) = (&self.signals, &self.image);
             let input_ok = |slot: usize| input_valid(signals, image, slot, bus.wkc_ok);
             for n in 0..self.devices.len() {
+                // An interlock whose conditions are lost sends its
+                // `on_lost` command first, in place of whatever was
+                // pending (Goal 8). Not without process data: nothing is
+                // known to be lost then.
+                if bus.wkc_ok {
+                    let cycle = self.cycle;
+                    let owner = self.devices[n]
+                        .system
+                        .and_then(|slot| self.system_numbers.get(slot))
+                        .map_or(Owner::Tool, |number| Owner::System(*number));
+                    let (events, events_lost) = (&mut self.events, &mut self.events_lost);
+                    let mut event = |kind| {
+                        if let Some(ring) = events.as_mut()
+                            && !ring.push(BehaviorEvent { cycle, owner, kind })
+                        {
+                            *events_lost += 1;
+                        }
+                    };
+                    let displaced = trip(&mut self.devices, n, now, &input_ok, image, &mut event);
+                    if let Some(seq) = displaced {
+                        self.rejected += 1;
+                        if let Some(seq) = seq {
+                            let result = CommandResult::Rejected(RejectReason::Interlocked);
+                            let outcome = Outcome { seq, cycle, result };
+                            report(outcomes, &mut self.outcomes_lost, outcome);
+                        }
+                    }
+                }
                 // Interlocks are checked just before the device takes its
                 // command, against the others as they are now: those
                 // earlier in the loop have already stepped this cycle, so
@@ -740,6 +795,11 @@ impl<B: IoBackend> CyclicTask<B> {
                 let rejected = device.step(now, image, valid, !bus.wkc_ok);
                 if rejected {
                     self.rejected += 1;
+                }
+                // A command from a person or a tree that the device took
+                // ends what a trip left showing.
+                if (from_tree || device.pending_seq.is_some()) && !rejected {
+                    device.tripped = 0;
                 }
                 if from_tree {
                     device.taken = Some(if rejected {
@@ -805,9 +865,12 @@ impl<B: IoBackend> CyclicTask<B> {
                     }
                 }
             }
+            let device = self.devices.get(n);
             *status = InterlockStatus {
                 unmet,
-                overridden: self.devices.get(n).is_some_and(|d| d.overridden),
+                overridden: device.is_some_and(|d| d.overridden),
+                tripped: device.map_or(0, |d| d.tripped),
+                held: device.map_or(0, |d| d.held),
             };
         }
         self.report_events();
@@ -1312,6 +1375,102 @@ fn blocked(
         let bypassed = d.overridden && i.overridable;
         !bypassed && i.blocks(command) && !holds(devices, i, now, input_ok, image)
     })
+}
+
+/// Send the `on_lost` command of each interlock of device `n` whose
+/// conditions have been lost for its delay (Goal 8, D92 and D93). The
+/// command becomes the device's pending one, for the Goal 6 check and the
+/// device's step that follow in the same cycle. `event` is called once
+/// when a trip sends its command and once when it is first held.
+///
+/// Returns `Some` when a pending command was displaced: its request's
+/// number if a person sent it, `None` inside if a tree did (which then
+/// finds `Interlocked` in `taken`).
+fn trip(
+    devices: &mut [Device],
+    n: usize,
+    now: BusTime,
+    input_ok: &impl Fn(usize) -> bool,
+    image: &[i32],
+    event: &mut impl FnMut(EventKind),
+) -> Option<Option<u32>> {
+    let count = devices.get(n)?.interlocks.len().min(MAX_INTERLOCKS);
+    for k in 0..count {
+        let interlock = &devices[n].interlocks[k];
+        let Some(command) = interlock.on_lost else {
+            continue;
+        };
+        let delay = BusDuration::from_millis(u64::from(interlock.on_lost_delay_ms));
+        let overridable = interlock.overridable;
+        let lost = !holds(devices, interlock, now, input_ok, image);
+        let bit = 1u16 << k;
+        let device = &mut devices[n];
+        // While it holds, and while the override suspends it, there is
+        // nothing to send and no delay running (D93).
+        if !lost || (device.overridden && overridable) {
+            device.lost_since[k] = None;
+            device.held &= !bit;
+            continue;
+        }
+        let since = *device.lost_since[k].get_or_insert(now);
+        if now.since(since) < delay {
+            continue;
+        }
+        // A device in fault has had its own reaction and takes no
+        // commands; one already there, or on its way, needs none.
+        let status = device.status(now);
+        let done = device.kind.trip(command).is_none_or(|t| t.done(&status));
+        if status.is_fault() || done || device.pending == Pending::Command(command) {
+            device.held &= !bit;
+            continue;
+        }
+        // All off wins.
+        if device.pending == Pending::AllOff {
+            continue;
+        }
+        // A trip is a command, not a fault reaction: another interlock of
+        // the device can block it. It is tried again every cycle.
+        if let Some(by) = blocked(devices, n, command, now, input_ok, image) {
+            let device = &mut devices[n];
+            if device.held & bit == 0 {
+                device.held |= bit;
+                event(EventKind::Trip {
+                    device: DeviceId(n as u16),
+                    interlock: k as u8,
+                    command,
+                    held_by: u8::try_from(by).ok(),
+                });
+            }
+            continue;
+        }
+        let device = &mut devices[n];
+        let displaced = match device.pending {
+            Pending::Command(_) => {
+                if std::mem::take(&mut device.from_tree) {
+                    device.taken = Some(Taken::Rejected {
+                        reason: RejectReason::Interlocked,
+                        interlock: Some(k as u8),
+                    });
+                }
+                Some(device.pending_seq.take())
+            }
+            _ => None,
+        };
+        device.pending = Pending::Command(command);
+        device.pending_seq = None;
+        device.from_tree = false;
+        device.tripped |= bit;
+        device.held &= !bit;
+        event(EventKind::Trip {
+            device: DeviceId(n as u16),
+            interlock: k as u8,
+            command,
+            held_by: None,
+        });
+        // Every trip of a device sends the same command (D92).
+        return displaced;
+    }
+    None
 }
 
 fn report(outcomes: &mut impl OutcomeSink, lost: &mut u64, outcome: Outcome) {

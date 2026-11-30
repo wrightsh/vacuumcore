@@ -713,3 +713,46 @@ on_fault = "{on_fault}"
         assert_eq!(r.wire("do.ch1"), 0);
     }
 }
+
+// Trips (Goal 8): losing the input sends `on_lost`.
+
+#[test]
+fn the_bench_valve_closes_when_its_interlock_is_lost() {
+    let text = common::with_bench_interlock(BENCH_DEVICES) + "on_lost = \"valve.close\"\n";
+    common::trip_sends_on_lost(BENCH_CONFIG, &text, "di.ch8", &[], DeviceCommand::Open);
+}
+
+/// Either direction can be the protective one.
+#[test]
+fn a_two_position_device_and_a_valve_can_trip_either_way() {
+    for (kind, extra, on_lost, away) in [
+        (
+            "two_position",
+            "actuated_travel_ms = 100\nrest_travel_ms = 100",
+            "two_position.return",
+            DeviceCommand::Actuate,
+        ),
+        (
+            "valve",
+            "normally = \"closed\"\nopen_travel_ms = 100\nclose_travel_ms = 100",
+            "valve.close",
+            DeviceCommand::Open,
+        ),
+    ] {
+        let text = format!(
+            r#"
+[[device]]
+name = "d"
+type = "{kind}"
+output = "do.ch4"
+{extra}
+on_fault = "off"
+
+[[device.interlock]]
+require = [{{ signal = "di.ch8", on = true }}]
+on_lost = "{on_lost}"
+"#
+        );
+        common::trip_sends_on_lost(BENCH_CONFIG, &text, "di.ch8", &[], away);
+    }
+}

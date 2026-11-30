@@ -101,12 +101,29 @@ pub struct InterlockStatus {
     pub unmet: u16,
     /// The device's override is on (Goal 6 step 6.4).
     pub overridden: bool,
+    /// Bit `n` is set once interlock `n` has sent its `on_lost` command
+    /// (Goal 8), until the device next takes a command from a person or a
+    /// behavior, All off, or a lost bus.
+    pub tripped: u16,
+    /// Bit `n` is set while interlock `n` would send its `on_lost`
+    /// command and another interlock of the device blocks it (D93).
+    pub held: u16,
 }
 
 impl InterlockStatus {
     /// Interlock `n` does not hold.
     pub fn is_unmet(self, n: usize) -> bool {
         n < 16 && self.unmet & (1 << n) != 0
+    }
+
+    /// Interlock `n` has moved the device.
+    pub fn is_tripped(self, n: usize) -> bool {
+        n < 16 && self.tripped & (1 << n) != 0
+    }
+
+    /// Interlock `n` is kept from moving the device by another one.
+    pub fn is_held(self, n: usize) -> bool {
+        n < 16 && self.held & (1 << n) != 0
     }
 }
 
@@ -489,9 +506,13 @@ mod tests {
         let s = InterlockStatus {
             unmet: 0b101,
             overridden: false,
+            tripped: 0b10,
+            held: 0b100,
         };
         assert!(s.is_unmet(0) && !s.is_unmet(1) && s.is_unmet(2));
         assert!(!s.is_unmet(16));
+        assert!(s.is_tripped(1) && !s.is_tripped(2) && !s.is_tripped(16));
+        assert!(s.is_held(2) && !s.is_held(1) && !s.is_held(16));
     }
 
     #[test]

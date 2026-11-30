@@ -575,3 +575,59 @@ fn a_cycle_with_behaviors_does_not_allocate() {
             .all(|o| o.mode == Mode::Manual)
     );
 }
+
+/// The bench valve with a trip (Goal 8): its interlock is lost while it is
+/// open, with and without a delay running, and with the event ring
+/// attached.
+#[test]
+fn a_cycle_with_a_trip_does_not_allocate() {
+    use vc_api::{DeviceCommand, DeviceId};
+    use vc_config::{BENCH_DEVICES, resolve_devices};
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bench.toml", BENCH_CONFIG, &catalogue).unwrap();
+    let text = common::with_bench_interlock(BENCH_DEVICES)
+        + "on_lost = \"valve.close\"\non_lost_delay_ms = 30\n";
+    let devices = resolve_devices("bench-devices.toml", &text, &bus).unwrap();
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    task.set_events(core.take_events().unwrap());
+    let interlock_input = bus.signal("di.ch8").unwrap();
+
+    let before = violation_count();
+    let mut tripped = 0;
+    for cycle in 0..800u32 {
+        // Lost for the second half of every 100 cycles; once for less
+        // than the delay.
+        let met = cycle % 100 < 50 && cycle != 20;
+        task.backend_mut()
+            .force_input(interlock_input, Some(i32::from(met)));
+        let command = match cycle % 100 {
+            5 => Some(DeviceCommand::Open),
+            // In the cycles around the trip, to be displaced.
+            49..=53 => Some(DeviceCommand::Reset),
+            _ => None,
+        };
+        if let Some(command) = command {
+            client
+                .send(Command::Device {
+                    device: DeviceId(0),
+                    command,
+                })
+                .unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        });
+        if cycle % 100 == 99 {
+            tripped += u32::from(client.latest().interlocks[0].tripped);
+        }
+        client.outcomes().count();
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+    assert_eq!(tripped, 8, "it tripped in every stretch");
+    assert_eq!(client.events().count(), 8, "and reported each");
+}
