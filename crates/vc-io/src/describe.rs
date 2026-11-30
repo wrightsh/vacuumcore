@@ -97,6 +97,8 @@ pub fn describe_tool(
                             commands: i.commands.clone(),
                             reason: i.reason.clone(),
                             overridable: i.overridable,
+                            on_lost: i.on_lost,
+                            on_lost_delay_ms: i.on_lost_delay_ms,
                         })
                         .collect(),
                 }

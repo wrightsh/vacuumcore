@@ -586,6 +586,8 @@ mod tests {
             commands: vec![DeviceCommand::Open],
             reason: String::new(),
             overridable: true,
+            on_lost: None,
+            on_lost_delay_ms: 0,
         }];
         description.devices[2].interlocks = vec![crate::InterlockDescription {
             overridable: false,

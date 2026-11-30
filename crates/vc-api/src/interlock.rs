@@ -1,9 +1,10 @@
-//! Which device commands an interlock can block, and which device states
-//! an interlock's condition can name (Goal 6, D66).
+//! Which device commands an interlock can block, which device states an
+//! interlock's condition can name (Goal 6, D66), and which commands an
+//! interlock can send when its conditions are lost (Goal 8, D92).
 //!
-//! The device file, the gateway, and the cyclic task all read these two
-//! lists, so they cannot disagree. A new [`DeviceKind`] fills in both
-//! (the add-device skill says how).
+//! The device file, the gateway, and the cyclic task all read these
+//! lists, so they cannot disagree. A new [`DeviceKind`] fills in all
+//! three (the add-device skill says how).
 
 use vc_device::{
     GaugeState, GaugeStatus, MfcState, RfState, TurboState, TwoPositionState, ValveState,
@@ -17,6 +18,54 @@ pub const MAX_INTERLOCKS: usize = 16;
 
 /// Most conditions one interlock can have.
 pub const MAX_CONDITIONS: usize = 8;
+
+/// The longest `on_lost_delay_ms` (D92).
+pub const MAX_TRIP_DELAY_MS: u32 = 60_000;
+
+/// A command an interlock can send when its conditions are lost
+/// (`on_lost` in the device file, D92).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Trip {
+    /// What is sent. A flow is sent as zero.
+    pub command: DeviceCommand,
+    /// The command it undoes, which the interlock blocks while its
+    /// conditions are lost whether or not the file lists it. A value
+    /// command has a placeholder value and stands for every value above
+    /// zero.
+    pub blocks: DeviceCommand,
+}
+
+impl Trip {
+    /// `status` is already where [`command`](Self::command) takes the
+    /// device, or on its way there, so there is nothing to send. A device
+    /// in fault is not: whether to leave it alone is the caller's
+    /// ([`DeviceStatus::is_fault`]).
+    pub fn done(&self, status: &DeviceStatus) -> bool {
+        use DeviceCommand as C;
+        match (self.command, status) {
+            (C::Close, DeviceStatus::Valve(s)) => {
+                matches!(s.state, ValveState::Closed | ValveState::Closing)
+            }
+            (C::Open, DeviceStatus::Valve(s)) => {
+                matches!(s.state, ValveState::Open | ValveState::Opening)
+            }
+            (C::Return, DeviceStatus::TwoPosition(s)) => matches!(
+                s.state,
+                TwoPositionState::Rest | TwoPositionState::Returning
+            ),
+            (C::Actuate, DeviceStatus::TwoPosition(s)) => matches!(
+                s.state,
+                TwoPositionState::Actuated | TwoPositionState::Actuating
+            ),
+            (C::SetFlow(_), DeviceStatus::Mfc(s)) => s.state == MfcState::Idle,
+            (C::Stop, DeviceStatus::TurboPump(s)) => {
+                matches!(s.state, TurboState::Stopped | TurboState::Decelerating)
+            }
+            (C::RfOff, DeviceStatus::RfGenerator(s)) => s.state == RfState::Off,
+            _ => false,
+        }
+    }
+}
 
 /// A settled device state that an interlock's condition can require.
 /// Moving states (opening, accelerating, …) and faults cannot be named.
@@ -140,6 +189,41 @@ impl DeviceKind {
         }
     }
 
+    /// The commands an interlock of a device of this kind can send when
+    /// its conditions are lost, each with the command it undoes. A trip
+    /// takes the device to a settled state and needs no value; Reset is
+    /// never one. For a valve and a two-position device either direction
+    /// can be the protective one, as in [`interlockable`](Self::interlockable).
+    pub fn trips(self) -> &'static [Trip] {
+        use DeviceCommand as C;
+        const fn trip(command: DeviceCommand, blocks: DeviceCommand) -> Trip {
+            Trip { command, blocks }
+        }
+        const VALVE: [Trip; 2] = [trip(C::Close, C::Open), trip(C::Open, C::Close)];
+        const TWO_POSITION: [Trip; 2] = [trip(C::Return, C::Actuate), trip(C::Actuate, C::Return)];
+        // Flow zero; what it blocks is a flow above zero.
+        const MFC: [Trip; 1] = [trip(C::SetFlow(0.0), C::SetFlow(0.0))];
+        const TURBO: [Trip; 1] = [trip(C::Stop, C::Start)];
+        const RF: [Trip; 1] = [trip(C::RfOff, C::RfOn)];
+        match self {
+            DeviceKind::Valve => &VALVE,
+            DeviceKind::TwoPosition => &TWO_POSITION,
+            DeviceKind::Mfc => &MFC,
+            DeviceKind::TurboPump => &TURBO,
+            DeviceKind::RfGenerator => &RF,
+            DeviceKind::Gauge => &[],
+        }
+    }
+
+    /// This kind's trip that sends `command` (any value of its variant).
+    pub fn trip(self, command: DeviceCommand) -> Option<Trip> {
+        let variant = std::mem::discriminant(&command);
+        self.trips()
+            .iter()
+            .copied()
+            .find(|t| std::mem::discriminant(&t.command) == variant)
+    }
+
     /// The states a condition can require of a device of this kind. Empty
     /// for a gauge, whose conditions are pressures.
     pub fn condition_states(self) -> &'static [ConditionState] {
@@ -226,6 +310,82 @@ mod tests {
             ] {
                 assert!(!kind.interlockable(command), "{kind:?} {command:?}");
             }
+        }
+    }
+
+    /// The table in the Goal 8 document (D92): `(on_lost, blocks)`.
+    #[test]
+    fn trips_match_the_goal_8_table() {
+        let ids = |kind: DeviceKind| -> Vec<(&str, &str)> {
+            let id = |c| device_command_id(kind, c).unwrap().as_str();
+            kind.trips()
+                .iter()
+                .map(|t| (id(t.command), id(t.blocks)))
+                .collect()
+        };
+        assert_eq!(
+            ids(DeviceKind::Valve),
+            [("valve.close", "valve.open"), ("valve.open", "valve.close")]
+        );
+        assert_eq!(
+            ids(DeviceKind::TwoPosition),
+            [
+                ("two_position.return", "two_position.actuate"),
+                ("two_position.actuate", "two_position.return")
+            ]
+        );
+        assert_eq!(ids(DeviceKind::Mfc), [("mfc.set_flow", "mfc.set_flow")]);
+        assert_eq!(ids(DeviceKind::TurboPump), [("turbo.stop", "turbo.start")]);
+        assert_eq!(ids(DeviceKind::RfGenerator), [("rf.off", "rf.on")]);
+        assert!(ids(DeviceKind::Gauge).is_empty());
+    }
+
+    #[test]
+    fn a_trip_is_the_kind_s_own_blocks_an_interlockable_command_and_is_never_reset() {
+        for kind in KINDS {
+            for t in kind.trips() {
+                assert!(kind.accepts(t.command), "{kind:?} {t:?}");
+                assert!(kind.interlockable(t.blocks), "{kind:?} {t:?}");
+                assert_ne!(t.command, DeviceCommand::Reset);
+                assert_eq!(kind.trip(t.command), Some(*t));
+            }
+            assert_eq!(kind.trip(DeviceCommand::Reset), None);
+        }
+        // A flow is sent as zero, whatever value asks for it.
+        let flow = DeviceKind::Mfc.trip(DeviceCommand::SetFlow(5.0)).unwrap();
+        assert_eq!(flow.command, DeviceCommand::SetFlow(0.0));
+        assert_eq!(DeviceKind::Valve.trip(DeviceCommand::Stop), None);
+        assert_eq!(DeviceKind::TurboPump.trip(DeviceCommand::Start), None);
+    }
+
+    /// Each kind starts where its trip towards rest takes it, and no trip
+    /// is done for a device of another kind.
+    #[test]
+    fn a_trip_is_done_where_it_leads_and_on_the_way_there() {
+        use vc_device::ValveStatus;
+        let DeviceStatus::Valve(closed) = DeviceStatus::initial(DeviceKind::Valve) else {
+            unreachable!()
+        };
+        let valve = |state| DeviceStatus::Valve(ValveStatus { state, ..closed });
+        let close = DeviceKind::Valve.trip(DeviceCommand::Close).unwrap();
+        let open = DeviceKind::Valve.trip(DeviceCommand::Open).unwrap();
+        for (state, close_done, open_done) in [
+            (ValveState::Closed, true, false),
+            (ValveState::Closing, true, false),
+            (ValveState::Open, false, true),
+            (ValveState::Opening, false, true),
+            (ValveState::Fault, false, false),
+        ] {
+            assert_eq!(close.done(&valve(state)), close_done, "{state:?}");
+            assert_eq!(open.done(&valve(state)), open_done, "{state:?}");
+        }
+        for kind in KINDS {
+            let initial = DeviceStatus::initial(kind);
+            let done: Vec<_> = kind.trips().iter().filter(|t| t.done(&initial)).collect();
+            if !kind.trips().is_empty() {
+                assert_eq!(done.len(), 1, "{kind:?}");
+            }
+            assert!(!close.done(&initial) || kind == DeviceKind::Valve);
         }
     }
 

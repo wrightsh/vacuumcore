@@ -1,8 +1,9 @@
 //! Interlocks in the device file: `[[device.interlock]]` under the device
-//! whose commands they block (Goal 6, D65 and D66).
+//! whose commands they block (Goal 6, D65 and D66), and the command one
+//! sends when its conditions are lost (`on_lost`, Goal 8, D92).
 
 use serde::Deserialize;
-use vc_api::interlock::{MAX_CONDITIONS, MAX_INTERLOCKS};
+use vc_api::interlock::{MAX_CONDITIONS, MAX_INTERLOCKS, MAX_TRIP_DELAY_MS};
 use vc_api::{ConditionState, DeviceCommand, DeviceKind};
 
 use crate::{Direction, ResolvedBus, SignalKind};
@@ -15,7 +16,10 @@ use crate::devices::{DeviceSpec, ResolvedDevice};
 pub struct ResolvedInterlock {
     /// The device's own commands it blocks, each interlockable
     /// ([`DeviceKind::interlockable`]). A value command has a placeholder
-    /// value; it blocks every value of its variant that is not zero.
+    /// value; it blocks every value of its variant that is not zero. With
+    /// `on_lost`, the command that undoes is among them, listed in the
+    /// file or not, so everything that asks what an interlock blocks
+    /// reads this one list.
     pub commands: Vec<DeviceCommand>,
     /// At least one; all must hold.
     pub require: Vec<Condition>,
@@ -25,6 +29,12 @@ pub struct ResolvedInterlock {
     /// The device's override bypasses it (`override` in the file, default
     /// true).
     pub overridable: bool,
+    /// The command sent when the conditions are lost (`on_lost` in the
+    /// file): one of [`DeviceKind::trips`], a flow as zero.
+    pub on_lost: Option<DeviceCommand>,
+    /// How long the conditions must fail first (`on_lost_delay_ms`,
+    /// default 0). Zero without `on_lost`.
+    pub on_lost_delay_ms: u32,
 }
 
 impl ResolvedInterlock {
@@ -67,6 +77,8 @@ pub(crate) struct RawInterlock {
     reason: Option<String>,
     #[serde(rename = "override")]
     overridable: Option<bool>,
+    on_lost: Option<String>,
+    on_lost_delay_ms: Option<u32>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -117,13 +129,35 @@ pub(crate) fn resolve(
             raw.len()
         ));
     }
-    raw.iter()
+    let interlocks = raw
+        .iter()
         .enumerate()
         .map(|(n, r)| {
             let at = format!("{at}, interlock {}", n + 1);
             one(devices, index, kind, r, bus, &at)
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    // Two trips of one device that send different commands could fight.
+    let mut first: Option<(usize, DeviceCommand)> = None;
+    for (n, command) in interlocks
+        .iter()
+        .enumerate()
+        .filter_map(|(n, i)| Some((n, i.on_lost?)))
+    {
+        match first {
+            None => first = Some((n, command)),
+            Some((_, sent)) if sent == command => {}
+            Some((m, _)) => {
+                return Err(format!(
+                    "{at}, interlock {}, key `on_lost`: interlock {} sends another command; \
+                     every `on_lost` of one device names the same command",
+                    n + 1,
+                    m + 1
+                ));
+            }
+        }
+    }
+    Ok(interlocks)
 }
 
 fn one(
@@ -136,13 +170,20 @@ fn one(
 ) -> Result<ResolvedInterlock, String> {
     let key = |k: &str, problem: String| format!("{at}, key `{k}`: {problem}");
 
-    let names = raw
-        .commands
-        .as_deref()
-        .ok_or_else(|| key("commands", "missing; name the commands it blocks".into()))?;
-    if names.is_empty() {
-        return Err(key("commands", "empty; name the commands it blocks".into()));
-    }
+    let names = match (raw.commands.as_deref(), &raw.on_lost) {
+        (Some([]), _) => {
+            return Err(key("commands", "empty; name the commands it blocks".into()));
+        }
+        (Some(names), _) => names,
+        // An interlock with `on_lost` blocks what that undoes.
+        (None, Some(_)) => &[],
+        (None, None) => {
+            return Err(key(
+                "commands",
+                "missing; name the commands it blocks, or give `on_lost`".into(),
+            ));
+        }
+    };
     let mut commands: Vec<DeviceCommand> = Vec::new();
     for name in names {
         let command = kind.command_with_id(name).ok_or_else(|| {
@@ -169,6 +210,58 @@ fn one(
         }
         commands.push(command);
     }
+
+    let trip = match raw.on_lost.as_deref() {
+        None => None,
+        Some(name) => {
+            let command = kind.command_with_id(name).ok_or_else(|| {
+                let problem = match vc_api::spec(name) {
+                    Some(_) => format!("`{name}` is not a command of this device"),
+                    None => format!("there is no command `{name}`"),
+                };
+                key("on_lost", problem)
+            })?;
+            let trip = kind.trip(command).ok_or_else(|| {
+                key(
+                    "on_lost",
+                    format!(
+                        "`{name}` cannot be sent by an interlock; {}",
+                        trips_text(kind)
+                    ),
+                )
+            })?;
+            let same = |a: &DeviceCommand, b: &DeviceCommand| {
+                std::mem::discriminant(a) == std::mem::discriminant(b)
+            };
+            // A flow both blocks (above zero) and is sent (as zero).
+            if !same(&trip.command, &trip.blocks) && commands.iter().any(|c| same(c, &trip.command))
+            {
+                return Err(key(
+                    "commands",
+                    format!("`{name}` is what `on_lost` sends; an interlock cannot also block it"),
+                ));
+            }
+            if !commands.iter().any(|c| same(c, &trip.blocks)) {
+                commands.push(trip.blocks);
+            }
+            Some(trip)
+        }
+    };
+    let delay = match (raw.on_lost_delay_ms, trip) {
+        (Some(_), None) => {
+            return Err(key(
+                "on_lost_delay_ms",
+                "applies only with `on_lost`".into(),
+            ));
+        }
+        (Some(ms), Some(_)) if ms > MAX_TRIP_DELAY_MS => {
+            return Err(key(
+                "on_lost_delay_ms",
+                format!("{ms} ms; at most {MAX_TRIP_DELAY_MS}"),
+            ));
+        }
+        (ms, _) => ms.unwrap_or(0),
+    };
 
     let conditions = raw.require.as_deref().ok_or_else(|| {
         key(
@@ -217,7 +310,20 @@ fn one(
         require,
         reason,
         overridable: raw.overridable.unwrap_or(true),
+        on_lost: trip.map(|t| t.command),
+        on_lost_delay_ms: delay,
     })
+}
+
+/// "use "valve.close" or "valve.open"".
+fn trips_text(kind: DeviceKind) -> String {
+    let names: Vec<String> = kind
+        .trips()
+        .iter()
+        .filter_map(|t| vc_api::registry::device_command_id(kind, t.command))
+        .map(|id| format!("\"{}\"", id.as_str()))
+        .collect();
+    format!("use {}", names.join(" or "))
 }
 
 fn condition(

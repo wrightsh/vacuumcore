@@ -184,8 +184,9 @@ can be the protective one, as in D66.
   Once it is closing, step 4 ends the matter until someone opens it again.
 - `tripped` is cleared when the device next takes a command from a person
   or a tree, by All off, and by a bus loss. It is display, like `unmet`.
-- **The implicit block** is part of the Goal 6 check: `blocks(command)`
-  is true for the listed commands and for the command the trip undoes.
+- **The implicit block** is part of the Goal 6 check: the command the
+  trip undoes is among the interlock's `commands` once the file is
+  resolved (step 8.2), so `blocks(command)` is true for it.
 - While process data is briefly missing, nothing trips and outputs stay as
   they are, as for devices today. A lost bus turns everything off anyway.
 - A condition on a device later in the loop is one cycle old, 1 ms, as
@@ -321,9 +322,32 @@ what does not fit is counted in `events_lost`, never waited for.
   *Check:* this document leaves nothing open.
   *Result (2026-11-30):* settled with the user: the direction of rows 1
   to 5 below first, then the whole draft, rows 6 to 11 included.
-- [ ] **8.2 Device file and API.** `on_lost` and `on_lost_delay_ms` in
+- [x] **8.2 Device file and API.** `on_lost` and `on_lost_delay_ms` in
   `vc-config`; `DeviceKind::trips()` in `vc-api`; the description.
   *Check:* the device-file and API tests; every existing test passes.
+  *Result (2026-11-30):* three tests more in
+  `crates/vc-api/src/interlock.rs` and eight in
+  `crates/vc-config/tests/interlocks.rs`; `cargo xtask ci` clean. Nothing
+  trips yet: the task does not read `on_lost` until 8.3. As built:
+  - `vc-api` has `Trip { command, blocks }`, `Trip::done(status)`,
+    `DeviceKind::trips()`, `DeviceKind::trip(command)`, and
+    `MAX_TRIP_DELAY_MS` (60000). An MFC's trip command is
+    `SetFlow(0.0)`. `done` is false in Fault; leaving a faulted device
+    alone is the task's, through `DeviceStatus::is_fault`.
+  - `ResolvedInterlock` and `InterlockDescription` gain `on_lost`
+    (the command, `None` without it) and `on_lost_delay_ms`.
+  - **The implicit block is made when the file is resolved**: the
+    command a trip undoes is added to the interlock's `commands` if the
+    file did not list it. So the Goal 6 check in the task, the gateway,
+    the tray, and the panel block it with no change, and the tray's
+    "Blocks Open" stays true. This block is live from this step, for a
+    file that uses `on_lost`; no shipped file does until 8.6.
+  - `commands` may list what `on_lost` undoes, but not what it sends,
+    except for an MFC, where one command does both (above zero is
+    blocked, zero is sent).
+  - A wrong `on_lost` names what the kind can send: ``key `on_lost`:
+    `valve.reset` cannot be sent by an interlock; use "valve.close" or
+    "valve.open"``.
 - [ ] **8.3 The trip in the cyclic task.** The check in the device loop,
   the timers, `tripped` and `held` in the snapshot, the implicit block,
   the event.
