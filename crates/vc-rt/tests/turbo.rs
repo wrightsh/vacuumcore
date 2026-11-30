@@ -256,3 +256,11 @@ fn the_bench_turbo_interlock_blocks_start_and_never_stop() {
         DeviceCommand::Stop,
     );
 }
+
+// Trips (Goal 8): losing the input stops the pump.
+
+#[test]
+fn the_bench_turbo_stops_when_its_interlock_is_lost() {
+    let text = common::with_bench_interlock(BENCH_TURBO_DEVICES) + "on_lost = \"turbo.stop\"\n";
+    common::trip_sends_on_lost(BENCH_CONFIG, &text, "di.ch8", &[], DeviceCommand::Start);
+}

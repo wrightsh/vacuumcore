@@ -532,3 +532,293 @@ fn a_short_glitch_keeps_the_override() {
     r.steps(1);
     assert!(r.overridden("gasbox.v_o2"));
 }
+
+// Trips (Goal 8 step 8.3): the gate valve closes by itself when the
+// chamber goes above 0.1 Torr.
+
+/// The demo tool with `on_lost = "valve.close"`, and `more`, on the gate
+/// valve's pressure interlock.
+fn tripping(more: &str) -> Rig {
+    let reason = "reason = \"chamber below 0.1 Torr\"\n";
+    assert_eq!(DEMO_DEVICES.matches(reason).count(), 1);
+    let with = format!("{reason}on_lost = \"valve.close\"\n{more}");
+    rig_with(&DEMO_DEVICES.replace(reason, &with))
+}
+
+const GATE: &str = "chamber.v_gate";
+const GAUGE: &str = "ai.ch1.value";
+
+/// The gate open at 1 mTorr.
+fn gate_open(more: &str) -> Rig {
+    let mut r = tripping(more);
+    assert_eq!(r.one(GATE, DeviceCommand::Open), Applied);
+    r.settle(GATE, ValveState::Open);
+    assert_eq!(r.tripped(GATE), 0);
+    r
+}
+
+impl Rig {
+    fn tripped(&self, name: &str) -> u16 {
+        self.snap.interlocks[self.id(name).index()].tripped
+    }
+
+    fn held(&self, name: &str) -> u16 {
+        self.snap.interlocks[self.id(name).index()].held
+    }
+}
+
+#[test]
+fn the_gate_valve_closes_when_the_pressure_is_lost_and_stays_closed() {
+    let mut r = gate_open("");
+    // 10 Torr. The gauge is after the valve in the file, so the valve
+    // sees it a cycle later.
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(2);
+    assert_eq!(r.valve(GATE), ValveState::Closing);
+    assert_eq!((r.tripped(GATE), r.held(GATE)), (0b1, 0));
+    r.settle(GATE, ValveState::Closed);
+    // The command the trip undoes is blocked, listed in the file or not.
+    assert_eq!(r.one(GATE, DeviceCommand::Open), INTERLOCKED);
+    assert_eq!(r.tripped(GATE), 0b1);
+
+    // Back at 1 mTorr nothing moves by itself.
+    r.force(GAUGE, Some(gauge_raw(3.0)));
+    r.steps(20);
+    assert_eq!(r.unmet(GATE), 0);
+    assert_eq!(r.valve(GATE), ValveState::Closed);
+    assert_eq!(r.tripped(GATE), 0b1, "shown until the next command");
+    assert_eq!(r.one(GATE, DeviceCommand::Open), Applied);
+    assert_eq!(r.tripped(GATE), 0);
+    r.settle(GATE, ValveState::Open);
+}
+
+/// A reading that cannot say the pressure is below the limit trips too.
+#[test]
+fn a_gauge_over_its_range_trips() {
+    let mut r = gate_open("");
+    r.force(GAUGE, Some(32767));
+    r.steps(2);
+    assert_eq!(r.tripped(GATE), 0b1);
+    r.settle(GATE, ValveState::Closed);
+}
+
+/// A trip reverses a valve that is still opening.
+#[test]
+fn a_trip_turns_an_opening_valve_round() {
+    let mut r = tripping("");
+    assert_eq!(r.one(GATE, DeviceCommand::Open), Applied);
+    r.steps(2);
+    assert_eq!(r.valve(GATE), ValveState::Opening);
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(2);
+    assert_eq!(r.valve(GATE), ValveState::Closing);
+    assert_eq!(r.tripped(GATE), 0b1);
+}
+
+#[test]
+fn a_loss_shorter_than_the_delay_does_nothing() {
+    // 100 ms is 10 cycles of the demo tool.
+    let mut r = gate_open("on_lost_delay_ms = 100\n");
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(5);
+    assert_eq!(r.unmet(GATE), 0b1);
+    // Blocked at once, whatever the delay.
+    assert_eq!(r.one(GATE, DeviceCommand::Open), INTERLOCKED);
+    r.force(GAUGE, Some(gauge_raw(3.0)));
+    r.steps(30);
+    assert_eq!((r.valve(GATE), r.tripped(GATE)), (ValveState::Open, 0));
+
+    // The delay starts again with each loss: twice 60 ms is not 100 ms.
+    for _ in 0..2 {
+        r.force(GAUGE, Some(gauge_raw(7.0)));
+        r.steps(6);
+        r.force(GAUGE, Some(gauge_raw(3.0)));
+        r.steps(3);
+    }
+    assert_eq!((r.valve(GATE), r.tripped(GATE)), (ValveState::Open, 0));
+
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(8);
+    assert_eq!(r.valve(GATE), ValveState::Open, "80 ms");
+    r.steps(5);
+    assert_eq!(r.tripped(GATE), 0b1);
+    r.settle(GATE, ValveState::Closed);
+}
+
+/// A command pending in the cycle of a trip is refused, and the trip's
+/// goes through.
+#[test]
+fn a_trip_displaces_a_pending_command() {
+    let mut r = gate_open("");
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    let results: Vec<_> = (0..3).map(|_| r.one(GATE, DeviceCommand::Reset)).collect();
+    assert_eq!(
+        results.iter().filter(|x| **x == INTERLOCKED).count(),
+        1,
+        "{results:?}"
+    );
+    assert_eq!(r.tripped(GATE), 0b1);
+    r.settle(GATE, ValveState::Closed);
+}
+
+/// The same command from a person in the trip's cycle is theirs.
+#[test]
+fn a_close_already_pending_is_not_a_trip() {
+    let mut r = gate_open("on_lost_delay_ms = 50\n");
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(3);
+    assert_eq!(r.one(GATE, DeviceCommand::Close), Applied);
+    r.settle(GATE, ValveState::Closed);
+    r.steps(20);
+    assert_eq!(r.tripped(GATE), 0);
+}
+
+#[test]
+fn a_device_in_fault_is_left_alone() {
+    let mut r = gate_open("");
+    // Both switches at once, for longer than the input filter.
+    r.force("di.ch3", Some(1));
+    r.force("di.ch4", Some(1));
+    r.steps(30);
+    assert_eq!(r.valve(GATE), ValveState::Fault);
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(10);
+    assert_eq!((r.tripped(GATE), r.held(GATE)), (0, 0));
+    assert_eq!(r.snap.rejected_commands, 0);
+}
+
+#[test]
+fn an_override_suspends_a_trip_and_its_release_trips() {
+    let mut r = gate_open("on_lost_delay_ms = 50\n");
+    assert_eq!(r.latch(GATE, InterlockAction::Override), Applied);
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(30);
+    assert_eq!((r.valve(GATE), r.tripped(GATE)), (ValveState::Open, 0));
+    // The delay runs from the release, not from the loss.
+    assert_eq!(r.latch(GATE, InterlockAction::Release), Applied);
+    r.steps(3);
+    assert_eq!((r.valve(GATE), r.tripped(GATE)), (ValveState::Open, 0));
+    r.steps(5);
+    assert_eq!(r.tripped(GATE), 0b1);
+    r.settle(GATE, ValveState::Closed);
+}
+
+#[test]
+fn a_trip_that_cannot_be_overridden_ignores_the_override() {
+    let mut r = gate_open("override = false\n");
+    // Nothing on the gate valve can be overridden now.
+    assert_eq!(
+        r.latch(GATE, InterlockAction::Override),
+        Rejected(RejectReason::NothingToOverride)
+    );
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(2);
+    assert_eq!(r.tripped(GATE), 0b1);
+}
+
+/// D93: the close is blocked while the arm is not home; the trip is held
+/// and goes through in the cycle the arm is home.
+#[test]
+fn a_trip_is_held_by_another_interlock_and_then_let_through() {
+    let mut r = gate_open("");
+    r.force("di_rf.arm_home", Some(0));
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(10);
+    assert_eq!(r.valve(GATE), ValveState::Open);
+    assert_eq!((r.tripped(GATE), r.held(GATE)), (0, 0b1));
+    assert_eq!(r.snap.rejected_commands, 0, "a held trip is not a refusal");
+
+    r.force("di_rf.arm_home", Some(1));
+    r.steps(2);
+    assert_eq!((r.tripped(GATE), r.held(GATE)), (0b1, 0));
+    r.settle(GATE, ValveState::Closed);
+}
+
+#[test]
+fn a_held_trip_ends_when_the_pressure_returns() {
+    let mut r = gate_open("");
+    r.force("di_rf.arm_home", Some(0));
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(5);
+    assert_eq!(r.held(GATE), 0b1);
+    r.force(GAUGE, Some(gauge_raw(3.0)));
+    r.steps(3);
+    assert_eq!((r.tripped(GATE), r.held(GATE)), (0, 0));
+    r.force("di_rf.arm_home", Some(1));
+    r.steps(5);
+    assert_eq!(r.valve(GATE), ValveState::Open);
+}
+
+/// D68 stands: All off closes the valve whatever holds the trip.
+#[test]
+fn all_off_with_a_trip_held_still_turns_everything_off() {
+    let mut r = gate_open("");
+    r.force("di_rf.arm_home", Some(0));
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(5);
+    assert_eq!(r.held(GATE), 0b1);
+    r.step(&[Command::AllOff]);
+    r.settle(GATE, ValveState::Closed);
+    assert_eq!((r.tripped(GATE), r.held(GATE)), (0, 0));
+}
+
+/// A frame or two without process data is not a loss of the condition.
+#[test]
+fn missing_process_data_does_not_trip() {
+    let mut r = gate_open("");
+    r.plugged.store(false, Ordering::Relaxed);
+    r.steps(2);
+    assert_eq!(r.unmet(GATE) & 0b1, 0b1, "shown as not met");
+    r.plugged.store(true, Ordering::Relaxed);
+    r.steps(5);
+    assert_eq!((r.valve(GATE), r.tripped(GATE)), (ValveState::Open, 0));
+}
+
+#[test]
+fn a_lost_bus_forgets_what_tripped() {
+    let mut r = gate_open("");
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(2);
+    assert_eq!(r.tripped(GATE), 0b1);
+    r.plugged.store(false, Ordering::Relaxed);
+    r.steps(5);
+    assert_eq!(r.tripped(GATE), 0);
+}
+
+#[test]
+fn a_trip_and_a_hold_are_each_reported_once() {
+    use vc_api::behavior::{EventKind, Owner};
+    let mut r = gate_open("");
+    let (mut client, mut core) = vc_api::local::link(r.description.clone(), 16);
+    r.task.set_events(core.take_events().unwrap());
+    let gate = r.id(GATE);
+
+    r.force("di_rf.arm_home", Some(0));
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(10);
+    let held = EventKind::Trip {
+        device: gate,
+        interlock: 0,
+        command: DeviceCommand::Close,
+        held_by: Some(1),
+    };
+    let events: Vec<_> = client.events().collect();
+    assert_eq!(events.iter().map(|e| e.kind).collect::<Vec<_>>(), [held]);
+    // This rig loads no behaviors, so the gate valve's system is not an
+    // owner and the event is the tool's.
+    assert_eq!(events[0].owner, Owner::Tool);
+
+    r.force("di_rf.arm_home", Some(1));
+    r.steps(10);
+    let sent = EventKind::Trip {
+        device: gate,
+        interlock: 0,
+        command: DeviceCommand::Close,
+        held_by: None,
+    };
+    let kinds: Vec<_> = client.events().map(|e| e.kind).collect();
+    assert!(kinds.contains(&sent), "{kinds:?}");
+    let trips = kinds.iter().filter(|k| matches!(k, EventKind::Trip { .. }));
+    assert_eq!(trips.count(), 1, "{kinds:?}");
+    assert_eq!(r.snap.events_lost, 0);
+}

@@ -168,11 +168,12 @@ can be the protective one, as in D66.
   command**, while process data is exchanged. For each interlock of the
   device with `on_lost`:
   1. Its conditions hold: clear its timer and its `held` bit. Done.
-  2. The device's override is on and the interlock is overridable: done.
+  2. The device's override is on and the interlock is overridable: the
+     same, so the delay starts again at the release. Done.
   3. Start its timer if it is not running. If the delay has not passed:
      done.
-  4. The device is in Fault, or already where the trip would take it:
-     done.
+  4. The device is in Fault, already where the trip would take it, or
+     has that same command pending: done.
   5. All off is pending: done; All off wins.
   6. Another interlock of the device blocks the trip command (D93): set
      `held`, report it if the bit was clear, and try again next cycle.
@@ -231,7 +232,8 @@ can be the protective one, as in D66.
 ### Events and the command log
 
 The task reports a trip on the event ring Goal 7 added, as a new event
-that names a device and an interlock instead of an owner. It is pushed
+kind that names a device and an interlock (its owner is the device's
+system, and is not needed to log it; step 8.3). It is pushed
 once when the trip sends its command and once when it is first held;
 what does not fit is counted in `events_lost`, never waited for.
 
@@ -348,10 +350,41 @@ what does not fit is counted in `events_lost`, never waited for.
   - A wrong `on_lost` names what the kind can send: ``key `on_lost`:
     `valve.reset` cannot be sent by an interlock; use "valve.close" or
     "valve.open"``.
-- [ ] **8.3 The trip in the cyclic task.** The check in the device loop,
+- [x] **8.3 The trip in the cyclic task.** The check in the device loop,
   the timers, `tripped` and `held` in the snapshot, the implicit block,
   the event.
   *Check:* the cyclic-task tests, `no_alloc` included.
+  *Result (2026-11-30):* fifteen tests more in
+  `crates/vc-rt/tests/interlocks.rs` on the demo tool with `on_lost` on
+  the gate valve, one per kind in `devices.rs` (valve, and both
+  two-way kinds from a file of their own), `mfc.rs`, `turbo.rs`, and
+  `rf.rs` through `common::trip_sends_on_lost`, and
+  `a_cycle_with_a_trip_does_not_allocate` in `no_alloc`; `cargo xtask ci`
+  clean. Trips work from this step; nothing is logged or shown until 8.5
+  and 8.6, and a behavior does not fail until 8.4. As built:
+  - `trip()` in `crates/vc-rt/src/task.rs` runs in the device loop
+    before the Goal 6 check, in the order written above. Each task
+    device has `lost_since` (16 timers), `tripped`, and `held`.
+  - With no delay the command is sent in the cycle the task sees the
+    loss, not the one after. A condition on a device later in the file
+    is seen a cycle late, as before.
+  - A pending command equal to the trip's (a person's Close in the same
+    cycle) is left to go through as theirs, and is not a trip.
+  - A displaced command counts in `rejected_commands`; a held trip does
+    not.
+  - `tripped` is cleared when the device takes a command that came with
+    a request or from a tree; a refused one leaves it.
+  - A delay starts again with each loss, and when an override is
+    released: it runs from the release, not from the loss.
+  - `InterlockStatus` has `tripped` and `held`, a bit per interlock,
+    with `is_tripped(n)` and `is_held(n)`.
+  - **The event is `EventKind::Trip { device, interlock, command,
+    held_by }` on the existing ring**, not a new kind of ring item. Its
+    `owner` is the device's system, or the tool when that system runs no
+    behaviors; nothing needs the owner to log it. The gateway drops the
+    event until 8.5.
+  - Not tested here: a tree's command displaced by a trip (`taken` gets
+    `Interlocked` with the trip's interlock). It belongs with 8.4.
 - [ ] **8.4 Behaviors.** `FailReason::Tripped` in `vc-system`.
   *Check:* the system tests.
 - [ ] **8.5 Gateway and log.** The implicit block in `check`, the trip

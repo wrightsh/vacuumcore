@@ -93,3 +93,83 @@ pub fn interlock_blocks_and_releases(
         "{blocked:?}"
     );
 }
+
+/// The only device of `devices_text` on `bus_text`, whose one interlock
+/// on digital input `signal` has `on_lost` (Goal 8; the add-device skill,
+/// section 6): after `prepare` and `away`, the command the trip undoes,
+/// losing the input sends `on_lost`; `away` is refused while the input is
+/// off; nothing moves back when it returns; and the next command the
+/// device takes ends the tripped mark.
+pub fn trip_sends_on_lost(
+    bus_text: &str,
+    devices_text: &str,
+    signal: &str,
+    prepare: &[DeviceCommand],
+    away: DeviceCommand,
+) {
+    let bus = resolve("bus.toml", bus_text, &Catalogue::builtin().unwrap()).unwrap();
+    let devices = resolve_devices("devices.toml", devices_text, &bus).unwrap();
+    assert_eq!(devices.devices.len(), 1);
+    assert_eq!(devices.devices[0].interlocks.len(), 1);
+    let on_lost = devices.devices[0].interlocks[0].on_lost.unwrap();
+    let trip = devices.devices[0].kind().trip(on_lost).unwrap();
+    let description = describe_with_devices(&bus, &devices);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let mut snap = Snapshot::for_description(&description);
+    let input = bus.signal(signal).unwrap();
+    let mut seq = 0;
+    let mut send = |task: &mut CyclicTask<SimBackend>, snap: &mut Snapshot, c: DeviceCommand| {
+        seq += 1;
+        let mut outcomes = Vec::new();
+        let request = Request::new(
+            seq,
+            Command::Device {
+                device: DeviceId(0),
+                command: c,
+            },
+        );
+        task.step([request], CycleStats::default(), snap, &mut outcomes);
+        outcomes.iter().find(|o| o.seq == seq).unwrap().result
+    };
+    let steps = |task: &mut CyclicTask<SimBackend>, snap: &mut Snapshot, n: u32| {
+        for _ in 0..n {
+            task.step([], CycleStats::default(), snap, &mut vc_api::Discard);
+        }
+    };
+    const INTERLOCKED: CommandResult = CommandResult::Rejected(RejectReason::Interlocked);
+
+    // At rest with the input off: lost, and nothing to send.
+    task.backend_mut().force_input(input, Some(0));
+    steps(&mut task, &mut snap, 5);
+    assert_eq!(snap.interlocks[0].unmet, 1);
+    assert_eq!(snap.interlocks[0].tripped, 0);
+    assert!(trip.done(&snap.devices[0]), "{:?}", snap.devices[0]);
+
+    task.backend_mut().force_input(input, Some(1));
+    steps(&mut task, &mut snap, 3);
+    for command in prepare {
+        assert_eq!(send(&mut task, &mut snap, *command), CommandResult::Applied);
+    }
+    assert_eq!(send(&mut task, &mut snap, away), CommandResult::Applied);
+    steps(&mut task, &mut snap, 3);
+    assert!(!trip.done(&snap.devices[0]), "{:?}", snap.devices[0]);
+    assert!(!snap.devices[0].is_fault(), "{:?}", snap.devices[0]);
+
+    task.backend_mut().force_input(input, Some(0));
+    steps(&mut task, &mut snap, 3);
+    assert_eq!(snap.interlocks[0].tripped, 1, "{on_lost:?} was sent");
+    assert_eq!(snap.interlocks[0].held, 0);
+    assert!(trip.done(&snap.devices[0]), "{:?}", snap.devices[0]);
+    assert!(!snap.devices[0].is_fault(), "{:?}", snap.devices[0]);
+    assert_eq!(send(&mut task, &mut snap, away), INTERLOCKED, "{away:?}");
+    assert_eq!(snap.interlocks[0].tripped, 1, "a refused command leaves it");
+
+    // The input returns: nothing moves back by itself.
+    task.backend_mut().force_input(input, Some(1));
+    steps(&mut task, &mut snap, 5);
+    assert_eq!(snap.interlocks[0].unmet, 0);
+    assert!(trip.done(&snap.devices[0]), "{:?}", snap.devices[0]);
+    assert_eq!(snap.interlocks[0].tripped, 1);
+    assert_eq!(send(&mut task, &mut snap, away), CommandResult::Applied);
+    assert_eq!(snap.interlocks[0].tripped, 0, "the next command ends it");
+}

@@ -245,3 +245,17 @@ fn the_bench_mfc_interlock_blocks_a_flow_and_never_zero() {
         DeviceCommand::SetFlow(0.0),
     );
 }
+
+// Trips (Goal 8): losing the input sets the flow to zero.
+
+#[test]
+fn the_bench_mfc_flow_goes_to_zero_when_its_interlock_is_lost() {
+    let text = common::with_bench_interlock(BENCH_MFC_DEVICES) + "on_lost = \"mfc.set_flow\"\n";
+    common::trip_sends_on_lost(
+        BENCH_MFC_CONFIG,
+        &text,
+        "di.ch8",
+        &[],
+        DeviceCommand::SetFlow(100.0),
+    );
+}
