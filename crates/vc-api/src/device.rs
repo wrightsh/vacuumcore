@@ -148,6 +148,12 @@ pub struct InterlockDescription {
     pub reason: String,
     /// The device's override bypasses it.
     pub overridable: bool,
+    /// The command it sends when its conditions are lost (`on_lost`,
+    /// Goal 8). [`commands`](Self::commands) then holds the command this
+    /// undoes, listed in the file or not.
+    pub on_lost: Option<DeviceCommand>,
+    /// How long the conditions must fail before `on_lost` is sent.
+    pub on_lost_delay_ms: u32,
 }
 
 impl InterlockDescription {

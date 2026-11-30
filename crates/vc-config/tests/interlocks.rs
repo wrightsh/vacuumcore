@@ -529,3 +529,254 @@ fn unknown_interlock_and_condition_keys_are_errors() {
         assert!(p.contains("unknown field"), "{p}");
     }
 }
+
+// Goal 8 step 8.2: `on_lost`.
+
+const BELOW: &str = r#"require = [{ device = "g_chamber", below = 0.1 }]"#;
+
+#[test]
+fn an_interlock_without_on_lost_sends_nothing() {
+    let d = load(&[(
+        "chamber.v_gate",
+        &format!("commands = [\"valve.open\"]\n{BELOW}"),
+    )]);
+    let i = &d.devices[index(&d, "chamber.v_gate")].interlocks[0];
+    assert_eq!((i.on_lost, i.on_lost_delay_ms), (None, 0));
+    assert_eq!(i.commands, [DeviceCommand::Open]);
+}
+
+#[test]
+fn a_gate_valve_closes_when_the_pressure_is_lost() {
+    let d = load(&[(
+        "chamber.v_gate",
+        &format!(
+            "commands = [\"valve.open\"]\n{BELOW}\non_lost = \"valve.close\"\non_lost_delay_ms = 50"
+        ),
+    )]);
+    let i = &d.devices[index(&d, "chamber.v_gate")].interlocks[0];
+    assert_eq!(i.on_lost, Some(DeviceCommand::Close));
+    assert_eq!(i.on_lost_delay_ms, 50);
+    // Listed once, not twice.
+    assert_eq!(i.commands, [DeviceCommand::Open]);
+    assert!(i.blocks(DeviceCommand::Open) && !i.blocks(DeviceCommand::Close));
+    assert!(i.overridable);
+}
+
+/// Opening needs 0.1 Torr; the valve trips only at 0.5 Torr.
+#[test]
+fn an_interlock_with_only_on_lost_blocks_what_it_undoes() {
+    let trip = r#"require = [{ device = "g_chamber", below = 0.5 }]
+on_lost = "valve.close""#;
+    let d = load(&[
+        (
+            "chamber.v_gate",
+            &format!("commands = [\"valve.open\"]\n{BELOW}"),
+        ),
+        ("chamber.v_gate", trip),
+    ]);
+    let interlocks = &d.devices[index(&d, "chamber.v_gate")].interlocks;
+    assert_eq!(interlocks[0].on_lost, None);
+    assert_eq!(interlocks[1].on_lost, Some(DeviceCommand::Close));
+    assert_eq!(interlocks[1].commands, [DeviceCommand::Open]);
+    assert_eq!(interlocks[1].on_lost_delay_ms, 0);
+    assert_eq!(
+        interlocks[1].reason,
+        "needs chamber.g_chamber below 0.5 Torr"
+    );
+}
+
+#[test]
+fn every_trip_of_every_kind_loads() {
+    let closed = r#"require = [{ device = "g_chamber", below = 1.0 }]"#;
+    let with = |on_lost: &str| format!("{closed}\non_lost = \"{on_lost}\"");
+    let cases = [
+        (
+            "chamber.v_gate",
+            "valve.close",
+            DeviceCommand::Close,
+            DeviceCommand::Open,
+        ),
+        (
+            "chamber.v_gate",
+            "valve.open",
+            DeviceCommand::Open,
+            DeviceCommand::Close,
+        ),
+        (
+            "chamber.pins",
+            "two_position.return",
+            DeviceCommand::Return,
+            DeviceCommand::Actuate,
+        ),
+        (
+            "chamber.pins",
+            "two_position.actuate",
+            DeviceCommand::Actuate,
+            DeviceCommand::Return,
+        ),
+        (
+            "chamber.tmp",
+            "turbo.stop",
+            DeviceCommand::Stop,
+            DeviceCommand::Start,
+        ),
+        (
+            "chamber.rf",
+            "rf.off",
+            DeviceCommand::RfOff,
+            DeviceCommand::RfOn,
+        ),
+    ];
+    for (device, on_lost, sent, blocked) in cases {
+        let d = load(&[(device, &with(on_lost))]);
+        let i = &d.devices[index(&d, device)].interlocks[0];
+        assert_eq!(i.on_lost, Some(sent), "{on_lost}");
+        assert_eq!(i.commands, [blocked], "{on_lost}");
+    }
+    // A flow is sent as zero and blocked above zero, listed or not.
+    let flow = r#"require = [{ device = "chamber.g_chamber", below = 1.0 }]
+on_lost = "mfc.set_flow""#;
+    for text in [
+        flow.to_owned(),
+        format!("commands = [\"mfc.set_flow\"]\n{flow}"),
+    ] {
+        let d = load(&[("gasbox.mfc_o2", &text)]);
+        let i = &d.devices[index(&d, "gasbox.mfc_o2")].interlocks[0];
+        assert_eq!(i.on_lost, Some(DeviceCommand::SetFlow(0.0)));
+        assert!(matches!(i.commands[..], [DeviceCommand::SetFlow(_)]));
+    }
+    // Several trips of one device, as long as they send the same command.
+    let d = load(&[
+        ("chamber.v_gate", &with("valve.close")),
+        (
+            "chamber.v_gate",
+            "require = [{ device = \"tmp\", state = \"at_speed\" }]\non_lost = \"valve.close\"",
+        ),
+    ]);
+    assert_eq!(d.devices[index(&d, "chamber.v_gate")].interlocks.len(), 2);
+}
+
+#[test]
+fn bad_trips_say_what_is_wrong() {
+    let gate = "chamber.v_gate";
+    let with = |rest: &str| format!("{BELOW}\n{rest}");
+    let cases: Vec<(&str, String, &str)> = vec![
+        (
+            gate,
+            with("on_lost = \"valve.shut\""),
+            "interlock 1, key `on_lost`: there is no command `valve.shut`",
+        ),
+        (
+            gate,
+            with("on_lost = \"turbo.stop\""),
+            "key `on_lost`: `turbo.stop` is not a command of this device",
+        ),
+        (
+            gate,
+            with("on_lost = \"valve.reset\""),
+            "key `on_lost`: `valve.reset` cannot be sent by an interlock; \
+             use \"valve.close\" or \"valve.open\"",
+        ),
+        (
+            "chamber.tmp",
+            with("on_lost = \"turbo.start\""),
+            "`turbo.start` cannot be sent by an interlock; use \"turbo.stop\"",
+        ),
+        (
+            "chamber.rf",
+            with("on_lost = \"rf.set_power\""),
+            "`rf.set_power` cannot be sent by an interlock; use \"rf.off\"",
+        ),
+        (
+            gate,
+            with("commands = [\"valve.close\"]\non_lost = \"valve.close\""),
+            "key `commands`: `valve.close` is what `on_lost` sends",
+        ),
+        (
+            gate,
+            with("commands = [\"valve.open\", \"valve.close\"]\non_lost = \"valve.close\""),
+            "key `commands`: `valve.close` is what `on_lost` sends",
+        ),
+        (
+            gate,
+            with("commands = [\"valve.open\"]\non_lost_delay_ms = 50"),
+            "key `on_lost_delay_ms`: applies only with `on_lost`",
+        ),
+        (
+            gate,
+            with("on_lost = \"valve.close\"\non_lost_delay_ms = 60001"),
+            "key `on_lost_delay_ms`: 60001 ms; at most 60000",
+        ),
+        (
+            gate,
+            with("commands = []\non_lost = \"valve.close\""),
+            "key `commands`: empty",
+        ),
+        (
+            gate,
+            BELOW.into(),
+            "key `commands`: missing; name the commands it blocks, or give `on_lost`",
+        ),
+    ];
+    for (device, text, expected) in &cases {
+        let p = problem(&[(device, text)]);
+        assert!(
+            p.starts_with(&format!("device `{device}`")),
+            "{text}\n -> {p}"
+        );
+        assert!(
+            p.contains(expected),
+            "{text}\n -> {p}\n expected: {expected}"
+        );
+    }
+    // The longest delay loads.
+    load(&[(
+        gate,
+        &with("on_lost = \"valve.close\"\non_lost_delay_ms = 60000"),
+    )]);
+    // On a gauge, as for any interlock.
+    let p = problem(&[(
+        "chamber.g_chamber",
+        "require = [{ device = \"v_gate\", state = \"closed\" }]\non_lost = \"valve.close\"",
+    )]);
+    assert!(
+        p.contains("key `interlock`: this device has no commands"),
+        "{p}"
+    );
+}
+
+#[test]
+fn trips_of_one_device_send_the_same_command() {
+    let close = format!("{BELOW}\non_lost = \"valve.close\"");
+    let open = "require = [{ device = \"tmp\", state = \"stopped\" }]\non_lost = \"valve.open\"";
+    let blocks = format!("commands = [\"valve.open\"]\n{BELOW}");
+    let p = problem(&[
+        ("chamber.v_gate", &close),
+        ("chamber.v_gate", &blocks),
+        ("chamber.v_gate", open),
+    ]);
+    assert_eq!(
+        p,
+        "device `chamber.v_gate`, interlock 3, key `on_lost`: interlock 1 sends another \
+         command; every `on_lost` of one device names the same command"
+    );
+}
+
+/// A trip can be held by another interlock of its device (D93): closing
+/// on pressure, with the close blocked while the arm is not home.
+#[test]
+fn another_interlock_may_block_what_a_trip_sends() {
+    let d = load(&[
+        (
+            "chamber.v_gate",
+            &format!("{BELOW}\non_lost = \"valve.close\""),
+        ),
+        (
+            "chamber.v_gate",
+            "commands = [\"valve.close\"]\nrequire = [{ signal = \"di_rf.arm_home\", on = true }]\noverride = false",
+        ),
+    ]);
+    let interlocks = &d.devices[index(&d, "chamber.v_gate")].interlocks;
+    assert_eq!(interlocks[0].on_lost, Some(DeviceCommand::Close));
+    assert!(interlocks[1].blocks(DeviceCommand::Close) && !interlocks[1].overridable);
+}
