@@ -19,7 +19,7 @@ VacuumCore must keep the tool in a defined state whether or not any client is
 connected. A client crash never affects control.
 
 Both programs are in this repository and both are Rust; the operator
-application uses egui (D28). Until the service split (Goal 11) the operator
+application uses egui (D28). Until the service split (Goal 12) the operator
 application hosts the cyclic task in its own process, as `vc-bench` does,
 and uses only the `vc-api` types to reach it, so the split moves that
 boundary onto a socket without changing either side.
@@ -30,7 +30,7 @@ boundary onto a socket without changing either side.
             non-real-time                     │        real-time
                                               │
   API server ── gateway ── command queue ────>│  cyclic task (fixed period)
-   (Goal 11)    │   ^ <──── outcomes ─────────│
+   (Goal 12)    │   ^ <──── outcomes ─────────│
                 │   │ <──── behavior events ──│   1. receive process data
                 │   └─> command log           │   2. take the bus time
   behavior      ├──── loads ─────────────────>│   3. apply requests
@@ -77,7 +77,7 @@ boundary onto a socket without changing either side.
 | I/O point | one process-image signal, scaling, units | nothing | Goal 1 (digital), Goal 2 (analog) |
 | Device | a set of I/O points | a state machine over its I/O | Goal 3 |
 | System | a set of devices, a state, a mode (Manual or Behavior) | behavior trees over its devices | Goal 4 (grouping), Goal 7 (trees) |
-| Tool | a set of systems, a state, global config | behavior trees over its systems | Goal 7 (trees), Goal 10 (config) |
+| Tool | a set of systems, a state, global config | behavior trees over its systems | Goal 7 (trees), Goal 11 (config) |
 
 Rules that keep the tree honest:
 
@@ -175,7 +175,7 @@ cycle.
 apps/
   vc-bench/        egui bench and diagnostic panel            (Goal 1)
   vc-operator/     the operator application, egui             (Goal 4)
-  vacuumcored/     the headless service                       (Goal 11, planned)
+  vacuumcored/     the headless service                       (Goal 12, planned)
 crates/
   vc-igh-sys/      raw FFI to libethercat (ecrt.h)            (Goal 1)
   vc-ethercat/     safe wrapper, terminal definitions, domain (Goal 1)
@@ -206,9 +206,9 @@ state, and behavior, and Start and Stop, but no tree canvas. `vc-operator` (Goal
 application: Run, Manual, Behaviors (Goal 7), Recipe, Alarms, Datalog, and
 Maintenance tabs, with the Manual tab a graphic of the tool and the
 Behaviors tab a graphic of each behavior tree, watched as it runs and
-edited in place (D84, D85). Recipe is filled by Goal 8
-and Run by Goal 9 (D71). It is drawn entirely from a theme (D30): code names
-semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 11 and
-both use only the command queue and snapshot types from `vc-api`. In Goal 11
+edited in place (D84, D85). Recipe is filled by Goal 9
+and Run by Goal 10 (D71). It is drawn entirely from a theme (D30): code names
+semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 12 and
+both use only the command queue and snapshot types from `vc-api`. In Goal 12
 that boundary moves onto a socket, the cyclic task moves into
 `vacuumcored`, and both become clients with no change to their panels.

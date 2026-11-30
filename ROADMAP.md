@@ -92,27 +92,40 @@ behavior trees; devices run state machines.
   interlocks like any other.
   Plan: [docs/goals/goal-07-behavior-trees.md](docs/goals/goal-07-behavior-trees.md)
 
-- **Goal 8 — Recipe editor.** Fills the Recipe tab. A recipe gives the
+- **Goal 8 — Interlock trips.** Step 8.1 (the design) done.
+  An interlock can act, not only refuse:
+  `on_lost` in the device file names a command of the interlock's own
+  device, sent by the cyclic task when its conditions stop holding. A
+  gate valve in front of a turbo pump closes by itself when the chamber
+  goes above its limit, and stays closed until someone opens it again.
+  An optional delay rides out noise; the override suspends a trip; a trip
+  goes through the device's other interlocks, fails the system's running
+  behavior, and is shown on the device, on the Alarms tab, and in the
+  log. Equipment protection, not a safety function (D91 to D94).
+  Plan: [docs/goals/goal-08-interlock-trips.md](docs/goals/goal-08-interlock-trips.md)
+
+- **Goal 9 — Recipe editor.** Fills the Recipe tab. A recipe gives the
   values a process runs with; behaviors gain parameters here, so a flow,
   a pressure, a power, or a time in a tree can come from the recipe
   instead of being a constant. Process is the level that edits recipes
   (D61).
 
-- **Goal 9 — Run screen.** Fills the Run tab: the operator's screen for
+- **Goal 10 — Run screen.** Fills the Run tab: the operator's screen for
   running the tool from recipes and tool behaviors, and seeing where a run
   is. Tool-level commands for the Run tab join the Goal 5 registry with
   their own levels, Operator among them (D61). A behavior to run when
   another is stopped can come here: in Goal 7 a Stop leaves devices as
-  they are (D76).
+  they are (D76). So can a behavior to run when an interlock trips: in
+  Goal 8 a trip only fails the running behavior (D94).
 
 ## Later (sketch, order negotiable)
 
-- **Goal 10 — Whole-tool configuration, alarms, process data.** A tool
+- **Goal 11 — Whole-tool configuration, alarms, process data.** A tool
   defined entirely in config: systems, devices, I/O mapping. Alarm
   handling and history fill the Alarms tab, a failed behavior among them.
   Data logging starts here, as more subtabs of Datalog (process data,
   trends), with retention for the command log.
-- **Goal 11 — Split into service and client, and agents.** VacuumCore
+- **Goal 12 — Split into service and client, and agents.** VacuumCore
   becomes a headless daemon under systemd. The operator application and
   the bench panel become clients over the API they already use in-process,
   each with its own session through the Goal 5 gateway.

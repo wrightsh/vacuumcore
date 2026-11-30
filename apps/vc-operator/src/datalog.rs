@@ -1,5 +1,5 @@
 //! The Datalog tab (D57). One subtab in Goal 5, Commands: the command log
-//! as a table, newest first, with filters. Goal 10 adds process data and
+//! as a table, newest first, with filters. Goal 11 adds process data and
 //! trends as further subtabs.
 //!
 //! Today's entries come from the gateway's memory, so they appear as they
@@ -367,7 +367,7 @@ impl Datalog {
         let now = ui.input(|i| i.time);
         self.list_days(gateway.log_dir(), now);
 
-        // The subtabs: Commands only, until Goal 10.
+        // The subtabs: Commands only, until Goal 11.
         ui.horizontal(|ui| {
             let _ = ui.add(Button::selectable(true, "Commands"));
         });
