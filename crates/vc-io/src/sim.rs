@@ -69,25 +69,67 @@ struct Rf {
     value: f32,
 }
 
-/// A vessel: the common logarithm of its pressure moves down while the
-/// pump valve's output is on and up while the vent valve's is.
+/// A log gauge input the simulator writes.
 #[derive(Clone, Debug)]
-struct Vessel {
-    gauge: usize,
-    pump: usize,
-    vent: usize,
+struct LogGauge {
+    input: usize,
     /// Volts at a pressure of 1, and per decade above it.
-    offset_v: f32,
-    volts_per_decade: f32,
-    /// The gauge input's electrical scale (volts to raw); `None` writes
-    /// the volts as the raw value.
+    offset_v: f64,
+    volts_per_decade: f64,
+    /// The input's electrical scale (volts to raw); `None` writes the
+    /// volts as the raw value.
     scale: Option<Scale>,
-    log_base: f32,
-    log_atmosphere: f32,
-    /// Decades per cycle, each way.
-    down: f32,
-    up: f32,
-    log_pressure: f32,
+}
+
+/// One standard cubic centimetre per minute in Torr·l/s.
+const TORR_L_PER_S_PER_SCCM: f64 = 760.0 / 1000.0 / 60.0;
+
+/// A chamber and its foreline (D89): two pressures, in Torr, that follow
+/// the gas loads and the pumps. Each cycle is one backward-Euler step of
+///
+/// ```text
+/// Vc·dPc/dt = leak + gas + vent·(atm − Pc) − rough·(Pc − Pf) − turbo·Pc
+/// Vf·dPf/dt = rough·(Pc − Pf) + turbo·Pc − pump·(Pf − base)
+/// ```
+///
+/// where `vent`, `rough`, and `turbo` are 0 while their valves are shut,
+/// and `turbo` is its speed times its spin, held so `turbo·Pc` is at most
+/// its throughput, and 0 with the foreline at its limit.
+/// The step is stable at any speed and costs a two-by-two solve.
+#[derive(Clone, Debug)]
+struct Chamber {
+    gauge: LogGauge,
+    fore_gauge: LogGauge,
+    volume: f64,
+    fore_volume: f64,
+    atmosphere: f64,
+    leak: f64,
+    vent: (usize, f64),
+    rough: (usize, f64),
+    pump_speed: f64,
+    pump_base: f64,
+    /// Index into `SimBackend::pumps`.
+    turbo: usize,
+    gate: usize,
+    fore: usize,
+    turbo_speed: f64,
+    max_foreline: f64,
+    max_throughput: f64,
+    /// Each gas line: the flow input, its scale to sccm, and the valve.
+    gas: Box<[(usize, Option<Scale>, usize)]>,
+    dt: f64,
+    pressure: f64,
+    fore_pressure: f64,
+}
+
+impl LogGauge {
+    fn raw(&self, torr: f64) -> i32 {
+        let volts = self.offset_v + self.volts_per_decade * torr.max(1e-15).log10();
+        match &self.scale {
+            Some(scale) => scale.to_raw(volts as f32),
+            None => volts.round() as i32,
+        }
+    }
 }
 
 /// An in-memory bus that is always operational, built from the same
@@ -112,7 +154,7 @@ pub struct SimBackend {
     actuators: Box<[Actuator]>,
     pumps: Box<[Pump]>,
     rf: Box<[Rf]>,
-    vessels: Box<[Vessel]>,
+    chambers: Box<[Chamber]>,
     slaves: u16,
     cycle_ms: u32,
     /// Process-data exchanges so far (`receive` calls).
@@ -225,24 +267,43 @@ impl SimBackend {
                     }
                 })
                 .collect(),
-            vessels: bus
-                .sim_vessels
+            chambers: bus
+                .sim_chambers
                 .iter()
                 .filter(|_| loopback)
-                .map(|v| {
-                    let cycle_s = bus.cycle_ms.max(1) as f32 / 1000.0;
-                    Vessel {
-                        gauge: v.gauge,
-                        pump: v.pump,
-                        vent: v.vent,
-                        offset_v: v.offset_v,
-                        volts_per_decade: v.volts_per_decade,
-                        scale: electrical(v.gauge).cloned(),
-                        log_base: v.base.log10(),
-                        log_atmosphere: v.atmosphere.log10(),
-                        down: v.pump_decades_per_s * cycle_s,
-                        up: v.vent_decades_per_s * cycle_s,
-                        log_pressure: v.start.log10(),
+                .map(|c| {
+                    let gauge = |g: &vc_config::SimLogGauge| LogGauge {
+                        input: g.input,
+                        offset_v: f64::from(g.offset_v),
+                        volts_per_decade: f64::from(g.volts_per_decade),
+                        scale: electrical(g.input).cloned(),
+                    };
+                    let start = f64::from(c.start);
+                    Chamber {
+                        gauge: gauge(&c.gauge),
+                        fore_gauge: gauge(&c.foreline.gauge),
+                        volume: f64::from(c.volume_l),
+                        fore_volume: f64::from(c.foreline.volume_l),
+                        atmosphere: f64::from(c.atmosphere),
+                        leak: f64::from(c.leak),
+                        vent: (c.vent.valve, f64::from(c.vent.conductance)),
+                        rough: (c.rough.valve, f64::from(c.rough.conductance)),
+                        pump_speed: f64::from(c.foreline.pump_speed),
+                        pump_base: f64::from(c.foreline.pump_base),
+                        turbo: c.turbo.pump,
+                        gate: c.turbo.gate,
+                        fore: c.turbo.fore,
+                        turbo_speed: f64::from(c.turbo.speed),
+                        max_foreline: f64::from(c.turbo.max_foreline),
+                        max_throughput: f64::from(c.turbo.max_throughput),
+                        gas: c
+                            .gas
+                            .iter()
+                            .map(|g| (g.flow, bus.signals[g.flow].scale.clone(), g.valve))
+                            .collect(),
+                        dt: f64::from(bus.cycle_ms.max(1)) / 1000.0,
+                        pressure: start,
+                        fore_pressure: start,
                     }
                 })
                 .collect(),
@@ -332,20 +393,45 @@ impl IoBackend for SimBackend {
                 self.inputs[input] = i32::from(on);
             }
         }
-        // A vessel: venting wins over pumping, and with neither it holds.
-        for v in &mut self.vessels {
-            if self.on_bus[v.vent] != 0 {
-                v.log_pressure = (v.log_pressure + v.up).min(v.log_atmosphere);
-            } else if self.on_bus[v.pump] != 0 {
-                v.log_pressure = (v.log_pressure - v.down).max(v.log_base);
-            }
-            let volts = v.offset_v + v.volts_per_decade * v.log_pressure;
-            let raw = match &v.scale {
-                Some(scale) => scale.to_raw(volts),
-                None => volts.round() as i32,
+        // A chamber and its foreline: one implicit step of both pressures.
+        // Gas flows are last cycle's readbacks, as forced or linked.
+        for c in &mut self.chambers {
+            let on = |signal: usize| self.on_bus[signal] != 0;
+            let conductance = |(valve, c): (usize, f64)| if on(valve) { c } else { 0.0 };
+            let vent = conductance(c.vent);
+            let rough = conductance(c.rough);
+            let spin = self
+                .pumps
+                .get(c.turbo)
+                .map_or(0.0, |p| p.speed_us as f64 / p.full_us.max(1) as f64);
+            // Its speed, held to its throughput at last cycle's pressure.
+            let turbo = if on(c.gate) && on(c.fore) && c.fore_pressure < c.max_foreline {
+                (c.turbo_speed * spin).min(c.max_throughput / c.pressure.max(1e-15))
+            } else {
+                0.0
             };
-            let (lo, hi) = self.range[v.gauge];
-            self.inputs[v.gauge] = raw.clamp(lo, hi);
+            let mut gas = 0.0;
+            for (flow, scale, valve) in c.gas.iter() {
+                if on(*valve) {
+                    let raw = self.inputs[*flow];
+                    let sccm = scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw));
+                    gas += f64::from(sccm.max(0.0)) * TORR_L_PER_S_PER_SCCM;
+                }
+            }
+            let (kc, kf) = (c.dt / c.volume, c.dt / c.fore_volume);
+            let a11 = 1.0 + kc * (vent + rough + turbo);
+            let a12 = -kc * rough;
+            let a21 = -kf * (rough + turbo);
+            let a22 = 1.0 + kf * (rough + c.pump_speed);
+            let b1 = c.pressure + kc * (c.leak + gas + vent * c.atmosphere);
+            let b2 = c.fore_pressure + kf * c.pump_speed * c.pump_base;
+            let det = a11 * a22 - a12 * a21;
+            c.pressure = (b1 * a22 - a12 * b2) / det;
+            c.fore_pressure = (a11 * b2 - a21 * b1) / det;
+            for (gauge, torr) in [(&c.gauge, c.pressure), (&c.fore_gauge, c.fore_pressure)] {
+                let (lo, hi) = self.range[gauge.input];
+                self.inputs[gauge.input] = gauge.raw(torr).clamp(lo, hi);
+            }
         }
         for link in &mut self.links {
             let out = self.on_bus[link.from];
@@ -459,106 +545,197 @@ mod tests {
         }
     }
 
-    /// The pressure the demo tool's gauge input reads, in Torr: 6 V at
-    /// 1 Torr and 1 V per decade, with 32767 at 10 V.
-    fn torr(rig: &Rig) -> f32 {
-        let volts = rig.get("ai.ch1.value") as f32 / 32767.0 * 10.0;
+    /// The pressure a demo-tool gauge input reads, in Torr: 6 V at 1 Torr
+    /// and 1 V per decade, with 32767 at 10 V. `ai.ch1.value` is the
+    /// chamber and `ai.ch2.value` the foreline.
+    fn torr(rig: &Rig, gauge: &str) -> f32 {
+        let volts = rig.get(gauge) as f32 / 32767.0 * 10.0;
         10f32.powf(volts - 6.0)
     }
 
-    #[test]
-    fn a_vessel_pumps_down_vents_and_holds() {
-        let bus = resolve(
-            "bus.toml",
-            vc_config::DEMO_BUS,
-            &Catalogue::builtin().unwrap(),
+    fn chamber(rig: &Rig) -> f32 {
+        torr(rig, "ai.ch1.value")
+    }
+
+    fn foreline(rig: &Rig) -> f32 {
+        torr(rig, "ai.ch2.value")
+    }
+
+    fn demo() -> Rig {
+        let catalogue = Catalogue::builtin().unwrap();
+        Rig::new(
+            resolve("bus.toml", vc_config::DEMO_BUS, &catalogue).unwrap(),
+            true,
         )
-        .unwrap();
-        let mut rig = Rig::new(bus, true);
-        let near = |rig: &Rig, want: f32| {
-            let got = torr(rig);
-            // An output takes a cycle to reach the bus, which is 2 % of
-            // a reading at a decade a second.
-            assert!((got / want - 1.0).abs() < 0.06, "{got} Torr, not {want}");
-        };
-        // It starts at atmosphere and holds there with both valves shut.
-        for _ in 0..50 {
-            rig.cycle(&[]);
-        }
-        near(&rig, 760.0);
+    }
 
-        // The roughing valve's output on: a decade a second, at 10 ms a
-        // cycle. One cycle to reach the bus, then 100 for the decade.
-        let pump = [("do.ch1", 1)];
-        for _ in 0..101 {
-            rig.cycle(&pump);
+    /// Runs `seconds` of 10 ms cycles writing `outputs`.
+    fn run(rig: &mut Rig, outputs: &[(&str, i32)], seconds: f32) {
+        for _ in 0..(seconds * 100.0).round() as u32 {
+            rig.cycle(outputs);
         }
-        near(&rig, 76.0);
-        for _ in 0..200 {
-            rig.cycle(&pump);
-        }
-        near(&rig, 0.76);
-        // With neither it holds. An output stays as last written, so it
-        // is switched off by name.
-        for _ in 0..300 {
-            rig.cycle(&[("do.ch1", 0)]);
-        }
-        near(&rig, 0.76);
-        // It stops at its base, 1 mTorr.
-        for _ in 0..1000 {
-            rig.cycle(&pump);
-        }
-        near(&rig, 1e-3);
+    }
 
-        // The vent valve's output on: two decades a second, to atmosphere
-        // and no further.
-        let vent = [("do.ch1", 0), ("do_h2.ch2", 1)];
-        for _ in 0..101 {
-            rig.cycle(&vent);
+    /// Seconds of cycles writing `outputs` until `done`, at most `limit`.
+    fn seconds_until(
+        rig: &mut Rig,
+        outputs: &[(&str, i32)],
+        limit: f32,
+        done: impl Fn(&Rig) -> bool,
+    ) -> f32 {
+        let mut cycles = 0;
+        while !done(rig) && cycles < (limit * 100.0) as u32 {
+            rig.cycle(outputs);
+            cycles += 1;
         }
-        near(&rig, 0.1);
-        for _ in 0..1000 {
-            rig.cycle(&vent);
-        }
-        near(&rig, 760.0);
-        // Both on: venting wins.
-        for _ in 0..300 {
-            rig.cycle(&[("do.ch1", 1), ("do_h2.ch2", 1)]);
-        }
-        near(&rig, 760.0);
+        cycles as f32 / 100.0
+    }
+
+    // The demo tool's valves by output: roughing, gate, vent, foreline;
+    // the turbo's start output; the argon and oxygen valves.
+    const ROUGH: &str = "do.ch1";
+    const GATE: &str = "do.ch2";
+    const VENT: &str = "do_h2.ch2";
+    const FORE: &str = "do_h2.ch3";
+    const TURBO: &str = "do.ch5";
+
+    /// From atmosphere to the turbo pumping the chamber, as `pump_down`
+    /// does it; returns the seconds roughing took to 0.1 Torr.
+    fn pump_down(rig: &mut Rig) -> f32 {
+        // One cycle first: before it the image reads 0, which is 1e-6 Torr.
+        rig.cycle(&[]);
+        let roughing = seconds_until(rig, &[(ROUGH, 1)], 120.0, |r| chamber(r) < 0.1);
+        // The turbo spins up behind a shut gate in 6 s, then the gate opens.
+        run(rig, &[(ROUGH, 0), (FORE, 1), (TURBO, 1)], 7.0);
+        run(rig, &[(GATE, 1)], 10.0);
+        roughing
     }
 
     #[test]
-    fn a_forced_gauge_holds_over_the_vessel_and_follows_it_again_after() {
-        let bus = resolve(
-            "bus.toml",
-            vc_config::DEMO_BUS,
-            &Catalogue::builtin().unwrap(),
-        )
-        .unwrap();
-        let gauge = bus.signal("ai.ch1.value").unwrap();
-        let mut rig = Rig::new(bus, true);
+    fn a_chamber_roughs_down_through_its_foreline() {
+        let mut rig = demo();
+        // Everything shut: the chamber holds at atmosphere and the
+        // roughing pump takes the foreline down on its own.
+        run(&mut rig, &[], 5.0);
+        assert!(
+            (chamber(&rig) / 760.0 - 1.0).abs() < 0.01,
+            "{}",
+            chamber(&rig)
+        );
+        assert!(foreline(&rig) < 0.05, "{}", foreline(&rig));
+
+        // The roughing valve open: about half a minute to 0.1 Torr,
+        // within pump_down's 60 s.
+        let took = seconds_until(&mut rig, &[(ROUGH, 1)], 120.0, |r| chamber(r) < 0.1);
+        assert!((20.0..40.0).contains(&took), "{took} s");
+        // It settles a little above the roughing pump's 0.02 Torr.
+        run(&mut rig, &[], 60.0);
+        assert!((0.02..0.04).contains(&chamber(&rig)), "{}", chamber(&rig));
+
+        // Shut again, the leak brings it up slowly.
+        run(&mut rig, &[(ROUGH, 0)], 10.0);
+        let held = chamber(&rig);
+        assert!((0.02..0.1).contains(&held), "{held}");
+    }
+
+    #[test]
+    fn the_turbo_pumps_the_chamber_only_through_the_gate_and_foreline() {
+        let mut rig = demo();
+        pump_down(&mut rig);
+        // The leak over 250 l/s: about 1e-5 Torr.
+        let base = chamber(&rig);
+        assert!((5e-6..2e-5).contains(&base), "{base}");
+        assert!(foreline(&rig) < 0.05, "{}", foreline(&rig));
+
+        // With the foreline valve shut the turbo has nowhere to pump, and
+        // the leak brings the chamber up.
+        run(&mut rig, &[(FORE, 0)], 10.0);
+        assert!(chamber(&rig) > 5e-4, "{}", chamber(&rig));
+        run(&mut rig, &[(FORE, 1)], 5.0);
+        assert!(chamber(&rig) < 2e-5, "{}", chamber(&rig));
+
+        // Stopped, the turbo pumps less as it runs down, and not at all
+        // once it has stopped.
+        run(&mut rig, &[(TURBO, 0)], 10.0);
+        assert!(chamber(&rig) > 5e-4, "{}", chamber(&rig));
+    }
+
+    #[test]
+    fn the_turbo_cannot_empty_a_chamber_at_atmosphere() {
+        let mut rig = demo();
+        // Spun up behind a shut gate, with the chamber still at
+        // atmosphere; then the gate opened. At 2 Torr·l/s it takes out
+        // about 1 Torr of the chamber's 760 in 10 s.
+        run(&mut rig, &[(FORE, 1), (TURBO, 1)], 7.0);
+        run(&mut rig, &[(GATE, 1)], 10.0);
+        assert!(chamber(&rig) > 750.0, "{}", chamber(&rig));
+    }
+
+    #[test]
+    fn the_turbo_does_not_pump_with_the_foreline_at_1_torr() {
+        // Roughing with the turbo's way open too, against roughing alone:
+        // the roughing valve holds the foreline near the chamber, far
+        // above 1 Torr, so the turbo adds nothing until the foreline is
+        // below it.
+        let mut alone = demo();
+        let mut both = demo();
+        run(&mut alone, &[(FORE, 1), (TURBO, 1)], 7.0);
+        run(&mut both, &[(FORE, 1), (TURBO, 1)], 7.0);
+        run(&mut alone, &[(ROUGH, 1)], 5.0);
+        run(&mut both, &[(ROUGH, 1), (GATE, 1)], 5.0);
+        assert!(foreline(&both) > 10.0, "{}", foreline(&both));
+        assert_eq!(chamber(&alone), chamber(&both));
+    }
+
+    #[test]
+    fn each_gas_line_flows_into_the_chamber_while_its_valve_is_open() {
+        let mut rig = demo();
+        pump_down(&mut rig);
+        // 50 sccm of argon set, its valve shut: nothing comes in.
+        run(&mut rig, &[("ao.ar_setpoint", 8192)], 3.0);
+        assert!(chamber(&rig) < 2e-5, "{}", chamber(&rig));
+        // Open: 50 sccm is 0.63 Torr·l/s, over 250 l/s about 2.5 mTorr.
+        run(&mut rig, &[("do.ch3", 1)], 3.0);
+        let argon = chamber(&rig);
+        assert!((argon / 2.5e-3 - 1.0).abs() < 0.1, "{argon}");
+        // 10 sccm of oxygen adds about 0.5 mTorr.
+        run(&mut rig, &[("ao.o2_setpoint", 6554), ("do.ch4", 1)], 3.0);
+        let both = chamber(&rig);
+        assert!((both / 3.0e-3 - 1.0).abs() < 0.1, "{both}");
+        // Both valves shut, back to the base.
+        run(&mut rig, &[("do.ch3", 0), ("do.ch4", 0)], 3.0);
+        assert!(chamber(&rig) < 2e-5, "{}", chamber(&rig));
+    }
+
+    #[test]
+    fn the_vent_brings_the_chamber_to_atmosphere_and_no_further() {
+        let mut rig = demo();
+        pump_down(&mut rig);
+        run(&mut rig, &[(GATE, 0), (TURBO, 0), (FORE, 0)], 1.0);
+        let took = seconds_until(&mut rig, &[(VENT, 1)], 120.0, |r| chamber(r) > 700.0);
+        assert!((8.0..20.0).contains(&took), "{took} s");
+        run(&mut rig, &[], 60.0);
+        let vented = chamber(&rig);
+        assert!((750.0..=761.0).contains(&vented), "{vented}");
+    }
+
+    #[test]
+    fn a_forced_gauge_holds_over_the_chamber_and_follows_it_again_after() {
+        let mut rig = demo();
+        let gauge = rig.id("ai.ch1.value");
         rig.sim.force_input(gauge, Some(9830));
-        for _ in 0..201 {
-            rig.cycle(&[("do.ch1", 1)]);
-        }
+        run(&mut rig, &[(ROUGH, 1)], 40.0);
         assert_eq!(rig.get("ai.ch1.value"), 9830);
-        // The vessel went on pumping meanwhile: two decades down.
+        // The chamber went on roughing meanwhile.
         rig.sim.force_input(gauge, None);
-        rig.cycle(&[("do.ch1", 0)]);
-        rig.cycle(&[]);
-        let got = torr(&rig);
-        assert!((got / 7.6 - 1.0).abs() < 0.05, "{got} Torr");
-        // Without loopback there is no vessel: the input reads 0.
-        let bus = resolve(
-            "bus.toml",
-            vc_config::DEMO_BUS,
-            &Catalogue::builtin().unwrap(),
-        )
-        .unwrap();
+        run(&mut rig, &[], 0.02);
+        assert!(chamber(&rig) < 0.1, "{}", chamber(&rig));
+        // Without loopback there is no chamber: the inputs read 0.
+        let catalogue = Catalogue::builtin().unwrap();
+        let bus = resolve("bus.toml", vc_config::DEMO_BUS, &catalogue).unwrap();
         let mut rig = Rig::new(bus, false);
         rig.cycle(&[]);
-        assert_eq!(rig.get("ai.ch1.value"), 0);
+        assert_eq!((rig.get("ai.ch1.value"), rig.get("ai.ch2.value")), (0, 0));
     }
 
     #[test]

@@ -371,7 +371,9 @@ mod tests {
              [[system.chamber.device]]\nname = \"g_chamber\"\nat = [13, 11]\n\
              [[system.chamber.device]]\nname = \"tmp\"\nat = [22, 6]\n\
              [[system.chamber.device]]\nname = \"rf\"\nat = [13, 1]\n\
-             [[system.chamber.device]]\nname = \"v_vent\"\nat = [7, 12]\n{extra}"
+             [[system.chamber.device]]\nname = \"v_vent\"\nat = [7, 12]\n\
+             [[system.chamber.device]]\nname = \"v_fore\"\nat = [17, 12]\n\
+             [[system.chamber.device]]\nname = \"g_fore\"\nat = [19, 12]\n{extra}"
         )
     }
 
@@ -391,7 +393,7 @@ mod tests {
             assert_eq!(placed, system.devices);
             assert!(!drawn.shapes.is_empty());
         }
-        assert_eq!(layout.systems[0].grid, [24, 14]);
+        assert_eq!(layout.systems[0].grid, [24, 22]);
         assert_eq!(layout.systems[0].devices[1].rotate, 90);
         assert_eq!(layout.systems[0].devices[0].value, ValueSide::Right);
     }
@@ -443,12 +445,14 @@ mod tests {
                     [[system.chamber.device]]\nname = \"g_chamber\"\nat = [13, 11]\n\
                     [[system.chamber.device]]\nname = \"tmp\"\nat = [22, 6]\n\
                     [[system.chamber.device]]\nname = \"rf\"\nat = [13, 1]\n\
-                    [[system.chamber.device]]\nname = \"v_vent\"\nat = [7, 12]\n";
+                    [[system.chamber.device]]\nname = \"v_vent\"\nat = [7, 12]\n\
+                    [[system.chamber.device]]\nname = \"v_fore\"\nat = [17, 12]\n\
+                    [[system.chamber.device]]\nname = \"g_fore\"\nat = [19, 12]\n";
         let layout = resolve_layout("l.toml", text, &demo()).unwrap();
         let drawn = &layout.systems[0];
-        assert_eq!(drawn.devices.len(), 6);
+        assert_eq!(drawn.devices.len(), 8);
         assert_eq!(drawn.grid, [24, 18]);
-        assert!(drawn.devices[5].at[1] > 14, "below the drawing");
+        assert!(drawn.devices[7].at[1] > 14, "below the drawing");
         assert_eq!(layout.warnings.len(), 1);
         assert!(layout.warnings[0].contains("chamber.v_gate"));
     }
@@ -471,7 +475,7 @@ mod tests {
             );
         let devices = resolve_devices("devices.toml", &moved, &bus).unwrap();
         let layout = resolve_layout("layout.toml", DEMO_LAYOUT, &devices).unwrap();
-        assert_eq!(layout.systems[0].devices.len(), 5);
+        assert_eq!(layout.systems[0].devices.len(), 7);
         assert_eq!(
             layout.systems[1].devices.len(),
             6,

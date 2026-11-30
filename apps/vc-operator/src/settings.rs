@@ -39,6 +39,8 @@ pub struct Settings {
     pub pressure: PressureDisplay,
     /// What an MFC's icon on the canvas shows.
     pub mfc_reading: MfcReading,
+    /// The Manual canvas draws icons and readings without device names.
+    pub hide_device_names: bool,
 }
 
 /// What an MFC's icon on the canvas shows. The tray always shows both.
@@ -88,6 +90,10 @@ impl Settings {
             mfc_reading: text("mfc_reading")
                 .and_then(|k| MfcReading::from_key(&k))
                 .unwrap_or_default(),
+            hide_device_names: root
+                .as_ref()
+                .and_then(|r| r.get("hide_device_names")?.as_bool())
+                .unwrap_or(false),
         }
     }
 
@@ -99,6 +105,7 @@ impl Settings {
             "theme": self.theme,
             "pressure": self.pressure.key(),
             "mfc_reading": self.mfc_reading.key(),
+            "hide_device_names": self.hide_device_names,
         });
         std::fs::write(path, format!("{text:#}\n"))
     }
@@ -117,6 +124,7 @@ mod tests {
             theme: Some("light".into()),
             pressure: PressureDisplay::Scientific(vc_device::PressureUnit::Mbar),
             mfc_reading: MfcReading::FlowOnly,
+            hide_device_names: true,
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);

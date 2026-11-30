@@ -1249,6 +1249,35 @@ Goal 6's 271 µs (D69). The criterion stays as written for later goals.
 The XFCE desktop blanks past `xset`, through `xfce4-power-manager` and
 `light-locker`; timing runs turn both off.
 
+**D89 (2026-11-29) — A physical chamber in the simulator, with a
+foreline.** Step 7.13 as settled with the user. `[[sim.chamber]]`
+replaces `[[sim.vessel]]` (D80, D83): a chamber and a foreline, each a
+volume with a log gauge. The roughing pump, always running in the
+simulator, pumps the foreline; the roughing valve joins the foreline to
+the chamber; the turbo pumps from the chamber into the foreline while
+the gate valve and a new foreline valve are both open, scaled by its
+spin, at most 2 Torr·l/s (so it cannot empty a chamber at atmosphere),
+and stops pumping with the foreline at 1 Torr or more. The vent,
+a leak, and every listed MFC's flow, while its gas valve is on, come
+into the chamber. One implicit step a cycle keeps it stable at any
+speed. Numbers are chosen so a demo pump down takes about half a
+minute. The demo tool gains `v_fore` and `g_fore`, three interlocks
+(turbo start needs the foreline below 1 Torr; the roughing and foreline
+valves each open only with the other closed), `pump_down` and `vent`
+that use the foreline valve and the gate (`pump_down` crosses over at
+0.05 Torr, under the gate's 0.1), and a chamber drawing with
+the turbo below the chamber and the roughing pump, a labelled shape, at
+the bottom. The roughing pump gets no device kind in this goal. As
+before, the interlocks are equipment protection, not a safety function.
+
+**D90 (2026-11-29) — Device names on the Manual canvas can be hidden.**
+Asked for by the user once the redrawn chamber (D89) grew busy. Settings,
+Manual canvas, has a "Show device names" checkbox, on by default and
+saved in `operator.json` as `hide_device_names`. Hidden, the canvas draws
+each icon and its reading without the name under it; a reading placed
+below goes under the icon. Each icon keeps its accessible label, and the
+tray still names the device.
+
 ## Open
 
 - **Q4 — API transport for Goal 11.** Unix socket with a compact binary

@@ -26,6 +26,13 @@ open_timeout_ms = 2000
 close_timeout_ms = 2000
 on_fault = "off"
 
+# Roughing and the turbo's foreline share the roughing pump: the chamber
+# is never roughed with the foreline valve open (D89).
+[[device.interlock]]
+commands = ["valve.open"]
+require = [{ device = "v_fore", state = "closed" }]
+reason = "foreline valve must be closed"
+
 [[device]]
 name = "v_gate"
 system = "chamber"
@@ -145,6 +152,12 @@ accel_timeout_ms = 15000
 rundown_ms = 5000
 on_fault = "off"
 
+# A turbo started against a foreline at 1 Torr or more cannot pump (D89).
+[[device.interlock]]
+commands = ["turbo.start"]
+require = [{ device = "g_fore", below = 1.0 }]
+reason = "foreline below 1 Torr"
+
 [[device]]
 name = "rf"
 system = "chamber"
@@ -179,3 +192,33 @@ output = "do_h2.ch2"
 open_travel_ms = 250
 close_travel_ms = 250
 on_fault = "off"
+
+# The foreline valve and gauge (Goal 7 step 7.13, D89). The valve is
+# between the turbo and the roughing pump, on the second output terminal,
+# with no position switches. The foreline gauge reads as the chamber's.
+[[device]]
+name = "v_fore"
+system = "chamber"
+type = "valve"
+normally = "closed"
+output = "do_h2.ch3"
+open_travel_ms = 250
+close_travel_ms = 250
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [{ device = "v_rough", state = "closed" }]
+reason = "roughing valve must be closed"
+
+[[device]]
+name = "g_fore"
+system = "chamber"
+type = "gauge"
+input = "ai.ch2.value"
+conversion = "log"
+volts_per_decade = 1.0
+offset_v = 6.0
+min = 1e-4
+max = 1000.0
+unit = "Torr"
