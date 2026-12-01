@@ -212,9 +212,17 @@ fn interlocks(
             note.push_str("; cannot be overridden");
         }
         ui.weak(note);
+        if let Some(text) = interlock.on_lost_text(info.kind) {
+            ui.weak(text);
+        }
+    }
+    for text in info.trip_texts(status) {
+        ui.colored_label(theme.color.interlock.tripped, RichText::new(text).strong());
     }
     if towards_rest {
         ui.weak("All off, a fault, or a lost bus still moves it: not a safety function");
+    } else if info.interlocks.iter().any(|i| i.on_lost.is_some()) {
+        ui.weak("Equipment protection: not a safety function");
     }
     if !info.can_override() {
         return None;

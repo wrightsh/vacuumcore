@@ -45,10 +45,14 @@ open_timeout_ms = 3000
 close_timeout_ms = 3000
 on_fault = "off"
 
+# The turbo is behind this valve: it opens only below 0.1 Torr, and closes
+# by itself above it (Goal 8). Equipment protection, not a safety function:
+# a pump also needs its controller's own protection.
 [[device.interlock]]
 commands = ["valve.open"]
 require = [{ device = "g_chamber", below = 0.1 }]
 reason = "chamber below 0.1 Torr"
+on_lost = "valve.close"
 
 # Stops a person or a sequence closing the valve on the arm. All off, a
 # fault, a lost bus, or a power failure still close it: protecting the arm

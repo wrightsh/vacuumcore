@@ -74,7 +74,8 @@
     },
     "interlock": {
       "blocked": "{text.secondary}",
-      "overridden": "{log.denied}"
+      "overridden": "{log.denied}",
+      "tripped": "{log.denied}"
     },
     "log": {
       "denied": "#7a4f00"

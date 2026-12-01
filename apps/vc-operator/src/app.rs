@@ -421,14 +421,9 @@ impl OperatorApp {
         }
     }
 
-    /// Devices in `Fault` right now.
     /// How many devices are in Alarms.
     pub fn alarms(&self) -> usize {
-        self.snapshot
-            .devices
-            .iter()
-            .filter(|d| d.is_alarm())
-            .count()
+        crate::alarms::count(&self.snapshot)
     }
 
     /// Draw one frame. Separate from `eframe::App::ui` so tests can drive it.
@@ -737,6 +732,7 @@ impl OperatorApp {
             .copied()
             .unwrap_or_default();
         let mut answer = None;
+        let mut suspends = false;
         let modal = egui::Modal::new(egui::Id::unique("override interlocks")).show(ctx, |ui| {
             ui.set_max_width(theme.size.tray_width);
             ui.heading("Override interlocks?");
@@ -749,12 +745,22 @@ impl OperatorApp {
                 let held = if status.is_unmet(k) { "not met" } else { "met" };
                 if interlock.overridable {
                     ui.label(format!("Bypassed ({held}): {}", interlock.reason));
+                    if let Some(command) = interlock.on_lost {
+                        suspends = true;
+                        ui.label(format!(
+                            "{} by itself is suspended",
+                            vc_api::trip_label(info.kind, command)
+                        ));
+                    }
                 } else {
                     ui.weak(format!("Still checked: {}", interlock.reason));
                 }
             }
             ui.add_space(theme.space.s);
             ui.weak("It lasts until Release, All off, a lost bus, or logging out.");
+            if suspends {
+                ui.label("If the condition is still lost when it ends, the device moves.");
+            }
             ui.add_space(theme.space.m);
             ui.horizontal(|ui| {
                 if ui.button("Override interlocks").clicked() {
@@ -1158,8 +1164,11 @@ fn interlock_list(ui: &mut Ui, description: &IoDescription) {
                     } else {
                         "cannot be overridden"
                     };
+                    let on_lost = interlock
+                        .on_lost_text(d.kind)
+                        .map_or_else(String::new, |t| format!("; {t}"));
                     ui.label(format!(
-                        "{}: {} needs {} ({can})",
+                        "{}: {} needs {} ({can}{on_lost})",
                         d.name,
                         blocks.join(", "),
                         interlock.reason
@@ -2712,6 +2721,90 @@ mod tests {
         steps(&mut h, 3);
         h.get_by_label("gasbox.v_o2: Open needs H2 valve must be closed (can be overridden)");
         h.get_by_label("chamber.v_gate: Close needs robot arm must be home (cannot be overridden)");
+        h.get_by_label(
+            "chamber.v_gate: Open needs chamber below 0.1 Torr (can be overridden; Close when lost)",
+        );
+    }
+
+    // Trips (Goal 8 step 8.6).
+
+    /// The demo tool with the chamber at 10 Torr and the gate valve opened
+    /// under its override, which is then released: the valve trips, or is
+    /// held with the arm not home.
+    fn gate_released(theme: &str, arm_home: bool) -> Harness<'static, OperatorApp> {
+        let mut a = demo_app_forced(
+            vc_config::DEMO_DEVICES,
+            &[
+                ("ai.ch1.value", 22937),
+                ("ai.ch2.value", 13107),
+                ("di_rf.arm_home", i32::from(arm_home)),
+            ],
+        );
+        a.select_theme(theme);
+        a.log_in(Session::login(vc_api::Level::Service));
+        let mut h = harness(a);
+        settle(&mut h, all_closed);
+        h.get_by_label("chamber.v_gate Closed (interlocked)")
+            .click();
+        steps(&mut h, 3);
+        h.get_by_label("Close when lost");
+        button(&h, "Override").click();
+        steps(&mut h, 3);
+        h.get_by_label("Close by itself is suspended");
+        h.get_by_label("If the condition is still lost when it ends, the device moves.");
+        button(&h, "Override interlocks").click();
+        settle(&mut h, |a| {
+            a.snapshot.interlocks.iter().any(|s| s.overridden)
+        });
+        button(&h, "Open").click();
+        settle(&mut h, |a| {
+            valve_named(a, "chamber.v_gate") == Some(ValveState::Open)
+        });
+        assert_eq!(h.state().alarms(), 0);
+        button(&h, "Release").click();
+        settle(&mut h, |a| {
+            a.snapshot
+                .interlocks
+                .iter()
+                .any(|s| s.tripped != 0 || s.held != 0)
+        });
+        h
+    }
+
+    #[test]
+    fn a_trip_shows_on_the_icon_in_the_tray_and_on_alarms() {
+        for theme in ["dark", "light"] {
+            let mut h = gate_released(theme, true);
+            settle(&mut h, all_closed);
+            h.get_by_label("chamber.v_gate Closed (tripped)");
+            h.get_by_label("Tripped: chamber below 0.1 Torr");
+            assert!(is_disabled(&button(&h, "Open")));
+            assert_eq!(h.state().alarms(), 1);
+            h.state_mut().tab = Tab::Alarms;
+            steps(&mut h, 3);
+            h.get_by_label("Tripped: chamber below 0.1 Torr");
+            h.get_by_label("Clears at its next command");
+            // A command the device takes ends it.
+            h.state_mut().tab = Tab::Manual;
+            steps(&mut h, 3);
+            button(&h, "Close").click();
+            settle(&mut h, |a| a.alarms() == 0);
+            h.get_by_label("chamber.v_gate Closed (interlocked)");
+        }
+    }
+
+    #[test]
+    fn a_held_trip_says_what_it_waits_for() {
+        for theme in ["dark", "light"] {
+            let mut h = gate_released(theme, false);
+            let text = "Held: chamber below 0.1 Torr (waiting: robot arm must be home)";
+            h.get_by_label(text);
+            h.get_by_label("chamber.v_gate Open (interlocked)");
+            h.state_mut().tab = Tab::Alarms;
+            steps(&mut h, 3);
+            h.get_by_label(text);
+            h.get_by_label("Clears by itself");
+        }
     }
 
     // The Behaviors tab: viewing (Goal 7 step 7.8).

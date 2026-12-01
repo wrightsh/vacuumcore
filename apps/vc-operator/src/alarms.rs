@@ -1,6 +1,6 @@
 //! The Alarms tab: the devices that need attention right now, which is
-//! those in fault and gauges with no valid reading. A live view of the
-//! snapshot; history and acknowledgement are Goal 11.
+//! those in fault, gauges with no valid reading, and devices an interlock
+//! has moved or is kept from moving (Goal 8). A live view of the snapshot; history and acknowledgement are Goal 11.
 
 use chrono::{DateTime, Local};
 use eframe::egui::{Button, Grid, RichText, Ui};
@@ -11,12 +11,49 @@ use vc_theme::Theme;
 /// the computer showing it.
 pub struct Alarms {
     since: Vec<Option<DateTime<Local>>>,
+    /// The same for its trips.
+    tripped_since: Vec<Option<DateTime<Local>>>,
+}
+
+/// An interlock has moved device `n`, or is kept from it.
+fn trip_shown(snapshot: &Snapshot, n: usize) -> bool {
+    snapshot
+        .interlocks
+        .get(n)
+        .is_some_and(|s| s.tripped != 0 || s.held != 0)
+}
+
+/// How many devices are listed.
+pub fn count(snapshot: &Snapshot) -> usize {
+    snapshot
+        .devices
+        .iter()
+        .enumerate()
+        .filter(|(n, d)| d.is_alarm() || trip_shown(snapshot, *n))
+        .count()
+}
+
+fn follow(since: &mut Option<DateTime<Local>>, on: bool, now: DateTime<Local>) {
+    match (on, *since) {
+        (true, None) => *since = Some(now),
+        (false, _) => *since = None,
+        (true, Some(_)) => {}
+    }
+}
+
+fn time_text(since: &[Option<DateTime<Local>>], device: usize) -> String {
+    since
+        .get(device)
+        .copied()
+        .flatten()
+        .map_or_else(String::new, |t| t.format("%H:%M:%S").to_string())
 }
 
 impl Alarms {
     pub fn new(devices: usize) -> Self {
         Alarms {
             since: vec![None; devices],
+            tripped_since: vec![None; devices],
         }
     }
 
@@ -28,21 +65,16 @@ impl Alarms {
     /// [`update`](Self::update) with the time of day given.
     pub fn update_at(&mut self, snapshot: &Snapshot, now: DateTime<Local>) {
         for (since, status) in self.since.iter_mut().zip(&snapshot.devices) {
-            match (status.is_alarm(), *since) {
-                (true, None) => *since = Some(now),
-                (false, _) => *since = None,
-                (true, Some(_)) => {}
-            }
+            follow(since, status.is_alarm(), now);
+        }
+        for (n, since) in self.tripped_since.iter_mut().enumerate() {
+            follow(since, trip_shown(snapshot, n), now);
         }
     }
 
     /// When `device`'s alarm began, as the screen saw it: `14:03:27`.
     fn time_text(&self, device: usize) -> String {
-        self.since
-            .get(device)
-            .copied()
-            .flatten()
-            .map_or_else(String::new, |t| t.format("%H:%M:%S").to_string())
+        time_text(&self.since, device)
     }
 
     /// Draw the list. Returns the device whose Reset was clicked. `check`
@@ -57,7 +89,7 @@ impl Alarms {
     ) -> Option<(DeviceId, DeviceCommand)> {
         ui.heading("Alarms");
         ui.add_space(theme.space.s);
-        if !snapshot.devices.iter().any(|d| d.is_alarm()) {
+        if count(snapshot) == 0 {
             ui.label("No alarms.");
             return None;
         }
@@ -72,20 +104,35 @@ impl Alarms {
                 }
                 ui.end_row();
                 for (n, status) in snapshot.devices.iter().enumerate() {
-                    let (true, Some(info), Ok(id)) = (
-                        status.is_alarm(),
-                        description.devices.get(n),
-                        u16::try_from(n).map(DeviceId),
-                    ) else {
+                    let (Some(info), Ok(id)) =
+                        (description.devices.get(n), u16::try_from(n).map(DeviceId))
+                    else {
                         continue;
                     };
-                    let text = vc_panel::device_text(status);
-                    ui.label(info.name.rsplit('.').next().unwrap_or(&info.name));
+                    let short = info.name.rsplit('.').next().unwrap_or(&info.name);
                     let system = description
                         .systems
                         .iter()
                         .find(|s| s.devices.contains(&id))
                         .map_or("", |s| s.title.as_str());
+                    let trips = snapshot.interlocks.get(n).copied().unwrap_or_default();
+                    for cause in info.trip_texts(trips) {
+                        ui.label(short);
+                        ui.label(system);
+                        ui.colored_label(theme.color.interlock.tripped, cause);
+                        ui.label(time_text(&self.tripped_since, n));
+                        ui.weak(if trips.tripped != 0 {
+                            "Clears at its next command"
+                        } else {
+                            "Clears by itself"
+                        });
+                        ui.end_row();
+                    }
+                    if !status.is_alarm() {
+                        continue;
+                    }
+                    let text = vc_panel::device_text(status);
+                    ui.label(short);
                     ui.label(system);
                     let cause = text.fault.unwrap_or_else(|| "No valid reading".to_owned());
                     ui.colored_label(theme.color.error.text, cause);

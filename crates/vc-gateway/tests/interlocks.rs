@@ -348,6 +348,11 @@ fn the_log_has_the_cause_and_what_cannot_be_overridden() {
         [
             (
                 "device.\"chamber.v_gate\"",
+                "interlock 1 on_lost",
+                "chamber below 0.1 Torr: sends valve.close when lost; can be overridden"
+            ),
+            (
+                "device.\"chamber.v_gate\"",
                 "interlock 2",
                 "robot arm must be home: cannot be overridden"
             ),
@@ -388,9 +393,9 @@ fn the_log_has_the_cause_and_what_cannot_be_overridden() {
 /// The demo tool with `on_lost = "valve.close"`, and `more`, on the gate
 /// valve's pressure interlock.
 fn tripping(more: &str) -> Rig {
-    let reason = "reason = \"chamber below 0.1 Torr\"\n";
+    let reason = "reason = \"chamber below 0.1 Torr\"\non_lost = \"valve.close\"\n";
     assert_eq!(DEMO_DEVICES.matches(reason).count(), 1);
-    let with = format!("{reason}on_lost = \"valve.close\"\n{more}");
+    let with = format!("{reason}{more}");
     rig_with(&DEMO_DEVICES.replace(reason, &with), "")
 }
 
@@ -462,10 +467,9 @@ fn a_held_trip_is_logged_with_what_holds_it_and_again_when_let_through() {
 /// alike, with `commands` left out so that only the trip blocks it.
 #[test]
 fn what_a_trip_undoes_is_denied_while_lost() {
-    let pressure = "commands = [\"valve.open\"]\nrequire = [{ device = \"g_chamber\", below = 0.1 }]\nreason = \"chamber below 0.1 Torr\"\n";
+    let pressure = "commands = [\"valve.open\"]\nrequire = [{ device = \"g_chamber\", below = 0.1 }]\nreason = \"chamber below 0.1 Torr\"\non_lost = \"valve.close\"\n";
     assert_eq!(DEMO_DEVICES.matches(pressure).count(), 1);
-    let only =
-        pressure.replace("commands = [\"valve.open\"]\n", "") + "on_lost = \"valve.close\"\n";
+    let only = pressure.replace("commands = [\"valve.open\"]\n", "");
     let mut r = rig_with(&DEMO_DEVICES.replace(pressure, &only), "");
     let open = r.device(GATE, DeviceCommand::Open);
     let close = r.device(GATE, DeviceCommand::Close);
