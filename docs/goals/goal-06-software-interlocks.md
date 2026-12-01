@@ -177,6 +177,10 @@ conditions in one interlock (fixed tables in the cyclic task).
 
 ### Which commands can be interlocked (D66)
 
+Goal 8 adds a third table beside these two, the commands an interlock can
+send when its conditions are lost (`on_lost`, D92): see
+[goal-08-interlock-trips.md](goal-08-interlock-trips.md).
+
 The rule: a command that moves a device away from its safe state can be
 interlocked; one that moves it towards it cannot, so a stop or an off is
 never blocked. Valves and two-position devices are the exception: both

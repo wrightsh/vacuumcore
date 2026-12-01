@@ -129,22 +129,22 @@ New keys of an interlock:
 A file is refused, with the same kind of message as in Goal 6, for:
 `on_lost` naming an unknown command, a command of another kind, or one
 that is not a trip command of the kind; `commands` listing the command
-`on_lost` sends; two interlocks of one device with different `on_lost`
-commands (they could fight); `on_lost_delay_ms` without `on_lost`, or
+`on_lost` sends; a command that switches an output on (D95);
+`on_lost_delay_ms` without `on_lost`, or
 above 60000; an interlock with neither `commands` nor `on_lost`.
 
 ### Which commands a trip can send (D92)
 
 A trip sends a command that takes the device to a settled state and
-needs no value. For a valve and a two-position device either direction
-can be the protective one, as in D66.
+needs no value, and it never switches an output on (D95): a trip follows
+the level of its conditions, so it would switch the output back on one
+cycle after All off.
 
 | Kind | `on_lost` | Blocks while lost | Nothing to do in |
 |---|---|---|---|
-| Valve | `valve.close` | `valve.open` | closed, closing |
-| | `valve.open` | `valve.close` | open, opening |
+| Valve, normally closed | `valve.close` | `valve.open` | closed, closing |
+| Valve, normally open | `valve.open` | `valve.close` | open, opening |
 | Two-position | `two_position.return` | `two_position.actuate` | rest, returning |
-| | `two_position.actuate` | `two_position.return` | actuated, actuating |
 | MFC | `mfc.set_flow` (sent with zero) | `mfc.set_flow` above zero | idle |
 | Turbo pump | `turbo.stop` | `turbo.start` | stopped, decelerating |
 | RF generator | `rf.off` | `rf.on` | off |
@@ -264,9 +264,10 @@ what does not fit is counted in `events_lost`, never waited for.
 
 ### Screens
 
-- **Tray.** A trip's row reads "Closes the valve when lost" (the command's
-  title), with "after 50 ms" when there is a delay. While `tripped`, the
-  row says "Tripped"; while `held`, "Held: robot arm must be home".
+- **Tray.** A trip's row reads "Close when lost" (the command's title),
+  with "after 50 ms" when there is a delay. Below the rows, while
+  `tripped`, "Tripped: " and the reason; while `held`, "Held: " and the
+  reason, with "(waiting: robot arm must be home)".
 - **Canvas.** A "tripped" badge on the device's icon, in the warning
   colour and with its own shape, until the device next takes a command.
   It ranks above "blocked" and below "overridden".
@@ -275,8 +276,8 @@ what does not fit is counted in `events_lost`, never waited for.
 - **Maintenance** shows `on_lost` and the delay in its list of interlocks.
 - **`vc-bench --devices`** shows the same in its interlock rows.
 - **Token**, by the AGENTS.md procedure in one commit with both built-in
-  themes: `color.interlock.tripped`, default `{warning.text}`, checked for
-  contrast.
+  themes: `color.interlock.tripped`, default `{warning.text}`, or
+  `{log.denied}` where that misses the contrast check (light).
 
 ### Demo tool
 
@@ -357,7 +358,8 @@ what does not fit is counted in `events_lost`, never waited for.
   *Result (2026-11-30):* fifteen tests more in
   `crates/vc-rt/tests/interlocks.rs` on the demo tool with `on_lost` on
   the gate valve, one per kind in `devices.rs` (valve, and both
-  two-way kinds from a file of their own), `mfc.rs`, `turbo.rs`, and
+  two-way kinds from a file of their own, towards rest only: corrected in
+  8.7), `mfc.rs`, `turbo.rs`, and
   `rf.rs` through `common::trip_sends_on_lost`, and
   `a_cycle_with_a_trip_does_not_allocate` in `no_alloc`; `cargo xtask ci`
   clean. Trips work from this step; nothing is logged or shown until 8.5
@@ -453,9 +455,16 @@ what does not fit is counted in `events_lost`, never waited for.
   - The demo tool needs no delay: through `pump_down`, the gases, and
     `vent`, the chamber reads at most 0.006 Torr with the gate open.
     `the_demo_behaviors_never_trip_the_gate` checks it.
-- [ ] **8.7 Documents and the add-device skill.** `docs/architecture.md`,
+- [x] **8.7 Documents and the add-device skill.** `docs/architecture.md`,
   the Goal 6 tables' pointer to this one, the skill's interlock step.
   *Check:* `cargo xtask ci`.
+  *Result (2026-11-30):* written, `cargo xtask ci` clean; and
+  the problem it found fixed (D95, below). `docs/architecture.md`, the Goal 6
+  pointer, the README's list, and the skill's steps 0, 6, 10, and 11.
+  Checking the claims against the tests added `an_invalid_gauge_trips`,
+  renamed a test that promised more than it covered, and found that a
+  trip could switch an output on. `no_trip_switches_an_output_on` covers
+  every kind at startup, after All off, and after a lost bus and Reset.
 - [ ] **8.8 On the target.** The bench file; the acceptance criteria;
   timing.
 
@@ -501,6 +510,17 @@ Timing and faults:
 - Closing the application, `kill -9`, and a cable pull leave every output
   off, as in Goals 2 to 7.
 
+## Found in step 8.7: a trip that switched an output on
+
+As merged in 8.2 and 8.3, `on_lost` could name a command that switches an
+output on: `valve.open` on a normally-closed valve, `valve.close` on a
+normally-open one, `two_position.actuate`. The trip follows the level, so
+on the simulator the output was back on one cycle after All off, and
+after a lost bus once the device was Reset, against D68 and the
+outputs-off rule. No shipped file used one. The "either way" test of 8.3
+covered only the direction towards rest, which is why it was missed. The
+user chose to have the device file refuse them (D95).
+
 ## Settled in step 8.1
 
 | # | Question | Settled as | Decision |
@@ -512,7 +532,7 @@ Timing and faults:
 | 5 | Where it lands | Its own goal, before the recipe editor | D91 |
 | 6 | How an MFC's trip is written | `mfc.set_flow`, sent with zero; no separate word such as `"off"` | D92 |
 | 7 | When the tripped badge clears | At the next command the device takes, not when the condition returns | D94 |
-| 8 | Trips of one device with different commands | The file is refused | D92 |
+| 8 | Trips of one device with different commands | Cannot be written: each device has one trip command (D95; first a check of its own) | D92, D95 |
 | 9 | A trip with the system in Behavior and nothing running | Acts, and sets the state `unknown` | D94 |
 | 10 | An `ignore` for trips on a behavior | None; add it only when a behavior needs it | D94 |
 | 11 | The longest delay | 60 s | D92 |

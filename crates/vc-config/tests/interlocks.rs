@@ -597,22 +597,10 @@ fn every_trip_of_every_kind_loads() {
             DeviceCommand::Open,
         ),
         (
-            "chamber.v_gate",
-            "valve.open",
-            DeviceCommand::Open,
-            DeviceCommand::Close,
-        ),
-        (
             "chamber.pins",
             "two_position.return",
             DeviceCommand::Return,
             DeviceCommand::Actuate,
-        ),
-        (
-            "chamber.pins",
-            "two_position.actuate",
-            DeviceCommand::Actuate,
-            DeviceCommand::Return,
         ),
         (
             "chamber.tmp",
@@ -675,12 +663,12 @@ fn bad_trips_say_what_is_wrong() {
             gate,
             with("on_lost = \"valve.reset\""),
             "key `on_lost`: `valve.reset` cannot be sent by an interlock; \
-             use \"valve.close\" or \"valve.open\"",
+             use \"valve.close\"",
         ),
         (
             "chamber.tmp",
             with("on_lost = \"turbo.start\""),
-            "`turbo.start` cannot be sent by an interlock; use \"turbo.stop\"",
+            "`turbo.start` cannot be sent by an interlock: it would switch the output on, again after All off; use \"turbo.stop\"",
         ),
         (
             "chamber.rf",
@@ -745,21 +733,40 @@ fn bad_trips_say_what_is_wrong() {
     );
 }
 
+/// D95: a trip never switches an output on. Which of Open and Close that
+/// is depends on how the valve is made.
 #[test]
-fn trips_of_one_device_send_the_same_command() {
-    let close = format!("{BELOW}\non_lost = \"valve.close\"");
-    let open = "require = [{ device = \"tmp\", state = \"stopped\" }]\non_lost = \"valve.open\"";
-    let blocks = format!("commands = [\"valve.open\"]\n{BELOW}");
-    let p = problem(&[
-        ("chamber.v_gate", &close),
-        ("chamber.v_gate", &blocks),
-        ("chamber.v_gate", open),
-    ]);
-    assert_eq!(
-        p,
-        "device `chamber.v_gate`, interlock 3, key `on_lost`: interlock 1 sends another \
-         command; every `on_lost` of one device names the same command"
+fn a_trip_that_switches_an_output_on_is_refused() {
+    let refused = |text: &str, sent: &str, instead: &str| {
+        let p = match resolve_devices("devices.toml", text, &bus()) {
+            Err(Error::Devices { problem, .. }) => problem,
+            other => panic!("{sent}: expected a device error, got {other:?}"),
+        };
+        assert!(
+            p.contains(&format!(
+                "key `on_lost`: `{sent}` cannot be sent by an interlock: it would switch the \
+                 output on, again after All off; use \"{instead}\""
+            )),
+            "{p}"
+        );
+    };
+    let with = |device, sent: &str| file(&[(device, &format!("{BELOW}\non_lost = \"{sent}\""))]);
+    let gate = "chamber.v_gate";
+    refused(&with(gate, "valve.open"), "valve.open", "valve.close");
+    refused(
+        &with("chamber.pins", "two_position.actuate"),
+        "two_position.actuate",
+        "two_position.return",
     );
+    refused(&with("chamber.rf", "rf.on"), "rf.on", "rf.off");
+
+    // A normally-open valve, the other way round.
+    let open = |sent| with(gate, sent).replacen("normally = \"closed\"", "normally = \"open\"", 1);
+    refused(&open("valve.close"), "valve.close", "valve.open");
+    let d = resolve_devices("devices.toml", &open("valve.open"), &bus()).unwrap();
+    let i = &d.devices[index(&d, gate)].interlocks[0];
+    assert_eq!(i.on_lost, Some(DeviceCommand::Open));
+    assert_eq!(i.commands, [DeviceCommand::Close]);
 }
 
 /// A trip can be held by another interlock of its device (D93): closing

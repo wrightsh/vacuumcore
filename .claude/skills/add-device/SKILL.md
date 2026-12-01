@@ -1,6 +1,6 @@
 ---
 name: add-device
-description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7.
+description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8.
 ---
 
 # Adding a device type
@@ -42,7 +42,14 @@ inputs, a value command, a mode output).
     - Does it give a reading another device could need a threshold on, as
       a gauge's pressure does? That needs a new condition form; say so and
       plan it, rather than reusing `below`/`above` for another unit.
-    - Show both lists as tables, as in the Goal 6 document, and get a yes.
+    - Which command may an interlock send when its conditions are lost
+      (`on_lost`, Goal 8, D92), and which command does it undo? It takes
+      the device to a settled state, needs no value, and is never Reset.
+      In which states is there nothing to send (already there, or on the
+      way)? It must never
+      switch an output on (D95).
+    - Show all three lists as tables, as in the Goal 6 and
+      Goal 8 documents, and get a yes.
 - Ask whether the user's icon set has one: `gh api
   repos/OpenToolController/OTC_Icons/contents/device_icons`. The user owns
   that repository, so following its icons is within the clean-room rule;
@@ -127,9 +134,9 @@ inputs, a value command, a mode output).
   device, shutdown and drop leaving outputs safe on the wire.
 - A case in `tests/no_alloc.rs` that drives every state and fault.
 
-## 6. Interlocks (Goal 6)
+## 6. Interlocks and trips (Goals 6 and 8)
 
-A kind takes part in interlocks through two lists in
+A kind takes part in interlocks through three lists in
 `crates/vc-api/src/interlock.rs`; everything else (the device file, the
 check in the cyclic task, the override latch, the gateway, the tray
 section, the canvas badge, the log) is generic and needs nothing. Fill in
@@ -141,11 +148,23 @@ the lists from the answers in step 0:
   state, a `ConditionState` variant, its `name()` (the device-file word),
   and its arm in `ConditionState::holds` (the state machine's own state,
   so a fault or a move never holds).
-- Their tests in the same file: `interlockable_commands_match_the_goal_6_table`
+- `DeviceKind::trips`: the kind's arm, a `Trip { command, blocks }` per
+  command, and its states in `Trip::done` (already there, or on the way;
+  never Fault). `done` falls through to false, so the compiler does not
+  point at it, and a missing arm sends the command every cycle. A value
+  command is sent with its off value; give it its name in `trip_label`
+  (`crates/vc-api/src/device.rs`).
+- The first two lists' tests in the same file: `interlockable_commands_match_the_goal_6_table`
   and `condition_states_match_the_goal_6_table` get the kind's row, the
   `KINDS` list gets the kind, and `no_reset_stop_or_off_can_be_interlocked`
   must still pass. Then the tables in the Goal 6 document and a line in
   the kind's decision.
+- The trips' tests in the same file: the kind's row in
+  `trips_match_the_goal_8_table`. Then the table in the Goal 8 document.
+- `switches_on` in `crates/vc-config/src/interlocks.rs`: the kind's
+  commands that switch an output on, so the file refuses them as
+  `on_lost` (D95). The kind's case in `no_trip_switches_an_output_on`
+  (`crates/vc-rt/tests/interlocks.rs`) must pass.
 - `kind_of` in `crates/vc-config/src/interlocks.rs` matches `DeviceSpec`;
   the compiler points at it.
 - A value command where zero is off (as `SetFlow` is) is interlocked only
@@ -168,6 +187,12 @@ the lists from the answers in step 0:
     calls `common::interlock_blocks_and_releases` with the bench file
     through `common::with_bench_interlock`, the interlocked command, and
     the command towards the safe state (see `tests/turbo.rs`).
+  - For trips: the kind in `every_trip_of_every_kind_loads`
+    (`crates/vc-config/tests/interlocks.rs`), and in
+    `crates/vc-rt/tests/<device>.rs` one test that calls
+    `common::trip_sends_on_lost` with the bench file and an `on_lost`
+    line added after `common::with_bench_interlock` (see
+    `tests/turbo.rs`).
   - `crates/vc-rt/tests/no_alloc.rs`: the kind's case loads its file
     through `common::with_bench_interlock` and forces the input off for a
     stretch that blocks one of its commands (see the turbo case).
@@ -259,7 +284,7 @@ Add the kind to a bench behavior:
   example, the icon and tray. The simulator section if a model was added.
 - A decision in `docs/decisions.md` (next D number) with the settled
   choices, the ones you made, and anything the bench found, including
-  the kind's interlockable commands and condition states as the user
+  the kind's interlockable commands, condition states, and trips as the user
   approved them.
 - `cargo fmt`, then `cargo xtask ci` clean.
 
@@ -278,6 +303,8 @@ Add the kind to a bench behavior:
 - With the bench file's interlock: the blocked command is disabled with
   its reason, the override (as Service) lets it through, and logging out
   releases it.
+- With `on_lost` added to it: with the device away from rest, taking the
+  input away moves it, and the log has one `trip` entry.
 - The bench behavior test with the device in it (step 7):
   `cargo test --release -p vc-bench --features igh --test bench_behavior
   -- --ignored --test-threads 1 --nocapture`.

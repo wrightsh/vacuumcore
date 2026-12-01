@@ -63,8 +63,8 @@ boundary onto a socket without changing either side.
 - **Behavior rings (Goal 7).** Three more bounded wait-free rings: loads
   of compiled behaviors in, the trees they replace back out to be freed,
   and behavior events (a mode switched, a behavior started, succeeded,
-  failed, or stopped, a state set, each command a tree sent) out to the
-  command log. Loads are applied between two cycles; an event
+  failed, or stopped, a state set, each command a tree sent) and
+  interlock trips (Goal 8) out to the command log. Loads are applied between two cycles; an event
   that does not fit is counted in the snapshot, never waited for.
 - **I/O backend (Goal 1).** A trait with two implementations: `igh` (real
   bus) and `sim` (in-memory, optional output-to-input loopback). The rest of
@@ -117,6 +117,18 @@ shown on screen and cleared at logout. All off and fault reactions are
 never interlocked. Interlocks are equipment protection, not a safety
 function.
 
+An interlock can also act (Goal 8, D91 to D94). With `on_lost` it sends
+one command to its own device when its conditions have been lost for
+`on_lost_delay_ms`: a gate valve closes by itself when the chamber
+pressure rises. The trip is sent in the device loop, before the check
+above, and goes through the device's other interlocks: one that blocks it
+holds it, and it is tried again every cycle. While the conditions are
+lost, the command it undoes is blocked. Nothing moves back when they
+return. The override suspends a trip, and releasing it can therefore move
+a device. A trip never switches an output on, so it cannot undo All off
+(D95). A trip is reported on the event ring, logged, and shown on the
+device and in Alarms.
+
 ## Behavior trees
 
 Systems and the tool run behavior trees (Goal 7, D72). A behavior is a
@@ -137,7 +149,7 @@ named tree that belongs to one system or to the tool, its **owner**.
   lost bus put every system in Manual and stop every behavior.
 - An owner runs one behavior at a time. Stop and a failure leave the
   devices as they are; a device of the system going to Fault fails its
-  behavior (D76).
+  behavior (D76), and so does an interlock moving one (D94).
 
 Where it lives:
 

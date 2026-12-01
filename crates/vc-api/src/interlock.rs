@@ -53,10 +53,6 @@ impl Trip {
                 s.state,
                 TwoPositionState::Rest | TwoPositionState::Returning
             ),
-            (C::Actuate, DeviceStatus::TwoPosition(s)) => matches!(
-                s.state,
-                TwoPositionState::Actuated | TwoPositionState::Actuating
-            ),
             (C::SetFlow(_), DeviceStatus::Mfc(s)) => s.state == MfcState::Idle,
             (C::Stop, DeviceStatus::TurboPump(s)) => {
                 matches!(s.state, TurboState::Stopped | TurboState::Decelerating)
@@ -209,15 +205,18 @@ impl DeviceKind {
     /// The commands an interlock of a device of this kind can send when
     /// its conditions are lost, each with the command it undoes. A trip
     /// takes the device to a settled state and needs no value; Reset is
-    /// never one. For a valve and a two-position device either direction
-    /// can be the protective one, as in [`interlockable`](Self::interlockable).
+    /// never one, nor is a command that switches an output on: the trip
+    /// follows the level of its conditions, so it would switch the output
+    /// back on after All off (D95). For a valve that is Open or Close by
+    /// how it is made, so both are here and the device file refuses the
+    /// one that energizes it.
     pub fn trips(self) -> &'static [Trip] {
         use DeviceCommand as C;
         const fn trip(command: DeviceCommand, blocks: DeviceCommand) -> Trip {
             Trip { command, blocks }
         }
         const VALVE: [Trip; 2] = [trip(C::Close, C::Open), trip(C::Open, C::Close)];
-        const TWO_POSITION: [Trip; 2] = [trip(C::Return, C::Actuate), trip(C::Actuate, C::Return)];
+        const TWO_POSITION: [Trip; 1] = [trip(C::Return, C::Actuate)];
         // Flow zero; what it blocks is a flow above zero.
         const MFC: [Trip; 1] = [trip(C::SetFlow(0.0), C::SetFlow(0.0))];
         const TURBO: [Trip; 1] = [trip(C::Stop, C::Start)];
@@ -346,10 +345,7 @@ mod tests {
         );
         assert_eq!(
             ids(DeviceKind::TwoPosition),
-            [
-                ("two_position.return", "two_position.actuate"),
-                ("two_position.actuate", "two_position.return")
-            ]
+            [("two_position.return", "two_position.actuate")]
         );
         assert_eq!(ids(DeviceKind::Mfc), [("mfc.set_flow", "mfc.set_flow")]);
         assert_eq!(ids(DeviceKind::TurboPump), [("turbo.stop", "turbo.start")]);
