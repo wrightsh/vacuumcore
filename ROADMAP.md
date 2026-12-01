@@ -93,7 +93,8 @@ behavior trees; devices run state machines.
   Plan: [docs/goals/goal-07-behavior-trees.md](docs/goals/goal-07-behavior-trees.md)
 
 - **Goal 8 — Interlock trips.** Steps 8.1 (the design), 8.2 (the
-  device file), 8.3 (the cyclic task), and 8.4 (behaviors) done.
+  device file), 8.3 (the cyclic task), 8.4 (behaviors), and
+  8.5 (the gateway and log) done.
   An interlock can act, not only refuse:
   `on_lost` in the device file names a command of the interlock's own
   device, sent by the cyclic task when its conditions stop holding. A

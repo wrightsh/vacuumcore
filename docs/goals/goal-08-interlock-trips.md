@@ -396,16 +396,35 @@ what does not fit is counted in `events_lost`, never waited for.
     is a trip: one still marked when a behavior starts fails nothing.
   - A system ticks before the devices step, so it sees a trip in the
     cycle after it, as it sees a fault.
-  - A fault and a trip seen in one tick: the fault is the reason given.
+  - A fault and a trip seen in one tick: the fault is the reason given,
+    unless the behavior ignores faults; the trip then fails it. (As
+    merged, 8.4 lost the trip in that case; fixed in 8.5.)
   - A tree's command displaced by a trip is refused and counted, but the
     behavior fails as `Tripped` at the root before its node reads the
     refusal, so the failure names the trip and not the command.
   - The log's text for the reason, `tripped: chamber.v_gate: chamber
     below 0.1 Torr`, is in `crates/vc-gateway/src/log.rs` already, since
     the match there must cover the new reason; its test comes with 8.5.
-- [ ] **8.5 Gateway and log.** The implicit block in `check`, the trip
+- [x] **8.5 Gateway and log.** The implicit block in `check`, the trip
   and policy entries, the failed behavior's text.
   *Check:* the gateway tests.
+  *Result (2026-11-30):* six tests in
+  `crates/vc-gateway/tests/interlocks.rs`, one in
+  `crates/vc-system/tests/system.rs`, one in the Datalog's; `cargo xtask
+  ci` clean. As built:
+  - `Body::Trip`, written by `log_trip` before the event's owner is
+    looked up, so a tool with no behaviors logs its trips too. It has no
+    `user` or `level`: nobody asked for it. `cause` is `interlock: ` and
+    the interlock's reason.
+  - The policy entry's key is `interlock 1 on_lost`, its detail `chamber
+    below 0.1 Torr: sends valve.close when lost after 50 ms; can be
+    overridden`.
+  - `check` needed no change: the implicit block is in the interlock's
+    `commands` (8.2). A test leaves `commands` out to show it.
+  - The Datalog tab ignores kinds it does not know, so it learned `trip`
+    here rather than in 8.6.
+  - **Fixed from 8.4:** with `"on_device_fault": "ignore"`, a trip seen
+    in the same tick as a fault was lost and the behavior ran on (D94).
 - [ ] **8.6 Screens and the demo tool.** Tray, badge, Alarms, Maintenance,
   the confirmation, the token, `vc-panel`; `on_lost` on `v_gate`.
   *Check:* the application tests; the user looks at it on screen.

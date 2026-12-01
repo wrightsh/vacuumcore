@@ -249,6 +249,25 @@ impl Gateway {
                         detail: format!("{}: cannot be overridden", i.reason),
                     });
                 }
+                // What moves a device with nobody asking (Goal 8).
+                if let Some(command) = i.on_lost
+                    && let Some(sent) = vc_api::registry::device_command_id(d.kind, command)
+                {
+                    let delay = match i.on_lost_delay_ms {
+                        0 => String::new(),
+                        ms => format!(" after {ms} ms"),
+                    };
+                    let can = if i.overridable { "can" } else { "cannot" };
+                    notes.push(Body::InterlockPolicy {
+                        device: d.name.clone(),
+                        key: format!("interlock {} on_lost", k + 1),
+                        detail: format!(
+                            "{}: sends {} when lost{delay}; {can} be overridden",
+                            i.reason,
+                            sent.as_str()
+                        ),
+                    });
+                }
             }
             if d.can_override() {
                 for cmd in [INTERLOCK_OVERRIDE, INTERLOCK_RELEASE] {
@@ -674,10 +693,48 @@ impl Gateway {
         }
     }
 
+    /// Write a trip, or a held one, to the log.
+    fn log_trip(
+        &mut self,
+        cycle: u64,
+        device: DeviceId,
+        interlock: u8,
+        command: DeviceCommand,
+        held_by: Option<u8>,
+    ) {
+        let Some(d) = self.description.devices.get(device.index()) else {
+            return;
+        };
+        let reason = |k: u8| {
+            d.interlocks
+                .get(usize::from(k))
+                .map_or("", |i| i.reason.as_str())
+        };
+        let body = Body::Trip {
+            device: d.name.clone(),
+            command: vc_api::registry::device_command_id(d.kind, command),
+            result: match held_by {
+                None => "applied".to_owned(),
+                Some(k) => format!("held: {}", reason(k)),
+            },
+            cause: format!("interlock: {}", reason(interlock)),
+            cycle,
+        };
+        self.write(body, chrono::Local::now());
+    }
+
     /// Write one behavior event to the log, with names for its numbers.
     fn log_event(&mut self, e: BehaviorEvent) {
-        // A trip is logged from Goal 8 step 8.5 on.
-        if matches!(e.kind, EventKind::Trip { .. }) {
+        // A trip is a device's; whose the event is plays no part, and a
+        // tool with no behaviors has no owner to find.
+        if let EventKind::Trip {
+            device,
+            interlock,
+            command,
+            held_by,
+        } = e.kind
+        {
+            self.log_trip(e.cycle, device, interlock, command, held_by);
             return;
         }
         let description = &self.description;
@@ -812,7 +869,7 @@ impl Gateway {
                         Some((reason, interlock)) => rejected(device, reason, interlock),
                     });
                 }
-                // Returned for above.
+                // Logged above.
                 EventKind::Trip { .. } => {}
             }
         }

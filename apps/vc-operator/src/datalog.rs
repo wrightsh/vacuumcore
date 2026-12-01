@@ -106,6 +106,23 @@ impl Row {
                 };
                 (command, text("target"), value, about.join(" · "), kind)
             }
+            // An interlock moved a device, or was held (Goal 8). It reads
+            // like a command that nobody sent.
+            "trip" => {
+                let result = text("result");
+                let kind = if result == "applied" {
+                    Kind::Applied
+                } else {
+                    Kind::NotApplied
+                };
+                (
+                    text("command"),
+                    text("target"),
+                    String::new(),
+                    format!("trip {result} · {}", text("cause")),
+                    kind,
+                )
+            }
             "shutdown" => (
                 "shutdown".into(),
                 String::new(),
@@ -632,6 +649,32 @@ mod tests {
             ..Filters::default()
         };
         assert!(f.keeps(&sent) && !f.keeps(&state));
+    }
+
+    #[test]
+    fn a_trip_becomes_a_row() {
+        let line = |result: &str| {
+            row(&format!(
+                r#"{{"kind":"trip","time":"2026-11-30T10:00:01.000-05:00","source":"vc-operator","target":"chamber.v_gate","command":"valve.close","result":"{result}","cause":"interlock: chamber below 0.1 Torr","cycle":7}}"#
+            ))
+        };
+        let sent = line("applied");
+        assert_eq!(sent.kind, Kind::Applied);
+        assert_eq!(
+            (sent.command.as_str(), sent.user.as_str()),
+            ("valve.close", "")
+        );
+        assert_eq!(sent.target, "chamber.v_gate");
+        assert_eq!(
+            sent.result,
+            "trip applied · interlock: chamber below 0.1 Torr"
+        );
+        let held = line("held: robot arm must be home");
+        assert_eq!(held.kind, Kind::NotApplied);
+        assert_eq!(
+            held.result,
+            "trip held: robot arm must be home · interlock: chamber below 0.1 Torr"
+        );
     }
 
     #[test]

@@ -119,6 +119,17 @@ pub enum Body {
         user: Option<String>,
         cycle: u64,
     },
+    /// An interlock lost its conditions and sent its `on_lost` command,
+    /// or was kept from it by another interlock (Goal 8).
+    Trip {
+        device: String,
+        command: Option<CommandId>,
+        /// `applied`, or `held: ` and the other interlock's reason.
+        result: String,
+        /// `interlock: ` and the interlock's reason.
+        cause: String,
+        cycle: u64,
+    },
     /// The application closed.
     Shutdown,
     /// Entries that could not be kept.
@@ -323,6 +334,21 @@ impl Entry {
                 if let Some(user) = user {
                     put("user", json!(user));
                 }
+                put("cycle", json!(cycle));
+            }
+            Body::Trip {
+                device,
+                command,
+                result,
+                cause,
+                cycle,
+            } => {
+                put("kind", json!("trip"));
+                put("source", json!(self.source));
+                put("target", json!(device));
+                put("command", json!(command.map(CommandId::as_str)));
+                put("result", json!(result));
+                put("cause", json!(cause));
                 put("cycle", json!(cycle));
             }
             Body::Shutdown => {
