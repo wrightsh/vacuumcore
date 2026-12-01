@@ -107,15 +107,24 @@ behavior trees; devices run state machines.
   log. Equipment protection, not a safety function (D91 to D94).
   Plan: [docs/goals/goal-08-interlock-trips.md](docs/goals/goal-08-interlock-trips.md)
 
-- **Goal 9 — Recipe editor.** Fills the Recipe tab. A recipe gives the
-  values a process runs with; behaviors gain parameters here, so a flow,
-  a pressure, a power, or a time in a tree can come from the recipe
-  instead of being a constant. Process is the level that edits recipes
-  (D61).
+- **Goal 9 — Recipe editor.** Step 9.1 (the design) done; 9.2, the
+  demo tool as one system, next.
+  Fills the Recipe tab. A system behavior declares the shape of its
+  recipe: run parameters and step parameters, each with a type (a
+  number, a time, a choice), limits, and a default. A tree reads a
+  parameter where it had a constant, and a `steps` node runs its child
+  once per step. A recipe is one JSON file of values for one behavior,
+  chosen when the behavior is started, and checked against the shape and
+  against the devices the tree binds its parameters to; it never names a
+  device. The Recipe tab edits it as a table of parameters against
+  steps, with a second table for the run. Process is the level that
+  saves recipes (D61). The demo tool becomes a single system first (D96
+  to D102).
+  Plan: [docs/goals/goal-09-recipe-editor.md](docs/goals/goal-09-recipe-editor.md)
 
 - **Goal 10 — Run screen.** Fills the Run tab: the operator's screen for
   running the tool from recipes and tool behaviors, and seeing where a run
-  is. Tool-level commands for the Run tab join the Goal 5 registry with
+  is. The prompt for a recipe's "ask at run" values comes here (D100). Tool-level commands for the Run tab join the Goal 5 registry with
   their own levels, Operator among them (D61). A behavior to run when
   another is stopped can come here: in Goal 7 a Stop leaves devices as
   they are (D76). So can a behavior to run when an interlock trips: in
@@ -127,7 +136,9 @@ behavior trees; devices run state machines.
   defined entirely in config: systems, devices, I/O mapping. Alarm
   handling and history fill the Alarms tab, a failed behavior among them.
   Data logging starts here, as more subtabs of Datalog (process data,
-  trends), with retention for the command log.
+  trends), with retention for the command log. Process data includes each
+  recipe parameter's setpoint and readback against time, per step; Goal 9
+  leaves the bindings and the step in the snapshot for it (D101).
 - **Goal 12 — Split into service and client, and agents.** VacuumCore
   becomes a headless daemon under systemd. The operator application and
   the bench panel become clients over the API they already use in-process,
