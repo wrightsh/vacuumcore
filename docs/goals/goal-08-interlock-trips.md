@@ -385,8 +385,24 @@ what does not fit is counted in `events_lost`, never waited for.
     event until 8.5.
   - Not tested here: a tree's command displaced by a trip (`taken` gets
     `Interlocked` with the trip's interlock). It belongs with 8.4.
-- [ ] **8.4 Behaviors.** `FailReason::Tripped` in `vc-system`.
+- [x] **8.4 Behaviors.** `FailReason::Tripped` in `vc-system`.
   *Check:* the system tests.
+  *Result (2026-11-30):* three tests in
+  `crates/vc-system/tests/system.rs` and five in
+  `crates/vc-rt/tests/systems.rs`, on the demo tool with `on_lost` on
+  the gate valve; `cargo xtask ci` clean. As built:
+  - `Devices` gains `tripped(device)`, the device's tripped bits. A
+    system keeps what it saw at its last tick, so only a bit newly set
+    is a trip: one still marked when a behavior starts fails nothing.
+  - A system ticks before the devices step, so it sees a trip in the
+    cycle after it, as it sees a fault.
+  - A fault and a trip seen in one tick: the fault is the reason given.
+  - A tree's command displaced by a trip is refused and counted, but the
+    behavior fails as `Tripped` at the root before its node reads the
+    refusal, so the failure names the trip and not the command.
+  - The log's text for the reason, `tripped: chamber.v_gate: chamber
+    below 0.1 Torr`, is in `crates/vc-gateway/src/log.rs` already, since
+    the match there must cover the new reason; its test comes with 8.5.
 - [ ] **8.5 Gateway and log.** The implicit block in `check`, the trip
   and policy entries, the failed behavior's text.
   *Check:* the gateway tests.

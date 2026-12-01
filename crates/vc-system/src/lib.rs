@@ -58,6 +58,11 @@ pub trait Devices {
     /// What became of the last command handed to the device; `None` until
     /// the device has stepped.
     fn taken(&self, device: DeviceId) -> Option<Taken>;
+
+    /// A bit per interlock of the device that has sent its `on_lost`
+    /// command (Goal 8), as
+    /// [`InterlockStatus::tripped`](vc_api::InterlockStatus) has it.
+    fn tripped(&self, device: DeviceId) -> u16;
 }
 
 pub use vc_api::behavior::Behavior;
@@ -158,6 +163,8 @@ pub struct System {
     devices: Box<[DeviceId]>,
     /// Per device: it was in Fault at the last tick, to see it go there.
     faulted: Box<[bool]>,
+    /// Per device: its tripped bits at the last tick, to see one set.
+    tripped: Box<[u16]>,
     /// How many states it declares.
     states: u8,
     behaviors: Slots,
@@ -188,6 +195,7 @@ impl System {
         System {
             devices: devices.into(),
             faulted: vec![false; devices.len()].into(),
+            tripped: vec![0; devices.len()].into(),
             states: u8::try_from(states).unwrap_or(u8::MAX),
             behaviors: Slots::new(behaviors),
             run_version: 0,
@@ -361,8 +369,8 @@ impl System {
         self.behaviors.get(self.behavior?)
     }
 
-    /// One cycle: see which devices have gone to Fault, then tick the
-    /// running behavior. Call it every cycle, running or not, before the
+    /// One cycle: see which devices have gone to Fault or been moved by
+    /// an interlock, then tick the running behavior. Call it every cycle, running or not, before the
     /// devices step.
     pub fn tick(&mut self, now: BusTime, devices: &mut impl Devices) {
         // A device going to Fault makes the state `unknown`, whether or
@@ -376,6 +384,32 @@ impl System {
                 fault = fault.or(Some(*device));
             }
             *was = is;
+        }
+        // So does an interlock moving a device (D94): the device is no
+        // longer where the behavior, or the state, says it is. There is
+        // no ignoring this one. A trip seen before the behavior started
+        // fails nothing.
+        let mut trip = None;
+        for (device, was) in self.devices.iter().zip(self.tripped.iter_mut()) {
+            let is = devices.tripped(*device);
+            let new = is & !*was;
+            if new != 0 {
+                trip = trip.or(Some((*device, new.trailing_zeros() as u8)));
+            }
+            *was = is;
+        }
+        if let (None, Some((device, interlock))) = (fault, trip) {
+            set_state(&mut self.state, None, &mut self.events);
+            if self.is_running() {
+                if let Some(behavior) = self.behavior.and_then(|b| self.behaviors.get(b)) {
+                    self.run.halt(&behavior.tree, &mut Halting);
+                }
+                self.fail(Failure {
+                    node: 0,
+                    reason: FailReason::Tripped { device, interlock },
+                });
+                return;
+            }
         }
         if let Some(device) = fault {
             set_state(&mut self.state, None, &mut self.events);

@@ -141,8 +141,12 @@ fn rig_with(chamber: &str) -> Rig {
 }
 
 fn rig_files(chamber: &str, tool: Option<&str>) -> Rig {
+    rig_devices(DEMO_DEVICES, chamber, tool)
+}
+
+fn rig_devices(devices: &str, chamber: &str, tool: Option<&str>) -> Rig {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
-    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
+    let devices = resolve_devices("devices.toml", devices, &bus).unwrap();
     // The demo tool's own file names chamber behaviors the test file does
     // not have, so the tool's file is the caller's to give.
     let mut sources = vec![
@@ -1798,4 +1802,155 @@ fn a_vent_that_cannot_reach_atmosphere_times_out_and_the_tool_fails_with_it() {
     assert_eq!(r.state("tool"), None);
     // Failure leaves devices as they are: the vent valve stays open.
     assert_eq!(r.valve("chamber.v_vent"), ValveState::Open);
+}
+
+// Trips (Goal 8 step 8.4, D94): the gate valve closes by itself above
+// 0.1 Torr, and that fails the chamber's behavior.
+
+const GATE: &str = "chamber.v_gate";
+const GAUGE: &str = "ai.ch1.value";
+
+/// [`CHAMBER`] and [`TOOL`] on the demo tool with `on_lost` on the gate
+/// valve's pressure interlock, the chamber held at 1 mTorr, the gate
+/// opened by hand, and both systems in Behavior.
+fn tripping() -> Rig {
+    let reason = "reason = \"chamber below 0.1 Torr\"\n";
+    assert_eq!(DEMO_DEVICES.matches(reason).count(), 1);
+    let devices = DEMO_DEVICES.replace(reason, &format!("{reason}on_lost = \"valve.close\"\n"));
+    let behaviors = "\"behaviors\": [\n";
+    assert_eq!(CHAMBER.matches(behaviors).count(), 1);
+    let reset_gate = r#"{ "name": "reset_gate", "root": { "kind": "command", "title": "Reset gate",
+        "commands": [ { "device": "v_gate", "command": "valve.reset" } ] } },
+    { "name": "close_gate", "root": { "kind": "command", "title": "Close gate",
+        "commands": [ { "device": "v_gate", "command": "valve.close", "until": "closed" } ] } },"#;
+    let chamber = CHAMBER.replace(behaviors, &format!("{behaviors}{reset_gate}\n"));
+    let mut r = rig_devices(&devices, &chamber, Some(TOOL));
+    r.force(GAUGE, Some(gauge_raw(3.0)));
+    r.steps(2);
+    assert_eq!(r.device(GATE, DeviceCommand::Open), Applied);
+    r.settle(GATE, ValveState::Open);
+    r.behavior_mode();
+    r
+}
+
+impl Rig {
+    fn tripped(&self, name: &str) -> u16 {
+        self.snap.interlocks[self.id(name).index()].tripped
+    }
+}
+
+#[test]
+fn a_trip_fails_the_systems_behavior_and_the_tools_run() {
+    let mut r = tripping();
+    assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    r.steps(5);
+    assert_eq!(r.state("chamber"), Some("holding"));
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+
+    // 10 Torr. In Behavior nobody could have closed it by hand.
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(4);
+    assert_eq!(r.tripped(GATE), 0b1);
+    assert_eq!(r.owner("chamber").run, RunStatus::Failed);
+    assert_eq!(
+        r.failure("chamber"),
+        Failure {
+            node: 0,
+            reason: FailReason::Tripped {
+                device: r.id(GATE),
+                interlock: 0,
+            },
+        }
+    );
+    assert_eq!(r.state("chamber"), None);
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+    assert_eq!(
+        r.failure("tool"),
+        Failure {
+            node: r.node_index("tool", "Hold"),
+            reason: FailReason::Child {
+                system: r.system("chamber"),
+            },
+        }
+    );
+    // The gas box was not touched.
+    assert_eq!(r.owner("gasbox").run, RunStatus::Idle);
+    r.settle(GATE, ValveState::Closed);
+}
+
+#[test]
+fn a_trip_makes_an_idle_chambers_state_unknown() {
+    let mut r = tripping();
+    assert_eq!(r.start("chamber", "claim"), Applied);
+    assert_eq!(r.finish("chamber", 10), RunStatus::Succeeded);
+    assert_eq!(r.state("chamber"), Some("high_vacuum"));
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(4);
+    assert_eq!(r.tripped(GATE), 0b1);
+    assert_eq!(r.state("chamber"), None);
+    assert_eq!(r.owner("chamber").run, RunStatus::Succeeded);
+}
+
+/// The arm is not home, so the trip is held (D93): nothing has moved,
+/// and the behavior runs on.
+#[test]
+fn a_held_trip_does_not_fail_the_behavior() {
+    let mut r = tripping();
+    assert_eq!(r.start("chamber", "hold"), Applied);
+    r.force("di_rf.arm_home", Some(0));
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(10);
+    assert_eq!(r.snap.interlocks[r.id(GATE).index()].held, 0b1);
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+    assert_eq!(r.state("chamber"), Some("holding"));
+    // Let through, it fails it.
+    r.force("di_rf.arm_home", Some(1));
+    r.steps(4);
+    assert_eq!(r.owner("chamber").run, RunStatus::Failed);
+    assert!(matches!(
+        r.failure("chamber").reason,
+        FailReason::Tripped { .. }
+    ));
+}
+
+/// A tree's own command to the device in the cycle of the trip is
+/// displaced, and the behavior fails as tripped.
+#[test]
+fn a_trees_command_displaced_by_a_trip() {
+    let mut r = tripping();
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    // The gauge is after the valve in the file: the valve sees the
+    // pressure, and trips, in the second cycle from here.
+    r.step(&[]);
+    assert_eq!(r.tripped(GATE), 0);
+    assert_eq!(r.start("chamber", "reset_gate"), Applied);
+    assert_eq!(r.tripped(GATE), 0b1, "the trip went first");
+    assert_eq!(r.snap.rejected_commands, 1, "the tree's Reset");
+    r.steps(2);
+    assert_eq!(r.owner("chamber").run, RunStatus::Failed);
+    assert_eq!(
+        r.failure("chamber"),
+        Failure {
+            node: 0,
+            reason: FailReason::Tripped {
+                device: r.id(GATE),
+                interlock: 0,
+            },
+        }
+    );
+    r.settle(GATE, ValveState::Closed);
+}
+
+/// A command a tree sends to a tripped device, and the device takes,
+/// ends the mark, as a person's does.
+#[test]
+fn a_trees_command_ends_the_tripped_mark() {
+    let mut r = tripping();
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(3);
+    assert_eq!(r.tripped(GATE), 0b1);
+    r.settle(GATE, ValveState::Closed);
+    assert_eq!(r.start("chamber", "close_gate"), Applied);
+    assert_eq!(r.finish("chamber", 10), RunStatus::Succeeded);
+    assert_eq!(r.tripped(GATE), 0);
 }

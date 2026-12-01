@@ -1348,6 +1348,10 @@ impl Devices for TaskDevices<'_> {
     fn taken(&self, device: DeviceId) -> Option<Taken> {
         self.devices.get(device.index()).and_then(|d| d.taken)
     }
+
+    fn tripped(&self, device: DeviceId) -> u16 {
+        self.devices.get(device.index()).map_or(0, |d| d.tripped)
+    }
 }
 
 /// The interlock of device `n` that blocks `command`, by its place among

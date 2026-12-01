@@ -26,6 +26,9 @@ impl Devices for Nothing {
     fn taken(&self, _: DeviceId) -> Option<Taken> {
         None
     }
+    fn tripped(&self, _: DeviceId) -> u16 {
+        0
+    }
 }
 
 fn tree(spec: Spec<Leaf, Condition>) -> Tree {

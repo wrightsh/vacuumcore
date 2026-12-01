@@ -218,6 +218,10 @@ pub enum FailReason {
     /// `command` node waiting on it, or the root when the fault failed the
     /// whole behavior.
     DeviceFault { device: DeviceId },
+    /// An interlock of a device of the system lost its conditions and
+    /// moved the device (Goal 8, D94). `interlock` is its place among the
+    /// device's; `node` is the root.
+    Tripped { device: DeviceId, interlock: u8 },
     /// A `run` node of the tool could not start its behavior: the system
     /// is in Manual, or is running a behavior already.
     NotStarted { system: u16, reason: RejectReason },
