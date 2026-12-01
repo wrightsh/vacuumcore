@@ -1172,6 +1172,215 @@ disabled. Run A has no behavior and the Manual tab showing; run B has
   differ in more than the behavior: A was shorter and had the screen blank,
   B was longer and did not.
 
+### Interlock trips on the target (Goal 8 step 8.8)
+
+2026-11-30, the same machine. `configs/bench-interlock-devices.toml` with
+`on_lost = "valve.close"` on the gate valve (`do.ch5`, an LED). Bench
+test: `cargo test --release -p vc-bench --features igh --test bench_trips
+-- --ignored --test-threads 1 --nocapture`.
+
+| Run | Result |
+|---|---|
+| 1 | Both tests failed opening the bus: `LinkDown`. The port had no carrier and the master saw no slaves; nothing was driven. The link was up for run 2 (7 slaves) |
+| 2, `a_delay_on_the_bench` | Passed: with a 500 ms delay, 200 ms above 0.1 mbar left the valve open, 1 s closed it |
+| 2, `trips_on_the_bench` | Failed in its setup, before any trip: the gate valve was in Fault. The test did not print why |
+| 3, after the change below: `a_delay_on_the_bench` | Passed again |
+| 3, `trips_on_the_bench` | Passed every step, with no bus loss after setup. 6 bus losses while the bus started had faulted all three valves `IoInvalid`; they were reset |
+
+The Goal 6 test, `bench_interlocks`, on the same file with `on_lost` in
+it: passed every step in 9.6 s, the time it took in Goal 6, with no bus
+loss after setup and no Reset needed. It opens the bus once, and not
+straight after another test in the same program.
+
+The operator watched the LEDs and they matched the printed lines.
+
+Run 3's steps, as the task reported them: tripped at 10 mbar, the output off in the cycle the
+reading crossed (866); Open refused; closed still at 0.01 mbar, and opened
+again; open at 10 mbar under the override, and tripped at its release;
+held with the arm out, and tripped when it was home; off in the cycle of
+All off with a trip held.
+
+At the screen, real bus, `vc-operator --backend igh --rt --rt-cpu 5` with
+the same files, as `/var/log/vacuumcore/` has it:
+
+| Check | Log |
+|---|---|
+| Startup | `policy`: `interlock 1 on_lost` on `chamber.v_gate`, "sends valve.close when lost; can be overridden" |
+| Logging out with the override on and the pressure lost | Override 19:46:47, `ao.ch2` to 7 V 19:46:54, and no trip for the 8.6 s until `logout` 19:47:03; the gateway's `interlock.release` (cycle 6453, `cause` `logout`) and the `trip`, applied, in the same cycle. The operator saw the LED go off by itself |
+| Bus lost with the gate open and a trip held | `ao.ch2` to 7 V in cycle 13178, held by "robot arm must be home" in 13180. `valve.reset` four times `rejected: bus not exchanging` (19:48:49 to 19:48:59), then applied to all three valves (gate: 19:49:07). No `trip` and no command to the gate from then until the operator's Open at 19:49:24. The operator watched the LED: good |
+| Closing the window with the gate open and a trip held | Set up again, held in cycle 21087, `shutdown` 19:49:37. The operator watched the LED: good |
+| `kill -9` (`pkill -KILL -x vc-operator`) with the gate open and a trip held | Held in cycle 3899 (19:50:21) and nothing after it: no `shutdown`. The shell printed "Killed"; the master was then idle with the 7 slaves in PREOP. The LED went off, "a second or two" after by the operator's estimate: longer than the watchdog's 100 ms, and not measured |
+
+The EL2008's sync-manager watchdog, read afterwards from its registers:
+divider (0x400) 2498, so a 100 µs tick; time (0x420) 1000, so 100 ms;
+status (0x440) 0, expired; expiry count (0x442) 6.
+
+Repeated to see the delay, held in cycle 3147 (19:53:29), killed beside a
+printed "KILL": the LED went off very close to the text, and the operator
+put the earlier "second or two" down to their own timing. The expiry count
+went from 6 to 7, so the watchdog expired once more. The time was judged
+by eye, not counted from frames.
+
+The lost bus put `ao.ch2` at its safe value, 0 V, so the pressure condition
+held again when the bus came back: this check did not have the condition
+lost after Reset. `no_trip_switches_an_output_on` covers that, on the
+simulator.
+
+That session, with no load and not a timing run: 21 838 cycles, period min
+9893 / mean 9999 / max 10119 µs, max latency 138 µs, 0 overruns.
+
+After run 2: a bus that drops while starting faults every valve, as
+`bench_valve.rs` already allowed for, and neither this test nor
+`bench_interlocks` reset them. Both now do, only for an `IoInvalid` fault
+after a counted startup loss, and print it. That this was run 2's cause is
+likely, not shown: run 3 met the same fault in the same place, and run 2
+did not print its own.
+
+Timing (D49, D82), 2026-11-30: `--rt --rt-cpu 5`, `configs/bench.toml`,
+`stress-ng --cpu 5 --io 1 --vm 1 --timeout 1800` beside it, started just
+before the application, `xfce4-power-manager` DPMS off and `light-locker`
+stopped. In both runs the gate is open, the arm out, and the gauge at 7 V
+(10 mbar). Run A's file is the bench file without its `on_lost` line,
+rather than the Goal 7 files the criterion names, so that the trip is the
+only difference; run B's has it, so the trip is held and tried again every
+cycle.
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| A: no trip, 19:57 to about 20:29 | 5, isolated | 192 659 | 9887 / 10000 / 10133 | 150 µs | 0 |
+| B, first attempt, bus lost at 20:35:24, not counted | 5, isolated | 55 455 | 9893 / 10000 / 10114 | 143 µs | 0 |
+| B, second attempt, bus lost at 20:57:34, not counted | 5, isolated | 63 391 | 9880 / 10000 / 10117 | 139 µs | 0 |
+| A again: no trip, 21:02 to 21:32 | 5, isolated | 181 420 | 9892 / 10000 / 10130 | 143 µs | 0 |
+| B, third attempt: trip held, 21:34 to 22:04 | 5, isolated | 182 221 | 9869 / 10000 / 10131 | 143 µs | 0 |
+
+Run B, first attempt, 20:29:55, **not counted: the bus was lost** some time
+before 20:37:38 (the log does not record a bus loss, so the moment is not
+known). It had been set up as A, with the trip held from cycle 3719
+(20:30:33); `stress-ng` was started after that, at 20:30:39, where A's was
+started before the application. A lost bus clears a held trip and turns
+everything off, so from there the run no longer tested what it was for.
+Read while it was still running, with the bus back and the 7 slaves in OP:
+
+- `ethercat master`: 0 lost frames; 295 456 sent and 295 455 received on
+  the device.
+- `enp1s0`: no receive, transmit, CRC, or drop errors. The EK1100's lost
+  link count (0x310) is 1; the cable pull at 19:48 accounts for one. So
+  nothing points at the cable. Its receive error counters are saturated
+  (255) and say nothing about when.
+- The card's interrupts are all on CPU 0 at FIFO 50 and NET_RX is nearly
+  all there, beside `stress-ng`; the master's `EtherCAT-OP` thread is not
+  real-time. IO pressure was 12 to 15 % ("some"), memory pressure 0.
+
+The first reading of this was late frames, as in Goal 4 step 4.11's run 1.
+The kernel log (`sudo dmesg`) does not support that: no datagram timed out
+or went unmatched, and it names one terminal. At 20:35:24 slave 5, the
+EL3314, went to SAFEOP with AL status 0x001B, "Sync manager watchdog"; the
+working counter went to 8/9, and back to 9/9 within a second or so once the
+master had acknowledged it.
+
+- Read after the application closed: the EL3314's hardware watchdog expiry
+  count (0x442) is 0, so its firmware reported this, not the chip's
+  watchdog. The output terminals' counts are 9 (EL2008, 7 at 19:56), 12
+  (EL4002), and 9 (EL2624). The EL2008's two more are what the two clean
+  closes since account for, if each costs one, so it seems not to have
+  gone 100 ms without data at 20:35:24.
+- The EL3314 also reported 0x001B after the kill at 19:54:59, with the same
+  count of 0, where every terminal had really stopped getting data.
+- The trip check uses no signal of the EL3314, and the same terminal is in
+  run A. Why its firmware saw a gap is not known. One event does not show
+  that the trip has no part in it.
+
+The application's line, for the 9.2 minutes it ran (bus loss included): 55 455
+cycles, period min 9893 / mean 10000 / max 10114 µs, max latency 143 µs, 0
+overruns. So the cyclic thread was on time throughout, the loss included.
+The kernel log for the whole evening has that error at four times. At
+three the data had really stopped, and slaves 3, 4, and 5 all reported it
+within a second: the cable pulled (19:49:02, on reconnecting) and the two
+kills (19:50:29, 19:54:59). At 20:35:24 slave 5 reported it alone, with
+nothing stopped. Run A's 32 minutes have none, nor do the bench tests, the
+one with 6 startup losses included, so those were something else.
+
+The operator was not at the computer when it happened, and saw the `do.ch5`
+LED off, and that it stayed off.
+
+Run B, second attempt, 20:50:39, **not counted: the bus was lost again**,
+before 20:59:12. `stress-ng` was started first (20:50:26), as in A, so
+that difference is gone; held from cycle 3482 (20:51:15). Read while it was
+running, with the bus back and the 7 slaves in OP: 0 lost frames, no new
+carrier change, no slave port errors beyond the EK1100's old ones. The
+output terminals' watchdog counts (EL2008 9, EL4002 12, EL2624 9) are the
+ones read before this run, so none of them went 100 ms without data.
+
+The kernel log: at 20:57:34, 6 min 54 s after the start and 6 min 19 s
+after the trip was held, slave 5 (the EL3314) alone reported 0x001B again;
+working counter 8/9, and 9/9 a second later. The same event as the first
+(5 min 29 s and 4 min 51 s).
+
+The trip cannot be called unlikely on this any more. A ran 32.1 minutes
+with no loss; B lost the bus twice, the first time after 5.5 minutes and
+the second after 6.9. If losses came by chance at that rate in both, 32
+minutes without one would be well under a 2 % chance. Something differs
+between the runs. Run A is to be repeated before anything is changed.
+
+Run A again, 21:02:10 to 21:32:24 (30.2 minutes), set up the same way: no
+loss, and no watchdog or working-counter message in the kernel log between
+the bus reaching OP and the close. So A has 62 minutes with no loss, and B
+two losses in 12.4 minutes up to them. If losses came at one rate in both,
+both falling in B would have about a 3 % chance: suspicious, not proof.
+
+Run B, third attempt, 21:34:31 to 22:04:53 (30.4 minutes), the trip held
+from cycle 2230 (21:34:53), 30.0 minutes: the operator saw no loss. The
+output terminals' watchdog counts are then 12 (EL2008), 15 (EL4002), and
+12 (EL2624), each three more than during the second attempt, for the three
+closes since (B, A, B). The kernel log between the bus
+reaching OP (21:34:33) and the close (22:04:53) has no watchdog, slave
+state, or working counter message: no loss.
+
+Against D82: 0 overruns in all of them, and B's 143 µs is no worse than
+A's 150 and 143 µs. The losses are not explained. Over all the runs, A has
+62.3 minutes and no loss, B 42.8 minutes (up to each loss, and the third)
+and two; at one rate in both, both would fall in B about 17 times in 100.
+So the data no longer point at the trip in particular, and do not clear it.
+
+The operator's note afterwards: **the screen still went black, after about
+15 minutes**, with `xfce4-power-manager` DPMS off, `light-locker` stopped,
+and the X screensaver timeout and DPMS off by `xset`. So blanking was not
+off in these runs, whatever the settings above say, and what does it is
+not known. In which runs was not noted; the 30-minute ones were long
+enough for it. The two losses came at 5.5 and 6.9 minutes, before it.
+
+### Open issue: the EL3314 drops out alone
+
+2026-11-30: twice, at 20:35:24 and 20:57:34, the EL3314 alone went to SAFEOP
+with AL status 0x001B and came back in about a second, with the bus otherwise
+exchanging and the cyclic thread on time (above). The task counts that as a
+lost bus, rightly: three cycles with an incomplete working counter. Its own
+hardware watchdog count stayed 0 and no other terminal reported anything.
+Not known why. Both were in runs of the operator application under
+`stress-ng` with a trip held; neither the trip's absence nor its presence
+has been shown to matter. To look at next: whether it happens without
+`stress-ng`, the terminal's seating and E-bus contact, its CoE diagnostics,
+and whether another EL3314 does it.
+
+The operator also saw, once that evening (time not noted), a Zigbee light
+above the station brighten by itself. It may be unrelated. It may also be a
+sign of interference or a supply disturbance that reached both, from a
+terminal or from outside; nothing recorded tells these apart. If it happens
+again, note the time, to hold against the kernel log. To look at: the 24 V
+supply and its grounding and shields, the relay contacts and what they
+switch, and whether a loss and the light coincide.
+
+### Wanted: a screen that can go black without costing latency
+
+The operator wants the station's screen to be able to blank with no effect
+on the cyclic thread. Goals 4 and 6 had latency spikes with blanking (D50);
+Goal 7's run A (141 µs), and by the operator's note at least some of this
+evening's 30-minute runs (143 to 150 µs), had a black screen and no spike,
+so being black may not be the cause, and waking up may. To test: one thing at a time, with the moments of blanking
+and waking noted against a latency log with times (the application prints
+only one maximum for the whole run, and does not log bus losses, so neither
+can be placed in time today).
+
 ### Open issue: rare segfault at panel startup
 
 2026-11-17: `vc-bench --backend igh --rt` crashed with "Segmentation

@@ -26,7 +26,7 @@ use vc_api::{
 use vc_config::{
     BENCH_CONFIG, BENCH_INTERLOCK_DEVICES, Catalogue, ResolvedBus, resolve, resolve_devices,
 };
-use vc_device::ValveState;
+use vc_device::{ValveFault, ValveState};
 use vc_ethercat::IghBackend;
 use vc_io::describe_with_devices;
 use vc_rt::CyclicTask;
@@ -90,6 +90,24 @@ impl Rig {
             }
         }
         rig.losses = rig.snap.bus_losses;
+        // The bus can drop while it starts, which faults every valve, one
+        // with no switches too (D70). Only that is reset, and it is said.
+        for device in [O2, H2, GATE] {
+            let DeviceStatus::Valve(v) = rig.snap.devices[device.index()] else {
+                panic!("not a valve");
+            };
+            if v.state == ValveState::Fault {
+                println!(
+                    "{device:?} {:?} after {} startup bus losses: Reset",
+                    v.fault, rig.losses
+                );
+                assert!(rig.losses > 0, "a fault with no bus loss");
+                assert_eq!(v.fault, Some(ValveFault::IoInvalid));
+                let command = DeviceCommand::Reset;
+                let got = rig.step(&[Command::Device { device, command }]);
+                assert_eq!(got, [CommandResult::Applied]);
+            }
+        }
         rig.run(100);
         for d in [O2, H2, GATE] {
             assert_eq!(rig.valve(d), ValveState::Closed);

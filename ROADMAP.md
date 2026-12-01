@@ -95,7 +95,9 @@ behavior trees; devices run state machines.
 - **Goal 8 — Interlock trips.** Steps 8.1 (the design), 8.2 (the
   device file), 8.3 (the cyclic task), 8.4 (behaviors),
   8.5 (the gateway and log), 8.6 (the screens),
-  and 8.7 (the documents) done; 8.8, on the target, next.
+  and 8.7 (the documents) done; 8.8, on the
+  target, under way: the EL3314 drops off the bus now and then, to be
+  tested further.
   An interlock can act, not only refuse:
   `on_lost` in the device file names a command of the interlock's own
   device, sent by the cyclic task when its conditions stop holding. A
@@ -122,6 +124,12 @@ behavior trees; devices run state machines.
   Goal 8 a trip only fails the running behavior (D94).
 
 ## Later (sketch, order negotiable)
+
+- **To place in a goal: timing with the screen black.** The station's screen
+  can blank, and wake, with no effect on the cyclic thread; and a log of
+  when latency peaks and bus losses happen, which the application does not
+  keep today. See "Wanted" and the open EL3314 issue in
+  `docs/target-setup.md`.
 
 - **Goal 11 — Whole-tool configuration, alarms, process data.** A tool
   defined entirely in config: systems, devices, I/O mapping. Alarm

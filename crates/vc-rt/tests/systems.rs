@@ -1998,3 +1998,27 @@ fn the_demo_behaviors_never_trip_the_gate() {
     // Well under the limit, so the trip needs no delay.
     assert!(highest < 0.02 && flowing < 0.02, "{highest} {flowing}");
 }
+
+/// A trip during `pump_down` itself: the pressure rises while its last
+/// command waits for the gate valve.
+#[test]
+fn a_trip_fails_pump_down_while_the_gate_opens() {
+    let mut r = demo();
+    r.behavior_mode();
+    assert_eq!(r.start("chamber", "pump_down"), Applied);
+    for _ in 0..6000 {
+        if r.valve(GATE) == ValveState::Opening {
+            break;
+        }
+        r.step(&[]);
+    }
+    assert_eq!(r.node("chamber", "Open gate valve"), NodeStatus::Running);
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    assert_eq!(r.finish("chamber", 10), RunStatus::Failed);
+    assert!(matches!(
+        r.failure("chamber").reason,
+        FailReason::Tripped { interlock: 0, .. }
+    ));
+    assert_eq!(r.state("chamber"), None);
+    r.settle(GATE, ValveState::Closed);
+}
