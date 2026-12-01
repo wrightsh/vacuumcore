@@ -1347,6 +1347,102 @@ two-position return, MFC flow zero, turbo stop, and RF off. Each device
 then has one trip command, so the check that a device's trips agree is
 gone.
 
+**D96 (2026-12-01) — A recipe names parameters, never devices; a
+device's limits reach it through the behavior (Goal 9).** Settled with
+the user in step 9.1, who had left open whether a recipe's definition
+should be tied to the device file. It is not. A recipe's rows are named
+parameters (`ar_flow`, `rf_power`, `time`). The tree names the device,
+where it reads the parameter, and the behavior decides when each
+parameter is used. Each kind says what range a command's value has on a
+given device (an MFC's flow up to its full scale), as data in `vc-api`
+beside D66's tables. A parameter's effective range is its own `min` to
+`max` made narrower by every place the tree reads it; an empty range
+refuses the behavior file. A device file changed later makes the recipes
+that no longer fit invalid, with the device named. Nothing is clamped to
+fit. Rows that were device commands were considered and not taken: a
+step time and a choice of mode are not device commands, a renamed device
+would break every recipe, and the recipe would begin to decide
+sequencing. Recipe limits are process correctness, not a safety
+function; the device and its interlocks still check every command.
+
+**D97 (2026-12-01) — A system behavior declares the shape of its recipe;
+the recipe is chosen at the start (Goal 9).** Settled with the user. The
+shape is a `recipe` key on a system behavior in its behavior file: a
+list of run parameters, which have one value for the whole run (usually
+something slow, such as a chuck temperature), and a list of step
+parameters, which have one per step; each with a type, limits, and a
+default. It is saved with the behavior, at Admin (D77), so the limits
+are set by whoever defines the tool; in Goal 9 it is edited in the file.
+A file of its own for a shape, shared between behaviors, was considered
+and not taken. A behavior does not name a recipe file: one behavior runs
+any recipe written for it, picked when it is started. A recipe belongs
+to a system behavior, since a simple tool is one system (D102). A tool
+behavior that runs a recipe behavior is started with a recipe and passes
+it on through its `run` node, one recipe behavior per tool behavior; it
+reads no value, so D74 holds. Revises Goal 7, where every value in a
+tree was a constant.
+
+**D98 (2026-12-01) — Parameter types, how a tree reads them, and the
+`steps` node (Goal 9).** Settled with the user. Three types: `float`
+with a unit, `time` in seconds, and `choice` from a list of 2 to 8
+options. `{ "param": "<name>" }` stands where a number was: a command's
+value, a gauge threshold, a wait, a timeout. A choice is read by a
+condition, `{ "param": "rf_mode", "is": "load" }`, and picks a branch:
+forward and load regulation are two commands with no value, and a branch
+can do more than send one command. A `steps` node, at most one in a
+behavior, runs its child once per step; step parameters are read only
+inside it. A recipe reaches the cyclic task compiled to a fixed table (at
+most 32 steps, 32 step parameters, 16 run parameters), boxed on the load
+ring into the system's recipe slot, as a tree is (D79). Unrolling the
+tree once per step was not taken: it breaks the node limit and the
+canvas. Integer and yes/no types wait until something needs them.
+
+**D99 (2026-12-01) — One JSON file per recipe, checked whenever it is
+used; a changed shape blocks it until it is saved again (Goal 9).** The
+user's own: each recipe is its own file, verified when used. The file is
+JSON in a recipes directory (`--recipes`), written by the program as
+behavior files are (D78), with the steps as a list so that adding,
+removing, copying, and moving a step each change one entry. It is checked
+when the directory is read, when it is opened, when it is saved, and
+when it is started. An invalid recipe does not stop startup; it is
+listed with what is wrong and cannot be started. When the shape or a
+device's range has changed, the person is told on opening the recipe,
+row by row, and the recipe cannot run until it is saved again: chosen by
+the user over running with defaults for new parameters, so that a
+default never enters a process unseen. A run uses the recipe as it was
+at the start; saving or deleting it during the run is allowed and does
+not reach the run.
+
+**D100 (2026-12-01) — "Ask at run" is in the file and the editor now;
+the prompt comes with the Run tab (Goal 9).** The user wants a parameter
+that can be marked to be asked for when a run starts. A cell can be
+`{ "ask": true, "default": v }`, and the Recipe tab can mark one. Until
+the Run tab (Goal 10) a start uses the default, and the log's start
+entry lists each such cell, so Goal 10 adds a prompt and not a format.
+
+**D101 (2026-12-01) — Levels for recipes, and what the log keeps (Goal
+9).** `recipe.save` and `recipe.delete` default to Process, the level
+D61 gave recipe editing. The shape, with its limits, stays at Admin with
+its behavior (D77, D97). Starting a recipe behavior is `behavior.start`,
+at Service as before; Operator starts runs from the Run tab in Goal 10.
+The start entry in the command log has the recipe's name, a hash of its
+file, and every value the run used, and each step's start has an entry,
+so the log says what ran after the recipe has been changed or deleted.
+Setpoints and readbacks against time are Goal 11's; Goal 9 leaves the
+recipe and step in the snapshot and the bindings of D96 for it.
+
+**D102 (2026-12-01) — The demo tool becomes one system; Goal 9 adds no
+device kinds.** The user: a simple etch tool with no load lock is a
+single system, a load lock with a loading arm would be a second, and the
+demo tool's split into `chamber` and `gasbox` (since Goal 4) was never
+meant. Step 9.2 moves the gas box's devices and behaviors into
+`chamber`, before anything about recipes, because the demo recipe needs
+the MFCs and the RF generator under one behavior. The tool's behaviors
+then run chamber behaviors only. More device kinds are coming (a
+pressure controller and a temperature controller among them) but not in
+this goal: a new kind fills in its value ranges (D96) and needs no
+recipe code, which the add-device skill will say.
+
 ## Open
 
 - **Q4 — API transport for Goal 12.** Unix socket with a compact binary

@@ -181,6 +181,20 @@ rules: no allocation, no blocking, bounded work per tick. Long actions
 measure time in bus time, like devices. Every running tree is ticked every
 cycle.
 
+## Recipes (planned, Goal 9)
+
+A recipe gives a system behavior its values (D96 to D102). The behavior
+declares the shape: run parameters and step parameters with types,
+limits, and defaults. A tree reads a parameter where it had a constant,
+and a `steps` node runs its child once per step. A recipe is one JSON
+file for one behavior, chosen at the start. It never names a device: the
+tree does, and a device's range reaches the recipe's check through that
+binding. Outside the cyclic task a recipe is checked and compiled to a
+fixed table, which reaches the system's recipe slot on the load ring as
+a tree does. The tool passes a recipe to a system behavior without
+reading it. Recipe limits are process correctness, not a safety
+function.
+
 ## Workspace
 
 ```
