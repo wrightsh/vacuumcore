@@ -152,6 +152,15 @@ pub fn failure_text(description: &IoDescription, reason: FailReason) -> String {
             rejected_text(description, device, reason, interlock)
         ),
         FailReason::DeviceFault { device } => format!("device fault: {}", device_name(device)),
+        FailReason::Tripped { device, interlock } => {
+            let why = description
+                .devices
+                .get(device.index())
+                .and_then(|d| d.interlocks.get(usize::from(interlock)))
+                .map(|i| format!(": {}", i.reason))
+                .unwrap_or_default();
+            format!("tripped: {}{why}", device_name(device))
+        }
         FailReason::NotStarted { system, reason } => {
             format!("{} not started: {}", system_name(system), reason.text())
         }

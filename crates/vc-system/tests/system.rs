@@ -22,6 +22,8 @@ struct Bench {
     /// Refuse the next command to valve 1 with this.
     refuse: Option<RejectReason>,
     input: Option<bool>,
+    /// Each valve's tripped bits (Goal 8).
+    tripped: [u16; 2],
 }
 
 impl Bench {
@@ -82,6 +84,10 @@ impl Devices for Bench {
 
     fn taken(&self, device: DeviceId) -> Option<Taken> {
         self.taken.get(device.index()).copied().flatten()
+    }
+
+    fn tripped(&self, device: DeviceId) -> u16 {
+        self.tripped.get(device.index()).copied().unwrap_or(0)
     }
 }
 
@@ -282,6 +288,77 @@ fn a_fault_makes_an_idle_systems_state_unknown() {
     let status = cycle(&mut system, &mut bench, 20);
     assert_eq!(status.state, None);
     assert_eq!(status.run, RunStatus::Succeeded, "the last run stands");
+}
+
+// Trips (Goal 8 step 8.4, D94).
+
+#[test]
+fn a_trip_fails_the_behavior_and_names_the_interlock() {
+    let (mut system, mut bench) = (system(), Bench::default());
+    system.set_mode(Mode::Behavior, NO_OVERRIDE).unwrap();
+    system.start(BehaviorId(0), ms(0)).unwrap();
+    cycle(&mut system, &mut bench, 0);
+    // Interlock 2 of valve 1 moved it.
+    bench.tripped[1] = 0b100;
+    let status = cycle(&mut system, &mut bench, 10);
+    assert_eq!(status.run, RunStatus::Failed);
+    assert_eq!(
+        status.failure.map(|f| (f.node, f.reason)),
+        Some((
+            0,
+            FailReason::Tripped {
+                device: DeviceId(1),
+                interlock: 2
+            }
+        ))
+    );
+    assert_eq!(status.state, None);
+    assert_eq!(bench.pending, [None, None], "nothing more was handed over");
+
+    // Still marked when the next one starts: that fails nothing.
+    system.start(BehaviorId(1), ms(20)).unwrap();
+    assert_eq!(cycle(&mut system, &mut bench, 20).run, RunStatus::Running);
+    // Cleared and set again is a new trip.
+    bench.tripped[1] = 0;
+    assert_eq!(cycle(&mut system, &mut bench, 25).run, RunStatus::Running);
+    bench.tripped[1] = 0b100;
+    let status = cycle(&mut system, &mut bench, 30);
+    assert_eq!(status.run, RunStatus::Failed, "there is no ignoring a trip");
+    assert!(matches!(
+        status.failure.map(|f| f.reason),
+        Some(FailReason::Tripped { .. })
+    ));
+}
+
+#[test]
+fn a_trip_makes_an_idle_systems_state_unknown() {
+    let (mut system, mut bench) = (system(), Bench::default());
+    system.set_mode(Mode::Behavior, NO_OVERRIDE).unwrap();
+    system.start(BehaviorId(0), ms(0)).unwrap();
+    cycle(&mut system, &mut bench, 0);
+    assert_eq!(cycle(&mut system, &mut bench, 10).state, Some(StateId(1)));
+    bench.tripped[0] = 0b1;
+    let status = cycle(&mut system, &mut bench, 20);
+    assert_eq!(status.state, None);
+    assert_eq!(status.run, RunStatus::Succeeded, "the last run stands");
+}
+
+/// A fault and a trip seen in one tick: the fault is the reason given.
+#[test]
+fn a_fault_comes_before_a_trip() {
+    let (mut system, mut bench) = (system(), Bench::default());
+    system.set_mode(Mode::Behavior, NO_OVERRIDE).unwrap();
+    system.start(BehaviorId(0), ms(0)).unwrap();
+    bench.fault[0] = true;
+    bench.tripped[1] = 0b1;
+    let status = cycle(&mut system, &mut bench, 0);
+    assert!(matches!(
+        status.failure.map(|f| f.reason),
+        Some(FailReason::DeviceFault { .. })
+    ));
+    // The trip was seen all the same, and is not a new one later.
+    system.start(BehaviorId(1), ms(10)).unwrap();
+    assert_eq!(cycle(&mut system, &mut bench, 10).run, RunStatus::Running);
 }
 
 #[test]
