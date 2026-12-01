@@ -467,6 +467,24 @@ what does not fit is counted in `events_lost`, never waited for.
   every kind at startup, after All off, and after a lost bus and Reset.
 - [ ] **8.8 On the target.** The bench file; the acceptance criteria;
   timing.
+  *In progress (2026-11-30):* `on_lost` on the bench
+  file's gate valve, and `apps/vc-bench/tests/bench_trips.rs`, whose
+  steps run on the simulator with every `cargo test` and on the bus with
+  `--ignored`. Added `a_trip_fails_pump_down_while_the_gate_opens`, which
+  the acceptance criteria asked for and no test covered. The bench
+  tests `bench_trips` and `bench_interlocks` pass on the bus, and the
+  LEDs matched (`docs/target-setup.md`, which has the failed attempts
+  too). Logging out with the pressure lost
+  closes the valve, at the screen on the bus. Closing, `kill -9`, and
+  the cable pull, each with a trip held, left the output off as the
+  operator saw it. The two timing runs
+  (third attempt at B; two earlier ones lost the bus when the EL3314
+  dropped out alone, an open issue in `docs/target-setup.md`): A 150 and
+  143 µs, B 143 µs, 0 overruns, so no worse. Run A used the bench file
+  without `on_lost`, not the Goal 7 files the criterion names. Not ticked:
+  the operator is to accept that, and the open issue. The kernel log of the third
+  run has no loss. Left: more testing around the EL3314 losses, which
+  the user asked for (2026-11-30) before this is closed.
 
 ## Acceptance criteria
 
