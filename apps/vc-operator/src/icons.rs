@@ -356,6 +356,8 @@ pub enum Badge {
     /// An interlock does not hold, so a command of this device is blocked:
     /// a hollow square.
     Blocked,
+    /// An interlock has moved the device (Goal 8): a filled triangle.
+    Tripped,
     /// The device's interlocks are overridden: a filled circle.
     Overridden,
 }
@@ -365,17 +367,20 @@ impl Badge {
     pub fn text(self) -> &'static str {
         match self {
             Badge::Blocked => "interlocked",
+            Badge::Tripped => "tripped",
             Badge::Overridden => "interlock overridden",
         }
     }
 }
 
 /// The badge for a device's interlocks, if it has one. An override wins:
-/// it is the one to notice.
+/// it is the one to notice; then a trip.
 pub fn interlock_badge(status: Option<InterlockStatus>) -> Option<Badge> {
     let status = status?;
     if status.overridden {
         Some(Badge::Overridden)
+    } else if status.tripped != 0 {
+        Some(Badge::Tripped)
     } else if status.unmet != 0 {
         Some(Badge::Blocked)
     } else {
@@ -384,8 +389,8 @@ pub fn interlock_badge(status: Option<InterlockStatus>) -> Option<Badge> {
 }
 
 /// Paint `badge` on the top-left corner of the icon in `hit`, opposite the
-/// "assumed" marker. Shape as well as colour: a square for blocked, a disc
-/// for overridden.
+/// "assumed" marker. Shape as well as colour: a square for blocked, a
+/// triangle for tripped, a disc for overridden.
 pub fn paint_interlock_badge(painter: &Painter, hit: Rect, badge: Badge, theme: &Theme) {
     let size = theme.size.interlock_badge;
     let center = hit.left_top();
@@ -400,6 +405,14 @@ pub fn paint_interlock_badge(painter: &Painter, hit: Rect, badge: Badge, theme: 
                 Stroke::new(stroke_width, theme.color.interlock.blocked),
                 StrokeKind::Inside,
             );
+        }
+        Badge::Tripped => {
+            let r = Rect::from_center_size(center, Vec2::splat(size));
+            painter.add(eframe::egui::Shape::convex_polygon(
+                vec![r.center_top(), r.right_bottom(), r.left_bottom()],
+                theme.color.interlock.tripped,
+                Stroke::new(theme.size.border_width, theme.color.viewport.background),
+            ));
         }
         Badge::Overridden => {
             painter.circle_filled(center, size / 2.0, theme.color.interlock.overridden);

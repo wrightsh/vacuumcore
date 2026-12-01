@@ -539,9 +539,9 @@ fn a_short_glitch_keeps_the_override() {
 /// The demo tool with `on_lost = "valve.close"`, and `more`, on the gate
 /// valve's pressure interlock.
 fn tripping(more: &str) -> Rig {
-    let reason = "reason = \"chamber below 0.1 Torr\"\n";
+    let reason = "reason = \"chamber below 0.1 Torr\"\non_lost = \"valve.close\"\n";
     assert_eq!(DEMO_DEVICES.matches(reason).count(), 1);
-    let with = format!("{reason}on_lost = \"valve.close\"\n{more}");
+    let with = format!("{reason}{more}");
     rig_with(&DEMO_DEVICES.replace(reason, &with))
 }
 

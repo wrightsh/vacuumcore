@@ -107,6 +107,9 @@ pub struct Interlock {
     /// A device whose interlocks are overridden: the badge, the tray, and
     /// the header indicator.
     pub overridden: Color32,
+    /// A device an interlock has moved, or is kept from moving (Goal 8):
+    /// the badge, the tray, and the Alarms tab.
+    pub tripped: Color32,
 }
 
 /// How the Behaviors tab shows a node's status and the links of its tree
@@ -275,6 +278,7 @@ colors! {
     "log.denied" => log.denied,
     "interlock.blocked" => interlock.blocked,
     "interlock.overridden" => interlock.overridden,
+    "interlock.tripped" => interlock.tripped,
     "behavior.idle" => behavior.idle,
     "behavior.running" => behavior.running,
     "behavior.succeeded" => behavior.succeeded,
@@ -339,7 +343,7 @@ impl Theme {
     /// Contrast problems: each `text.primary` and `text.secondary` on each
     /// `panel` token, `text.on_accent` on the accent colours, and
     /// `control.text` on the control backgrounds, and `log.denied`, the
-    /// two `interlock` colours, and the four behavior statuses on each
+    /// three `interlock` colours, and the four behavior statuses on each
     /// `panel` token, all of which must reach
     /// 4.5:1. `text.disabled` is exempt by convention. Built-in themes have
     /// none; a user theme that has some still loads, with these as warnings.
@@ -387,6 +391,7 @@ impl Theme {
             check("log.denied", c.log.denied, bg_name, bg);
             check("interlock.blocked", c.interlock.blocked, bg_name, bg);
             check("interlock.overridden", c.interlock.overridden, bg_name, bg);
+            check("interlock.tripped", c.interlock.tripped, bg_name, bg);
             check("behavior.idle", c.behavior.idle, bg_name, bg);
             check("behavior.running", c.behavior.running, bg_name, bg);
             check("behavior.succeeded", c.behavior.succeeded, bg_name, bg);

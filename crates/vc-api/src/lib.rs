@@ -19,7 +19,7 @@ pub mod toggle;
 
 pub use device::{
     DeviceCommand, DeviceDescription, DeviceId, DeviceKind, DeviceStatus, InterlockDescription,
-    SystemDescription,
+    SystemDescription, trip_label,
 };
 pub use interlock::{ConditionState, InterlockStatus, Trip};
 pub use io::{

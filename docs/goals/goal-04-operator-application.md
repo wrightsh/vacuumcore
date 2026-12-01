@@ -189,7 +189,7 @@ Semantic colours:
 | `success` | `text`, `background`, `border` |
 | `viewport` | `background`, `grid`, `line`, `label`, and the device colours below |
 | `log` | `denied` (Goal 5): a denied, refused, or rejected row in the command log; default `{warning.text}` |
-| `interlock` | `blocked` (Goal 6): an interlock that does not hold, in the tray and as an icon badge; default `{text.secondary}`. `overridden`: a device whose interlocks are overridden; `{warning.text}` in the dark theme, `{log.denied}` in the light one, where `warning.text` misses 4.5:1 on `panel.sunken` |
+| `interlock` | `blocked` (Goal 6): an interlock that does not hold, in the tray and as an icon badge; default `{text.secondary}`. `overridden`: a device whose interlocks are overridden; `{warning.text}` in the dark theme, `{log.denied}` in the light one, where `warning.text` misses 4.5:1 on `panel.sunken`. `tripped` (Goal 8): a device an interlock has moved, or is kept from moving; the same two references |
 | `behavior` | (Goal 7) a node's status on the Behaviors tab, each also with its own mark: `idle` `{text.secondary}`, `running` `{accent.700}` (light) and `{accent.300}` (dark), `succeeded` `{success.text}` in the dark theme and `#14632f` in the light one, where `success.text` misses 4.5:1 on `panel.sunken`, `failed` `{error.text}`, all checked for 4.5:1 on each `panel` token; `link`, the lines of a tree, `{viewport.line}` |
 
 The **viewport** is the Manual canvas. Its device colours are separate

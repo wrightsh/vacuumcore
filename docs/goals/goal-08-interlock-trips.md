@@ -425,9 +425,34 @@ what does not fit is counted in `events_lost`, never waited for.
     here rather than in 8.6.
   - **Fixed from 8.4:** with `"on_device_fault": "ignore"`, a trip seen
     in the same tick as a fault was lost and the behavior ran on (D94).
-- [ ] **8.6 Screens and the demo tool.** Tray, badge, Alarms, Maintenance,
+- [x] **8.6 Screens and the demo tool.** Tray, badge, Alarms, Maintenance,
   the confirmation, the token, `vc-panel`; `on_lost` on `v_gate`.
   *Check:* the application tests; the user looks at it on screen.
+  *Result (2026-11-30):* `cargo xtask ci` clean, and the user looked at
+  it on screen and accepted it. Their two runs of the demo tool are in
+  the command log: opening the vent valve by hand after `pump_down`
+  closed the gate two cycles later, and with the arm not home the trip
+  was held in the cycle the override was released, and logged once. Not
+  run on screen: a held trip let through, and a trip failing a running
+  behavior; tests cover both, and 8.8 can. Two tests in
+  `apps/vc-operator/src/app.rs` in both themes (and the Maintenance
+  list's), one in `crates/vc-rt/tests/systems.rs`. As built:
+  - Wording that fits every kind: the tray says "Close when lost after
+    50 ms" and "Tripped: " or "Held: … (waiting: robot arm must be
+    home)"; the confirmation says "Close by itself is suspended" and "If
+    the condition is still lost when it ends, the device moves." An
+    MFC's is "Flow off". The texts are in `vc-api`, so `vc-panel` and
+    the application say the same.
+  - The badge is a filled triangle. A held trip keeps the blocked
+    square, since nothing has moved; the tray and Alarms say it is held.
+  - Alarms lists a trip on a row of its own, beside a fault's, and the
+    tab's count includes it.
+  - `interlock.tripped` is `{warning.text}` in the dark theme and
+    `{log.denied}` in the light one, as `overridden` is and for the same
+    contrast reason; the shapes tell the two apart.
+  - The demo tool needs no delay: through `pump_down`, the gases, and
+    `vent`, the chamber reads at most 0.006 Torr with the gate open.
+    `the_demo_behaviors_never_trip_the_gate` checks it.
 - [ ] **8.7 Documents and the add-device skill.** `docs/architecture.md`,
   the Goal 6 tables' pointer to this one, the skill's interlock step.
   *Check:* `cargo xtask ci`.

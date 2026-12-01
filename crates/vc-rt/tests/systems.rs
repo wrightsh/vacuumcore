@@ -1814,9 +1814,8 @@ const GAUGE: &str = "ai.ch1.value";
 /// valve's pressure interlock, the chamber held at 1 mTorr, the gate
 /// opened by hand, and both systems in Behavior.
 fn tripping() -> Rig {
-    let reason = "reason = \"chamber below 0.1 Torr\"\n";
+    let reason = "reason = \"chamber below 0.1 Torr\"\non_lost = \"valve.close\"\n";
     assert_eq!(DEMO_DEVICES.matches(reason).count(), 1);
-    let devices = DEMO_DEVICES.replace(reason, &format!("{reason}on_lost = \"valve.close\"\n"));
     let behaviors = "\"behaviors\": [\n";
     assert_eq!(CHAMBER.matches(behaviors).count(), 1);
     let reset_gate = r#"{ "name": "reset_gate", "root": { "kind": "command", "title": "Reset gate",
@@ -1824,7 +1823,7 @@ fn tripping() -> Rig {
     { "name": "close_gate", "root": { "kind": "command", "title": "Close gate",
         "commands": [ { "device": "v_gate", "command": "valve.close", "until": "closed" } ] } },"#;
     let chamber = CHAMBER.replace(behaviors, &format!("{behaviors}{reset_gate}\n"));
-    let mut r = rig_devices(&devices, &chamber, Some(TOOL));
+    let mut r = rig_devices(DEMO_DEVICES, &chamber, Some(TOOL));
     r.force(GAUGE, Some(gauge_raw(3.0)));
     r.steps(2);
     assert_eq!(r.device(GATE, DeviceCommand::Open), Applied);
@@ -1953,4 +1952,49 @@ fn a_trees_command_ends_the_tripped_mark() {
     assert_eq!(r.start("chamber", "close_gate"), Applied);
     assert_eq!(r.finish("chamber", 10), RunStatus::Succeeded);
     assert_eq!(r.tripped(GATE), 0);
+}
+
+/// The demo tool's own trip (step 8.6): opening the gate at crossover does
+/// not push the chamber over 0.1 Torr, `vent` closes the gate first, and
+/// the argon and oxygen of `argon_oxygen` stay under it with the turbo
+/// pumping.
+#[test]
+fn the_demo_behaviors_never_trip_the_gate() {
+    let mut r = demo();
+    r.behavior_mode();
+    let gauge = r.id("chamber.g_chamber").index();
+    let mut highest = 0.0f32;
+    let mut run = |r: &mut Rig, owner: &str, behavior: &str, max: u32| {
+        assert_eq!(r.start(owner, behavior), Applied);
+        for _ in 0..max {
+            r.step(&[]);
+            let status = r.snap.interlocks[r.id(GATE).index()];
+            assert_eq!((status.tripped, status.held), (0, 0), "{behavior}");
+            if r.valve(GATE) == ValveState::Open
+                && let DeviceStatus::Gauge(g) = r.snap.devices[gauge]
+            {
+                highest = highest.max(g.pressure.unwrap());
+            }
+            if r.owner(owner).run != RunStatus::Running {
+                break;
+            }
+        }
+        assert_eq!(r.owner(owner).run, RunStatus::Succeeded, "{behavior}");
+    };
+    run(&mut r, "chamber", "pump_down", 6000);
+    run(&mut r, "gasbox", "argon_oxygen", 2000);
+    // With the gases flowing, until the pressure has settled.
+    for _ in 0..6000 {
+        r.step(&[]);
+        assert_eq!(r.tripped(GATE), 0, "the gases");
+    }
+    let flowing = match r.snap.devices[gauge] {
+        DeviceStatus::Gauge(g) => g.pressure.unwrap(),
+        _ => unreachable!(),
+    };
+    assert_eq!(r.valve(GATE), ValveState::Open);
+    run(&mut r, "gasbox", "gas_off", 2000);
+    run(&mut r, "chamber", "vent", 20000);
+    // Well under the limit, so the trip needs no delay.
+    assert!(highest < 0.02 && flowing < 0.02, "{highest} {flowing}");
 }

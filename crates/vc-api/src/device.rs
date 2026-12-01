@@ -136,6 +136,44 @@ impl DeviceDescription {
     pub fn can_override(&self) -> bool {
         self.interlocks.iter().any(|i| i.overridable)
     }
+
+    /// What the interlocks have done to the device, or are kept from
+    /// doing, in words (Goal 8): "Tripped: chamber below 0.1 Torr", and
+    /// for a held one, what holds it.
+    pub fn trip_texts(&self, status: crate::InterlockStatus) -> Vec<String> {
+        let mut out = Vec::new();
+        for (k, i) in self.interlocks.iter().enumerate() {
+            if status.is_held(k) {
+                let by = self.held_by(k, status).map_or("", |h| h.reason.as_str());
+                out.push(format!("Held: {} (waiting: {by})", i.reason));
+            } else if status.is_tripped(k) {
+                out.push(format!("Tripped: {}", i.reason));
+            }
+        }
+        out
+    }
+
+    /// The interlock that blocks what interlock `n` would send, as the
+    /// cyclic task decides it.
+    fn held_by(&self, n: usize, status: crate::InterlockStatus) -> Option<&InterlockDescription> {
+        let command = self.interlocks.get(n)?.on_lost?;
+        self.interlocks
+            .iter()
+            .enumerate()
+            .find(|(k, i)| {
+                let bypassed = status.overridden && i.overridable;
+                !bypassed && status.is_unmet(*k) && i.blocks(command)
+            })
+            .map(|(_, i)| i)
+    }
+}
+
+/// The name of a trip's command on screen. A flow is sent as zero.
+pub fn trip_label(kind: DeviceKind, command: DeviceCommand) -> &'static str {
+    match command {
+        DeviceCommand::SetFlow(_) => "Flow off",
+        other => crate::registry::device_label(kind, other),
+    }
 }
 
 /// One interlock of a device, for the screens and the gateway.
@@ -157,6 +195,16 @@ pub struct InterlockDescription {
 }
 
 impl InterlockDescription {
+    /// "Close when lost after 50 ms", for an interlock with `on_lost` on a
+    /// device of `kind`.
+    pub fn on_lost_text(&self, kind: DeviceKind) -> Option<String> {
+        let label = trip_label(kind, self.on_lost?);
+        Some(match self.on_lost_delay_ms {
+            0 => format!("{label} when lost"),
+            ms => format!("{label} when lost after {ms} ms"),
+        })
+    }
+
     /// It blocks `command`. `SetFlow` is blocked only above zero.
     pub fn blocks(&self, command: DeviceCommand) -> bool {
         if let DeviceCommand::SetFlow(v) = command

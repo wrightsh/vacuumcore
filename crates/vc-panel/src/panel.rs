@@ -700,6 +700,14 @@ fn interlock_cell(
         } else {
             ui.label(format!("not met: {}", unmet.join("; ")));
         }
+        for interlock in &info.interlocks {
+            if let Some(text) = interlock.on_lost_text(info.kind) {
+                ui.weak(text);
+            }
+        }
+        for text in info.trip_texts(status) {
+            ui.colored_label(ui.visuals().warn_fg_color, text);
+        }
         if !info.can_override() {
             return;
         }
