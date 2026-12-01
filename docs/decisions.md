@@ -1296,8 +1296,8 @@ them, Goals 8, 9, 10, and 11 mean the new 9, 10, 11, and 12.
 own device, sent while its conditions do not hold (Goal 8).** Settled with the user
 in step 8.1. Revises D65, where interlocks only block. An
 interlock can carry `on_lost`, the registry id of one command of its
-device: valve close or open, two-position return or actuate, MFC flow
-zero, turbo stop, RF off; never Reset. The list is data in `vc-api`
+device: valve close or open, two-position return or actuate (narrowed by
+D95), MFC flow zero, turbo stop, RF off; never Reset. The list is data in `vc-api`
 beside D66's. The cyclic task sends the command when the conditions have
 failed for `on_lost_delay_ms` (default 0, at most 60 s) and the device is not already
 there or in Fault. It follows the level, not the edge: while the
@@ -1333,6 +1333,19 @@ a tripped bit per interlock, cleared when the device next takes a
 command, for the icon's badge, the tray, and the Alarms tab. Trips are
 equipment protection, not a safety function: a turbo pump also needs its
 own protection.
+
+**D95 (2026-11-30) — A trip never switches an output on (Goal 8).**
+Narrows D92. A trip follows the level of its conditions, so one that
+switched an output on did so again one cycle after All off, and after a
+lost bus once the device was Reset, against D68 and the outputs-off rule
+in AGENTS.md. Found on the simulator in step 8.7, after it had been
+merged. The user chose to refuse such an `on_lost` when the device file
+is loaded, so the rule holds by construction, over disarming it until the
+next command, which would leave a protection silently off. What is left
+is close for a normally-closed valve, open for a normally-open one,
+two-position return, MFC flow zero, turbo stop, and RF off. Each device
+then has one trip command, so the check that a device's trips agree is
+gone.
 
 ## Open
 

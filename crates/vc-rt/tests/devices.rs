@@ -722,9 +722,9 @@ fn the_bench_valve_closes_when_its_interlock_is_lost() {
     common::trip_sends_on_lost(BENCH_CONFIG, &text, "di.ch8", &[], DeviceCommand::Open);
 }
 
-/// Either direction can be the protective one.
+/// Towards rest, with `commands` left out.
 #[test]
-fn a_two_position_device_and_a_valve_can_trip_either_way() {
+fn a_two_position_device_and_a_valve_trip_towards_rest() {
     for (kind, extra, on_lost, away) in [
         (
             "two_position",

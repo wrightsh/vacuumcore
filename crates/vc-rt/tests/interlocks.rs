@@ -4,6 +4,8 @@
 
 #![allow(clippy::unwrap_used)] // test helpers
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -602,6 +604,16 @@ fn a_gauge_over_its_range_trips() {
     r.settle(GATE, ValveState::Closed);
 }
 
+/// So does a gauge that cannot be read at all, at a good raw value.
+#[test]
+fn an_invalid_gauge_trips() {
+    let mut r = gate_open("");
+    r.force("ai.ch1.error", Some(1));
+    r.steps(3);
+    assert_eq!(r.tripped(GATE), 0b1);
+    r.settle(GATE, ValveState::Closed);
+}
+
 /// A trip reverses a valve that is still opening.
 #[test]
 fn a_trip_turns_an_opening_valve_round() {
@@ -821,4 +833,135 @@ fn a_trip_and_a_hold_are_each_reported_once() {
     let trips = kinds.iter().filter(|k| matches!(k, EventKind::Trip { .. }));
     assert_eq!(trips.count(), 1, "{kinds:?}");
     assert_eq!(r.snap.events_lost, 0);
+}
+
+/// D95 and D68: whatever a file may have trip, a lost condition switches
+/// nothing on: not at startup, not after All off, and not when a lost bus
+/// returns and the device is reset.
+#[test]
+fn no_trip_switches_an_output_on() {
+    use vc_config::{
+        BENCH_CONFIG, BENCH_MFC_CONFIG, BENCH_MFC_DEVICES, BENCH_RF_CONFIG, BENCH_RF_DEVICES,
+        BENCH_TURBO_DEVICES, Direction,
+    };
+    let own = |kind: &str, more: &str, on_lost: &str| {
+        format!(
+            "[[device]]\nname = \"d\"\ntype = \"{kind}\"\noutput = \"do.ch4\"\n{more}\n\
+             on_fault = \"off\"\n[[device.interlock]]\n\
+             require = [{{ signal = \"di.ch8\", on = true }}]\non_lost = \"{on_lost}\"\n"
+        )
+    };
+    let bench = |text: &str, on_lost: &str| {
+        common::with_bench_interlock(text) + &format!("on_lost = \"{on_lost}\"\n")
+    };
+    let travel = "open_travel_ms = 100\nclose_travel_ms = 100";
+    use DeviceCommand as C;
+    let cases: [(&str, String, &str, &[C]); 6] = [
+        (
+            BENCH_CONFIG,
+            own(
+                "valve",
+                &format!("normally = \"closed\"\n{travel}"),
+                "valve.close",
+            ),
+            "di.ch8",
+            &[C::Open],
+        ),
+        (
+            BENCH_CONFIG,
+            own(
+                "valve",
+                &format!("normally = \"open\"\n{travel}"),
+                "valve.open",
+            ),
+            "di.ch8",
+            &[C::Close],
+        ),
+        (
+            BENCH_CONFIG,
+            own(
+                "two_position",
+                "actuated_travel_ms = 100\nrest_travel_ms = 100",
+                "two_position.return",
+            ),
+            "di.ch8",
+            &[C::Actuate],
+        ),
+        (
+            BENCH_CONFIG,
+            bench(BENCH_TURBO_DEVICES, "turbo.stop"),
+            "di.ch8",
+            &[C::Start],
+        ),
+        (
+            BENCH_MFC_CONFIG,
+            bench(BENCH_MFC_DEVICES, "mfc.set_flow"),
+            "di.ch8",
+            &[C::SetFlow(100.0)],
+        ),
+        (
+            BENCH_RF_CONFIG,
+            bench(BENCH_RF_DEVICES, "rf.off"),
+            "di.ch1",
+            &[C::SetPower(500.0), C::RfOn],
+        ),
+    ];
+    for (bus, text, input, away) in cases {
+        let bus = resolve("bus.toml", bus, &Catalogue::builtin().unwrap()).unwrap();
+        let devices = resolve_devices("devices.toml", &text, &bus).unwrap();
+        let description = describe_with_devices(&bus, &devices);
+        let name = description.devices[0].name.clone();
+        let plugged = Arc::new(AtomicBool::new(true));
+        let backend = Pullable {
+            sim: SimBackend::new(&bus, true),
+            plugged: Arc::clone(&plugged),
+        };
+        let mut r = Rig {
+            task: CyclicTask::with_devices(backend, &bus, &devices, 100.0),
+            snap: Snapshot::for_description(&description),
+            description,
+            bus,
+            plugged,
+            next_seq: 1,
+        };
+        let outputs = |r: &Rig| -> Vec<i32> {
+            let signals = r.bus.signals.iter().zip(r.snap.raw.iter());
+            signals
+                .filter(|(s, _)| s.direction == Direction::Output)
+                .map(|(_, raw)| *raw)
+                .collect()
+        };
+        let stays = |r: &mut Rig, off: &[i32], what: &str| {
+            for _ in 0..100 {
+                r.step(&[]);
+                assert_eq!(outputs(r), off, "{name}: {what}");
+            }
+        };
+        // Lost from the first cycle.
+        r.force(input, Some(0));
+        r.step(&[Command::AllOff]);
+        let off = outputs(&r);
+        assert!(off.iter().all(|raw| *raw == 0), "{name}: {off:?}");
+        stays(&mut r, &off, "startup");
+        // It does act: on, then lost.
+        r.force(input, Some(1));
+        r.steps(3);
+        for c in away {
+            assert_eq!(r.one(&name, *c), Applied, "{name} {c:?}");
+        }
+        r.steps(3);
+        assert_ne!(outputs(&r), off, "{name} is on");
+        r.force(input, Some(0));
+        r.steps(3);
+        assert_eq!(r.tripped(&name), 1, "{name}");
+        r.step(&[Command::AllOff]);
+        stays(&mut r, &off, "after All off");
+        // A bus lost and found, then Reset.
+        r.plugged.store(false, Ordering::Relaxed);
+        r.steps(10);
+        r.plugged.store(true, Ordering::Relaxed);
+        stays(&mut r, &off, "the bus is back");
+        let _ = r.one(&name, C::Reset);
+        stays(&mut r, &off, "after Reset");
+    }
 }

@@ -5,6 +5,7 @@
 use serde::Deserialize;
 use vc_api::interlock::{MAX_CONDITIONS, MAX_INTERLOCKS, MAX_TRIP_DELAY_MS};
 use vc_api::{ConditionState, DeviceCommand, DeviceKind};
+use vc_device::Normally;
 
 use crate::{Direction, ResolvedBus, SignalKind};
 
@@ -129,35 +130,13 @@ pub(crate) fn resolve(
             raw.len()
         ));
     }
-    let interlocks = raw
-        .iter()
+    raw.iter()
         .enumerate()
         .map(|(n, r)| {
             let at = format!("{at}, interlock {}", n + 1);
             one(devices, index, kind, r, bus, &at)
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    // Two trips of one device that send different commands could fight.
-    let mut first: Option<(usize, DeviceCommand)> = None;
-    for (n, command) in interlocks
-        .iter()
-        .enumerate()
-        .filter_map(|(n, i)| Some((n, i.on_lost?)))
-    {
-        match first {
-            None => first = Some((n, command)),
-            Some((_, sent)) if sent == command => {}
-            Some((m, _)) => {
-                return Err(format!(
-                    "{at}, interlock {}, key `on_lost`: interlock {} sends another command; \
-                     every `on_lost` of one device names the same command",
-                    n + 1,
-                    m + 1
-                ));
-            }
-        }
-    }
-    Ok(interlocks)
+        .collect()
 }
 
 fn one(
@@ -221,15 +200,24 @@ fn one(
                 };
                 key("on_lost", problem)
             })?;
-            let trip = kind.trip(command).ok_or_else(|| {
-                key(
-                    "on_lost",
-                    format!(
-                        "`{name}` cannot be sent by an interlock; {}",
-                        trips_text(kind)
-                    ),
-                )
-            })?;
+            let spec = &devices[index].spec;
+            let trip = kind
+                .trip(command)
+                .filter(|t| !switches_on(spec, t.command))
+                .ok_or_else(|| {
+                    let why = if switches_on(spec, command) {
+                        ": it would switch the output on, again after All off"
+                    } else {
+                        ""
+                    };
+                    key(
+                        "on_lost",
+                        format!(
+                            "`{name}` cannot be sent by an interlock{why}; {}",
+                            trips_text(kind, spec)
+                        ),
+                    )
+                })?;
             let same = |a: &DeviceCommand, b: &DeviceCommand| {
                 std::mem::discriminant(a) == std::mem::discriminant(b)
             };
@@ -315,11 +303,30 @@ fn one(
     })
 }
 
-/// "use "valve.close" or "valve.open"".
-fn trips_text(kind: DeviceKind) -> String {
+/// `command` switches an output of the device on. An interlock never
+/// sends one that does (D95): it follows the level of its conditions, so
+/// it would undo All off a cycle later.
+fn switches_on(spec: &DeviceSpec, command: DeviceCommand) -> bool {
+    use DeviceCommand as C;
+    match spec {
+        DeviceSpec::Valve { config, .. } => match config.normally {
+            Normally::Closed => command == C::Open,
+            Normally::Open => command == C::Close,
+        },
+        DeviceSpec::TwoPosition { .. } => command == C::Actuate,
+        DeviceSpec::TurboPump { .. } => command == C::Start,
+        DeviceSpec::RfGenerator { .. } => command == C::RfOn,
+        // A flow is sent as zero.
+        DeviceSpec::Mfc { .. } | DeviceSpec::Gauge { .. } => false,
+    }
+}
+
+/// "use "valve.close"".
+fn trips_text(kind: DeviceKind, spec: &DeviceSpec) -> String {
     let names: Vec<String> = kind
         .trips()
         .iter()
+        .filter(|t| !switches_on(spec, t.command))
         .filter_map(|t| vc_api::registry::device_command_id(kind, t.command))
         .map(|id| format!("\"{}\"", id.as_str()))
         .collect();
