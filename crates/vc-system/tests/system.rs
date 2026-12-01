@@ -361,6 +361,25 @@ fn a_fault_comes_before_a_trip() {
     assert_eq!(cycle(&mut system, &mut bench, 10).run, RunStatus::Running);
 }
 
+/// A behavior that ignores faults does not ignore a trip seen with one.
+#[test]
+fn a_trip_beside_an_ignored_fault_still_fails_the_behavior() {
+    let (mut system, mut bench) = (system(), Bench::default());
+    system.set_mode(Mode::Behavior, NO_OVERRIDE).unwrap();
+    system.start(BehaviorId(1), ms(0)).unwrap();
+    bench.fault[0] = true;
+    bench.tripped[1] = 0b1;
+    let status = cycle(&mut system, &mut bench, 0);
+    assert_eq!(status.run, RunStatus::Failed);
+    assert_eq!(
+        status.failure.map(|f| f.reason),
+        Some(FailReason::Tripped {
+            device: DeviceId(1),
+            interlock: 0
+        })
+    );
+}
+
 #[test]
 fn a_command_nodes_timeout_and_a_wait_for_an_input() {
     let (mut system, mut bench) = (system(), Bench::default());

@@ -398,32 +398,24 @@ impl System {
             }
             *was = is;
         }
-        if let (None, Some((device, interlock))) = (fault, trip) {
+        if fault.is_some() || trip.is_some() {
             set_state(&mut self.state, None, &mut self.events);
-            if self.is_running() {
-                if let Some(behavior) = self.behavior.and_then(|b| self.behaviors.get(b)) {
-                    self.run.halt(&behavior.tree, &mut Halting);
-                }
-                self.fail(Failure {
-                    node: 0,
-                    reason: FailReason::Tripped { device, interlock },
-                });
-                return;
-            }
         }
-        if let Some(device) = fault {
-            set_state(&mut self.state, None, &mut self.events);
-            let ignore = self.current().is_some_and(|b| b.ignore_device_faults);
-            if self.is_running() && !ignore {
-                if let Some(behavior) = self.behavior.and_then(|b| self.behaviors.get(b)) {
-                    self.run.halt(&behavior.tree, &mut Halting);
-                }
-                self.fail(Failure {
-                    node: 0,
-                    reason: FailReason::DeviceFault { device },
-                });
-                return;
+        // Seen together, the fault is the reason given, unless the
+        // behavior ignores faults; the trip then still fails it.
+        let ignore = self.current().is_some_and(|b| b.ignore_device_faults);
+        let fault = fault
+            .filter(|_| !ignore)
+            .map(|device| FailReason::DeviceFault { device });
+        let trip = trip.map(|(device, interlock)| FailReason::Tripped { device, interlock });
+        if self.is_running()
+            && let Some(reason) = fault.or(trip)
+        {
+            if let Some(behavior) = self.behavior.and_then(|b| self.behaviors.get(b)) {
+                self.run.halt(&behavior.tree, &mut Halting);
             }
+            self.fail(Failure { node: 0, reason });
+            return;
         }
         if !self.is_running() {
             return;

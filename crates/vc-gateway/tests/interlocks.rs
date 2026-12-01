@@ -25,23 +25,31 @@ struct Rig {
     task: CyclicTask<SimBackend>,
     /// The robot arm's home switch.
     arm: usize,
+    /// The chamber gauge.
+    gauge: usize,
 }
 
 fn rig(access: &str) -> Rig {
+    rig_with(DEMO_DEVICES, access)
+}
+
+fn rig_with(devices: &str, access: &str) -> Rig {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
-    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
+    let devices = resolve_devices("devices.toml", devices, &bus).unwrap();
     let description = describe_with_devices(&bus, &devices);
     let policy = Policy::from_toml("access.toml", access, &description).unwrap();
-    let (client, core) = local::link(description, 64);
+    let (client, mut core) = local::link(description, 64);
     // The chamber held at 1 mTorr (3 V): these tests are not about pumping down.
     let mut sim = SimBackend::new(&bus, true);
     sim.force_input(bus.signal("ai.ch1.value").unwrap(), Some(9830));
-    let task = CyclicTask::with_devices(sim, &bus, &devices, 100.0);
+    let mut task = CyclicTask::with_devices(sim, &bus, &devices, 100.0);
+    task.set_events(core.take_events().unwrap());
     let mut r = Rig {
         gateway: Gateway::new(client, policy, "test", 100.0),
         core,
         task,
         arm: bus.signal("di_rf.arm_home").unwrap(),
+        gauge: bus.signal("ai.ch1.value").unwrap(),
     };
     // Past the valves' 250 ms of travel at startup.
     r.cycles(30);
@@ -373,4 +381,175 @@ fn the_log_has_the_cause_and_what_cannot_be_overridden() {
     assert!(first_override.get("cause").is_none());
     r.gateway.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Trips (Goal 8 step 8.5).
+
+/// The demo tool with `on_lost = "valve.close"`, and `more`, on the gate
+/// valve's pressure interlock.
+fn tripping(more: &str) -> Rig {
+    let reason = "reason = \"chamber below 0.1 Torr\"\n";
+    assert_eq!(DEMO_DEVICES.matches(reason).count(), 1);
+    let with = format!("{reason}on_lost = \"valve.close\"\n{more}");
+    rig_with(&DEMO_DEVICES.replace(reason, &with), "")
+}
+
+const GATE: &str = "chamber.v_gate";
+/// 10 Torr (7 V) and 1 mTorr (3 V) on the chamber gauge.
+const HIGH: i32 = 22937;
+const LOW: i32 = 9830;
+
+impl Rig {
+    fn chamber(&mut self, raw: i32) {
+        self.task.backend_mut().force_input(self.gauge, Some(raw));
+    }
+
+    fn arm_home(&mut self, home: bool) {
+        self.task
+            .backend_mut()
+            .force_input(self.arm, Some(i32::from(home)));
+    }
+
+    fn trips(&self) -> Vec<Value> {
+        self.gateway
+            .entries()
+            .iter()
+            .filter(|e| matches!(e.body, Body::Trip { .. }))
+            .map(|e| serde_json::from_str(&e.to_json()).unwrap())
+            .collect()
+    }
+}
+
+#[test]
+fn a_trip_is_logged_once_with_its_reason() {
+    // No behaviors are loaded, so the event has no owner to look up.
+    let mut r = tripping("");
+    r.open_and_wait(GATE);
+    r.chamber(HIGH);
+    r.cycles(200);
+    assert_eq!(r.valve(GATE), ValveState::Closed);
+    let trips = r.trips();
+    assert_eq!(trips.len(), 1, "{trips:?}");
+    let t = &trips[0];
+    assert_eq!(t["kind"], "trip");
+    assert_eq!(t["target"], GATE);
+    assert_eq!(t["command"], "valve.close");
+    assert_eq!(t["result"], "applied");
+    assert_eq!(t["cause"], "interlock: chamber below 0.1 Torr");
+    assert_eq!(t["source"], "test");
+    assert!(t["cycle"].is_u64());
+    assert!(t.get("user").is_none(), "nobody asked for it");
+}
+
+#[test]
+fn a_held_trip_is_logged_with_what_holds_it_and_again_when_let_through() {
+    let mut r = tripping("");
+    r.open_and_wait(GATE);
+    r.arm_home(false);
+    r.chamber(HIGH);
+    r.cycles(20);
+    r.arm_home(true);
+    r.cycles(20);
+    let results: Vec<String> = r
+        .trips()
+        .iter()
+        .map(|t| t["result"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(results, ["held: robot arm must be home", "applied"]);
+}
+
+/// Open is denied while the condition is lost, by `check` and `submit`
+/// alike, with `commands` left out so that only the trip blocks it.
+#[test]
+fn what_a_trip_undoes_is_denied_while_lost() {
+    let pressure = "commands = [\"valve.open\"]\nrequire = [{ device = \"g_chamber\", below = 0.1 }]\nreason = \"chamber below 0.1 Torr\"\n";
+    assert_eq!(DEMO_DEVICES.matches(pressure).count(), 1);
+    let only =
+        pressure.replace("commands = [\"valve.open\"]\n", "") + "on_lost = \"valve.close\"\n";
+    let mut r = rig_with(&DEMO_DEVICES.replace(pressure, &only), "");
+    let open = r.device(GATE, DeviceCommand::Open);
+    let close = r.device(GATE, DeviceCommand::Close);
+    r.chamber(HIGH);
+    r.cycles(3);
+    let denial = Err(Denial::Interlocked("chamber below 0.1 Torr"));
+    assert_eq!(r.gateway.check(&service(), None, &open), denial);
+    assert_eq!(r.gateway.submit(&service(), None, open).map(|_| ()), denial);
+    assert_eq!(r.gateway.check(&service(), None, &close), Ok(()));
+    r.chamber(LOW);
+    r.cycles(3);
+    assert_eq!(r.gateway.check(&service(), None, &open), Ok(()));
+}
+
+/// Logging out releases the override, and the valve it held open closes:
+/// both are in the log, the release first.
+#[test]
+fn logging_out_with_the_pressure_lost_trips() {
+    let mut r = tripping("");
+    r.open_and_wait(GATE);
+    let on = r.latch(GATE, InterlockAction::Override);
+    assert!(applied(r.run(&service(), on)));
+    r.chamber(HIGH);
+    r.cycles(20);
+    assert_eq!(r.valve(GATE), ValveState::Open);
+    assert!(r.trips().is_empty());
+    r.gateway.session_changed(&Session::nobody(), "logout");
+    r.cycles(200);
+    assert_eq!(r.valve(GATE), ValveState::Closed);
+    let lines: Vec<Value> = r
+        .gateway
+        .entries()
+        .iter()
+        .map(|e| serde_json::from_str(&e.to_json()).unwrap())
+        .collect();
+    let release = lines
+        .iter()
+        .position(|l| l["command"] == "interlock.release" && l["cause"] == "logout");
+    let trip = lines.iter().position(|l| l["kind"] == "trip");
+    assert!(release.unwrap() < trip.unwrap());
+}
+
+#[test]
+fn the_startup_log_says_what_trips() {
+    for (more, detail) in [
+        (
+            "",
+            "chamber below 0.1 Torr: sends valve.close when lost; can be overridden",
+        ),
+        (
+            "on_lost_delay_ms = 50\noverride = false\n",
+            "chamber below 0.1 Torr: sends valve.close when lost after 50 ms; cannot be overridden",
+        ),
+    ] {
+        let mut r = tripping(more);
+        let dir = temp(&format!("trip-policy-{}", more.len()));
+        r.gateway.set_log(CommandLog::start(&dir).unwrap());
+        let note = r
+            .gateway
+            .entries()
+            .iter()
+            .map(|e| serde_json::from_str::<Value>(&e.to_json()).unwrap())
+            .find(|l| l["key"] == "interlock 1 on_lost")
+            .unwrap();
+        assert_eq!(note["kind"], "policy");
+        assert_eq!(note["scope"], "device.\"chamber.v_gate\"");
+        assert_eq!(note["detail"], detail);
+        drop(r);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_behavior_failed_by_a_trip_names_the_device_and_the_reason() {
+    let r = tripping("");
+    let text = |interlock| {
+        vc_gateway::log::failure_text(
+            r.gateway.description(),
+            vc_api::behavior::FailReason::Tripped {
+                device: r.id(GATE),
+                interlock,
+            },
+        )
+    };
+    assert_eq!(text(0), "tripped: chamber.v_gate: chamber below 0.1 Torr");
+    assert_eq!(text(9), "tripped: chamber.v_gate", "no such interlock");
 }
