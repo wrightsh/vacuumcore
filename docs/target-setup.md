@@ -1358,9 +1358,8 @@ lost bus, rightly: three cycles with an incomplete working counter. Its own
 hardware watchdog count stayed 0 and no other terminal reported anything.
 Not known why. Both were in runs of the operator application under
 `stress-ng` with a trip held; neither the trip's absence nor its presence
-has been shown to matter. To look at next: whether it happens without
-`stress-ng`, the terminal's seating and E-bus contact, its CoE diagnostics,
-and whether another EL3314 does it.
+has been shown to matter. The next day's runs, below, replaced the list of
+what to look at next.
 
 The operator also saw, once that evening (time not noted), a Zigbee light
 above the station brighten by itself. It may be unrelated. It may also be a
@@ -1369,6 +1368,80 @@ terminal or from outside; nothing recorded tells these apart. If it happens
 again, note the time, to hold against the kernel log. To look at: the 24 V
 supply and its grounding and shields, the relay contacts and what they
 switch, and whether a loss and the light coincide.
+
+#### 2026-12-01: run A lost the bus too, and a run without the EL3314
+
+The kernel command line was changed and the computer rebooted before these
+runs: `isolcpus=managed_irq,domain,5 nohz_full=5 rcu_nocbs=5
+irqaffinity=0-4 rcu_nocb_poll intel_pstate=disable processor.max_cstate=1
+intel_idle.max_cstate=0 nosoftlockup tsc=reliable i915.enable_dc=0
+i915.disable_power_well=0`. The block was switched off and its terminals
+reseated. The load, the two files, and the setup are those of 8.8 above.
+`stress-ng` was given 30 minutes for the first three rows (the second and
+third ran past its end) and 8 hours for the last two.
+
+| Run | Cycles | Max latency | Minutes to loss or end | Loss |
+|---|---|---|---|---|
+| B, 11:10:21 | 38 463 | 141 µs | 3.5 | 11:13:50 |
+| A, 11:19:54 | 232 497 | 148 µs | 38.7 | none |
+| B, 12:05:56, left on the Run tab | 263 821 | 139 µs | 44.0 | none |
+| A, 12:53:26 (no `on_lost`) | 1 122 992 | 160 µs | 68.0, then 119 more with the outputs safe | 14:01:25 |
+| B, 16:08:02, **EL3314 removed** | 841 140 | 166 µs | 140.2 | none |
+
+0 overruns in all of them. Both losses were the same event as on 11-30: the
+EL3314 alone to SAFEOP with AL status 0x001B, the working counter 8/9 and
+9/9 again within a second or so. The time after the loss at 14:01:25 is not
+counted as A.
+
+Tally, minutes to each loss or end, both days:
+
+| | Minutes | Losses |
+|---|---|---|
+| A, EL3314 fitted | 169.0 | 1 |
+| B, EL3314 fitted | 90.3 | 3 |
+| B, EL3314 removed | 140.2 | 0 |
+
+- **The trip is not needed for a loss**: A has no `on_lost` and lost the
+  bus. Whether it makes one likelier is not known; at one rate in A and B,
+  at least three of four falling in B has about a 12 % chance. On the
+  simulator, with the same inputs, A and B wrote the same outputs in all
+  236 445 cycles compared (held for 232 497).
+- **Reseating and the new command line did not fix it.** A
+  loss does not need the screen to have blanked (11:13:50 came 3.5 minutes
+  in). The one 44-minute B left on the Run tab, with the screen on, was
+  clean; one run does not show that the tab matters.
+- The EL3314 reports "sync manager watchdog" with none armed by our
+  configuration: SM2 has length 0, is disabled, and has its watchdog bit
+  clear, and SM3, inputs, has it disabled. (From the catalogue, the
+  terminal's PDO listing and the IgH source; the live registers were not
+  read in OP.) Its hardware count (0x442) stayed 0. Frames: 0 lost, no
+  NIC errors, port CRC counts 0 since the 11:08 reset. So the terminal's
+  firmware raised it. What upsets the firmware is not known: the terminal,
+  its E-bus supply or contacts, or its thermocouple wiring.
+- The EL3314: HW 02, SW 02, EEPROM revision 0017. Channels 3 and 4 are open
+  and report an error.
+- Without it, six terminals (the EL2624 at position 5), 8/8, no message in
+  the kernel log during the run. At the rate seen with it, 4 losses in 259.3
+  minutes, 140.2 clean minutes has about an 18 % chance by luck, so this
+  points at it and does not show it. About 4.8 h clean in total is 5 %,
+  9.3 h is 1 %.
+
+Not explained: the forwarded-error counts went from 4 to 10 over the run
+that lost the bus at 14:01:25, where each start earlier that day had added
+2, and the B that lost the bus that day had 0. The EL1008's PDI watchdog
+count read 1 then, with no earlier reading. Counters were not reset before
+the 16:08 run, so its EK1100 port 1 count of 255 cannot be placed.
+
+Screen: blank on return from the 14:01:25 run, time not known, with
+`light-locker` not running. `xfce4-power-manager` was running with DPMS on
+and off after 31 minutes, its settings file written while the settings
+window was open, so what it was before is not known. Suspected, not shown.
+
+Next: the same run overnight (`ethercat crc reset` first), then the
+EL3314 refitted without its thermocouples, to tell the terminal from its
+wiring. Another terminal dropping would point at the E-bus supply or the
+coupler. Whether a pass without the EL3314 counts for 8.8 is not decided.
+While it is out, `configs/bench.toml` does not match the block.
 
 ### Wanted: a screen that can go black without costing latency
 
