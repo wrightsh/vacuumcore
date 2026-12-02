@@ -109,10 +109,10 @@ behavior trees; devices run state machines.
   log. Equipment protection, not a safety function (D91 to D94).
   Plan: [docs/goals/goal-08-interlock-trips.md](docs/goals/goal-08-interlock-trips.md)
 
-- **Goal 9 — Recipe editor.** Steps 9.1 (the design) and 9.2 (the
-  demo tool's chamber as one system) and 9.2a (a load lock as a second
-  system, D104) done; 9.3, shapes and parameters in behavior files,
-  next.
+- **Goal 9 — Recipe editor.** Steps 9.1 (the design), 9.2 (the demo
+  tool's chamber as one system), 9.2a (a load lock as a second system,
+  D104), and 9.3 (shapes and parameters in behavior files) done; 9.4,
+  the recipe in the cyclic task, next.
   Fills the Recipe tab. A system behavior declares the shape of its
   recipe: run parameters and step parameters, each with a type (a
   number, a time, a choice), limits, and a default. A tree reads a

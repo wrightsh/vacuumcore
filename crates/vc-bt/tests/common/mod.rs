@@ -1,7 +1,7 @@
 //! A scripted outside world for the engine tests.
 #![allow(dead_code)]
 
-use vc_bt::{LeafTick, Leaves, NodeId, Spec, Status, Tree};
+use vc_bt::{LeafTick, Leaves, NodeId, ParamId, Spec, Status, Tree};
 use vc_device::{BusDuration, BusTime};
 
 /// A leaf is a letter. What it returns comes from [`World::script`].
@@ -25,6 +25,14 @@ pub struct World {
     pub halts: [u32; N],
     /// The `ticks` value each leaf last saw.
     pub last: [Option<LeafTick>; N],
+    /// Time parameter `n`'s value; `None` cannot be read.
+    pub times: [Option<BusDuration>; N],
+    /// How many steps the recipe has.
+    pub steps: Option<u8>,
+    /// The step each tick of leaf `a` saw, in order.
+    pub step: u8,
+    pub seen: [u8; N],
+    pub seen_len: usize,
 }
 
 impl Default for World {
@@ -36,6 +44,11 @@ impl Default for World {
             ticks: [0; N],
             halts: [0; N],
             last: [None; N],
+            times: [None; N],
+            steps: None,
+            step: 0,
+            seen: [0; N],
+            seen_len: 0,
         }
     }
 }
@@ -67,6 +80,10 @@ impl Leaves<Leaf, Cond> for World {
 
     fn tick(&mut self, _node: NodeId, leaf: &Leaf, at: LeafTick) -> Status {
         let n = slot(*leaf);
+        if n == 0 && self.seen_len < N {
+            self.seen[self.seen_len] = self.step;
+            self.seen_len += 1;
+        }
         self.ticks[n] += 1;
         self.last[n] = Some(at);
         if at.ticks < self.running_for[n] {
@@ -78,6 +95,18 @@ impl Leaves<Leaf, Cond> for World {
 
     fn halt(&mut self, _node: NodeId, leaf: &Leaf) {
         self.halts[slot(*leaf)] += 1;
+    }
+
+    fn time(&mut self, param: ParamId) -> Option<BusDuration> {
+        self.times[usize::from(param.0) % N]
+    }
+
+    fn steps(&mut self) -> Option<u8> {
+        self.steps
+    }
+
+    fn step(&mut self, step: u8) {
+        self.step = step;
     }
 }
 

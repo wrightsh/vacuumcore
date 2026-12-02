@@ -19,12 +19,13 @@ pub use tool::Tool;
 
 use vc_api::behavior::{
     BehaviorId, Condition, EventKind, FailReason, Failure, Leaf, MAX_BEHAVIORS,
-    MAX_EVENTS_PER_CYCLE, Mode, OwnerStatus, RunStatus, StateId, StopCause, Tree,
+    MAX_EVENTS_PER_CYCLE, Mode, NodeCommand, OwnerStatus, ParamId, RunStatus, StateId, StopCause,
+    Time, Tree, Value,
 };
 use vc_api::interlock::pressure_holds;
 use vc_api::{DeviceCommand, DeviceId, DeviceStatus, RejectReason, SignalId};
 use vc_bt::{Kind, LeafTick, Leaves, NodeId, Run, Status};
-use vc_device::BusTime;
+use vc_device::{BusDuration, BusTime};
 
 /// What became of a command a tree handed to a device, as the device loop
 /// decided it later in the same cycle.
@@ -570,6 +571,37 @@ impl<D: Devices> SystemLeaves<'_, D> {
         });
         Status::Failure
     }
+
+    /// A `float` parameter's value, or a `choice`'s option. `None`: there
+    /// is no recipe to read, and what needs it fails or does not hold.
+    /// The recipe slot that holds the values comes with Goal 9 step 9.4.
+    fn param(&self, _param: ParamId) -> Option<f32> {
+        None
+    }
+
+    /// A threshold or a command's value: written, or a parameter's.
+    fn value(&self, value: Value) -> Option<f32> {
+        match value {
+            Value::Fixed(v) => Some(v),
+            Value::Param(param) => self.param(param),
+        }
+    }
+
+    /// The command `c` sends: with its parameter's value, if it has one.
+    fn command_of(&self, c: &NodeCommand) -> DeviceCommand {
+        match c.param.and_then(|p| self.param(p)) {
+            Some(v) => c.command.with_value(v),
+            None => c.command,
+        }
+    }
+
+    /// A timeout: written, or a parameter's.
+    fn timeout(&mut self, time: Time) -> Option<BusDuration> {
+        match time {
+            Time::Fixed(duration) => Some(duration),
+            Time::Param(param) => self.time(param),
+        }
+    }
 }
 
 impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
@@ -583,11 +615,23 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                 device,
                 above,
                 below,
-            } => match self.devices.status(device) {
-                Some(DeviceStatus::Gauge(gauge)) => pressure_holds(&gauge, above, below),
-                _ => false,
-            },
+            } => {
+                // A threshold with no value to read: the condition is not
+                // positively true (D65).
+                let side = |v: Option<Value>| v.map(|v| self.value(v));
+                let (above, below) = (side(above), side(below));
+                if above == Some(None) || below == Some(None) {
+                    return false;
+                }
+                match self.devices.status(device) {
+                    Some(DeviceStatus::Gauge(gauge)) => {
+                        pressure_holds(&gauge, above.flatten(), below.flatten())
+                    }
+                    _ => false,
+                }
+            }
             Condition::Signal { signal, on } => self.devices.input(signal) == Some(on),
+            Condition::Param { param, is } => self.param(param) == Some(f32::from(is)),
             // A system reads devices and signals, never another system.
             Condition::SystemState { .. } => false,
         }
@@ -603,14 +647,26 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                 Status::Success
             }
             Leaf::Command { timeout, .. } => {
+                let timeout = match timeout.map(|t| self.timeout(t)) {
+                    Some(None) => return self.fail(node, FailReason::Node),
+                    t => t.flatten(),
+                };
                 if at.is_first() {
+                    // A value that cannot be read: nothing is sent.
+                    if leaf
+                        .commands()
+                        .any(|c| c.param.is_some_and(|p| self.param(p).is_none()))
+                    {
+                        return self.fail(node, FailReason::Node);
+                    }
                     // Every command is handed over in this one cycle. One
                     // that cannot be fails the node; the others have been
                     // taken and are not undone (D73).
                     let mut refused = None;
                     for c in leaf.commands() {
-                        if let Err(reason) = self.devices.command(c.device, c.command) {
-                            self.sent(node, c.device, c.command, Some((reason, None)));
+                        let command = self.command_of(c);
+                        if let Err(reason) = self.devices.command(c.device, command) {
+                            self.sent(node, c.device, command, Some((reason, None)));
                             refused = refused.or(Some((c.device, reason)));
                         }
                     }
@@ -632,10 +688,11 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                     // the node.
                     let mut refused = None;
                     for c in leaf.commands() {
+                        let command = self.command_of(c);
                         match self.devices.taken(c.device) {
-                            Some(Taken::Applied) => self.sent(node, c.device, c.command, None),
+                            Some(Taken::Applied) => self.sent(node, c.device, command, None),
                             Some(Taken::Rejected { reason, interlock }) => {
-                                self.sent(node, c.device, c.command, Some((reason, interlock)));
+                                self.sent(node, c.device, command, Some((reason, interlock)));
                                 refused = refused.or(Some(FailReason::Rejected {
                                     device: c.device,
                                     reason,

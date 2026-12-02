@@ -5,8 +5,8 @@ mod common;
 
 use common::{World, build, leaf, ms};
 use vc_bt::{
-    BuildError, MAX_CONDITIONS, MAX_DEPTH, MAX_NODES, NodeId, NodeStatus, Problem, Run, Spec,
-    Status, Tree,
+    BuildError, MAX_CONDITIONS, MAX_DEPTH, MAX_NODES, NodeId, NodeStatus, ParamId, Problem, Run,
+    Spec, Status, Time, Tree,
 };
 use vc_device::BusDuration;
 
@@ -246,7 +246,7 @@ fn repeat_forever_goes_on_and_each_round_starts_afresh() {
         times: None,
         child: Box::new(Spec::Sequence(vec![
             leaf('a'),
-            Spec::Wait(BusDuration::from_millis(2)),
+            Spec::Wait(BusDuration::from_millis(2).into()),
         ])),
     });
     let (run, results) = run(&tree, &mut world, 30);
@@ -278,7 +278,7 @@ fn wait_runs_for_its_time_in_bus_time() {
     let mut world = World::default();
     let tree = build(Spec::Sequence(vec![
         leaf('a'),
-        Spec::Wait(BusDuration::from_millis(5)),
+        Spec::Wait(BusDuration::from_millis(5).into()),
     ]));
     let mut run = Run::new();
     run.start();
@@ -325,7 +325,7 @@ fn wait_until_fails_after_its_timeout() {
     let mut world = World::default();
     let tree = build(Spec::WaitUntil {
         conditions: vec![0],
-        timeout: Some(BusDuration::from_millis(60)),
+        timeout: Some(BusDuration::from_millis(60).into()),
     });
     let mut run = Run::new();
     run.start();
@@ -533,4 +533,117 @@ fn the_deepest_and_widest_trees_run() {
     assert_eq!(results, [Success]);
     assert_eq!(world.ticked('a'), MAX_NODES as u32 - 1);
     assert!(run.statuses().iter().all(|s| *s == NS::Success));
+}
+
+// Recipes (Goal 9, D98): `steps`, and times that are parameters.
+
+#[test]
+fn steps_runs_its_child_once_per_step_one_step_a_tick() {
+    let mut world = World {
+        steps: Some(3),
+        ..World::default()
+    };
+    let tree = build(Spec::Steps(Box::new(leaf('a'))));
+    let (run, results) = run(&tree, &mut world, 10);
+    // Each step finishes at once, and the next starts on the next tick.
+    assert_eq!(results, [Running, Running, Success]);
+    assert_eq!(world.ticked('a'), 3);
+    assert_eq!(&world.seen[..world.seen_len], [0, 1, 2]);
+    assert_eq!(statuses(&run, 2), [NS::Success, NS::Success]);
+}
+
+#[test]
+fn steps_tells_the_step_on_every_tick_of_a_long_step() {
+    let mut world = World {
+        steps: Some(2),
+        ..World::default()
+    };
+    world.script('a', 2, Success);
+    let tree = build(Spec::Steps(Box::new(leaf('a'))));
+    let (_, results) = run(&tree, &mut world, 20);
+    assert_eq!(results.last(), Some(&Success));
+    assert_eq!(&world.seen[..world.seen_len], [0, 0, 0, 1, 1, 1]);
+}
+
+#[test]
+fn steps_fails_with_its_child_and_with_no_steps() {
+    let mut world = World {
+        steps: Some(3),
+        ..World::default()
+    };
+    world.script('a', 0, Failure);
+    let tree = build(Spec::Steps(Box::new(leaf('a'))));
+    let (run, results) = run(&tree, &mut world, 10);
+    assert_eq!(results, [Failure]);
+    assert_eq!(
+        run.failed_at(),
+        Some(NodeId(1)),
+        "the child, not the steps node"
+    );
+    assert_eq!(world.ticked('a'), 1);
+
+    // No recipe, or one with no steps: the node fails and runs nothing.
+    for steps in [None, Some(0)] {
+        let mut world = World {
+            steps,
+            ..World::default()
+        };
+        let (run, results) = self::run(&tree, &mut world, 10);
+        assert_eq!(results, [Failure]);
+        assert_eq!(run.failed_at(), Some(NodeId(0)));
+        assert_eq!(world.ticked('a'), 0);
+    }
+}
+
+#[test]
+fn steps_entered_again_starts_from_the_first_step() {
+    let mut world = World {
+        steps: Some(2),
+        ..World::default()
+    };
+    let tree = build(Spec::Repeat {
+        times: Some(2),
+        child: Box::new(Spec::Steps(Box::new(leaf('a')))),
+    });
+    let (_, results) = run(&tree, &mut world, 20);
+    assert_eq!(results.last(), Some(&Success));
+    assert_eq!(&world.seen[..world.seen_len], [0, 1, 0, 1]);
+}
+
+#[test]
+fn a_wait_and_a_timeout_can_be_parameters() {
+    let mut world = World::default();
+    world.times[2] = Some(BusDuration::from_millis(5));
+    let tree = build(Spec::Wait(Time::Param(ParamId(2))));
+    let mut run = Run::new();
+    run.start();
+    assert_eq!(run.tick(&tree, &mut world, ms(100)), Running);
+    assert_eq!(run.tick(&tree, &mut world, ms(104)), Running);
+    assert_eq!(run.tick(&tree, &mut world, ms(105)), Success);
+
+    let tree = build(Spec::WaitUntil {
+        conditions: vec![0],
+        timeout: Some(Time::Param(ParamId(2))),
+    });
+    run.start();
+    assert_eq!(run.tick(&tree, &mut world, ms(10)), Running);
+    assert_eq!(run.tick(&tree, &mut world, ms(15)), Failure);
+}
+
+#[test]
+fn a_time_that_cannot_be_read_fails_the_node_at_once() {
+    let mut world = World::default();
+    world.conditions[0] = true;
+    for tree in [
+        build(Spec::Wait(Time::Param(ParamId(1)))),
+        // Even with its conditions met: the node cannot be trusted.
+        build(Spec::WaitUntil {
+            conditions: vec![0],
+            timeout: Some(Time::Param(ParamId(1))),
+        }),
+    ] {
+        let (run, results) = run(&tree, &mut world, 5);
+        assert_eq!(results, [Failure]);
+        assert_eq!(run.failed_at(), Some(NodeId(0)));
+    }
 }

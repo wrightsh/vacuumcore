@@ -51,17 +51,12 @@ pub fn describe_tool(
                     DeviceSpec::TurboPump { .. } => DeviceKind::TurboPump,
                     DeviceSpec::RfGenerator { .. } => DeviceKind::RfGenerator,
                 };
-                let (unit, range) = match &d.spec {
-                    DeviceSpec::Gauge { unit, .. } => (unit.name().to_owned(), None),
-                    DeviceSpec::Mfc { unit, config, .. } => {
-                        (unit.clone(), Some((0.0, config.full_scale)))
-                    }
-                    // 0 W is a setpoint too.
-                    DeviceSpec::RfGenerator { unit, config, .. } => {
-                        (unit.clone(), Some((0.0, config.max_power)))
-                    }
-                    _ => (String::new(), None),
-                };
+                let unit = d.unit().unwrap_or_default().to_owned();
+                // The range of its value command, as a recipe sees it (D96).
+                let range = kind.value_places().iter().find_map(|p| match p {
+                    vc_api::ValuePlace::Command(_) => d.value_range(*p),
+                    vc_api::ValuePlace::Threshold => None,
+                });
                 DeviceDescription {
                     name: d.full_name(),
                     kind,

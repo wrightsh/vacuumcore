@@ -16,6 +16,27 @@ impl NodeId {
     }
 }
 
+/// One of a recipe's parameters, by its place in the behavior's shape:
+/// the run parameters first, then the step parameters (Goal 9, D98). The
+/// engine only hands it back to the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ParamId(pub u8);
+
+/// How long a `wait` waits or a timeout runs: a time in the file, or a
+/// parameter the caller looks up when the node needs it
+/// ([`Leaves::time`](crate::Leaves::time)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Time {
+    Fixed(BusDuration),
+    Param(ParamId),
+}
+
+impl From<BusDuration> for Time {
+    fn from(duration: BusDuration) -> Self {
+        Time::Fixed(duration)
+    }
+}
+
 /// A tree as it is written: nested, and free to allocate. `L` is the
 /// caller's leaf and `C` its condition.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,16 +54,19 @@ pub enum Spec<L, C> {
     },
     /// Success becomes Failure and the reverse.
     Invert(Box<Spec<L, C>>),
+    /// Runs its child once for each step of the recipe, in order (Goal 9,
+    /// D98); the caller says how many and is told which is running.
+    Steps(Box<Spec<L, C>>),
     Success,
     Failure,
     /// Running for this long, then Success.
-    Wait(BusDuration),
+    Wait(Time),
     /// Success if every condition holds now, otherwise Failure.
     Check(Vec<C>),
     /// Running until every condition holds; Failure after `timeout`.
     WaitUntil {
         conditions: Vec<C>,
-        timeout: Option<BusDuration>,
+        timeout: Option<Time>,
     },
     /// The caller's own node.
     Leaf(L),
@@ -59,9 +83,10 @@ pub enum Kind<L> {
         times: Option<u32>,
     },
     Invert,
+    Steps,
     Success,
     Failure,
-    Wait(BusDuration),
+    Wait(Time),
     /// Conditions `first .. first + len` of [`Tree::conditions`].
     Check {
         first: u16,
@@ -70,7 +95,7 @@ pub enum Kind<L> {
     WaitUntil {
         first: u16,
         len: u8,
-        timeout: Option<BusDuration>,
+        timeout: Option<Time>,
     },
     Leaf(L),
 }
@@ -226,6 +251,7 @@ impl<L: Copy, C> Builder<L, C> {
             Spec::Parallel(c) => (Kind::Parallel, c),
             Spec::Repeat { times, child } => (Kind::Repeat { times }, vec![*child]),
             Spec::Invert(child) => (Kind::Invert, vec![*child]),
+            Spec::Steps(child) => (Kind::Steps, vec![*child]),
             Spec::Success => (Kind::Success, Vec::new()),
             Spec::Failure => (Kind::Failure, Vec::new()),
             Spec::Wait(duration) => (Kind::Wait(duration), Vec::new()),

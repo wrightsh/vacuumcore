@@ -20,9 +20,10 @@ mod layout;
 mod scale;
 
 pub use behaviors::{
-    BehaviorDef, BehaviorProblem, BehaviorSource, CommandDef, ConditionDef, FileDef, NodeDef,
-    OwnerBehaviors, ResolvedBehavior, ResolvedBehaviors, parse_behavior_file, path_text,
-    resolve_behaviors,
+    BehaviorDef, BehaviorProblem, BehaviorSource, Binding, CommandDef, ConditionDef, DefaultDef,
+    FileDef, NodeDef, Number, OptionDef, OwnerBehaviors, ParamKind, ParamScope, ResolvedBehavior,
+    ResolvedBehaviors, ResolvedParam, ResolvedShape, ShapeDef, ShapeParamDef, parse_behavior_file,
+    path_text, resolve_behaviors,
 };
 pub use bus::{
     ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimChamber, SimForeline, SimGas,

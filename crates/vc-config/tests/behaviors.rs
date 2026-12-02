@@ -230,7 +230,7 @@ fn a_command_node_compiles_to_its_devices_commands_and_states() {
     let Leaf::Command { timeout, .. } = leaf else {
         panic!("a command node");
     };
-    assert_eq!(timeout, Some(BusDuration::from_millis(10_000)));
+    assert_eq!(timeout, Some(BusDuration::from_millis(10_000).into()));
     let commands: Vec<_> = leaf.commands().copied().collect();
     assert_eq!(commands.len(), 2);
     assert_eq!(commands[0].device, device(&devices, "gasbox.mfc_ar"));
@@ -248,12 +248,12 @@ fn a_command_node_compiles_to_its_devices_commands_and_states() {
         [Condition::Pressure {
             device: device(&devices, "chamber.g_chamber"),
             above: None,
-            below: Some(0.05),
+            below: Some(vc_api::behavior::Value::Fixed(0.05)),
         }]
     );
     assert!(matches!(
         pump_down.tree.node(wait).map(|n| n.kind),
-        Some(Kind::WaitUntil { timeout: Some(t), .. }) if t == BusDuration::from_millis(60_000)
+        Some(Kind::WaitUntil { timeout: Some(t), .. }) if t == BusDuration::from_millis(60_000).into()
     ));
 }
 
@@ -449,9 +449,15 @@ fn an_unknown_key_at_every_level() {
         "unknown key",
     );
     chamber_refuses(
+        r#"{ "kind": "check", "conditions": [ { "device": "tmp", "equals": "stopped" } ] }"#,
+        "conditions[0].equals",
+        "unknown key",
+    );
+    // `is` is a key, but only of a `param` condition (Goal 9).
+    chamber_refuses(
         r#"{ "kind": "check", "conditions": [ { "device": "tmp", "is": "stopped" } ] }"#,
         "conditions[0].is",
-        "unknown key",
+        "applies only to a `param` condition",
     );
 }
 
@@ -1167,6 +1173,7 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
             expected.push(vc_api::behavior::NodeCommand {
                 device: id,
                 command: with_value(*command),
+                param: None,
                 until: None,
             });
         }
@@ -1179,6 +1186,7 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
             expected.push(vc_api::behavior::NodeCommand {
                 device: id,
                 command: with_value(first),
+                param: None,
                 until: Some(*state),
             });
             json.push(format!(

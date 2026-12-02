@@ -9,7 +9,9 @@
 //! The engine knows the standard nodes. What a tree does to the outside
 //! (send device commands, run another behavior, set a state) is a leaf of
 //! the caller's own type `L`, and what it reads is a condition of the
-//! caller's type `C`; both reach the caller through [`Leaves`]. The engine
+//! caller's type `C`; both reach the caller through [`Leaves`]. So do a
+//! time that is a recipe's parameter ([`Time::Param`]) and the steps of a
+//! `steps` node (Goal 9, D98): the engine knows no recipe. The engine
 //! does no I/O and reads no clock: time is the bus time handed to
 //! [`Run::tick`].
 //!
@@ -22,7 +24,7 @@ mod run;
 mod tree;
 
 pub use run::{LeafTick, Leaves, NodeStatus, Run, Status};
-pub use tree::{BuildError, Kind, Node, NodeId, Problem, Spec, Tree};
+pub use tree::{BuildError, Kind, Node, NodeId, ParamId, Problem, Spec, Time, Tree};
 
 /// The most nodes in one tree.
 pub const MAX_NODES: usize = 128;

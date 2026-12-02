@@ -5,7 +5,7 @@ mod common;
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc, violation_count};
 use common::{World, build, leaf, ms};
-use vc_bt::{Run, Spec, Status};
+use vc_bt::{ParamId, Run, Spec, Status, Time};
 use vc_device::BusDuration;
 
 #[global_allocator]
@@ -13,8 +13,9 @@ static ALLOCATOR: AllocDisabler = AllocDisabler;
 
 #[test]
 fn ticking_and_halting_do_not_allocate() {
-    // Every kind: repeat, sequence, selector, parallel, invert, success,
-    // failure, wait, check, wait_until, and leaves that run for a while.
+    // Every kind: repeat, sequence, selector, parallel, invert, steps,
+    // success, failure, wait (fixed and a parameter), check, wait_until,
+    // and leaves that run for a while.
     let tree = build(Spec::Repeat {
         times: None,
         child: Box::new(Spec::Sequence(vec![
@@ -22,19 +23,24 @@ fn ticking_and_halting_do_not_allocate() {
             Spec::Parallel(vec![
                 leaf('a'),
                 Spec::Invert(Box::new(Spec::Invert(Box::new(leaf('b'))))),
-                Spec::Wait(BusDuration::from_millis(3)),
+                Spec::Wait(BusDuration::from_millis(3).into()),
             ]),
             Spec::WaitUntil {
                 conditions: vec![1, 2],
-                timeout: Some(BusDuration::from_millis(50)),
+                timeout: Some(BusDuration::from_millis(50).into()),
             },
-            leaf('c'),
+            Spec::Steps(Box::new(Spec::Sequence(vec![
+                leaf('c'),
+                Spec::Wait(Time::Param(ParamId(0))),
+            ]))),
         ])),
     });
     let mut world = World::default();
     world.script('a', 2, Status::Success);
     world.script('b', 4, Status::Success);
-    world.script('c', 1, Status::Success);
+    world.script('c', 3, Status::Success);
+    world.steps = Some(3);
+    world.times[0] = Some(BusDuration::from_millis(2));
     // The run is made before the loop, as the cyclic task will make it.
     let mut run = Box::new(Run::new());
 

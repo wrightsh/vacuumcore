@@ -21,7 +21,7 @@ pub use device::{
     DeviceCommand, DeviceDescription, DeviceId, DeviceKind, DeviceStatus, InterlockDescription,
     SystemDescription, trip_label,
 };
-pub use interlock::{ConditionState, InterlockStatus, Trip};
+pub use interlock::{ConditionState, InterlockStatus, Trip, ValuePlace};
 pub use io::{
     Command, Direction, InterlockAction, IoDescription, SignalDescription, SignalId, SignalKind,
     SlaveDescription, Snapshot,

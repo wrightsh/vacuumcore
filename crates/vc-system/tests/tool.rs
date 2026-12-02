@@ -41,7 +41,7 @@ fn system() -> System {
     let quick = tree(Spec::Leaf(Leaf::SetState(StateId(1))));
     let long = tree(Spec::Sequence(vec![
         Spec::Leaf(Leaf::SetState(StateId(0))),
-        Spec::Wait(BusDuration::from_millis(60_000)),
+        Spec::Wait(BusDuration::from_millis(60_000).into()),
     ]));
     let behaviors = [quick, long]
         .into_iter()

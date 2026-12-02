@@ -9,15 +9,23 @@
 //! the behavior, the node by its path, and the key.
 //!
 //! Unlike a theme, an unknown key is an error: a behavior affects control.
+//!
+//! A system behavior can declare the shape of its recipe (Goal 9, D97):
+//! its run and step parameters. A tree then reads a parameter where it had
+//! a number, `{ "param": "ar_flow" }`, picks a branch with a `param`
+//! condition, and runs a `steps` node once per step (D98). Where a tree
+//! reads a parameter on a device, the device's range narrows what a
+//! recipe may give it (D96).
 
 use std::fmt;
 
 use serde_json::{Map, Value};
 use vc_api::behavior::{
-    BehaviorId, Condition, Leaf, MAX_BEHAVIORS, MAX_COMMANDS, MAX_STATES, NodeCommand, Owner,
-    StateId, TOOL, Tree, UNKNOWN,
+    BehaviorId, Condition, Leaf, MAX_BEHAVIORS, MAX_COMMANDS, MAX_OPTIONS, MAX_RUN_PARAMS,
+    MAX_STATES, MAX_STEP_PARAMS, MAX_STEPS, NodeCommand, Owner, ParamId, StateId, TOOL, Time, Tree,
+    UNKNOWN, Value as TreeValue,
 };
-use vc_api::{DeviceId, DeviceKind, SignalId};
+use vc_api::{DeviceId, DeviceKind, SignalId, ValuePlace};
 use vc_bt::{MAX_CONDITIONS, Spec};
 use vc_device::BusDuration;
 
@@ -50,7 +58,108 @@ pub struct BehaviorDef {
     /// `"fail"` (the default) or `"ignore"`; systems only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_device_fault: Option<String>,
+    /// The shape of its recipe (Goal 9, D97); systems only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<ShapeDef>,
     pub root: NodeDef,
+}
+
+/// A number in a behavior file, or the recipe parameter that stands in
+/// its place (Goal 9, D98): `60000`, or `{ "param": "time" }`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(untagged)]
+pub enum Number<T> {
+    Value(T),
+    Param { param: String },
+}
+
+impl<T: Copy> Number<T> {
+    /// The number written; `None` for a parameter.
+    pub fn value(&self) -> Option<T> {
+        match self {
+            Number::Value(v) => Some(*v),
+            Number::Param { .. } => None,
+        }
+    }
+
+    /// The parameter's name; `None` for a number.
+    pub fn param(&self) -> Option<&str> {
+        match self {
+            Number::Value(_) => None,
+            Number::Param { param } => Some(param),
+        }
+    }
+}
+
+impl<T: fmt::Display> fmt::Display for Number<T> {
+    /// The number, or the parameter's name.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Number::Value(v) => v.fmt(f),
+            Number::Param { param } => f.write_str(param),
+        }
+    }
+}
+
+impl Number<u64> {
+    /// A time in milliseconds as seconds, `2.5 s`, or the parameter.
+    pub fn seconds_text(&self) -> String {
+        match self {
+            Number::Value(ms) => format!("{} s", *ms as f64 / 1000.0),
+            Number::Param { param } => param.clone(),
+        }
+    }
+}
+
+/// The shape of a behavior's recipe as written: its run parameters, which
+/// have one value for the whole run, and its step parameters, which have
+/// one per step.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct ShapeDef {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_steps: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub run: Vec<ShapeParamDef>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub step: Vec<ShapeParamDef>,
+}
+
+/// One parameter of a shape as written. Which keys apply depends on
+/// `type`; the check refuses the others.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct ShapeParamDef {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// `float`, `time`, or `choice`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<OptionDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<DefaultDef>,
+}
+
+/// One option of a `choice` parameter as written.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct OptionDef {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// A parameter's `default` as written: a number, or an option's name.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(untagged)]
+pub enum DefaultDef {
+    Number(f64),
+    Name(String),
 }
 
 /// One node as written. Which keys apply depends on `kind`; the check
@@ -65,9 +174,9 @@ pub struct NodeDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forever: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ms: Option<u64>,
+    pub ms: Option<Number<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub timeout_ms: Option<u64>,
+    pub timeout_ms: Option<Number<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conditions: Option<Vec<ConditionDef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -94,11 +203,16 @@ pub struct ConditionDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub below: Option<f64>,
+    pub below: Option<Number<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub above: Option<f64>,
+    pub above: Option<Number<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
+    /// A `choice` parameter of the recipe, and the option it must be.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub param: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is: Option<String>,
 }
 
 /// One command of a `command` node as written.
@@ -109,7 +223,7 @@ pub struct CommandDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub value: Option<f64>,
+    pub value: Option<Number<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
 }
@@ -165,8 +279,96 @@ pub struct ResolvedBehavior {
     /// A title per node, indexed like the tree's nodes: the file's, or
     /// one made from what the node does.
     pub titles: Vec<String>,
+    /// Its recipe's shape, checked (Goal 9); `None` for a behavior that
+    /// takes no recipe.
+    pub recipe: Option<ResolvedShape>,
     /// As written, for the editor.
     pub def: BehaviorDef,
+}
+
+/// A behavior's recipe shape, checked against its tree and the devices
+/// the tree reads its parameters on (Goal 9, D96 to D98).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedShape {
+    /// The most steps a recipe for it may have.
+    pub max_steps: u8,
+    /// The run parameters, then the step parameters: a
+    /// [`ParamId`] is an index into it.
+    pub params: Vec<ResolvedParam>,
+}
+
+impl ResolvedShape {
+    pub fn param(&self, name: &str) -> Option<&ResolvedParam> {
+        self.params.iter().find(|p| p.name == name)
+    }
+
+    /// The run parameters.
+    pub fn run(&self) -> impl Iterator<Item = &ResolvedParam> {
+        self.params.iter().filter(|p| p.scope == ParamScope::Run)
+    }
+
+    /// The step parameters.
+    pub fn step(&self) -> impl Iterator<Item = &ResolvedParam> {
+        self.params.iter().filter(|p| p.scope == ParamScope::Step)
+    }
+}
+
+/// Whether a parameter has one value for the run or one per step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParamScope {
+    Run,
+    Step,
+}
+
+/// A parameter's type.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParamKind {
+    /// A number, with its unit if the shape gives one.
+    Float { unit: Option<String> },
+    /// A time in seconds.
+    Time,
+    /// One of a list, by name; `(name, title)` in file order.
+    Choice {
+        options: Vec<(String, Option<String>)>,
+    },
+}
+
+/// One parameter of a shape, checked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedParam {
+    pub name: String,
+    pub title: Option<String>,
+    pub scope: ParamScope,
+    pub kind: ParamKind,
+    /// The shape's `min` and `max`, for a `float` or a `time` (seconds).
+    pub limits: Option<(f64, f64)>,
+    /// A number, or for a `choice` the option's place in its list.
+    pub default: f64,
+    /// What a recipe's value must be within: the limits, made narrower by
+    /// every device the tree reads it on (D96). `None` for a `choice`.
+    pub range: Option<(f64, f64)>,
+    /// The devices that made `range` narrower than the limits, by full
+    /// name, in the order the tree reads them.
+    pub narrowed_by: Vec<String>,
+    /// Where the tree reads it on a device.
+    pub bindings: Vec<Binding>,
+}
+
+impl ResolvedParam {
+    /// The name shown on screen: the title, or the name.
+    pub fn label(&self) -> &str {
+        self.title.as_deref().unwrap_or(&self.name)
+    }
+}
+
+/// A place where a tree reads a parameter on a device: what ties the
+/// parameter to the device, for its range and, later, its process data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Binding {
+    /// The node, as an index into the behavior's tree.
+    pub node: u16,
+    pub device: DeviceId,
+    pub place: ValuePlace,
 }
 
 /// One owner's states and behaviors.
@@ -229,6 +431,20 @@ impl ResolvedBehaviors {
                         title: b.title.clone(),
                         nodes: b.titles.clone(),
                         tree: b.tree.clone(),
+                        params: b.recipe.as_ref().map_or_else(Vec::new, |r| {
+                            r.params
+                                .iter()
+                                .map(|p| vc_api::behavior::ParamDescription {
+                                    name: p.name.clone(),
+                                    options: match &p.kind {
+                                        ParamKind::Choice { options } => {
+                                            options.iter().map(|(o, _)| o.clone()).collect()
+                                        }
+                                        _ => Vec::new(),
+                                    },
+                                })
+                                .collect()
+                        }),
                     })
                     .collect(),
             })
@@ -401,6 +617,47 @@ impl<'a> Object<'a> {
         }
     }
 
+    /// `{ "param": "<name>" }` at `key`, if that is what is there.
+    fn param_at(&self, key: &str) -> Result<Option<String>, BehaviorProblem> {
+        let Some(value @ Value::Object(_)) = self.map.get(key) else {
+            return Ok(None);
+        };
+        let at = Object::new(value, &format!("{}{key}.", self.prefix), &["param"])?;
+        at.string("param")?
+            .map(Some)
+            .ok_or_else(|| at.bad("param", "missing; name a parameter of the recipe"))
+    }
+
+    /// A whole number, or a parameter in its place.
+    fn whole_or_param(&self, key: &str) -> Result<Option<Number<u64>>, BehaviorProblem> {
+        if let Some(param) = self.param_at(key)? {
+            return Ok(Some(Number::Param { param }));
+        }
+        match self.map.get(key) {
+            None => Ok(None),
+            Some(v) => v.as_u64().map(|v| Some(Number::Value(v))).ok_or_else(|| {
+                self.bad(
+                    key,
+                    "must be a whole number, zero or above, or `{ \"param\": … }`",
+                )
+            }),
+        }
+    }
+
+    /// A number, or a parameter in its place.
+    fn number_or_param(&self, key: &str) -> Result<Option<Number<f64>>, BehaviorProblem> {
+        if let Some(param) = self.param_at(key)? {
+            return Ok(Some(Number::Param { param }));
+        }
+        match self.map.get(key) {
+            None => Ok(None),
+            Some(v) => v
+                .as_f64()
+                .map(|v| Some(Number::Value(v)))
+                .ok_or_else(|| self.bad(key, "must be a number, or `{ \"param\": … }`")),
+        }
+    }
+
     fn boolean(&self, key: &str) -> Result<Option<bool>, BehaviorProblem> {
         match self.map.get(key) {
             None => Ok(None),
@@ -438,7 +695,7 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
         let behavior = Object::new(
             value,
             &prefix,
-            &["name", "title", "on_device_fault", "root"],
+            &["name", "title", "on_device_fault", "recipe", "root"],
         )?;
         let name = behavior
             .string("name")?
@@ -451,13 +708,77 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
             .map
             .get("root")
             .ok_or_else(|| named(problem("root", "missing; a behavior needs a root node")))?;
+        let recipe = match behavior.map.get("recipe") {
+            None => None,
+            Some(value) => Some(parse_shape(value).map_err(named)?),
+        };
         let mut path = Vec::new();
         out.behaviors.push(BehaviorDef {
             title: behavior.string("title").map_err(named)?,
             on_device_fault: behavior.string("on_device_fault").map_err(named)?,
+            recipe,
             root: parse_node(root, &mut path).map_err(named)?,
             name: name.clone(),
         });
+    }
+    Ok(out)
+}
+
+/// A `recipe` as written. Keys are named from `recipe.`, such as
+/// `recipe.step[1].min`.
+fn parse_shape(value: &Value) -> Result<ShapeDef, BehaviorProblem> {
+    let shape = Object::new(value, "recipe.", &["max_steps", "run", "step"])?;
+    let mut out = ShapeDef {
+        max_steps: shape.whole("max_steps")?,
+        ..ShapeDef::default()
+    };
+    for (list, into) in [("run", &mut out.run), ("step", &mut out.step)] {
+        for (n, item) in shape.list(list)?.unwrap_or(&[]).iter().enumerate() {
+            let p = Object::new(
+                item,
+                &format!("recipe.{list}[{n}]."),
+                &[
+                    "name", "title", "type", "unit", "min", "max", "options", "default",
+                ],
+            )?;
+            let options = match p.list("options")? {
+                None => None,
+                Some(items) => {
+                    let mut options = Vec::new();
+                    for (k, item) in items.iter().enumerate() {
+                        let o = Object::new(
+                            item,
+                            &format!("recipe.{list}[{n}].options[{k}]."),
+                            &["name", "title"],
+                        )?;
+                        options.push(OptionDef {
+                            name: o.string("name")?.ok_or_else(|| o.bad("name", "missing"))?,
+                            title: o.string("title")?,
+                        });
+                    }
+                    Some(options)
+                }
+            };
+            let default = match p.map.get("default") {
+                None => None,
+                Some(Value::String(s)) => Some(DefaultDef::Name(s.clone())),
+                Some(v) => Some(DefaultDef::Number(v.as_f64().ok_or_else(|| {
+                    p.bad("default", "must be a number, or an option's name in quotes")
+                })?)),
+            };
+            into.push(ShapeParamDef {
+                name: p.string("name")?.ok_or_else(|| p.bad("name", "missing"))?,
+                title: p.string("title")?,
+                kind: p.string("type")?.ok_or_else(|| {
+                    p.bad("type", "missing; use \"float\", \"time\", or \"choice\"")
+                })?,
+                unit: p.string("unit")?,
+                min: p.number("min")?,
+                max: p.number("max")?,
+                options,
+                default,
+            });
+        }
     }
     Ok(out)
 }
@@ -491,8 +812,8 @@ fn parse_node(value: &Value, path: &mut Vec<usize>) -> Result<NodeDef, BehaviorP
             title: node.string("title")?,
             times: node.whole("times")?,
             forever: node.boolean("forever")?,
-            ms: node.whole("ms")?,
-            timeout_ms: node.whole("timeout_ms")?,
+            ms: node.whole_or_param("ms")?,
+            timeout_ms: node.whole_or_param("timeout_ms")?,
             state: node.string("state")?,
             system: node.string("system")?,
             behavior: node.string("behavior")?,
@@ -505,7 +826,8 @@ fn parse_node(value: &Value, path: &mut Vec<usize>) -> Result<NodeDef, BehaviorP
                     item,
                     &format!("conditions[{n}]."),
                     &[
-                        "device", "signal", "system", "state", "below", "above", "on",
+                        "device", "signal", "system", "state", "below", "above", "on", "param",
+                        "is",
                     ],
                 )?;
                 conditions.push(ConditionDef {
@@ -513,9 +835,11 @@ fn parse_node(value: &Value, path: &mut Vec<usize>) -> Result<NodeDef, BehaviorP
                     signal: c.string("signal")?,
                     system: c.string("system")?,
                     state: c.string("state")?,
-                    below: c.number("below")?,
-                    above: c.number("above")?,
+                    below: c.number_or_param("below")?,
+                    above: c.number_or_param("above")?,
                     on: c.boolean("on")?,
+                    param: c.string("param")?,
+                    is: c.string("is")?,
                 });
             }
             def.conditions = Some(conditions);
@@ -531,7 +855,7 @@ fn parse_node(value: &Value, path: &mut Vec<usize>) -> Result<NodeDef, BehaviorP
                 commands.push(CommandDef {
                     device: c.string("device")?,
                     command: c.string("command")?,
-                    value: c.number("value")?,
+                    value: c.number_or_param("value")?,
                     until: c.string("until")?,
                 });
             }
@@ -579,7 +903,250 @@ fn valid_name(name: &str) -> bool {
 
 const NAME_RULE: &str = "a name is lower-case letters, digits, and `_`";
 
+/// `5 to 150 sccm`.
+fn range_text(lo: f64, hi: f64, unit: Option<&str>) -> String {
+    match unit {
+        Some(unit) => format!("{lo} to {hi} {unit}"),
+        None => format!("{lo} to {hi}"),
+    }
+}
+
 impl Scope<'_> {
+    /// A behavior's `recipe`, checked on its own: names, types, limits,
+    /// defaults, and the fixed numbers (D98). Its tree is checked against
+    /// it afterwards.
+    fn shape(
+        &self,
+        owner: Owner,
+        def: Option<&ShapeDef>,
+    ) -> Result<Option<ResolvedShape>, BehaviorProblem> {
+        let Some(def) = def else {
+            return Ok(None);
+        };
+        if owner == Owner::Tool {
+            return Err(problem(
+                "recipe",
+                "a tool behavior has no recipe; a system behavior declares one, and a tool \
+                 behavior passes a recipe on to it (D97)",
+            ));
+        }
+        if def.run.is_empty() && def.step.is_empty() {
+            return Err(problem(
+                "recipe",
+                "no parameters; give at least one in `run` or `step`",
+            ));
+        }
+        for (list, params, most) in [
+            ("run", &def.run, MAX_RUN_PARAMS),
+            ("step", &def.step, MAX_STEP_PARAMS),
+        ] {
+            if params.len() > most {
+                return Err(problem(
+                    format!("recipe.{list}"),
+                    format!(
+                        "{} parameters; a recipe can have at most {most} {list} parameters",
+                        params.len()
+                    ),
+                ));
+            }
+        }
+        let max_steps = match def.max_steps {
+            None => MAX_STEPS,
+            Some(0) => return Err(problem("recipe.max_steps", "must be at least 1")),
+            Some(n) if n > MAX_STEPS as u64 => {
+                return Err(problem(
+                    "recipe.max_steps",
+                    format!("{n}; a recipe can have at most {MAX_STEPS} steps"),
+                ));
+            }
+            Some(n) => n as usize,
+        };
+        let mut params: Vec<ResolvedParam> = Vec::new();
+        let lists = [
+            ("run", ParamScope::Run, &def.run),
+            ("step", ParamScope::Step, &def.step),
+        ];
+        for (list, scope, defs) in lists {
+            for (n, p) in defs.iter().enumerate() {
+                let at = format!("recipe.{list}[{n}]");
+                params.push(self.param(&at, scope, p, &params)?);
+            }
+        }
+        Ok(Some(ResolvedShape {
+            // At most MAX_STEPS, so it fits.
+            max_steps: max_steps as u8,
+            params,
+        }))
+    }
+
+    /// One parameter of a shape at `at` (`recipe.step[1]`), with the ones
+    /// before it.
+    fn param(
+        &self,
+        at: &str,
+        scope: ParamScope,
+        p: &ShapeParamDef,
+        before: &[ResolvedParam],
+    ) -> Result<ResolvedParam, BehaviorProblem> {
+        let key = |k: &str| format!("{at}.{k}");
+        if !valid_name(&p.name) {
+            return Err(problem(key("name"), format!("`{}`: {NAME_RULE}", p.name)));
+        }
+        if before.iter().any(|b| b.name == p.name) {
+            return Err(problem(
+                key("name"),
+                format!("`{}` is used twice in this recipe", p.name),
+            ));
+        }
+        if p.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+            return Err(problem(key("title"), "empty; leave it out"));
+        }
+        // What does not go with each type.
+        let refuse = |keys: &[(&str, bool)], text: &str| match keys.iter().find(|(_, g)| *g) {
+            Some((k, _)) => Err(problem(key(k), format!("{text} (`{}`)", p.name))),
+            None => Ok(()),
+        };
+        let unit = ("unit", p.unit.is_some());
+        let limits = [("min", p.min.is_some()), ("max", p.max.is_some())];
+        let options = ("options", p.options.is_some());
+        let default = p
+            .default
+            .as_ref()
+            .ok_or_else(|| problem(key("default"), "missing; a new recipe starts with it"))?;
+        let number = |default: &DefaultDef| match default {
+            DefaultDef::Number(v) => Ok(*v),
+            DefaultDef::Name(_) => Err(problem(key("default"), "must be a number")),
+        };
+        // `min` and `max` of a `float` or a `time`.
+        let bounds = || -> Result<(f64, f64), BehaviorProblem> {
+            let side = |k: &str, v: Option<f64>| match v {
+                None => Err(problem(key(k), "missing")),
+                Some(v) if !v.is_finite() => Err(problem(key(k), "must be a finite number")),
+                Some(v) => Ok(v),
+            };
+            let (lo, hi) = (side("min", p.min)?, side("max", p.max)?);
+            if lo > hi {
+                return Err(problem(key("min"), format!("{lo} is above `max` ({hi})")));
+            }
+            Ok((lo, hi))
+        };
+        let (kind, limits, default) = match p.kind.as_str() {
+            "float" => {
+                refuse(&[options], "applies only to a `choice`")?;
+                if p.unit.as_deref().is_some_and(|u| u.trim().is_empty()) {
+                    return Err(problem(key("unit"), "empty; leave it out"));
+                }
+                let (lo, hi) = bounds()?;
+                let v = number(default)?;
+                if !(lo..=hi).contains(&v) {
+                    return Err(problem(
+                        key("default"),
+                        format!(
+                            "{v} is outside the limits, {}",
+                            range_text(lo, hi, p.unit.as_deref())
+                        ),
+                    ));
+                }
+                let unit = p.unit.clone();
+                (ParamKind::Float { unit }, Some((lo, hi)), v)
+            }
+            "time" => {
+                refuse(&[options], "applies only to a `choice`")?;
+                refuse(&[unit], "a time is in seconds and has no `unit`")?;
+                let (lo, hi) = bounds()?;
+                let cycle = self.scope_cycle_s();
+                if lo < cycle {
+                    return Err(problem(
+                        key("min"),
+                        format!(
+                            "{lo} s is below one cycle ({} ms); a tree is ticked once a cycle",
+                            cycle * 1000.0
+                        ),
+                    ));
+                }
+                let v = number(default)?;
+                if !(lo..=hi).contains(&v) {
+                    return Err(problem(
+                        key("default"),
+                        format!(
+                            "{v} is outside the limits, {}",
+                            range_text(lo, hi, Some("s"))
+                        ),
+                    ));
+                }
+                (ParamKind::Time, Some((lo, hi)), v)
+            }
+            "choice" => {
+                refuse(&[unit], "applies only to a `float`")?;
+                refuse(&limits, "applies only to a `float` or a `time`")?;
+                let defs = p.options.as_deref().ok_or_else(|| {
+                    problem(key("options"), "missing; a choice lists its options")
+                })?;
+                if !(2..=MAX_OPTIONS).contains(&defs.len()) {
+                    return Err(problem(
+                        key("options"),
+                        format!("{} options; a choice has 2 to {MAX_OPTIONS}", defs.len()),
+                    ));
+                }
+                let mut options: Vec<(String, Option<String>)> = Vec::new();
+                for (k, o) in defs.iter().enumerate() {
+                    let okey = |x: &str| key(&format!("options[{k}].{x}"));
+                    if !valid_name(&o.name) {
+                        return Err(problem(okey("name"), format!("`{}`: {NAME_RULE}", o.name)));
+                    }
+                    if options.iter().any(|(name, _)| *name == o.name) {
+                        return Err(problem(
+                            okey("name"),
+                            format!("`{}` is listed twice", o.name),
+                        ));
+                    }
+                    if o.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+                        return Err(problem(okey("title"), "empty; leave it out"));
+                    }
+                    options.push((o.name.clone(), o.title.clone()));
+                }
+                let DefaultDef::Name(name) = default else {
+                    return Err(problem(
+                        key("default"),
+                        "must be an option's name in quotes",
+                    ));
+                };
+                let n = options.iter().position(|(o, _)| o == name).ok_or_else(|| {
+                    problem(
+                        key("default"),
+                        format!(
+                            "`{name}` is not one of the options; {}",
+                            options_text(&options)
+                        ),
+                    )
+                })?;
+                (ParamKind::Choice { options }, None, n as f64)
+            }
+            other => {
+                return Err(problem(
+                    key("type"),
+                    format!("there is no type `{other}`; use \"float\", \"time\", or \"choice\""),
+                ));
+            }
+        };
+        Ok(ResolvedParam {
+            name: p.name.clone(),
+            title: p.title.clone(),
+            scope,
+            range: limits.filter(|_| matches!(kind, ParamKind::Float { .. })),
+            kind,
+            limits,
+            default,
+            narrowed_by: Vec::new(),
+            bindings: Vec::new(),
+        })
+    }
+
+    /// One cycle in seconds.
+    fn scope_cycle_s(&self) -> f64 {
+        self.cycle.as_nanos() as f64 / 1e9
+    }
+
     fn owner(
         &self,
         owner: Owner,
@@ -649,12 +1216,19 @@ impl Scope<'_> {
                     )));
                 }
             };
+            let shape = self.shape(owner, def.recipe.as_ref()).map_err(named)?;
             let mut check = Check {
                 scope: self,
                 owner,
                 states: &file.states,
                 path: Vec::new(),
                 titles: Vec::new(),
+                reads: shape
+                    .as_ref()
+                    .map_or_else(Vec::new, |s| vec![0; s.params.len()]),
+                shape,
+                in_steps: false,
+                steps: 0,
             };
             let spec = check.node(&def.root).map_err(named)?;
             let tree = Tree::build(spec).map_err(|e| {
@@ -664,12 +1238,14 @@ impl Scope<'_> {
                     ..problem("", e.problem.to_string())
                 })
             })?;
+            let recipe = check.finish(def.recipe.as_ref()).map_err(named)?;
             behaviors.push(ResolvedBehavior {
                 name: def.name.clone(),
                 title: def.title.clone(),
                 ignore_device_faults,
                 tree,
                 titles: check.titles,
+                recipe,
                 def: def.clone(),
             });
         }
@@ -685,7 +1261,7 @@ impl Scope<'_> {
 /// The keys each kind takes, besides `kind` and `title`.
 fn keys_of(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
-        "sequence" | "selector" | "parallel" | "invert" => &["children"],
+        "sequence" | "selector" | "parallel" | "invert" | "steps" => &["children"],
         "repeat" => &["children", "times", "forever"],
         "success" | "failure" => &[],
         "wait" => &["ms"],
@@ -698,8 +1274,8 @@ fn keys_of(kind: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-const KINDS: &str = "sequence, selector, parallel, repeat, invert, success, failure, wait, \
-                     check, wait_until, set_state, command, run";
+const KINDS: &str = "sequence, selector, parallel, repeat, invert, steps, success, failure, \
+                     wait, check, wait_until, set_state, command, run";
 
 type TreeSpec = Spec<Leaf, Condition>;
 
@@ -709,6 +1285,41 @@ struct Check<'a> {
     states: &'a [String],
     path: Vec<usize>,
     titles: Vec<String>,
+    /// The behavior's recipe shape; its parameters' bindings are added
+    /// as the tree is checked.
+    shape: Option<ResolvedShape>,
+    /// How many nodes read each parameter.
+    reads: Vec<usize>,
+    /// Inside the `steps` node, where step parameters can be read.
+    in_steps: bool,
+    /// `steps` nodes so far.
+    steps: usize,
+}
+
+/// What a place in a tree needs a parameter to be.
+#[derive(Clone, Copy, PartialEq)]
+enum Want {
+    Float,
+    Time,
+    Choice,
+}
+
+impl Want {
+    fn of(kind: &ParamKind) -> Want {
+        match kind {
+            ParamKind::Float { .. } => Want::Float,
+            ParamKind::Time => Want::Time,
+            ParamKind::Choice { .. } => Want::Choice,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Want::Float => "float",
+            Want::Time => "time",
+            Want::Choice => "choice",
+        }
+    }
 }
 
 impl Check<'_> {
@@ -734,6 +1345,186 @@ impl Check<'_> {
         }
     }
 
+    /// Parameter `name` read at `key` of this node, which needs it to be
+    /// `want`. Counts the read.
+    fn param(&mut self, key: &str, name: &str, want: Want) -> Result<ParamId, BehaviorProblem> {
+        let Some(shape) = &self.shape else {
+            let text = match self.owner {
+                Owner::Tool => "a tool behavior has no recipe and reads no parameter".to_owned(),
+                Owner::System(_) => {
+                    format!("`{name}`: this behavior has no `recipe`; declare its parameters there")
+                }
+            };
+            return Err(self.bad(key, text));
+        };
+        let n = shape
+            .params
+            .iter()
+            .position(|p| p.name == name)
+            .ok_or_else(|| {
+                self.bad(
+                    key,
+                    format!("there is no parameter `{name}` in this behavior's recipe"),
+                )
+            })?;
+        let param = &shape.params[n];
+        let is = Want::of(&param.kind);
+        if is != want {
+            return Err(self.bad(
+                key,
+                format!(
+                    "`{name}` is a {} parameter; this needs a {}",
+                    is.name(),
+                    want.name()
+                ),
+            ));
+        }
+        if param.scope == ParamScope::Step && !self.in_steps {
+            return Err(self.bad(
+                key,
+                format!("`{name}` is a step parameter; read it inside the `steps` node"),
+            ));
+        }
+        self.reads[n] += 1;
+        // At most MAX_RUN_PARAMS + MAX_STEP_PARAMS, so it fits.
+        Ok(ParamId(n as u8))
+    }
+
+    /// The tree reads `param` on device `index` at `place`, here: check its
+    /// unit against the device's, and keep the binding.
+    fn bind(
+        &mut self,
+        key: &str,
+        param: ParamId,
+        index: usize,
+        place: ValuePlace,
+    ) -> Result<(), BehaviorProblem> {
+        let device = &self.scope.devices.devices[index];
+        let node = self.titles.len().saturating_sub(1);
+        let Some(shape) = &self.shape else {
+            return Ok(());
+        };
+        let p = &shape.params[usize::from(param.0)];
+        let unit = match &p.kind {
+            ParamKind::Float { unit } => unit.as_deref(),
+            _ => None,
+        };
+        let name = device.full_name();
+        match (place, unit, device.unit()) {
+            (ValuePlace::Threshold, None, Some(theirs)) => {
+                return Err(self.bad(
+                    key,
+                    format!(
+                        "`{}` has no `unit`; a threshold of `{name}` is in {theirs}, so give it \
+                         \"unit\": \"{theirs}\"",
+                        p.name
+                    ),
+                ));
+            }
+            (_, Some(ours), Some(theirs)) if ours != theirs => {
+                return Err(self.bad(
+                    key,
+                    format!(
+                        "`{}` is in {ours}, but `{name}` is in {theirs}; give the parameter \
+                         the device's unit",
+                        p.name
+                    ),
+                ));
+            }
+            _ => {}
+        }
+        if device.value_range(place).is_none() {
+            return Err(self.bad(key, format!("`{name}` has no range for this value")));
+        }
+        let device = device_id(index).ok_or_else(|| self.bad(key, "too many devices"))?;
+        let binding = Binding {
+            // At most MAX_NODES, so it fits.
+            node: node as u16,
+            device,
+            place,
+        };
+        if let Some(shape) = &mut self.shape {
+            shape.params[usize::from(param.0)].bindings.push(binding);
+        }
+        Ok(())
+    }
+
+    /// After the tree: every parameter is read, a shape with step
+    /// parameters has its `steps` node, and each `float` has a range that
+    /// every device it is read on accepts (D96).
+    fn finish(&mut self, def: Option<&ShapeDef>) -> Result<Option<ResolvedShape>, BehaviorProblem> {
+        let Some(mut shape) = self.shape.take() else {
+            return Ok(None);
+        };
+        let at = |p: &ResolvedParam| {
+            let (list, defs) = match p.scope {
+                ParamScope::Run => ("run", def.map(|d| &d.run)),
+                ParamScope::Step => ("step", def.map(|d| &d.step)),
+            };
+            let n = defs
+                .and_then(|d| d.iter().position(|x| x.name == p.name))
+                .unwrap_or(0);
+            format!("recipe.{list}[{n}]")
+        };
+        if shape.step().next().is_some() && self.steps == 0 {
+            return Err(problem(
+                "recipe.step",
+                "the recipe has step parameters, but the tree has no `steps` node to run \
+                 its steps",
+            ));
+        }
+        for (p, reads) in shape.params.iter().zip(&self.reads) {
+            if *reads == 0 {
+                return Err(problem(
+                    at(p),
+                    format!(
+                        "`{}` is not read by any node; read it with `{{ \"param\": \"{}\" }}`, \
+                         or leave it out",
+                        p.name, p.name
+                    ),
+                ));
+            }
+        }
+        let devices = &self.scope.devices.devices;
+        for p in &mut shape.params {
+            let (Some((min, max)), ParamKind::Float { unit }) = (p.limits, &p.kind) else {
+                continue;
+            };
+            let (mut lo, mut hi) = (min, max);
+            let mut narrowed_by: Vec<String> = Vec::new();
+            for b in &p.bindings {
+                let device = &devices[b.device.index()];
+                let Some((dlo, dhi)) = device.value_range(b.place) else {
+                    continue;
+                };
+                let (dlo, dhi) = (f64::from(dlo), f64::from(dhi));
+                let name = device.full_name();
+                if dlo > lo || dhi < hi {
+                    if !narrowed_by.contains(&name) {
+                        narrowed_by.push(name.clone());
+                    }
+                    lo = lo.max(dlo);
+                    hi = hi.min(dhi);
+                }
+                if lo > hi {
+                    return Err(problem(
+                        at(p),
+                        format!(
+                            "no value of `{}` is within both its limits, {}, and what \
+                             `{name}` takes, {}",
+                            p.name,
+                            range_text(min, max, unit.as_deref()),
+                            range_text(dlo, dhi, device.unit()),
+                        ),
+                    ));
+                }
+            }
+            p.range = Some((lo, hi));
+            p.narrowed_by = narrowed_by;
+        }
+        Ok(Some(shape))
+    }
+
     fn node(&mut self, def: &NodeDef) -> Result<TreeSpec, BehaviorProblem> {
         let kind = def.kind.as_str();
         let Some(allowed) = keys_of(kind) else {
@@ -752,6 +1543,27 @@ impl Check<'_> {
                     "kind",
                     "a system behavior cannot have a `run` node; only the tool runs behaviors",
                 ));
+            }
+            ("steps", Owner::Tool) => {
+                return Err(self.bad(
+                    "kind",
+                    "a tool behavior cannot have a `steps` node; it has no recipe",
+                ));
+            }
+            ("steps", _) => {
+                let text = match &self.shape {
+                    None => {
+                        Some("this behavior has no `recipe`; a `steps` node runs a recipe's steps")
+                    }
+                    Some(s) if s.step().next().is_none() => {
+                        Some("the recipe has no step parameters; a `steps` node runs its steps")
+                    }
+                    Some(_) if self.steps > 0 => Some("a behavior has at most one `steps` node"),
+                    Some(_) => None,
+                };
+                if let Some(text) = text {
+                    return Err(self.bad("kind", text));
+                }
             }
             _ => {}
         }
@@ -782,11 +1594,13 @@ impl Check<'_> {
         self.titles.push(String::new());
 
         let (spec, made) = match kind {
-            "sequence" | "selector" | "parallel" | "repeat" | "invert" => {
+            "sequence" | "selector" | "parallel" | "repeat" | "invert" | "steps" => {
                 let children = def.children.as_deref().unwrap_or(&[]);
                 let count = match kind {
                     "parallel" if children.len() < 2 => Some("needs at least two children"),
-                    "repeat" | "invert" if children.len() != 1 => Some("needs exactly one child"),
+                    "repeat" | "invert" | "steps" if children.len() != 1 => {
+                        Some("needs exactly one child")
+                    }
                     _ if children.is_empty() => Some("needs at least one child"),
                     _ => None,
                 };
@@ -797,11 +1611,19 @@ impl Check<'_> {
                     "repeat" => Some(self.times(def)?),
                     _ => None,
                 };
+                let steps = kind == "steps";
+                if steps {
+                    self.steps += 1;
+                    self.in_steps = true;
+                }
                 let mut specs = Vec::with_capacity(children.len());
                 for (n, child) in children.iter().enumerate() {
                     self.path.push(n);
                     specs.push(self.node(child)?);
                     self.path.pop();
+                }
+                if steps {
+                    self.in_steps = false;
                 }
                 let only = |mut specs: Vec<TreeSpec>| Box::new(specs.remove(0));
                 match (kind, repeat) {
@@ -809,6 +1631,7 @@ impl Check<'_> {
                     ("selector", _) => (Spec::Selector(specs), "Selector".to_owned()),
                     ("parallel", _) => (Spec::Parallel(specs), "Parallel".to_owned()),
                     ("invert", _) => (Spec::Invert(only(specs)), "Invert".to_owned()),
+                    ("steps", _) => (Spec::Steps(only(specs)), "Steps".to_owned()),
                     (_, times) => {
                         let times = times.flatten();
                         let made = match times {
@@ -824,9 +1647,12 @@ impl Check<'_> {
             "success" => (Spec::Success, "Success".to_owned()),
             "failure" => (Spec::Failure, "Failure".to_owned()),
             "wait" => {
-                let ms = def.ms.ok_or_else(|| self.bad("ms", "missing"))?;
-                let made = format!("Wait {} s", ms as f64 / 1000.0);
-                (Spec::Wait(self.duration("ms", ms)?), made)
+                let ms = def.ms.as_ref().ok_or_else(|| self.bad("ms", "missing"))?;
+                let made = match ms {
+                    Number::Value(ms) => format!("Wait {} s", *ms as f64 / 1000.0),
+                    Number::Param { param } => format!("Wait {param}"),
+                };
+                (Spec::Wait(self.time("ms", ms)?), made)
             }
             "check" => (Spec::Check(self.conditions(def)?), "Check".to_owned()),
             "wait_until" => {
@@ -888,9 +1714,18 @@ impl Check<'_> {
         Ok(duration)
     }
 
-    fn timeout(&self, def: &NodeDef) -> Result<Option<BusDuration>, BehaviorProblem> {
+    /// A time in a file, or a `time` parameter in its place.
+    fn time(&mut self, key: &str, ms: &Number<u64>) -> Result<Time, BehaviorProblem> {
+        match ms {
+            Number::Value(ms) => Ok(Time::Fixed(self.duration(key, *ms)?)),
+            Number::Param { param } => Ok(Time::Param(self.param(key, param, Want::Time)?)),
+        }
+    }
+
+    fn timeout(&mut self, def: &NodeDef) -> Result<Option<Time>, BehaviorProblem> {
         def.timeout_ms
-            .map(|ms| self.duration("timeout_ms", ms))
+            .as_ref()
+            .map(|ms| self.time("timeout_ms", ms))
             .transpose()
     }
 
@@ -937,7 +1772,7 @@ impl Check<'_> {
         })
     }
 
-    fn conditions(&self, def: &NodeDef) -> Result<Vec<Condition>, BehaviorProblem> {
+    fn conditions(&mut self, def: &NodeDef) -> Result<Vec<Condition>, BehaviorProblem> {
         let defs = def
             .conditions
             .as_deref()
@@ -954,18 +1789,20 @@ impl Check<'_> {
                 ),
             ));
         }
-        defs.iter()
-            .enumerate()
-            .map(|(n, c)| self.condition(n, c))
-            .collect()
+        let mut out = Vec::with_capacity(defs.len());
+        for (n, c) in defs.iter().enumerate() {
+            out.push(self.condition(n, c)?);
+        }
+        Ok(out)
     }
 
-    fn condition(&self, n: usize, c: &ConditionDef) -> Result<Condition, BehaviorProblem> {
+    fn condition(&mut self, n: usize, c: &ConditionDef) -> Result<Condition, BehaviorProblem> {
         let key = |k: &str| format!("conditions[{n}].{k}");
         let subjects = [
             ("device", c.device.is_some()),
             ("signal", c.signal.is_some()),
             ("system", c.system.is_some()),
+            ("param", c.param.is_some()),
         ];
         let mut named = subjects.iter().filter(|(_, given)| *given);
         let subject = match (named.next(), named.next()) {
@@ -973,7 +1810,7 @@ impl Check<'_> {
             (Some(_), Some((second, _))) => {
                 return Err(self.bad(
                     key(second),
-                    "a condition names one of `device`, `signal`, or `system`",
+                    "a condition names one of `device`, `signal`, `system`, or `param`",
                 ));
             }
             (None, _) => {
@@ -995,7 +1832,50 @@ impl Check<'_> {
             None => Ok(()),
         };
         let pressure = [("below", c.below.is_some()), ("above", c.above.is_some())];
+        if subject != "param" {
+            refuse(
+                &[("is", c.is.is_some())],
+                "applies only to a `param` condition",
+            )?;
+        }
         match (subject, self.owner) {
+            ("param", _) => {
+                refuse(&pressure, "does not apply to a `param` condition; use `is`")?;
+                refuse(
+                    &[("on", c.on.is_some()), ("state", c.state.is_some())],
+                    "does not apply to a `param` condition; use `is`",
+                )?;
+                let name = c.param.as_deref().unwrap_or_default();
+                let param = self.param(&key("param"), name, Want::Choice)?;
+                let options = match self
+                    .shape
+                    .as_ref()
+                    .map(|s| &s.params[usize::from(param.0)].kind)
+                {
+                    Some(ParamKind::Choice { options }) => options.clone(),
+                    _ => Vec::new(),
+                };
+                let is = c.is.as_deref().ok_or_else(|| {
+                    self.bad(
+                        key("is"),
+                        format!("missing; name an option, {}", options_text(&options)),
+                    )
+                })?;
+                let n = options.iter().position(|(o, _)| o == is).ok_or_else(|| {
+                    self.bad(
+                        key("is"),
+                        format!(
+                            "`{is}` is not an option of `{name}`; {}",
+                            options_text(&options)
+                        ),
+                    )
+                })?;
+                Ok(Condition::Param {
+                    param,
+                    // At most MAX_OPTIONS, so it fits.
+                    is: n as u8,
+                })
+            }
             ("system", Owner::System(_)) => Err(self.bad(
                 key("system"),
                 "applies only to the tool's behaviors; a system reads devices and signals",
@@ -1084,15 +1964,28 @@ impl Check<'_> {
                             format!("missing; give `below`, `above`, or both for `{name}`"),
                         ));
                     }
-                    let side = |k: &str, v: Option<f64>| match v.map(|v| v as f32) {
-                        Some(v) if !v.is_finite() => {
-                            Err(self.bad(key(k), "must be a finite number"))
+                    let mut side = |k: &str, v: Option<&Number<f64>>| match v {
+                        None => Ok(None),
+                        Some(Number::Value(v)) => {
+                            let v = *v as f32;
+                            if v.is_finite() {
+                                Ok(Some(TreeValue::Fixed(v)))
+                            } else {
+                                Err(self.bad(key(k), "must be a finite number"))
+                            }
                         }
-                        v => Ok(v),
+                        Some(Number::Param { param }) => {
+                            let p = self.param(&key(k), param, Want::Float)?;
+                            self.bind(&key(k), p, index, ValuePlace::Threshold)?;
+                            Ok(Some(TreeValue::Param(p)))
+                        }
                     };
-                    let (above, below) = (side("above", c.above)?, side("below", c.below)?);
-                    if let (Some(a), Some(b)) = (above, below)
-                        && a >= b
+                    let above = side("above", c.above.as_ref())?;
+                    let below = side("below", c.below.as_ref())?;
+                    if let (Some(a), Some(b)) = (
+                        above.and_then(TreeValue::fixed),
+                        below.and_then(TreeValue::fixed),
+                    ) && a >= b
                     {
                         return Err(
                             self.bad(key("above"), format!("{a} must be below `below` ({b})"))
@@ -1135,7 +2028,7 @@ impl Check<'_> {
             .ok_or_else(|| self.bad(key, format!("there is no system `{name}`")))
     }
 
-    fn command(&self, def: &NodeDef) -> Result<(TreeSpec, String), BehaviorProblem> {
+    fn command(&mut self, def: &NodeDef) -> Result<(TreeSpec, String), BehaviorProblem> {
         let defs = def
             .commands
             .as_deref()
@@ -1196,7 +2089,8 @@ impl Check<'_> {
                 };
                 self.bad(key("command"), text)
             })?;
-            let command = match (command.value().is_some(), c.value) {
+            let mut param = None;
+            let command = match (command.value().is_some(), &c.value) {
                 (false, None) => command,
                 (false, Some(_)) => {
                     return Err(self.bad(key("value"), format!("`{id}` takes no value")));
@@ -1204,10 +2098,16 @@ impl Check<'_> {
                 (true, None) => {
                     return Err(self.bad(key("value"), format!("missing; `{id}` takes a value")));
                 }
-                (true, Some(v)) if !(v as f32).is_finite() => {
+                (true, Some(Number::Value(v))) if !(*v as f32).is_finite() => {
                     return Err(self.bad(key("value"), "must be a finite number"));
                 }
-                (true, Some(v)) => command.with_value(v as f32),
+                (true, Some(Number::Value(v))) => command.with_value(*v as f32),
+                (true, Some(Number::Param { param: name })) => {
+                    let p = self.param(&key("value"), name, Want::Float)?;
+                    self.bind(&key("value"), p, index, ValuePlace::Command(command))?;
+                    param = Some(p);
+                    command
+                }
             };
             let until = match c.until.as_deref() {
                 None => None,
@@ -1228,6 +2128,7 @@ impl Check<'_> {
             commands[n] = Some(NodeCommand {
                 device,
                 command,
+                param,
                 until,
             });
         }
@@ -1274,6 +2175,12 @@ fn device_id(index: usize) -> Option<DeviceId> {
 
 fn signal_id(index: usize) -> Option<SignalId> {
     u16::try_from(index).ok().map(SignalId)
+}
+
+/// `use "forward" or "load"`.
+fn options_text(options: &[(String, Option<String>)]) -> String {
+    let names: Vec<String> = options.iter().map(|(o, _)| format!("\"{o}\"")).collect();
+    format!("use {}", names.join(" or "))
 }
 
 fn states_text(kind: DeviceKind) -> String {

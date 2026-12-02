@@ -8,7 +8,8 @@
 //! handed to the cyclic task whole and ticked without allocating.
 
 use vc_bt::{MAX_NODES, NodeStatus};
-use vc_device::{BusDuration, BusTime};
+pub use vc_bt::{ParamId, Time};
+use vc_device::BusTime;
 
 use crate::{ConditionState, DeviceCommand, DeviceId, RejectReason, SignalId};
 
@@ -41,12 +42,44 @@ pub struct StateId(pub u8);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BehaviorId(pub u8);
 
+/// The most run parameters in one recipe shape (Goal 9, D98).
+pub const MAX_RUN_PARAMS: usize = 16;
+/// The most step parameters in one recipe shape.
+pub const MAX_STEP_PARAMS: usize = 32;
+/// The most steps in one recipe.
+pub const MAX_STEPS: usize = 32;
+/// The most options of one `choice` parameter.
+pub const MAX_OPTIONS: usize = 8;
+
+/// A number in a tree: written in the file, or a `float` parameter of the
+/// behavior's recipe (Goal 9, D98).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Value {
+    Fixed(f32),
+    Param(ParamId),
+}
+
+impl Value {
+    /// The number written in the file; `None` for a parameter.
+    pub fn fixed(self) -> Option<f32> {
+        match self {
+            Value::Fixed(v) => Some(v),
+            Value::Param(_) => None,
+        }
+    }
+}
+
 /// One command of a `command` node.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NodeCommand {
     /// A device of the tree's own system.
     pub device: DeviceId,
+    /// For a command that takes a value and has `param`, the value here
+    /// is a placeholder.
     pub command: DeviceCommand,
+    /// The recipe's `float` parameter whose value the command is sent
+    /// with (Goal 9, D98).
+    pub param: Option<ParamId>,
     /// The settled state to wait for after the command is taken.
     pub until: Option<ConditionState>,
 }
@@ -61,7 +94,7 @@ pub enum Leaf {
     Command {
         /// The commands, in file order, then `None`s.
         commands: [Option<NodeCommand>; MAX_COMMANDS],
-        timeout: Option<BusDuration>,
+        timeout: Option<Time>,
     },
     /// Tool trees only: run one behavior of one system.
     Run { system: u16, behavior: BehaviorId },
@@ -89,16 +122,20 @@ pub enum Condition {
         state: ConditionState,
     },
     /// System trees: the gauge has a valid reading on that side of the
-    /// thresholds, in its own unit.
+    /// thresholds, in its own unit. A threshold that is a parameter with
+    /// no value to read does not hold.
     Pressure {
         device: DeviceId,
-        above: Option<f32>,
-        below: Option<f32>,
+        above: Option<Value>,
+        below: Option<Value>,
     },
     /// System trees: the digital input is valid and reads `on`.
     Signal { signal: SignalId, on: bool },
     /// Tool trees: the system is in this declared state.
     SystemState { system: u16, state: StateId },
+    /// System trees: the recipe's `choice` parameter is option `is`, by
+    /// its place in the parameter's list (Goal 9, D98).
+    Param { param: ParamId, is: u8 },
 }
 
 /// A compiled behavior.
@@ -357,6 +394,19 @@ pub struct BehaviorDescription {
     pub nodes: Vec<String>,
     /// The compiled tree, as the cyclic task runs it.
     pub tree: Tree,
+    /// Its recipe's parameters, indexed by [`ParamId`]: the run
+    /// parameters, then the step parameters. Empty for a behavior with no
+    /// recipe.
+    pub params: Vec<ParamDescription>,
+}
+
+/// What a client needs to know of one recipe parameter to show where a
+/// tree reads it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamDescription {
+    pub name: String,
+    /// A `choice`'s options by name, in order; empty for other types.
+    pub options: Vec<String>,
 }
 
 /// What a client needs to know about one owner. Sent once with the bus

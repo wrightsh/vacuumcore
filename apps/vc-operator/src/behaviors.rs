@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use vc_api::behavior::{
     BehaviorAction, BehaviorDescription, BehaviorId, Condition, Leaf, Mode, Owner,
-    OwnerDescription, OwnerStatus, RunStatus, Tree,
+    OwnerDescription, OwnerStatus, ParamDescription, ParamId, RunStatus, Time, Tree, Value,
 };
 use vc_api::interlock::pressure_holds;
 use vc_api::registry::{BEHAVIOR_DELETE, BEHAVIOR_SAVE};
@@ -1203,10 +1203,11 @@ fn node_text(description: &IoDescription, behavior: &BehaviorDescription, n: usi
             lines: Vec::new(),
         };
     };
+    let params = &behavior.params;
     let conditions = |tree: &Tree| -> Vec<String> {
         tree.conditions(id)
             .iter()
-            .map(|c| condition_text(description, c))
+            .map(|c| condition_text(description, params, c))
             .collect()
     };
     let (kind, kind_label, lines) = match node.kind {
@@ -1215,6 +1216,7 @@ fn node_text(description: &IoDescription, behavior: &BehaviorDescription, n: usi
         Kind::Parallel => ("parallel", "Parallel", Vec::new()),
         Kind::Repeat { .. } => ("repeat", "Repeat", Vec::new()),
         Kind::Invert => ("invert", "Invert", Vec::new()),
+        Kind::Steps => ("steps", "Steps", Vec::new()),
         Kind::Success => ("success", "Success", Vec::new()),
         Kind::Failure => ("failure", "Failure", Vec::new()),
         Kind::Wait(_) => ("wait", "Wait", Vec::new()),
@@ -1222,7 +1224,7 @@ fn node_text(description: &IoDescription, behavior: &BehaviorDescription, n: usi
         Kind::WaitUntil { timeout, .. } => {
             let mut lines = conditions(tree);
             if let Some(t) = timeout {
-                lines.push(format!("up to {} s", seconds(t.as_secs_f32())));
+                lines.push(format!("up to {}", time_text(params, t)));
             }
             ("wait_until", "Wait until", lines)
         }
@@ -1236,11 +1238,12 @@ fn node_text(description: &IoDescription, behavior: &BehaviorDescription, n: usi
                     let id = device
                         .and_then(|d| vc_api::registry::device_command_id(d.kind, c.command))
                         .map_or("?", |id| id.as_str());
-                    let value = c
-                        .command
-                        .value()
-                        .map(|v| format!(" {v} {}", device.map_or("", |d| d.unit.as_str())))
-                        .unwrap_or_default();
+                    let unit = device.map_or("", |d| d.unit.as_str());
+                    let value = match (c.param, c.command.value()) {
+                        (Some(p), _) => format!(" {} {unit}", param_name(params, p)),
+                        (None, Some(v)) => format!(" {v} {unit}"),
+                        (None, None) => String::new(),
+                    };
                     let until = c
                         .until
                         .map(|u| format!(" until {}", u.name()))
@@ -1249,7 +1252,7 @@ fn node_text(description: &IoDescription, behavior: &BehaviorDescription, n: usi
                 })
                 .collect();
             if let Some(t) = timeout {
-                lines.push(format!("up to {} s", seconds(t.as_secs_f32())));
+                lines.push(format!("up to {}", time_text(params, t)));
             }
             ("command", "Command", lines)
         }
@@ -1283,7 +1286,34 @@ fn seconds(s: f32) -> String {
     text.strip_suffix(".0").map_or(text.clone(), str::to_owned)
 }
 
-fn condition_text(description: &IoDescription, condition: &Condition) -> String {
+/// A recipe parameter's name (Goal 9).
+fn param_name(params: &[ParamDescription], param: ParamId) -> &str {
+    params
+        .get(usize::from(param.0))
+        .map_or("?", |p| p.name.as_str())
+}
+
+/// `30 s`, or the parameter that gives the time.
+fn time_text(params: &[ParamDescription], time: Time) -> String {
+    match time {
+        Time::Fixed(d) => format!("{} s", seconds(d.as_secs_f32())),
+        Time::Param(p) => param_name(params, p).to_owned(),
+    }
+}
+
+/// A threshold: the number, or the parameter that gives it.
+fn value_text(params: &[ParamDescription], value: Value) -> String {
+    match value {
+        Value::Fixed(v) => v.to_string(),
+        Value::Param(p) => param_name(params, p).to_owned(),
+    }
+}
+
+fn condition_text(
+    description: &IoDescription,
+    params: &[ParamDescription],
+    condition: &Condition,
+) -> String {
     let device = |d: vc_api::DeviceId| description.devices.get(d.index());
     match *condition {
         Condition::State { device: d, state } => {
@@ -1301,12 +1331,20 @@ fn condition_text(description: &IoDescription, condition: &Condition) -> String 
             let info = device(d);
             let name = info.map_or("?", |d| short(&d.name));
             let unit = info.map_or("", |d| d.unit.as_str());
+            let side = |v: Value| value_text(params, v);
             match (above, below) {
-                (Some(a), Some(b)) => format!("{name} between {a} and {b} {unit}"),
-                (Some(a), None) => format!("{name} above {a} {unit}"),
-                (None, Some(b)) => format!("{name} below {b} {unit}"),
+                (Some(a), Some(b)) => format!("{name} between {} and {} {unit}", side(a), side(b)),
+                (Some(a), None) => format!("{name} above {} {unit}", side(a)),
+                (None, Some(b)) => format!("{name} below {} {unit}", side(b)),
                 (None, None) => name.to_owned(),
             }
+        }
+        Condition::Param { param, is } => {
+            let p = params.get(usize::from(param.0));
+            let option = p
+                .and_then(|p| p.options.get(usize::from(is)))
+                .map_or("?", String::as_str);
+            format!("{} is {option}", param_name(params, param))
         }
         Condition::Signal { signal, on } => {
             let name = description
@@ -1346,10 +1384,21 @@ fn condition_holds(
             device,
             above,
             below,
-        } => match snapshot.devices.get(device.index()) {
-            Some(DeviceStatus::Gauge(g)) => pressure_holds(g, above, below),
-            _ => false,
-        },
+        } => {
+            // A threshold that is a parameter has no value here until a
+            // run's recipe is shown (Goal 9): not positively true.
+            let (Some(above), Some(below)) = (
+                above.map_or(Some(None), |v| v.fixed().map(Some)),
+                below.map_or(Some(None), |v| v.fixed().map(Some)),
+            ) else {
+                return false;
+            };
+            match snapshot.devices.get(device.index()) {
+                Some(DeviceStatus::Gauge(g)) => pressure_holds(g, above, below),
+                _ => false,
+            }
+        }
+        Condition::Param { .. } => false,
         Condition::Signal { signal, on } => {
             let n = signal.index();
             snapshot.valid.get(n) == Some(&true) && snapshot.raw.get(n).map(|r| *r != 0) == Some(on)
@@ -1573,6 +1622,11 @@ fn node_panel(
         Kind::Leaf(Leaf::Command { timeout, .. }) => timeout,
         _ => None,
     };
+    // A time that is a parameter is not known here (Goal 9).
+    let limit = match limit {
+        Some(Time::Fixed(d)) => Some(d),
+        _ => None,
+    };
     if state == NodeStatus::Running {
         let started = status.node_started.get(n).copied().unwrap_or_default();
         let elapsed = snapshot.now.since(started).as_secs_f32();
@@ -1588,7 +1642,7 @@ fn node_panel(
         let holds = condition_holds(description, snapshot, condition);
         ui.label(format!(
             "{}: {}",
-            condition_text(description, condition),
+            condition_text(description, &behavior.params, condition),
             met(holds)
         ));
     }

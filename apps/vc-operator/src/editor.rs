@@ -86,7 +86,7 @@ pub fn new_node(kind: &str, states: &[String]) -> NodeDef {
                 node.times = Some(2);
             }
         }
-        "wait" => node.ms = Some(1000),
+        "wait" => node.ms = Some(vc_config::Number::Value(1000)),
         "check" | "wait_until" => node.conditions = Some(Vec::new()),
         "set_state" => node.state = states.first().cloned(),
         "command" => node.commands = Some(Vec::new()),
@@ -103,6 +103,7 @@ pub fn new_behavior(name: &str) -> BehaviorDef {
         name: name.to_owned(),
         title: None,
         on_device_fault: None,
+        recipe: None,
         root,
     }
 }
@@ -407,8 +408,8 @@ pub fn written_text(node: &NodeDef) -> (String, Vec<String>) {
             (_, Some(n)) => format!("Repeat {n} times"),
             _ => label.to_owned(),
         },
-        "wait" => match node.ms {
-            Some(ms) => format!("Wait {} s", ms as f64 / 1000.0),
+        "wait" => match &node.ms {
+            Some(ms) => format!("Wait {}", ms.seconds_text()),
             None => label.to_owned(),
         },
         "set_state" => format!("Set state {}", node.state.as_deref().unwrap_or("?")),
@@ -437,7 +438,7 @@ pub fn written_text(node: &NodeDef) -> (String, Vec<String>) {
                 c.device.as_deref().unwrap_or("?"),
                 c.command.as_deref().unwrap_or("?")
             );
-            if let Some(v) = c.value {
+            if let Some(v) = &c.value {
                 line.push_str(&format!(" {v}"));
             }
             if let Some(u) = &c.until {
@@ -454,8 +455,8 @@ pub fn written_text(node: &NodeDef) -> (String, Vec<String>) {
             node.behavior.as_deref().unwrap_or("?")
         ));
     }
-    if let Some(t) = node.timeout_ms {
-        lines.push(format!("up to {} s", t as f64 / 1000.0));
+    if let Some(t) = &node.timeout_ms {
+        lines.push(format!("up to {}", t.seconds_text()));
     }
     (title, lines)
 }
@@ -468,8 +469,11 @@ fn condition_line(c: &ConditionDef) -> String {
         let on = if c.on == Some(false) { "off" } else { "on" };
         return format!("{signal} {on}");
     }
+    if let Some(param) = &c.param {
+        return format!("{param} is {}", c.is.as_deref().unwrap_or("?"));
+    }
     let device = c.device.as_deref().unwrap_or("?");
-    match (c.above, c.below, &c.state) {
+    match (&c.above, &c.below, &c.state) {
         (Some(a), Some(b), _) => format!("{device} between {a} and {b}"),
         (Some(a), None, _) => format!("{device} above {a}"),
         (None, Some(b), _) => format!("{device} below {b}"),
@@ -664,10 +668,10 @@ mod tests {
         let mut wait = new_node("wait_until", &[]);
         wait.conditions = Some(vec![ConditionDef {
             device: Some("g_chamber".into()),
-            below: Some(0.1),
+            below: Some(vc_config::Number::Value(0.1)),
             ..ConditionDef::default()
         }]);
-        wait.timeout_ms = Some(60_000);
+        wait.timeout_ms = Some(vc_config::Number::Value(60_000));
         wait.title = Some("Wait for 0.1 Torr".into());
         let (title, lines) = written_text(&wait);
         assert_eq!(title, "Wait for 0.1 Torr");

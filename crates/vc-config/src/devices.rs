@@ -92,6 +92,37 @@ impl ResolvedDevice {
         interlocks::kind_of(&self.spec)
     }
 
+    /// The lowest and highest value this device takes at `place` (Goal 9,
+    /// D96), from its own lines in the device file: an MFC's flow up to its
+    /// full scale, an RF generator's power up to its maximum (0 W is a
+    /// setpoint too), a gauge's thresholds over its range. `None` for a
+    /// place its kind does not have ([`DeviceKind::value_places`]).
+    ///
+    /// [`DeviceKind::value_places`]: vc_api::DeviceKind::value_places
+    pub fn value_range(&self, place: vc_api::ValuePlace) -> Option<(f32, f32)> {
+        use vc_api::{DeviceCommand as C, ValuePlace as P};
+        match (&self.spec, place) {
+            (DeviceSpec::Mfc { config, .. }, P::Command(C::SetFlow(_))) => {
+                Some((0.0, config.full_scale))
+            }
+            (DeviceSpec::RfGenerator { config, .. }, P::Command(C::SetPower(_))) => {
+                Some((0.0, config.max_power))
+            }
+            (DeviceSpec::Gauge { config, .. }, P::Threshold) => Some((config.min, config.max)),
+            _ => None,
+        }
+    }
+
+    /// The unit of the device's main value (`sccm`, `W`, `Torr`); `None`
+    /// for a device with none.
+    pub fn unit(&self) -> Option<&str> {
+        match &self.spec {
+            DeviceSpec::Gauge { unit, .. } => Some(unit.name()),
+            DeviceSpec::Mfc { unit, .. } | DeviceSpec::RfGenerator { unit, .. } => Some(unit),
+            _ => None,
+        }
+    }
+
     /// `<system>.<name>`, or just `<name>` for a device with no system.
     /// Unique across the file.
     pub fn full_name(&self) -> String {
