@@ -11,6 +11,9 @@ pub const COMMON_USAGE: &str = "\
   --behaviors <dir>     behavior files, one <owner>.json per system and
                         tool.json (default: /var/lib/vacuumcore/behaviors
                         on the real bus, else in your configuration directory)
+  --recipes <dir>       recipe files, one <name>.json per recipe (default:
+                        /var/lib/vacuumcore/recipes on the real bus, else in
+                        your configuration directory)
   --access <file>       access levels (default: /etc/vacuumcore/access.toml
                         on the real bus if it exists, else built-in levels)
   --users <file>        password file (default: /var/lib/vacuumcore/users.toml
@@ -46,6 +49,8 @@ pub struct CommonArgs {
     pub catalogs: Vec<PathBuf>,
     /// `--behaviors`: the directory of behavior files.
     pub behaviors: Option<PathBuf>,
+    /// `--recipes`: the directory of recipe files (Goal 9).
+    pub recipes: Option<PathBuf>,
     /// `--access`: the access file.
     pub access: Option<PathBuf>,
     /// `--users`: the password file.
@@ -81,6 +86,7 @@ impl CommonArgs {
             devices: None,
             catalogs: Vec::new(),
             behaviors: None,
+            recipes: None,
             access: None,
             users: None,
             log_dir: None,
@@ -105,6 +111,7 @@ impl CommonArgs {
                 "--devices" => parsed.devices = Some(value()?.into()),
                 "--catalog" => parsed.catalogs.push(value()?.into()),
                 "--behaviors" => parsed.behaviors = Some(value()?.into()),
+                "--recipes" => parsed.recipes = Some(value()?.into()),
                 "--access" => parsed.access = Some(value()?.into()),
                 "--users" => parsed.users = Some(value()?.into()),
                 "--log-dir" => parsed.log_dir = Some(value()?.into()),
@@ -198,6 +205,8 @@ mod tests {
             "b",
             "--behaviors",
             "trees",
+            "--recipes",
+            "etches",
             "--sim-force",
             "tc.ch3.error=1",
             "--sim-force",
@@ -209,6 +218,7 @@ mod tests {
         assert_eq!(a.devices, Some("d.toml".into()));
         assert_eq!(a.catalogs, [PathBuf::from("a"), PathBuf::from("b")]);
         assert_eq!(a.behaviors, Some("trees".into()));
+        assert_eq!(a.recipes, Some("etches".into()));
         assert_eq!(
             a.sim_force,
             [("tc.ch3.error".to_owned(), 1), ("x".to_owned(), -5)]
@@ -237,6 +247,7 @@ mod tests {
             &["--config"],
             &["--devices"],
             &["--behaviors"],
+            &["--recipes"],
             &["--sim-force", "nope"],
             &["--sim-force", "a=b"],
             &["--rt-cpu", "x"],

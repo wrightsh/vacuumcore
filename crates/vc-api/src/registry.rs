@@ -131,6 +131,8 @@ pub enum Target {
     /// One behavior of the tool or of a system; for `behavior.stop`, its
     /// owner (Goal 7).
     Behavior,
+    /// One recipe file (Goal 9).
+    Recipe,
 }
 
 /// The parameter a command takes.
@@ -310,6 +312,10 @@ static SPECS: &[CommandSpec] = &[
         None,
         L::Admin,
     ),
+    // Recipe editing is Process's (D61, D101). The shape and its limits
+    // stay with the behavior, at Admin.
+    entry("recipe.save", "Save", Target::Recipe, None, L::Process),
+    entry("recipe.delete", "Delete", Target::Recipe, None, L::Process),
 ];
 
 /// `interlock.override` (D67).
@@ -330,6 +336,12 @@ pub const BEHAVIOR_STOP: CommandId = CommandId("behavior.stop");
 pub const BEHAVIOR_SAVE: CommandId = CommandId("behavior.save");
 /// `behavior.delete`; like [`BEHAVIOR_SAVE`].
 pub const BEHAVIOR_DELETE: CommandId = CommandId("behavior.delete");
+/// `recipe.save` (Goal 9, D101). It never reaches the command queue: the
+/// gateway checks the recipe and writes its file; nothing reaches the
+/// task until a start.
+pub const RECIPE_SAVE: CommandId = CommandId("recipe.save");
+/// `recipe.delete`; like [`RECIPE_SAVE`].
+pub const RECIPE_DELETE: CommandId = CommandId("recipe.delete");
 
 /// Every command, in a fixed order.
 pub fn specs() -> &'static [CommandSpec] {
@@ -471,6 +483,7 @@ mod tests {
                 Target::Interlock => assert_eq!(kind, "interlock"),
                 Target::System => assert_eq!(kind, "system"),
                 Target::Behavior => assert_eq!(kind, "behavior"),
+                Target::Recipe => assert_eq!(kind, "recipe"),
             }
         }
     }
@@ -674,6 +687,8 @@ mod tests {
                     Some("save" | "delete") => Level::Admin,
                     _ => Level::Service,
                 },
+                // Writing recipes is Process's (D61, D101).
+                Target::Recipe => Level::Process,
             };
             assert_eq!(s.default_level, want, "{}", s.id);
         }

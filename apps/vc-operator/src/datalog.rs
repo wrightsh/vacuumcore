@@ -123,6 +123,26 @@ impl Row {
                     kind,
                 )
             }
+            // A recipe's step began (Goal 9): "step 2 of 3 · Etch".
+            "step" => {
+                let mut about = format!(
+                    "step {} of {}",
+                    line["step"].as_u64().unwrap_or(0),
+                    line["of"].as_u64().unwrap_or(0)
+                );
+                for key in ["name", "recipe"] {
+                    if line[key].is_string() {
+                        about.push_str(&format!(" · {}", text(key)));
+                    }
+                }
+                (
+                    "step".into(),
+                    text("target"),
+                    String::new(),
+                    about,
+                    Kind::Other,
+                )
+            }
             "shutdown" => (
                 "shutdown".into(),
                 String::new(),

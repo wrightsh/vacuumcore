@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 argon2.workspace = true
+blake2.workspace = true
 chrono.workspace = true
 vc-api.workspace = true
 vc-config.workspace = true

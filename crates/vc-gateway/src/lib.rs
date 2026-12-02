@@ -17,15 +17,18 @@ mod gateway;
 mod library;
 pub mod log;
 mod policy;
+mod recipes;
 mod session;
 mod users;
 
 pub use access::{AccessError, ownership_problem};
 pub use gateway::{
-    Denial, Edit, EditError, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, Record, RecordResult,
+    Denial, Edit, EditError, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, RecipeEdit, RecipeRun,
+    Record, RecordResult,
 };
 pub use library::{DraftProblem, Library};
 pub use log::{CommandLog, SessionEvent};
 pub use policy::{Lowering, Place, Policy, Tab};
+pub use recipes::{RecipeFile, RecipeLibrary, check_recipe_name, file_hash};
 pub use session::Session;
 pub use users::{Authenticator, IdleLogout, LoginError, MIN_PASSWORD_CHARS, PasswordError, Users};

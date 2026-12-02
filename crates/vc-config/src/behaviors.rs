@@ -918,7 +918,7 @@ struct Scope<'a> {
 }
 
 /// Lower-case letters, digits, and `_`.
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
@@ -1015,6 +1015,12 @@ impl Scope<'_> {
         let key = |k: &str| format!("{at}.{k}");
         if !valid_name(&p.name) {
             return Err(problem(key("name"), format!("`{}`: {NAME_RULE}", p.name)));
+        }
+        if scope == ParamScope::Step && p.name == "name" {
+            return Err(problem(
+                key("name"),
+                "`name` is a step's own name in a recipe; call the parameter something else",
+            ));
         }
         if before.iter().any(|b| b.name == p.name) {
             return Err(problem(

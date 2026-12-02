@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 use vc_api::behavior::FailReason;
 use vc_api::{CommandId, CommandResult, DeviceId, IoDescription, Level, RejectReason};
 
-use crate::{Denial, Lowering, RecordResult, Tab};
+use crate::{Denial, Lowering, RecipeRun, RecordResult, Tab};
 
 /// Something that happened to a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +75,22 @@ pub enum Body {
         result: RecordResult,
         /// Why the gateway sent it itself (`logout`), for its own requests.
         cause: Option<&'static str>,
+        /// A recipe's save, or a start with one (Goal 9, D101).
+        recipe: Option<RecipeRun>,
+        /// What a denial does not say on its own.
+        detail: Option<String>,
+    },
+    /// A step of a recipe began (Goal 9, D101).
+    Step {
+        /// `chamber.process`.
+        target: String,
+        /// From 1.
+        step: u16,
+        of: u16,
+        /// The step's name in the recipe the run started with.
+        name: Option<String>,
+        recipe: Option<String>,
+        cycle: u64,
     },
     Session {
         user: String,
@@ -210,6 +226,8 @@ pub fn result_text(result: &RecordResult) -> String {
             format!("refused: interlocked: {reason}")
         }
         RecordResult::Denied(Denial::Mode(text)) => format!("refused: {text}"),
+        RecordResult::Denied(Denial::NeedsRecipe) => "refused: needs a recipe".to_owned(),
+        RecordResult::Denied(Denial::RecipeInvalid) => "refused: recipe invalid".to_owned(),
         RecordResult::Sent { .. } => "sent".to_owned(),
         RecordResult::Done(outcome) => match outcome.result {
             CommandResult::Applied => "applied".to_owned(),
@@ -241,6 +259,8 @@ impl Entry {
                 value,
                 result,
                 cause,
+                recipe,
+                detail,
             } => {
                 put("kind", json!("command"));
                 if let Some(cause) = cause {
@@ -254,10 +274,63 @@ impl Entry {
                 put("target", json!(target));
                 put("command", json!(command.map(CommandId::as_str)));
                 put("value", json!(value));
-                put("result", json!(result_text(result)));
+                // An invalid recipe says what is wrong: "refused: recipe
+                // invalid: step 2 (Etch): rf_power 800 W is above 600 W".
+                let mut text = result_text(result);
+                if let Some(detail) = detail {
+                    text = format!("{text}: {detail}");
+                }
+                put("result", json!(text));
                 if let RecordResult::Done(outcome) = result {
                     put("cycle", json!(outcome.cycle));
                 }
+                if let Some(recipe) = recipe {
+                    put("recipe", json!(recipe.name));
+                    put("hash", json!(recipe.hash));
+                    if let Some(values) = &recipe.values {
+                        put("values", values.clone());
+                        let asked: Vec<Value> = recipe
+                            .asked
+                            .iter()
+                            .map(|a| {
+                                let value = match &a.value {
+                                    vc_config::RecipeCell::Number(v) => json!(v),
+                                    other => json!(other.to_string()),
+                                };
+                                let mut cell = Map::new();
+                                if let Some(step) = a.step {
+                                    cell.insert("step".into(), json!(step));
+                                }
+                                cell.insert("param".into(), json!(a.param));
+                                cell.insert("value".into(), value);
+                                cell.insert("from".into(), json!("default"));
+                                Value::Object(cell)
+                            })
+                            .collect();
+                        put("asked", Value::Array(asked));
+                    }
+                }
+            }
+            Body::Step {
+                target,
+                step,
+                of,
+                name,
+                recipe,
+                cycle,
+            } => {
+                put("kind", json!("step"));
+                put("source", json!(self.source));
+                put("target", json!(target));
+                put("step", json!(step));
+                put("of", json!(of));
+                if let Some(name) = name {
+                    put("name", json!(name));
+                }
+                if let Some(recipe) = recipe {
+                    put("recipe", json!(recipe));
+                }
+                put("cycle", json!(cycle));
             }
             Body::Session {
                 user,
