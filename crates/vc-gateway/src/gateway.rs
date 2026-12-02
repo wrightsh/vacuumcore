@@ -468,6 +468,7 @@ impl Gateway {
             entries,
             states,
             result: None,
+            recipes: Vec::new(),
         }));
         self.exchange_loads();
         Ok(())
@@ -504,6 +505,7 @@ impl Gateway {
             entries: Vec::new(),
             states: Vec::new(),
             result: None,
+            recipes: Vec::new(),
         });
         let load = std::mem::replace(front, placeholder);
         match self.client.send_load(load) {
@@ -826,6 +828,17 @@ impl Gateway {
                     *event = "succeeded";
                     *behavior = Some(behavior_name(b));
                 }
+                // Each step as it begins (Goal 9). Step 9.5 gives it its
+                // own entry, with the step's name from the recipe.
+                EventKind::Step {
+                    behavior: b,
+                    step,
+                    of,
+                } => {
+                    *event = "step";
+                    *behavior = Some(behavior_name(b));
+                    *detail = Some(format!("step {} of {of}", u16::from(step) + 1));
+                }
                 EventKind::Failed {
                     behavior: b,
                     failure: Failure { node: at, reason },
@@ -1024,6 +1037,7 @@ impl Gateway {
                 owner,
                 behavior,
                 action: BehaviorAction::Start,
+                ..
             } => description
                 .owner(owner)
                 .and_then(|(_, o)| o.behaviors.get(usize::from(behavior.0)))

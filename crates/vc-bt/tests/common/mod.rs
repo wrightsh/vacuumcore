@@ -33,6 +33,8 @@ pub struct World {
     pub step: u8,
     pub seen: [u8; N],
     pub seen_len: usize,
+    /// How often the engine said a step began.
+    pub step_calls: u32,
 }
 
 impl Default for World {
@@ -49,6 +51,7 @@ impl Default for World {
             step: 0,
             seen: [0; N],
             seen_len: 0,
+            step_calls: 0,
         }
     }
 }
@@ -107,6 +110,7 @@ impl Leaves<Leaf, Cond> for World {
 
     fn step(&mut self, step: u8) {
         self.step = step;
+        self.step_calls += 1;
     }
 }
 

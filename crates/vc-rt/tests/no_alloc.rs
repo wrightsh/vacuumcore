@@ -461,10 +461,12 @@ fn a_cycle_with_behaviors_does_not_allocate() {
                 behavior: Some(Box::new(vc_api::behavior::Behavior {
                     tree: gas_off.tree.clone(),
                     ignore_device_faults: false,
+                    recipe: None,
                 })),
             }],
             states: Vec::new(),
             result: None,
+            recipes: Vec::new(),
         })
     };
     let (mut swapped, mut refused, mut events) = (0, 0, 0);
@@ -475,11 +477,13 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         owner: Owner::System(system),
         behavior: BehaviorId(behavior),
         action,
+        recipe: None,
     };
     let tool = |behavior, action| Command::Behavior {
         owner: Owner::Tool,
         behavior: BehaviorId(behavior),
         action,
+        recipe: None,
     };
     use BehaviorAction::{Start, Stop};
 
@@ -634,4 +638,156 @@ fn a_cycle_with_a_trip_does_not_allocate() {
     assert_eq!(violation_count(), before, "the cyclic path allocated");
     assert_eq!(tripped, 8, "it tripped in every stretch");
     assert_eq!(client.events().count(), 8, "and reported each");
+}
+
+/// A recipe behavior on the demo chamber (Goal 9 step 9.4): its table
+/// loaded into the slot, a whole run through its steps reading values, a
+/// second table refused during the run and taken after it.
+#[test]
+fn a_cycle_running_a_recipe_does_not_allocate() {
+    use vc_api::behavior::{
+        BehaviorAction, BehaviorId, Load, Mode, Owner, RecipeEntry, RecipeKey, RecipeTable,
+        RunStatus,
+    };
+    use vc_config::{BehaviorSource, DEMO_BUS, DEMO_DEVICES, resolve_devices};
+    use vc_io::describe_tool;
+
+    const CHAMBER: &str = r#"{ "states": ["processing", "done"], "behaviors": [
+      { "name": "process",
+        "recipe": {
+          "run": [ { "name": "rf_mode", "type": "choice",
+                     "options": [ { "name": "forward" }, { "name": "load" } ],
+                     "default": "forward" } ],
+          "step": [
+            { "name": "time", "type": "time", "min": 0.1, "max": 60, "default": 1 },
+            { "name": "ar_flow", "type": "float", "min": 5, "max": 150, "default": 50 },
+            { "name": "rf_power", "type": "float", "min": 10, "max": 600, "default": 100 } ] },
+        "root": { "kind": "sequence", "children": [
+          { "kind": "set_state", "state": "processing" },
+          { "kind": "selector", "children": [
+            { "kind": "check", "conditions": [ { "param": "rf_mode", "is": "forward" } ] },
+            { "kind": "success" } ] },
+          { "kind": "steps", "children": [ { "kind": "sequence", "children": [
+            { "kind": "command", "timeout_ms": 10000, "commands": [
+              { "device": "mfc_ar", "command": "mfc.set_flow",
+                "value": { "param": "ar_flow" }, "until": "controlling" },
+              { "device": "rf", "command": "rf.set_power",
+                "value": { "param": "rf_power" } } ] },
+            { "kind": "wait", "ms": { "param": "time" } } ] } ] },
+          { "kind": "command", "commands": [
+            { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0, "until": "idle" } ] },
+          { "kind": "set_state", "state": "done" } ] } } ] }"#;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).unwrap();
+    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
+    let sources = [BehaviorSource {
+        owner: "chamber",
+        file: "chamber.json",
+        text: CHAMBER,
+    }];
+    let behaviors = vc_config::resolve_behaviors(&sources, &devices, &bus).unwrap();
+    let description = describe_tool(&bus, &devices, &behaviors);
+    let chamber = description
+        .systems
+        .iter()
+        .position(|s| s.name == "chamber")
+        .unwrap() as u16;
+    let (mut client, mut core) = local::link(description, 64);
+    let mut task = CyclicTask::with_behaviors(
+        SimBackend::new(&bus, true),
+        &bus,
+        &devices,
+        &behaviors,
+        100.0,
+    );
+    task.set_events(core.take_events().unwrap());
+    // Tables and loads are made here and freed here, outside the cycle.
+    let load = |key: u32| {
+        let table = RecipeTable::new(
+            RecipeKey(key),
+            BehaviorId(0),
+            &[0.0],
+            &[
+                vec![200.0, 50.0, 100.0],
+                vec![300.0, 100.0, 200.0],
+                vec![100.0, 20.0, 50.0],
+            ],
+        );
+        Box::new(Load {
+            version: key,
+            entries: Vec::new(),
+            states: Vec::new(),
+            recipes: vec![RecipeEntry {
+                system: chamber,
+                table,
+            }],
+            result: None,
+        })
+    };
+    let start = |key: u32| Command::Behavior {
+        owner: Owner::System(chamber),
+        behavior: BehaviorId(0),
+        action: BehaviorAction::Start,
+        recipe: Some(RecipeKey(key)),
+    };
+    client.send_load(load(1)).unwrap();
+
+    let before = violation_count();
+    let (mut taken, mut refused, mut steps, mut runs) = (0, 0, 0, 0);
+    let mut last = RunStatus::Idle;
+    for cycle in 0..1500u32 {
+        let commands: &[Command] = match cycle {
+            10 => &[Command::System {
+                system: chamber,
+                mode: Mode::Behavior,
+            }],
+            20 => &[start(1)],
+            800 => &[start(2)],
+            _ => &[],
+        };
+        for command in commands {
+            client.send(*command).unwrap();
+        }
+        // During the first run: refused. After it: taken.
+        if cycle == 100 || cycle == 700 {
+            client.send_load(load(2)).unwrap();
+        }
+        assert_no_alloc(|| {
+            core.loads(|load| task.load(load));
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        });
+        for load in client.loaded() {
+            match load.result {
+                Some(Ok(())) => taken += 1,
+                _ => refused += 1,
+            }
+        }
+        steps += client
+            .events()
+            .filter(|e| matches!(e.kind, vc_api::behavior::EventKind::Step { .. }))
+            .count();
+        let owner = client.latest().owners[usize::from(chamber) + 1];
+        if owner.run != last && owner.run == RunStatus::Succeeded {
+            runs += 1;
+        }
+        last = owner.run;
+        for outcome in client.outcomes() {
+            assert_eq!(
+                outcome.result,
+                vc_api::CommandResult::Applied,
+                "cycle {cycle}"
+            );
+        }
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+    assert_eq!(
+        (taken, refused),
+        (2, 1),
+        "loaded, refused in the run, then taken"
+    );
+    assert_eq!(runs, 2, "both runs went through all their steps");
+    assert_eq!(steps, 6, "three steps a run, each reported once");
 }

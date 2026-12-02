@@ -286,6 +286,30 @@ pub struct ResolvedBehavior {
     pub def: BehaviorDef,
 }
 
+impl ResolvedBehavior {
+    /// What the cyclic task runs: the tree, and the size of the recipe it
+    /// needs.
+    pub fn behavior(&self) -> vc_api::behavior::Behavior {
+        vc_api::behavior::Behavior {
+            tree: self.tree.clone(),
+            ignore_device_faults: self.ignore_device_faults,
+            recipe: self.recipe.as_ref().map(ResolvedShape::needs),
+        }
+    }
+}
+
+impl ResolvedShape {
+    /// The size of table a behavior of this shape needs (Goal 9).
+    pub fn needs(&self) -> vc_api::behavior::RecipeShape {
+        // The fixed numbers bound all three, so they fit.
+        vc_api::behavior::RecipeShape {
+            run: self.run().count() as u8,
+            step: self.step().count() as u8,
+            max_steps: self.max_steps,
+        }
+    }
+}
+
 /// A behavior's recipe shape, checked against its tree and the devices
 /// the tree reads its parameters on (Goal 9, D96 to D98).
 #[derive(Clone, Debug, PartialEq)]

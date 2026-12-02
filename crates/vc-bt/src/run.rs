@@ -79,8 +79,8 @@ pub trait Leaves<L, C> {
         None
     }
 
-    /// Step `step` (from 0) is about to be ticked: step parameters read
-    /// from now on are this step's.
+    /// Step `step` (from 0) begins: step parameters read from now on are
+    /// this step's. Told once per step, on the tick it begins.
     fn step(&mut self, _step: u8) {}
 }
 
@@ -295,9 +295,12 @@ impl Run {
                 None | Some(0) => Status::Failure,
                 Some(steps) => {
                     origin = false;
-                    // At most 255 steps: the count fits.
-                    let step = self.count[n].min(u32::from(u8::MAX)) as u8;
-                    leaves.step(step);
+                    // A step begins when its child is not already running.
+                    if self.status.get(n + 1) != Some(&NodeStatus::Running) {
+                        // At most 255 steps: the count fits.
+                        let step = self.count[n].min(u32::from(u8::MAX)) as u8;
+                        leaves.step(step);
+                    }
                     match self.node(tree, leaves, n + 1, now) {
                         Status::Success => {
                             self.count[n] = self.count[n].saturating_add(1);

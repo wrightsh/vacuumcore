@@ -1,4 +1,6 @@
-use crate::behavior::{BehaviorAction, BehaviorId, Mode, Owner, OwnerDescription, OwnerStatus};
+use crate::behavior::{
+    BehaviorAction, BehaviorId, Mode, Owner, OwnerDescription, OwnerStatus, RecipeKey,
+};
 use crate::{
     BusState, CycleStats, DeviceCommand, DeviceDescription, DeviceId, DeviceStatus, OutputMode,
     SlaveState, SystemDescription, interlock::InterlockStatus,
@@ -132,11 +134,13 @@ pub enum Command {
     System { system: u16, mode: Mode },
     /// Start a behavior of an owner, or stop the one it is running. Start
     /// is rejected if a system is in Manual or the owner is already
-    /// running one.
+    /// running one. A behavior that needs a recipe starts only with
+    /// `recipe`, the key of the table in its system's slot (Goal 9).
     Behavior {
         owner: Owner,
         behavior: BehaviorId,
         action: BehaviorAction,
+        recipe: Option<RecipeKey>,
     },
 }
 

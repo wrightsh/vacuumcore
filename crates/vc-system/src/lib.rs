@@ -19,8 +19,8 @@ pub use tool::Tool;
 
 use vc_api::behavior::{
     BehaviorId, Condition, EventKind, FailReason, Failure, Leaf, MAX_BEHAVIORS,
-    MAX_EVENTS_PER_CYCLE, Mode, NodeCommand, OwnerStatus, ParamId, RunStatus, StateId, StopCause,
-    Time, Tree, Value,
+    MAX_EVENTS_PER_CYCLE, Mode, NodeCommand, OwnerStatus, ParamId, RecipeKey, RecipeTable,
+    RunStatus, StateId, StopCause, Time, Tree, Value,
 };
 use vc_api::interlock::pressure_holds;
 use vc_api::{DeviceCommand, DeviceId, DeviceStatus, RejectReason, SignalId};
@@ -187,6 +187,15 @@ pub struct System {
     tool_run: RunStatus,
     run: Box<Run>,
     events: Events,
+    /// The recipe slot (Goal 9, D98): the table a behavior that needs a
+    /// recipe runs with. Swapped by a load, never while such a behavior
+    /// runs.
+    recipe: Option<Box<RecipeTable>>,
+    /// The table the running or last behavior was started on.
+    run_recipe: Option<RecipeKey>,
+    /// The step running or run last, and how many there are.
+    step: Option<u8>,
+    steps: u8,
 }
 
 impl System {
@@ -211,6 +220,10 @@ impl System {
             tool_run: RunStatus::Idle,
             run: Box::new(Run::new()),
             events: Events::new(),
+            recipe: None,
+            run_recipe: None,
+            step: None,
+            steps: 0,
         }
     }
 
@@ -271,9 +284,35 @@ impl System {
 
     /// Start `behavior`. Refused in Manual, while another is running, and
     /// for a behavior the system does not have. Its first tick is the next
-    /// [`tick`](Self::tick). The state is not changed (D74).
+    /// [`tick`](Self::tick). The state is not changed (D74). A behavior
+    /// that needs a recipe is refused: see [`start_with`](Self::start_with).
     pub fn start(&mut self, behavior: BehaviorId, now: BusTime) -> Result<(), RejectReason> {
-        self.begin(behavior, now, false)
+        self.begin(behavior, None, now, false)
+    }
+
+    /// [`start`](Self::start), on recipe `recipe` (Goal 9). A behavior that
+    /// needs a recipe starts only if the slot holds that table, compiled
+    /// for it and of its size; one that needs none ignores it.
+    pub fn start_with(
+        &mut self,
+        behavior: BehaviorId,
+        recipe: Option<RecipeKey>,
+        now: BusTime,
+    ) -> Result<(), RejectReason> {
+        self.begin(behavior, recipe, now, false)
+    }
+
+    /// The slot may take a new table now: no behavior that needs a recipe
+    /// is running, so no run's values change under it (D99).
+    pub fn can_load_recipe(&self) -> bool {
+        !(self.is_running() && self.current().is_some_and(|b| b.recipe.is_some()))
+    }
+
+    /// Put `table` in the recipe slot and leave what was there in its
+    /// place, to be freed outside the real-time thread. Check
+    /// [`can_load_recipe`](Self::can_load_recipe) first.
+    pub fn load_recipe(&mut self, table: &mut Option<Box<RecipeTable>>) {
+        std::mem::swap(&mut self.recipe, table);
     }
 
     /// [`start`](Self::start), for a `run` node of the tool. How that
@@ -283,7 +322,7 @@ impl System {
         behavior: BehaviorId,
         now: BusTime,
     ) -> Result<(), RejectReason> {
-        self.begin(behavior, now, true)
+        self.begin(behavior, None, now, true)
     }
 
     /// How the last behavior the tool started here stands: running, or how
@@ -303,18 +342,41 @@ impl System {
     fn begin(
         &mut self,
         behavior: BehaviorId,
+        recipe: Option<RecipeKey>,
         now: BusTime,
         from_tool: bool,
     ) -> Result<(), RejectReason> {
-        if self.behaviors.get(behavior).is_none() {
+        let Some(needs) = self.behaviors.get(behavior).map(|b| b.recipe) else {
             return Err(RejectReason::UnknownTarget);
-        }
+        };
         if self.mode == Mode::Manual {
             return Err(RejectReason::SystemInManual);
         }
         if self.is_running() {
             return Err(RejectReason::Busy);
         }
+        // A behavior that needs a recipe runs the table in the slot, and
+        // only the one the start names (D99).
+        let run_recipe = match needs {
+            None => None,
+            Some(shape) => {
+                let key = recipe.ok_or(RejectReason::NeedsRecipe)?;
+                let loaded = self
+                    .recipe
+                    .as_deref()
+                    .is_some_and(|t| t.key == key && t.behavior == behavior && t.fits(shape));
+                if !loaded {
+                    return Err(RejectReason::RecipeNotLoaded);
+                }
+                Some(key)
+            }
+        };
+        self.run_recipe = run_recipe;
+        self.step = None;
+        self.steps = match run_recipe {
+            Some(_) => self.recipe.as_deref().map_or(0, RecipeTable::steps),
+            None => 0,
+        };
         self.run.start();
         self.from_tool = from_tool;
         self.run_version = self.behaviors.version(behavior);
@@ -431,6 +493,9 @@ impl System {
             events: &mut self.events,
             behavior: self.behavior.unwrap_or(BehaviorId(0)),
             failure: None,
+            // Only a run started on the table reads it.
+            recipe: self.recipe.as_deref().filter(|_| self.run_recipe.is_some()),
+            step: &mut self.step,
         };
         let status = self.run.tick(&behavior.tree, &mut leaves, now);
         let reported = leaves.failure;
@@ -474,6 +539,9 @@ impl System {
         status.started = self.started;
         status.stopped_by = self.stopped_by;
         status.failure = self.failure;
+        status.recipe = self.run_recipe;
+        status.step = self.step;
+        status.steps = self.steps;
         status.version = self.run_version;
         status.nodes = *self.run.statuses();
         status.node_started = *self.run.starts();
@@ -544,6 +612,10 @@ struct SystemLeaves<'a, D> {
     behavior: BehaviorId,
     /// Why a leaf failed in this tick, with its node.
     failure: Option<Failure>,
+    /// The recipe the behavior runs with; `None` for one that takes none.
+    recipe: Option<&'a RecipeTable>,
+    /// The step being run.
+    step: &'a mut Option<u8>,
 }
 
 impl<D: Devices> SystemLeaves<'_, D> {
@@ -572,11 +644,12 @@ impl<D: Devices> SystemLeaves<'_, D> {
         Status::Failure
     }
 
-    /// A `float` parameter's value, or a `choice`'s option. `None`: there
-    /// is no recipe to read, and what needs it fails or does not hold.
-    /// The recipe slot that holds the values comes with Goal 9 step 9.4.
-    fn param(&self, _param: ParamId) -> Option<f32> {
-        None
+    /// A `float` parameter's value, or a `choice`'s option, as of the
+    /// step being run. `None`: there is no value to read, and what needs
+    /// it fails or does not hold.
+    fn param(&self, param: ParamId) -> Option<f32> {
+        let v = self.recipe?.value(param, self.step.unwrap_or(0))?;
+        Some(v as f32).filter(|v| v.is_finite())
     }
 
     /// A threshold or a command's value: written, or a parameter's.
@@ -731,4 +804,24 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
     }
 
     fn halt(&mut self, _: NodeId, _: &Leaf) {}
+
+    /// A `time` parameter: milliseconds in the table.
+    fn time(&mut self, param: ParamId) -> Option<BusDuration> {
+        let ms = self.recipe?.value(param, self.step.unwrap_or(0))?;
+        (ms.is_finite() && ms >= 0.0).then(|| BusDuration::from_millis(ms as u64))
+    }
+
+    fn steps(&mut self) -> Option<u8> {
+        self.recipe.map(RecipeTable::steps)
+    }
+
+    /// A step begins: its values are read from now on, and it is reported.
+    fn step(&mut self, step: u8) {
+        *self.step = Some(step);
+        self.events.push(EventKind::Step {
+            behavior: self.behavior,
+            step,
+            of: self.recipe.map_or(0, RecipeTable::steps),
+        });
+    }
 }

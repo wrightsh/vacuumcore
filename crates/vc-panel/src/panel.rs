@@ -209,6 +209,7 @@ impl Panel {
                         owner: o.owner,
                         behavior: BehaviorId(u8::try_from(b).unwrap_or(u8::MAX)),
                         action,
+                        recipe: None,
                     };
                     OwnerAccess {
                         mode: [Mode::Manual, Mode::Behavior].map(|mode| match o.owner {
@@ -589,6 +590,7 @@ impl Panel {
                                 owner: owner.owner,
                                 behavior,
                                 action: BehaviorAction::Start,
+                                recipe: None,
                             });
                         }
                         let stop_reason = match mine {
@@ -607,6 +609,7 @@ impl Panel {
                                 owner: owner.owner,
                                 behavior: status.behavior.unwrap_or(behavior),
                                 action: BehaviorAction::Stop,
+                                recipe: None,
                             });
                         }
                     });

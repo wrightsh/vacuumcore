@@ -1,5 +1,5 @@
 use vc_api::behavior::{
-    BehaviorAction, BehaviorEvent, BehaviorId, EventKind, Load, Mode, Owner, StopCause,
+    BehaviorAction, BehaviorEvent, BehaviorId, EventKind, Load, Mode, Owner, RecipeKey, StopCause,
 };
 use vc_api::interlock::MAX_INTERLOCKS;
 use vc_api::local::EventSender;
@@ -18,7 +18,7 @@ use vc_device::{
     Valve, ValveCommand, ValveInputs,
 };
 use vc_io::IoBackend;
-use vc_system::{Behavior, Devices, System, Taken, Tool};
+use vc_system::{Devices, System, Taken, Tool};
 
 /// A device state machine.
 enum Machine {
@@ -564,10 +564,7 @@ impl<B: IoBackend> CyclicTask<B> {
             let trees = owner
                 .behaviors
                 .iter()
-                .map(|b| Behavior {
-                    tree: b.tree.clone(),
-                    ignore_device_faults: b.ignore_device_faults,
-                })
+                .map(vc_config::ResolvedBehavior::behavior)
                 .collect();
             system_slots[usize::from(n)] = Some(systems.len());
             system_numbers.push(n);
@@ -966,8 +963,11 @@ impl<B: IoBackend> CyclicTask<B> {
             _ if !exchanging => Some(Err(RejectReason::NotExchanging)),
             Command::System { system, mode } => Some(self.set_mode(system, mode)),
             Command::Behavior {
-                owner, behavior, ..
-            } => Some(self.start_behavior(owner, behavior, now)),
+                owner,
+                behavior,
+                recipe,
+                ..
+            } => Some(self.start_behavior(owner, behavior, recipe, now)),
             Command::SetDigital { signal, mode } => Some(self.set_digital(signal, mode)),
             Command::SetAnalog { signal, value } => Some(self.set_analog(signal, value)),
             Command::Device { device, command } => self
@@ -1020,9 +1020,11 @@ impl<B: IoBackend> CyclicTask<B> {
 
     /// Apply `load` whole, or not at all, and say which in its `result`
     /// (D79). It is refused if it would change a behavior that is
-    /// running, or the states of an owner that is running one. What each
-    /// slot held is left in the load, for its sender to free. Call it
-    /// between two cycles. Never blocks, allocates, or frees.
+    /// running, or the states of an owner that is running one, or the
+    /// recipe slot of a system running a behavior that needs a recipe
+    /// (Goal 9). What each slot held is left in the load, for its sender
+    /// to free. Call it between two cycles. Never blocks, allocates, or
+    /// frees.
     pub fn load(&mut self, load: &mut Load) {
         let states_of = |owner: Owner| load.states.iter().any(|(o, _)| *o == owner);
         let mut refused = None;
@@ -1052,9 +1054,28 @@ impl<B: IoBackend> CyclicTask<B> {
                 None => refused = Some(RejectReason::UnknownTarget),
             }
         }
+        for entry in &load.recipes {
+            match self
+                .system_slots
+                .get(usize::from(entry.system))
+                .copied()
+                .flatten()
+                .and_then(|s| self.systems.get(s))
+                .map(System::can_load_recipe)
+            {
+                Some(true) => {}
+                Some(false) => refused = refused.or(Some(RejectReason::BehaviorRunning)),
+                None => refused = Some(RejectReason::UnknownTarget),
+            }
+        }
         if let Some(reason) = refused {
             load.result = Some(Err(reason));
             return;
+        }
+        for entry in load.recipes.iter_mut() {
+            if let Ok(system) = self.system_mut(entry.system) {
+                system.load_recipe(&mut entry.table);
+            }
         }
         let version = load.version;
         for entry in load.entries.iter_mut() {
@@ -1158,6 +1179,7 @@ impl<B: IoBackend> CyclicTask<B> {
         &mut self,
         owner: Owner,
         behavior: BehaviorId,
+        recipe: Option<RecipeKey>,
         now: BusTime,
     ) -> Result<(), RejectReason> {
         match owner {
@@ -1166,7 +1188,7 @@ impl<B: IoBackend> CyclicTask<B> {
                 .as_mut()
                 .ok_or(RejectReason::UnknownTarget)?
                 .start(behavior, now),
-            Owner::System(system) => self.system_mut(system)?.start(behavior, now),
+            Owner::System(system) => self.system_mut(system)?.start_with(behavior, recipe, now),
         }
     }
 

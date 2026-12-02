@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use vc_api::CommandResult::{Applied, Rejected};
 use vc_api::behavior::{
     Behavior, BehaviorAction, BehaviorId, EventKind, FailReason, Failure, Leaf, Load, LoadEntry,
-    Mode, Owner, OwnerStatus, RunStatus, StateId, StopCause, Tree,
+    Mode, Owner, OwnerStatus, RecipeEntry, RecipeKey, RecipeTable, RunStatus, StateId, StopCause,
+    Tree,
 };
 use vc_api::{
     BusState, Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceStatus,
@@ -317,6 +318,7 @@ impl Rig {
             owner: self.owner_id(owner),
             behavior: self.behavior_id(owner, behavior),
             action: BehaviorAction::Start,
+            recipe: None,
         };
         self.command(command)
     }
@@ -326,6 +328,7 @@ impl Rig {
             owner: self.owner_id(owner),
             behavior: BehaviorId(0),
             action: BehaviorAction::Stop,
+            recipe: None,
         };
         self.command(command)
     }
@@ -567,6 +570,7 @@ fn unknown_systems_and_behaviors_are_refused() {
         owner,
         behavior: BehaviorId(behavior),
         action: BehaviorAction::Start,
+        recipe: None,
     };
     assert_eq!(r.command(start(Owner::System(0), 99)), unknown);
     assert_eq!(r.command(start(Owner::System(9), 0)), unknown);
@@ -1411,11 +1415,13 @@ fn a_behavior_a_person_starts_next_is_not_the_run_nodes() {
             owner: chamber,
             behavior,
             action: BehaviorAction::Stop,
+            recipe: None,
         },
         Command::Behavior {
             owner: chamber,
             behavior,
             action: BehaviorAction::Start,
+            recipe: None,
         },
     ]);
     assert_eq!(r.owner("chamber").run, RunStatus::Running);
@@ -1487,6 +1493,7 @@ fn the_tool_runs_one_behavior_at_a_time() {
         owner: Owner::Tool,
         behavior: BehaviorId(99),
         action: BehaviorAction::Start,
+        recipe: None,
     };
     assert_eq!(r.command(unknown), Rejected(RejectReason::UnknownTarget));
     assert_eq!(r.owner("tool").run, RunStatus::Running);
@@ -1610,6 +1617,7 @@ fn sets(state: u8) -> Option<Box<Behavior>> {
     Some(Box::new(Behavior {
         tree,
         ignore_device_faults: false,
+        recipe: None,
     }))
 }
 
@@ -1623,6 +1631,7 @@ fn load_of(owner: Owner, slot: u8, behavior: Option<Box<Behavior>>, version: u32
         }],
         states: Vec::new(),
         result: None,
+        recipes: Vec::new(),
     }
 }
 
@@ -1681,6 +1690,7 @@ fn a_tree_is_swapped_while_idle_and_refused_while_running() {
         owner: chamber,
         behavior: BehaviorId(behavior),
         action: BehaviorAction::Start,
+        recipe: None,
     };
     assert_eq!(r.command(start(20)), Applied);
     assert_eq!(r.state("chamber"), Some("holding"));
@@ -1709,6 +1719,7 @@ fn a_change_of_states_needs_the_owner_idle_and_forgets_the_state() {
         entries: Vec::new(),
         states: vec![(chamber, count)],
         result: None,
+        recipes: Vec::new(),
     };
     let mut load = states(1);
     r.task.load(&mut load);
@@ -2162,4 +2173,338 @@ fn a_trip_fails_pump_down_while_the_gate_opens() {
     ));
     assert_eq!(r.state("chamber"), None);
     r.settle(GATE, ValveState::Closed);
+}
+
+// Recipes in the cyclic task (Goal 9 step 9.4, D98, D99): a table in the
+// system's slot, a start that names it, its values read step by step.
+
+/// A recipe behavior on the demo chamber: the regulation a run parameter
+/// (D103), and per step a time, an argon flow, and an RF power. Behavior
+/// 0 is `process`, 1 is `other`, of the same shape, and 2 `hold`, which
+/// takes no recipe.
+const RECIPE_CHAMBER: &str = r#"{
+  "states": ["processing", "done"],
+  "behaviors": [
+    { "name": "process",
+      "recipe": {
+        "run": [ { "name": "rf_mode", "type": "choice",
+                   "options": [ { "name": "forward" }, { "name": "load" } ],
+                   "default": "forward" } ],
+        "step": [
+          { "name": "time", "type": "time", "min": 0.1, "max": 60, "default": 1 },
+          { "name": "ar_flow", "type": "float", "unit": "sccm", "min": 5, "max": 150,
+            "default": 50 },
+          { "name": "rf_power", "type": "float", "unit": "W", "min": 10, "max": 600,
+            "default": 100 } ] },
+      "root": { "kind": "sequence", "children": [
+        { "kind": "set_state", "state": "processing" },
+        { "kind": "selector", "children": [
+          { "kind": "sequence", "children": [
+            { "kind": "check", "title": "Load?",
+              "conditions": [ { "param": "rf_mode", "is": "load" } ] },
+            { "kind": "command", "title": "Regulate load",
+              "commands": [ { "device": "rf", "command": "rf.regulate_load" } ] } ] },
+          { "kind": "check", "title": "Forward?",
+            "conditions": [ { "param": "rf_mode", "is": "forward" } ] } ] },
+        { "kind": "command", "title": "Open argon", "commands": [
+          { "device": "v_ar", "command": "valve.open", "until": "open" } ] },
+        { "kind": "steps", "children": [
+          { "kind": "sequence", "children": [
+            { "kind": "command", "title": "Set flow and power", "timeout_ms": 10000,
+              "commands": [
+                { "device": "mfc_ar", "command": "mfc.set_flow",
+                  "value": { "param": "ar_flow" }, "until": "controlling" },
+                { "device": "rf", "command": "rf.set_power",
+                  "value": { "param": "rf_power" } } ] },
+            { "kind": "command", "title": "RF on", "timeout_ms": 5000,
+              "commands": [ { "device": "rf", "command": "rf.on", "until": "on" } ] },
+            { "kind": "wait", "title": "Step time", "ms": { "param": "time" } } ] } ] },
+        { "kind": "command", "title": "Off", "timeout_ms": 10000, "commands": [
+          { "device": "rf", "command": "rf.off", "until": "off" },
+          { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0, "until": "idle" } ] },
+        { "kind": "command", "title": "Close argon", "commands": [
+          { "device": "v_ar", "command": "valve.close", "until": "closed" } ] },
+        { "kind": "set_state", "state": "done" } ] } },
+    { "name": "other",
+      "recipe": {
+        "run": [ { "name": "rf_mode", "type": "choice",
+                   "options": [ { "name": "forward" }, { "name": "load" } ],
+                   "default": "forward" } ],
+        "step": [
+          { "name": "time", "type": "time", "min": 0.1, "max": 60, "default": 1 },
+          { "name": "ar_flow", "type": "float", "min": 5, "max": 150, "default": 50 },
+          { "name": "rf_power", "type": "float", "min": 10, "max": 600, "default": 100 } ] },
+      "root": { "kind": "sequence", "children": [
+        { "kind": "check", "conditions": [ { "param": "rf_mode", "is": "load" } ] },
+        { "kind": "steps", "children": [ { "kind": "sequence", "children": [
+          { "kind": "wait", "ms": { "param": "time" } },
+          { "kind": "command", "commands": [
+            { "device": "mfc_ar", "command": "mfc.set_flow", "value": { "param": "ar_flow" } },
+            { "device": "rf", "command": "rf.set_power", "value": { "param": "rf_power" } } ] }
+          ] } ] } ] } },
+    { "name": "hold", "root": { "kind": "wait", "ms": 600000 } }
+  ]
+}"#;
+
+/// The demo tool with [`RECIPE_CHAMBER`], the chamber in Behavior.
+fn recipes() -> Rig {
+    let mut r = rig_devices(DEMO_DEVICES, RECIPE_CHAMBER, &[DEMO_BEHAVIORS[2]], None);
+    assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
+    r
+}
+
+/// Two steps: 0.3 s of 50 sccm and 100 W, then 0.5 s of 100 sccm and
+/// 200 W. `mode` is 0 for forward, 1 for load.
+fn table(key: u32, behavior: u8, mode: f64) -> Box<RecipeTable> {
+    RecipeTable::new(
+        RecipeKey(key),
+        BehaviorId(behavior),
+        &[mode],
+        &[vec![300.0, 50.0, 100.0], vec![500.0, 100.0, 200.0]],
+    )
+    .expect("a table")
+}
+
+impl Rig {
+    /// Load `table` into the chamber's recipe slot; the load, with what
+    /// the slot held.
+    fn load_recipe(&mut self, table: Option<Box<RecipeTable>>) -> Load {
+        let mut load = Load {
+            version: 1,
+            entries: Vec::new(),
+            states: Vec::new(),
+            recipes: vec![RecipeEntry {
+                system: self.system("chamber"),
+                table,
+            }],
+            result: None,
+        };
+        self.task.load(&mut load);
+        load
+    }
+
+    fn start_recipe(&mut self, behavior: &str, recipe: Option<u32>) -> CommandResult {
+        let behavior = self.behavior_id("chamber", behavior);
+        self.command(Command::Behavior {
+            owner: Owner::System(self.system("chamber")),
+            behavior,
+            action: BehaviorAction::Start,
+            recipe: recipe.map(RecipeKey),
+        })
+    }
+
+    fn mfc_setpoint(&self) -> f32 {
+        match self.snap.devices[self.id("chamber.mfc_ar").index()] {
+            DeviceStatus::Mfc(m) => m.setpoint,
+            other => panic!("not an MFC: {other:?}"),
+        }
+    }
+
+    fn rf(&self) -> vc_device::RfStatus {
+        match self.snap.devices[self.id("chamber.rf").index()] {
+            DeviceStatus::RfGenerator(rf) => rf,
+            other => panic!("not an RF generator: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_recipes_values_reach_the_devices_step_by_step() {
+    let mut r = recipes();
+    let description = r.description.clone();
+    let (mut client, mut core) = vc_api::local::link(description, 4);
+    r.task.set_events(core.take_events().unwrap());
+    assert_eq!(r.load_recipe(Some(table(7, 0, 0.0))).result, Some(Ok(())));
+    assert_eq!(r.start_recipe("process", Some(7)), Applied);
+
+    // Per step: the setpoints seen while it ran, and how many cycles of
+    // 10 ms its wait took.
+    let mut seen: [Vec<(f32, f32)>; 2] = [Vec::new(), Vec::new()];
+    let mut waited = [0u32; 2];
+    for _ in 0..3000 {
+        r.step(&[]);
+        let owner = *r.owner("chamber");
+        if let Some(step) = owner.step {
+            let step = usize::from(step);
+            seen[step].push((r.mfc_setpoint(), r.rf().setpoint));
+            if r.node("chamber", "Step time") == vc_bt::NodeStatus::Running {
+                waited[step] += 1;
+            }
+        }
+        if owner.run != RunStatus::Running {
+            break;
+        }
+    }
+    let owner = *r.owner("chamber");
+    assert_eq!(owner.run, RunStatus::Succeeded, "{:?}", owner.failure);
+    assert_eq!(owner.recipe, Some(RecipeKey(7)));
+    assert_eq!((owner.step, owner.steps), (Some(1), 2));
+    assert_eq!(r.state("chamber"), Some("done"));
+    // Each step's values, once its node had sent them.
+    assert!(seen[0].contains(&(50.0, 100.0)), "{:?}", seen[0]);
+    assert!(seen[1].contains(&(100.0, 200.0)), "{:?}", seen[1]);
+    assert!(
+        !seen[1].contains(&(50.0, 100.0)),
+        "step 1 never reads step 0's"
+    );
+    // A time parameter waits as long as its value: 0.3 s and 0.5 s.
+    assert!((29..=31).contains(&waited[0]), "{waited:?}");
+    assert!((49..=51).contains(&waited[1]), "{waited:?}");
+    // Then the tree switched everything off.
+    assert_eq!(r.mfc_setpoint(), 0.0);
+    assert!(!r.rf().rf_on);
+    assert_eq!(r.valve("chamber.v_ar"), ValveState::Closed);
+
+    // The event ring has each step as it began, once.
+    let steps: Vec<_> = client
+        .events()
+        .filter_map(|e| match e.kind {
+            EventKind::Step { step, of, .. } => Some((step, of)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps, [(0, 2), (1, 2)]);
+}
+
+#[test]
+fn a_choice_takes_its_branch() {
+    for (mode, load) in [(0.0, false), (1.0, true)] {
+        let mut r = recipes();
+        r.load_recipe(Some(table(1, 0, mode)));
+        assert_eq!(r.start_recipe("process", Some(1)), Applied);
+        assert_eq!(r.finish("chamber", 3000), RunStatus::Succeeded);
+        let regulated = r.node("chamber", "Regulate load") == vc_bt::NodeStatus::Success;
+        assert_eq!(regulated, load, "mode {mode}");
+        assert_eq!(r.rf().mode == vc_device::RfMode::Load, load, "mode {mode}");
+    }
+}
+
+#[test]
+fn a_recipe_behavior_starts_only_on_the_table_it_names() {
+    let mut r = recipes();
+    // Nothing in the slot.
+    assert_eq!(
+        r.start_recipe("process", None),
+        Rejected(RejectReason::NeedsRecipe)
+    );
+    assert_eq!(
+        r.start_recipe("process", Some(1)),
+        Rejected(RejectReason::RecipeNotLoaded)
+    );
+    // Another table in it.
+    r.load_recipe(Some(table(2, 0, 0.0)));
+    assert_eq!(
+        r.start_recipe("process", Some(1)),
+        Rejected(RejectReason::RecipeNotLoaded)
+    );
+    // A table compiled for another behavior, or of another size.
+    r.load_recipe(Some(table(3, 1, 0.0)));
+    assert_eq!(
+        r.start_recipe("process", Some(3)),
+        Rejected(RejectReason::RecipeNotLoaded)
+    );
+    let short = RecipeTable::new(RecipeKey(4), BehaviorId(0), &[0.0], &[vec![300.0, 50.0]]);
+    r.load_recipe(short);
+    assert_eq!(
+        r.start_recipe("process", Some(4)),
+        Rejected(RejectReason::RecipeNotLoaded)
+    );
+    assert_eq!(r.owner("chamber").run, RunStatus::Idle, "nothing ran");
+
+    // A behavior that takes no recipe ignores the slot and the key.
+    assert_eq!(r.start_recipe("hold", Some(99)), Applied);
+    assert_eq!(r.owner("chamber").recipe, None);
+}
+
+#[test]
+fn the_slot_is_kept_through_a_run_and_taken_after_it() {
+    let mut r = recipes();
+    r.load_recipe(Some(table(1, 0, 0.0)));
+    assert_eq!(r.start_recipe("process", Some(1)), Applied);
+    r.steps(5);
+    // A save during the run: refused, and what was sent comes back.
+    let mut changed = table(2, 0, 0.0);
+    changed.key = RecipeKey(2);
+    let load = r.load_recipe(Some(changed));
+    assert_eq!(load.result, Some(Err(RejectReason::BehaviorRunning)));
+    assert_eq!(
+        load.recipes[0].table.as_ref().map(|t| t.key),
+        Some(RecipeKey(2))
+    );
+    assert_eq!(r.finish("chamber", 3000), RunStatus::Succeeded);
+    assert_eq!(r.owner("chamber").recipe, Some(RecipeKey(1)));
+
+    // After it, the new table goes in, and the old one comes back to be
+    // freed outside the cycle.
+    let load = r.load_recipe(Some(table(2, 0, 0.0)));
+    assert_eq!(load.result, Some(Ok(())));
+    assert_eq!(
+        load.recipes[0].table.as_ref().map(|t| t.key),
+        Some(RecipeKey(1))
+    );
+    assert_eq!(
+        r.start_recipe("process", Some(1)),
+        Rejected(RejectReason::RecipeNotLoaded)
+    );
+    assert_eq!(r.start_recipe("process", Some(2)), Applied);
+
+    // A behavior that takes no recipe does not hold the slot.
+    let mut r = recipes();
+    assert_eq!(r.start_recipe("hold", None), Applied);
+    assert_eq!(r.load_recipe(Some(table(5, 0, 0.0))).result, Some(Ok(())));
+}
+
+#[test]
+fn all_off_during_a_step_stops_the_run_and_switches_everything_off() {
+    let mut r = recipes();
+    r.load_recipe(Some(table(1, 0, 0.0)));
+    assert_eq!(r.start_recipe("process", Some(1)), Applied);
+    for _ in 0..3000 {
+        r.step(&[]);
+        if r.rf().rf_on && r.owner("chamber").step == Some(0) {
+            break;
+        }
+    }
+    assert!(r.rf().rf_on, "RF came on in step 0");
+    assert_eq!(r.command(Command::AllOff), Applied);
+    let owner = *r.owner("chamber");
+    assert_eq!(owner.run, RunStatus::Stopped);
+    assert_eq!(owner.stopped_by, Some(StopCause::AllOff));
+    assert_eq!(owner.mode, Mode::Manual);
+    r.steps(100);
+    assert!(!r.rf().rf_on);
+    assert_eq!(r.mfc_setpoint(), 0.0);
+    assert_eq!(r.valve("chamber.v_ar"), ValveState::Closed);
+    // The table stays in the slot, and nothing restarts.
+    r.steps(100);
+    assert_eq!(r.owner("chamber").run, RunStatus::Stopped);
+    assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
+    assert_eq!(r.start_recipe("process", Some(1)), Applied);
+}
+
+#[test]
+fn a_lost_bus_during_a_step_stops_the_run() {
+    let mut r = recipes();
+    r.load_recipe(Some(table(1, 0, 0.0)));
+    assert_eq!(r.start_recipe("process", Some(1)), Applied);
+    for _ in 0..3000 {
+        r.step(&[]);
+        if r.owner("chamber").step == Some(1) {
+            break;
+        }
+    }
+    assert_eq!(r.owner("chamber").step, Some(1));
+    r.plugged.store(false, Ordering::Relaxed);
+    r.steps(BUS_LOSS_CYCLES);
+    let owner = *r.owner("chamber");
+    assert_eq!(owner.run, RunStatus::Stopped);
+    assert_eq!(owner.stopped_by, Some(StopCause::BusLost));
+    assert_eq!(owner.mode, Mode::Manual);
+    r.plugged.store(true, Ordering::Relaxed);
+    r.steps(200);
+    assert_eq!(
+        r.owner("chamber").run,
+        RunStatus::Stopped,
+        "nothing restarts"
+    );
 }

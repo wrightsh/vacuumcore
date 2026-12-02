@@ -128,6 +128,7 @@ impl Rig {
             owner: id,
             behavior: BehaviorId(u8::try_from(b).unwrap()),
             action: BehaviorAction::Start,
+            recipe: None,
         }
     }
 
@@ -136,6 +137,7 @@ impl Rig {
             owner: self.owner(owner).1,
             behavior: BehaviorId(0),
             action: BehaviorAction::Stop,
+            recipe: None,
         }
     }
 
@@ -243,6 +245,7 @@ fn the_new_commands_need_service_and_say_so() {
         owner: Owner::System(0),
         behavior: BehaviorId(99),
         action: BehaviorAction::Start,
+        recipe: None,
     };
     assert_eq!(
         r.gateway.check(&admin(), None, &unknown),
