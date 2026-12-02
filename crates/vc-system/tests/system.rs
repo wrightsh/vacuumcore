@@ -2,8 +2,8 @@
 //! variables.
 
 use vc_api::behavior::{
-    BehaviorId, Condition, FailReason, Leaf, MAX_COMMANDS, Mode, NodeCommand, OwnerStatus,
-    RunStatus, StateId, StopCause, Tree,
+    BehaviorId, Condition, FailReason, Leaf, MAX_COMMANDS, Mode, NodeCommand, OwnerStatus, ParamId,
+    RunStatus, StateId, StopCause, Time, Tree, Value,
 };
 use vc_api::{ConditionState, DeviceCommand, DeviceId, DeviceStatus, RejectReason, SignalId};
 use vc_bt::Spec;
@@ -97,12 +97,13 @@ fn open(devices: &[u16], timeout_ms: Option<u64>) -> Spec<Leaf, Condition> {
         *slot = Some(NodeCommand {
             device: DeviceId(*device),
             command: DeviceCommand::Open,
+            param: None,
             until: Some(ConditionState::Open),
         });
     }
     Spec::Leaf(Leaf::Command {
         commands,
-        timeout: timeout_ms.map(BusDuration::from_millis),
+        timeout: timeout_ms.map(|ms| BusDuration::from_millis(ms).into()),
     })
 }
 
@@ -126,7 +127,7 @@ fn system() -> System {
             signal: SignalId(0),
             on: true,
         }],
-        timeout: Some(BusDuration::from_millis(30)),
+        timeout: Some(BusDuration::from_millis(30).into()),
     };
     System::new(
         &[DeviceId(0), DeviceId(1)],
@@ -405,4 +406,65 @@ fn a_command_nodes_timeout_and_a_wait_for_an_input() {
         cycle(&mut system, &mut bench, 120).run,
         RunStatus::Succeeded
     );
+}
+
+/// Until a recipe can be loaded (Goal 9 step 9.4), a parameter has no
+/// value, and each place that reads one fails safe: a command node sends
+/// nothing, a condition does not hold, a wait and a timeout fail.
+#[test]
+fn a_parameter_with_no_recipe_sends_nothing_and_holds_nothing() {
+    let mut commands = [None; MAX_COMMANDS];
+    commands[0] = Some(NodeCommand {
+        device: DeviceId(0),
+        command: DeviceCommand::Open,
+        param: None,
+        until: None,
+    });
+    commands[1] = Some(NodeCommand {
+        device: DeviceId(1),
+        command: DeviceCommand::SetFlow(0.0),
+        param: Some(ParamId(0)),
+        until: None,
+    });
+    let with_param = Spec::Leaf(Leaf::Command {
+        commands,
+        timeout: None,
+    });
+    let mut fixed = [None; MAX_COMMANDS];
+    fixed[0] = commands[0];
+    let timeout = Spec::Leaf(Leaf::Command {
+        commands: fixed,
+        timeout: Some(Time::Param(ParamId(1))),
+    });
+    let check = |condition| Spec::Check(vec![condition]);
+    let behaviors = vec![
+        behavior(with_param, false),
+        behavior(timeout, false),
+        behavior(
+            check(Condition::Param {
+                param: ParamId(2),
+                is: 0,
+            }),
+            false,
+        ),
+        behavior(
+            check(Condition::Pressure {
+                device: DeviceId(0),
+                above: None,
+                below: Some(Value::Param(ParamId(0))),
+            }),
+            false,
+        ),
+        behavior(Spec::Wait(Time::Param(ParamId(1))), false),
+    ];
+    let mut system = System::new(&[DeviceId(0), DeviceId(1)], 2, behaviors);
+    system.set_mode(Mode::Behavior, NO_OVERRIDE).unwrap();
+    for n in 0..5 {
+        let mut bench = Bench::default();
+        system.start(BehaviorId(n), ms(0)).unwrap();
+        let status = cycle(&mut system, &mut bench, 0);
+        assert_eq!(status.run, RunStatus::Failed, "behavior {n}");
+        assert_eq!(bench.open, [false, false], "behavior {n} moved nothing");
+        assert_eq!(bench.taken, [None, None], "behavior {n} sent nothing");
+    }
 }

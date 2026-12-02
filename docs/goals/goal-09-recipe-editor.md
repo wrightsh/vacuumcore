@@ -1,7 +1,7 @@
 # Goal 9 — Recipe editor
 
 Status: current, started with Goal 8's step 8.8 still open; steps 9.1,
-9.2, and 9.2a done. Written
+9.2, 9.2a, and 9.3 done. Written
 2026-12-01 (D96 to D102; D103 after it), from the user's description of how recipes are
 to work. The design was gone through with the user the same day; the
 table under "Settled in step 9.1" says which decision holds each choice.
@@ -88,7 +88,7 @@ crates/vc-api           + the value range of a command per kind; parameter
                           recipe table; OwnerStatus: recipe and step;
                           events: step started; registry ids recipe.save
                           and recipe.delete; Target::Recipe
-crates/vc-bt            + the steps node
+crates/vc-bt            + the steps node; a time that is a parameter
 crates/vc-config        + the shape in behavior files, parameter references,
                           the param condition: parse, check, compile;
                           recipe files: parse, check, compile to a table
@@ -154,8 +154,8 @@ configs/bench-behaviors, configs/bench-recipes   the bench's
 | `name` | required | Lower case, digits, underscores; unique in the shape. This is what trees and recipe files use |
 | `title` | optional | The row's label on screen; the name otherwise |
 | `type` | required | `float`, `time`, or `choice` |
-| `unit` | `float` only, optional | Shown beside the row. Where the parameter is a gauge threshold it must be the gauge's unit |
-| `min`, `max` | required for `float` and `time` | The limits a recipe's value must be within. A time's are in seconds |
+| `unit` | `float` only, optional | Shown beside the row. Where the parameter is a gauge threshold it must be the gauge's unit. Where it is a command's value and both give a unit, they must be the same |
+| `min`, `max` | required for `float` and `time` | The limits a recipe's value must be within. A time's are in seconds, and its `min` at least one cycle |
 | `options` | `choice` only, 2 to 8 | Each a `name` and an optional `title` |
 | `default` | required | What a new recipe starts with, and what an "ask at run" cell runs with in this goal. Within the limits |
 
@@ -243,7 +243,15 @@ Goal 7, for: a `param` that the shape does not have; one of the wrong
 type for its place; a step parameter read outside the `steps` node; a
 parameter no node reads; a `param` condition naming an option the choice
 does not have; a shape on a tool behavior; a default outside the limits;
-`min` above `max`; more than the fixed numbers below.
+`min` above `max`; more than the fixed numbers below; a `steps` node in
+a behavior whose shape has no step parameters, or a second one; a shape
+with step parameters and no `steps` node; a unit that does not match the
+device's, as above.
+
+Until a recipe can be loaded (step 9.4), a parameter has no value, and
+each place that reads one fails safe: a `command` node with one sends
+none of its commands and fails, a condition that reads one does not hold,
+and a `wait` or a timeout that is one fails its node.
 
 ### The steps node
 
@@ -550,13 +558,25 @@ that a recipe value outside the new device's range is refused.
   Simulated, it reaches 0.1 Torr in about 15 s and settles near
   0.03 Torr. Three new tests; `cargo xtask ci` passes. The user looked
   at the drawing and accepted it.
-- [ ] **9.3 Shapes and parameters in behavior files.** The value ranges
+- [x] **9.3 Shapes and parameters in behavior files.** The value ranges
   in `vc-api`; the shape, `param`, and the `param` condition in
-  `vc-config`; the effective range.
+  `vc-config`; the effective range; and the `steps` node in the engine,
+  moved here from 9.4 because the step-parameter rules need it.
   *Check:* the behavior-file tests.
-- [ ] **9.4 The engine and the cyclic task.** The `steps` node; the
-  recipe table and slot; the load ring; start with a recipe; the step in
-  the snapshot and on the event ring.
+  *Result (2026-12-01):* `vc-bt` has the `steps` node, and a wait or
+  timeout can be a parameter (`Time`, `ParamId`), looked up through the
+  caller's `Leaves`. `vc-api` has `DeviceKind::value_places`, a `Value`
+  for thresholds, a parameter on a node's command, the `param`
+  condition, and each parameter's name and options for clients;
+  `vc-config` gives each place its range on a device
+  (`ResolvedDevice::value_range`) and checks the shape and the tree
+  against each other, with the effective range and the bindings in
+  `ResolvedBehavior::recipe`. `vc-system` reads no value yet, so a
+  parameter fails safe. The Behaviors tab shows a parameter by name and
+  keeps it through a save. Tests: 24 for shapes and parameters, 6 for
+  the engine, 1 for the system. `cargo xtask ci` passes.
+- [ ] **9.4 The cyclic task.** The recipe table and slot; the load ring;
+  start with a recipe; the step in the snapshot and on the event ring.
   *Check:* the engine and cyclic-task tests, `no_alloc` included.
 - [ ] **9.5 Recipe files and the gateway.** Parse, check, compile;
   `--recipes`; the library; the registry ids; the log entries.

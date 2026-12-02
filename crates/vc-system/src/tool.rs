@@ -262,10 +262,12 @@ impl Leaves<Leaf, Condition> for ToolLeaves<'_> {
             Condition::SystemState { system, state } => self
                 .system(system)
                 .is_some_and(|s| s.state() == Some(state)),
-            // The tool reads system states, never a device or a signal.
-            Condition::State { .. } | Condition::Pressure { .. } | Condition::Signal { .. } => {
-                false
-            }
+            // The tool reads system states, never a device or a signal,
+            // and has no recipe (D97).
+            Condition::State { .. }
+            | Condition::Pressure { .. }
+            | Condition::Signal { .. }
+            | Condition::Param { .. } => false,
         }
     }
 

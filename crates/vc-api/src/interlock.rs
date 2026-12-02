@@ -63,6 +63,29 @@ impl Trip {
     }
 }
 
+/// Where a tree reads a number from a recipe on a device (Goal 9, D96):
+/// what bounds a parameter bound there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ValuePlace {
+    /// The value of a command that takes one (any value of its variant).
+    Command(DeviceCommand),
+    /// A gauge threshold, `below` or `above`, in the gauge's unit.
+    Threshold,
+}
+
+impl ValuePlace {
+    /// The same place: for a command, the same variant whatever the value.
+    pub fn same(self, other: ValuePlace) -> bool {
+        match (self, other) {
+            (ValuePlace::Command(a), ValuePlace::Command(b)) => {
+                std::mem::discriminant(&a) == std::mem::discriminant(&b)
+            }
+            (ValuePlace::Threshold, ValuePlace::Threshold) => true,
+            _ => false,
+        }
+    }
+}
+
 /// A settled device state that an interlock's condition can require.
 /// Moving states (opening, accelerating, …) and faults cannot be named.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -262,6 +285,20 @@ impl DeviceKind {
             .find(|s| s.name() == name)
     }
 
+    /// Where a tree can read a number from a recipe on a device of this
+    /// kind (Goal 9, D96): the value of each command that takes one, and a
+    /// gauge's thresholds. The device file gives each place its range on
+    /// a given device. A value command comes with a placeholder value.
+    pub fn value_places(self) -> &'static [ValuePlace] {
+        use DeviceCommand as C;
+        match self {
+            DeviceKind::Mfc => &[ValuePlace::Command(C::SetFlow(0.0))],
+            DeviceKind::RfGenerator => &[ValuePlace::Command(C::SetPower(0.0))],
+            DeviceKind::Gauge => &[ValuePlace::Threshold],
+            DeviceKind::Valve | DeviceKind::TwoPosition | DeviceKind::TurboPump => &[],
+        }
+    }
+
     /// This kind's command whose registry id is `id`, such as `valve.open`.
     /// A value command comes back with a placeholder value.
     pub fn command_with_id(self, id: &str) -> Option<DeviceCommand> {
@@ -310,6 +347,29 @@ mod tests {
         assert_eq!(interlockable_ids(DeviceKind::TurboPump), ["turbo.start"]);
         assert_eq!(interlockable_ids(DeviceKind::RfGenerator), ["rf.on"]);
         assert!(interlockable_ids(DeviceKind::Gauge).is_empty());
+    }
+
+    /// Every command that takes a value is a place a recipe can fill,
+    /// and only gauges have thresholds (Goal 9, D96). A new kind with a
+    /// value command must list it.
+    #[test]
+    fn every_value_command_is_a_value_place() {
+        for kind in KINDS {
+            let places = kind.value_places();
+            for command in kind.commands() {
+                let place = ValuePlace::Command(*command);
+                assert_eq!(
+                    command.value().is_some(),
+                    places.iter().any(|p| p.same(place)),
+                    "{kind:?} {command:?}"
+                );
+            }
+            assert_eq!(
+                places.contains(&ValuePlace::Threshold),
+                kind == DeviceKind::Gauge,
+                "{kind:?}"
+            );
+        }
     }
 
     #[test]

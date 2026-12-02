@@ -1,9 +1,9 @@
 //! Running a tree: tick, halt, and the status of each node.
 
-use vc_device::BusTime;
+use vc_device::{BusDuration, BusTime};
 
 use crate::MAX_NODES;
-use crate::tree::{Kind, NodeId, Tree};
+use crate::tree::{Kind, NodeId, ParamId, Time, Tree};
 
 /// What a node, or a whole tree, returns on a tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +67,29 @@ pub trait Leaves<L, C> {
     /// Leaf `node` was Running and will not be ticked again: the behavior
     /// was stopped, or a `parallel` node above it failed.
     fn halt(&mut self, node: NodeId, leaf: &L);
+
+    /// The value of a time parameter. `None` when there is none to read:
+    /// the node that needs it fails. A caller with no recipes keeps this.
+    fn time(&mut self, _param: ParamId) -> Option<BusDuration> {
+        None
+    }
+
+    /// How many steps the recipe has. `None` or 0: a `steps` node fails.
+    fn steps(&mut self) -> Option<u8> {
+        None
+    }
+
+    /// Step `step` (from 0) is about to be ticked: step parameters read
+    /// from now on are this step's.
+    fn step(&mut self, _step: u8) {}
+}
+
+/// `time` as a duration: fixed, or the caller's parameter.
+fn resolve<L, C>(time: Time, leaves: &mut impl Leaves<L, C>) -> Option<BusDuration> {
+    match time {
+        Time::Fixed(duration) => Some(duration),
+        Time::Param(param) => leaves.time(param),
+    }
 }
 
 /// One execution of a tree. It is of fixed size and holds no reference to
@@ -81,7 +104,8 @@ pub trait Leaves<L, C> {
 pub struct Run {
     status: [NodeStatus; MAX_NODES],
     /// Per node, by kind: the running child of a sequence or selector, the
-    /// finished rounds of a repeat, the ticks of a leaf.
+    /// finished rounds of a repeat, the finished steps of a `steps` node,
+    /// the ticks of a leaf.
     count: [u32; MAX_NODES],
     /// Per node: the bus time it was last entered.
     started: [BusTime; MAX_NODES],
@@ -267,6 +291,27 @@ impl Run {
                     status => status,
                 }
             }
+            Kind::Steps => match leaves.steps() {
+                None | Some(0) => Status::Failure,
+                Some(steps) => {
+                    origin = false;
+                    // At most 255 steps: the count fits.
+                    let step = self.count[n].min(u32::from(u8::MAX)) as u8;
+                    leaves.step(step);
+                    match self.node(tree, leaves, n + 1, now) {
+                        Status::Success => {
+                            self.count[n] = self.count[n].saturating_add(1);
+                            if self.count[n] >= u32::from(steps) {
+                                Status::Success
+                            } else {
+                                // The next step starts on the next tick.
+                                Status::Running
+                            }
+                        }
+                        status => status,
+                    }
+                }
+            },
             Kind::Invert => match self.node(tree, leaves, n + 1, now) {
                 Status::Success => Status::Failure,
                 Status::Failure => {
@@ -277,13 +322,11 @@ impl Run {
             },
             Kind::Success => Status::Success,
             Kind::Failure => Status::Failure,
-            Kind::Wait(duration) => {
-                if now.since(self.started[n]) >= duration {
-                    Status::Success
-                } else {
-                    Status::Running
-                }
-            }
+            Kind::Wait(time) => match resolve(time, leaves) {
+                None => Status::Failure,
+                Some(duration) if now.since(self.started[n]) >= duration => Status::Success,
+                Some(_) => Status::Running,
+            },
             Kind::Check { first, len } => {
                 if all_hold(tree, leaves, first, len) {
                     Status::Success
@@ -296,9 +339,16 @@ impl Run {
                 len,
                 timeout,
             } => {
-                if all_hold(tree, leaves, first, len) {
+                // A timeout that cannot be read fails the node at once.
+                let timeout = timeout.map(|t| resolve(t, leaves));
+                if timeout == Some(None) {
+                    Status::Failure
+                } else if all_hold(tree, leaves, first, len) {
                     Status::Success
-                } else if timeout.is_some_and(|t| now.since(self.started[n]) >= t) {
+                } else if timeout
+                    .flatten()
+                    .is_some_and(|t| now.since(self.started[n]) >= t)
+                {
                     Status::Failure
                 } else {
                     Status::Running

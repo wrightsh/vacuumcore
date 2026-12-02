@@ -6,7 +6,7 @@
 
 use eframe::egui::{self, Checkbox, ComboBox, DragValue, RichText, TextEdit, Ui};
 use vc_api::{DeviceCommand, DeviceKind, Direction, IoDescription, SignalKind};
-use vc_config::{BehaviorDef, CommandDef, ConditionDef, NodeDef};
+use vc_config::{BehaviorDef, CommandDef, ConditionDef, NodeDef, Number};
 use vc_theme::Theme;
 
 use crate::editor::{
@@ -409,10 +409,10 @@ fn node_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices,
                 }
             }
             "wait" => {
-                let ms = node.ms.get_or_insert(1000);
+                let ms = node.ms.get_or_insert(Number::Value(1000));
                 ui.horizontal(|ui| {
                     let label = ui.label("Milliseconds");
-                    number_field(ui, ms, |d| d.range(0..=u32::MAX as u64)).labelled_by(label.id);
+                    number_or_param(ui, ms, |d| d.range(0..=u32::MAX as u64)).labelled_by(label.id);
                 });
             }
             "set_state" => {
@@ -458,15 +458,29 @@ fn number_field<N: egui::emath::Numeric>(
     response
 }
 
+/// A number that can be a recipe parameter (Goal 9): a number field, or
+/// the parameter's name. Choosing a parameter here comes with step 9.8;
+/// one written in the file is shown and kept.
+fn number_or_param<N: egui::emath::Numeric>(
+    ui: &mut Ui,
+    value: &mut Number<N>,
+    shape: impl FnOnce(DragValue<'_>) -> DragValue<'_>,
+) -> egui::Response {
+    match value {
+        Number::Value(v) => number_field(ui, v, shape),
+        Number::Param { param } => ui.label(format!("Parameter {param}")),
+    }
+}
+
 fn timeout(ui: &mut Ui, node: &mut NodeDef) {
     let mut on = node.timeout_ms.is_some();
     if ui.add(Checkbox::new(&mut on, "Timeout")).changed() {
-        node.timeout_ms = on.then_some(10_000);
+        node.timeout_ms = on.then_some(Number::Value(10_000));
     }
     if let Some(ms) = node.timeout_ms.as_mut() {
         ui.horizontal(|ui| {
             ui.label("Timeout ms");
-            number_field(ui, ms, |d| d.range(1..=u32::MAX as u64));
+            number_or_param(ui, ms, |d| d.range(1..=u32::MAX as u64));
         });
     }
 }
@@ -504,7 +518,7 @@ fn set_device(c: &mut ConditionDef, d: &Device) {
         ..ConditionDef::default()
     };
     if d.kind == DeviceKind::Gauge {
-        c.below = Some(1.0);
+        c.below = Some(Number::Value(1.0));
     } else {
         c.state = d
             .kind
@@ -540,6 +554,13 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices) {
                     ui.selectable_value(&mut c.state, Some(s.clone()), s);
                 }
             });
+        return;
+    }
+    // A recipe's choice (Goal 9): shown, and kept as written; choosing one
+    // here comes with step 9.8.
+    if let Some(param) = &c.param {
+        let is = c.is.as_deref().unwrap_or("?");
+        ui.label(format!("Parameter {param} is {is}"));
         return;
     }
     // A device or a digital input.
@@ -593,10 +614,10 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices) {
             let mut on = side.is_some();
             ui.horizontal(|ui| {
                 if ui.add(Checkbox::new(&mut on, label)).changed() {
-                    *side = on.then_some(1.0);
+                    *side = on.then_some(Number::Value(1.0));
                 }
                 if let Some(v) = side.as_mut() {
-                    number_field(ui, v, |d| d.speed(0.01));
+                    number_or_param(ui, v, |d| d.speed(0.01));
                 }
             });
         }
@@ -657,7 +678,9 @@ fn set_command_device(c: &mut CommandDef, d: &Device) {
     c.command = first
         .and_then(|cmd| command_id(d.kind, cmd))
         .map(str::to_owned);
-    c.value = first.and_then(DeviceCommand::value).map(|_| 0.0);
+    c.value = first
+        .and_then(DeviceCommand::value)
+        .map(|_| Number::Value(0.0));
     c.until = None;
 }
 
@@ -689,14 +712,16 @@ fn command(ui: &mut Ui, c: &mut CommandDef, choices: &Choices) {
                     .clicked()
                 {
                     c.command = Some(id.to_owned());
-                    c.value = cmd.value().map(|_| c.value.unwrap_or(0.0));
+                    c.value = cmd
+                        .value()
+                        .map(|_| c.value.clone().unwrap_or(Number::Value(0.0)));
                 }
             }
         });
     if let Some(v) = c.value.as_mut() {
         ui.horizontal(|ui| {
             ui.label("Value");
-            number_field(ui, v, |d| d.speed(0.1));
+            number_or_param(ui, v, |d| d.speed(0.1));
         });
     }
     ComboBox::from_label("Until")
