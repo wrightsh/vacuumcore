@@ -345,11 +345,16 @@ fn shape(at: &str, s: RawShape, grid: Cell) -> Result<Shape, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Catalogue, DEMO_BUS, DEMO_DEVICES, DEMO_LAYOUT, resolve, resolve_devices};
+    use crate::{
+        Catalogue, DEMO_BUS, DEMO_DEVICES, DEMO_LAYOUT, TWO_SYSTEM_DEVICES, TWO_SYSTEM_LAYOUT,
+        resolve, resolve_devices,
+    };
 
+    /// The two-system fixture (the demo tool before Goal 9, D102): most of
+    /// these tests are about one system's canvas beside another's.
     fn demo() -> ResolvedDevices {
         let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
-        resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap()
+        resolve_devices("devices.toml", TWO_SYSTEM_DEVICES, &bus).unwrap()
     }
 
     fn problem(text: &str) -> String {
@@ -383,19 +388,25 @@ mod tests {
 
     #[test]
     fn the_demo_layout_places_every_device() {
-        let devices = demo();
+        let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
+        let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
         let layout = resolve_layout("layout.toml", DEMO_LAYOUT, &devices).unwrap();
         assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
-        assert_eq!(layout.systems.len(), 2);
+        // One system (D102), with the gas lines beside the chamber.
+        assert_eq!(layout.systems.len(), 1);
         for (system, drawn) in devices.systems.iter().zip(&layout.systems) {
             let mut placed: Vec<usize> = drawn.devices.iter().map(|p| p.device).collect();
             placed.sort_unstable();
             assert_eq!(placed, system.devices);
             assert!(!drawn.shapes.is_empty());
         }
-        assert_eq!(layout.systems[0].grid, [24, 22]);
-        assert_eq!(layout.systems[0].devices[1].rotate, 90);
-        assert_eq!(layout.systems[0].devices[0].value, ValueSide::Right);
+        assert_eq!(layout.systems[0].grid, [32, 31]);
+        // In file order: the argon MFC first, its reading below it; the
+        // vent valve sixth, turned to its vertical line.
+        let drawn = &layout.systems[0].devices;
+        assert_eq!(drawn[0].value, ValueSide::Below);
+        assert_eq!(drawn[1].value, ValueSide::Right, "the default");
+        assert_eq!(drawn[5].rotate, 90);
     }
 
     #[test]
@@ -462,7 +473,7 @@ mod tests {
         let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
         // Its interlock's gauge is then in another system, so it needs
         // the gauge's full name.
-        let moved = DEMO_DEVICES
+        let moved = TWO_SYSTEM_DEVICES
             .replacen(
                 "name = \"v_gate\"\nsystem = \"chamber\"",
                 "name = \"v_gate\"\nsystem = \"gasbox\"",
@@ -474,7 +485,7 @@ mod tests {
                 1,
             );
         let devices = resolve_devices("devices.toml", &moved, &bus).unwrap();
-        let layout = resolve_layout("layout.toml", DEMO_LAYOUT, &devices).unwrap();
+        let layout = resolve_layout("layout.toml", TWO_SYSTEM_LAYOUT, &devices).unwrap();
         assert_eq!(layout.systems[0].devices.len(), 7);
         assert_eq!(
             layout.systems[1].devices.len(),

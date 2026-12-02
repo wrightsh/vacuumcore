@@ -88,7 +88,7 @@ fn rig_with(devices: &str) -> Rig {
     // startup, so `closed` does not hold until then. The snapshot before
     // the first cycle shows every valve closed, so step first.
     r.steps(2);
-    for name in ["gasbox.v_o2", "gasbox.v_h2"] {
+    for name in ["chamber.v_o2", "chamber.v_h2"] {
         r.settle(name, ValveState::Closed);
     }
     r
@@ -216,28 +216,28 @@ const INTERLOCKED: CommandResult = Rejected(RejectReason::Interlocked);
 #[test]
 fn oxygen_does_not_open_while_hydrogen_is_open() {
     let mut r = rig();
-    assert_eq!(r.unmet("gasbox.v_o2"), 0, "hydrogen closed");
-    assert_eq!(r.unmet("gasbox.v_h2"), 0, "oxygen closed");
+    assert_eq!(r.unmet("chamber.v_o2"), 0, "hydrogen closed");
+    assert_eq!(r.unmet("chamber.v_h2"), 0, "oxygen closed");
 
-    assert_eq!(r.one("gasbox.v_h2", DeviceCommand::Open), Applied);
-    assert_eq!(r.valve("gasbox.v_h2"), ValveState::Opening);
-    assert_eq!(r.unmet("gasbox.v_o2"), 0b1, "not closed while opening");
-    r.settle("gasbox.v_h2", ValveState::Open);
+    assert_eq!(r.one("chamber.v_h2", DeviceCommand::Open), Applied);
+    assert_eq!(r.valve("chamber.v_h2"), ValveState::Opening);
+    assert_eq!(r.unmet("chamber.v_o2"), 0b1, "not closed while opening");
+    r.settle("chamber.v_h2", ValveState::Open);
 
     let before = r.snap.rejected_commands;
-    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Open), INTERLOCKED);
+    assert_eq!(r.one("chamber.v_o2", DeviceCommand::Open), INTERLOCKED);
     assert_eq!(r.snap.rejected_commands, before + 1);
     r.steps(3);
-    assert_eq!(r.valve("gasbox.v_o2"), ValveState::Closed, "never moved");
+    assert_eq!(r.valve("chamber.v_o2"), ValveState::Closed, "never moved");
     // Closing is not interlocked here, and unblocks oxygen once closed.
-    assert_eq!(r.one("gasbox.v_h2", DeviceCommand::Close), Applied);
-    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Open), INTERLOCKED);
-    r.settle("gasbox.v_h2", ValveState::Closed);
-    assert_eq!(r.unmet("gasbox.v_o2"), 0);
-    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Open), Applied);
+    assert_eq!(r.one("chamber.v_h2", DeviceCommand::Close), Applied);
+    assert_eq!(r.one("chamber.v_o2", DeviceCommand::Open), INTERLOCKED);
+    r.settle("chamber.v_h2", ValveState::Closed);
+    assert_eq!(r.unmet("chamber.v_o2"), 0);
+    assert_eq!(r.one("chamber.v_o2", DeviceCommand::Open), Applied);
     // And now the other way round.
-    assert_eq!(r.unmet("gasbox.v_h2"), 0b1);
-    assert_eq!(r.one("gasbox.v_h2", DeviceCommand::Open), INTERLOCKED);
+    assert_eq!(r.unmet("chamber.v_h2"), 0b1);
+    assert_eq!(r.one("chamber.v_h2", DeviceCommand::Open), INTERLOCKED);
 }
 
 /// Both Opens arrive in one cycle, in either order: the valve that steps
@@ -245,8 +245,8 @@ fn oxygen_does_not_open_while_hydrogen_is_open() {
 #[test]
 fn two_opens_in_one_cycle_cannot_both_pass() {
     for order in [
-        ["gasbox.v_o2", "gasbox.v_h2"],
-        ["gasbox.v_h2", "gasbox.v_o2"],
+        ["chamber.v_o2", "chamber.v_h2"],
+        ["chamber.v_h2", "chamber.v_o2"],
     ] {
         let mut r = rig();
         let got = r.send(&[
@@ -259,12 +259,12 @@ fn two_opens_in_one_cycle_cannot_both_pass() {
             .filter(|(_, result)| **result == Applied)
             .map(|(name, _)| *name)
             .collect();
-        assert_eq!(applied, ["gasbox.v_o2"], "{order:?}: {got:?}");
+        assert_eq!(applied, ["chamber.v_o2"], "{order:?}: {got:?}");
         assert!(got.contains(&INTERLOCKED), "{order:?}: {got:?}");
-        assert_eq!(r.valve("gasbox.v_o2"), ValveState::Opening);
-        assert_eq!(r.valve("gasbox.v_h2"), ValveState::Closed);
-        r.settle("gasbox.v_o2", ValveState::Open);
-        assert_eq!(r.valve("gasbox.v_h2"), ValveState::Closed);
+        assert_eq!(r.valve("chamber.v_o2"), ValveState::Opening);
+        assert_eq!(r.valve("chamber.v_h2"), ValveState::Closed);
+        r.settle("chamber.v_o2", ValveState::Open);
+        assert_eq!(r.valve("chamber.v_h2"), ValveState::Closed);
     }
 }
 
@@ -326,7 +326,7 @@ fn a_valve_with_no_switches_is_not_closed_until_its_travel_time_has_passed() {
     let o2 = description
         .devices
         .iter()
-        .position(|d| d.name == "gasbox.v_o2")
+        .position(|d| d.name == "chamber.v_o2")
         .unwrap();
     task.step([], CycleStats::default(), &mut snap, &mut vc_api::Discard);
     assert_eq!(snap.interlocks[o2].unmet, 0b1, "hydrogen still closing");
@@ -343,11 +343,11 @@ fn a_lost_bus_fails_every_condition() {
     r.plugged.store(false, Ordering::Relaxed);
     r.steps(5);
     assert_eq!(r.unmet("chamber.v_gate"), 0b11);
-    assert_eq!(r.unmet("gasbox.v_o2"), 0b1);
-    assert_eq!(r.unmet("gasbox.v_h2"), 0b1);
+    assert_eq!(r.unmet("chamber.v_o2"), 0b1);
+    assert_eq!(r.unmet("chamber.v_h2"), 0b1);
 
     assert_eq!(
-        r.one("gasbox.v_o2", DeviceCommand::Open),
+        r.one("chamber.v_o2", DeviceCommand::Open),
         Rejected(RejectReason::NotExchanging)
     );
 
@@ -356,24 +356,24 @@ fn a_lost_bus_fails_every_condition() {
     // and oxygen stays blocked until then.
     r.plugged.store(true, Ordering::Relaxed);
     r.steps(2);
-    assert_eq!(r.valve("gasbox.v_h2"), ValveState::Fault);
+    assert_eq!(r.valve("chamber.v_h2"), ValveState::Fault);
     assert_eq!(
         r.unmet("chamber.v_gate"),
         0,
         "the gauge and the input are back"
     );
     assert_eq!(
-        r.unmet("gasbox.v_o2"),
+        r.unmet("chamber.v_o2"),
         0b1,
         "hydrogen in fault is not closed"
     );
-    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Open), INTERLOCKED);
-    assert_eq!(r.one("gasbox.v_h2", DeviceCommand::Reset), Applied);
-    r.settle("gasbox.v_h2", ValveState::Closed);
-    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Reset), Applied);
-    r.settle("gasbox.v_o2", ValveState::Closed);
-    assert_eq!(r.unmet("gasbox.v_o2"), 0);
-    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Open), Applied);
+    assert_eq!(r.one("chamber.v_o2", DeviceCommand::Open), INTERLOCKED);
+    assert_eq!(r.one("chamber.v_h2", DeviceCommand::Reset), Applied);
+    r.settle("chamber.v_h2", ValveState::Closed);
+    assert_eq!(r.one("chamber.v_o2", DeviceCommand::Reset), Applied);
+    r.settle("chamber.v_o2", ValveState::Closed);
+    assert_eq!(r.unmet("chamber.v_o2"), 0);
+    assert_eq!(r.one("chamber.v_o2", DeviceCommand::Open), Applied);
 }
 
 /// An MFC interlocked on its valve: a flow is blocked, zero never is.
@@ -389,7 +389,7 @@ fn a_flow_of_zero_is_never_interlocked() {
         1,
     );
     let mut r = rig_with(&text);
-    let mfc = "gasbox.mfc_o2";
+    let mfc = "chamber.mfc_o2";
     assert_eq!(r.one(mfc, DeviceCommand::SetFlow(10.0)), INTERLOCKED);
     assert_eq!(r.one(mfc, DeviceCommand::SetFlow(0.0)), Applied);
     assert_eq!(
@@ -402,16 +402,16 @@ fn a_flow_of_zero_is_never_interlocked() {
         r.one(mfc, DeviceCommand::SetFlow(f32::NAN)),
         Rejected(RejectReason::RefusedByDevice)
     );
-    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Open), Applied);
-    r.settle("gasbox.v_o2", ValveState::Open);
+    assert_eq!(r.one("chamber.v_o2", DeviceCommand::Open), Applied);
+    r.settle("chamber.v_o2", ValveState::Open);
     assert_eq!(r.one(mfc, DeviceCommand::SetFlow(10.0)), Applied);
 }
 
 #[test]
 fn a_device_without_interlocks_is_never_interlocked() {
     let mut r = rig();
-    assert_eq!(r.unmet("gasbox.v_ar"), 0);
-    assert_eq!(r.one("gasbox.v_ar", DeviceCommand::Open), Applied);
+    assert_eq!(r.unmet("chamber.v_ar"), 0);
+    assert_eq!(r.one("chamber.v_ar", DeviceCommand::Open), Applied);
 }
 
 // The override latch (step 6.4, D67).
@@ -421,36 +421,36 @@ use InterlockAction::{Override, Release};
 /// Hydrogen open, so oxygen is blocked.
 fn hydrogen_open() -> Rig {
     let mut r = rig();
-    assert_eq!(r.one("gasbox.v_h2", DeviceCommand::Open), Applied);
-    r.settle("gasbox.v_h2", ValveState::Open);
-    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Open), INTERLOCKED);
+    assert_eq!(r.one("chamber.v_h2", DeviceCommand::Open), Applied);
+    r.settle("chamber.v_h2", ValveState::Open);
+    assert_eq!(r.one("chamber.v_o2", DeviceCommand::Open), INTERLOCKED);
     r
 }
 
 #[test]
 fn an_override_lets_the_blocked_command_through_and_release_ends_it() {
     let mut r = hydrogen_open();
-    assert!(!r.overridden("gasbox.v_o2"));
-    assert_eq!(r.latch("gasbox.v_o2", Override), Applied);
-    assert!(r.overridden("gasbox.v_o2"));
-    assert!(!r.overridden("gasbox.v_h2"), "one latch per device");
+    assert!(!r.overridden("chamber.v_o2"));
+    assert_eq!(r.latch("chamber.v_o2", Override), Applied);
+    assert!(r.overridden("chamber.v_o2"));
+    assert!(!r.overridden("chamber.v_h2"), "one latch per device");
     // The interlock still does not hold; it is bypassed.
-    assert_eq!(r.unmet("gasbox.v_o2"), 0b1);
+    assert_eq!(r.unmet("chamber.v_o2"), 0b1);
     // An override moves nothing.
     r.steps(3);
-    assert_eq!(r.valve("gasbox.v_o2"), ValveState::Closed);
-    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Open), Applied);
-    r.settle("gasbox.v_o2", ValveState::Open);
+    assert_eq!(r.valve("chamber.v_o2"), ValveState::Closed);
+    assert_eq!(r.one("chamber.v_o2", DeviceCommand::Open), Applied);
+    r.settle("chamber.v_o2", ValveState::Open);
     // Overriding again is harmless.
-    assert_eq!(r.latch("gasbox.v_o2", Override), Applied);
+    assert_eq!(r.latch("chamber.v_o2", Override), Applied);
 
-    assert_eq!(r.latch("gasbox.v_o2", Release), Applied);
-    assert!(!r.overridden("gasbox.v_o2"));
-    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Close), Applied);
-    r.settle("gasbox.v_o2", ValveState::Closed);
-    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Open), INTERLOCKED);
+    assert_eq!(r.latch("chamber.v_o2", Release), Applied);
+    assert!(!r.overridden("chamber.v_o2"));
+    assert_eq!(r.one("chamber.v_o2", DeviceCommand::Close), Applied);
+    r.settle("chamber.v_o2", ValveState::Closed);
+    assert_eq!(r.one("chamber.v_o2", DeviceCommand::Open), INTERLOCKED);
     // Releasing what is not overridden is harmless too.
-    assert_eq!(r.latch("gasbox.v_o2", Release), Applied);
+    assert_eq!(r.latch("chamber.v_o2", Release), Applied);
 }
 
 #[test]
@@ -480,11 +480,11 @@ fn a_device_with_nothing_to_override_refuses_the_latch() {
     let mut r = rig();
     for action in [Override, Release] {
         assert_eq!(
-            r.latch("gasbox.v_ar", action),
+            r.latch("chamber.v_ar", action),
             Rejected(RejectReason::NothingToOverride)
         );
     }
-    assert!(!r.overridden("gasbox.v_ar"));
+    assert!(!r.overridden("chamber.v_ar"));
     let unknown = Command::Interlock {
         device: DeviceId(99),
         action: Override,
@@ -495,44 +495,44 @@ fn a_device_with_nothing_to_override_refuses_the_latch() {
 #[test]
 fn all_off_clears_every_override() {
     let mut r = hydrogen_open();
-    assert_eq!(r.latch("gasbox.v_o2", Override), Applied);
+    assert_eq!(r.latch("chamber.v_o2", Override), Applied);
     assert_eq!(r.latch("chamber.v_gate", Override), Applied);
     r.step(&[Command::AllOff]);
-    assert!(!r.overridden("gasbox.v_o2"));
+    assert!(!r.overridden("chamber.v_o2"));
     assert!(!r.overridden("chamber.v_gate"));
     // All off closed hydrogen too, so open it again to see oxygen blocked.
-    r.settle("gasbox.v_h2", ValveState::Closed);
-    assert_eq!(r.one("gasbox.v_h2", DeviceCommand::Open), Applied);
-    r.settle("gasbox.v_h2", ValveState::Open);
-    assert_eq!(r.one("gasbox.v_o2", DeviceCommand::Open), INTERLOCKED);
+    r.settle("chamber.v_h2", ValveState::Closed);
+    assert_eq!(r.one("chamber.v_h2", DeviceCommand::Open), Applied);
+    r.settle("chamber.v_h2", ValveState::Open);
+    assert_eq!(r.one("chamber.v_o2", DeviceCommand::Open), INTERLOCKED);
 }
 
 #[test]
 fn a_lost_bus_clears_every_override_and_none_can_be_set_without_process_data() {
     let mut r = hydrogen_open();
-    assert_eq!(r.latch("gasbox.v_o2", Override), Applied);
+    assert_eq!(r.latch("chamber.v_o2", Override), Applied);
     r.plugged.store(false, Ordering::Relaxed);
     r.steps(5);
-    assert!(!r.overridden("gasbox.v_o2"));
+    assert!(!r.overridden("chamber.v_o2"));
     assert_eq!(
-        r.latch("gasbox.v_o2", Override),
+        r.latch("chamber.v_o2", Override),
         Rejected(RejectReason::NotExchanging)
     );
     r.plugged.store(true, Ordering::Relaxed);
     r.steps(2);
-    assert!(!r.overridden("gasbox.v_o2"));
+    assert!(!r.overridden("chamber.v_o2"));
 }
 
 /// A short glitch, too short to count as a lost bus, leaves the latch.
 #[test]
 fn a_short_glitch_keeps_the_override() {
     let mut r = hydrogen_open();
-    assert_eq!(r.latch("gasbox.v_o2", Override), Applied);
+    assert_eq!(r.latch("chamber.v_o2", Override), Applied);
     r.plugged.store(false, Ordering::Relaxed);
     r.steps(1);
     r.plugged.store(true, Ordering::Relaxed);
     r.steps(1);
-    assert!(r.overridden("gasbox.v_o2"));
+    assert!(r.overridden("chamber.v_o2"));
 }
 
 // Trips (Goal 8 step 8.3): the gate valve closes by itself when the

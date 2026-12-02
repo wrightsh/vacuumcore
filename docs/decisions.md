@@ -1443,6 +1443,19 @@ pressure controller and a temperature controller among them) but not in
 this goal: a new kind fills in its value ranges (D96) and needs no
 recipe code, which the add-device skill will say.
 
+**D103 (2026-12-01) — The RF regulation is a run parameter in the demo,
+and asking for the mode a generator is already in is accepted (Goal
+9).** Found on looking at the code after step 9.1 and settled with the
+user. The generator refuses a change of mode while RF is on, and the
+demo's `process` keeps RF on from its first step to its last, so a
+regulation per step would fail at the first step that changed it.
+Switching RF off between steps was considered and not taken: it puts the
+plasma out. `rf_mode` is therefore a run parameter, set before RF comes
+on. The generator also refused a mode it was already in, which a tree
+cannot avoid: no condition reads the mode. That command, while RF is
+off, is now accepted and changes nothing (step 9.8); with RF on it is
+still refused.
+
 ## Open
 
 - **Q4 — API transport for Goal 12.** Unix socket with a compact binary

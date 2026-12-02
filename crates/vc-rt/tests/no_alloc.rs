@@ -345,7 +345,7 @@ fn a_cycle_with_interlocks_does_not_allocate() {
         let n = description.devices.iter().position(|d| d.name == name);
         DeviceId(u16::try_from(n.unwrap()).unwrap())
     };
-    let (gate, o2, h2) = (id("chamber.v_gate"), id("gasbox.v_o2"), id("gasbox.v_h2"));
+    let (gate, o2, h2) = (id("chamber.v_gate"), id("chamber.v_o2"), id("chamber.v_h2"));
     let (mut client, mut core) = local::link(description.clone(), 64);
     let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
     let gauge = bus.signal("ai.ch1.value").unwrap();
@@ -409,7 +409,11 @@ fn a_cycle_with_interlocks_does_not_allocate() {
 fn a_cycle_with_behaviors_does_not_allocate() {
     use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, RunStatus};
     use vc_api::{DeviceCommand, DeviceId};
-    use vc_config::{BehaviorSource, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, resolve_devices};
+    // On the two-system fixture (the demo tool before Goal 9, D102): the
+    // schedule runs the chamber and the gas box at once.
+    use vc_config::{
+        BehaviorSource, DEMO_BUS, TWO_SYSTEM_BEHAVIORS, TWO_SYSTEM_DEVICES, resolve_devices,
+    };
     use vc_io::describe_tool;
 
     let catalogue = Catalogue::builtin().unwrap();
@@ -420,8 +424,8 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         .replace("pump_speed = 8.0", "pump_speed = 80.0")
         .replace("conductance = 40.0", "conductance = 400.0");
     let bus = resolve("bus.toml", &fast, &catalogue).unwrap();
-    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
-    let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
+    let devices = resolve_devices("devices.toml", TWO_SYSTEM_DEVICES, &bus).unwrap();
+    let sources: Vec<BehaviorSource<'_>> = TWO_SYSTEM_BEHAVIORS
         .iter()
         .map(|(owner, text)| BehaviorSource {
             owner,

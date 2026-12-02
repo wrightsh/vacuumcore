@@ -1,6 +1,8 @@
-//! The gateway in front of the demo tool's behaviors (Goal 7 step 7.6):
-//! the mode check, the levels of the new commands, behavior events in the
-//! command log, and saving and deleting behaviors.
+//! The gateway in front of the behaviors (Goal 7 step 7.6): the mode
+//! check, the levels of the new commands, behavior events in the command
+//! log, and saving and deleting behaviors. On the two-system fixture (the
+//! demo tool before Goal 9, D102), so that one owner's edits can be seen
+//! not to touch another's.
 
 #![allow(clippy::unwrap_used)] // test helpers
 
@@ -12,7 +14,7 @@ use vc_api::local::{self, CoreEnd};
 use vc_api::registry::{BEHAVIOR_DELETE, BEHAVIOR_SAVE};
 use vc_api::{Command, CycleStats, DeviceCommand, DeviceId, InterlockAction, Level};
 use vc_config::{
-    BehaviorDef, BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES,
+    BehaviorDef, BehaviorSource, Catalogue, DEMO_BUS, TWO_SYSTEM_BEHAVIORS, TWO_SYSTEM_DEVICES,
     parse_behavior_file, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_gateway::{Denial, Edit, EditError, Gateway, Library, Policy, RecordResult, Session, Tab};
@@ -36,8 +38,8 @@ impl Drop for Rig {
 /// test's own.
 fn rig(name: &str, access: &str) -> Rig {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
-    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
-    let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
+    let devices = resolve_devices("devices.toml", TWO_SYSTEM_DEVICES, &bus).unwrap();
+    let sources: Vec<BehaviorSource<'_>> = TWO_SYSTEM_BEHAVIORS
         .iter()
         .map(|(owner, text)| BehaviorSource {
             owner,

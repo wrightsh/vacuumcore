@@ -1,5 +1,6 @@
-# The devices of the demo tool. A device joins a system through its
-# `system` key; moving it to another subtab is a change to that one key.
+# The devices of the demo tool: one system, as a simple etch tool with no
+# load lock is (D102). A device joins a system through its `system` key; a
+# second system, such as a load lock, would be a second `[[system]]`.
 #
 # Interlocks (`[[device.interlock]]`, Goal 6) belong to the device whose
 # commands they block. They are equipment protection, not a safety
@@ -9,10 +10,6 @@
 [[system]]
 name = "chamber"
 title = "Chamber"
-
-[[system]]
-name = "gasbox"
-title = "Gas box"
 
 [[device]]
 name = "v_rough"
@@ -65,7 +62,7 @@ override = false
 
 [[device]]
 name = "v_ar"
-system = "gasbox"
+system = "chamber"
 type = "valve"
 normally = "closed"
 output = "do.ch3"
@@ -78,7 +75,7 @@ on_fault = "off"
 # No position switches: its position is assumed from the travel time.
 [[device]]
 name = "v_o2"
-system = "gasbox"
+system = "chamber"
 type = "valve"
 normally = "closed"
 output = "do.ch4"
@@ -93,7 +90,7 @@ reason = "H2 valve must be closed"
 
 [[device]]
 name = "v_h2"
-system = "gasbox"
+system = "chamber"
 type = "valve"
 normally = "closed"
 output = "do_h2.ch1"
@@ -121,7 +118,7 @@ unit = "Torr"
 
 [[device]]
 name = "mfc_ar"
-system = "gasbox"
+system = "chamber"
 type = "mfc"
 setpoint = "ao.ar_setpoint"
 flow = "ai_mfc.ar_flow"
@@ -134,7 +131,7 @@ on_fault = "zero"
 
 [[device]]
 name = "mfc_o2"
-system = "gasbox"
+system = "chamber"
 type = "mfc"
 setpoint = "ao.o2_setpoint"
 flow = "ai_mfc.o2_flow"

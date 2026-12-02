@@ -1,5 +1,7 @@
-//! `access.toml` against the demo tool: systems `chamber` and `gasbox`,
-//! with valves, MFCs, a turbo pump, and an RF generator.
+//! `access.toml` against the two-system fixture (the demo tool before
+//! Goal 9, D102): systems `chamber` and `gasbox`, with valves, MFCs, a
+//! turbo pump, and an RF generator. Two systems, so that a system's
+//! levels can be seen not to reach the other's.
 
 #![allow(clippy::unwrap_used)] // test helpers
 
@@ -8,14 +10,14 @@ use std::time::Duration;
 use vc_api::behavior::Owner;
 use vc_api::{CommandId, DeviceId, IoDescription, Level};
 use vc_config::{
-    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, resolve, resolve_behaviors,
-    resolve_devices,
+    BehaviorSource, Catalogue, DEMO_BUS, TWO_SYSTEM_BEHAVIORS, TWO_SYSTEM_DEVICES, resolve,
+    resolve_behaviors, resolve_devices,
 };
 use vc_gateway::{AccessError, Place, Policy};
 
 fn demo() -> IoDescription {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
-    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
+    let devices = resolve_devices("devices.toml", TWO_SYSTEM_DEVICES, &bus).unwrap();
     vc_io::describe_with_devices(&bus, &devices)
 }
 
@@ -438,8 +440,8 @@ fn a_device_with_nothing_to_override_has_no_override_command() {
 /// box's.
 fn demo_with_behaviors() -> IoDescription {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
-    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
-    let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
+    let devices = resolve_devices("devices.toml", TWO_SYSTEM_DEVICES, &bus).unwrap();
+    let sources: Vec<BehaviorSource<'_>> = TWO_SYSTEM_BEHAVIORS
         .iter()
         .map(|(owner, text)| BehaviorSource {
             owner,

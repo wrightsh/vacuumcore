@@ -83,7 +83,7 @@ pub const DEMO_DEVICES: &str = include_str!("../../../configs/demo-tool/devices.
 pub const DEMO_LAYOUT: &str = include_str!("../../../configs/demo-tool/layout.toml");
 /// The demo tool's behavior files, as `(owner, text)`: used until a file
 /// for that owner exists in the behaviors directory (Goal 7).
-pub const DEMO_BEHAVIORS: [(&str, &str); 3] = [
+pub const DEMO_BEHAVIORS: [(&str, &str); 2] = [
     (
         "tool",
         include_str!("../../../configs/demo-tool/behaviors/tool.json"),
@@ -92,8 +92,25 @@ pub const DEMO_BEHAVIORS: [(&str, &str); 3] = [
         "chamber",
         include_str!("../../../configs/demo-tool/behaviors/chamber.json"),
     ),
+];
+
+/// A test fixture, not a demo: the demo tool as it was before Goal 9, with
+/// its gases in a second system, `gasbox` (D102). For tests about two
+/// systems; it runs on [`DEMO_BUS`]. The applications never load it.
+pub const TWO_SYSTEM_DEVICES: &str = include_str!("../../../configs/test-two-systems/devices.toml");
+pub const TWO_SYSTEM_LAYOUT: &str = include_str!("../../../configs/test-two-systems/layout.toml");
+/// The fixture's behavior files, as `(owner, text)` like [`DEMO_BEHAVIORS`].
+pub const TWO_SYSTEM_BEHAVIORS: [(&str, &str); 3] = [
+    (
+        "tool",
+        include_str!("../../../configs/test-two-systems/behaviors/tool.json"),
+    ),
+    (
+        "chamber",
+        include_str!("../../../configs/test-two-systems/behaviors/chamber.json"),
+    ),
     (
         "gasbox",
-        include_str!("../../../configs/demo-tool/behaviors/gasbox.json"),
+        include_str!("../../../configs/test-two-systems/behaviors/gasbox.json"),
     ),
 ];

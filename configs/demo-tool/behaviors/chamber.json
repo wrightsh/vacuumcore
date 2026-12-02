@@ -1,5 +1,6 @@
 {
-  "states": ["vented", "pumping_down", "high_vacuum", "venting"],
+  "states": ["vented", "pumping_down", "high_vacuum", "venting",
+             "gas_starting", "gas_flowing", "gas_stopping", "gas_off"],
   "behaviors": [
     {
       "name": "pump_down",
@@ -70,6 +71,62 @@
             "conditions": [ { "device": "g_chamber", "above": 700.0 } ],
             "timeout_ms": 120000 },
           { "kind": "set_state", "state": "vented" }
+        ]
+      }
+    },
+    {
+      "name": "argon_oxygen",
+      "title": "Argon and oxygen on",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "gas_starting" },
+          { "kind": "command", "title": "Open gas valves",
+            "commands": [
+              { "device": "v_ar", "command": "valve.open", "until": "open" },
+              { "device": "v_o2", "command": "valve.open", "until": "open" }
+            ] },
+          { "kind": "command", "title": "Set flows",
+            "commands": [
+              { "device": "mfc_ar", "command": "mfc.set_flow", "value": 100.0, "until": "controlling" },
+              { "device": "mfc_o2", "command": "mfc.set_flow", "value": 20.0, "until": "controlling" }
+            ],
+            "timeout_ms": 10000 },
+          { "kind": "set_state", "state": "gas_flowing" }
+        ]
+      }
+    },
+    {
+      "name": "gas_off",
+      "title": "Gases off",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "gas_stopping" },
+          { "kind": "command", "title": "Flows to zero",
+            "commands": [
+              { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0.0, "until": "idle" },
+              { "device": "mfc_o2", "command": "mfc.set_flow", "value": 0.0, "until": "idle" }
+            ],
+            "timeout_ms": 10000 },
+          { "kind": "command", "title": "Close gas valves",
+            "commands": [
+              { "device": "v_ar", "command": "valve.close", "until": "closed" },
+              { "device": "v_o2", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "selector", "title": "High vacuum or not",
+            "children": [
+              { "kind": "sequence", "title": "Still pumped",
+                "children": [
+                  { "kind": "check", "title": "Gate open, turbo at speed",
+                    "conditions": [
+                      { "device": "v_gate", "state": "open" },
+                      { "device": "tmp", "state": "at_speed" }
+                    ] },
+                  { "kind": "set_state", "state": "high_vacuum" }
+                ] },
+              { "kind": "set_state", "state": "gas_off" }
+            ] }
         ]
       }
     }
