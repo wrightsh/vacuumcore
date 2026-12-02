@@ -14,6 +14,41 @@ use crate::{Backend, CommonArgs, Tool, config_dir};
 /// protects (D60).
 pub const TARGET_BEHAVIORS_DIR: &str = "/var/lib/vacuumcore/behaviors";
 
+/// Where the recipe files live on the target (Goal 9, D99), written by the
+/// station account as the behavior files are.
+pub const TARGET_RECIPES_DIR: &str = "/var/lib/vacuumcore/recipes";
+
+/// The recipes directory: `--recipes`, or on the real bus
+/// [`TARGET_RECIPES_DIR`], or `recipes` in the per-user configuration
+/// directory. It need not exist.
+pub fn recipes_dir(args: &CommonArgs) -> Result<PathBuf> {
+    Ok(match (&args.recipes, args.backend) {
+        (Some(dir), _) => dir.clone(),
+        (None, Backend::Igh) => TARGET_RECIPES_DIR.into(),
+        (None, Backend::Sim) => config_dir()
+            .context("no home directory for the recipe files; name one with --recipes")?
+            .join("recipes"),
+    })
+}
+
+/// The recipe library: every recipe file, checked against `behaviors`.
+/// An invalid recipe does not stop startup; each is named on the
+/// terminal, and listed and marked on the Recipe tab.
+pub fn recipes(
+    args: &CommonArgs,
+    behaviors: &ResolvedBehaviors,
+) -> Result<vc_gateway::RecipeLibrary> {
+    let library = vc_gateway::RecipeLibrary::load(recipes_dir(args)?, behaviors);
+    for file in library.recipes().iter().filter(|f| !f.is_valid()) {
+        eprintln!(
+            "note: recipe `{}` is invalid: {}",
+            file.name,
+            file.problem()
+        );
+    }
+    Ok(library)
+}
+
 /// The behaviors directory: `--behaviors`, or on the real bus
 /// [`TARGET_BEHAVIORS_DIR`], or `behaviors` in the per-user configuration
 /// directory. It need not exist.

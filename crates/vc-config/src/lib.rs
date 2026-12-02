@@ -17,6 +17,7 @@ mod devices;
 mod error;
 mod interlocks;
 mod layout;
+mod recipes;
 mod scale;
 
 pub use behaviors::{
@@ -39,6 +40,10 @@ pub use devices::{
 pub use error::Error;
 pub use interlocks::{Condition, ResolvedInterlock};
 pub use layout::{Cell, Placement, ResolvedLayout, Shape, SystemLayout, ValueSide, resolve_layout};
+pub use recipes::{
+    Asked, CheckedRecipe, RecipeCell, RecipeDef, RecipeProblem, StepDef, check_recipe,
+    parse_recipe, problems_text, recipe_behavior, valid_recipe_name,
+};
 pub use scale::Scale;
 
 /// The bus file for the VacuumCore bench, used when no `--config` is given.

@@ -2,20 +2,23 @@ use std::collections::VecDeque;
 use std::time::SystemTime;
 
 use vc_api::behavior::{
-    BehaviorAction, BehaviorEvent, BehaviorId, EventKind, Failure, Load, Mode, Owner, RunStatus,
+    BehaviorAction, BehaviorEvent, BehaviorId, EventKind, Failure, Load, Mode, Owner, RecipeEntry,
+    RecipeKey, RunStatus,
 };
 use vc_api::local::ClientEnd;
 use vc_api::registry::{
     BEHAVIOR_DELETE, BEHAVIOR_SAVE, BEHAVIOR_START, INTERLOCK_OVERRIDE, INTERLOCK_RELEASE,
+    RECIPE_DELETE, RECIPE_SAVE,
 };
 use vc_api::{
     Command, CommandId, CommandResult, DeviceCommand, DeviceId, InterlockAction, IoDescription,
     Level, Outcome, OutputMode, RejectReason, Request, Snapshot, id_of, toggle,
 };
-use vc_config::BehaviorDef;
+use vc_config::{Asked, BehaviorDef, RecipeCell, RecipeDef};
 
 use crate::log::{Body, CommandLog, Entry, SessionEvent};
-use crate::{Library, Place, Policy, Session, Tab};
+use crate::recipes::check_recipe_name;
+use crate::{Library, Place, Policy, RecipeLibrary, Session, Tab};
 
 /// Records kept in memory, oldest dropped first. The command log on disk
 /// (step 5.7) keeps everything.
@@ -55,6 +58,90 @@ pub enum Denial {
     /// system: "Chamber is in Behavior mode".
     #[error("{0}")]
     Mode(&'static str),
+    /// A behavior that needs a recipe was started without one (Goal 9).
+    #[error("needs a recipe")]
+    NeedsRecipe,
+    /// The recipe a start names is invalid, missing, or for another
+    /// behavior (Goal 9). The record's `detail` says what is wrong.
+    #[error("recipe invalid")]
+    RecipeInvalid,
+}
+
+/// A change to the recipe library (Goal 9, D99). Like an [`Edit`], it
+/// never reaches the command queue: nothing reaches the task until a
+/// start.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RecipeEdit {
+    /// Save `recipe` as `name`, replacing the file of that name or adding
+    /// it. Refused while the recipe is invalid.
+    Save {
+        name: String,
+        recipe: Box<RecipeDef>,
+    },
+    Delete {
+        name: String,
+    },
+    /// Give recipe `from` the name `to`; needs both `recipe.save` and
+    /// `recipe.delete`.
+    Rename {
+        from: String,
+        to: String,
+    },
+}
+
+/// A recipe in a record and its log entry (D101): for a save, its name
+/// and the hash of the file written; for a start, also every value the
+/// run uses and the cells that ran with their default.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecipeRun {
+    pub name: String,
+    pub hash: String,
+    /// `{"run": {...}, "steps": [{"name": ..., ...}]}`, as the file gives
+    /// them, an asked cell as its default. `None` for a save.
+    pub values: Option<serde_json::Value>,
+    pub asked: Vec<Asked>,
+    /// The steps' names, for the step entries.
+    pub steps: Vec<String>,
+}
+
+impl RecipeRun {
+    fn of_start(name: &str, hash: &str, def: &RecipeDef, asked: &[Asked]) -> Self {
+        let cell = |c: &RecipeCell| match c.value() {
+            RecipeCell::Number(v) => serde_json::json!(v),
+            RecipeCell::Name(n) => serde_json::json!(n),
+            RecipeCell::Ask(_) => serde_json::Value::Null,
+        };
+        let mut run = serde_json::Map::new();
+        for (p, c) in &def.run {
+            run.insert(p.clone(), cell(c));
+        }
+        let steps: Vec<serde_json::Value> = def
+            .steps
+            .iter()
+            .map(|s| {
+                let mut step = serde_json::Map::new();
+                step.insert("name".into(), serde_json::json!(s.name));
+                for (p, c) in &s.cells {
+                    step.insert(p.clone(), cell(c));
+                }
+                serde_json::Value::Object(step)
+            })
+            .collect();
+        RecipeRun {
+            name: name.to_owned(),
+            hash: hash.to_owned(),
+            values: Some(serde_json::json!({ "run": run, "steps": steps })),
+            asked: asked.to_vec(),
+            steps: def.steps.iter().map(|s| s.name.clone()).collect(),
+        }
+    }
+}
+
+/// A start waiting for its recipe's table to reach the system's slot.
+#[derive(Clone, Copy, Debug)]
+struct PendingStart {
+    seq: u32,
+    command: Command,
 }
 
 /// A change to the behavior library (D77). It never reaches the command
@@ -124,6 +211,11 @@ pub struct Record {
     /// Why the gateway sent it itself, such as `logout` for an override
     /// released when the level dropped; `None` for a client's request.
     pub cause: Option<&'static str>,
+    /// For a recipe's save or a start with one (Goal 9).
+    pub recipe: Option<RecipeRun>,
+    /// What a denial does not say on its own, such as what is wrong with
+    /// an invalid recipe.
+    pub detail: Option<String>,
 }
 
 /// The gateway in front of one link to the cyclic task. Never blocks.
@@ -139,6 +231,16 @@ pub struct Gateway {
     loads: VecDeque<Box<Load>>,
     /// The front of `loads` has been sent and not yet come back.
     load_sent: bool,
+    /// Beside each of `loads`: for a recipe's table, the start that waits
+    /// for it (Goal 9). Such a load is not sent again if refused.
+    load_starts: VecDeque<Option<PendingStart>>,
+    /// The recipes as saved, when they can be changed and run here.
+    recipes: Option<RecipeLibrary>,
+    /// The key of the last recipe table made.
+    recipe_key: u32,
+    /// Per owner: the recipe its running or last behavior was started
+    /// with, for the step entries and the Recipe tab.
+    recipe_runs: Vec<Option<RecipeRun>>,
     policy: Policy,
     source: &'static str,
     cycle_rate_hz: f64,
@@ -212,6 +314,10 @@ impl Gateway {
             library: None,
             loads: VecDeque::new(),
             load_sent: false,
+            load_starts: VecDeque::new(),
+            recipes: None,
+            recipe_key: 0,
+            recipe_runs: Vec::new(),
             client,
             policy,
             source,
@@ -296,6 +402,295 @@ impl Gateway {
     /// The behaviors as saved, with their definitions for the editor.
     pub fn library(&self) -> Option<&Library> {
         self.library.as_ref()
+    }
+
+    /// Let recipes be saved, deleted, and started with here (Goal 9).
+    /// Needs the behavior library, which they are checked against.
+    pub fn set_recipes(&mut self, recipes: RecipeLibrary) {
+        self.recipes = Some(recipes);
+    }
+
+    /// The recipes as saved, each with whether it is valid.
+    pub fn recipes(&self) -> Option<&RecipeLibrary> {
+        self.recipes.as_ref()
+    }
+
+    /// The recipe owner `owner` (its place in the description) is running
+    /// or ran last, as it was when started: a later save does not change
+    /// it (D99).
+    pub fn running_recipe(&self, owner: usize) -> Option<&RecipeRun> {
+        self.recipe_runs.get(owner)?.as_ref()
+    }
+
+    /// Whether [`Gateway::edit_recipe`] would be let through the level
+    /// now, for a button: `id` is `recipe.save` or `recipe.delete`. The
+    /// recipe itself is checked only by the edit.
+    pub fn check_recipe_edit(&self, session: &Session, id: CommandId) -> Result<(), Denial> {
+        if self.recipes.is_none()
+            || self.library.is_none()
+            || ![RECIPE_SAVE, RECIPE_DELETE].contains(&id)
+        {
+            return Err(Denial::Unknown);
+        }
+        let needs = self.policy.required_at(id, Place::None);
+        if session.level() < needs {
+            return Err(Denial::Level(needs));
+        }
+        Ok(())
+    }
+
+    /// Save, delete, or rename a recipe: check the level, check a saved
+    /// recipe against its behavior, and write its file. Recorded and
+    /// logged like a command, as `recipe.save` or `recipe.delete`, a save
+    /// with the hash of what was written (D101). A recipe saved or
+    /// deleted while a run uses it does not touch the run (D99).
+    pub fn edit_recipe(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        edit: RecipeEdit,
+    ) -> Result<(), EditError> {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        let (name, id) = match &edit {
+            RecipeEdit::Save { name, .. } => (name.clone(), RECIPE_SAVE),
+            RecipeEdit::Delete { name } => (name.clone(), RECIPE_DELETE),
+            RecipeEdit::Rename { from, .. } => (from.clone(), RECIPE_SAVE),
+        };
+        let result = self.try_recipe_edit(session, edit);
+        let (recipe, detail) = match &result {
+            Ok(hash) => (
+                hash.as_ref().map(|h| RecipeRun {
+                    name: name.clone(),
+                    hash: h.clone(),
+                    values: None,
+                    asked: Vec::new(),
+                    steps: Vec::new(),
+                }),
+                None,
+            ),
+            Err(EditError::Problem(text) | EditError::File(text)) => (None, Some(text.clone())),
+            Err(_) => (None, None),
+        };
+        let record = Record {
+            seq,
+            time: SystemTime::now(),
+            user: session.user().to_owned(),
+            level: session.level(),
+            source: self.source,
+            tab,
+            target: name,
+            command: Some(id),
+            value: None,
+            result: match &result {
+                Ok(_) => RecordResult::Done(Outcome {
+                    seq,
+                    cycle: self.snapshot.cycle,
+                    result: CommandResult::Applied,
+                }),
+                Err(EditError::Denied(denial)) => RecordResult::Denied(*denial),
+                Err(EditError::Problem(_)) => RecordResult::Denied(Denial::RecipeInvalid),
+                Err(EditError::File(_)) => {
+                    RecordResult::Denied(Denial::Refused("the file could not be written"))
+                }
+            },
+            cause: None,
+            recipe,
+            detail,
+        };
+        self.push(record);
+        self.write_record(self.records.len() - 1);
+        result.map(|_| ())
+    }
+
+    /// The edit; for a save, the hash of the file written.
+    fn try_recipe_edit(
+        &mut self,
+        session: &Session,
+        edit: RecipeEdit,
+    ) -> Result<Option<String>, EditError> {
+        let id = match &edit {
+            RecipeEdit::Delete { .. } => RECIPE_DELETE,
+            _ => RECIPE_SAVE,
+        };
+        self.check_recipe_edit(session, id)
+            .map_err(EditError::Denied)?;
+        if let RecipeEdit::Rename { .. } = edit {
+            self.check_recipe_edit(session, RECIPE_DELETE)
+                .map_err(EditError::Denied)?;
+        }
+        let unknown = EditError::Denied(Denial::Unknown);
+        let (Some(library), Some(recipes)) = (self.library.as_ref(), self.recipes.as_mut()) else {
+            return Err(unknown);
+        };
+        let behaviors = library.behaviors();
+        match edit {
+            RecipeEdit::Save { name, recipe } => {
+                check_recipe_name(&name).map_err(EditError::Problem)?;
+                RecipeLibrary::check(&recipe, behaviors)
+                    .map_err(|p| EditError::Problem(vc_config::problems_text(&p)))?;
+                let file = recipes
+                    .write(&name, &recipe, behaviors)
+                    .map_err(EditError::File)?;
+                Ok(Some(file.hash.clone()))
+            }
+            RecipeEdit::Delete { name } => {
+                if recipes.get(&name).is_none() {
+                    return Err(unknown);
+                }
+                recipes.delete(&name).map_err(EditError::File)?;
+                Ok(None)
+            }
+            RecipeEdit::Rename { from, to } => {
+                check_recipe_name(&to).map_err(EditError::Problem)?;
+                if recipes.get(&from).is_none() {
+                    return Err(unknown);
+                }
+                if recipes.get(&to).is_some() {
+                    return Err(EditError::Problem(format!(
+                        "there is already a recipe `{to}`"
+                    )));
+                }
+                recipes.rename(&from, &to).map_err(EditError::File)?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Whether [`Gateway::start_recipe`] would start `behavior` of `owner`
+    /// on recipe `recipe` now, for a button and a picker: the checks a
+    /// start makes, with the recipe as last read.
+    pub fn check_start_recipe(
+        &self,
+        session: &Session,
+        owner: Owner,
+        behavior: BehaviorId,
+        recipe: &str,
+    ) -> Result<(), Denial> {
+        let command = Command::Behavior {
+            owner,
+            behavior,
+            action: BehaviorAction::Start,
+            recipe: Some(RecipeKey(0)),
+        };
+        self.decide(session, &command, true)?;
+        let file = self
+            .recipes
+            .as_ref()
+            .and_then(|r| r.get(recipe))
+            .ok_or(Denial::RecipeInvalid)?;
+        self.recipe_for(file, owner, behavior).map(|_| ())
+    }
+
+    /// `file` is valid and for `behavior` of `owner`: its values.
+    fn recipe_for<'a>(
+        &self,
+        file: &'a crate::RecipeFile,
+        owner: Owner,
+        behavior: BehaviorId,
+    ) -> Result<&'a vc_config::CheckedRecipe, Denial> {
+        let checked = file.check.as_ref().map_err(|_| Denial::RecipeInvalid)?;
+        if Owner::System(checked.system) != owner || checked.behavior != behavior {
+            return Err(Denial::RecipeInvalid);
+        }
+        Ok(checked)
+    }
+
+    /// Start `behavior` of `owner` on recipe `recipe` (Goal 9, D99): the
+    /// file is read and checked again, compiled, and its table loaded into
+    /// the system's slot; the start goes on the queue once the slot holds
+    /// it. The run keeps that table whatever is saved later. Recorded and
+    /// logged as `behavior.start`, with the recipe's name, its hash, and
+    /// every value the run uses (D101).
+    pub fn start_recipe(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        owner: Owner,
+        behavior: BehaviorId,
+        recipe: &str,
+    ) -> Result<u32, Denial> {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.recipe_key = self.recipe_key.wrapping_add(1);
+        let key = RecipeKey(self.recipe_key);
+        let command = Command::Behavior {
+            owner,
+            behavior,
+            action: BehaviorAction::Start,
+            recipe: Some(key),
+        };
+        let mut run = None;
+        let mut detail = None;
+        let decided = self.decide(session, &command, true).and_then(|_| {
+            let library = self.library.as_ref().ok_or(Denial::Unknown)?;
+            let recipes = self.recipes.as_mut().ok_or(Denial::Unknown)?;
+            let Some(file) = recipes.reread(recipe, library.behaviors()).cloned() else {
+                detail = Some(format!("there is no recipe `{recipe}`"));
+                return Err(Denial::RecipeInvalid);
+            };
+            detail = (!file.is_valid()).then(|| file.problem());
+            let checked = self.recipe_for(&file, owner, behavior).inspect_err(|_| {
+                if detail.is_none() {
+                    let target = file.behavior().unwrap_or("?");
+                    detail = Some(format!("`{recipe}` is for {target}"));
+                }
+            })?;
+            let table = checked.table(key).ok_or(Denial::RecipeInvalid)?;
+            let def = file.def.as_ref().ok_or(Denial::RecipeInvalid)?;
+            run = Some(RecipeRun::of_start(recipe, &file.hash, def, &checked.asked));
+            Ok((checked.system, table))
+        });
+        let result = match decided {
+            Err(denial) => Err(denial),
+            Ok((system, table)) => {
+                let version = self.library.as_ref().map_or(0, |l| l.version);
+                self.loads.push_back(Box::new(Load {
+                    version,
+                    entries: Vec::new(),
+                    states: Vec::new(),
+                    recipes: vec![RecipeEntry {
+                        system,
+                        table: Some(table),
+                    }],
+                    result: None,
+                }));
+                self.load_starts
+                    .push_back(Some(PendingStart { seq, command }));
+                Ok(())
+            }
+        };
+        let record = Record {
+            seq,
+            time: SystemTime::now(),
+            user: session.user().to_owned(),
+            level: session.level(),
+            source: self.source,
+            tab,
+            target: self.target_name(&command),
+            command: Some(BEHAVIOR_START),
+            value: None,
+            result: match result {
+                Ok(()) => {
+                    self.waiting += 1;
+                    RecordResult::Sent {
+                        cycle: self.snapshot.cycle,
+                    }
+                }
+                Err(denial) => RecordResult::Denied(denial),
+            },
+            cause: None,
+            recipe: run,
+            detail: detail.filter(|_| result.is_err()),
+        };
+        let denied = matches!(record.result, RecordResult::Denied(_));
+        self.push(record);
+        if denied {
+            self.write_record(self.records.len() - 1);
+        } else {
+            self.exchange_loads();
+        }
+        result.map(|()| seq)
     }
 
     /// Whether the node statuses in owner `owner`'s part of the snapshot
@@ -394,6 +789,8 @@ impl Gateway {
                 }
             },
             cause: None,
+            recipe: None,
+            detail: None,
         };
         self.push(record);
         self.write_record(self.records.len() - 1);
@@ -460,6 +857,11 @@ impl Gateway {
 
         let version = library.version.wrapping_add(1);
         self.description.owners = new.describe();
+        // A shape, or a device's range through a binding, may have
+        // changed: every recipe is checked again (D99).
+        if let Some(recipes) = self.recipes.as_mut() {
+            recipes.recheck(&new);
+        }
         if let Some(library) = self.library.as_mut() {
             library.saved(new, version, &entries);
         }
@@ -470,6 +872,7 @@ impl Gateway {
             result: None,
             recipes: Vec::new(),
         }));
+        self.load_starts.push_back(None);
         self.exchange_loads();
         Ok(())
     }
@@ -481,12 +884,30 @@ impl Gateway {
         let returned: Vec<Box<Load>> = self.client.loaded().collect();
         for load in returned {
             self.load_sent = false;
-            match load.result {
-                // Dropping it frees what the task had before.
-                Some(Ok(())) => {
+            let start = self.load_starts.front().copied().flatten();
+            match (load.result, start) {
+                // Dropping it frees what the task had before. A recipe's
+                // table is in the slot: its start goes on the queue.
+                (Some(Ok(())), start) => {
                     self.loads.pop_front();
+                    self.load_starts.pop_front();
+                    if let Some(start) = start {
+                        self.send_start(start);
+                    }
                 }
-                _ => {
+                // A recipe's table refused, because the system runs a
+                // recipe behavior: the start is refused with it, and the
+                // table is not sent again.
+                (result, Some(start)) => {
+                    self.loads.pop_front();
+                    self.load_starts.pop_front();
+                    let reason = match result {
+                        Some(Err(reason)) => reason,
+                        _ => RejectReason::BehaviorRunning,
+                    };
+                    self.finish_start(start.seq, CommandResult::Rejected(reason));
+                }
+                (_, None) => {
                     if let Some(front) = self.loads.front_mut() {
                         *front = load;
                     }
@@ -511,6 +932,39 @@ impl Gateway {
         match self.client.send_load(load) {
             Ok(()) => self.load_sent = true,
             Err(load) => *front = load,
+        }
+    }
+
+    /// Put a start whose recipe is in the slot on the queue.
+    fn send_start(&mut self, start: PendingStart) {
+        if self
+            .client
+            .send(Request::new(start.seq, start.command))
+            .is_err()
+        {
+            let sent = self.records.iter().rposition(|r| r.seq == start.seq);
+            if let Some(n) = sent {
+                self.records[n].result = RecordResult::Denied(Denial::QueueFull);
+                self.waiting -= 1;
+                self.write_record(n);
+            }
+        }
+    }
+
+    /// A start that never reached the queue ends with `result`.
+    fn finish_start(&mut self, seq: u32, result: CommandResult) {
+        let sent = self
+            .records
+            .iter()
+            .rposition(|r| r.seq == seq && matches!(r.result, RecordResult::Sent { .. }));
+        if let Some(n) = sent {
+            self.records[n].result = RecordResult::Done(Outcome {
+                seq,
+                cycle: self.snapshot.cycle,
+                result,
+            });
+            self.waiting -= 1;
+            self.write_record(n);
         }
     }
 
@@ -602,6 +1056,8 @@ impl Gateway {
             value: r.value,
             result: r.result,
             cause: r.cause,
+            recipe: r.recipe.clone(),
+            detail: r.detail.clone(),
         };
         let time = chrono::DateTime::<chrono::Local>::from(r.time);
         self.write(body, time);
@@ -690,8 +1146,12 @@ impl Gateway {
         let owners = &self.description.owners;
         if let Some(o) = owners.iter().position(|o| o.name == owner) {
             let user = record.user.clone();
+            let recipe = record.recipe.clone();
             self.started_by.resize(owners.len(), (None, false));
             self.started_by[o] = (Some(user), true);
+            // What the run uses, for its steps' entries (Goal 9).
+            self.recipe_runs.resize(owners.len(), None);
+            self.recipe_runs[o] = recipe;
         }
     }
 
@@ -743,6 +1203,25 @@ impl Gateway {
         let Some((o, owner)) = description.owner(e.owner) else {
             return;
         };
+        // Each step as it begins, with its name from the recipe the run
+        // started with (D101).
+        if let EventKind::Step { behavior, step, of } = e.kind {
+            let name = owner
+                .behaviors
+                .get(usize::from(behavior.0))
+                .map_or("?", |b| b.name.as_str());
+            let run = self.recipe_runs.get(o).and_then(Option::as_ref);
+            let body = Body::Step {
+                target: format!("{}.{name}", owner.name),
+                step: u16::from(step) + 1,
+                of: u16::from(of),
+                name: run.and_then(|r| r.steps.get(usize::from(step)).cloned()),
+                recipe: run.map(|r| r.name.clone()),
+                cycle: e.cycle,
+            };
+            self.write(body, chrono::Local::now());
+            return;
+        }
         self.started_by
             .resize(description.owners.len(), (None, false));
         let behavior_name = |b: BehaviorId| {
@@ -828,17 +1307,8 @@ impl Gateway {
                     *event = "succeeded";
                     *behavior = Some(behavior_name(b));
                 }
-                // Each step as it begins (Goal 9). Step 9.5 gives it its
-                // own entry, with the step's name from the recipe.
-                EventKind::Step {
-                    behavior: b,
-                    step,
-                    of,
-                } => {
-                    *event = "step";
-                    *behavior = Some(behavior_name(b));
-                    *detail = Some(format!("step {} of {of}", u16::from(step) + 1));
-                }
+                // Logged above.
+                EventKind::Step { .. } => {}
                 EventKind::Failed {
                     behavior: b,
                     failure: Failure { node: at, reason },
@@ -993,6 +1463,8 @@ impl Gateway {
                 Err(denial) => RecordResult::Denied(denial),
             },
             cause,
+            recipe: None,
+            detail: None,
         };
         let denied = matches!(record.result, RecordResult::Denied(_));
         self.push(record);
@@ -1110,9 +1582,19 @@ impl Gateway {
             }
             Command::Behavior {
                 owner,
+                behavior,
                 action: BehaviorAction::Start,
-                ..
+                recipe,
             } => {
+                // A behavior with a recipe shape starts only on a recipe
+                // (Goal 9); its parameters are named in the description.
+                let needs = description
+                    .owner(owner)
+                    .and_then(|(_, o)| o.behaviors.get(usize::from(behavior.0)))
+                    .is_some_and(|b| !b.params.is_empty());
+                if needs && recipe.is_none() {
+                    return Err(Denial::NeedsRecipe);
+                }
                 let running = description
                     .owner(owner)
                     .and_then(|(n, _)| self.snapshot.owners.get(n))

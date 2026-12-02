@@ -1,7 +1,7 @@
 # Goal 9 — Recipe editor
 
 Status: current, started with Goal 8's step 8.8 still open; steps 9.1,
-9.2, 9.2a, 9.3, and 9.4 done. Written
+9.2, 9.2a, 9.3, 9.4, and 9.5 done. Written
 2026-12-01 (D96 to D102; D103 after it), from the user's description of how recipes are
 to work. The design was gone through with the user the same day; the
 table under "Settled in step 9.1" says which decision holds each choice.
@@ -380,22 +380,28 @@ effective range, or not one of the options; no steps, or more than
 
 ### The command log
 
+A save and a start are requests, so they are `command` entries like
+every other request, with the recipe added; a step has an entry of its
+own.
+
 ```json
-{"kind":"recipe","target":"oxide_etch","command":"recipe.save",
- "user":"process","result":"saved","hash":"9f2c41d07a3e", …}
-{"kind":"behavior","target":"chamber.process","command":"behavior.start",
- "recipe":"oxide_etch","hash":"9f2c41d07a3e",
+{"kind":"command","target":"oxide_etch","command":"recipe.save",
+ "user":"process","result":"applied","hash":"9f2c41d07a3e", …}
+{"kind":"command","target":"chamber.process","command":"behavior.start",
+ "result":"applied","recipe":"oxide_etch","hash":"9f2c41d07a3e",
  "values":{"run":{"base_pressure":5e-5,"rf_mode":"load"},"steps":[{"name":"Strike", …}]},
  "asked":[{"step":2,"param":"time","value":60,"from":"default"}], …}
-{"kind":"step","target":"chamber.process","step":2,"of":2,"name":"Etch", …}
+{"kind":"step","target":"chamber.process","step":2,"of":2,"name":"Etch",
+ "recipe":"oxide_etch","cycle":…}
 ```
 
-- The hash is of the file's bytes, so two runs can be seen to have used
-  the same recipe or not.
+- The hash is the first 12 hex digits of a BLAKE2s hash of the file's
+  bytes, so two runs can be seen to have used the same recipe or not. It
+  shows a change; it is not a signature.
 - The start entry holds every value the run used, so the log is enough
   to know what ran after the recipe has been edited or deleted.
-- A refused start says why: `rejected: recipe invalid: step 2 (Etch):
-  rf_power 800 W is above 600 W`.
+- A start the gateway refuses says why: `refused: recipe invalid: step 2
+  (Etch): rf_power 800 W is above 600 W`.
 
 ### The Recipe tab
 
@@ -595,9 +601,23 @@ that a recipe value outside the new device's range is refused.
   slot during and after a run, All off and a lost bus during a step)
   and a `no_alloc` run through three steps with a slot load refused and
   taken. `cargo xtask ci` passes.
-- [ ] **9.5 Recipe files and the gateway.** Parse, check, compile;
+- [x] **9.5 Recipe files and the gateway.** Parse, check, compile;
   `--recipes`; the library; the registry ids; the log entries.
   *Check:* the recipe-file and gateway tests.
+  *Result (2026-12-01):* `vc-config` reads a recipe file (`parse_recipe`),
+  checks it against its behavior with every problem named by step and
+  parameter (`check_recipe`), and compiles it to a table. The gateway's
+  `RecipeLibrary` reads the directory at startup (`--recipes`), keeps
+  each recipe with its check, writes through a temporary file, and
+  checks every recipe again after a behavior save. `recipe.save` and
+  `recipe.delete` are in the registry at Process; a rename needs both.
+  `Gateway::start_recipe` reads the file again, checks it, sends its
+  table on the load ring, and puts the start on the queue only once the
+  slot holds it; if the table is refused, the start is recorded as
+  rejected. A start of a recipe behavior with no recipe is refused with
+  "needs a recipe". Also settled here: a step parameter cannot be
+  called `name`, the step's own key. Tests: 10 for recipe files, 11 in
+  the gateway. `cargo xtask ci` passes.
 - [ ] **9.6 Tool behaviors.** A recipe through a `run` node.
   *Check:* the gateway and system tests for it.
 - [ ] **9.7 The Recipe tab.** The list, the two tables, the step edits,
