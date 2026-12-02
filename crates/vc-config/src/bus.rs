@@ -133,11 +133,11 @@ pub struct SimLine {
     pub conductance: f32,
 }
 
-/// The chamber's foreline: its own volume and gauge, pumped by the
-/// roughing pump, which always runs in the simulator.
+/// The chamber's foreline: its own volume and, if it has one, its gauge,
+/// pumped by the roughing pump, which always runs in the simulator.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SimForeline {
-    pub gauge: SimLogGauge,
+    pub gauge: Option<SimLogGauge>,
     pub volume_l: f32,
     /// The roughing pump's speed in l/s and its base pressure.
     pub pump_speed: f32,
@@ -190,7 +190,9 @@ pub struct SimChamber {
     /// Between the chamber and the foreline.
     pub rough: SimLine,
     pub foreline: SimForeline,
-    pub turbo: SimTurbo,
+    /// None for a chamber pumped only by its roughing pump, such as a
+    /// load lock.
+    pub turbo: Option<SimTurbo>,
     pub gas: Vec<SimGas>,
 }
 
@@ -233,10 +235,9 @@ impl ResolvedBus {
             || self.sim_rf.iter().any(|g| {
                 g.forward == signal || g.reflected == Some(signal) || g.rf_status == Some(signal)
             })
-            || self
-                .sim_chambers
-                .iter()
-                .any(|c| c.gauge.input == signal || c.foreline.gauge.input == signal)
+            || self.sim_chambers.iter().any(|c| {
+                c.gauge.input == signal || c.foreline.gauge.is_some_and(|g| g.input == signal)
+            })
     }
 
     /// Index of the signal called `name`.
@@ -311,7 +312,7 @@ struct RawChamber {
     vent: RawLine,
     rough: RawLine,
     foreline: RawForeline,
-    turbo: RawTurbo,
+    turbo: Option<RawTurbo>,
     #[serde(default)]
     gas: Vec<RawGas>,
 }
@@ -326,8 +327,10 @@ struct RawLine {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawForeline {
-    gauge: String,
+    gauge: Option<String>,
+    #[serde(default)]
     volts_per_decade: f32,
+    #[serde(default)]
     offset_v: f32,
     volume_l: f32,
     pump_speed: f32,
@@ -819,8 +822,16 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
 
     let chamber_gauge = gauge("gauge", &c.gauge, c.volts_per_decade, c.offset_v)?;
     let f = &c.foreline;
-    let fore_gauge = gauge("foreline.gauge", &f.gauge, f.volts_per_decade, f.offset_v)?;
-    if fore_gauge.input == chamber_gauge.input {
+    let fore_gauge = match &f.gauge {
+        Some(name) => Some(gauge(
+            "foreline.gauge",
+            name,
+            f.volts_per_decade,
+            f.offset_v,
+        )?),
+        None => None,
+    };
+    if fore_gauge.is_some_and(|g| g.input == chamber_gauge.input) {
         return Err(format!("{at}: the two gauges must differ"));
     }
     let atmosphere = positive("atmosphere", c.atmosphere)?;
@@ -842,24 +853,31 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
             "{at}: `foreline.pump_base` must be below `atmosphere`"
         ));
     }
-    let t = &c.turbo;
-    let spin = output("turbo.pump", &t.pump)?;
-    let pump = bus
-        .sim_pumps
-        .iter()
-        .position(|p| p.output == spin)
-        .ok_or_else(|| format!("{at}: `turbo.pump`: `{}` has no [[sim.pump]]", t.pump))?;
-    let turbo = SimTurbo {
-        pump,
-        gate: output("turbo.gate", &t.gate)?,
-        fore: output("turbo.fore", &t.fore)?,
-        speed: positive("turbo.speed", t.speed)?,
-        max_foreline: positive("turbo.max_foreline", t.max_foreline)?,
-        max_throughput: positive("turbo.max_throughput", t.max_throughput)?,
+    let turbo = match &c.turbo {
+        None => None,
+        Some(t) => {
+            let spin = output("turbo.pump", &t.pump)?;
+            let pump = bus
+                .sim_pumps
+                .iter()
+                .position(|p| p.output == spin)
+                .ok_or_else(|| format!("{at}: `turbo.pump`: `{}` has no [[sim.pump]]", t.pump))?;
+            Some(SimTurbo {
+                pump,
+                gate: output("turbo.gate", &t.gate)?,
+                fore: output("turbo.fore", &t.fore)?,
+                speed: positive("turbo.speed", t.speed)?,
+                max_foreline: positive("turbo.max_foreline", t.max_foreline)?,
+                max_throughput: positive("turbo.max_throughput", t.max_throughput)?,
+            })
+        }
     };
     let vent = line("vent", &c.vent)?;
     let rough = line("rough", &c.rough)?;
-    let valves = [vent.valve, rough.valve, turbo.gate, turbo.fore];
+    let mut valves = vec![vent.valve, rough.valve];
+    if let Some(t) = &turbo {
+        valves.extend([t.gate, t.fore]);
+    }
     if (1..valves.len()).any(|i| valves[..i].contains(&valves[i])) {
         return Err(format!(
             "{at}: `vent.valve`, `rough.valve`, `turbo.gate`, and `turbo.fore` must differ"
@@ -1034,20 +1052,19 @@ mod tests {
     #[test]
     fn the_demo_tools_chamber() {
         let bus = resolve("bus.toml", crate::DEMO_BUS, &catalogue()).unwrap();
-        assert_eq!(bus.sim_chambers.len(), 1);
+        // The process chamber and the load lock (D104).
+        assert_eq!(bus.sim_chambers.len(), 2);
         let c = &bus.sim_chambers[0];
         let id = |name: &str| bus.signal(name).unwrap();
         assert_eq!(c.gauge.input, id("ai.ch1.value"));
-        assert_eq!(c.foreline.gauge.input, id("ai.ch2.value"));
+        assert_eq!(c.foreline.gauge.unwrap().input, id("ai.ch2.value"));
         assert_eq!(
             (c.vent.valve, c.rough.valve),
             (id("do_h2.ch2"), id("do.ch1"))
         );
-        assert_eq!(
-            (c.turbo.gate, c.turbo.fore),
-            (id("do.ch2"), id("do_h2.ch3"))
-        );
-        assert_eq!(bus.sim_pumps[c.turbo.pump].output, id("do.ch5"));
+        let turbo = c.turbo.unwrap();
+        assert_eq!((turbo.gate, turbo.fore), (id("do.ch2"), id("do_h2.ch3")));
+        assert_eq!(bus.sim_pumps[turbo.pump].output, id("do.ch5"));
         assert_eq!((c.volume_l, c.foreline.volume_l), (20.0, 2.0));
         assert_eq!(c.start, 760.0, "atmosphere when left out");
         let gas: Vec<_> = c.gas.iter().map(|g| (g.flow, g.valve)).collect();

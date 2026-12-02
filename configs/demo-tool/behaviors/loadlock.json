@@ -1,0 +1,49 @@
+{
+  "states": ["vented", "pumping_down", "rough_vacuum", "venting"],
+  "behaviors": [
+    {
+      "name": "pump_down",
+      "title": "Pump down",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "pumping_down" },
+          { "kind": "command", "title": "Close vent valve",
+            "commands": [
+              { "device": "v_vent", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "command", "title": "Open roughing valve",
+            "commands": [
+              { "device": "v_rough", "command": "valve.open", "until": "open" }
+            ] },
+          { "kind": "wait_until", "title": "Wait for 0.1 Torr",
+            "conditions": [ { "device": "g_lock", "below": 0.1 } ],
+            "timeout_ms": 60000 },
+          { "kind": "set_state", "state": "rough_vacuum" }
+        ]
+      }
+    },
+    {
+      "name": "vent",
+      "title": "Vent",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "venting" },
+          { "kind": "command", "title": "Close roughing valve",
+            "commands": [
+              { "device": "v_rough", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "command", "title": "Open vent valve",
+            "commands": [
+              { "device": "v_vent", "command": "valve.open", "until": "open" }
+            ] },
+          { "kind": "wait_until", "title": "Wait for 700 Torr",
+            "conditions": [ { "device": "g_lock", "above": 700.0 } ],
+            "timeout_ms": 60000 },
+          { "kind": "set_state", "state": "vented" }
+        ]
+      }
+    }
+  ]
+}

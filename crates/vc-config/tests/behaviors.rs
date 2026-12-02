@@ -122,11 +122,12 @@ fn the_demo_files_load() {
         .collect();
     let all = resolve_behaviors(&sources, &devices, &bus).expect("the demo behaviors");
 
-    // One system (D102).
+    // The process chamber (D102) and the load lock (D104).
     let names: Vec<_> = all.owners.iter().map(|o| o.name.as_str()).collect();
-    assert_eq!(names, ["tool", "chamber"], "the tool first");
+    assert_eq!(names, ["tool", "chamber", "loadlock"], "the tool first");
     assert_eq!(all.owners[0].owner, Owner::Tool);
     assert_eq!(all.owners[1].owner, Owner::System(0));
+    assert_eq!(all.owners[2].owner, Owner::System(1));
 
     let behaviors = |owner: &str| -> Vec<String> {
         let owner = all.owner(owner).expect("an owner");
@@ -136,6 +137,11 @@ fn the_demo_files_load() {
     assert_eq!(
         behaviors("chamber"),
         ["pump_down", "vent", "argon_oxygen", "gas_off"]
+    );
+    assert_eq!(behaviors("loadlock"), ["pump_down", "vent"]);
+    assert_eq!(
+        all.owner("loadlock").expect("loadlock").states,
+        ["vented", "pumping_down", "rough_vacuum", "venting"]
     );
     assert_eq!(
         all.owner("chamber").expect("chamber").states,

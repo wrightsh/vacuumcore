@@ -145,9 +145,11 @@ mod tests {
         assert_eq!(all.owner("chamber").unwrap().behaviors.len(), 4);
         assert_eq!(all.owner("tool").unwrap().behaviors.len(), 2);
 
+        assert_eq!(all.owner("loadlock").unwrap().behaviors.len(), 2);
+
         // With nothing built in, every owner is there with no behaviors.
         let (all, _) = load_behaviors_from(&missing, &devices, &bus, &[]).unwrap();
-        assert_eq!(all.owners.len(), 2);
+        assert_eq!(all.owners.len(), 3);
         assert!(all.owners.iter().all(|o| o.behaviors.is_empty()));
     }
 
@@ -203,11 +205,11 @@ mod tests {
     fn a_file_for_another_tools_system_is_left_out_with_a_note() {
         let (bus, devices) = demo();
         let dir = dir("other");
-        std::fs::write(dir.join("loadlock.json"), "not even JSON").unwrap();
+        std::fs::write(dir.join("transfer.json"), "not even JSON").unwrap();
         let (all, notes) = load_behaviors_from(&dir, &devices, &bus, &[]).unwrap();
-        assert_eq!(all.owners.len(), 2);
+        assert_eq!(all.owners.len(), 3);
         assert_eq!(notes.len(), 1);
-        assert!(notes[0].contains("loadlock.json") && notes[0].contains("no system `loadlock`"));
+        assert!(notes[0].contains("transfer.json") && notes[0].contains("no system `transfer`"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

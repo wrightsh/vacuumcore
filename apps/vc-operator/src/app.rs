@@ -1420,10 +1420,18 @@ mod tests {
         h.get_by_label_contains("Tool: demo-tool");
         h.get_by_label("chamber.v_rough Closed");
         h.get_by_label("chamber.v_gate Closed");
-        // One system (D102): the gases are on the chamber's canvas.
+        // The gases are on the chamber's canvas (D102).
         assert!(h.query_by_label("Gas box").is_none());
         h.get_by_label_contains("chamber.v_ar");
         h.get_by_label_contains("chamber.v_o2");
+        // The load lock is a system of its own (D104).
+        button(&h, "Load lock").click();
+        h.step();
+        h.step();
+        h.get_by_label_contains("loadlock.v_vent");
+        h.get_by_label_contains("loadlock.v_rough");
+        h.get_by_label_contains("loadlock.g_lock");
+        assert!(h.query_by_label_contains("chamber.v_gate").is_none());
         assert_eq!(h.state().alarms(), 0);
     }
 

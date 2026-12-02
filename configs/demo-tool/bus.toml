@@ -1,5 +1,5 @@
-# The demo tool: one chamber with its gas lines (D102), entirely on the
-# simulator.
+# The demo tool: a process chamber with its gas lines (D102) and a load
+# lock (D104), entirely on the simulator.
 # `vc-operator` starts on it when no configuration is named.
 
 cycle_ms = 10
@@ -88,11 +88,19 @@ name = "arm_home"
 # The hydrogen valve's output (ch1), the vent valve's (ch2), and the
 # foreline valve's (ch3), on a
 # terminal of their own at the end of the bus, so do.ch8 stays free for
-# the raw I/O on the Maintenance tab.
+# the raw I/O on the Maintenance tab. The load lock's vent valve (ch4) and
+# roughing valve (ch5) are here too (D104).
 [[slave]]
 position = 9
 type = "EL2008"
 name = "do_h2"
+
+# The load lock's gauge (ch1), as the chamber's: 6 V at 1 Torr, 1 V per
+# decade (D104).
+[[slave]]
+position = 10
+type = "EL3062"
+name = "ai_ll"
 
 # Simulator only: the chamber and its foreline (D89), both starting at
 # atmosphere. The roughing pump always runs and pumps the foreline; the
@@ -141,6 +149,27 @@ valve = "do.ch3"
 [[sim.chamber.gas]]
 flow = "ai_mfc.o2_flow"
 valve = "do.ch4"
+
+# Simulator only: the load lock (D104), a small chamber with its own
+# roughing pump and no turbo. Its roughing valve (do_h2.ch5) joins it to
+# its pump's line and its vent valve (do_h2.ch4) to atmosphere. Roughing
+# takes about 15 s to 0.1 Torr and it settles near 0.03 Torr; venting
+# takes a few seconds. Hold its reading with
+# --sim-force ai_ll.ch1.value=<raw>.
+[[sim.chamber]]
+gauge = "ai_ll.ch1.value"
+volts_per_decade = 1.0
+offset_v = 6.0
+volume_l = 5.0
+atmosphere = 760.0
+leak = 1.0e-3
+vent = { valve = "do_h2.ch4", conductance = 4.0 }
+rough = { valve = "do_h2.ch5", conductance = 20.0 }
+
+[sim.chamber.foreline]
+volume_l = 1.0
+pump_speed = 4.0
+pump_base = 0.02
 
 # Simulator only: each valve with switches is an actuator. The oxygen and
 # hydrogen valves (do.ch4, do_h2.ch1) have no switches, so they need no model.

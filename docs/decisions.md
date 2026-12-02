@@ -1456,6 +1456,19 @@ cannot avoid: no condition reads the mode. That command, while RF is
 off, is now accepted and changes nothing (step 9.8); with RF on it is
 still refused.
 
+**D104 (2026-12-01) — The demo tool gets a load lock, a second system
+with its own pump (Goal 9).** Asked for by the user after step 9.2: a
+chamber, a vacuum gauge, a vent line and valve, and one valve to a
+roughing pump. The user chose a pump of its own over sharing the
+process chamber's, and a system of its own: the load lock pumps and
+vents while the chamber does anything else, and no interlock reaches
+across the two. Its vent and roughing valves block each other, so it is
+never vented into its pump. A transfer valve and arm between it and the
+chamber, and tool behaviors that use it, were not asked for and are
+left out. The simulator's chamber model takes a chamber with no turbo
+and no foreline gauge for it. The two-system fixture of step 9.2 stays:
+its tests are about a second system that commands gas valves.
+
 ## Open
 
 - **Q4 — API transport for Goal 12.** Unix socket with a compact binary
