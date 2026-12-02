@@ -82,8 +82,14 @@ pub enum RejectReason {
     /// A Stop for an owner that is running nothing.
     NotRunning,
     /// A load would change a behavior that is running, or the states of
-    /// an owner that is running one.
+    /// an owner that is running one, or the recipe of a system running a
+    /// behavior that needs one.
     BehaviorRunning,
+    /// A behavior that needs a recipe was started without one (Goal 9).
+    NeedsRecipe,
+    /// The recipe a start names is not the table in the system's slot, or
+    /// does not fit the behavior (Goal 9).
+    RecipeNotLoaded,
 }
 
 impl RejectReason {
@@ -106,6 +112,8 @@ impl RejectReason {
             RejectReason::OverrideOn => "an interlock override is on",
             RejectReason::NotRunning => "not running",
             RejectReason::BehaviorRunning => "the behavior is running",
+            RejectReason::NeedsRecipe => "needs a recipe",
+            RejectReason::RecipeNotLoaded => "the recipe is not loaded",
         }
     }
 }

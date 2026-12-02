@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use vc_api::behavior::{Behavior, BehaviorId, LoadEntry, MAX_BEHAVIORS, Owner};
+use vc_api::behavior::{BehaviorId, LoadEntry, MAX_BEHAVIORS, Owner};
 use vc_config::{
     BehaviorProblem, BehaviorSource, FileDef, ResolvedBehaviors, ResolvedBus, ResolvedDevices,
     resolve_behaviors,
@@ -168,10 +168,9 @@ impl Library {
         let mut states = Vec::new();
         for (old, new) in self.current.owners.iter().zip(&new.owners) {
             let compiled = |o: &vc_config::OwnerBehaviors, slot: usize| {
-                o.behaviors.get(slot).map(|b| Behavior {
-                    tree: b.tree.clone(),
-                    ignore_device_faults: b.ignore_device_faults,
-                })
+                o.behaviors
+                    .get(slot)
+                    .map(vc_config::ResolvedBehavior::behavior)
             };
             for slot in 0..old.behaviors.len().max(new.behaviors.len()) {
                 let behavior = compiled(new, slot);

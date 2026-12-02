@@ -48,6 +48,7 @@ fn system() -> System {
         .map(|tree| Behavior {
             tree,
             ignore_device_faults: false,
+            recipe: None,
         })
         .collect();
     let mut system = System::new(&[], 2, behaviors);

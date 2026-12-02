@@ -421,6 +421,7 @@ pub fn id_of(command: &Command, description: &IoDescription) -> Option<CommandId
             owner,
             behavior,
             action,
+            ..
         } => {
             let (_, o) = description.owner(owner)?;
             match action {
@@ -650,6 +651,7 @@ mod tests {
             owner,
             behavior: BehaviorId(behavior),
             action,
+            recipe: None,
         };
         use BehaviorAction::{Start, Stop};
         assert_eq!(id(run(Owner::Tool, 0, Start)), Some("behavior.start"));

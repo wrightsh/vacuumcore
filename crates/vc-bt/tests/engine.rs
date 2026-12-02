@@ -563,6 +563,8 @@ fn steps_tells_the_step_on_every_tick_of_a_long_step() {
     let (_, results) = run(&tree, &mut world, 20);
     assert_eq!(results.last(), Some(&Success));
     assert_eq!(&world.seen[..world.seen_len], [0, 0, 0, 1, 1, 1]);
+    // Told once per step, when it begins, not on every tick.
+    assert_eq!(world.step_calls, 2);
 }
 
 #[test]

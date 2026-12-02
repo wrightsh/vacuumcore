@@ -48,6 +48,7 @@ impl Tool {
                     .map(|tree| Behavior {
                         tree,
                         ignore_device_faults: false,
+                        recipe: None,
                     })
                     .collect(),
             ),

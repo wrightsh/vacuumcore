@@ -205,6 +205,7 @@ impl<B: IoBackend> Rig<B> {
             owner: BENCH,
             behavior: BehaviorId(u8::try_from(n).unwrap()),
             action,
+            recipe: None,
         }]);
     }
 }

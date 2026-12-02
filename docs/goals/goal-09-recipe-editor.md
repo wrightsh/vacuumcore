@@ -1,7 +1,7 @@
 # Goal 9 — Recipe editor
 
 Status: current, started with Goal 8's step 8.8 still open; steps 9.1,
-9.2, 9.2a, and 9.3 done. Written
+9.2, 9.2a, 9.3, and 9.4 done. Written
 2026-12-01 (D96 to D102; D103 after it), from the user's description of how recipes are
 to work. The design was gone through with the user the same day; the
 table under "Settled in step 9.1" says which decision holds each choice.
@@ -575,9 +575,26 @@ that a recipe value outside the new device's range is refused.
   parameter fails safe. The Behaviors tab shows a parameter by name and
   keeps it through a save. Tests: 24 for shapes and parameters, 6 for
   the engine, 1 for the system. `cargo xtask ci` passes.
-- [ ] **9.4 The cyclic task.** The recipe table and slot; the load ring;
+- [x] **9.4 The cyclic task.** The recipe table and slot; the load ring;
   start with a recipe; the step in the snapshot and on the event ring.
   *Check:* the engine and cyclic-task tests, `no_alloc` included.
+  *Result (2026-12-01):* `RecipeTable` in `vc-api`, of fixed size: run
+  values, then a row per step, with the key it was loaded under and the
+  behavior it was compiled for. A `Load` carries tables for systems'
+  slots; a slot is not changed while its system runs a behavior that
+  needs a recipe (`behavior running`), and the old table comes back to
+  be freed. `Command::Behavior` names the table a start expects:
+  without one, "needs a recipe"; with another table in the slot, one
+  for another behavior, or one of another size, "the recipe is not
+  loaded". Each owner's status has the recipe, the step, and the number
+  of steps; the event ring has each step as it begins, once. Until 9.5
+  the log writes a step as a behavior event ("step 2 of 3"), and until
+  9.6 a tool's `run` node on a recipe behavior is refused with "needs a
+  recipe". Tests: six in the cyclic task (values per step, a time
+  parameter's wait, each branch of a choice, the refused starts, the
+  slot during and after a run, All off and a lost bus during a step)
+  and a `no_alloc` run through three steps with a slot load refused and
+  taken. `cargo xtask ci` passes.
 - [ ] **9.5 Recipe files and the gateway.** Parse, check, compile;
   `--recipes`; the library; the registry ids; the log entries.
   *Check:* the recipe-file and gateway tests.

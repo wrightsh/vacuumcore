@@ -148,6 +148,117 @@ pub struct Behavior {
     /// A device of the system going to Fault does not fail it (D76).
     /// Nothing to a tool behavior.
     pub ignore_device_faults: bool,
+    /// What recipe it needs to start (Goal 9); `None` for a behavior that
+    /// takes none.
+    pub recipe: Option<RecipeShape>,
+}
+
+/// The size of the recipe a behavior needs (Goal 9, D98): a table must
+/// have this many run and step parameters, and from 1 to `max_steps`
+/// steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecipeShape {
+    pub run: u8,
+    pub step: u8,
+    pub max_steps: u8,
+}
+
+/// Names a recipe table: given when the table is loaded into a system's
+/// slot, and again when a behavior is started on it, so that the start
+/// runs the recipe it was asked to (Goal 9, D99).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RecipeKey(pub u32);
+
+/// A recipe compiled for one behavior of one system (Goal 9, D98): its
+/// run values, then a row of step values per step. A `float` is in its
+/// parameter's unit, a `time` in milliseconds, a `choice` the place of
+/// its option. Parameter names are gone: a tree reads a value by its
+/// [`ParamId`], the run parameters first. Made, and later freed, outside
+/// the cyclic task; of fixed size, so reading it allocates nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecipeTable {
+    pub key: RecipeKey,
+    /// The behavior, of the system whose slot holds it, it was compiled
+    /// for.
+    pub behavior: BehaviorId,
+    run_len: u8,
+    step_len: u8,
+    steps: u8,
+    run: [f64; MAX_RUN_PARAMS],
+    step: [[f64; MAX_STEP_PARAMS]; MAX_STEPS],
+}
+
+impl RecipeTable {
+    /// A table of `run` values and one row of `step` values per step, each
+    /// row as long as the first. `None` past the fixed numbers, with no
+    /// step, or with rows of different lengths.
+    pub fn new(
+        key: RecipeKey,
+        behavior: BehaviorId,
+        run: &[f64],
+        steps: &[Vec<f64>],
+    ) -> Option<Box<Self>> {
+        let step_len = steps.first().map_or(0, Vec::len);
+        if run.len() > MAX_RUN_PARAMS
+            || step_len > MAX_STEP_PARAMS
+            || steps.is_empty()
+            || steps.len() > MAX_STEPS
+            || steps.iter().any(|s| s.len() != step_len)
+        {
+            return None;
+        }
+        let mut table = Box::new(RecipeTable {
+            key,
+            behavior,
+            // All three are within the fixed numbers, so they fit.
+            run_len: run.len() as u8,
+            step_len: step_len as u8,
+            steps: steps.len() as u8,
+            run: [0.0; MAX_RUN_PARAMS],
+            step: [[0.0; MAX_STEP_PARAMS]; MAX_STEPS],
+        });
+        table.run[..run.len()].copy_from_slice(run);
+        for (row, values) in table.step.iter_mut().zip(steps) {
+            row[..step_len].copy_from_slice(values);
+        }
+        Some(table)
+    }
+
+    /// How many steps it has.
+    pub fn steps(&self) -> u8 {
+        self.steps
+    }
+
+    /// It is the size `shape` needs.
+    pub fn fits(&self, shape: RecipeShape) -> bool {
+        self.run_len == shape.run
+            && self.step_len == shape.step
+            && (1..=shape.max_steps).contains(&self.steps)
+    }
+
+    /// Parameter `param`'s value; for a step parameter, in step `step`
+    /// (from 0). `None` for a parameter or a step it does not have.
+    pub fn value(&self, param: ParamId, step: u8) -> Option<f64> {
+        let n = usize::from(param.0);
+        let run = usize::from(self.run_len);
+        if n < run {
+            return self.run.get(n).copied();
+        }
+        if step >= self.steps || n - run >= usize::from(self.step_len) {
+            return None;
+        }
+        self.step.get(usize::from(step))?.get(n - run).copied()
+    }
+}
+
+/// A recipe table to put in a system's slot, or `None` to empty it. After
+/// the task has applied the load, what the slot held before, to be freed
+/// by the receiver (D79).
+#[derive(Debug)]
+pub struct RecipeEntry {
+    /// An index into the device file's systems.
+    pub system: u16,
+    pub table: Option<Box<RecipeTable>>,
 }
 
 /// One behavior to put in an owner's slot, or to take out of it.
@@ -172,6 +283,10 @@ pub struct Load {
     /// Owners whose list of states changed, with how many they now have.
     /// It needs the owner idle and makes its state `unknown`.
     pub states: Vec<(Owner, u8)>,
+    /// Recipe tables for systems' slots (Goal 9). A slot is not changed
+    /// while its system runs a behavior that needs a recipe, so a run
+    /// keeps the values it started with.
+    pub recipes: Vec<RecipeEntry>,
     /// Filled in by the task: applied, or why not.
     pub result: Option<Result<(), RejectReason>>,
 }
@@ -296,6 +411,13 @@ pub enum EventKind {
     Succeeded {
         behavior: BehaviorId,
     },
+    /// Step `step` (from 0) of `of` began, in a behavior running a recipe
+    /// (Goal 9).
+    Step {
+        behavior: BehaviorId,
+        step: u8,
+        of: u8,
+    },
     Failed {
         behavior: BehaviorId,
         failure: Failure,
@@ -355,6 +477,13 @@ pub struct OwnerStatus {
     pub stopped_by: Option<StopCause>,
     /// For [`RunStatus::Failed`].
     pub failure: Option<Failure>,
+    /// The recipe table that behavior was started on (Goal 9); `None` for
+    /// a behavior that takes no recipe.
+    pub recipe: Option<RecipeKey>,
+    /// The step that is running, or that ran last, from 0; and how many
+    /// the recipe has. `None` before the first step.
+    pub step: Option<u8>,
+    pub steps: u8,
     /// The [`Load::version`] that put that behavior in its slot; 0 for
     /// one there since startup. If the slot has been loaded again since,
     /// `nodes` are of a tree that is no longer the one a client draws.
@@ -378,6 +507,9 @@ impl Default for OwnerStatus {
             started: BusTime(0),
             stopped_by: None,
             failure: None,
+            recipe: None,
+            step: None,
+            steps: 0,
             version: 0,
             nodes: [NodeStatus::Idle; MAX_NODES],
             node_started: [BusTime(0); MAX_NODES],

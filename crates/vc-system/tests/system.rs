@@ -111,6 +111,7 @@ fn behavior(spec: Spec<Leaf, Condition>, ignore_device_faults: bool) -> Behavior
     Behavior {
         tree: Tree::build(spec).expect("the tree builds"),
         ignore_device_faults,
+        recipe: None,
     }
 }
 

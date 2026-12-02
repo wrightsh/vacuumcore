@@ -536,6 +536,7 @@ impl Behaviors {
                         owner: owner.owner,
                         behavior: id,
                         action,
+                        recipe: None,
                     };
                     let check = gateway.check(session, Some(vc_gateway::Tab::Behaviors), &command);
                     let response = ui
