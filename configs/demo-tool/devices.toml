@@ -1,6 +1,6 @@
-# The devices of the demo tool: one system, as a simple etch tool with no
-# load lock is (D102). A device joins a system through its `system` key; a
-# second system, such as a load lock, would be a second `[[system]]`.
+# The devices of the demo tool: the process chamber with its gas lines
+# (D102), and a load lock as a second system (D104). A device joins a
+# system through its `system` key.
 #
 # Interlocks (`[[device.interlock]]`, Goal 6) belong to the device whose
 # commands they block. They are equipment protection, not a safety
@@ -10,6 +10,10 @@
 [[system]]
 name = "chamber"
 title = "Chamber"
+
+[[system]]
+name = "loadlock"
+title = "Load lock"
 
 [[device]]
 name = "v_rough"
@@ -223,3 +227,48 @@ offset_v = 6.0
 min = 1e-4
 max = 1000.0
 unit = "Torr"
+
+# The load lock (D104): its gauge, a vent valve, and a roughing valve to a
+# pump of its own. Both valves have no position switches. It is never
+# roughed while venting, nor vented while roughed.
+[[device]]
+name = "g_lock"
+system = "loadlock"
+type = "gauge"
+input = "ai_ll.ch1.value"
+conversion = "log"
+volts_per_decade = 1.0
+offset_v = 6.0
+min = 1e-4
+max = 1000.0
+unit = "Torr"
+
+[[device]]
+name = "v_vent"
+system = "loadlock"
+type = "valve"
+normally = "closed"
+output = "do_h2.ch4"
+open_travel_ms = 250
+close_travel_ms = 250
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [{ device = "v_rough", state = "closed" }]
+reason = "roughing valve must be closed"
+
+[[device]]
+name = "v_rough"
+system = "loadlock"
+type = "valve"
+normally = "closed"
+output = "do_h2.ch5"
+open_travel_ms = 250
+close_travel_ms = 250
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [{ device = "v_vent", state = "closed" }]
+reason = "vent valve must be closed"

@@ -145,3 +145,52 @@ kind = "rect"
 from = [16, 28]
 to = [22, 30]
 label = "Roughing pump"
+
+# The load lock (D104), drawn as the chamber is: the vent into its top,
+# its gauge off the side, and the roughing line off its bottom to its own
+# pump.
+[system.loadlock]
+grid = [22, 21]
+
+[[system.loadlock.shape]]
+kind = "rect"
+from = [6, 6]
+to = [14, 12]
+label = "Load lock"
+
+[[system.loadlock.shape]]
+kind = "line"
+points = [[10, 6], [10, 2]]
+
+[[system.loadlock.shape]]
+kind = "text"
+at = [9, 1]
+label = "Vent"
+
+[[system.loadlock.device]]
+name = "v_vent"
+at = [10, 3]
+rotate = 90
+
+[[system.loadlock.shape]]
+kind = "line"
+points = [[14, 9], [18, 9]]
+
+[[system.loadlock.device]]
+name = "g_lock"
+at = [18, 9]
+
+[[system.loadlock.shape]]
+kind = "line"
+points = [[10, 12], [10, 18]]
+
+[[system.loadlock.device]]
+name = "v_rough"
+at = [10, 15]
+rotate = 90
+
+[[system.loadlock.shape]]
+kind = "rect"
+from = [7, 18]
+to = [13, 20]
+label = "Roughing pump"

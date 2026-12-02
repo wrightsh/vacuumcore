@@ -1,7 +1,7 @@
 # Goal 9 — Recipe editor
 
-Status: current, started with Goal 8's step 8.8 still open; steps 9.1
-and 9.2 done. Written
+Status: current, started with Goal 8's step 8.8 still open; steps 9.1,
+9.2, and 9.2a done. Written
 2026-12-01 (D96 to D102; D103 after it), from the user's description of how recipes are
 to work. The design was gone through with the user the same day; the
 table under "Settled in step 9.1" says which decision holds each choice.
@@ -39,8 +39,9 @@ engineer writes recipes on the Recipe tab.
    It never reads a value from it (D74).
 9. **The command log** has the recipe's name, a hash of its file, and the
    values it ran with at the start, and an entry as each step begins.
-10. **The demo tool becomes one system**, as a simple etch tool without a
-    load lock is, with a `process` behavior and two recipes.
+10. **The demo tool's chamber becomes one system**, gas lines and all,
+    with a `process` behavior and two recipes; a load lock beside it is
+    a second system (D104).
 
 ## Not in this goal
 
@@ -448,8 +449,13 @@ are greyed with the level they need otherwise (D61).
   which ends in `high_vacuum` if the gate valve is open and the turbo
   at speed, and in `gas_off` otherwise, so that gases switched off in a
   vented chamber do not claim a vacuum. `tool.prepare` and
-  `tool.shut_down` run chamber behaviors only. A second system returns
-  when a load lock does.
+  `tool.shut_down` run chamber behaviors only.
+- **A load lock** (step 9.2a, D104), a second system: a small chamber
+  with a gauge, a vent valve, and a roughing valve to a pump of its own,
+  the two valves interlocked against each other, and `pump_down` and
+  `vent` behaviors. It has no transfer valve or arm to the chamber, and
+  the tool's behaviors do not run it. The simulator's chamber model
+  takes a chamber with no turbo and no foreline gauge for it.
 - **Tests that need two systems** (a `run` node on each, a parallel
   node across them, one system in Manual while the other runs, a device
   moved between systems) keep the demo tool as it was before this goal,
@@ -533,6 +539,17 @@ that a recipe value outside the new device's range is refused.
   runs two chamber behaviors one after the other. `cargo xtask ci`
   passes. The user looked at the drawing and had the turbo stack, the
   foreline, and the gas lines spaced out before accepting it.
+- [x] **9.2a A load lock** (D104), asked for by the user after 9.2: the
+  bus, device, behavior, and layout files; the simulator's chamber with
+  no turbo.
+  *Check:* `cargo xtask ci`, with tests that the load lock pumps down
+  and vents on its own pump and that its valves block each other; the
+  user looks at the drawing.
+  *Result (2026-12-01):* system `loadlock` with `g_lock`, `v_vent`, and
+  `v_rough`, on a new EL3062 (`ai_ll`) and two free outputs of `do_h2`.
+  Simulated, it reaches 0.1 Torr in about 15 s and settles near
+  0.03 Torr. Three new tests; `cargo xtask ci` passes. The user looked
+  at the drawing and accepted it.
 - [ ] **9.3 Shapes and parameters in behavior files.** The value ranges
   in `vc-api`; the shape, `param`, and the `param` condition in
   `vc-config`; the effective range.

@@ -2085,10 +2085,11 @@ mod tests {
         );
         settle(&mut h, |s| s.interlocks[o2].unmet == 1);
         h.get_by_label("not met: H2 valve must be closed");
-        // Six devices can be overridden: the roughing and gate valves,
-        // oxygen third, hydrogen, the turbo, and the foreline valve.
+        // Eight devices can be overridden: the roughing and gate valves,
+        // oxygen third, hydrogen, the turbo, the foreline valve, and the
+        // load lock's vent and roughing valves.
         let overrides: Vec<_> = h.get_all_by_label("Override").collect();
-        assert_eq!(overrides.len(), 6);
+        assert_eq!(overrides.len(), 8);
         overrides[2].click();
         drop(overrides);
         h.step();

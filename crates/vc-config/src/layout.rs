@@ -392,8 +392,8 @@ mod tests {
         let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
         let layout = resolve_layout("layout.toml", DEMO_LAYOUT, &devices).unwrap();
         assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
-        // One system (D102), with the gas lines beside the chamber.
-        assert_eq!(layout.systems.len(), 1);
+        // The process chamber (D102) and the load lock (D104).
+        assert_eq!(layout.systems.len(), 2);
         for (system, drawn) in devices.systems.iter().zip(&layout.systems) {
             let mut placed: Vec<usize> = drawn.devices.iter().map(|p| p.device).collect();
             placed.sort_unstable();

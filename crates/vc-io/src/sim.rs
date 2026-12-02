@@ -94,12 +94,13 @@ const TORR_L_PER_S_PER_SCCM: f64 = 760.0 / 1000.0 / 60.0;
 ///
 /// where `vent`, `rough`, and `turbo` are 0 while their valves are shut,
 /// and `turbo` is its speed times its spin, held so `turbo·Pc` is at most
-/// its throughput, and 0 with the foreline at its limit.
+/// its throughput, and 0 with the foreline at its limit. A chamber with no
+/// turbo, such as a load lock, has `turbo` 0 always.
 /// The step is stable at any speed and costs a two-by-two solve.
 #[derive(Clone, Debug)]
 struct Chamber {
     gauge: LogGauge,
-    fore_gauge: LogGauge,
+    fore_gauge: Option<LogGauge>,
     volume: f64,
     fore_volume: f64,
     atmosphere: f64,
@@ -108,18 +109,24 @@ struct Chamber {
     rough: (usize, f64),
     pump_speed: f64,
     pump_base: f64,
-    /// Index into `SimBackend::pumps`.
-    turbo: usize,
-    gate: usize,
-    fore: usize,
-    turbo_speed: f64,
-    max_foreline: f64,
-    max_throughput: f64,
+    turbo: Option<Turbo>,
     /// Each gas line: the flow input, its scale to sccm, and the valve.
     gas: Box<[(usize, Option<Scale>, usize)]>,
     dt: f64,
     pressure: f64,
     fore_pressure: f64,
+}
+
+/// A chamber's turbo pump, as [`vc_config::SimTurbo`].
+#[derive(Clone, Copy, Debug)]
+struct Turbo {
+    /// Index into `SimBackend::pumps`.
+    pump: usize,
+    gate: usize,
+    fore: usize,
+    speed: f64,
+    max_foreline: f64,
+    max_throughput: f64,
 }
 
 impl LogGauge {
@@ -281,7 +288,7 @@ impl SimBackend {
                     let start = f64::from(c.start);
                     Chamber {
                         gauge: gauge(&c.gauge),
-                        fore_gauge: gauge(&c.foreline.gauge),
+                        fore_gauge: c.foreline.gauge.as_ref().map(gauge),
                         volume: f64::from(c.volume_l),
                         fore_volume: f64::from(c.foreline.volume_l),
                         atmosphere: f64::from(c.atmosphere),
@@ -290,12 +297,14 @@ impl SimBackend {
                         rough: (c.rough.valve, f64::from(c.rough.conductance)),
                         pump_speed: f64::from(c.foreline.pump_speed),
                         pump_base: f64::from(c.foreline.pump_base),
-                        turbo: c.turbo.pump,
-                        gate: c.turbo.gate,
-                        fore: c.turbo.fore,
-                        turbo_speed: f64::from(c.turbo.speed),
-                        max_foreline: f64::from(c.turbo.max_foreline),
-                        max_throughput: f64::from(c.turbo.max_throughput),
+                        turbo: c.turbo.map(|t| Turbo {
+                            pump: t.pump,
+                            gate: t.gate,
+                            fore: t.fore,
+                            speed: f64::from(t.speed),
+                            max_foreline: f64::from(t.max_foreline),
+                            max_throughput: f64::from(t.max_throughput),
+                        }),
                         gas: c
                             .gas
                             .iter()
@@ -400,15 +409,16 @@ impl IoBackend for SimBackend {
             let conductance = |(valve, c): (usize, f64)| if on(valve) { c } else { 0.0 };
             let vent = conductance(c.vent);
             let rough = conductance(c.rough);
-            let spin = self
-                .pumps
-                .get(c.turbo)
-                .map_or(0.0, |p| p.speed_us as f64 / p.full_us.max(1) as f64);
             // Its speed, held to its throughput at last cycle's pressure.
-            let turbo = if on(c.gate) && on(c.fore) && c.fore_pressure < c.max_foreline {
-                (c.turbo_speed * spin).min(c.max_throughput / c.pressure.max(1e-15))
-            } else {
-                0.0
+            let turbo = match c.turbo {
+                Some(t) if on(t.gate) && on(t.fore) && c.fore_pressure < t.max_foreline => {
+                    let spin = self
+                        .pumps
+                        .get(t.pump)
+                        .map_or(0.0, |p| p.speed_us as f64 / p.full_us.max(1) as f64);
+                    (t.speed * spin).min(t.max_throughput / c.pressure.max(1e-15))
+                }
+                _ => 0.0,
             };
             let mut gas = 0.0;
             for (flow, scale, valve) in c.gas.iter() {
@@ -428,7 +438,8 @@ impl IoBackend for SimBackend {
             let det = a11 * a22 - a12 * a21;
             c.pressure = (b1 * a22 - a12 * b2) / det;
             c.fore_pressure = (a11 * b2 - a21 * b1) / det;
-            for (gauge, torr) in [(&c.gauge, c.pressure), (&c.fore_gauge, c.fore_pressure)] {
+            let fore = c.fore_gauge.as_ref().map(|g| (g, c.fore_pressure));
+            for (gauge, torr) in std::iter::once((&c.gauge, c.pressure)).chain(fore) {
                 let (lo, hi) = self.range[gauge.input];
                 self.inputs[gauge.input] = gauge.raw(torr).clamp(lo, hi);
             }

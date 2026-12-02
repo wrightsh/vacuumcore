@@ -146,14 +146,19 @@ fn rig_files(chamber: &str, tool: Option<&str>) -> Rig {
     rig_devices(
         TWO_SYSTEM_DEVICES,
         chamber,
-        Some(TWO_SYSTEM_BEHAVIORS[2].1),
+        &[("gasbox", TWO_SYSTEM_BEHAVIORS[2].1)],
         tool,
     )
 }
 
-/// `devices` with these behavior files: the chamber's, the gas box's if
-/// the device file has one, and the tool's.
-fn rig_devices(devices: &str, chamber: &str, gasbox: Option<&str>, tool: Option<&str>) -> Rig {
+/// `devices` with these behavior files: the chamber's, each other
+/// system's as `(owner, text)`, and the tool's.
+fn rig_devices(
+    devices: &str,
+    chamber: &str,
+    others: &[(&'static str, &str)],
+    tool: Option<&str>,
+) -> Rig {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
     let devices = resolve_devices("devices.toml", devices, &bus).unwrap();
     // The demo tool's own file names chamber behaviors the test file does
@@ -163,10 +168,10 @@ fn rig_devices(devices: &str, chamber: &str, gasbox: Option<&str>, tool: Option<
         file: "chamber.json",
         text: chamber,
     }];
-    if let Some(text) = gasbox {
+    for (owner, text) in others {
         sources.push(BehaviorSource {
-            owner: "gasbox",
-            file: "gasbox.json",
+            owner,
+            file: owner,
             text,
         });
     }
@@ -206,12 +211,13 @@ fn rig() -> Rig {
     rig_with(CHAMBER)
 }
 
-/// The demo tool's own files: one system, `chamber`, and the tool.
+/// The demo tool's own files: the chamber's, the load lock's, and the
+/// tool's.
 fn demo() -> Rig {
     rig_devices(
         DEMO_DEVICES,
         DEMO_BEHAVIORS[1].1,
-        None,
+        &[DEMO_BEHAVIORS[2]],
         Some(DEMO_BEHAVIORS[0].1),
     )
 }
@@ -1800,11 +1806,68 @@ fn a_full_event_ring_drops_and_counts() {
 impl Rig {
     /// The chamber gauge's reading in Torr.
     fn pressure(&self) -> f32 {
-        match self.snap.devices[self.id("chamber.g_chamber").index()] {
+        self.gauge("chamber.g_chamber")
+    }
+
+    /// A gauge's reading in Torr.
+    fn gauge(&self, name: &str) -> f32 {
+        match self.snap.devices[self.id(name).index()] {
             DeviceStatus::Gauge(g) => g.pressure.expect("a valid reading"),
             other => panic!("not a gauge: {other:?}"),
         }
     }
+}
+
+/// The load lock (D104), a second system: it pumps down and vents on its
+/// own pump while the chamber does nothing.
+#[test]
+fn the_load_lock_pumps_down_and_vents() {
+    let mut r = demo();
+    r.behavior_mode();
+    assert!(r.gauge("loadlock.g_lock") > 700.0);
+    assert_eq!(r.start("loadlock", "pump_down"), Applied);
+    assert_eq!(r.state("loadlock"), Some("pumping_down"));
+    // About 15 s to 0.1 Torr.
+    assert_eq!(r.finish("loadlock", 3000), RunStatus::Succeeded);
+    assert_eq!(r.state("loadlock"), Some("rough_vacuum"));
+    assert!(r.gauge("loadlock.g_lock") < 0.1);
+    assert_eq!(r.valve("loadlock.v_rough"), ValveState::Open);
+    // The chamber was not touched.
+    assert_eq!(r.owner("chamber").run, RunStatus::Idle);
+    assert!(r.pressure() > 700.0);
+
+    // Its pump holds it a little above the pump's own 0.02 Torr.
+    r.steps(3000);
+    let held = r.gauge("loadlock.g_lock");
+    assert!((0.02..0.05).contains(&held), "{held} Torr");
+
+    assert_eq!(r.start("loadlock", "vent"), Applied);
+    assert_eq!(r.finish("loadlock", 3000), RunStatus::Succeeded);
+    assert_eq!(r.state("loadlock"), Some("vented"));
+    assert!(r.gauge("loadlock.g_lock") > 700.0);
+    assert_eq!(r.valve("loadlock.v_rough"), ValveState::Closed);
+    assert_eq!(r.valve("loadlock.v_vent"), ValveState::Open);
+}
+
+/// The load lock's two valves block each other: it is never vented into
+/// its pump.
+#[test]
+fn the_load_lock_is_not_vented_while_roughed() {
+    let mut r = demo();
+    assert_eq!(r.device("loadlock.v_rough", DeviceCommand::Open), Applied);
+    r.settle("loadlock.v_rough", ValveState::Open);
+    assert_eq!(
+        r.device("loadlock.v_vent", DeviceCommand::Open),
+        Rejected(RejectReason::Interlocked)
+    );
+    assert_eq!(r.device("loadlock.v_rough", DeviceCommand::Close), Applied);
+    r.settle("loadlock.v_rough", ValveState::Closed);
+    assert_eq!(r.device("loadlock.v_vent", DeviceCommand::Open), Applied);
+    r.settle("loadlock.v_vent", ValveState::Open);
+    assert_eq!(
+        r.device("loadlock.v_rough", DeviceCommand::Open),
+        Rejected(RejectReason::Interlocked)
+    );
 }
 
 #[test]
@@ -1899,7 +1962,7 @@ fn tripping() -> Rig {
     let mut r = rig_devices(
         TWO_SYSTEM_DEVICES,
         &chamber,
-        Some(TWO_SYSTEM_BEHAVIORS[2].1),
+        &[("gasbox", TWO_SYSTEM_BEHAVIORS[2].1)],
         Some(TOOL),
     );
     r.force(GAUGE, Some(gauge_raw(3.0)));

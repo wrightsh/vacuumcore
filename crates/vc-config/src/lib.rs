@@ -83,7 +83,7 @@ pub const DEMO_DEVICES: &str = include_str!("../../../configs/demo-tool/devices.
 pub const DEMO_LAYOUT: &str = include_str!("../../../configs/demo-tool/layout.toml");
 /// The demo tool's behavior files, as `(owner, text)`: used until a file
 /// for that owner exists in the behaviors directory (Goal 7).
-pub const DEMO_BEHAVIORS: [(&str, &str); 2] = [
+pub const DEMO_BEHAVIORS: [(&str, &str); 3] = [
     (
         "tool",
         include_str!("../../../configs/demo-tool/behaviors/tool.json"),
@@ -91,6 +91,10 @@ pub const DEMO_BEHAVIORS: [(&str, &str); 2] = [
     (
         "chamber",
         include_str!("../../../configs/demo-tool/behaviors/chamber.json"),
+    ),
+    (
+        "loadlock",
+        include_str!("../../../configs/demo-tool/behaviors/loadlock.json"),
     ),
 ];
 
