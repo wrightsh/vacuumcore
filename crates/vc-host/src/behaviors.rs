@@ -142,12 +142,12 @@ mod tests {
         let missing = std::env::temp_dir().join("vc-behaviors-no-such-directory");
         let (all, notes) = load_behaviors_from(&missing, &devices, &bus, &DEMO_BEHAVIORS).unwrap();
         assert!(notes.is_empty());
-        assert_eq!(all.owner("chamber").unwrap().behaviors.len(), 2);
+        assert_eq!(all.owner("chamber").unwrap().behaviors.len(), 4);
         assert_eq!(all.owner("tool").unwrap().behaviors.len(), 2);
 
         // With nothing built in, every owner is there with no behaviors.
         let (all, _) = load_behaviors_from(&missing, &devices, &bus, &[]).unwrap();
-        assert_eq!(all.owners.len(), 3);
+        assert_eq!(all.owners.len(), 2);
         assert!(all.owners.iter().all(|o| o.behaviors.is_empty()));
     }
 
@@ -155,13 +155,13 @@ mod tests {
     fn a_file_in_the_directory_replaces_the_built_in_one_for_its_owner() {
         let (bus, devices) = demo();
         let dir = dir("replace");
-        // The demo's gas box, with a third behavior.
-        let text = DEMO_BEHAVIORS[2].1.replacen(
+        // The demo's chamber, with a fifth behavior.
+        let text = DEMO_BEHAVIORS[1].1.replacen(
             "\"behaviors\": [",
             "\"behaviors\": [ { \"name\": \"purge\", \"root\": { \"kind\": \"success\" } },",
             1,
         );
-        std::fs::write(dir.join("gasbox.json"), text).unwrap();
+        std::fs::write(dir.join("chamber.json"), text).unwrap();
         std::fs::write(dir.join("notes.txt"), "not a behavior file").unwrap();
         let (all, notes) = load_behaviors_from(&dir, &devices, &bus, &DEMO_BEHAVIORS).unwrap();
         assert!(notes.is_empty());
@@ -169,8 +169,11 @@ mod tests {
             let owner = all.owner(owner).unwrap();
             owner.behaviors.iter().map(|b| b.name.clone()).collect()
         };
-        assert_eq!(names("gasbox"), ["purge", "argon_oxygen", "gas_off"]);
-        assert_eq!(names("chamber"), ["pump_down", "vent"], "still built in");
+        assert_eq!(
+            names("chamber"),
+            ["purge", "pump_down", "vent", "argon_oxygen", "gas_off"]
+        );
+        assert_eq!(names("tool"), ["prepare", "shut_down"], "still built in");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -202,7 +205,7 @@ mod tests {
         let dir = dir("other");
         std::fs::write(dir.join("loadlock.json"), "not even JSON").unwrap();
         let (all, notes) = load_behaviors_from(&dir, &devices, &bus, &[]).unwrap();
-        assert_eq!(all.owners.len(), 3);
+        assert_eq!(all.owners.len(), 2);
         assert_eq!(notes.len(), 1);
         assert!(notes[0].contains("loadlock.json") && notes[0].contains("no system `loadlock`"));
         let _ = std::fs::remove_dir_all(&dir);

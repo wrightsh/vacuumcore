@@ -1,4 +1,5 @@
-# The demo tool: a chamber and a gas box, entirely on the simulator.
+# The demo tool: one chamber with its gas lines (D102), entirely on the
+# simulator.
 # `vc-operator` starts on it when no configuration is named.
 
 cycle_ms = 10
@@ -23,7 +24,7 @@ position = 3
 type = "EL3062"
 name = "ai"
 
-# The gas box MFCs: setpoints on an EL4002 and readbacks on a second
+# The MFCs: setpoints on an EL4002 and readbacks on a second
 # EL3062, 0-10 V for 0-200 sccm of argon and 0-50 sccm of oxygen.
 [[slave]]
 position = 4

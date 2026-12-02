@@ -1,31 +1,35 @@
-//! Behavior files (Goal 7 step 7.3), on the demo tool: its three files
-//! load and compile, and each kind of bad file is refused with a message
-//! naming the owner, the behavior, the node, and the key.
+//! Behavior files (Goal 7 step 7.3): the demo tool's files load and
+//! compile, and each kind of bad file is refused with a message naming the
+//! owner, the behavior, the node, and the key. The checks run on the
+//! two-system fixture (the demo tool before Goal 9, D102), since many are
+//! about one system's file naming another's.
 
 use vc_api::behavior::{BehaviorId, Condition, Leaf, Owner, StateId};
 use vc_api::{ConditionState, DeviceCommand, DeviceId};
 use vc_bt::{Kind, NodeId};
 use vc_config::{
     BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, ResolvedBehaviors,
-    ResolvedBus, ResolvedDevices, resolve, resolve_behaviors, resolve_devices,
+    ResolvedBus, ResolvedDevices, TWO_SYSTEM_BEHAVIORS, TWO_SYSTEM_DEVICES, resolve,
+    resolve_behaviors, resolve_devices,
 };
 use vc_device::BusDuration;
 
+/// The two-system fixture's bus and devices.
 fn tool() -> (ResolvedBus, ResolvedDevices) {
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
     let bus = resolve("bus.toml", DEMO_BUS, &catalogue).expect("demo bus");
-    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).expect("demo devices");
+    let devices = resolve_devices("devices.toml", TWO_SYSTEM_DEVICES, &bus).expect("demo devices");
     (bus, devices)
 }
 
-/// The demo tool's files, with `owner`'s replaced by `text`.
+/// The fixture's files, with `owner`'s replaced by `text`.
 fn with_demo(owner: &str, text: &str) -> Result<ResolvedBehaviors, String> {
     let (bus, devices) = tool();
-    let files: Vec<(String, &str)> = DEMO_BEHAVIORS
+    let files: Vec<(String, &str)> = TWO_SYSTEM_BEHAVIORS
         .iter()
         .map(|(o, demo)| (format!("{o}.json"), if *o == owner { text } else { *demo }))
         .collect();
-    let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
+    let sources: Vec<BehaviorSource<'_>> = TWO_SYSTEM_BEHAVIORS
         .iter()
         .zip(&files)
         .map(|((owner, _), (file, text))| BehaviorSource { owner, file, text })
@@ -41,7 +45,7 @@ fn with(owner: &str, text: &str) -> Result<ResolvedBehaviors, String> {
         return with_demo(owner, text);
     }
     let (bus, devices) = tool();
-    let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
+    let sources: Vec<BehaviorSource<'_>> = TWO_SYSTEM_BEHAVIORS
         .iter()
         .filter(|(o, _)| *o != "tool")
         .map(|(o, demo)| BehaviorSource {
@@ -105,7 +109,9 @@ fn tool_refuses(root: &str, key: &str, text: &str) {
 
 #[test]
 fn the_demo_files_load() {
-    let (bus, devices) = tool();
+    let catalogue = Catalogue::builtin().expect("built-in catalogue");
+    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).expect("demo bus");
+    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).expect("demo devices");
     let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
         .iter()
         .map(|(owner, text)| BehaviorSource {
@@ -116,40 +122,83 @@ fn the_demo_files_load() {
         .collect();
     let all = resolve_behaviors(&sources, &devices, &bus).expect("the demo behaviors");
 
+    // One system (D102).
     let names: Vec<_> = all.owners.iter().map(|o| o.name.as_str()).collect();
-    assert_eq!(names, ["tool", "chamber", "gasbox"], "the tool first");
+    assert_eq!(names, ["tool", "chamber"], "the tool first");
     assert_eq!(all.owners[0].owner, Owner::Tool);
-    assert_eq!(all.owners[2].owner, Owner::System(1));
+    assert_eq!(all.owners[1].owner, Owner::System(0));
 
     let behaviors = |owner: &str| -> Vec<String> {
         let owner = all.owner(owner).expect("an owner");
         owner.behaviors.iter().map(|b| b.name.clone()).collect()
     };
     assert_eq!(behaviors("tool"), ["prepare", "shut_down"]);
-    assert_eq!(behaviors("chamber"), ["pump_down", "vent"]);
-    assert_eq!(behaviors("gasbox"), ["argon_oxygen", "gas_off"]);
+    assert_eq!(
+        behaviors("chamber"),
+        ["pump_down", "vent", "argon_oxygen", "gas_off"]
+    );
     assert_eq!(
         all.owner("chamber").expect("chamber").states,
-        ["vented", "pumping_down", "high_vacuum", "venting"]
+        [
+            "vented",
+            "pumping_down",
+            "high_vacuum",
+            "venting",
+            "gas_starting",
+            "gas_flowing",
+            "gas_stopping",
+            "gas_off"
+        ]
     );
 
     // Every behavior begins with an in-between state and ends with the
-    // state it reached (D74).
+    // state it reached (D74): a `set_state`, or a selector whose every
+    // branch ends in one.
     for owner in &all.owners {
         for behavior in &owner.behaviors {
             let tree = &behavior.tree;
-            let children: Vec<_> = tree.children(NodeId(0)).collect();
-            let state = |id: &NodeId| match tree.node(*id).map(|n| n.kind) {
+            let state = |id: NodeId| match tree.node(id).map(|n| n.kind) {
                 Some(Kind::Leaf(Leaf::SetState(state))) => Some(state),
                 _ => None,
             };
-            let (first, last) = (state(&children[0]), state(&children[children.len() - 1]));
-            assert!(first.is_some() && last.is_some(), "{}", behavior.name);
-            assert_ne!(first, last, "{}", behavior.name);
+            let last_of = |id: NodeId| tree.children(id).last();
+            let ends_in_a_state = |id: NodeId| match tree.node(id).map(|n| n.kind) {
+                Some(Kind::Selector) => tree.children(id).all(|branch| {
+                    state(branch)
+                        .or_else(|| last_of(branch).and_then(state))
+                        .is_some()
+                }),
+                _ => state(id).is_some(),
+            };
+            let children: Vec<_> = tree.children(NodeId(0)).collect();
+            let (first, last) = (children[0], children[children.len() - 1]);
+            assert!(state(first).is_some(), "{}", behavior.name);
+            assert!(ends_in_a_state(last), "{}", behavior.name);
+            assert_ne!(state(first), state(last), "{}", behavior.name);
             assert_eq!(behavior.titles.len(), tree.len());
             assert!(!behavior.ignore_device_faults);
         }
     }
+}
+
+#[test]
+fn the_two_system_fixture_loads() {
+    let (bus, devices) = tool();
+    let sources: Vec<BehaviorSource<'_>> = TWO_SYSTEM_BEHAVIORS
+        .iter()
+        .map(|(owner, text)| BehaviorSource {
+            owner,
+            file: owner,
+            text,
+        })
+        .collect();
+    let all = resolve_behaviors(&sources, &devices, &bus).expect("the fixture's behaviors");
+    let names: Vec<_> = all.owners.iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(names, ["tool", "chamber", "gasbox"]);
+    assert_eq!(all.owners[2].owner, Owner::System(1));
+    let gasbox = all.owner("gasbox").expect("gasbox");
+    let names: Vec<_> = gasbox.behaviors.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, ["argon_oxygen", "gas_off"]);
 }
 
 #[test]
@@ -1031,7 +1080,7 @@ fn a_device_file_with_no_systems_has_only_the_tool() {
 #[test]
 fn a_system_cannot_be_named_tool() {
     let (bus, _) = tool();
-    let text = DEMO_DEVICES.replace("\"gasbox\"", "\"tool\"");
+    let text = TWO_SYSTEM_DEVICES.replace("\"gasbox\"", "\"tool\"");
     let message = resolve_devices("devices.toml", &text, &bus)
         .expect_err("refused")
         .to_string();
@@ -1069,7 +1118,7 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
     // The demo tool has no two-position device: one on a spare output,
     // with travel times so it needs no inputs.
     let text = format!(
-        "{DEMO_DEVICES}\n[[device]]\nname = \"lift\"\nsystem = \"chamber\"\n\
+        "{TWO_SYSTEM_DEVICES}\n[[device]]\nname = \"lift\"\nsystem = \"chamber\"\n\
          type = \"two_position\"\noutput = \"do.ch8\"\nactuated_travel_ms = 100\n\
          rest_travel_ms = 100\non_fault = \"off\"\n"
     );

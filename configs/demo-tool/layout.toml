@@ -1,141 +1,147 @@
-# How the demo tool is drawn. Read by the GUI only.
+# How the demo tool is drawn: one system (D102). Read by the GUI only.
 
 [system.chamber]
-grid = [24, 22]
+grid = [32, 31]
 
-# The chamber with RF above it, the vent on the left, and its gauge on the
-# right. Below it, top to bottom (D89): the gate valve, the turbo pump, the
-# foreline valve, the foreline with its gauge, and the roughing pump. The
-# roughing valve is on a line from the foreline up to the chamber.
+# The chamber in the middle. Into its top: the gas lines (argon, oxygen,
+# and hydrogen to one line) and the vent. Off its sides: the RF generator
+# on the left and its gauge on the right. Off its bottom, the pumping
+# (D89): the gate valve, the turbo pump, the foreline valve, the foreline
+# with its gauge, and the roughing pump; the roughing valve is on a line
+# from the chamber's bottom down to the foreline.
 [[system.chamber.shape]]
 kind = "rect"
-from = [8, 3]
-to = [16, 9]
+from = [14, 10]
+to = [24, 16]
 label = "Chamber"
+
+# Gas lines, from the top.
+[[system.chamber.shape]]
+kind = "text"
+at = [0, 0]
+label = "Argon"
 
 [[system.chamber.shape]]
 kind = "line"
-points = [[12, 1], [12, 3]]
+points = [[2, 1], [17, 1], [17, 10]]
 
 [[system.chamber.device]]
-name = "v_rough"
-at = [4, 12]
-rotate = 90
+name = "mfc_ar"
+at = [6, 1]
+value = "below"
 
 [[system.chamber.device]]
-name = "v_gate"
-at = [12, 10]
-rotate = 90
-
-[[system.chamber.device]]
-name = "rf"
+name = "v_ar"
 at = [12, 1]
 
 [[system.chamber.shape]]
+kind = "text"
+at = [0, 4]
+label = "Oxygen"
+
+[[system.chamber.shape]]
 kind = "line"
-points = [[8, 5], [2, 5]]
+points = [[2, 5], [17, 5]]
+
+[[system.chamber.device]]
+name = "mfc_o2"
+at = [6, 5]
+value = "below"
+
+[[system.chamber.device]]
+name = "v_o2"
+at = [12, 5]
 
 [[system.chamber.shape]]
 kind = "text"
-at = [2, 4]
+at = [0, 7]
+label = "Hydrogen"
+
+[[system.chamber.shape]]
+kind = "line"
+points = [[2, 8], [17, 8]]
+
+[[system.chamber.device]]
+name = "v_h2"
+at = [12, 8]
+
+# The vent, also into the top.
+[[system.chamber.shape]]
+kind = "line"
+points = [[22, 10], [22, 3]]
+
+[[system.chamber.shape]]
+kind = "text"
+at = [21, 2]
 label = "Vent"
 
 [[system.chamber.device]]
 name = "v_vent"
-at = [5, 5]
+at = [22, 6]
+rotate = 90
+
+# Off the sides: the RF generator and the chamber gauge.
+[[system.chamber.shape]]
+kind = "line"
+points = [[10, 13], [14, 13]]
+
+[[system.chamber.device]]
+name = "rf"
+at = [10, 13]
+value = "below"
 
 [[system.chamber.shape]]
 kind = "line"
-points = [[16, 5], [20, 5]]
+points = [[24, 13], [28, 13]]
 
 [[system.chamber.device]]
 name = "g_chamber"
-at = [20, 5]
+at = [28, 13]
 
+# Off the bottom: the turbo stack and the foreline.
 [[system.chamber.shape]]
 kind = "line"
-points = [[12, 9], [12, 18]]
+points = [[19, 16], [19, 28]]
+
+[[system.chamber.device]]
+name = "v_gate"
+at = [19, 18]
+rotate = 90
 
 [[system.chamber.device]]
 name = "tmp"
-at = [12, 12]
+at = [19, 21]
 
 [[system.chamber.device]]
 name = "v_fore"
-at = [12, 14]
+at = [19, 24]
 rotate = 90
 
 [[system.chamber.shape]]
 kind = "text"
-at = [13, 15]
+at = [20, 25]
 label = "Foreline"
 
 [[system.chamber.shape]]
 kind = "line"
-points = [[12, 16], [18, 16]]
+points = [[19, 26], [25, 26]]
 
 [[system.chamber.device]]
 name = "g_fore"
-at = [18, 16]
+at = [25, 26]
 
+# Roughing: from the chamber's bottom down to the foreline.
 [[system.chamber.shape]]
 kind = "line"
-points = [[12, 16], [4, 16], [4, 7], [8, 7]]
+points = [[15, 16], [15, 26], [19, 26]]
+
+[[system.chamber.device]]
+name = "v_rough"
+at = [15, 21]
+rotate = 90
 
 [[system.chamber.shape]]
 kind = "rect"
-from = [9, 18]
-to = [15, 20]
+from = [16, 28]
+to = [22, 30]
 label = "Roughing pump"
-
-[system.gasbox]
-grid = [20, 12]
-
-[[system.gasbox.shape]]
-kind = "line"
-points = [[2, 4], [16, 4], [16, 8]]
-
-[[system.gasbox.shape]]
-kind = "line"
-points = [[2, 8], [16, 8], [18, 8]]
-
-[[system.gasbox.shape]]
-kind = "text"
-at = [2, 3]
-label = "Argon"
-
-[[system.gasbox.shape]]
-kind = "text"
-at = [2, 7]
-label = "Oxygen"
-
-[[system.gasbox.shape]]
-kind = "line"
-points = [[2, 11], [16, 11], [16, 8]]
-
-[[system.gasbox.shape]]
-kind = "text"
-at = [2, 10]
-label = "Hydrogen"
-
-[[system.gasbox.device]]
-name = "v_ar"
-at = [9, 4]
-
-[[system.gasbox.device]]
-name = "v_o2"
-at = [9, 8]
-
-[[system.gasbox.device]]
-name = "v_h2"
-at = [9, 11]
-
-[[system.gasbox.device]]
-name = "mfc_ar"
-at = [5, 4]
-value = "below"
-
-[[system.gasbox.device]]
-name = "mfc_o2"
-at = [5, 8]
-value = "below"

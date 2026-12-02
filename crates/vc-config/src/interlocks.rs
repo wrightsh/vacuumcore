@@ -477,7 +477,7 @@ fn find(devices: &[ResolvedDevice], index: usize, name: &str) -> Result<usize, S
     })
 }
 
-/// "needs gasbox.v_h2 closed, chamber.g_chamber below 0.1 Torr".
+/// "needs chamber.v_h2 closed, chamber.g_chamber below 0.1 Torr".
 fn made_reason(devices: &[ResolvedDevice], bus: &ResolvedBus, require: &[Condition]) -> String {
     let parts: Vec<String> = require
         .iter()

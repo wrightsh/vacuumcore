@@ -2071,10 +2071,10 @@ mod tests {
         let h2 = devices
             .devices
             .iter()
-            .position(|d| d.full_name() == "gasbox.v_h2")
+            .position(|d| d.full_name() == "chamber.v_h2")
             .unwrap();
         let o2 = h2 - 1;
-        assert_eq!(devices.devices[o2].full_name(), "gasbox.v_o2");
+        assert_eq!(devices.devices[o2].full_name(), "chamber.v_o2");
         settle(&mut h, |s| {
             matches!(s.devices[h2], vc_api::DeviceStatus::Valve(v) if v.state == vc_device::ValveState::Closed)
                 && s.interlocks.iter().all(|i| i.unmet == 0)

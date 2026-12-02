@@ -46,10 +46,10 @@ idle_logout_min = 15
 # [system.chamber]
 # "valve.open" = { level = "operator", lower = "operators vent between lots" }
 
-# [device."gasbox.mfc_ar"]
+# [device."chamber.mfc_ar"]
 # "mfc.set_flow" = "engineer"
 
-# [device."gasbox.v_o2"]
+# [device."chamber.v_o2"]
 # "interlock.override" = "engineer"
 
 # [behavior."chamber.vent"]

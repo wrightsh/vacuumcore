@@ -1,7 +1,8 @@
 # Goal 9 — Recipe editor
 
-Status: next, after Goal 8's step 8.8; step 9.1 done. Written
-2026-12-01 (D96 to D102), from the user's description of how recipes are
+Status: current, started with Goal 8's step 8.8 still open; steps 9.1
+and 9.2 done. Written
+2026-12-01 (D96 to D102; D103 after it), from the user's description of how recipes are
 to work. The design was gone through with the user the same day; the
 table under "Settled in step 9.1" says which decision holds each choice.
 
@@ -124,7 +125,11 @@ configs/bench-behaviors, configs/bench-recipes   the bench's
     "max_steps": 20,
     "run": [
       { "name": "base_pressure", "title": "Base pressure", "type": "float",
-        "unit": "Torr", "min": 1e-6, "max": 1e-3, "default": 1e-5 }
+        "unit": "Torr", "min": 1e-6, "max": 1e-3, "default": 5e-5 },
+      { "name": "rf_mode", "title": "RF regulation", "type": "choice",
+        "options": [ { "name": "forward", "title": "Forward" },
+                     { "name": "load", "title": "Load" } ],
+        "default": "forward" }
     ],
     "step": [
       { "name": "time", "title": "Step time", "type": "time",
@@ -134,11 +139,7 @@ configs/bench-behaviors, configs/bench-recipes   the bench's
       { "name": "o2_flow", "title": "O2 flow", "type": "float",
         "unit": "sccm", "min": 1, "max": 40, "default": 5 },
       { "name": "rf_power", "title": "RF power", "type": "float",
-        "unit": "W", "min": 10, "max": 600, "default": 100 },
-      { "name": "rf_mode", "title": "RF regulation", "type": "choice",
-        "options": [ { "name": "forward", "title": "Forward" },
-                     { "name": "load", "title": "Load" } ],
-        "default": "forward" }
+        "unit": "W", "min": 10, "max": 600, "default": 100 }
     ]
   },
   "root": { "kind": "sequence", "children": [ … ] } }
@@ -207,6 +208,12 @@ more in a branch than send one command:
 Each branch begins with its own check, so a refused command in one does
 not fall through to the other.
 
+The regulation is a run parameter in the demo, not a step parameter: a
+generator changes its mode only while RF is off, and the demo keeps RF
+on from the first step to the last (D103). Asking for the mode it is
+already in, while off, is accepted and changes nothing, so the branch
+for the generator's starting mode does not fail.
+
 ### The limits a value must meet (binding)
 
 A recipe never names a device. The tree does, where it reads the
@@ -266,12 +273,12 @@ account (D78).
 { "for": "chamber.process",
   "title": "Oxide etch",
   "note": "Standard etch, 300 W.",
-  "run": { "base_pressure": 1e-5 },
+  "run": { "base_pressure": 5e-5, "rf_mode": "load" },
   "steps": [
     { "name": "Strike", "time": 5, "ar_flow": 100, "o2_flow": 5,
-      "rf_power": 50, "rf_mode": "forward" },
+      "rf_power": 50 },
     { "name": "Etch", "time": { "ask": true, "default": 60 },
-      "ar_flow": 100, "o2_flow": 20, "rf_power": 300, "rf_mode": "load" }
+      "ar_flow": 100, "o2_flow": 20, "rf_power": 300 }
   ] }
 ```
 
@@ -369,7 +376,7 @@ effective range, or not one of the options; no steps, or more than
  "user":"process","result":"saved","hash":"9f2c41d07a3e", …}
 {"kind":"behavior","target":"chamber.process","command":"behavior.start",
  "recipe":"oxide_etch","hash":"9f2c41d07a3e",
- "values":{"run":{"base_pressure":1e-5},"steps":[{"name":"Strike", …}]},
+ "values":{"run":{"base_pressure":5e-5,"rf_mode":"load"},"steps":[{"name":"Strike", …}]},
  "asked":[{"step":2,"param":"time","value":60,"from":"default"}], …}
 {"kind":"step","target":"chamber.process","step":2,"of":2,"name":"Etch", …}
 ```
@@ -430,19 +437,34 @@ are greyed with the level they need otherwise (D61).
 ### The demo tool
 
 - **One system.** `gasbox` goes; its valves and MFCs join `chamber`, and
-  the layout becomes one drawing with the gas lines beside the chamber.
+  the layout becomes one drawing, the chamber in the middle: the gas
+  lines and the vent into its top, the RF generator and the chamber
+  gauge off its sides, and the pumping (gate valve, turbo, foreline,
+  roughing) off its bottom.
   The interlocks do not change. `argon_oxygen` and `gas_off` become
-  chamber behaviors and the chamber's states take in the gas ones.
-  `tool.prepare` and `tool.shut_down` run chamber behaviors only. A
-  second system returns when a load lock does.
+  chamber behaviors. A system has one state, so the gas states are
+  renamed to say what the chamber is doing: `gas_starting` and
+  `gas_flowing` for `argon_oxygen`, and `gas_stopping` for `gas_off`,
+  which ends in `high_vacuum` if the gate valve is open and the turbo
+  at speed, and in `gas_off` otherwise, so that gases switched off in a
+  vented chamber do not claim a vacuum. `tool.prepare` and
+  `tool.shut_down` run chamber behaviors only. A second system returns
+  when a load lock does.
+- **Tests that need two systems** (a `run` node on each, a parallel
+  node across them, one system in Manual while the other runs, a device
+  moved between systems) keep the demo tool as it was before this goal,
+  as a test fixture in `configs/test-two-systems/`. It is not a demo
+  and the applications do not load it.
 - **`chamber.process`**, with the shape above: set `processing`; wait
-  until the chamber is below `base_pressure`; open the gas valves;
-  `steps`: set both flows and wait until controlling, set the regulation
-  from `rf_mode`, set `rf_power`, RF on, wait `time`; then RF off, flows
-  to zero, close the gas valves, set `high_vacuum`.
+  until the chamber is below `base_pressure` (the simulator's base is
+  about 1e-5 Torr, so the default is 5e-5); set the regulation from
+  `rf_mode`; open the gas valves; `steps`: set both flows and wait until
+  controlling, set `rf_power`, RF on, wait `time`; then RF off, flows to
+  zero, close the gas valves, set `high_vacuum`.
 - **`tool.run_recipe`**: run `chamber.pump_down`, then `chamber.process`
   with the recipe it was started with.
-- **Recipes**: `oxide_etch` (two steps, above) and `descum` (one step).
+- **Recipes**: `oxide_etch` (two steps, above, in load regulation) and
+  `descum` (one step, in forward regulation), so that both branches run.
   A third, kept in the tests and not the demo directory, is invalid in
   each way the list above names.
 - The shape's minimums keep a flow of zero and a power of 0 W out of the
@@ -497,10 +519,20 @@ that a recipe value outside the new device's range is refused.
   *Result (2026-12-01):* settled with the user: the device link, the
   shape, steps, types, and files first (rows 1 to 9 and 12 below), then
   the remaining rows as proposed, and the demo tool's merge as step 9.2.
-- [ ] **9.2 The demo tool as one system.** Device file, layout,
-  behaviors, the simulator's links, and the tests that name `gasbox`.
-  *Check:* every existing test passes on the one-system tool; the user
-  looks at the drawing.
+- [x] **9.2 The demo tool as one system.** Device file, layout,
+  behaviors, the simulator's links, and the tests that name `gasbox`;
+  the two-system fixture for the tests that need it.
+  *Check:* every existing test passes, on the one-system tool or, where
+  it is about two systems, on the fixture; the user looks at the
+  drawing.
+  *Result (2026-12-01):* `gasbox` is gone from the demo; its devices
+  and behaviors are the chamber's, with the gas states renamed, and the
+  tool's behaviors run chamber behaviors only. Tests about two systems
+  run on `configs/test-two-systems/`; the rest name `chamber.*`. Two new
+  tests: `gas_off` on a vented chamber ends in `gas_off`, and `prepare`
+  runs two chamber behaviors one after the other. `cargo xtask ci`
+  passes. The user looked at the drawing and had the turbo stack, the
+  foreline, and the gas lines spaced out before accepting it.
 - [ ] **9.3 Shapes and parameters in behavior files.** The value ranges
   in `vc-api`; the shape, `param`, and the `param` condition in
   `vc-config`; the effective range.
@@ -548,8 +580,8 @@ Recipes:
 Running:
 
 - Started with `oxide_etch`, `chamber.process` sets 100 sccm argon and
-  50 W forward for 5 s, then 20 sccm oxygen and 300 W in load regulation
-  for 60 s, then switches RF off and closes the gases. The Behaviors tab
+  50 W for 5 s, then 20 sccm oxygen and 300 W for 60 s, both in load
+  regulation, then switches RF off and closes the gases. The Behaviors tab
   shows the step; the Recipe tab marks its column.
 - The log has the start with the recipe's name, hash, and values, and
   one entry per step.
@@ -590,6 +622,10 @@ Timing and faults:
 | 15 | The fixed numbers | 32 steps, 32 step and 16 run parameters, 8 options | D98 |
 | 16 | A save during a run | Allowed; the run keeps its copy | D99 |
 | 17 | What the start logs | Name, hash, and every value | D101 |
+| 18 | The RF regulation, which changes only with RF off | A run parameter in the demo; the same mode while off is accepted | D103 |
+| 19 | The demo's base pressure | 5e-5 Torr by default, above the simulator's base of about 1e-5 | — |
+| 20 | One state for chamber and gases | `gas_starting`, `gas_flowing`, `gas_stopping`; `gas_off` ends in `high_vacuum` or `gas_off` | — |
+| 21 | Tests about two systems | A fixture with the old demo tool, `configs/test-two-systems/` | — |
 
 ## Risks
 
@@ -603,4 +639,4 @@ Timing and faults:
 | An "ask" cell runs with its default and nobody notices | The start entry lists every such cell; the picker says how many the recipe has |
 | The recipe table costs cycle time | A lookup is an array index; the timing runs compare with and without |
 | Recipes and the Run tab are designed apart | Start already carries a recipe, and the ask cells are in the file, so Goal 10 adds a screen and the prompt, not a format |
-| Merging the demo tool breaks Goal 7 and 8 tests | Step 9.2 is its own step, with every existing test as its check, before anything about recipes |
+| Merging the demo tool breaks Goal 7 and 8 tests | Step 9.2 is its own step, with every existing test as its check, before anything about recipes; tests about two systems keep the old tool as a fixture |

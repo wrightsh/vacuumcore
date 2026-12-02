@@ -1,5 +1,6 @@
 //! Systems and the tool in the cyclic task (Goal 7 steps 7.4 and 7.5), on
-//! the demo tool: modes, states, one running behavior per owner, the
+//! the demo tool, or, where a test is about two systems, on the
+//! two-system fixture (the demo tool before Goal 9, D102): modes, states, one running behavior per owner, the
 //! `command` node through the device loop and its interlocks, device
 //! faults, All off, a lost bus, and the tool's `run` node and its
 //! conditions on system states.
@@ -20,8 +21,8 @@ use vc_api::{
 };
 use vc_bt::NodeStatus;
 use vc_config::{
-    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, ResolvedBus, resolve,
-    resolve_behaviors, resolve_devices,
+    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, ResolvedBus,
+    TWO_SYSTEM_BEHAVIORS, TWO_SYSTEM_DEVICES, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_device::{BusTime, MfcState, TurboState, ValveState};
 use vc_io::{IoBackend, SimBackend, describe_tool};
@@ -66,8 +67,8 @@ struct Rig {
     next_seq: u32,
 }
 
-/// Behaviors for the tests, beside the demo tool's own. The demo bus runs
-/// at 10 ms.
+/// Behaviors for the tests, on the two-system fixture beside its gas box.
+/// The demo bus runs at 10 ms.
 const CHAMBER: &str = r#"{
   "states": ["vented", "holding", "high_vacuum"],
   "behaviors": [
@@ -106,7 +107,7 @@ const CHAMBER: &str = r#"{
   ]
 }"#;
 
-/// Tool behaviors for the tests, over [`CHAMBER`] and the demo gas box.
+/// Tool behaviors for the tests, over [`CHAMBER`] and the fixture's gas box.
 const TOOL: &str = r#"{
   "states": ["idle", "busy", "done"],
   "behaviors": [
@@ -140,27 +141,35 @@ fn rig_with(chamber: &str) -> Rig {
     rig_files(chamber, None)
 }
 
+/// The two-system fixture with `chamber` for its chamber.
 fn rig_files(chamber: &str, tool: Option<&str>) -> Rig {
-    rig_devices(DEMO_DEVICES, chamber, tool)
+    rig_devices(
+        TWO_SYSTEM_DEVICES,
+        chamber,
+        Some(TWO_SYSTEM_BEHAVIORS[2].1),
+        tool,
+    )
 }
 
-fn rig_devices(devices: &str, chamber: &str, tool: Option<&str>) -> Rig {
+/// `devices` with these behavior files: the chamber's, the gas box's if
+/// the device file has one, and the tool's.
+fn rig_devices(devices: &str, chamber: &str, gasbox: Option<&str>, tool: Option<&str>) -> Rig {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
     let devices = resolve_devices("devices.toml", devices, &bus).unwrap();
     // The demo tool's own file names chamber behaviors the test file does
     // not have, so the tool's file is the caller's to give.
-    let mut sources = vec![
-        BehaviorSource {
-            owner: "chamber",
-            file: "chamber.json",
-            text: chamber,
-        },
-        BehaviorSource {
+    let mut sources = vec![BehaviorSource {
+        owner: "chamber",
+        file: "chamber.json",
+        text: chamber,
+    }];
+    if let Some(text) = gasbox {
+        sources.push(BehaviorSource {
             owner: "gasbox",
             file: "gasbox.json",
-            text: DEMO_BEHAVIORS[2].1,
-        },
-    ];
+            text,
+        });
+    }
     if let Some(text) = tool {
         sources.push(BehaviorSource {
             owner: "tool",
@@ -185,28 +194,34 @@ fn rig_devices(devices: &str, chamber: &str, tool: Option<&str>) -> Rig {
     };
     // Valves with no switches spend their travel time closing at startup.
     r.steps(2);
-    for name in [
-        "gasbox.v_o2",
-        "gasbox.v_h2",
-        "chamber.v_vent",
-        "chamber.v_fore",
-    ] {
-        r.settle(name, ValveState::Closed);
+    for short in ["v_o2", "v_h2", "v_vent", "v_fore"] {
+        let name = r.full_name(short);
+        r.settle(&name, ValveState::Closed);
     }
     r
 }
 
-/// The test behaviors for the chamber, the demo's for the gas box.
+/// The test behaviors for the chamber, the fixture's for the gas box.
 fn rig() -> Rig {
     rig_with(CHAMBER)
 }
 
-/// The demo tool's own files: the tool's and both systems'.
+/// The demo tool's own files: one system, `chamber`, and the tool.
 fn demo() -> Rig {
-    rig_files(DEMO_BEHAVIORS[1].1, Some(DEMO_BEHAVIORS[0].1))
+    rig_devices(
+        DEMO_DEVICES,
+        DEMO_BEHAVIORS[1].1,
+        None,
+        Some(DEMO_BEHAVIORS[0].1),
+    )
 }
 
-/// The test behaviors for the tool and the chamber, the demo's for the
+/// The two-system fixture's own files: the tool's and both systems'.
+fn two_systems() -> Rig {
+    rig_files(TWO_SYSTEM_BEHAVIORS[1].1, Some(TWO_SYSTEM_BEHAVIORS[0].1))
+}
+
+/// The test behaviors for the tool and the chamber, the fixture's for the
 /// gas box, and both systems in Behavior.
 fn tooled() -> Rig {
     let mut r = rig_files(CHAMBER, Some(TOOL));
@@ -215,6 +230,17 @@ fn tooled() -> Rig {
 }
 
 impl Rig {
+    /// `system.device` for a device's own name, whichever system has it.
+    fn full_name(&self, short: &str) -> String {
+        let end = format!(".{short}");
+        let device = self.description.devices.iter();
+        device
+            .map(|d| &d.name)
+            .find(|n| n.ends_with(&end))
+            .unwrap()
+            .clone()
+    }
+
     fn id(&self, name: &str) -> DeviceId {
         let n = self
             .description
@@ -298,10 +324,16 @@ impl Rig {
         self.command(command)
     }
 
-    /// Both systems to Behavior.
+    /// Every system to Behavior.
     fn behavior_mode(&mut self) {
-        for system in ["chamber", "gasbox"] {
-            assert_eq!(self.mode(system, Mode::Behavior), Applied);
+        let systems: Vec<String> = self
+            .description
+            .systems
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
+        for system in systems {
+            assert_eq!(self.mode(&system, Mode::Behavior), Applied);
         }
     }
 
@@ -577,35 +609,35 @@ fn a_behavior_sets_the_state_and_starting_one_does_not_change_it() {
 fn stop_leaves_devices_as_they_are_and_the_state_unknown() {
     let mut r = demo();
     r.behavior_mode();
-    assert_eq!(r.start("gasbox", "argon_oxygen"), Applied);
+    assert_eq!(r.start("chamber", "argon_oxygen"), Applied);
     // Until the valves are open and the flows are asked for.
     for _ in 0..500 {
-        if r.node("gasbox", "Set flows") == NodeStatus::Running {
+        if r.node("chamber", "Set flows") == NodeStatus::Running {
             break;
         }
         r.step(&[]);
     }
-    assert_eq!(r.state("gasbox"), Some("starting"));
-    assert_eq!(r.stop("gasbox"), Applied);
-    let owner = *r.owner("gasbox");
+    assert_eq!(r.state("chamber"), Some("gas_starting"));
+    assert_eq!(r.stop("chamber"), Applied);
+    let owner = *r.owner("chamber");
     assert_eq!(owner.run, RunStatus::Stopped);
     assert_eq!(owner.stopped_by, Some(StopCause::Stop));
     assert_eq!(owner.mode, Mode::Behavior, "still in Behavior");
-    assert_eq!(r.state("gasbox"), None);
+    assert_eq!(r.state("chamber"), None);
     // The halted node is idle again; what finished keeps its status.
-    assert_eq!(r.node("gasbox", "Set flows"), NodeStatus::Idle);
-    assert_eq!(r.node("gasbox", "Open gas valves"), NodeStatus::Success);
+    assert_eq!(r.node("chamber", "Set flows"), NodeStatus::Idle);
+    assert_eq!(r.node("chamber", "Open gas valves"), NodeStatus::Success);
 
     // Gas goes on flowing: nothing is switched off (D76).
     r.steps(300);
-    assert_eq!(r.valve("gasbox.v_ar"), ValveState::Open);
-    assert_eq!(r.valve("gasbox.v_o2"), ValveState::Open);
-    let DeviceStatus::Mfc(mfc) = r.snap.devices[r.id("gasbox.mfc_ar").index()] else {
+    assert_eq!(r.valve("chamber.v_ar"), ValveState::Open);
+    assert_eq!(r.valve("chamber.v_o2"), ValveState::Open);
+    let DeviceStatus::Mfc(mfc) = r.snap.devices[r.id("chamber.mfc_ar").index()] else {
         panic!("an MFC");
     };
     assert_eq!((mfc.state, mfc.setpoint), (MfcState::Controlling, 100.0));
     // And another behavior can start.
-    assert_eq!(r.start("gasbox", "gas_off"), Applied);
+    assert_eq!(r.start("chamber", "gas_off"), Applied);
 }
 
 #[test]
@@ -678,34 +710,37 @@ fn with_no_until_a_command_node_succeeds_on_its_second_tick() {
 fn both_flows_are_set_in_one_cycle_and_both_must_be_controlling() {
     let mut r = demo();
     r.behavior_mode();
-    assert_eq!(r.start("gasbox", "argon_oxygen"), Applied);
+    assert_eq!(r.start("chamber", "argon_oxygen"), Applied);
     let setpoint = |r: &Rig, name: &str| match r.snap.devices[r.id(name).index()] {
         DeviceStatus::Mfc(m) => (m.state, m.setpoint),
         other => panic!("not an MFC: {other:?}"),
     };
     let mut seen = false;
     for _ in 0..500 {
-        let (ar, o2) = (setpoint(&r, "gasbox.mfc_ar"), setpoint(&r, "gasbox.mfc_o2"));
+        let (ar, o2) = (
+            setpoint(&r, "chamber.mfc_ar"),
+            setpoint(&r, "chamber.mfc_o2"),
+        );
         // Never one without the other.
         assert_eq!(ar.1 > 0.0, o2.1 > 0.0, "{ar:?} {o2:?}");
         if ar.1 > 0.0 && !seen {
             seen = true;
             assert_eq!((ar.1, o2.1), (100.0, 20.0));
-            assert_eq!(r.node("gasbox", "Set flows"), NodeStatus::Running);
+            assert_eq!(r.node("chamber", "Set flows"), NodeStatus::Running);
         }
         // The node is done only when both are controlling.
-        if r.node("gasbox", "Set flows") == NodeStatus::Success {
+        if r.node("chamber", "Set flows") == NodeStatus::Success {
             assert_eq!(ar.0, MfcState::Controlling);
             assert_eq!(o2.0, MfcState::Controlling);
         }
-        if r.owner("gasbox").run != RunStatus::Running {
+        if r.owner("chamber").run != RunStatus::Running {
             break;
         }
         r.step(&[]);
     }
     assert!(seen);
-    assert_eq!(r.owner("gasbox").run, RunStatus::Succeeded);
-    assert_eq!(r.state("gasbox"), Some("flowing"));
+    assert_eq!(r.owner("chamber").run, RunStatus::Succeeded);
+    assert_eq!(r.state("chamber"), Some("gas_flowing"));
 }
 
 #[test]
@@ -713,35 +748,35 @@ fn a_command_refused_by_an_interlock_fails_the_node_with_the_interlock() {
     let mut r = demo();
     // Hydrogen is opened by hand first; the oxygen valve's interlock then
     // blocks the tree's command exactly as it blocks a person's.
-    assert_eq!(r.device("gasbox.v_h2", DeviceCommand::Open), Applied);
-    r.settle("gasbox.v_h2", ValveState::Open);
+    assert_eq!(r.device("chamber.v_h2", DeviceCommand::Open), Applied);
+    r.settle("chamber.v_h2", ValveState::Open);
     r.behavior_mode();
-    assert_eq!(r.start("gasbox", "argon_oxygen"), Applied);
-    assert_eq!(r.owner("gasbox").run, RunStatus::Running);
+    assert_eq!(r.start("chamber", "argon_oxygen"), Applied);
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
     // The next tick reads what the devices said.
     r.step(&[]);
-    assert_eq!(r.owner("gasbox").run, RunStatus::Failed);
+    assert_eq!(r.owner("chamber").run, RunStatus::Failed);
     assert_eq!(
-        r.failure("gasbox"),
+        r.failure("chamber"),
         Failure {
-            node: r.node_index("gasbox", "Open gas valves"),
+            node: r.node_index("chamber", "Open gas valves"),
             reason: FailReason::Rejected {
-                device: r.id("gasbox.v_o2"),
+                device: r.id("chamber.v_o2"),
                 reason: RejectReason::Interlocked,
                 interlock: Some(0),
             },
         }
     );
-    assert_eq!(r.node("gasbox", "Open gas valves"), NodeStatus::Failure);
-    assert_eq!(r.node("gasbox", "Set flows"), NodeStatus::Idle);
-    assert_eq!(r.state("gasbox"), None);
+    assert_eq!(r.node("chamber", "Open gas valves"), NodeStatus::Failure);
+    assert_eq!(r.node("chamber", "Set flows"), NodeStatus::Idle);
+    assert_eq!(r.state("chamber"), None);
     // The interlock's reason is in the description, for the screens.
-    let o2 = &r.description.devices[r.id("gasbox.v_o2").index()];
+    let o2 = &r.description.devices[r.id("chamber.v_o2").index()];
     assert_eq!(o2.interlocks[0].reason, "H2 valve must be closed");
 
     // The argon valve had taken its command, and that is not undone.
-    r.settle("gasbox.v_ar", ValveState::Open);
-    assert_eq!(r.valve("gasbox.v_o2"), ValveState::Closed);
+    r.settle("chamber.v_ar", ValveState::Open);
+    assert_eq!(r.valve("chamber.v_o2"), ValveState::Closed);
 }
 
 #[test]
@@ -919,16 +954,29 @@ fn the_demo_behaviors_run_to_their_states() {
     assert!(nodes[..10].iter().all(|n| *n == NodeStatus::Success));
     assert!(nodes[10..].iter().all(|n| *n == NodeStatus::Idle));
 
-    assert_eq!(r.start("gasbox", "argon_oxygen"), Applied);
-    assert_eq!(r.state("gasbox"), Some("starting"));
-    assert_eq!(r.finish("gasbox", 2000), RunStatus::Succeeded);
-    assert_eq!(r.state("gasbox"), Some("flowing"));
+    assert_eq!(r.start("chamber", "argon_oxygen"), Applied);
+    assert_eq!(r.state("chamber"), Some("gas_starting"));
+    assert_eq!(r.finish("chamber", 2000), RunStatus::Succeeded);
+    assert_eq!(r.state("chamber"), Some("gas_flowing"));
 
-    assert_eq!(r.start("gasbox", "gas_off"), Applied);
-    assert_eq!(r.state("gasbox"), Some("stopping"));
-    assert_eq!(r.finish("gasbox", 2000), RunStatus::Succeeded);
-    assert_eq!(r.state("gasbox"), Some("closed"));
-    assert_eq!(r.valve("gasbox.v_ar"), ValveState::Closed);
+    assert_eq!(r.start("chamber", "gas_off"), Applied);
+    assert_eq!(r.state("chamber"), Some("gas_stopping"));
+    assert_eq!(r.finish("chamber", 2000), RunStatus::Succeeded);
+    // The gate open and the turbo at speed: back to high vacuum.
+    assert_eq!(r.state("chamber"), Some("high_vacuum"));
+    assert_eq!(r.valve("chamber.v_ar"), ValveState::Closed);
+}
+
+/// The gases switched off in a chamber that is not pumped do not claim a
+/// vacuum: one system has one state (D102).
+#[test]
+fn gas_off_in_a_vented_chamber_ends_in_gas_off() {
+    let mut r = demo();
+    r.behavior_mode();
+    assert_eq!(r.start("chamber", "gas_off"), Applied);
+    assert_eq!(r.finish("chamber", 2000), RunStatus::Succeeded);
+    assert_eq!(r.state("chamber"), Some("gas_off"));
+    assert_eq!(r.node("chamber", "Still pumped"), NodeStatus::Failure);
 }
 
 // Device faults.
@@ -1014,7 +1062,7 @@ fn a_device_already_in_fault_does_not_fail_a_behavior_that_starts() {
 
 #[test]
 fn all_off_stops_every_behavior_and_leaves_every_system_in_manual() {
-    let mut r = demo();
+    let mut r = two_systems();
     r.behavior_mode();
     assert_eq!(r.start("chamber", "pump_down"), Applied);
     assert_eq!(r.start("gasbox", "argon_oxygen"), Applied);
@@ -1046,7 +1094,7 @@ fn all_off_stops_every_behavior_and_leaves_every_system_in_manual() {
 
 #[test]
 fn a_lost_bus_stops_every_behavior_and_nothing_restarts() {
-    let mut r = demo();
+    let mut r = two_systems();
     r.behavior_mode();
     assert_eq!(r.start("chamber", "pump_down"), Applied);
     r.steps(100);
@@ -1117,7 +1165,7 @@ fn the_tool_starts_with_its_state_unknown_and_nothing_running() {
 
 #[test]
 fn prepare_runs_each_systems_behavior_in_turn_to_ready() {
-    let mut r = demo();
+    let mut r = two_systems();
     r.behavior_mode();
     assert_eq!(r.start("tool", "prepare"), Applied);
     // The run node starts the chamber's behavior in the tool's own first
@@ -1149,6 +1197,32 @@ fn prepare_runs_each_systems_behavior_in_turn_to_ready() {
         assert_eq!(r.owner(name).mode, Mode::Behavior);
         assert_eq!(r.owner(name).run, RunStatus::Succeeded);
     }
+}
+
+/// The demo's `prepare` on its one system: two run nodes on the chamber,
+/// one after the other.
+#[test]
+fn prepare_runs_the_chambers_behaviors_one_after_the_other() {
+    let mut r = demo();
+    r.behavior_mode();
+    assert_eq!(r.start("tool", "prepare"), Applied);
+    assert_eq!(r.state("chamber"), Some("pumping_down"));
+    let nodes = r.owner("tool").nodes;
+    assert_eq!(nodes[2], NodeStatus::Running, "run chamber.pump_down");
+    assert_eq!(nodes[3], NodeStatus::Idle, "run chamber.argon_oxygen");
+
+    assert_eq!(r.finish("chamber", 6000), RunStatus::Succeeded);
+    // The tool sees it on its next tick and starts the gases on the same
+    // system, which is idle again.
+    r.step(&[]);
+    assert_eq!(r.owner("tool").nodes[2], NodeStatus::Success);
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+    assert_eq!(r.state("chamber"), Some("gas_starting"));
+
+    assert_eq!(r.finish("tool", 2000), RunStatus::Succeeded);
+    assert_eq!(r.state("tool"), Some("ready"));
+    assert_eq!(r.state("chamber"), Some("gas_flowing"));
+    assert_eq!(r.owner("chamber").mode, Mode::Behavior);
 }
 
 #[test]
@@ -1230,7 +1304,7 @@ fn a_run_nodes_result_is_the_behaviors_result() {
 
 #[test]
 fn a_system_behavior_that_fails_fails_the_run_node() {
-    let mut r = demo();
+    let mut r = two_systems();
     // Hydrogen is opened by hand first, so the gas box's behavior fails
     // on the oxygen valve's interlock.
     assert_eq!(r.device("gasbox.v_h2", DeviceCommand::Open), Applied);
@@ -1749,26 +1823,25 @@ fn prepare_and_shut_down_run_to_their_states() {
     assert_eq!(r.node("chamber", "Wait for 0.05 Torr"), NodeStatus::Running);
     assert_eq!(r.finish("tool", 7000), RunStatus::Succeeded);
     assert_eq!(r.state("tool"), Some("ready"));
-    assert_eq!(r.state("chamber"), Some("high_vacuum"));
-    assert_eq!(r.state("gasbox"), Some("flowing"));
+    // Pumped down, then the gases: the chamber's state is the last.
+    assert_eq!(r.state("chamber"), Some("gas_flowing"));
     // The turbo against both gases: a few mTorr.
     assert!(r.pressure() < 0.01, "{} Torr", r.pressure());
     assert_eq!(r.valve("chamber.v_rough"), ValveState::Closed);
     assert_eq!(r.valve("chamber.v_gate"), ValveState::Open);
-    assert_eq!(r.valve("gasbox.v_ar"), ValveState::Open);
+    assert_eq!(r.valve("chamber.v_ar"), ValveState::Open);
 
     assert_eq!(r.start("tool", "shut_down"), Applied);
     assert_eq!(r.state("tool"), Some("shutting_down"));
     assert_eq!(r.finish("tool", 4000), RunStatus::Succeeded);
     assert_eq!(r.state("tool"), Some("idle"));
-    assert_eq!(r.state("gasbox"), Some("closed"));
     assert_eq!(r.state("chamber"), Some("vented"));
     assert!(r.pressure() > 700.0, "{} Torr", r.pressure());
     assert_eq!(r.valve("chamber.v_rough"), ValveState::Closed);
     assert_eq!(r.valve("chamber.v_gate"), ValveState::Closed);
     assert_eq!(r.valve("chamber.v_fore"), ValveState::Closed);
     assert_eq!(r.valve("chamber.v_vent"), ValveState::Open);
-    assert_eq!(r.valve("gasbox.v_ar"), ValveState::Closed);
+    assert_eq!(r.valve("chamber.v_ar"), ValveState::Closed);
     let DeviceStatus::TurboPump(turbo) = r.snap.devices[r.id("chamber.tmp").index()] else {
         panic!("a turbo pump");
     };
@@ -1810,12 +1883,12 @@ fn a_vent_that_cannot_reach_atmosphere_times_out_and_the_tool_fails_with_it() {
 const GATE: &str = "chamber.v_gate";
 const GAUGE: &str = "ai.ch1.value";
 
-/// [`CHAMBER`] and [`TOOL`] on the demo tool with `on_lost` on the gate
+/// [`CHAMBER`] and [`TOOL`] on the two-system fixture with `on_lost` on the gate
 /// valve's pressure interlock, the chamber held at 1 mTorr, the gate
 /// opened by hand, and both systems in Behavior.
 fn tripping() -> Rig {
     let reason = "reason = \"chamber below 0.1 Torr\"\non_lost = \"valve.close\"\n";
-    assert_eq!(DEMO_DEVICES.matches(reason).count(), 1);
+    assert_eq!(TWO_SYSTEM_DEVICES.matches(reason).count(), 1);
     let behaviors = "\"behaviors\": [\n";
     assert_eq!(CHAMBER.matches(behaviors).count(), 1);
     let reset_gate = r#"{ "name": "reset_gate", "root": { "kind": "command", "title": "Reset gate",
@@ -1823,7 +1896,12 @@ fn tripping() -> Rig {
     { "name": "close_gate", "root": { "kind": "command", "title": "Close gate",
         "commands": [ { "device": "v_gate", "command": "valve.close", "until": "closed" } ] } },"#;
     let chamber = CHAMBER.replace(behaviors, &format!("{behaviors}{reset_gate}\n"));
-    let mut r = rig_devices(DEMO_DEVICES, &chamber, Some(TOOL));
+    let mut r = rig_devices(
+        TWO_SYSTEM_DEVICES,
+        &chamber,
+        Some(TWO_SYSTEM_BEHAVIORS[2].1),
+        Some(TOOL),
+    );
     r.force(GAUGE, Some(gauge_raw(3.0)));
     r.steps(2);
     assert_eq!(r.device(GATE, DeviceCommand::Open), Applied);
@@ -1982,7 +2060,7 @@ fn the_demo_behaviors_never_trip_the_gate() {
         assert_eq!(r.owner(owner).run, RunStatus::Succeeded, "{behavior}");
     };
     run(&mut r, "chamber", "pump_down", 6000);
-    run(&mut r, "gasbox", "argon_oxygen", 2000);
+    run(&mut r, "chamber", "argon_oxygen", 2000);
     // With the gases flowing, until the pressure has settled.
     for _ in 0..6000 {
         r.step(&[]);
@@ -1993,7 +2071,7 @@ fn the_demo_behaviors_never_trip_the_gate() {
         _ => unreachable!(),
     };
     assert_eq!(r.valve(GATE), ValveState::Open);
-    run(&mut r, "gasbox", "gas_off", 2000);
+    run(&mut r, "chamber", "gas_off", 2000);
     run(&mut r, "chamber", "vent", 20000);
     // Well under the limit, so the trip needs no delay.
     assert!(highest < 0.02 && flowing < 0.02, "{highest} {flowing}");

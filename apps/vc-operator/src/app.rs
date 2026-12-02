@@ -685,7 +685,7 @@ impl OperatorApp {
         });
     }
 
-    /// "Interlock overridden: gasbox.v_o2" beside All off, on every tab,
+    /// "Interlock overridden: chamber.v_o2" beside All off, on every tab,
     /// while any override is on (D67). Clicking it shows the device.
     fn override_indicator(&mut self, ui: &mut Ui) {
         let overridden: Vec<usize> = (0..self.snapshot.interlocks.len())
@@ -1340,12 +1340,26 @@ mod tests {
         let catalogue = Catalogue::builtin().unwrap();
         let bus = resolve("bus.toml", vc_config::DEMO_BUS, &catalogue).unwrap();
         let devices = resolve_devices("devices.toml", devices_text, &bus).unwrap();
-        let layout =
-            vc_config::resolve_layout("layout.toml", vc_config::DEMO_LAYOUT, &devices).unwrap();
+        // The two-system fixture (the demo tool before Goal 9, D102) is
+        // drawn with its own layout.
+        let layout_text = if devices_text.contains("name = \"gasbox\"") {
+            vc_config::TWO_SYSTEM_LAYOUT
+        } else {
+            vc_config::DEMO_LAYOUT
+        };
+        let layout = vc_config::resolve_layout("layout.toml", layout_text, &devices).unwrap();
         // The demo behaviors, as `main` loads them, for the demo's own
-        // device file; another device file runs without.
-        let behaviors = if devices_text == vc_config::DEMO_DEVICES {
-            let sources: Vec<vc_config::BehaviorSource<'_>> = vc_config::DEMO_BEHAVIORS
+        // device file, and the fixture's for the fixture's; another device
+        // file runs without.
+        let files = if devices_text == vc_config::DEMO_DEVICES {
+            Some(&vc_config::DEMO_BEHAVIORS[..])
+        } else if devices_text == vc_config::TWO_SYSTEM_DEVICES {
+            Some(&vc_config::TWO_SYSTEM_BEHAVIORS[..])
+        } else {
+            None
+        };
+        let behaviors = if let Some(files) = files {
+            let sources: Vec<vc_config::BehaviorSource<'_>> = files
                 .iter()
                 .map(|(owner, text)| vc_config::BehaviorSource {
                     owner,
@@ -1406,19 +1420,18 @@ mod tests {
         h.get_by_label_contains("Tool: demo-tool");
         h.get_by_label("chamber.v_rough Closed");
         h.get_by_label("chamber.v_gate Closed");
-        button(&h, "Gas box").click();
-        h.step();
-        h.step();
-        h.get_by_label_contains("gasbox.v_ar");
-        h.get_by_label_contains("gasbox.v_o2");
+        // One system (D102): the gases are on the chamber's canvas.
+        assert!(h.query_by_label("Gas box").is_none());
+        h.get_by_label_contains("chamber.v_ar");
+        h.get_by_label_contains("chamber.v_o2");
         assert_eq!(h.state().alarms(), 0);
     }
 
     #[test]
     fn a_device_moved_in_the_file_appears_under_the_other_system() {
-        // Its interlock's gauge is then in another system, so it needs the
-        // gauge's full name.
-        let moved = vc_config::DEMO_DEVICES
+        // On the two-system fixture. Its interlock's gauge is then in
+        // another system, so it needs the gauge's full name.
+        let moved = vc_config::TWO_SYSTEM_DEVICES
             .replacen(
                 "name = \"v_gate\"\nsystem = \"chamber\"",
                 "name = \"v_gate\"\nsystem = \"gasbox\"",
@@ -1499,7 +1512,8 @@ mod tests {
 
     #[test]
     fn the_selection_survives_a_subtab_change_and_the_canvas_closes_the_tray() {
-        let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
+        // Two subtabs: the two-system fixture.
+        let mut h = harness(demo_app(vc_config::TWO_SYSTEM_DEVICES));
         settle(&mut h, all_closed);
         h.get_by_label("chamber.v_gate Closed").click();
         h.step();
@@ -1595,13 +1609,10 @@ mod tests {
                 .description
                 .devices
                 .iter()
-                .position(|d| d.name == "gasbox.mfc_ar")
+                .position(|d| d.name == "chamber.mfc_ar")
                 .unwrap();
             settle(&mut h, all_closed);
-            button(&h, "Gas box").click();
-            h.step();
-            h.step();
-            h.get_by_label("gasbox.mfc_ar Idle").click();
+            h.get_by_label("chamber.mfc_ar Idle").click();
             h.step();
             h.step();
             h.get_by_label("Mass flow controller");
@@ -1679,10 +1690,7 @@ mod tests {
         assert_eq!(h.state().mfc_reading, MfcReading::FlowOnly);
         h.state_mut().settings_open = false;
         h.step();
-        button(&h, "Gas box").click();
-        h.step();
-        h.step();
-        h.get_by_label("gasbox.mfc_ar Idle").click();
+        h.get_by_label("chamber.mfc_ar Idle").click();
         h.step();
         h.step();
         h.get_by_label("0.0 / 0.0 sccm");
@@ -2588,23 +2596,22 @@ mod tests {
         }
     }
 
-    /// The demo tool as `session`, on the gas box, with hydrogen open and
+    /// The demo tool as `session`, with hydrogen open and
     /// oxygen selected: oxygen's Open is interlocked.
     fn hydrogen_open(session: Session, theme: &str) -> Harness<'static, OperatorApp> {
         let mut h = demo_as(Session::login(vc_api::Level::Service), theme);
-        button(&h, "Gas box").click();
         settle(&mut h, |a| {
-            valve_named(a, "gasbox.v_o2") == Some(ValveState::Closed)
-                && valve_named(a, "gasbox.v_h2") == Some(ValveState::Closed)
+            valve_named(a, "chamber.v_o2") == Some(ValveState::Closed)
+                && valve_named(a, "chamber.v_h2") == Some(ValveState::Closed)
         });
-        h.get_by_label("gasbox.v_h2 Closed").click();
+        h.get_by_label("chamber.v_h2 Closed").click();
         steps(&mut h, 2);
         button(&h, "Open").click();
         settle(&mut h, |a| {
-            valve_named(a, "gasbox.v_h2") == Some(ValveState::Open)
+            valve_named(a, "chamber.v_h2") == Some(ValveState::Open)
         });
         h.state_mut().log_in(session);
-        h.get_by_label("gasbox.v_o2 Closed (interlocked)").click();
+        h.get_by_label("chamber.v_o2 Closed (interlocked)").click();
         steps(&mut h, 3);
         h
     }
@@ -2622,7 +2629,7 @@ mod tests {
             assert!(!is_disabled(&button(&h, "Override")));
 
             // Hydrogen's own tray: its interlock holds.
-            h.get_by_label("gasbox.v_h2 Open").click();
+            h.get_by_label("chamber.v_h2 Open").click();
             steps(&mut h, 3);
             h.get_by_label("Met: O2 valve must be closed");
         }
@@ -2655,22 +2662,22 @@ mod tests {
             settle(&mut h, |a| {
                 a.snapshot.interlocks.iter().any(|s| s.overridden)
             });
-            h.get_by_label("Interlock overridden: gasbox.v_o2");
+            h.get_by_label("Interlock overridden: chamber.v_o2");
             h.get_by_label("Interlocks overridden");
-            h.get_by_label("gasbox.v_o2 Closed (interlock overridden)");
+            h.get_by_label("chamber.v_o2 Closed (interlock overridden)");
             assert!(!is_disabled(&button(&h, "Open")));
             assert!(!is_disabled(&button(&h, "Release")));
 
             // The indicator is on every tab, and leads back to the device.
             button(&h, "Alarms").click();
             steps(&mut h, 2);
-            button(&h, "Interlock overridden: gasbox.v_o2").click();
+            button(&h, "Interlock overridden: chamber.v_o2").click();
             steps(&mut h, 3);
             assert_eq!(h.state().tab, Tab::Manual);
             let selected = h.state().manual.selected().unwrap();
             assert_eq!(
                 h.state().description.devices[selected.index()].name,
-                "gasbox.v_o2"
+                "chamber.v_o2"
             );
             h.get_by_label("Not met: H2 valve must be closed");
 
@@ -2680,10 +2687,10 @@ mod tests {
                 a.snapshot.interlocks.iter().all(|s| !s.overridden)
             });
             assert!(
-                h.query_by_label("Interlock overridden: gasbox.v_o2")
+                h.query_by_label("Interlock overridden: chamber.v_o2")
                     .is_none()
             );
-            h.get_by_label("gasbox.v_o2 Closed (interlocked)");
+            h.get_by_label("chamber.v_o2 Closed (interlocked)");
         }
     }
 
@@ -2719,7 +2726,7 @@ mod tests {
         steps(&mut h, 3);
         h.get_by_label("Interlocks in the device file").click();
         steps(&mut h, 3);
-        h.get_by_label("gasbox.v_o2: Open needs H2 valve must be closed (can be overridden)");
+        h.get_by_label("chamber.v_o2: Open needs H2 valve must be closed (can be overridden)");
         h.get_by_label("chamber.v_gate: Close needs robot arm must be home (cannot be overridden)");
         h.get_by_label(
             "chamber.v_gate: Open needs chamber below 0.1 Torr (can be overridden; Close when lost)",
@@ -2831,7 +2838,7 @@ mod tests {
         for theme in ["dark", "light"] {
             let mut h = demo_as(Session::login(vc_api::Level::Service), theme);
             open_behaviors(&mut h, "Tool");
-            for subtab in ["Tool", "Chamber", "Gas box"] {
+            for subtab in ["Tool", "Chamber"] {
                 button(&h, subtab);
             }
             h.get_by_label("State: unknown");
@@ -2844,11 +2851,15 @@ mod tests {
             h.get_by_label("Run chamber.pump_down run idle");
             // The tool has no mode; a system does.
             assert!(h.query_by_label("Behavior mode").is_none());
+            // One system (D102).
+            assert!(h.query_by_label("Gas box").is_none());
 
             button(&h, "Chamber").click();
             steps(&mut h, 3);
             h.get_by_label("pump_down Idle");
             h.get_by_label("vent Idle");
+            h.get_by_label("argon_oxygen Idle");
+            h.get_by_label("gas_off Idle");
             h.get_by_label("pump_down tree");
             h.get_by_label("Wait for 0.05 Torr wait_until idle");
             assert!(!is_disabled(&button(&h, "Behavior mode")));
@@ -2935,21 +2946,23 @@ mod tests {
     fn a_failure_is_shown_on_its_node_with_the_reason() {
         for theme in ["dark", "light"] {
             let mut h = hydrogen_open(Session::login(vc_api::Level::Service), theme);
-            open_behaviors(&mut h, "Gas box");
+            open_behaviors(&mut h, "Chamber");
+            h.get_by_label("argon_oxygen Idle").click();
+            steps(&mut h, 3);
             button(&h, "Behavior mode").click();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-                owner_status(a, "gasbox").mode == vc_api::behavior::Mode::Behavior
+                owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
             });
             button(&h, "Start").click();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-                owner_status(a, "gasbox").run == vc_api::behavior::RunStatus::Failed
+                owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Failed
             });
             h.get_by_label("argon_oxygen Failed");
-            h.get_by_label("Gas box failed");
+            h.get_by_label("Chamber failed");
             h.get_by_label("State: unknown");
             h.get_by_label("Open gas valves command failure").click();
             steps(&mut h, 3);
-            h.get_by_label("Failed: gasbox.v_o2 rejected: interlocked: H2 valve must be closed");
+            h.get_by_label("Failed: chamber.v_o2 rejected: interlocked: H2 valve must be closed");
             // The nodes it never reached stay idle.
             h.get_by_label("Set flows command idle");
         }
@@ -3008,7 +3021,12 @@ mod tests {
     #[test]
     fn the_manual_tab_shows_the_mode_and_behavior_mode_locks_the_tray() {
         for theme in ["dark", "light"] {
-            let mut h = demo_as(Session::login(vc_api::Level::Service), theme);
+            // Two systems: the two-system fixture.
+            let mut a = demo_app(vc_config::TWO_SYSTEM_DEVICES);
+            a.select_theme(theme);
+            a.log_in(Session::login(vc_api::Level::Service));
+            let mut h = harness(a);
+            settle(&mut h, all_closed);
             assert_eq!(h.state().tab, Tab::Manual);
             h.get_by_label("State: unknown");
             assert!(!is_disabled(&button(&h, "Behavior mode")));
@@ -3042,7 +3060,7 @@ mod tests {
     #[test]
     fn an_edit_from_new_to_save_then_runs() {
         for theme in ["dark", "light"] {
-            let mut h = editing_as_admin(theme, "Gas box");
+            let mut h = editing_as_admin(theme, "Chamber");
             button(&h, "New").click();
             steps(&mut h, 3);
             h.get_by_label("Editing new_behavior");
@@ -3050,19 +3068,19 @@ mod tests {
             h.get_by_label("new_behavior draft");
             // A new behavior is a sequence that succeeds.
             h.get_by_label("Success success idle");
-            // Add a command under the root: the first gas box device that
-            // takes one, with its first command.
+            // Add a command under the root: the chamber's first device
+            // that takes one, with its first command.
             h.get_by_label("Sequence sequence idle").click();
             steps(&mut h, 3);
             button(&h, "Add Command").click();
             steps(&mut h, 3);
-            h.get_by_label("Open v_ar command idle");
+            h.get_by_label("Open v_rough command idle");
             assert!(!is_disabled(&button(&h, "Save")));
             // Another subtab waits for the draft.
-            assert!(is_disabled(&button(&h, "Chamber")));
+            assert!(is_disabled(&button(&h, "Tool")));
             button(&h, "Save").click();
             steps(&mut h, 4);
-            h.get_by_label("Saved gasbox.new_behavior");
+            h.get_by_label("Saved chamber.new_behavior");
             h.get_by_label("new_behavior Idle");
             h.get_by_label("new_behavior tree");
             assert!(h.query_by_label("Behaviors (editing)").is_none());
@@ -3070,17 +3088,17 @@ mod tests {
             // It runs.
             button(&h, "Behavior mode").click();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-                owner_status(a, "gasbox").mode == vc_api::behavior::Mode::Behavior
+                owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
             });
             button(&h, "Start").click();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-                owner_status(a, "gasbox").run == vc_api::behavior::RunStatus::Succeeded
+                owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Succeeded
             });
             settle(&mut h, |a| {
-                valve_named(a, "gasbox.v_ar") == Some(ValveState::Open)
+                valve_named(a, "chamber.v_rough") == Some(ValveState::Open)
             });
             h.get_by_label("new_behavior Succeeded");
-            h.get_by_label("Open v_ar command success");
+            h.get_by_label("Open v_rough command success");
         }
     }
 
@@ -3160,7 +3178,10 @@ mod tests {
         steps(&mut h, 3);
         button(&h, "Add state").click();
         steps(&mut h, 3);
-        h.get_by_label("vented, pumping_down, high_vacuum, venting, baking");
+        h.get_by_label(
+            "vented, pumping_down, high_vacuum, venting, gas_starting, gas_flowing, \
+             gas_stopping, gas_off, baking",
+        );
         button(&h, "Save").click();
         steps(&mut h, 4);
         h.get_by_label("Saved chamber.pump_down_copy");

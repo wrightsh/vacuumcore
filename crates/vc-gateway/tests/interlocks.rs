@@ -133,8 +133,8 @@ fn applied(result: RecordResult) -> bool {
 #[test]
 fn an_interlocked_command_is_refused_with_its_reason() {
     let mut r = rig("");
-    r.open_and_wait("gasbox.v_h2");
-    let open_o2 = r.device("gasbox.v_o2", DeviceCommand::Open);
+    r.open_and_wait("chamber.v_h2");
+    let open_o2 = r.device("chamber.v_o2", DeviceCommand::Open);
     let denial = Denial::Interlocked("H2 valve must be closed");
     assert_eq!(r.gateway.check(&service(), None, &open_o2), Err(denial));
     assert_eq!(denial.to_string(), "Interlocked: H2 valve must be closed");
@@ -149,7 +149,7 @@ fn an_interlocked_command_is_refused_with_its_reason() {
         Err(Denial::Level(Level::Service))
     );
     // Closing is not interlocked; once hydrogen is closed, oxygen opens.
-    let close_h2 = r.device("gasbox.v_h2", DeviceCommand::Close);
+    let close_h2 = r.device("chamber.v_h2", DeviceCommand::Close);
     assert!(applied(r.run(&service(), close_h2)));
     r.cycles(30);
     assert_eq!(r.gateway.check(&service(), None, &open_o2), Ok(()));
@@ -161,17 +161,17 @@ fn an_interlocked_command_is_refused_with_its_reason() {
 #[test]
 fn check_and_submit_agree() {
     let mut r = rig("");
-    r.open_and_wait("gasbox.v_h2");
+    r.open_and_wait("chamber.v_h2");
     let commands = [
-        r.device("gasbox.v_o2", DeviceCommand::Open),
-        r.device("gasbox.v_h2", DeviceCommand::Close),
+        r.device("chamber.v_o2", DeviceCommand::Open),
+        r.device("chamber.v_h2", DeviceCommand::Close),
         r.device("chamber.v_gate", DeviceCommand::Open),
-        r.latch("gasbox.v_o2", InterlockAction::Override),
-        r.latch("gasbox.v_ar", InterlockAction::Override),
+        r.latch("chamber.v_o2", InterlockAction::Override),
+        r.latch("chamber.v_ar", InterlockAction::Override),
     ];
     for overridden in [false, true] {
         if overridden {
-            let on = r.latch("gasbox.v_o2", InterlockAction::Override);
+            let on = r.latch("chamber.v_o2", InterlockAction::Override);
             assert!(applied(r.run(&service(), on)));
         }
         for level in Level::ALL {
@@ -189,9 +189,9 @@ fn check_and_submit_agree() {
 
 #[test]
 fn the_override_command_is_checked_like_any_other() {
-    let r = rig("[device.\"gasbox.v_o2\"]\n\"interlock.override\" = \"engineer\"\n");
-    let o2 = r.latch("gasbox.v_o2", InterlockAction::Override);
-    let h2 = r.latch("gasbox.v_h2", InterlockAction::Override);
+    let r = rig("[device.\"chamber.v_o2\"]\n\"interlock.override\" = \"engineer\"\n");
+    let o2 = r.latch("chamber.v_o2", InterlockAction::Override);
+    let h2 = r.latch("chamber.v_h2", InterlockAction::Override);
     assert_eq!(
         r.gateway.check(&service(), None, &o2),
         Err(Denial::Level(Level::Engineer))
@@ -202,18 +202,18 @@ fn the_override_command_is_checked_like_any_other() {
         Err(Denial::Level(Level::Service))
     );
     // A device with nothing to override has no such command.
-    let ar = r.latch("gasbox.v_ar", InterlockAction::Override);
+    let ar = r.latch("chamber.v_ar", InterlockAction::Override);
     assert_eq!(r.gateway.check(&service(), None, &ar), Err(Denial::Unknown));
 }
 
 #[test]
 fn with_the_override_on_the_command_is_allowed_but_not_one_that_cannot_be_overridden() {
     let mut r = rig("");
-    r.open_and_wait("gasbox.v_h2");
-    let on = r.latch("gasbox.v_o2", InterlockAction::Override);
+    r.open_and_wait("chamber.v_h2");
+    let on = r.latch("chamber.v_o2", InterlockAction::Override);
     assert!(applied(r.run(&service(), on)));
-    assert!(r.overridden("gasbox.v_o2"));
-    let open_o2 = r.device("gasbox.v_o2", DeviceCommand::Open);
+    assert!(r.overridden("chamber.v_o2"));
+    let open_o2 = r.device("chamber.v_o2", DeviceCommand::Open);
     assert_eq!(r.gateway.check(&service(), None, &open_o2), Ok(()));
     assert!(applied(r.run(&service(), open_o2)));
 
@@ -234,7 +234,7 @@ fn with_the_override_on_the_command_is_allowed_but_not_one_that_cannot_be_overri
 #[test]
 fn logging_out_releases_the_overrides_and_logs_why() {
     let mut r = rig("");
-    let on = r.latch("gasbox.v_o2", InterlockAction::Override);
+    let on = r.latch("chamber.v_o2", InterlockAction::Override);
     assert!(applied(r.run(&service(), on)));
     // An override still on its way counts too.
     let gate = r.latch("chamber.v_gate", InterlockAction::Override);
@@ -243,7 +243,7 @@ fn logging_out_releases_the_overrides_and_logs_why() {
 
     r.gateway.session_changed(&Session::nobody(), "logout");
     r.cycles(3);
-    assert!(!r.overridden("gasbox.v_o2"));
+    assert!(!r.overridden("chamber.v_o2"));
     assert!(!r.overridden("chamber.v_gate"));
     let releases: Vec<_> = r
         .gateway
@@ -273,21 +273,21 @@ fn logging_out_releases_the_overrides_and_logs_why() {
 
 #[test]
 fn a_login_that_could_still_override_keeps_the_override() {
-    let mut r = rig("[device.\"gasbox.v_o2\"]\n\"interlock.override\" = \"engineer\"\n");
+    let mut r = rig("[device.\"chamber.v_o2\"]\n\"interlock.override\" = \"engineer\"\n");
     let engineer = Session::login(Level::Engineer);
-    let o2 = r.latch("gasbox.v_o2", InterlockAction::Override);
-    let h2 = r.latch("gasbox.v_h2", InterlockAction::Override);
+    let o2 = r.latch("chamber.v_o2", InterlockAction::Override);
+    let h2 = r.latch("chamber.v_h2", InterlockAction::Override);
     assert!(applied(r.run(&engineer, o2)));
     assert!(applied(r.run(&engineer, h2)));
     r.gateway
         .session_changed(&Session::login(Level::Admin), "login");
     r.cycles(3);
-    assert!(r.overridden("gasbox.v_o2") && r.overridden("gasbox.v_h2"));
+    assert!(r.overridden("chamber.v_o2") && r.overridden("chamber.v_h2"));
     // Service could override hydrogen but not oxygen.
     r.gateway.session_changed(&service(), "login");
     r.cycles(3);
-    assert!(!r.overridden("gasbox.v_o2"));
-    assert!(r.overridden("gasbox.v_h2"));
+    assert!(!r.overridden("chamber.v_o2"));
+    assert!(r.overridden("chamber.v_h2"));
 }
 
 #[test]
@@ -295,8 +295,8 @@ fn the_task_has_the_last_word() {
     let mut r = rig("");
     // Both sent in one frame: the gateway's snapshot sees both valves
     // closed, so it sends both, and the task refuses the second.
-    let o2 = r.device("gasbox.v_o2", DeviceCommand::Open);
-    let h2 = r.device("gasbox.v_h2", DeviceCommand::Open);
+    let o2 = r.device("chamber.v_o2", DeviceCommand::Open);
+    let h2 = r.device("chamber.v_h2", DeviceCommand::Open);
     r.gateway.submit(&service(), None, o2).unwrap();
     r.gateway.submit(&service(), None, h2).unwrap();
     r.cycles(3);
@@ -323,7 +323,7 @@ fn temp(name: &str) -> PathBuf {
 
 #[test]
 fn the_log_has_the_cause_and_what_cannot_be_overridden() {
-    let mut r = rig("[device.\"gasbox.v_o2\"]\n\"interlock.override\" = \"engineer\"\n");
+    let mut r = rig("[device.\"chamber.v_o2\"]\n\"interlock.override\" = \"engineer\"\n");
     let dir = temp("policy");
     r.gateway.set_log(CommandLog::start(&dir).unwrap());
     let notes: Vec<Value> = r
@@ -357,7 +357,7 @@ fn the_log_has_the_cause_and_what_cannot_be_overridden() {
                 "robot arm must be home: cannot be overridden"
             ),
             (
-                "device.\"gasbox.v_o2\"",
+                "device.\"chamber.v_o2\"",
                 "interlock.override",
                 "needs engineer"
             ),
@@ -366,7 +366,7 @@ fn the_log_has_the_cause_and_what_cannot_be_overridden() {
     assert!(notes.iter().all(|n| n["kind"] == "policy"));
 
     let engineer = Session::login(Level::Engineer);
-    let on = r.latch("gasbox.v_o2", InterlockAction::Override);
+    let on = r.latch("chamber.v_o2", InterlockAction::Override);
     assert!(applied(r.run(&engineer, on)));
     r.gateway.session_changed(&Session::nobody(), "auto-logout");
     r.cycles(3);
@@ -374,7 +374,7 @@ fn the_log_has_the_cause_and_what_cannot_be_overridden() {
     assert_eq!(last["command"], "interlock.release");
     assert_eq!(last["cause"], "auto-logout");
     assert_eq!(last["result"], "applied");
-    assert_eq!(last["target"], "gasbox.v_o2");
+    assert_eq!(last["target"], "chamber.v_o2");
     // A client's own request has no cause.
     let first_override = r
         .gateway
