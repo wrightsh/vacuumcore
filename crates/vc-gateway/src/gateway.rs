@@ -582,7 +582,8 @@ impl Gateway {
         self.recipe_for(file, owner, behavior).map(|_| ())
     }
 
-    /// `file` is valid and for `behavior` of `owner`: its values.
+    /// `file` is valid and for `behavior` of `owner`, or for the system
+    /// behavior a tool behavior passes its recipe to: its values.
     fn recipe_for<'a>(
         &self,
         file: &'a crate::RecipeFile,
@@ -590,10 +591,26 @@ impl Gateway {
         behavior: BehaviorId,
     ) -> Result<&'a vc_config::CheckedRecipe, Denial> {
         let checked = file.check.as_ref().map_err(|_| Denial::RecipeInvalid)?;
-        if Owner::System(checked.system) != owner || checked.behavior != behavior {
+        let target = match owner {
+            Owner::System(_) => Some((owner, behavior)),
+            Owner::Tool => self
+                .passes(behavior)
+                .map(|t| (Owner::System(t.system), t.behavior)),
+        };
+        if target != Some((Owner::System(checked.system), checked.behavior)) {
             return Err(Denial::RecipeInvalid);
         }
         Ok(checked)
+    }
+
+    /// The system behavior tool behavior `behavior` passes its recipe to.
+    fn passes(&self, behavior: BehaviorId) -> Option<vc_api::behavior::RecipeTarget> {
+        self.description
+            .owner(Owner::Tool)?
+            .1
+            .behaviors
+            .get(usize::from(behavior.0))?
+            .passes
     }
 
     /// Start `behavior` of `owner` on recipe `recipe` (Goal 9, D99): the
@@ -1147,10 +1164,22 @@ impl Gateway {
         if let Some(o) = owners.iter().position(|o| o.name == owner) {
             let user = record.user.clone();
             let recipe = record.recipe.clone();
+            // A tool behavior's recipe is the system's it goes to.
+            let passed = record
+                .target
+                .rsplit_once('.')
+                .and_then(|(_, b)| owners[o].behaviors.iter().position(|d| d.name == b))
+                .and_then(|b| owners[o].behaviors[b].passes)
+                .and_then(|t| self.description.owner(Owner::System(t.system)))
+                .map(|(n, _)| n)
+                .filter(|_| owners[o].owner == Owner::Tool && recipe.is_some());
             self.started_by.resize(owners.len(), (None, false));
             self.started_by[o] = (Some(user), true);
             // What the run uses, for its steps' entries (Goal 9).
             self.recipe_runs.resize(owners.len(), None);
+            if let Some(n) = passed {
+                self.recipe_runs[n] = recipe.clone();
+            }
             self.recipe_runs[o] = recipe;
         }
     }
@@ -1588,10 +1617,11 @@ impl Gateway {
             } => {
                 // A behavior with a recipe shape starts only on a recipe
                 // (Goal 9); its parameters are named in the description.
+                // So does a tool behavior that passes one on.
                 let needs = description
                     .owner(owner)
                     .and_then(|(_, o)| o.behaviors.get(usize::from(behavior.0)))
-                    .is_some_and(|b| !b.params.is_empty());
+                    .is_some_and(|b| !b.params.is_empty() || b.passes.is_some());
                 if needs && recipe.is_none() {
                     return Err(Denial::NeedsRecipe);
                 }

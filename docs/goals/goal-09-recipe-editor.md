@@ -1,7 +1,7 @@
 # Goal 9 — Recipe editor
 
 Status: current, started with Goal 8's step 8.8 still open; steps 9.1,
-9.2, 9.2a, 9.3, 9.4, and 9.5 done. Written
+9.2, 9.2a, 9.3, 9.4, 9.5, and 9.6 done. Written
 2026-12-01 (D96 to D102; D103 after it), from the user's description of how recipes are
 to work. The design was gone through with the user the same day; the
 table under "Settled in step 9.1" says which decision holds each choice.
@@ -618,8 +618,27 @@ that a recipe value outside the new device's range is refused.
   "needs a recipe". Also settled here: a step parameter cannot be
   called `name`, the step's own key. Tests: 10 for recipe files, 11 in
   the gateway. `cargo xtask ci` passes.
-- [ ] **9.6 Tool behaviors.** A recipe through a `run` node.
+- [x] **9.6 Tool behaviors.** A recipe through a `run` node.
   *Check:* the gateway and system tests for it.
+  *Result (2026-12-01):* a tool behavior with a `run` node on a recipe
+  behavior passes its recipe to it: `vc-config` records that behavior
+  (`passes`) in the compiled behavior and the description, and refuses
+  a file whose `run` nodes name two recipe behaviors, at the second.
+  The tool is started on a recipe like a system: without one, "needs a
+  recipe"; with a table not in that system's slot, or one compiled for
+  another behavior, "the recipe is not loaded". The `run` node starts
+  the system behavior on the key the tool was started with. Also
+  settled here: the slot is held from the tool's start to its end, not
+  only while the system behavior runs, so a table loaded between two
+  `run` nodes cannot take the tool's place. In the gateway,
+  `start_recipe` on the tool checks the recipe against the behavior it
+  goes to; the start is logged as the tool's, the steps as the
+  system's, and the running recipe is both owners'. A recipe given to a
+  tool behavior that passes none is refused as invalid ("`etch` is for
+  chamber.process"). Tests: two for the files, four in the cyclic task
+  (the values reach the system, the refused starts, the slot held from
+  the start, Stop during a step), two in the gateway, and the `no_alloc`
+  recipe test's second run is now the tool's. `cargo xtask ci` passes.
 - [ ] **9.7 The Recipe tab.** The list, the two tables, the step edits,
   drafts, the tokens.
   *Check:* the application tests; the user looks at it on screen.

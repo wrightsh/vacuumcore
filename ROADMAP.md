@@ -112,8 +112,8 @@ behavior trees; devices run state machines.
 - **Goal 9 — Recipe editor.** Steps 9.1 (the design), 9.2 (the demo
   tool's chamber as one system), 9.2a (a load lock as a second system,
   D104), 9.3 (shapes and parameters in behavior files), 9.4 (the
-  recipe in the cyclic task), and 9.5 (recipe files and the gateway)
-  done; 9.6, tool behaviors with a recipe, next.
+  recipe in the cyclic task), 9.5 (recipe files and the gateway), and
+  9.6 (tool behaviors with a recipe) done; 9.7, the Recipe tab, next.
   Fills the Recipe tab. A system behavior declares the shape of its
   recipe: run parameters and step parameters, each with a type (a
   number, a time, a choice), limits, and a default. A tree reads a

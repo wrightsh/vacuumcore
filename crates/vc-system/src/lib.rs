@@ -320,9 +320,21 @@ impl System {
     pub fn start_from_tool(
         &mut self,
         behavior: BehaviorId,
+        recipe: Option<RecipeKey>,
         now: BusTime,
     ) -> Result<(), RejectReason> {
-        self.begin(behavior, None, now, true)
+        self.begin(behavior, recipe, now, true)
+    }
+
+    /// Whether the slot holds table `key`, compiled for `behavior` and of
+    /// its size: what a start of it on `key` needs.
+    pub fn has_recipe(&self, behavior: BehaviorId, key: RecipeKey) -> bool {
+        let Some(Some(shape)) = self.behaviors.get(behavior).map(|b| b.recipe) else {
+            return false;
+        };
+        self.recipe
+            .as_deref()
+            .is_some_and(|t| t.key == key && t.behavior == behavior && t.fits(shape))
     }
 
     /// How the last behavior the tool started here stands: running, or how
@@ -359,13 +371,9 @@ impl System {
         // only the one the start names (D99).
         let run_recipe = match needs {
             None => None,
-            Some(shape) => {
+            Some(_) => {
                 let key = recipe.ok_or(RejectReason::NeedsRecipe)?;
-                let loaded = self
-                    .recipe
-                    .as_deref()
-                    .is_some_and(|t| t.key == key && t.behavior == behavior && t.fits(shape));
-                if !loaded {
+                if !self.has_recipe(behavior, key) {
                     return Err(RejectReason::RecipeNotLoaded);
                 }
                 Some(key)

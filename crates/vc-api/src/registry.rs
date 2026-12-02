@@ -644,6 +644,7 @@ mod tests {
                     nodes: Vec::new(),
                     tree: crate::behavior::Tree::build(vc_bt::Spec::Success).unwrap(),
                     params: Vec::new(),
+                    passes: None,
                 })
                 .collect(),
         };
