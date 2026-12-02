@@ -22,8 +22,8 @@ use std::fmt;
 use serde_json::{Map, Value};
 use vc_api::behavior::{
     BehaviorId, Condition, Leaf, MAX_BEHAVIORS, MAX_COMMANDS, MAX_OPTIONS, MAX_RUN_PARAMS,
-    MAX_STATES, MAX_STEP_PARAMS, MAX_STEPS, NodeCommand, Owner, ParamId, StateId, TOOL, Time, Tree,
-    UNKNOWN, Value as TreeValue,
+    MAX_STATES, MAX_STEP_PARAMS, MAX_STEPS, NodeCommand, Owner, ParamId, RecipeTarget, StateId,
+    TOOL, Time, Tree, UNKNOWN, Value as TreeValue,
 };
 use vc_api::{DeviceId, DeviceKind, SignalId, ValuePlace};
 use vc_bt::{MAX_CONDITIONS, Spec};
@@ -282,6 +282,9 @@ pub struct ResolvedBehavior {
     /// Its recipe's shape, checked (Goal 9); `None` for a behavior that
     /// takes no recipe.
     pub recipe: Option<ResolvedShape>,
+    /// A tool behavior with a `run` node on a recipe behavior: the one
+    /// its recipe goes to (Goal 9, D97).
+    pub passes: Option<RecipeTarget>,
     /// As written, for the editor.
     pub def: BehaviorDef,
 }
@@ -294,6 +297,7 @@ impl ResolvedBehavior {
             tree: self.tree.clone(),
             ignore_device_faults: self.ignore_device_faults,
             recipe: self.recipe.as_ref().map(ResolvedShape::needs),
+            passes: self.passes,
         }
     }
 }
@@ -469,6 +473,7 @@ impl ResolvedBehaviors {
                                 })
                                 .collect()
                         }),
+                        passes: b.passes,
                     })
                     .collect(),
             })
@@ -542,6 +547,7 @@ pub fn resolve_behaviors(
             known[usize::from(*n)] = Known {
                 states: file.states.clone(),
                 behaviors: file.behaviors.iter().map(|b| b.name.clone()).collect(),
+                recipes: file.behaviors.iter().map(|b| b.recipe.is_some()).collect(),
             };
         }
     }
@@ -907,6 +913,8 @@ fn parse_node(value: &Value, path: &mut Vec<usize>) -> Result<NodeDef, BehaviorP
 struct Known {
     states: Vec<String>,
     behaviors: Vec<String>,
+    /// For each behavior, whether it declares a recipe.
+    recipes: Vec<bool>,
 }
 
 struct Scope<'a> {
@@ -1259,6 +1267,7 @@ impl Scope<'_> {
                 shape,
                 in_steps: false,
                 steps: 0,
+                passes: None,
             };
             let spec = check.node(&def.root).map_err(named)?;
             let tree = Tree::build(spec).map_err(|e| {
@@ -1276,6 +1285,7 @@ impl Scope<'_> {
                 tree,
                 titles: check.titles,
                 recipe,
+                passes: check.passes.map(|(target, _)| target),
                 def: def.clone(),
             });
         }
@@ -1324,6 +1334,8 @@ struct Check<'a> {
     in_steps: bool,
     /// `steps` nodes so far.
     steps: usize,
+    /// A tool tree: the recipe behavior its `run` nodes name, and how.
+    passes: Option<(RecipeTarget, String)>,
 }
 
 /// What a place in a tree needs a parameter to be.
@@ -2169,7 +2181,7 @@ impl Check<'_> {
         Ok((Spec::Leaf(Leaf::Command { commands, timeout }), made))
     }
 
-    fn run(&self, def: &NodeDef) -> Result<(TreeSpec, String), BehaviorProblem> {
+    fn run(&mut self, def: &NodeDef) -> Result<(TreeSpec, String), BehaviorProblem> {
         let name = def
             .system
             .as_deref()
@@ -2190,12 +2202,34 @@ impl Check<'_> {
                     format!("system `{name}` has no behavior `{behavior}`"),
                 )
             })?;
-        let leaf = Leaf::Run {
-            // Both fit: the owner list and MAX_BEHAVIORS bound them.
+        // Both fit: the owner list and MAX_BEHAVIORS bound them.
+        let target = RecipeTarget {
             system: system as u16,
             behavior: BehaviorId(n.min(usize::from(u8::MAX)) as u8),
         };
-        Ok((Spec::Leaf(leaf), format!("Run {name}.{behavior}")))
+        let named = format!("{name}.{behavior}");
+        // The recipe the tool behavior is started with goes to one recipe
+        // behavior (Goal 9).
+        if known.recipes.get(n).copied().unwrap_or(false) {
+            match &self.passes {
+                Some((other, other_name)) if *other != target => {
+                    return Err(self.bad(
+                        "behavior",
+                        format!(
+                            "`{named}` takes a recipe, and so does `{other_name}`, run \
+                             earlier; a tool behavior passes its recipe to one behavior"
+                        ),
+                    ));
+                }
+                Some(_) => {}
+                None => self.passes = Some((target, named.clone())),
+            }
+        }
+        let leaf = Leaf::Run {
+            system: target.system,
+            behavior: target.behavior,
+        };
+        Ok((Spec::Leaf(leaf), format!("Run {named}")))
     }
 }
 

@@ -76,9 +76,14 @@ impl Drop for Rig {
 /// directories of the test's own; `before` are recipe files written there
 /// before startup.
 fn rig(name: &str, before: &[(&str, &str)]) -> Rig {
+    rig_with(name, before, None)
+}
+
+/// [`rig`], with `tool` as the tool's behavior file.
+fn rig_with(name: &str, before: &[(&str, &str)], tool: Option<&str>) -> Rig {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
     let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
-    let sources = [
+    let mut sources = vec![
         BehaviorSource {
             owner: "chamber",
             file: "chamber.json",
@@ -90,6 +95,13 @@ fn rig(name: &str, before: &[(&str, &str)]) -> Rig {
             text: DEMO_BEHAVIORS[2].1,
         },
     ];
+    if let Some(text) = tool {
+        sources.push(BehaviorSource {
+            owner: "tool",
+            file: "tool.json",
+            text,
+        });
+    }
     let behaviors = resolve_behaviors(&sources, &devices, &bus).unwrap();
     let description = describe_tool(&bus, &devices, &behaviors);
     let policy = Policy::from_toml("access.toml", "", &description).unwrap();
@@ -698,4 +710,129 @@ fn two_starts_at_once_run_one() {
         "{results:?}"
     );
     assert_eq!(r.finish(), RunStatus::Succeeded);
+}
+
+// A tool behavior that passes its recipe on (Goal 9.6).
+
+/// Behavior 0, `run_recipe`, runs `chamber.process` and passes it the
+/// recipe; behavior 1, `plain`, runs `chamber.hold`, which takes none.
+const TOOL: &str = r#"{ "states": ["done"], "behaviors": [
+  { "name": "run_recipe", "root": { "kind": "sequence", "children": [
+    { "kind": "run", "system": "chamber", "behavior": "process" },
+    { "kind": "set_state", "state": "done" } ] } },
+  { "name": "plain", "root": { "kind": "run", "system": "chamber", "behavior": "hold" } } ] }"#;
+
+impl Rig {
+    fn tool(&self) -> usize {
+        let owners = &self.gateway.description().owners;
+        owners.iter().position(|o| o.owner == Owner::Tool).unwrap()
+    }
+
+    fn tool_run(&self) -> RunStatus {
+        self.gateway.snapshot().owners[self.tool()].run
+    }
+
+    fn start_tool(&mut self, behavior: u8, recipe: &str) -> Result<u32, Denial> {
+        self.gateway.start_recipe(
+            &as_level(Level::Service),
+            Some(Tab::Behaviors),
+            Owner::Tool,
+            BehaviorId(behavior),
+            recipe,
+        )
+    }
+}
+
+#[test]
+fn a_tool_behaviors_recipe_reaches_the_system_and_the_log() {
+    let mut r = rig_with("tool", &[("etch", ETCH)], Some(TOOL));
+    let service = as_level(Level::Service);
+    // With no recipe: refused, as a recipe behavior is.
+    let bare = Command::Behavior {
+        owner: Owner::Tool,
+        behavior: BehaviorId(0),
+        action: BehaviorAction::Start,
+        recipe: None,
+    };
+    assert_eq!(
+        r.gateway.submit(&service, None, bare),
+        Err(Denial::NeedsRecipe)
+    );
+    assert_eq!(
+        r.gateway
+            .check_start_recipe(&service, Owner::Tool, BehaviorId(0), "etch"),
+        Ok(())
+    );
+
+    r.start_tool(0, "etch").unwrap();
+    r.cycles(1);
+    r.cycles(1);
+    assert_eq!(r.tool_run(), RunStatus::Running);
+    let mut seen = Vec::new();
+    for _ in 0..3000 {
+        r.cycles(1);
+        let setpoint = r.mfc_setpoint();
+        if seen.last() != Some(&setpoint) {
+            seen.push(setpoint);
+        }
+        if r.tool_run() != RunStatus::Running {
+            break;
+        }
+    }
+    assert_eq!(r.tool_run(), RunStatus::Succeeded);
+    assert_eq!(r.run(), RunStatus::Succeeded);
+    assert_eq!(seen, [100.0, 40.0, 0.0], "the recipe's flows, step by step");
+    // The run is the tool's, and the chamber's it went to.
+    for owner in [r.tool(), r.chamber().0] {
+        let running = r.gateway.running_recipe(owner).unwrap();
+        assert_eq!(running.name, "etch");
+    }
+
+    let log = r.log();
+    let start = log
+        .iter()
+        .find(|l| l["command"] == "behavior.start" && l["result"] == "applied")
+        .unwrap();
+    assert_eq!(start["target"], "tool.run_recipe");
+    assert_eq!(start["recipe"], "etch");
+    assert_eq!(start["values"]["steps"][0]["ar_flow"], 100.0);
+    let steps: Vec<_> = log.iter().filter(|l| l["kind"] == "step").collect();
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["target"], "chamber.process");
+    assert_eq!(steps[0]["name"], "Strike");
+    assert_eq!(steps[1]["recipe"], "etch");
+}
+
+#[test]
+fn a_recipe_for_a_tool_behavior_that_passes_none_is_refused() {
+    let mut r = rig_with("tool-plain", &[("etch", ETCH)], Some(TOOL));
+    let service = as_level(Level::Service);
+    assert_eq!(
+        r.gateway
+            .check_start_recipe(&service, Owner::Tool, BehaviorId(1), "etch"),
+        Err(Denial::RecipeInvalid)
+    );
+    assert_eq!(r.start_tool(1, "etch"), Err(Denial::RecipeInvalid));
+    r.cycles(2);
+    assert_eq!(r.tool_run(), RunStatus::Idle);
+    let log = r.log();
+    let entry = log
+        .iter()
+        .find(|l| l["command"] == "behavior.start")
+        .unwrap();
+    assert_eq!(entry["target"], "tool.plain");
+    assert_eq!(
+        entry["result"],
+        "refused: recipe invalid: `etch` is for chamber.process"
+    );
+    // Started without one, it runs as ever.
+    let plain = Command::Behavior {
+        owner: Owner::Tool,
+        behavior: BehaviorId(1),
+        action: BehaviorAction::Start,
+        recipe: None,
+    };
+    r.gateway.submit(&service, None, plain).unwrap();
+    r.cycles(2);
+    assert_eq!(r.tool_run(), RunStatus::Running);
 }

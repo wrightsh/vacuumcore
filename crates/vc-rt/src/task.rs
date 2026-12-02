@@ -575,7 +575,7 @@ impl<B: IoBackend> CyclicTask<B> {
             .iter()
             .find(|o| o.owner == Owner::Tool)
             .map(|owner| {
-                let trees = owner.behaviors.iter().map(|b| b.tree.clone()).collect();
+                let trees = owner.behaviors.iter().map(|b| b.behavior()).collect();
                 Tool::new(owner.states.len(), trees, &system_slots)
             });
         let slot_of = |device: usize| {
@@ -1062,7 +1062,14 @@ impl<B: IoBackend> CyclicTask<B> {
                 .flatten()
                 .and_then(|s| self.systems.get(s))
                 .map(System::can_load_recipe)
-            {
+                // Nor while the tool runs a behavior that passes its recipe
+                // to this system (Goal 9).
+                .map(|ok| {
+                    ok && !self
+                        .tool
+                        .as_ref()
+                        .is_some_and(|t| t.holds_recipe(entry.system))
+                }) {
                 Some(true) => {}
                 Some(false) => refused = refused.or(Some(RejectReason::BehaviorRunning)),
                 None => refused = Some(RejectReason::UnknownTarget),
@@ -1187,7 +1194,7 @@ impl<B: IoBackend> CyclicTask<B> {
                 .tool
                 .as_mut()
                 .ok_or(RejectReason::UnknownTarget)?
-                .start(behavior, now),
+                .start(behavior, recipe, now, &self.systems),
             Owner::System(system) => self.system_mut(system)?.start_with(behavior, recipe, now),
         }
     }

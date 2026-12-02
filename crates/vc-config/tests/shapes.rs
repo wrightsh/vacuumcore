@@ -775,3 +775,75 @@ fn an_unknown_key_in_a_shape() {
         "unknown key",
     );
 }
+
+/// A chamber file with two recipe behaviors, `process` and `again`, and
+/// `hold`, which takes none; and a tool file with one behavior, `go`.
+fn passing(root: &str) -> Result<ResolvedBehaviors, String> {
+    let chamber = format!(
+        r#"{{ "states": ["processing", "high_vacuum"], "behaviors": [
+             {{ "name": "process", "recipe": {SHAPE}, "root": {ROOT} }},
+             {{ "name": "again", "recipe": {SHAPE}, "root": {ROOT} }},
+             {{ "name": "hold", "root": {{ "kind": "wait", "ms": 1000 }} }} ] }}"#
+    );
+    let tool =
+        format!(r#"{{ "states": ["idle"], "behaviors": [ {{ "name": "go", "root": {root} }} ] }}"#);
+    load(&chamber, Some(&tool))
+}
+
+fn run(behavior: &str) -> String {
+    format!(r#"{{ "kind": "run", "system": "chamber", "behavior": "{behavior}" }}"#)
+}
+
+#[test]
+fn a_tool_behavior_passes_its_recipe_to_the_one_recipe_behavior_it_runs() {
+    use vc_api::behavior::{BehaviorId, RecipeTarget};
+    let passes = |root: &str| {
+        let all = passing(root).expect("loads");
+        let tool = all.owner("tool").expect("tool").behaviors[0].clone();
+        assert_eq!(tool.recipe, None, "the tool has no shape of its own");
+        assert_eq!(tool.behavior().passes, tool.passes);
+        tool.passes
+    };
+    // Through a sequence, and named twice: one behavior.
+    let root = format!(
+        r#"{{ "kind": "sequence", "children": [ {}, {}, {} ] }}"#,
+        run("hold"),
+        run("process"),
+        run("process")
+    );
+    assert_eq!(
+        passes(&root),
+        Some(RecipeTarget {
+            system: 0,
+            behavior: BehaviorId(0)
+        })
+    );
+    // A behavior that takes none passes nothing.
+    assert_eq!(passes(&run("hold")), None);
+    // The description says so too.
+    let all = passing(&run("again")).expect("loads");
+    let described = all.describe();
+    let tool = described.iter().find(|o| o.name == "tool").expect("tool");
+    assert_eq!(
+        tool.behaviors[0].passes.map(|t| t.behavior),
+        Some(BehaviorId(1))
+    );
+}
+
+#[test]
+fn a_tool_behavior_that_runs_two_recipe_behaviors_is_refused() {
+    let root = format!(
+        r#"{{ "kind": "sequence", "children": [ {}, {} ] }}"#,
+        run("process"),
+        run("again")
+    );
+    let message = passing(&root).expect_err("refused");
+    assert!(
+        message.contains(
+            "owner `tool`, behavior `go`, node root.children[1], key `behavior`: \
+             `chamber.again` takes a recipe, and so does `chamber.process`, run earlier; \
+             a tool behavior passes its recipe to one behavior"
+        ),
+        "{message}"
+    );
+}

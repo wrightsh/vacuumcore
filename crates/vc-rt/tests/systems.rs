@@ -1618,6 +1618,7 @@ fn sets(state: u8) -> Option<Box<Behavior>> {
         tree,
         ignore_device_faults: false,
         recipe: None,
+        passes: None,
     }))
 }
 
@@ -2507,4 +2508,126 @@ fn a_lost_bus_during_a_step_stops_the_run() {
         RunStatus::Stopped,
         "nothing restarts"
     );
+}
+
+// A tool behavior that passes its recipe on (Goal 9.6).
+
+/// `run_recipe` runs `chamber.process` with the tool's recipe; `later`
+/// waits first, so the slot must keep its table meanwhile; `plain` runs
+/// a behavior that takes none.
+const RECIPE_TOOL: &str = r#"{
+  "states": ["done"],
+  "behaviors": [
+    { "name": "run_recipe", "root": { "kind": "sequence", "children": [
+      { "kind": "run", "system": "chamber", "behavior": "process" },
+      { "kind": "set_state", "state": "done" } ] } },
+    { "name": "later", "root": { "kind": "sequence", "children": [
+      { "kind": "wait", "ms": 200 },
+      { "kind": "run", "system": "chamber", "behavior": "process" } ] } },
+    { "name": "plain", "root": { "kind": "run", "system": "chamber", "behavior": "hold" } }
+  ]
+}"#;
+
+/// [`recipes`], with [`RECIPE_TOOL`].
+fn tool_recipes() -> Rig {
+    let mut r = rig_devices(
+        DEMO_DEVICES,
+        RECIPE_CHAMBER,
+        &[DEMO_BEHAVIORS[2]],
+        Some(RECIPE_TOOL),
+    );
+    assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
+    r
+}
+
+impl Rig {
+    fn start_tool(&mut self, behavior: &str, recipe: Option<u32>) -> CommandResult {
+        let behavior = self.behavior_id("tool", behavior);
+        self.command(Command::Behavior {
+            owner: Owner::Tool,
+            behavior,
+            action: BehaviorAction::Start,
+            recipe: recipe.map(RecipeKey),
+        })
+    }
+}
+
+#[test]
+fn a_tools_recipe_reaches_the_system_behavior_it_runs() {
+    let mut r = tool_recipes();
+    assert_eq!(r.load_recipe(Some(table(7, 0, 1.0))).result, Some(Ok(())));
+    assert_eq!(r.start_tool("run_recipe", Some(7)), Applied);
+    assert_eq!(r.finish("tool", 3000), RunStatus::Succeeded);
+    assert_eq!(r.state("tool"), Some("done"));
+    let chamber = *r.owner("chamber");
+    assert_eq!(chamber.run, RunStatus::Succeeded, "{:?}", chamber.failure);
+    assert_eq!(chamber.recipe, Some(RecipeKey(7)));
+    assert_eq!((chamber.step, chamber.steps), (Some(1), 2));
+    // The load branch ran: the tool's recipe, not a default.
+    assert_eq!(
+        r.node("chamber", "Regulate load"),
+        vc_bt::NodeStatus::Success
+    );
+    assert_eq!(r.owner("tool").recipe, Some(RecipeKey(7)));
+}
+
+#[test]
+fn a_tool_behavior_that_passes_a_recipe_starts_only_on_its_table() {
+    let mut r = tool_recipes();
+    assert_eq!(
+        r.start_tool("run_recipe", None),
+        Rejected(RejectReason::NeedsRecipe)
+    );
+    assert_eq!(
+        r.start_tool("run_recipe", Some(1)),
+        Rejected(RejectReason::RecipeNotLoaded)
+    );
+    // A table compiled for another of the chamber's behaviors.
+    r.load_recipe(Some(table(3, 1, 0.0)));
+    assert_eq!(
+        r.start_tool("run_recipe", Some(3)),
+        Rejected(RejectReason::RecipeNotLoaded)
+    );
+    assert_eq!(r.owner("tool").run, RunStatus::Idle, "nothing ran");
+    // One that passes none ignores the key.
+    assert_eq!(r.start_tool("plain", Some(99)), Applied);
+    r.steps(2);
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+    assert_eq!(r.owner("tool").recipe, None);
+}
+
+#[test]
+fn the_slot_is_held_from_the_tools_start_to_its_end() {
+    let mut r = tool_recipes();
+    r.load_recipe(Some(table(1, 0, 0.0)));
+    assert_eq!(r.start_tool("later", Some(1)), Applied);
+    r.steps(5);
+    assert_eq!(r.owner("chamber").run, RunStatus::Idle, "still waiting");
+    // Before the `run` node: the chamber runs nothing, and still its slot
+    // keeps the tool's table.
+    let load = r.load_recipe(Some(table(2, 0, 0.0)));
+    assert_eq!(load.result, Some(Err(RejectReason::BehaviorRunning)));
+    assert_eq!(r.finish("tool", 3000), RunStatus::Succeeded);
+    assert_eq!(r.owner("chamber").recipe, Some(RecipeKey(1)));
+    // After it, the slot takes another.
+    assert_eq!(r.load_recipe(Some(table(2, 0, 0.0))).result, Some(Ok(())));
+}
+
+#[test]
+fn stopping_the_tool_during_a_step_stops_the_recipe_run() {
+    let mut r = tool_recipes();
+    r.load_recipe(Some(table(1, 0, 0.0)));
+    assert_eq!(r.start_tool("run_recipe", Some(1)), Applied);
+    for _ in 0..3000 {
+        r.step(&[]);
+        if r.owner("chamber").step == Some(0) {
+            break;
+        }
+    }
+    assert_eq!(r.owner("chamber").step, Some(0));
+    assert_eq!(r.stop("tool"), Applied);
+    r.step(&[]);
+    assert_eq!(r.owner("chamber").run, RunStatus::Stopped);
+    assert_eq!(r.owner("tool").run, RunStatus::Stopped);
+    assert_eq!(r.load_recipe(Some(table(2, 0, 0.0))).result, Some(Ok(())));
 }

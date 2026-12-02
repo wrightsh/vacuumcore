@@ -49,6 +49,7 @@ fn system() -> System {
             tree,
             ignore_device_faults: false,
             recipe: None,
+            passes: None,
         })
         .collect();
     let mut system = System::new(&[], 2, behaviors);
@@ -75,7 +76,15 @@ struct Rig {
 
 impl Rig {
     fn new(behaviors: Vec<Spec<Leaf, Condition>>) -> Rig {
-        let trees = behaviors.into_iter().map(tree).collect();
+        let trees = behaviors
+            .into_iter()
+            .map(|spec| Behavior {
+                tree: tree(spec),
+                ignore_device_faults: false,
+                recipe: None,
+                passes: None,
+            })
+            .collect();
         Rig {
             tool: Tool::new(2, trees, &[None, Some(0), Some(1)]),
             systems: [system(), system()],
@@ -89,7 +98,9 @@ impl Rig {
 
     fn start(&mut self, behavior: u8) {
         let now = self.now();
-        self.tool.start(BehaviorId(behavior), now).expect("started");
+        self.tool
+            .start(BehaviorId(behavior), None, now, &self.systems)
+            .expect("started");
     }
 
     /// One cycle: the tool, then the systems.
@@ -179,7 +190,7 @@ fn a_stop_halts_every_run_node_and_release_forgets_the_state() {
     r.cycle();
     assert!(r.systems.iter().all(System::is_running));
     assert_eq!(
-        r.tool.start(BehaviorId(1), BusTime(0)),
+        r.tool.start(BehaviorId(1), None, BusTime(0), &r.systems),
         Err(RejectReason::Busy)
     );
     r.tool

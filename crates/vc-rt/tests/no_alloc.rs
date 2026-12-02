@@ -462,6 +462,7 @@ fn a_cycle_with_behaviors_does_not_allocate() {
                     tree: gas_off.tree.clone(),
                     ignore_device_faults: false,
                     recipe: None,
+                    passes: None,
                 })),
             }],
             states: Vec::new(),
@@ -642,7 +643,8 @@ fn a_cycle_with_a_trip_does_not_allocate() {
 
 /// A recipe behavior on the demo chamber (Goal 9 step 9.4): its table
 /// loaded into the slot, a whole run through its steps reading values, a
-/// second table refused during the run and taken after it.
+/// second table refused during the run and taken after it, and a second
+/// run started by a tool behavior that passes the recipe on (9.6).
 #[test]
 fn a_cycle_running_a_recipe_does_not_allocate() {
     use vc_api::behavior::{
@@ -681,11 +683,22 @@ fn a_cycle_running_a_recipe_does_not_allocate() {
     let catalogue = Catalogue::builtin().unwrap();
     let bus = resolve("bus.toml", DEMO_BUS, &catalogue).unwrap();
     let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
-    let sources = [BehaviorSource {
-        owner: "chamber",
-        file: "chamber.json",
-        text: CHAMBER,
-    }];
+    const TOOL: &str = r#"{ "states": ["done"], "behaviors": [
+      { "name": "run_recipe", "root": { "kind": "sequence", "children": [
+        { "kind": "run", "system": "chamber", "behavior": "process" },
+        { "kind": "set_state", "state": "done" } ] } } ] }"#;
+    let sources = [
+        BehaviorSource {
+            owner: "chamber",
+            file: "chamber.json",
+            text: CHAMBER,
+        },
+        BehaviorSource {
+            owner: "tool",
+            file: "tool.json",
+            text: TOOL,
+        },
+    ];
     let behaviors = vc_config::resolve_behaviors(&sources, &devices, &bus).unwrap();
     let description = describe_tool(&bus, &devices, &behaviors);
     let chamber = description
@@ -725,8 +738,8 @@ fn a_cycle_running_a_recipe_does_not_allocate() {
             result: None,
         })
     };
-    let start = |key: u32| Command::Behavior {
-        owner: Owner::System(chamber),
+    let start = |owner: Owner, key: u32| Command::Behavior {
+        owner,
         behavior: BehaviorId(0),
         action: BehaviorAction::Start,
         recipe: Some(RecipeKey(key)),
@@ -742,8 +755,8 @@ fn a_cycle_running_a_recipe_does_not_allocate() {
                 system: chamber,
                 mode: Mode::Behavior,
             }],
-            20 => &[start(1)],
-            800 => &[start(2)],
+            20 => &[start(Owner::System(chamber), 1)],
+            800 => &[start(Owner::Tool, 2)],
             _ => &[],
         };
         for command in commands {

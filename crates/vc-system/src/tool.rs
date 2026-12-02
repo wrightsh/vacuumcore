@@ -3,8 +3,8 @@
 
 use vc_api::RejectReason;
 use vc_api::behavior::{
-    BehaviorId, Condition, EventKind, FailReason, Failure, Leaf, Mode, OwnerStatus, RunStatus,
-    StateId, StopCause, Tree,
+    BehaviorId, Condition, EventKind, FailReason, Failure, Leaf, Mode, OwnerStatus, RecipeKey,
+    RunStatus, StateId, StopCause,
 };
 use vc_bt::{LeafTick, Leaves, NodeId, Run, Status};
 use vc_device::BusTime;
@@ -30,6 +30,9 @@ pub struct Tool {
     started: BusTime,
     stopped_by: Option<StopCause>,
     failure: Option<Failure>,
+    /// The recipe the running or last behavior was started with, for the
+    /// system behavior its `run` node passes it to (Goal 9).
+    recipe: Option<RecipeKey>,
     run: Box<Run>,
     events: Events,
 }
@@ -39,19 +42,10 @@ impl Tool {
     /// a system of the device file, as a `run` node or a condition names
     /// it, to its place in the slice given to the other methods.
     /// Allocates; call it before the cyclic task starts.
-    pub fn new(states: usize, behaviors: Vec<Tree>, slots: &[Option<usize>]) -> Self {
+    pub fn new(states: usize, behaviors: Vec<Behavior>, slots: &[Option<usize>]) -> Self {
         Tool {
             states: u8::try_from(states).unwrap_or(u8::MAX),
-            behaviors: Slots::new(
-                behaviors
-                    .into_iter()
-                    .map(|tree| Behavior {
-                        tree,
-                        ignore_device_faults: false,
-                        recipe: None,
-                    })
-                    .collect(),
-            ),
+            behaviors: Slots::new(behaviors),
             run_version: 0,
             slots: slots.into(),
             state: None,
@@ -60,6 +54,7 @@ impl Tool {
             started: BusTime(0),
             stopped_by: None,
             failure: None,
+            recipe: None,
             run: Box::new(Run::new()),
             events: Events::new(),
         }
@@ -87,13 +82,43 @@ impl Tool {
     /// Start `behavior`. Refused while another is running, and for a
     /// behavior the tool does not have. Its first tick is the next
     /// [`tick`](Self::tick). The state is not changed (D74).
-    pub fn start(&mut self, behavior: BehaviorId, now: BusTime) -> Result<(), RejectReason> {
-        if self.behaviors.get(behavior).is_none() {
+    ///
+    /// A behavior that passes a recipe on (Goal 9) needs `recipe`, and
+    /// starts only if that table is in the slot of the system it goes to,
+    /// compiled for the behavior it goes to. The slot then keeps it until
+    /// the tool's run ends: see [`holds_recipe`](Self::holds_recipe). One
+    /// that passes none ignores `recipe`.
+    pub fn start(
+        &mut self,
+        behavior: BehaviorId,
+        recipe: Option<RecipeKey>,
+        now: BusTime,
+        systems: &[System],
+    ) -> Result<(), RejectReason> {
+        let Some(passes) = self.behaviors.get(behavior).map(|b| b.passes) else {
             return Err(RejectReason::UnknownTarget);
-        }
+        };
         if self.is_running() {
             return Err(RejectReason::Busy);
         }
+        let recipe = match passes {
+            None => None,
+            Some(target) => {
+                let key = recipe.ok_or(RejectReason::NeedsRecipe)?;
+                let loaded = self
+                    .slots
+                    .get(usize::from(target.system))
+                    .copied()
+                    .flatten()
+                    .and_then(|s| systems.get(s))
+                    .is_some_and(|s| s.has_recipe(target.behavior, key));
+                if !loaded {
+                    return Err(RejectReason::RecipeNotLoaded);
+                }
+                Some(key)
+            }
+        };
+        self.recipe = recipe;
         self.run.start();
         self.run_version = self.behaviors.version(behavior);
         self.status = RunStatus::Running;
@@ -142,6 +167,7 @@ impl Tool {
                 states: self.states,
                 state: &mut self.state,
                 events: &mut self.events,
+                recipe: self.recipe,
                 failure: None,
             };
             self.run.halt(tree, &mut leaves);
@@ -174,6 +200,7 @@ impl Tool {
             states: self.states,
             state: &mut self.state,
             events: &mut self.events,
+            recipe: self.recipe,
             failure: None,
         };
         let status = self.run.tick(tree, &mut leaves, now);
@@ -206,9 +233,23 @@ impl Tool {
         status.started = self.started;
         status.stopped_by = self.stopped_by;
         status.failure = self.failure;
+        status.recipe = self.recipe;
         status.version = self.run_version;
         status.nodes = *self.run.statuses();
         status.node_started = *self.run.starts();
+    }
+
+    /// Whether the running behavior passes its recipe to system `system`
+    /// (as the device file numbers it): that system's slot must not take
+    /// another table until the tool's run ends (D99).
+    pub fn holds_recipe(&self, system: u16) -> bool {
+        self.is_running()
+            && self.recipe.is_some()
+            && self
+                .behavior
+                .and_then(|b| self.behaviors.get(b))
+                .and_then(|b| b.passes)
+                .is_some_and(|t| t.system == system)
     }
 
     /// As [`System::can_load`].
@@ -236,6 +277,8 @@ struct ToolLeaves<'a> {
     states: u8,
     state: &'a mut Option<StateId>,
     events: &'a mut Events,
+    /// The recipe the run was started with, for a `run` node.
+    recipe: Option<RecipeKey>,
     /// Why a leaf failed in this tick, with its node.
     failure: Option<Failure>,
 }
@@ -283,6 +326,8 @@ impl Leaves<Leaf, Condition> for ToolLeaves<'_> {
             }
             Leaf::Run { system, behavior } => {
                 let first = at.is_first();
+                // A behavior that takes no recipe ignores it.
+                let recipe = self.recipe;
                 let Some(target) = self.system(system) else {
                     let reason = RejectReason::UnknownTarget;
                     return self.fail(node, FailReason::NotStarted { system, reason });
@@ -290,7 +335,7 @@ impl Leaves<Leaf, Condition> for ToolLeaves<'_> {
                 if first {
                     // The system ticks after the tool, so the behavior's
                     // first tick is in this cycle.
-                    return match target.start_from_tool(behavior, at.now) {
+                    return match target.start_from_tool(behavior, recipe, at.now) {
                         Ok(()) => Status::Running,
                         Err(reason) => self.fail(node, FailReason::NotStarted { system, reason }),
                     };

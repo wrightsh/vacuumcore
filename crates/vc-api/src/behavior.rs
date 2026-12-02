@@ -151,6 +151,17 @@ pub struct Behavior {
     /// What recipe it needs to start (Goal 9); `None` for a behavior that
     /// takes none.
     pub recipe: Option<RecipeShape>,
+    /// A tool behavior with a `run` node on a recipe behavior: the one
+    /// its recipe goes to (Goal 9, D97). It is started with a recipe and
+    /// reads no value from it (D74).
+    pub passes: Option<RecipeTarget>,
+}
+
+/// The system behavior a tool behavior hands its recipe to (Goal 9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecipeTarget {
+    pub system: u16,
+    pub behavior: BehaviorId,
 }
 
 /// The size of the recipe a behavior needs (Goal 9, D98): a table must
@@ -530,6 +541,8 @@ pub struct BehaviorDescription {
     /// parameters, then the step parameters. Empty for a behavior with no
     /// recipe.
     pub params: Vec<ParamDescription>,
+    /// A tool behavior: the system behavior its recipe goes to.
+    pub passes: Option<RecipeTarget>,
 }
 
 /// What a client needs to know of one recipe parameter to show where a
