@@ -8,8 +8,8 @@ real-time control loop, and executes the state machines and behavior trees
 that drive the tool. The operator-facing application is a second program in
 this repository that talks to VacuumCore over an API.
 
-> Status: Goal 1 (digital I/O bench panel) is done; Goal 2 (analog I/O and
-> a terminal catalogue) is nearly done. See [ROADMAP.md](ROADMAP.md).
+> Status: see [ROADMAP.md](ROADMAP.md) for what works today and what is
+> in progress.
 
 ## The model
 
@@ -26,6 +26,8 @@ Tool                      e.g. an RIE
   [IgH EtherCAT Master](https://gitlab.com/etherlab.org/ethercat).
 - **Devices** run state machines that control their I/O.
 - **Systems** run behavior trees that control their devices.
+- **Recipes** give a system's behavior the values of one run: its
+  parameters, and a list of steps. A recipe never names a device.
 
 ## Platform
 
@@ -192,7 +194,7 @@ Do the development steps first, then:
 | [docs/goals/goal-06-software-interlocks.md](docs/goals/goal-06-software-interlocks.md) | Goal 6: software interlocks between devices, and their override |
 | [docs/goals/goal-07-behavior-trees.md](docs/goals/goal-07-behavior-trees.md) | Goal 7: system and tool behavior trees, and the Behaviors tab |
 | [docs/goals/goal-08-interlock-trips.md](docs/goals/goal-08-interlock-trips.md) | Goal 8: interlocks that act when their conditions are lost |
-| [docs/goals/goal-09-recipe-editor.md](docs/goals/goal-09-recipe-editor.md) | Goal 9: recipes, behavior parameters, and the Recipe tab (planned) |
+| [docs/goals/goal-09-recipe-editor.md](docs/goals/goal-09-recipe-editor.md) | Goal 9: recipes, behavior parameters, and the Recipe tab |
 | [docs/target-setup.md](docs/target-setup.md) | Debian, PREEMPT_RT, and IgH master setup |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and questions still open |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and coding agents |

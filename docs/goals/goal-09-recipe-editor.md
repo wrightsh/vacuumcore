@@ -1,7 +1,7 @@
 # Goal 9 — Recipe editor
 
 Status: current, started with Goal 8's step 8.8 still open; steps 9.1,
-9.2, 9.2a, 9.3, 9.4, 9.5, 9.6, 9.7, and 9.8 done. Written
+9.2, 9.2a, 9.3, 9.4, 9.5, 9.6, 9.7, 9.8, and 9.9 done. Written
 2026-12-01 (D96 to D102; D103 after it), from the user's description of how recipes are
 to work. The design was gone through with the user the same day; the
 table under "Settled in step 9.1" says which decision holds each choice.
@@ -686,8 +686,22 @@ that a recipe value outside the new device's range is refused.
   run step by step, the tool's list, a field and the shape), the demo's
   recipes, the folder seeding, the panel's text, the generator's mode.
   `cargo xtask ci` passes.
-- [ ] **9.9 Documents and the add-device skill.**
+- [x] **9.9 Documents and the add-device skill.**
   *Check:* `cargo xtask ci`.
+  *Result (2026-12-02):* `docs/architecture.md`'s recipe section is
+  rewritten as built (shape, parameters, binding, files, the start and
+  the slot, the tool, the log), with the recipe library, the demo's
+  recipes, and both GUIs' parts. AGENTS.md has a safety rule that recipe
+  limits are not a safety function and a Recipes section (no device
+  names, the table on the load ring, saves only through the gateway, no
+  silent defaults, the shape at Admin). The README describes recipes in
+  the model and points to the roadmap for status. The add-device skill:
+  `value_places` in step 2, `value_range` and `unit` in step 3, and in
+  step 7 how a kind's values reach recipes and the new test,
+  `every_value_of_every_kind_reaches_a_recipe_with_its_devices_range`,
+  which binds a recipe parameter at each value place of every demo
+  device and checks the range and the refusal naming the device.
+  `cargo xtask ci` passes.
 - [ ] **9.10 On the target.** The bench's recipe behavior; the
   acceptance criteria; timing.
 
