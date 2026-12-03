@@ -133,10 +133,10 @@ fn the_demo_files_load() {
         let owner = all.owner(owner).expect("an owner");
         owner.behaviors.iter().map(|b| b.name.clone()).collect()
     };
-    assert_eq!(behaviors("tool"), ["prepare", "shut_down"]);
+    assert_eq!(behaviors("tool"), ["prepare", "shut_down", "run_recipe"]);
     assert_eq!(
         behaviors("chamber"),
-        ["pump_down", "vent", "argon_oxygen", "gas_off"]
+        ["pump_down", "vent", "argon_oxygen", "gas_off", "process"]
     );
     assert_eq!(behaviors("loadlock"), ["pump_down", "vent"]);
     assert_eq!(
@@ -153,7 +153,8 @@ fn the_demo_files_load() {
             "gas_starting",
             "gas_flowing",
             "gas_stopping",
-            "gas_off"
+            "gas_off",
+            "processing"
         ]
     );
 

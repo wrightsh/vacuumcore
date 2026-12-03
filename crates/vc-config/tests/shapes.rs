@@ -262,16 +262,30 @@ fn the_designs_process_loads_with_its_shape_and_ranges() {
 
 #[test]
 fn a_behavior_with_no_shape_is_as_in_goal_7() {
+    // The demo's behaviors other than `process` (step 9.8), and the tool's
+    // other than `run_recipe`, which passes it a recipe.
     let all = load(DEMO_BEHAVIORS[1].1, Some(DEMO_BEHAVIORS[0].1)).expect("the demo loads");
+    let shaped = ["process"];
     for owner in &all.owners {
-        for b in &owner.behaviors {
+        for b in owner
+            .behaviors
+            .iter()
+            .filter(|b| !shaped.contains(&b.name.as_str()))
+        {
             assert!(b.recipe.is_none(), "{}", b.name);
             assert!(b.def.recipe.is_none(), "{}", b.name);
+            assert_eq!(b.passes.is_some(), b.name == "run_recipe", "{}", b.name);
         }
     }
     // A client is told the parameters' names; none here.
     for owner in all.describe() {
-        assert!(owner.behaviors.iter().all(|b| b.params.is_empty()));
+        assert!(
+            owner
+                .behaviors
+                .iter()
+                .filter(|b| !shaped.contains(&b.name.as_str()))
+                .all(|b| b.params.is_empty())
+        );
     }
 }
 

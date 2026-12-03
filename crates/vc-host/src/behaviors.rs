@@ -31,6 +31,32 @@ pub fn recipes_dir(args: &CommonArgs) -> Result<PathBuf> {
     })
 }
 
+/// Write `recipes` (`(name, text)`) into `dir` when it has no recipe
+/// file yet, so a tool's own recipes are there to edit and run on its
+/// first start. A folder with any recipe is left as it is. What was
+/// written, as a note; nothing if nothing was.
+pub fn seed_recipes(dir: &Path, recipes: &[(&str, &str)]) -> Result<Option<String>> {
+    let any = std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|e| e.path().extension().is_some_and(|x| x == "json"))
+    });
+    if any || recipes.is_empty() {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+    for (name, text) in recipes {
+        let path = dir.join(format!("{name}.json"));
+        std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+    }
+    let names: Vec<&str> = recipes.iter().map(|(n, _)| *n).collect();
+    Ok(Some(format!(
+        "wrote the demo's recipes to {}: {}",
+        dir.display(),
+        names.join(", ")
+    )))
+}
+
 /// The recipe library: every recipe file, checked against `behaviors`.
 /// An invalid recipe does not stop startup; each is named on the
 /// terminal, and listed and marked on the Recipe tab.
@@ -177,8 +203,8 @@ mod tests {
         let missing = std::env::temp_dir().join("vc-behaviors-no-such-directory");
         let (all, notes) = load_behaviors_from(&missing, &devices, &bus, &DEMO_BEHAVIORS).unwrap();
         assert!(notes.is_empty());
-        assert_eq!(all.owner("chamber").unwrap().behaviors.len(), 4);
-        assert_eq!(all.owner("tool").unwrap().behaviors.len(), 2);
+        assert_eq!(all.owner("chamber").unwrap().behaviors.len(), 5);
+        assert_eq!(all.owner("tool").unwrap().behaviors.len(), 3);
 
         assert_eq!(all.owner("loadlock").unwrap().behaviors.len(), 2);
 
@@ -208,9 +234,20 @@ mod tests {
         };
         assert_eq!(
             names("chamber"),
-            ["purge", "pump_down", "vent", "argon_oxygen", "gas_off"]
+            [
+                "purge",
+                "pump_down",
+                "vent",
+                "argon_oxygen",
+                "gas_off",
+                "process"
+            ]
         );
-        assert_eq!(names("tool"), ["prepare", "shut_down"], "still built in");
+        assert_eq!(
+            names("tool"),
+            ["prepare", "shut_down", "run_recipe"],
+            "still built in"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -245,6 +282,29 @@ mod tests {
         assert_eq!(all.owners.len(), 3);
         assert_eq!(notes.len(), 1);
         assert!(notes[0].contains("transfer.json") && notes[0].contains("no system `transfer`"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_demo_recipes_go_only_into_a_folder_with_none() {
+        let dir = dir("seed");
+        let recipes = dir.join("recipes");
+        let note = seed_recipes(&recipes, &vc_config::DEMO_RECIPES).unwrap();
+        assert!(note.unwrap().contains("oxide_etch, descum"));
+        assert!(recipes.join("oxide_etch.json").is_file());
+        assert!(recipes.join("descum.json").is_file());
+        // Changed, then started again: left as it is.
+        std::fs::write(recipes.join("descum.json"), "edited").unwrap();
+        std::fs::remove_file(recipes.join("oxide_etch.json")).unwrap();
+        assert_eq!(
+            seed_recipes(&recipes, &vc_config::DEMO_RECIPES).unwrap(),
+            None
+        );
+        assert!(!recipes.join("oxide_etch.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(recipes.join("descum.json")).unwrap(),
+            "edited"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

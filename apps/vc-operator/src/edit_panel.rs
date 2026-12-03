@@ -6,7 +6,7 @@
 
 use eframe::egui::{self, Checkbox, ComboBox, DragValue, RichText, TextEdit, Ui};
 use vc_api::{DeviceCommand, DeviceKind, Direction, IoDescription, SignalKind};
-use vc_config::{BehaviorDef, CommandDef, ConditionDef, NodeDef, Number};
+use vc_config::{BehaviorDef, CommandDef, ConditionDef, DefaultDef, NodeDef, Number};
 use vc_theme::Theme;
 
 use crate::editor::{
@@ -94,6 +94,50 @@ impl Choices {
     fn own(&self, name: &str) -> Option<&Device> {
         self.own.iter().find(|d| d.name == name)
     }
+}
+
+/// One parameter of the draft's recipe shape (Goal 9), as a field offers
+/// it.
+#[derive(Clone, Debug)]
+struct Param {
+    name: String,
+    label: String,
+    /// `float`, `time`, or `choice`.
+    kind: String,
+    /// A choice's options: name, then what is shown.
+    options: Vec<(String, String)>,
+}
+
+/// The draft's recipe parameters, the run's first.
+fn params_of(behavior: &BehaviorDef) -> Vec<Param> {
+    let Some(shape) = &behavior.recipe else {
+        return Vec::new();
+    };
+    shape
+        .run
+        .iter()
+        .chain(&shape.step)
+        .map(|p| Param {
+            name: p.name.clone(),
+            label: p.title.clone().unwrap_or_else(|| p.name.clone()),
+            kind: p.kind.clone(),
+            options: p
+                .options
+                .iter()
+                .flatten()
+                .map(|o| {
+                    (
+                        o.name.clone(),
+                        o.title.clone().unwrap_or_else(|| o.name.clone()),
+                    )
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+fn of_kind(params: &[Param], kind: &str) -> Vec<Param> {
+    params.iter().filter(|p| p.kind == kind).cloned().collect()
 }
 
 /// The other behaviors that can name the draft owner's states: the
@@ -235,6 +279,63 @@ fn behavior_fields(ui: &mut Ui, draft: &mut Draft, choices: &Choices) {
             }
         }
     });
+    shape(ui, &draft.content().behavior);
+}
+
+/// The behavior's recipe shape, read only (Goal 9): it is set in the
+/// behavior file and kept through a save.
+fn shape(ui: &mut Ui, behavior: &BehaviorDef) {
+    let Some(shape) = &behavior.recipe else {
+        return;
+    };
+    ui.add_space(ui.spacing().item_spacing.y);
+    ui.label(RichText::new("Recipe shape").strong());
+    ui.weak("Set in the behavior file; kept through a save.");
+    let line = |p: &vc_config::ShapeParamDef| {
+        let label = p.title.clone().unwrap_or_else(|| p.name.clone());
+        let unit = p.unit.as_deref().map_or(String::new(), |u| format!(" {u}"));
+        let what = match p.kind.as_str() {
+            "float" => match (p.min, p.max) {
+                (Some(lo), Some(hi)) => format!("number, {lo} to {hi}{unit}"),
+                _ => "number".to_owned(),
+            },
+            "time" => match (p.min, p.max) {
+                (Some(lo), Some(hi)) => format!("time, {lo} to {hi} s"),
+                _ => "time".to_owned(),
+            },
+            "choice" => {
+                let options: Vec<String> = p
+                    .options
+                    .iter()
+                    .flatten()
+                    .map(|o| o.title.clone().unwrap_or_else(|| o.name.clone()))
+                    .collect();
+                format!("one of {}", options.join(", "))
+            }
+            other => other.to_owned(),
+        };
+        let default = match &p.default {
+            Some(DefaultDef::Number(v)) => format!(", default {v}"),
+            Some(DefaultDef::Name(n)) => format!(", default {n}"),
+            None => String::new(),
+        };
+        format!("{label}: {what}{default}")
+    };
+    if !shape.run.is_empty() {
+        ui.label("For the run:");
+        for p in &shape.run {
+            ui.label(format!("  {}", line(p)));
+        }
+    }
+    if !shape.step.is_empty() {
+        let max = shape
+            .max_steps
+            .unwrap_or(vc_api::behavior::MAX_STEPS as u64);
+        ui.label(format!("For each step, up to {max} steps:"));
+        for p in &shape.step {
+            ui.label(format!("  {}", line(p)));
+        }
+    }
 }
 
 /// A title: empty means none, and a made one is shown.
@@ -262,11 +363,18 @@ fn structure(
         return;
     };
     let states = draft.content().states.clone();
+    // A `steps` node, only where the recipe has step parameters.
+    let steps = draft
+        .content()
+        .behavior
+        .recipe
+        .as_ref()
+        .is_some_and(|s| !s.step.is_empty());
     let room = has_room(&node);
     let root = path.is_empty();
     ui.label(RichText::new("Add as its last child").strong());
     ui.horizontal_wrapped(|ui| {
-        for kind in kinds_for(choices.tool) {
+        for kind in kinds_for(choices.tool, steps) {
             let label = format!("Add {}", kind_label(kind));
             if ui.add_enabled(room, egui::Button::new(label)).clicked() {
                 let mut child = new_node(kind, &states);
@@ -279,7 +387,7 @@ fn structure(
     });
     ui.label(RichText::new("Wrap it in").strong());
     ui.horizontal_wrapped(|ui| {
-        for kind in WRAPPERS {
+        for kind in WRAPPERS.into_iter().filter(|k| *k != "steps" || steps) {
             let label = format!("Wrap in {}", kind_label(kind));
             if ui.button(label).clicked() {
                 let _ = draft.edit(|c| wrap(&mut c.behavior.root, path, kind, &states));
@@ -388,6 +496,8 @@ fn first_condition(choices: &Choices) -> Option<ConditionDef> {
 /// The selected node's fields, by its kind.
 fn node_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices, path: &[usize]) {
     let states = draft.content().states.clone();
+    let params = params_of(&draft.content().behavior);
+    let times = of_kind(&params, "time");
     draft.edit(|c: &mut Content| {
         let Some(node) = node_at_mut(&mut c.behavior.root, path) else {
             return;
@@ -412,7 +522,10 @@ fn node_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices,
                 let ms = node.ms.get_or_insert(Number::Value(1000));
                 ui.horizontal(|ui| {
                     let label = ui.label("Milliseconds");
-                    number_or_param(ui, ms, |d| d.range(0..=u32::MAX as u64)).labelled_by(label.id);
+                    number_or_param(ui, "Wait from", ms, &times, 1000, |d| {
+                        d.range(0..=u32::MAX as u64)
+                    })
+                    .labelled_by(label.id);
                 });
             }
             "set_state" => {
@@ -425,14 +538,14 @@ fn node_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices,
                     });
             }
             "check" | "wait_until" => {
-                conditions(ui, theme, node, choices);
+                conditions(ui, theme, node, choices, &params);
                 if node.kind == "wait_until" {
-                    timeout(ui, node);
+                    timeout(ui, node, &times);
                 }
             }
             "command" => {
-                commands(ui, node, choices);
-                timeout(ui, node);
+                commands(ui, node, choices, &params);
+                timeout(ui, node, &times);
             }
             "run" => run(ui, node, choices),
             _ => {}
@@ -458,21 +571,56 @@ fn number_field<N: egui::emath::Numeric>(
     response
 }
 
-/// A number that can be a recipe parameter (Goal 9): a number field, or
-/// the parameter's name. Choosing a parameter here comes with step 9.8;
-/// one written in the file is shown and kept.
+/// A number that can be a recipe parameter (Goal 9): a list of "a
+/// number" and the recipe's parameters of the right type (`params`), and
+/// for a number its field. `name` names the list. A behavior with no
+/// such parameter has the number field alone.
 fn number_or_param<N: egui::emath::Numeric>(
     ui: &mut Ui,
+    name: &str,
     value: &mut Number<N>,
+    params: &[Param],
+    default: N,
     shape: impl FnOnce(DragValue<'_>) -> DragValue<'_>,
 ) -> egui::Response {
+    if params.is_empty() {
+        return match value {
+            Number::Value(v) => number_field(ui, v, shape),
+            Number::Param { param } => ui.label(format!("Parameter {param}")),
+        };
+    }
+    let shown = match &*value {
+        Number::Value(_) => "a number".to_owned(),
+        Number::Param { param } => params
+            .iter()
+            .find(|p| p.name == *param)
+            .map_or_else(|| param.clone(), |p| p.label.clone()),
+    };
+    let list = ComboBox::from_id_salt(name)
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            let number = matches!(value, Number::Value(_));
+            if ui.selectable_label(number, "a number").clicked() && !number {
+                *value = Number::Value(default);
+            }
+            for p in params {
+                let on = matches!(&*value, Number::Param { param } if *param == p.name);
+                if ui.selectable_label(on, &p.label).clicked() {
+                    *value = Number::Param {
+                        param: p.name.clone(),
+                    };
+                }
+            }
+        })
+        .response
+        .accessible_name(name);
     match value {
         Number::Value(v) => number_field(ui, v, shape),
-        Number::Param { param } => ui.label(format!("Parameter {param}")),
+        Number::Param { .. } => list,
     }
 }
 
-fn timeout(ui: &mut Ui, node: &mut NodeDef) {
+fn timeout(ui: &mut Ui, node: &mut NodeDef, times: &[Param]) {
     let mut on = node.timeout_ms.is_some();
     if ui.add(Checkbox::new(&mut on, "Timeout")).changed() {
         node.timeout_ms = on.then_some(Number::Value(10_000));
@@ -480,19 +628,21 @@ fn timeout(ui: &mut Ui, node: &mut NodeDef) {
     if let Some(ms) = node.timeout_ms.as_mut() {
         ui.horizontal(|ui| {
             ui.label("Timeout ms");
-            number_or_param(ui, ms, |d| d.range(1..=u32::MAX as u64));
+            number_or_param(ui, "Timeout from", ms, times, 10_000, |d| {
+                d.range(1..=u32::MAX as u64)
+            });
         });
     }
 }
 
-fn conditions(ui: &mut Ui, theme: &Theme, node: &mut NodeDef, choices: &Choices) {
+fn conditions(ui: &mut Ui, theme: &Theme, node: &mut NodeDef, choices: &Choices, params: &[Param]) {
     ui.label(RichText::new("Conditions").strong());
     let list = node.conditions.get_or_insert_with(Vec::new);
     let mut drop = None;
     for (n, c) in list.iter_mut().enumerate() {
         ui.push_id(("condition", n), |ui| {
             ui.group(|ui| {
-                condition(ui, c, choices);
+                condition(ui, c, choices, params);
                 if ui.button("Remove condition").clicked() {
                     drop = Some(n);
                 }
@@ -528,7 +678,7 @@ fn set_device(c: &mut ConditionDef, d: &Device) {
     }
 }
 
-fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices) {
+fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices, params: &[Param]) {
     if choices.tool {
         let current = c.system.clone().unwrap_or_default();
         ComboBox::from_label("System")
@@ -556,18 +706,23 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices) {
             });
         return;
     }
-    // A recipe's choice (Goal 9): shown, and kept as written; choosing one
-    // here comes with step 9.8.
-    if let Some(param) = &c.param {
-        let is = c.is.as_deref().unwrap_or("?");
-        ui.label(format!("Parameter {param} is {is}"));
-        return;
-    }
-    // A device or a digital input.
+    // A device, a digital input, or a recipe's choice (Goal 9).
+    let choices_of_recipe = of_kind(params, "choice");
+    let param_label = |name: &str| {
+        choices_of_recipe
+            .iter()
+            .find(|p| p.name == name)
+            .map_or_else(|| name.to_owned(), |p| p.label.clone())
+    };
     let subject = c
         .device
         .clone()
         .or_else(|| c.signal.as_ref().map(|s| format!("signal {s}")))
+        .or_else(|| {
+            c.param
+                .as_ref()
+                .map(|p| format!("parameter {}", param_label(p)))
+        })
         .unwrap_or_else(|| "—".to_owned());
     ComboBox::from_label("Reads")
         .selected_text(&subject)
@@ -593,7 +748,42 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices) {
                     };
                 }
             }
+            for p in &choices_of_recipe {
+                let text = format!("parameter {}", p.label);
+                if ui
+                    .selectable_label(c.param.as_ref() == Some(&p.name), text)
+                    .clicked()
+                {
+                    *c = ConditionDef {
+                        param: Some(p.name.clone()),
+                        is: p.options.first().map(|(o, _)| o.clone()),
+                        ..ConditionDef::default()
+                    };
+                }
+            }
         });
+    if let Some(param) = c.param.clone() {
+        let options = choices_of_recipe
+            .iter()
+            .find(|p| p.name == param)
+            .map(|p| p.options.clone())
+            .unwrap_or_default();
+        let shown = options
+            .iter()
+            .find(|(o, _)| Some(o) == c.is.as_ref())
+            .map_or_else(
+                || c.is.clone().unwrap_or_else(|| "—".to_owned()),
+                |o| o.1.clone(),
+            );
+        ComboBox::from_label("Is option")
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for (name, title) in &options {
+                    ui.selectable_value(&mut c.is, Some(name.clone()), title);
+                }
+            });
+        return;
+    }
     if c.signal.is_some() {
         let mut on = c.on != Some(false);
         if ui.add(Checkbox::new(&mut on, "On")).changed() {
@@ -617,7 +807,10 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices) {
                     *side = on.then_some(Number::Value(1.0));
                 }
                 if let Some(v) = side.as_mut() {
-                    number_or_param(ui, v, |d| d.speed(0.01));
+                    let floats = of_kind(params, "float");
+                    number_or_param(ui, &format!("{label} from"), v, &floats, 1.0, |d| {
+                        d.speed(0.01)
+                    });
                 }
             });
         }
@@ -632,14 +825,14 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices) {
     }
 }
 
-fn commands(ui: &mut Ui, node: &mut NodeDef, choices: &Choices) {
+fn commands(ui: &mut Ui, node: &mut NodeDef, choices: &Choices, params: &[Param]) {
     ui.label(RichText::new("Commands").strong());
     let list = node.commands.get_or_insert_with(Vec::new);
     let mut drop = None;
     for (n, c) in list.iter_mut().enumerate() {
         ui.push_id(("command", n), |ui| {
             ui.group(|ui| {
-                command(ui, c, choices);
+                command(ui, c, choices, params);
                 if ui.button("Remove command").clicked() {
                     drop = Some(n);
                 }
@@ -684,7 +877,7 @@ fn set_command_device(c: &mut CommandDef, d: &Device) {
     c.until = None;
 }
 
-fn command(ui: &mut Ui, c: &mut CommandDef, choices: &Choices) {
+fn command(ui: &mut Ui, c: &mut CommandDef, choices: &Choices, params: &[Param]) {
     ComboBox::from_label("Device")
         .selected_text(c.device.clone().unwrap_or_else(|| "—".to_owned()))
         .show_ui(ui, |ui| {
@@ -721,7 +914,8 @@ fn command(ui: &mut Ui, c: &mut CommandDef, choices: &Choices) {
     if let Some(v) = c.value.as_mut() {
         ui.horizontal(|ui| {
             ui.label("Value");
-            number_or_param(ui, v, |d| d.speed(0.1));
+            let floats = of_kind(params, "float");
+            number_or_param(ui, "Value from", v, &floats, 0.0, |d| d.speed(0.1));
         });
     }
     ComboBox::from_label("Until")

@@ -104,6 +104,19 @@ pub const DEMO_BEHAVIORS: [(&str, &str); 3] = [
     ),
 ];
 
+/// The demo tool's recipes (Goal 9), as `(name, text)`: written into an
+/// empty recipe folder when the demo starts, to be edited like any other.
+pub const DEMO_RECIPES: [(&str, &str); 2] = [
+    (
+        "oxide_etch",
+        include_str!("../../../configs/demo-tool/recipes/oxide_etch.json"),
+    ),
+    (
+        "descum",
+        include_str!("../../../configs/demo-tool/recipes/descum.json"),
+    ),
+];
+
 /// A test fixture, not a demo: the demo tool as it was before Goal 9, with
 /// its gases in a second system, `gasbox` (D102). For tests about two
 /// systems; it runs on [`DEMO_BUS`]. The applications never load it.

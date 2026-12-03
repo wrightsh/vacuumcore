@@ -1489,6 +1489,28 @@ Settled with the user on screen in step 9.7.
 - The marks have tokens of their own, `recipe.marked`, `recipe.ask`, and
   `recipe.running`, each with a word or a tooltip besides its colour.
 
+**D106 (2026-12-02) — How a run on a recipe is shown, and the demo's
+recipes (Goal 9).** Settled with the user on screen in step 9.8.
+- A run on a recipe is shown as `Run process: Running 75.2 s ·
+  oxide_etch · step 2 of 2: Etch (23.4 / 60 s)`, on the Behaviors tab and
+  beside the system's state on the Manual tab, in the run's colour.
+- A step's time is counted from the start of the wait in the `steps`
+  node that reads a time parameter, and stops at that parameter's
+  value. What comes before it, such as flows settling and RF coming on,
+  reads "setting up". The tree says what is timed by where it puts that
+  wait; in the demo, the wait follows RF on, so the time is RF-on time.
+  A wait that counts only while a condition holds, a `timed` node, and
+  recording each step's real times are on the roadmap to revisit.
+- Stop is unchanged (D76): it leaves RF and the gases on. Reviewing it is
+  on the roadmap.
+- The demo's two recipes are written into the recipe folder when it has
+  no recipes, and then edited like any other; a folder with recipes is
+  never changed. `descum` has a Purge step with plasma off before its
+  Descum step, so both branches of the step's `plasma` choice run.
+- The tray still greys the regulation the generator is already in, though
+  the generator accepts it with RF off (D103): a person pressing it would
+  expect a change.
+
 ## Open
 
 - **Q4 — API transport for Goal 12.** Unix socket with a compact binary

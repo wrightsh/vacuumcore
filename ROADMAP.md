@@ -113,8 +113,9 @@ behavior trees; devices run state machines.
   tool's chamber as one system), 9.2a (a load lock as a second system,
   D104), 9.3 (shapes and parameters in behavior files), 9.4 (the
   recipe in the cyclic task), 9.5 (recipe files and the gateway), 9.6
-  (tool behaviors with a recipe), and 9.7 (the Recipe tab) done; 9.8,
-  the Behaviors tab and the demo, next.
+  (tool behaviors with a recipe), 9.7 (the Recipe tab), and 9.8 (the
+  Behaviors tab and the demo) done; 9.9, documents and the add-device
+  skill, next.
   Fills the Recipe tab. A system behavior declares the shape of its
   recipe: run parameters and step parameters, each with a type (a
   number, a time, a choice), limits, and a default. A tree reads a
@@ -143,6 +144,24 @@ behavior trees; devices run state machines.
   when latency peaks and bus losses happen, which the application does not
   keep today. See "Wanted" and the open EL3314 issue in
   `docs/target-setup.md`.
+
+- **To place in a goal: what Stop leaves running.** Stop halts a behavior
+  where it is and leaves every device as it was (D76), so a process
+  stopped mid-step keeps its RF and gases on until someone switches them
+  off: by hand, with another behavior, or with All off, which also stops
+  the pumping. Review how stopping works: for example, a part of a
+  behavior that runs when it is stopped, to bring its devices to a safe
+  state. Raised by the user on 2026-12-02 while trying `oxide_etch`.
+
+- **To place in a goal: what a step's time counts.** Step 9.8 counts a
+  recipe step's time from the wait that reads its time parameter, so the
+  flows settling and RF coming on are shown as setting up, not counted.
+  The user cares about the time RF is on, and other tools will count
+  other things. Options to revisit: a wait that counts only while a
+  condition holds (`rf` is `on`), pausing or failing when it stops
+  holding; a `timed` node whose own start and end are the step's time;
+  and recording each step's real duration and RF-on time as process
+  data (Goal 11). Raised by the user on 2026-12-02.
 
 - **Goal 11 — Whole-tool configuration, alarms, process data.** A tool
   defined entirely in config: systems, devices, I/O mapping. Alarm

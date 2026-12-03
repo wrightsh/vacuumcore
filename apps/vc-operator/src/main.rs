@@ -111,6 +111,15 @@ fn main() -> Result<()> {
     } else {
         recipe_args.recipes = args.recipes.clone();
     }
+    // The demo's own recipes, the first time.
+    if uses_demo
+        && let Some(note) = vc_host::seed_recipes(
+            &vc_host::recipes_dir(&recipe_args)?,
+            &vc_config::DEMO_RECIPES,
+        )?
+    {
+        eprintln!("note: {note}");
+    }
     gateway.set_recipes(vc_host::recipes(&recipe_args, &behaviors)?);
     // Nobody is logged in at the start: the station is at Viewer (D60).
     let session = Session::nobody();

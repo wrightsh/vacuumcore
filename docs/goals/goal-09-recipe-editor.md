@@ -1,7 +1,7 @@
 # Goal 9 — Recipe editor
 
 Status: current, started with Goal 8's step 8.8 still open; steps 9.1,
-9.2, 9.2a, 9.3, 9.4, 9.5, 9.6, and 9.7 done. Written
+9.2, 9.2a, 9.3, 9.4, 9.5, 9.6, 9.7, and 9.8 done. Written
 2026-12-01 (D96 to D102; D103 after it), from the user's description of how recipes are
 to work. The design was gone through with the user the same day; the
 table under "Settled in step 9.1" says which decision holds each choice.
@@ -662,10 +662,30 @@ that a recipe value outside the new device's range is refused.
   moved, and removed, saved, and run; a cell out of range, text that is
   not a number, Ask, Undo; the notice; the folder setting; Settings'
   four pages). `cargo xtask ci` passes.
-- [ ] **9.8 The Behaviors tab and the demo.** The `steps` node, the
+- [x] **9.8 The Behaviors tab and the demo.** The `steps` node, the
   parameter fields, the picker; `chamber.process`, `tool.run_recipe`,
   and the two recipes.
   *Check:* the application tests; the user runs `oxide_etch`.
+  *Result (2026-12-02):* the demo chamber has `process`, with a
+  parameter of each type in both lists (run: base pressure, settle time,
+  RF regulation; step: time, Ar and O2 flows, RF power, plasma on or
+  off), and a state `processing`; the tool has `run_recipe` (pump down,
+  then `process`) and the states `running_recipe` and `recipe_done`.
+  `oxide_etch` and `descum` are in `configs/demo-tool/recipes/` and are
+  written into an empty recipe folder at the demo's start. The generator
+  takes the regulation it is in with RF off (D103). On the Behaviors
+  tab, Start on a behavior that runs on a recipe opens the list of its
+  recipes, an invalid one greyed with its problem, and says how many
+  cells are asked at run; a value field takes "a number" or a parameter
+  of its type, a condition can read a choice, the shape is shown read
+  only, and `steps` is in the palette. A run shows its recipe, its step,
+  and the step's time, on the Behaviors and Manual tabs (D106); `vc-bench`
+  names them in its system row. The user ran `oxide_etch` on screen.
+  Raised then, and put on the roadmap: what Stop leaves running, and what
+  a step's time counts. Tests: three in the application (the list and a
+  run step by step, the tool's list, a field and the shape), the demo's
+  recipes, the folder seeding, the panel's text, the generator's mode.
+  `cargo xtask ci` passes.
 - [ ] **9.9 Documents and the add-device skill.**
   *Check:* `cargo xtask ci`.
 - [ ] **9.10 On the target.** The bench's recipe behavior; the

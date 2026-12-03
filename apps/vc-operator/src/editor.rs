@@ -13,12 +13,13 @@ pub struct Content {
 }
 
 /// Every kind a node can be, in the palette's order.
-pub const KINDS: [&str; 13] = [
+pub const KINDS: [&str; 14] = [
     "sequence",
     "selector",
     "parallel",
     "repeat",
     "invert",
+    "steps",
     "success",
     "failure",
     "wait",
@@ -30,15 +31,19 @@ pub const KINDS: [&str; 13] = [
 ];
 
 /// The kinds that wrap another node.
-pub const WRAPPERS: [&str; 5] = ["sequence", "selector", "parallel", "repeat", "invert"];
+pub const WRAPPERS: [&str; 6] = [
+    "sequence", "selector", "parallel", "repeat", "invert", "steps",
+];
 
 /// The kinds an owner's behaviors may have: a system's command devices
 /// and never run another behavior; the tool's run system behaviors and
-/// never command a device (D72).
-pub fn kinds_for(tool: bool) -> impl Iterator<Item = &'static str> {
+/// never command a device (D72). `steps` only in a behavior whose recipe
+/// has step parameters (Goal 9).
+pub fn kinds_for(tool: bool, steps: bool) -> impl Iterator<Item = &'static str> {
     KINDS.into_iter().filter(move |k| match *k {
         "command" => !tool,
         "run" => tool,
+        "steps" => steps,
         _ => true,
     })
 }
@@ -51,6 +56,7 @@ pub fn kind_label(kind: &str) -> &'static str {
         "parallel" => "Parallel",
         "repeat" => "Repeat",
         "invert" => "Invert",
+        "steps" => "Steps",
         "success" => "Success",
         "failure" => "Failure",
         "wait" => "Wait",
@@ -67,7 +73,7 @@ pub fn kind_label(kind: &str) -> &'static str {
 fn room(kind: &str) -> Option<usize> {
     match kind {
         "sequence" | "selector" | "parallel" => None,
-        "repeat" | "invert" => Some(1),
+        "repeat" | "invert" | "steps" => Some(1),
         _ => Some(0),
     }
 }
@@ -80,7 +86,7 @@ pub fn new_node(kind: &str, states: &[String]) -> NodeDef {
         ..NodeDef::default()
     };
     match kind {
-        "sequence" | "selector" | "parallel" | "repeat" | "invert" => {
+        "sequence" | "selector" | "parallel" | "repeat" | "invert" | "steps" => {
             node.children = Some(Vec::new());
             if kind == "repeat" {
                 node.times = Some(2);
@@ -678,7 +684,12 @@ mod tests {
         assert_eq!(lines, ["g_chamber below 0.1", "up to 60 s"]);
         assert_eq!(unique_name("a", &["a", "a_2"]), "a_3");
         assert_eq!(unique_name("b", &["a"]), "b");
-        assert_eq!(kinds_for(true).filter(|k| *k == "command").count(), 0);
-        assert_eq!(kinds_for(false).filter(|k| *k == "run").count(), 0);
+        assert_eq!(
+            kinds_for(true, false).filter(|k| *k == "command").count(),
+            0
+        );
+        assert_eq!(kinds_for(false, false).filter(|k| *k == "run").count(), 0);
+        assert_eq!(kinds_for(false, false).filter(|k| *k == "steps").count(), 0);
+        assert_eq!(kinds_for(false, true).filter(|k| *k == "steps").count(), 1);
     }
 }

@@ -84,14 +84,9 @@ pub enum RfState {
 }
 
 impl RfState {
-    /// Why this state refuses `command`, with regulation `selectable` and
-    /// `mode` current, or `None` if it accepts it.
-    pub fn refusal(
-        self,
-        command: RfCommand,
-        selectable: bool,
-        mode: RfMode,
-    ) -> Option<&'static str> {
+    /// Why this state refuses `command`, with regulation `selectable`, or
+    /// `None` if it accepts it.
+    pub fn refusal(self, command: RfCommand, selectable: bool) -> Option<&'static str> {
         match (self, command) {
             (_, RfCommand::SetPower(v)) if !v.is_finite() => Some("not a number"),
             (_, RfCommand::SetMode(_)) if !selectable => Some("the regulation mode is fixed"),
@@ -99,7 +94,8 @@ impl RfState {
             (Self::Fault, _) => Some("in fault: reset it first"),
             (_, RfCommand::Reset) => Some("not in fault"),
             (Self::Ramping | Self::On, RfCommand::SetMode(_)) => Some("switch RF off first"),
-            (_, RfCommand::SetMode(m)) if m == mode => Some("already in this mode"),
+            // The mode it is already in, with RF off: accepted, and nothing
+            // changes (D103). A tree cannot read the mode to avoid asking.
             _ => None,
         }
     }
@@ -290,11 +286,7 @@ impl RfGenerator {
     pub fn step(&mut self, now: BusTime, inputs: RfInputs, command: Option<RfCommand>) -> RfStep {
         let mut rejected = false;
         if let Some(command) = command {
-            if self
-                .state
-                .refusal(command, self.selectable(), self.mode)
-                .is_some()
-            {
+            if self.state.refusal(command, self.selectable()).is_some() {
                 rejected = true;
             } else {
                 match command {
@@ -802,8 +794,11 @@ mod tests {
         assert_eq!((s.mode, s.selectable), (RfMode::Forward, true));
         let forward = Some(RfCommand::SetMode(RfMode::Forward));
         let load = Some(RfCommand::SetMode(RfMode::Load));
+        // The mode it is in, with RF off: accepted, nothing changes (D103).
         let r = rf.step(ms(0), healthy(0.0, false), forward);
-        assert!(r.command_rejected, "already forward");
+        assert!(!r.command_rejected, "already forward, and RF off");
+        assert!(!r.load_mode);
+        assert_eq!(rf.status(ms(0)).mode, RfMode::Forward);
         let r = rf.step(ms(10), healthy(0.0, false), load);
         assert!(!r.command_rejected);
         assert!(r.load_mode && !r.rf_on);
@@ -824,6 +819,8 @@ mod tests {
         assert_eq!(rf.status(ms(30)).state, RfState::On);
         let r = rf.step(ms(40), healthy(500.0, true), forward);
         assert!(r.command_rejected);
+        let r = rf.step(ms(45), healthy(500.0, true), load);
+        assert!(r.command_rejected, "not even the mode it is in, with RF on");
         assert!(r.load_mode, "still load: no switching under power");
         // A fault returns it to forward.
         let r = run(&mut rf, 50, 100, |_| healthy(500.0, false), None);
