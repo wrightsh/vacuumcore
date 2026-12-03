@@ -41,6 +41,9 @@ pub struct Settings {
     pub mfc_reading: MfcReading,
     /// The Manual canvas draws icons and readings without device names.
     pub hide_device_names: bool,
+    /// Where the recipe files are (Goal 9); `None` for the default.
+    /// `--recipes` comes first.
+    pub recipes_dir: Option<PathBuf>,
 }
 
 /// What an MFC's icon on the canvas shows. The tray always shows both.
@@ -94,6 +97,9 @@ impl Settings {
                 .as_ref()
                 .and_then(|r| r.get("hide_device_names")?.as_bool())
                 .unwrap_or(false),
+            recipes_dir: text("recipes_dir")
+                .filter(|d| !d.trim().is_empty())
+                .map(PathBuf::from),
         }
     }
 
@@ -106,6 +112,7 @@ impl Settings {
             "pressure": self.pressure.key(),
             "mfc_reading": self.mfc_reading.key(),
             "hide_device_names": self.hide_device_names,
+            "recipes_dir": self.recipes_dir,
         });
         std::fs::write(path, format!("{text:#}\n"))
     }
@@ -125,6 +132,7 @@ mod tests {
             pressure: PressureDisplay::Scientific(vc_device::PressureUnit::Mbar),
             mfc_reading: MfcReading::FlowOnly,
             hide_device_names: true,
+            recipes_dir: Some("/srv/recipes".into()),
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);

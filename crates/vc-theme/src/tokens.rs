@@ -125,6 +125,19 @@ pub struct Behavior {
     pub link: Color32,
 }
 
+/// How the Recipe tab marks its cells (Goal 9). Each mark also has a word
+/// or a tooltip, so it does not rest on colour alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Recipe {
+    /// A value outside its range, a row filled with a default the person
+    /// has not yet seen saved, and their reasons.
+    pub marked: Color32,
+    /// The mark on a cell asked for at the start of a run.
+    pub ask: Color32,
+    /// The background of the column of the step being run.
+    pub running: Color32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Colors {
     pub panel: Panel,
@@ -140,6 +153,7 @@ pub struct Colors {
     pub log: Log,
     pub interlock: Interlock,
     pub behavior: Behavior,
+    pub recipe: Recipe,
 }
 
 /// Spacing, in egui points.
@@ -177,6 +191,12 @@ pub struct Size {
     pub behavior_gap: f32,
     /// The Behaviors tab's right panel.
     pub behavior_panel_width: f32,
+    /// The Recipe tab's list, on the right (Goal 9).
+    pub recipe_list_width: f32,
+    /// A parameter's title in a recipe table.
+    pub recipe_label: f32,
+    /// One value column of a recipe table.
+    pub recipe_cell: f32,
     pub border_width: f32,
     pub focus_width: f32,
 }
@@ -284,6 +304,9 @@ colors! {
     "behavior.succeeded" => behavior.succeeded,
     "behavior.failed" => behavior.failed,
     "behavior.link" => behavior.link,
+    "recipe.marked" => recipe.marked,
+    "recipe.ask" => recipe.ask,
+    "recipe.running" => recipe.running,
 }
 
 macro_rules! metrics {
@@ -330,6 +353,9 @@ metrics! {
     "size.behavior_node" => size.behavior_node,
     "size.behavior_gap" => size.behavior_gap,
     "size.behavior_panel_width" => size.behavior_panel_width,
+    "size.recipe_list_width" => size.recipe_list_width,
+    "size.recipe_label" => size.recipe_label,
+    "size.recipe_cell" => size.recipe_cell,
     "size.border_width" => size.border_width,
     "size.focus_width" => size.focus_width,
     "font.small" => font.small,
@@ -396,6 +422,16 @@ impl Theme {
             check("behavior.running", c.behavior.running, bg_name, bg);
             check("behavior.succeeded", c.behavior.succeeded, bg_name, bg);
             check("behavior.failed", c.behavior.failed, bg_name, bg);
+            check("recipe.marked", c.recipe.marked, bg_name, bg);
+            check("recipe.ask", c.recipe.ask, bg_name, bg);
+        }
+        // The running column holds values, marked or not.
+        for (fg_name, fg) in [
+            ("text.primary", c.text.primary),
+            ("recipe.marked", c.recipe.marked),
+            ("recipe.ask", c.recipe.ask),
+        ] {
+            check(fg_name, fg, "recipe.running", c.recipe.running);
         }
         out
     }

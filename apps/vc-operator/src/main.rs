@@ -14,6 +14,8 @@ mod edit_panel;
 mod editor;
 mod icons;
 mod manual;
+mod recipe_editor;
+mod recipes;
 mod settings;
 mod themes;
 mod tray;
@@ -96,7 +98,20 @@ fn main() -> Result<()> {
     let mut gateway = Gateway::new(client, policy, "vc-operator", cycle_rate_hz);
     gateway.set_log(vc_host::start_log(&args)?);
     gateway.set_library(vc_host::library(&args, &tool, &behaviors)?);
-    gateway.set_recipes(vc_host::recipes(&args, &behaviors)?);
+    // `--recipes`, then the folder chosen in Settings, then the default.
+    let saved = settings::default_path()
+        .map(|p| settings::Settings::load(&p))
+        .unwrap_or_default();
+    let recipes_flag = args.recipes.is_some();
+    let mut recipe_args = args.clone();
+    recipe_args.recipes = None;
+    let default_recipes = vc_host::recipes_dir(&recipe_args).ok();
+    if !recipes_flag {
+        recipe_args.recipes = saved.recipes_dir.clone();
+    } else {
+        recipe_args.recipes = args.recipes.clone();
+    }
+    gateway.set_recipes(vc_host::recipes(&recipe_args, &behaviors)?);
     // Nobody is logged in at the start: the station is at Viewer (D60).
     let session = Session::nobody();
     let users = Arc::new(vc_host::users(&args)?);
@@ -110,6 +125,8 @@ fn main() -> Result<()> {
             cycle_rate_hz,
             layout,
             users,
+            recipes_flag,
+            default_recipes,
         },
         settings::Storage::per_user(),
         requested_theme.as_deref(),

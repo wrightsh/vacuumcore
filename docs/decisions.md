@@ -1469,6 +1469,26 @@ left out. The simulator's chamber model takes a chamber with no turbo
 and no foreline gauge for it. The two-system fixture of step 9.2 stays:
 its tests are about a second system that commands gas valves.
 
+**D105 (2026-12-02) — How the Recipe tab looks and is edited (Goal 9).**
+Settled with the user on screen in step 9.7.
+- A value is typed, never dragged: a click selects it, Enter applies,
+  and Esc or clicking away puts it back (D85). Dragging a number left or
+  right is not deliberate enough for a process value. A value reads as
+  the file writes it (0.5, 100, 0.00005), with no trailing zeros.
+- Every value and each step's number and name are centred in a column
+  of fixed width. The unit is not a column of its own: a value shows it
+  in view, and the range beside it, in the secondary colour, gives it
+  with the limits ("5 to 150 sccm").
+- The list gives one line per recipe: its name, its title, and "invalid"
+  (the reason on hover and on the cells) or "running".
+- The recipe folder is a setting. Admin changes it in Settings →
+  Recipes; it is read at once and kept for the next start.
+  `--recipes` comes first.
+- Viewing is open to everyone. Edit, like the Behaviors tab's, needs the
+  level of a save (Process) and says so.
+- The marks have tokens of their own, `recipe.marked`, `recipe.ask`, and
+  `recipe.running`, each with a word or a tooltip besides its colour.
+
 ## Open
 
 - **Q4 — API transport for Goal 12.** Unix socket with a compact binary
