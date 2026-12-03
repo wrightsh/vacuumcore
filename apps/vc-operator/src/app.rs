@@ -17,6 +17,7 @@ use crate::alarms::Alarms;
 use crate::behaviors::{Asked, Behaviors};
 use crate::datalog::Datalog;
 use crate::manual::Manual;
+use crate::recipes::Recipes;
 use crate::settings::{MfcReading, Settings, Storage};
 use crate::themes::ThemeState;
 use crate::tray;
@@ -72,8 +73,12 @@ impl Tab {
     fn placeholder(self) -> Option<&'static str> {
         match self {
             Tab::Run => Some("Run: filled by Goal 10 (the run screen)."),
-            Tab::Recipe => Some("Recipe: filled by Goal 9 (the recipe editor)."),
-            Tab::Manual | Tab::Behaviors | Tab::Alarms | Tab::Datalog | Tab::Maintenance => None,
+            Tab::Manual
+            | Tab::Recipe
+            | Tab::Behaviors
+            | Tab::Alarms
+            | Tab::Datalog
+            | Tab::Maintenance => None,
         }
     }
 }
@@ -86,6 +91,12 @@ pub struct Host {
     pub layout: ResolvedLayout,
     /// The password file people log in against.
     pub users: Arc<Users>,
+    /// The recipe folder was given with `--recipes`, which comes before
+    /// the setting.
+    pub recipes_flag: bool,
+    /// The recipe folder when neither `--recipes` nor the setting names
+    /// one.
+    pub default_recipes: Option<PathBuf>,
 }
 
 /// The categories of the Settings window, in the order of its side panel.
@@ -94,13 +105,15 @@ pub enum SettingsCategory {
     Login,
     Appearance,
     ManualCanvas,
+    Recipes,
 }
 
 impl SettingsCategory {
-    pub const ALL: [SettingsCategory; 3] = [
+    pub const ALL: [SettingsCategory; 4] = [
         SettingsCategory::Login,
         SettingsCategory::Appearance,
         SettingsCategory::ManualCanvas,
+        SettingsCategory::Recipes,
     ];
 
     fn title(self) -> &'static str {
@@ -108,6 +121,7 @@ impl SettingsCategory {
             SettingsCategory::Login => "Login",
             SettingsCategory::Appearance => "Appearance",
             SettingsCategory::ManualCanvas => "Manual canvas",
+            SettingsCategory::Recipes => "Recipes",
         }
     }
 }
@@ -138,8 +152,13 @@ impl PasswordForm {
 /// What an open file dialog was opened for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum DialogPurpose {
+    /// The recipe folder, in Settings.
+    RecipeFolder,
     Import,
-    Export { id: String, form: ExportForm },
+    Export {
+        id: String,
+        form: ExportForm,
+    },
 }
 
 pub struct OperatorApp {
@@ -152,6 +171,7 @@ pub struct OperatorApp {
     maintenance: Panel,
     manual: Manual,
     pub(crate) behaviors: Behaviors,
+    pub(crate) recipes: Recipes,
     alarms: Alarms,
     pub(crate) datalog: Datalog,
     pub tab: Tab,
@@ -169,6 +189,13 @@ pub struct OperatorApp {
     pub mfc_reading: MfcReading,
     /// Whether the Manual canvas leaves out device names; saved too.
     pub hide_device_names: bool,
+    /// The recipe folder chosen in Settings; `None` for the default.
+    recipes_dir: Option<PathBuf>,
+    recipes_flag: bool,
+    default_recipes: Option<PathBuf>,
+    /// The Recipes settings' folder field, and what the last change did.
+    recipe_folder_text: String,
+    recipe_folder_message: Option<(String, bool)>,
     notice: Option<String>,
     /// A file dialog open on its own thread, so the screen keeps updating.
     dialog: Option<(DialogPurpose, Receiver<Option<PathBuf>>)>,
@@ -201,6 +228,8 @@ impl OperatorApp {
             cycle_rate_hz,
             layout,
             users,
+            recipes_flag,
+            default_recipes,
         } = host;
         let Storage {
             settings: settings_path,
@@ -219,6 +248,7 @@ impl OperatorApp {
             maintenance: Panel::new(description.clone(), cycle_rate_hz),
             manual: Manual::new(layout),
             behaviors: Behaviors::default(),
+            recipes: Recipes::default(),
             alarms: Alarms::new(description.devices.len()),
             datalog: Datalog::default(),
             description,
@@ -236,6 +266,11 @@ impl OperatorApp {
             pressure: saved.pressure,
             mfc_reading: saved.mfc_reading,
             hide_device_names: saved.hide_device_names,
+            recipes_dir: saved.recipes_dir,
+            recipes_flag,
+            default_recipes,
+            recipe_folder_text: String::new(),
+            recipe_folder_message: None,
             notice,
             dialog: None,
             users,
@@ -339,6 +374,7 @@ impl OperatorApp {
             pressure: self.pressure,
             mfc_reading: self.mfc_reading,
             hide_device_names: self.hide_device_names,
+            recipes_dir: self.recipes_dir.clone(),
         };
         if let Err(e) = settings.save(path) {
             self.notice = Some(format!("could not save the settings: {e}"));
@@ -374,6 +410,19 @@ impl OperatorApp {
         let dialog = rfd::AsyncFileDialog::new().add_filter("Theme", &["json"]);
         let (tx, rx) = mpsc::channel();
         let spawned = match &purpose {
+            DialogPurpose::RecipeFolder => {
+                let mut folder = rfd::AsyncFileDialog::new().set_title("Recipe folder");
+                if let Some(dir) = self.gateway.recipes().map(|r| r.dir().to_path_buf()) {
+                    folder = folder.set_directory(dir);
+                }
+                let picked = folder.pick_folder();
+                std::thread::Builder::new()
+                    .name("vc-file-dialog".into())
+                    .spawn(move || {
+                        let path = pollster::block_on(picked).map(|f| f.path().to_path_buf());
+                        let _ = tx.send(path);
+                    })
+            }
             DialogPurpose::Import => {
                 let picked = dialog.set_title("Import theme").pick_file();
                 std::thread::Builder::new()
@@ -415,6 +464,9 @@ impl OperatorApp {
             }
             Ok(None) => {}
             Ok(Some(path)) => match purpose {
+                DialogPurpose::RecipeFolder => {
+                    self.recipe_folder_text = path.display().to_string();
+                }
                 DialogPurpose::Import => self.import_theme(&path),
                 DialogPurpose::Export { id, form } => self.export_theme(&id, form, &path),
             },
@@ -481,6 +533,8 @@ impl OperatorApp {
         let mut command: Option<Command> = None;
         // A save, rename, or delete from the Behaviors tab.
         let mut edit: Option<(String, vc_gateway::Edit)> = None;
+        // And from the Recipe tab.
+        let mut recipe_edit: Option<vc_gateway::RecipeEdit> = None;
         let mut confirm = None;
         let tab = Some(self.tab.access());
         let (gateway, session) = (&self.gateway, &self.session);
@@ -537,6 +591,16 @@ impl OperatorApp {
                         Some(Asked::Command(c)) => command = Some(c),
                         Some(Asked::Edit { owner, edit: e }) => edit = Some((owner, e)),
                         None => {}
+                    }
+                });
+        }
+        if self.tab == Tab::Recipe {
+            egui::Panel::right("recipes panel")
+                .resizable(false)
+                .exact_size(theme.size.recipe_list_width)
+                .show(ui, |ui| {
+                    if let Some(e) = self.recipes.panel(ui, gateway, session, &theme) {
+                        recipe_edit = Some(e);
                     }
                 });
         }
@@ -602,7 +666,12 @@ impl OperatorApp {
                 self.maintenance.set_access_from(gateway, session, tab);
                 self.maintenance.body(ui);
             }
-            Tab::Run | Tab::Recipe => {
+            Tab::Recipe => {
+                if let Some(e) = self.recipes.canvas(ui, gateway, session, &theme) {
+                    recipe_edit = Some(e);
+                }
+            }
+            Tab::Run => {
                 ui.heading(self.tab.title());
                 ui.label(self.tab.placeholder().unwrap_or_default());
             }
@@ -636,6 +705,15 @@ impl OperatorApp {
             let result = self.gateway.edit_behavior(&self.session, tab, &owner, e);
             self.behaviors.edited(result, &what);
         }
+        if let Some(e) = recipe_edit {
+            let what = match &e {
+                vc_gateway::RecipeEdit::Save { name, .. } => format!("Saved {name}"),
+                vc_gateway::RecipeEdit::Delete { name } => format!("Deleted {name}"),
+                vc_gateway::RecipeEdit::Rename { from, to } => format!("Renamed {from} to {to}"),
+            };
+            let result = self.gateway.edit_recipe(&self.session, tab, e);
+            self.recipes.edited(result, &what);
+        }
         if let Some(command) = command {
             match self.gateway.submit(&self.session, tab, command) {
                 Ok(_) => {}
@@ -664,6 +742,11 @@ impl OperatorApp {
                     (Tab::Behaviors, _) if self.behaviors.editing() => {
                         "Behaviors (editing)".to_owned()
                     }
+                    (Tab::Recipe, _) if self.recipes.editing() => "Recipe (editing)".to_owned(),
+                    (Tab::Recipe, _) => match crate::recipes::invalid_count(&self.gateway) {
+                        0 => tab.title().to_owned(),
+                        n => format!("Recipe ({n} invalid)"),
+                    },
                     _ => tab.title().to_owned(),
                 };
                 if ui.add(Button::selectable(self.tab == tab, title)).clicked() {
@@ -827,6 +910,7 @@ impl OperatorApp {
                             SettingsCategory::Login => self.login_settings(ui),
                             SettingsCategory::Appearance => self.appearance_settings(ui),
                             SettingsCategory::ManualCanvas => self.canvas_settings(ui),
+                            SettingsCategory::Recipes => self.recipe_settings(ui),
                         }
                     });
                 });
@@ -1065,6 +1149,110 @@ impl OperatorApp {
         }
     }
 
+    /// The folder the recipes are read from and saved to (Goal 9). Admin
+    /// changes it; it is read at once and kept for the next start.
+    fn recipe_settings(&mut self, ui: &mut Ui) {
+        let theme = self.themes.theme().clone();
+        ui.label(RichText::new("Recipe folder").strong());
+        let current = self.gateway.recipes().map(|r| r.dir().to_path_buf());
+        match &current {
+            Some(dir) => {
+                ui.label(dir.display().to_string());
+            }
+            None => {
+                ui.label("No recipe folder is open.");
+            }
+        }
+        ui.weak("Each recipe is a file there, named after the recipe: oxide_etch.json.");
+        if let Some((text, problem)) = &self.recipe_folder_message {
+            let color = if *problem {
+                theme.color.error.text
+            } else {
+                theme.color.success.text
+            };
+            ui.colored_label(color, text);
+        }
+        ui.separator();
+        if self.recipes_flag {
+            ui.label("Set by --recipes for this run.");
+            return;
+        }
+        if self.session.level() < vc_api::Level::Admin {
+            ui.label("Log in as admin to change the folder.");
+            return;
+        }
+        if self.recipe_folder_text.is_empty()
+            && let Some(dir) = &current
+        {
+            self.recipe_folder_text = dir.display().to_string();
+        }
+        let label = ui.label("Folder");
+        ui.add(TextEdit::singleline(&mut self.recipe_folder_text).desired_width(f32::INFINITY))
+            .labelled_by(label.id);
+        let mut apply = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Browse…").clicked() {
+                self.open_dialog(DialogPurpose::RecipeFolder);
+            }
+            let text = self.recipe_folder_text.trim();
+            let typed = (!text.is_empty()).then(|| PathBuf::from(text));
+            let same = typed.is_some() && typed == current;
+            if ui
+                .add_enabled(typed.is_some() && !same, Button::new("Use this folder"))
+                .clicked()
+            {
+                apply = Some(typed);
+            }
+            if let Some(default) = &self.default_recipes {
+                let is_default = self.recipes_dir.is_none();
+                if ui
+                    .add_enabled(!is_default, Button::new("Use the default"))
+                    .on_hover_text(default.display().to_string())
+                    .clicked()
+                {
+                    apply = Some(None);
+                }
+            }
+        });
+        ui.weak("The folder is made when the first recipe is saved in it.");
+        if let Some(dir) = apply {
+            self.set_recipe_folder(dir);
+        }
+    }
+
+    /// Read the recipes from `dir` (`None`: the default) and keep it as
+    /// the setting. Refused while a recipe draft is open.
+    pub fn set_recipe_folder(&mut self, dir: Option<PathBuf>) {
+        if self.recipes.editing() {
+            self.recipe_folder_message =
+                Some(("Save or discard the recipe draft first.".to_owned(), true));
+            return;
+        }
+        let Some(path) = dir.clone().or_else(|| self.default_recipes.clone()) else {
+            return;
+        };
+        let Some(behaviors) = self.gateway.library().map(|l| l.behaviors().clone()) else {
+            self.recipe_folder_message = Some(("Recipes cannot be read here.".to_owned(), true));
+            return;
+        };
+        if path.exists() && !path.is_dir() {
+            let text = format!("{} is a file, not a folder.", path.display());
+            self.recipe_folder_message = Some((text, true));
+            return;
+        }
+        let library = vc_gateway::RecipeLibrary::load(&path, &behaviors);
+        let count = library.recipes().len();
+        self.gateway.set_recipes(library);
+        self.recipes = Recipes::default();
+        self.recipes_dir = dir;
+        self.recipe_folder_text = path.display().to_string();
+        self.recipe_folder_message = Some((
+            format!("Reading recipes from {}: {count} found.", path.display()),
+            false,
+        ));
+        self.save_settings();
+    }
+
     fn status_bar(&self, ui: &mut Ui) {
         let (s, theme) = (&self.snapshot, self.themes.theme());
         let warn = |ui: &mut Ui, text: String| {
@@ -1247,6 +1435,8 @@ mod tests {
                 cycle_rate_hz: RATE_HZ,
                 layout: vc_config::ResolvedLayout::plain(&devices),
                 users: test_users(),
+                recipes_flag: false,
+                default_recipes: None,
             },
             Storage {
                 settings,
@@ -1337,6 +1527,17 @@ mod tests {
 
     /// The same, with inputs held at a raw value.
     fn demo_app_forced(devices_text: &str, forced: &[(&str, i32)]) -> OperatorApp {
+        demo_app_with(devices_text, forced, None, &[])
+    }
+
+    /// The same, with the chamber's behavior file replaced by `chamber`
+    /// and the recipes directory holding `recipes` at startup.
+    fn demo_app_with(
+        devices_text: &str,
+        forced: &[(&str, i32)],
+        chamber: Option<&str>,
+        recipes: &[(&str, &str)],
+    ) -> OperatorApp {
         let catalogue = Catalogue::builtin().unwrap();
         let bus = resolve("bus.toml", vc_config::DEMO_BUS, &catalogue).unwrap();
         let devices = resolve_devices("devices.toml", devices_text, &bus).unwrap();
@@ -1351,7 +1552,7 @@ mod tests {
         // The demo behaviors, as `main` loads them, for the demo's own
         // device file, and the fixture's for the fixture's; another device
         // file runs without.
-        let files = if devices_text == vc_config::DEMO_DEVICES {
+        let files = if devices_text == vc_config::DEMO_DEVICES || chamber.is_some() {
             Some(&vc_config::DEMO_BEHAVIORS[..])
         } else if devices_text == vc_config::TWO_SYSTEM_DEVICES {
             Some(&vc_config::TWO_SYSTEM_BEHAVIORS[..])
@@ -1364,7 +1565,10 @@ mod tests {
                 .map(|(owner, text)| vc_config::BehaviorSource {
                     owner,
                     file: owner,
-                    text,
+                    text: match chamber {
+                        Some(chamber) if *owner == "chamber" => chamber,
+                        _ => text,
+                    },
                 })
                 .collect();
             vc_config::resolve_behaviors(&sources, &devices, &bus).unwrap()
@@ -1396,6 +1600,13 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             dir
         };
+        let recipes_dir = PathBuf::from(format!("{}-recipes", dir.display()));
+        let _ = std::fs::remove_dir_all(&recipes_dir);
+        std::fs::create_dir_all(&recipes_dir).unwrap();
+        for (name, text) in recipes {
+            std::fs::write(recipes_dir.join(format!("{name}.json")), text).unwrap();
+        }
+        gateway.set_recipes(vc_gateway::RecipeLibrary::load(&recipes_dir, &behaviors));
         gateway.set_library(vc_gateway::Library::new(dir, &devices, &bus, &behaviors));
         OperatorApp::new(
             gateway,
@@ -1407,6 +1618,8 @@ mod tests {
                 cycle_rate_hz: RATE_HZ,
                 layout,
                 users: test_users(),
+                recipes_flag: false,
+                default_recipes: None,
             },
             Storage::default(),
             None,
@@ -1888,7 +2101,7 @@ mod tests {
         settle(&mut h, |a| a.snapshot.cycle > 0);
         for (tab, shows) in [
             ("Run", "Run: filled by Goal 10"),
-            ("Recipe", "Recipe: filled by Goal 9"),
+            ("Recipe", "There is no recipe directory here."),
             ("Alarms", "No alarms."),
             ("Behaviors", "This tool has no behaviors."),
             ("Manual", "Tool canvas"),
@@ -2399,10 +2612,10 @@ mod tests {
     }
 
     #[test]
-    fn settings_is_a_window_with_three_categories() {
+    fn settings_is_a_window_with_four_categories() {
         let mut h = demo_as(Session::nobody(), "dark");
         open_settings_at(&mut h, SettingsCategory::Login);
-        for category in ["Login", "Appearance", "Manual canvas"] {
+        for category in ["Login", "Appearance", "Manual canvas", "Recipes"] {
             button(&h, category);
         }
         h.get_by_label("Log in as admin to change passwords.");
@@ -2415,6 +2628,9 @@ mod tests {
         h.get_by_label("MFC on the canvas");
         h.get_by_label("Show device names");
         assert!(h.query_by_label("Reload themes").is_none());
+        open_settings_at(&mut h, SettingsCategory::Recipes);
+        h.get_by_label("Recipe folder");
+        h.get_by_label("Log in as admin to change the folder.");
     }
 
     #[test]
@@ -3290,5 +3506,456 @@ mod tests {
         button(&h, "Undo").click();
         steps(&mut h, 3);
         h.get_by_label("Wait 1 s wait idle");
+    }
+
+    // The Recipe tab (Goal 9 step 9.7).
+
+    /// A recipe behavior for the demo chamber with a parameter of each
+    /// type in both lists. For the run: a base pressure to wait for, a
+    /// time to settle, and the RF regulation. Per step: a time, an argon
+    /// flow, an RF power, and whether the argon valve is open.
+    const PROCESS: &str = r#"{ "name": "process", "title": "Process",
+      "recipe": { "max_steps": 20,
+        "run": [
+          { "name": "base_pressure", "title": "Base pressure", "type": "float",
+            "unit": "Torr", "min": 1e-6, "max": 1, "default": 5e-5 },
+          { "name": "settle", "title": "Settle time", "type": "time", "min": 0.1, "max": 60,
+            "default": 1 },
+          { "name": "rf_mode", "title": "RF regulation", "type": "choice",
+            "options": [ { "name": "forward", "title": "Forward" },
+                         { "name": "load", "title": "Load" } ],
+            "default": "forward" } ],
+        "step": [
+          { "name": "time", "title": "Step time", "type": "time", "min": 0.1, "max": 60,
+            "default": 0.5 },
+          { "name": "ar_flow", "title": "Ar flow", "type": "float", "unit": "sccm",
+            "min": 5, "max": 150, "default": 50 },
+          { "name": "rf_power", "title": "RF power", "type": "float", "unit": "W",
+            "min": 10, "max": 600, "default": 100 },
+          { "name": "argon", "title": "Argon valve", "type": "choice",
+            "options": [ { "name": "open", "title": "Open" },
+                         { "name": "closed", "title": "Closed" } ],
+            "default": "open" } ] },
+      "root": { "kind": "sequence", "children": [
+        { "kind": "wait_until", "title": "Base pressure", "timeout_ms": 60000,
+          "conditions": [ { "device": "g_chamber", "below": { "param": "base_pressure" } } ] },
+        { "kind": "wait", "title": "Settle", "ms": { "param": "settle" } },
+        { "kind": "selector", "children": [
+          { "kind": "check", "conditions": [ { "param": "rf_mode", "is": "forward" } ] },
+          { "kind": "check", "conditions": [ { "param": "rf_mode", "is": "load" } ] } ] },
+        { "kind": "steps", "children": [ { "kind": "sequence", "children": [
+          { "kind": "selector", "children": [
+            { "kind": "sequence", "children": [
+              { "kind": "check", "conditions": [ { "param": "argon", "is": "open" } ] },
+              { "kind": "command", "commands": [
+                { "device": "v_ar", "command": "valve.open", "until": "open" } ] } ] },
+            { "kind": "sequence", "children": [
+              { "kind": "check", "conditions": [ { "param": "argon", "is": "closed" } ] },
+              { "kind": "command", "commands": [
+                { "device": "v_ar", "command": "valve.close", "until": "closed" } ] } ] } ] },
+          { "kind": "command", "title": "Set", "timeout_ms": 10000, "commands": [
+            { "device": "mfc_ar", "command": "mfc.set_flow",
+              "value": { "param": "ar_flow" }, "until": "controlling" },
+            { "device": "rf", "command": "rf.set_power", "value": { "param": "rf_power" } } ] },
+          { "kind": "wait", "ms": { "param": "time" } } ] } ] },
+        { "kind": "command", "timeout_ms": 10000, "commands": [
+          { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0, "until": "idle" },
+          { "device": "v_ar", "command": "valve.close", "until": "closed" } ] } ] } }"#;
+
+    /// A valid recipe for [`PROCESS`]; the chamber in the tests sits at
+    /// 1 mTorr, below its base pressure.
+    const ETCH: &str = r#"{ "for": "chamber.process", "title": "Etch",
+      "run": { "base_pressure": 0.01, "settle": 2, "rf_mode": "forward" },
+      "steps": [
+        { "name": "Strike", "time": 0.3, "ar_flow": 100, "rf_power": 50, "argon": "open" },
+        { "name": "Etch", "time": 0.5, "ar_flow": 40, "rf_power": 300, "argon": "open" } ] }"#;
+
+    /// The demo chamber's file with [`PROCESS`] added.
+    fn process_chamber() -> String {
+        let chamber = vc_config::DEMO_BEHAVIORS
+            .iter()
+            .find(|(owner, _)| *owner == "chamber")
+            .unwrap()
+            .1;
+        let mut file: serde_json::Value = serde_json::from_str(chamber).unwrap();
+        let process: serde_json::Value = serde_json::from_str(PROCESS).unwrap();
+        file["behaviors"].as_array_mut().unwrap().push(process);
+        file.to_string()
+    }
+
+    /// The demo tool with [`PROCESS`] and `recipes`, as `session`, on the
+    /// Recipe tab.
+    fn recipes_as(
+        session: Session,
+        theme: &str,
+        devices: &str,
+        recipes: &[(&str, &str)],
+    ) -> Harness<'static, OperatorApp> {
+        let chamber = process_chamber();
+        let mut a = demo_app_with(
+            devices,
+            &[("ai.ch1.value", 9830), ("ai.ch2.value", 13107)],
+            Some(&chamber),
+            recipes,
+        );
+        a.select_theme(theme);
+        a.log_in(session);
+        a.tab = Tab::Recipe;
+        let mut h = harness(a);
+        settle(&mut h, all_closed);
+        h
+    }
+
+    fn recipe_file(h: &Harness<'static, OperatorApp>, name: &str) -> PathBuf {
+        h.state()
+            .gateway
+            .recipes()
+            .unwrap()
+            .dir()
+            .join(format!("{name}.json"))
+    }
+
+    fn spin<'h>(h: &'h Harness<'static, OperatorApp>, label: &'h str) -> egui_kittest::Node<'h> {
+        h.get_by_role_and_label(egui::Role::TextInput, label)
+    }
+
+    /// Type `text` into the number field `label` and press Enter.
+    fn enter(h: &mut Harness<'static, OperatorApp>, label: &str, text: &str) {
+        spin(h, label).focus();
+        steps(h, 2);
+        spin(h, label).type_text(text);
+        steps(h, 1);
+        h.key_press(egui::Key::Enter);
+        steps(h, 3);
+    }
+
+    #[test]
+    fn as_viewer_recipes_are_listed_and_read_and_each_action_says_what_it_needs() {
+        let bad = ETCH.replace(r#""rf_power": 300"#, r#""rf_power": 800"#);
+        for theme in ["dark", "light"] {
+            let mut h = recipes_as(
+                Session::nobody(),
+                theme,
+                vc_config::DEMO_DEVICES,
+                &[("etch", ETCH), ("bad", &bad)],
+            );
+            h.get_by_label("Recipe (1 invalid)");
+            h.get_by_label("Recipes");
+            h.get_by_label("chamber.process");
+            // One line each; an invalid one marked, the reason on hover.
+            h.get_by_label("invalid");
+            assert!(is_disabled(&button(&h, "New")));
+            button(&h, "etch").click();
+            steps(&mut h, 3);
+            h.get_by_label("Recipe etch, for chamber.process");
+            h.get_by_label("Run parameters");
+            h.get_by_label("RF regulation");
+            h.get_by_label("Forward");
+            h.get_by_label("Strike");
+            h.get_by_label("100 sccm");
+            h.get_by_label("0.5 s");
+            h.get_by_label("5 to 150 sccm");
+            h.get_by_label("0.01 Torr");
+            h.get_by_label("Settle time");
+            for action in ["Edit", "Copy", "Rename", "Delete"] {
+                assert!(is_disabled(&button(&h, action)), "{action}");
+            }
+            hover_button(&mut h, "Edit");
+            h.get_by_label("Needs Process");
+
+            // The invalid one: its cell marked with the reason.
+            button(&h, "bad").click();
+            steps(&mut h, 3);
+            h.get_by_label("800 W");
+            h.get_by_label("800 W is above 600 W");
+        }
+    }
+
+    #[test]
+    fn a_recipe_made_from_new_with_steps_copied_moved_and_removed_is_saved_and_runs() {
+        for theme in ["dark", "light"] {
+            let mut h = recipes_as(
+                Session::login(vc_api::Level::Process),
+                theme,
+                vc_config::DEMO_DEVICES,
+                &[],
+            );
+            h.get_by_label("No recipes yet.");
+            button(&h, "New").click();
+            steps(&mut h, 3);
+            h.get_by_label("New recipe");
+            button(&h, "Make recipe").click();
+            steps(&mut h, 3);
+            h.get_by_label("Editing new_recipe");
+            h.get_by_label("Recipe (editing)");
+            // One step of defaults.
+            assert_eq!(
+                h.get_all_by_role(egui::Role::TextInput).count(),
+                8,
+                "title, note, two run values, the step's name and its three values; \
+                 the choices are lists"
+            );
+            assert!(is_disabled(&button(&h, "Copy step")), "no step chosen");
+
+            // Step 2, a copy of it, moved left, then removed: two steps.
+            button(&h, "Add step").click();
+            steps(&mut h, 3);
+            enter(&mut h, "Ar flow, step 2", "120");
+            button(&h, "Copy step").click();
+            steps(&mut h, 3);
+            assert_eq!(h.get_all_by_role(egui::Role::TextInput).count(), 4 + 3 * 4);
+            button(&h, "Move left").click();
+            steps(&mut h, 3);
+            let names = |h: &Harness<'static, OperatorApp>| -> Vec<String> {
+                let draft = h.state().recipes.draft_content().unwrap();
+                draft.steps.iter().map(|s| s.name.clone()).collect()
+            };
+            assert_eq!(names(&h), ["Step 1", "Step 2 copy", "Step 2"]);
+            button(&h, "Remove step").click();
+            steps(&mut h, 3);
+            assert_eq!(names(&h), ["Step 1", "Step 2"]);
+            // And a third, by copying.
+            enter(&mut h, "Step time, step 2", "0.3");
+            button(&h, "Copy step").click();
+            steps(&mut h, 3);
+            assert_eq!(names(&h), ["Step 1", "Step 2", "Step 2 copy"]);
+            // The tests' chamber sits at 1 mTorr.
+            enter(&mut h, "Base pressure", "0.01");
+            enter(&mut h, "Settle time", "0.2");
+            button(&h, "Save").click();
+            steps(&mut h, 4);
+            h.get_by_label("Saved new_recipe");
+            assert!(h.query_by_label("Recipe (editing)").is_none());
+            let written = std::fs::read_to_string(recipe_file(&h, "new_recipe")).unwrap();
+            let def = vc_config::parse_recipe(&written).unwrap();
+            assert_eq!(def.steps.len(), 3);
+            assert_eq!(
+                def.steps[2].cell("ar_flow"),
+                Some(&vc_config::RecipeCell::Number(120.0))
+            );
+            let saves = h
+                .state()
+                .gateway
+                .entries()
+                .iter()
+                .filter(|e| e.to_json().contains("recipe.save"))
+                .count();
+            assert_eq!(saves, 1, "the log has the save");
+
+            // It runs, and its column is marked as each step runs.
+            let (system, behavior) = {
+                let d = h.state().gateway.description();
+                let (o, chamber) = d
+                    .owners
+                    .iter()
+                    .enumerate()
+                    .find(|(_, o)| o.name == "chamber")
+                    .unwrap();
+                let b = chamber
+                    .behaviors
+                    .iter()
+                    .position(|b| b.name == "process")
+                    .unwrap();
+                let _ = o;
+                (chamber.owner, vc_api::behavior::BehaviorId(b as u8))
+            };
+            let vc_api::behavior::Owner::System(n) = system else {
+                panic!("a system");
+            };
+            let service = Session::login(vc_api::Level::Service);
+            let app = h.state_mut();
+            app.gateway
+                .submit(
+                    &service,
+                    None,
+                    Command::System {
+                        system: n,
+                        mode: vc_api::behavior::Mode::Behavior,
+                    },
+                )
+                .unwrap();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
+            });
+            h.state_mut()
+                .gateway
+                .start_recipe(&service, None, system, behavior, "new_recipe")
+                .unwrap();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").step == Some(1)
+            });
+            steps(&mut h, 2);
+            h.get_by_label_contains("Running in chamber: step 2 of 3");
+            // In the list, and on the column.
+            assert_eq!(h.get_all_by_label("running").count(), 2);
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Succeeded
+            });
+        }
+    }
+
+    #[test]
+    fn a_value_out_of_range_blocks_save_with_why_and_ask_and_undo_work() {
+        for theme in ["dark", "light"] {
+            let mut h = recipes_as(
+                Session::login(vc_api::Level::Process),
+                theme,
+                vc_config::DEMO_DEVICES,
+                &[("etch", ETCH)],
+            );
+            button(&h, "etch").click();
+            steps(&mut h, 3);
+            button(&h, "Edit").click();
+            steps(&mut h, 3);
+            h.get_by_label("Editing etch");
+            assert!(is_disabled(&button(&h, "Save")), "nothing changed");
+            assert!(
+                is_disabled(&h.get_by_label("Ask at run")),
+                "no value chosen"
+            );
+            enter(&mut h, "RF power, step 2", "800");
+            h.get_by_label("800 W is above 600 W");
+            assert!(is_disabled(&button(&h, "Save")));
+            hover_button(&mut h, "Save");
+            assert!(
+                h.query_all_by_label_contains("step 2 (Etch): rf_power 800 W is above 600 W")
+                    .next()
+                    .is_some()
+            );
+            // Undo puts it back.
+            button(&h, "Undo").click();
+            steps(&mut h, 3);
+            assert!(h.query_by_label("800 W is above 600 W").is_none());
+            assert!(is_disabled(&button(&h, "Save")), "back as opened");
+
+            // Text that is not a number stays, marked; Esc puts the value
+            // back.
+            enter(&mut h, "RF power, step 2", "lots");
+            h.get_by_label("not a number");
+            h.key_press(egui::Key::Escape);
+            steps(&mut h, 3);
+            assert!(h.query_by_label("not a number").is_none());
+            assert!(is_disabled(&button(&h, "Save")), "nothing was applied");
+            assert!(!h.state().recipes.draft_changed());
+
+            // Ask at run, on the step time of step 1.
+            spin(&h, "Step time, step 1").focus();
+            steps(&mut h, 3);
+            h.key_press(egui::Key::Escape);
+            steps(&mut h, 2);
+            h.get_by_label("Ask at run").click();
+            steps(&mut h, 3);
+            h.get_by_label("ask");
+            button(&h, "Save").click();
+            steps(&mut h, 4);
+            h.get_by_label("Saved etch");
+            let def =
+                vc_config::parse_recipe(&std::fs::read_to_string(recipe_file(&h, "etch")).unwrap())
+                    .unwrap();
+            assert!(def.steps[0].cell("time").unwrap().is_ask());
+            // Shown in the saved recipe too.
+            h.get_by_label("ask");
+        }
+    }
+
+    #[test]
+    fn the_notice_names_an_added_and_a_removed_parameter_and_a_narrowed_device() {
+        // Saved before `rf_power` was in the shape, with `bias` since gone.
+        let old = r#"{ "for": "chamber.process", "run": { "rf_mode": "load" },
+          "steps": [ { "name": "Strike", "time": 0.3, "ar_flow": 100, "bias": 5 } ] }"#;
+        // `mfc_ar` lowered to 80 sccm: 100 no longer fits.
+        let devices = vc_config::DEMO_DEVICES.replace("full_scale = 200.0", "full_scale = 80.0");
+        for theme in ["dark", "light"] {
+            let mut h = recipes_as(
+                Session::login(vc_api::Level::Process),
+                theme,
+                &devices,
+                &[("old", old)],
+            );
+            h.get_by_label("Recipe (1 invalid)");
+            button(&h, "old").click();
+            steps(&mut h, 3);
+            h.get_by_label("The behavior changed since this recipe was saved:");
+            h.get_by_label("RF power was added, set to 100 W");
+            h.get_by_label("bias is no longer part of this behavior and will be removed");
+            h.get_by_label("removed at the save");
+            // The new row shows its default, marked.
+            h.get_by_label("100 W");
+            // The narrowed device is named on the cell.
+            h.get_by_label("100 sccm is above 80 sccm, what `chamber.mfc_ar` takes");
+
+            // Saved with a flow that fits, it is valid again.
+            button(&h, "Edit").click();
+            steps(&mut h, 3);
+            enter(&mut h, "Ar flow, step 1", "70");
+            assert!(!is_disabled(&button(&h, "Save")));
+            button(&h, "Save").click();
+            steps(&mut h, 4);
+            h.get_by_label("Saved old");
+            h.get_by_label("Recipe");
+            assert!(
+                h.query_by_label("The behavior changed since this recipe was saved:")
+                    .is_none()
+            );
+            let def =
+                vc_config::parse_recipe(&std::fs::read_to_string(recipe_file(&h, "old")).unwrap())
+                    .unwrap();
+            assert!(def.steps[0].cell("bias").is_none());
+            assert_eq!(
+                def.steps[0].cell("rf_power"),
+                Some(&vc_config::RecipeCell::Number(100.0))
+            );
+        }
+    }
+
+    #[test]
+    fn admin_moves_the_recipe_folder_in_settings_and_the_list_follows() {
+        let mut h = recipes_as(
+            Session::login(vc_api::Level::Admin),
+            "dark",
+            vc_config::DEMO_DEVICES,
+            &[("etch", ETCH)],
+        );
+        button(&h, "etch");
+        let other =
+            std::env::temp_dir().join(format!("vc-operator-other-recipes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&other);
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(
+            other.join("descum.json"),
+            ETCH.replace("\"Etch\",", "\"Descum\","),
+        )
+        .unwrap();
+        open_settings_at(&mut h, SettingsCategory::Recipes);
+        let current = h
+            .state()
+            .gateway
+            .recipes()
+            .unwrap()
+            .dir()
+            .display()
+            .to_string();
+        h.get_by_label(&current);
+        let field = h.get_by_role_and_label(egui::Role::TextInput, "Folder");
+        field.focus();
+        steps(&mut h, 2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.get_by_role_and_label(egui::Role::TextInput, "Folder")
+            .type_text(&other.display().to_string());
+        steps(&mut h, 2);
+        button(&h, "Use this folder").click();
+        steps(&mut h, 4);
+        h.get_by_label(&format!(
+            "Reading recipes from {}: 1 found.",
+            other.display()
+        ));
+        assert_eq!(h.state().gateway.recipes().unwrap().dir(), other.as_path());
+        assert_eq!(h.state().recipes_dir.as_deref(), Some(other.as_path()));
+        button(&h, "descum");
+        assert!(
+            h.query_by_role_and_label(egui::Role::Button, "etch")
+                .is_none()
+        );
+        let _ = std::fs::remove_dir_all(&other);
     }
 }

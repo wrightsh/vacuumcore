@@ -86,6 +86,11 @@
       "succeeded": "#14632f",
       "failed": "{error.text}",
       "link": "{viewport.line}"
+    },
+    "recipe": {
+      "marked": "{error.text}",
+      "ask": "{accent.700}",
+      "running": "{accent.100}"
     }
   },
   "space": {
@@ -112,6 +117,9 @@
     "behavior_node": 176,
     "behavior_gap": 24,
     "behavior_panel_width": 300,
+    "recipe_list_width": 300,
+    "recipe_label": 160,
+    "recipe_cell": 96,
     "border_width": 1,
     "focus_width": 2
   },

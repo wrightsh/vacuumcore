@@ -1,7 +1,7 @@
 # Goal 9 — Recipe editor
 
 Status: current, started with Goal 8's step 8.8 still open; steps 9.1,
-9.2, 9.2a, 9.3, 9.4, 9.5, and 9.6 done. Written
+9.2, 9.2a, 9.3, 9.4, 9.5, 9.6, and 9.7 done. Written
 2026-12-01 (D96 to D102; D103 after it), from the user's description of how recipes are
 to work. The design was gone through with the user the same day; the
 table under "Settled in step 9.1" says which decision holds each choice.
@@ -639,9 +639,29 @@ that a recipe value outside the new device's range is refused.
   (the values reach the system, the refused starts, the slot held from
   the start, Stop during a step), two in the gateway, and the `no_alloc`
   recipe test's second run is now the tool's. `cargo xtask ci` passes.
-- [ ] **9.7 The Recipe tab.** The list, the two tables, the step edits,
+- [x] **9.7 The Recipe tab.** The list, the two tables, the step edits,
   drafts, the tokens.
   *Check:* the application tests; the user looks at it on screen.
+  *Result (2026-12-02):* the Recipe tab lists the recipes under the
+  behavior each is for, one line each, with "invalid" (the reason on
+  hover) and "running"; New, Copy, Rename, and Delete, each greyed with
+  what it needs. A recipe shows a run-parameter table and a steps table,
+  a column per step, the column being run shaded and marked "running".
+  A draft is fitted to the shape as it is now: a new row is filled with
+  the default and marked, a removed one struck through, and a notice
+  says what changed. Cells are typed (no dragging), checked after each
+  change by the code a save uses, and marked with the reason; Save is
+  greyed with the first problem. Add, Copy, Remove, Move left, and Move
+  right act on the chosen step; Ask at run on the chosen cell; Undo and
+  Redo. Settled with the user on screen (D105): the recipe folder is a
+  setting in Settings → Recipes, Admin's, with `--recipes` first; Edit
+  needs Process, as on Behaviors. Tokens `recipe.marked`, `recipe.ask`,
+  `recipe.running`, and three sizes, in both themes and the Goal 4
+  table. Tests: five for the draft logic, six in the application, both
+  themes (the list as Viewer; a recipe from New, its steps copied,
+  moved, and removed, saved, and run; a cell out of range, text that is
+  not a number, Ask, Undo; the notice; the folder setting; Settings'
+  four pages). `cargo xtask ci` passes.
 - [ ] **9.8 The Behaviors tab and the demo.** The `steps` node, the
   parameter fields, the picker; `chamber.process`, `tool.run_recipe`,
   and the two recipes.
