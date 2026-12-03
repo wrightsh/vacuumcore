@@ -1,5 +1,6 @@
 {
-  "states": ["idle", "preparing", "ready", "shutting_down"],
+  "states": ["idle", "preparing", "ready", "shutting_down", "running_recipe",
+             "recipe_done"],
   "behaviors": [
     {
       "name": "prepare",
@@ -24,6 +25,19 @@
           { "kind": "run", "system": "chamber", "behavior": "gas_off" },
           { "kind": "run", "system": "chamber", "behavior": "vent" },
           { "kind": "set_state", "state": "idle" }
+        ]
+      }
+    },
+    {
+      "name": "run_recipe",
+      "title": "Run a recipe",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "running_recipe" },
+          { "kind": "run", "system": "chamber", "behavior": "pump_down" },
+          { "kind": "run", "system": "chamber", "behavior": "process" },
+          { "kind": "set_state", "state": "recipe_done" }
         ]
       }
     }

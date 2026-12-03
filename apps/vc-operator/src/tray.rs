@@ -114,7 +114,15 @@ pub fn show(
             if *command == DeviceCommand::Reset && status.refusal(*command).is_some() {
                 continue;
             }
-            let reason = check(checked_as(*command));
+            let mut reason = check(checked_as(*command));
+            // The generator takes the mode it is in, with RF off, and does
+            // nothing (D103); a person pressing it would expect a change.
+            if let (DeviceCommand::SetMode(m), vc_api::DeviceStatus::RfGenerator(rf)) =
+                (command, status)
+                && *m == rf.mode
+            {
+                reason = reason.or(Some("already in this mode".to_owned()));
+            }
             if command.value().is_some() {
                 let label = vc_api::registry::device_label(info.kind, *command);
                 if let Some(value) =

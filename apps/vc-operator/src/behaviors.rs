@@ -98,12 +98,22 @@ pub struct Behaviors {
     select: Option<String>,
     /// The name of the owner showing, as of this frame.
     shown_owner_name: Option<String>,
+    /// The behavior whose Start asks which recipe (Goal 9): the owner's
+    /// place and the behavior's.
+    picking: Option<(usize, usize)>,
 }
 
 /// What a click on the tab asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Asked {
     Command(Command),
+    /// Start a behavior on a recipe (Goal 9): the gateway reads, checks,
+    /// and loads it first.
+    StartRecipe {
+        owner: Owner,
+        behavior: BehaviorId,
+        recipe: String,
+    },
     /// A change to the behavior library, made by the gateway.
     Edit {
         owner: String,
@@ -498,8 +508,15 @@ impl Behaviors {
         };
         let live = live(gateway, &status, self.owner, index);
         let id = BehaviorId(u8::try_from(index).unwrap_or(u8::MAX));
+        // The recipe and the step being run (Goal 9).
+        let step_text = live
+            .then(|| recipe_progress(gateway, self.owner, behavior, &status))
+            .flatten();
+        // A behavior that runs on a recipe, its own or one it passes on.
+        let recipe_target = recipe_target(description, owner, behavior);
         let mut asked = None;
         let mut edit = false;
+        let mut pick = false;
         ui.horizontal(|ui| {
             let title = behavior.title.as_deref().unwrap_or(&behavior.name);
             ui.label(RichText::new(title).strong());
@@ -508,6 +525,9 @@ impl Behaviors {
             if run == RunStatus::Running {
                 let elapsed = snapshot.now.since(status.started).as_secs_f32();
                 text.push_str(&format!(" {elapsed:.1} s"));
+                if let Some(step) = &step_text {
+                    text.push_str(&format!(" · {step}"));
+                }
             }
             ui.label(RichText::new(text).color(run_color(run, theme)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -532,11 +552,14 @@ impl Behaviors {
                     ("Stop", BehaviorAction::Stop),
                     ("Start", BehaviorAction::Start),
                 ] {
+                    // A start on a recipe is checked as if it had one; the
+                    // list then checks each recipe.
+                    let on_recipe = action == BehaviorAction::Start && recipe_target.is_some();
                     let command = Command::Behavior {
                         owner: owner.owner,
                         behavior: id,
                         action,
-                        recipe: None,
+                        recipe: on_recipe.then_some(vc_api::behavior::RecipeKey(0)),
                     };
                     let check = gateway.check(session, Some(vc_gateway::Tab::Behaviors), &command);
                     let response = ui
@@ -545,7 +568,11 @@ impl Behaviors {
                             check.err().map(|d| d.to_string()).unwrap_or_default(),
                         );
                     if response.clicked() {
-                        asked = Some(Asked::Command(command));
+                        if on_recipe {
+                            pick = true;
+                        } else {
+                            asked = Some(Asked::Command(command));
+                        }
                     }
                 }
             });
@@ -555,8 +582,37 @@ impl Behaviors {
             self.open(gateway, Some(&name), None);
             return asked;
         }
+        if pick {
+            self.picking = Some((self.owner, index));
+        }
+        if let Some(target) = &recipe_target
+            && self.picking == Some((self.owner, index))
+            && let Some(chosen) = self.recipe_picker(
+                ui.ctx(),
+                gateway,
+                session,
+                theme,
+                owner.owner,
+                id,
+                behavior,
+                target,
+            )
+        {
+            asked = Some(chosen);
+        }
         ui.add_space(theme.space.s);
-        let nodes = saved_nodes(description, behavior, live.then_some(&status));
+        let mut nodes = saved_nodes(description, behavior, live.then_some(&status));
+        // The `steps` node says which step runs.
+        if let Some(step) = &step_text {
+            for (n, node) in nodes.iter_mut().enumerate() {
+                if matches!(
+                    behavior.tree.node(node_id(n)).map(|x| x.kind),
+                    Some(Kind::Steps)
+                ) {
+                    node.text.lines.push(step.clone());
+                }
+            }
+        }
         let label = format!("{} tree", behavior.name);
         let shown = self.shown_mut();
         let selected = shown.node.map(usize::from);
@@ -746,12 +802,224 @@ impl Behaviors {
         }
     }
 
+    /// The list Start opens on a behavior that runs on a recipe (Goal 9):
+    /// the recipes written for `target`, each with what Start would say;
+    /// an invalid one greyed, with its problem. The start asked for, once
+    /// one is chosen.
+    #[allow(clippy::too_many_arguments)]
+    fn recipe_picker(
+        &mut self,
+        ctx: &egui::Context,
+        gateway: &Gateway,
+        session: &Session,
+        theme: &Theme,
+        owner: Owner,
+        id: BehaviorId,
+        behavior: &BehaviorDescription,
+        target: &str,
+    ) -> Option<Asked> {
+        let title = behavior.title.as_deref().unwrap_or(&behavior.name);
+        let mut chosen = None;
+        let mut close = false;
+        egui::Window::new(format!("Start {title}"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label(format!("Choose a recipe for {target}:"));
+                ui.add_space(theme.space.s);
+                let files: Vec<&vc_gateway::RecipeFile> = gateway
+                    .recipes()
+                    .map(|r| r.for_behavior(target).collect())
+                    .unwrap_or_default();
+                if files.is_empty() {
+                    ui.label(
+                        RichText::new("No recipes yet: make one on the Recipe tab.")
+                            .color(theme.color.text.secondary),
+                    );
+                }
+                for file in files {
+                    ui.horizontal_wrapped(|ui| {
+                        let can = gateway.check_start_recipe(session, owner, id, &file.name);
+                        let why = match (&can, file.is_valid()) {
+                            (_, false) => Some(file.problem()),
+                            (Err(d), _) => Some(d.to_string()),
+                            _ => None,
+                        };
+                        if ui
+                            .add_enabled(why.is_none(), Button::new(&file.name))
+                            .on_disabled_hover_text(why.clone().unwrap_or_default())
+                            .clicked()
+                        {
+                            chosen = Some(file.name.clone());
+                        }
+                        if let Some(title) = file.def.as_ref().and_then(|d| d.title.as_deref()) {
+                            ui.label(RichText::new(title).color(theme.color.text.secondary));
+                        }
+                        if !file.is_valid() {
+                            ui.label(RichText::new("invalid").color(theme.color.recipe.marked))
+                                .on_hover_text(file.problem());
+                        }
+                        // Until the Run tab asks (D100), say what will not be.
+                        let asked = file.def.as_ref().map_or(0, |d| {
+                            d.run.iter().filter(|(_, c)| c.is_ask()).count()
+                                + d.steps
+                                    .iter()
+                                    .flat_map(|s| &s.cells)
+                                    .filter(|(_, c)| c.is_ask())
+                                    .count()
+                        });
+                        if asked > 0 {
+                            let text = format!("{asked} asked at run: runs with the default");
+                            ui.label(RichText::new(text).color(theme.color.recipe.ask));
+                        }
+                    });
+                }
+                ui.add_space(theme.space.s);
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        if close || chosen.is_some() {
+            self.picking = None;
+        }
+        chosen.map(|recipe| Asked::StartRecipe {
+            owner,
+            behavior: id,
+            recipe,
+        })
+    }
+
     fn shown_mut(&mut self) -> &mut Shown {
         if self.shown.len() <= self.owner {
             self.shown.resize_with(self.owner + 1, Shown::default);
         }
         &mut self.shown[self.owner]
     }
+}
+
+/// The recipe a running behavior of owner `o` runs, and its step, with
+/// the time counted and the step's time: `oxide_etch · step 2 of 2: Etch
+/// (23.4 / 60 s)` (Goal 9). The time is counted from the start of the
+/// wait in the `steps` node that reads a time parameter, the step's time
+/// being that parameter's value; before that wait, `(setting up 3.2 s)`.
+/// With no such wait, the time in the step. `None` for a run on no
+/// recipe, or not running.
+pub fn recipe_progress(
+    gateway: &Gateway,
+    o: usize,
+    behavior: &BehaviorDescription,
+    status: &OwnerStatus,
+) -> Option<String> {
+    if status.run != RunStatus::Running {
+        return None;
+    }
+    let run = gateway
+        .running_recipe(o)
+        .filter(|_| status.recipe.is_some())?;
+    let mut text = run.name.clone();
+    let Some(step) = status.step.map(usize::from) else {
+        return Some(text);
+    };
+    text.push_str(&format!(" · step {} of {}", step + 1, status.steps));
+    if let Some(name) = run.steps.get(step) {
+        text.push_str(&format!(": {name}"));
+    }
+    let tree = &behavior.tree;
+    let steps = (0..tree.len())
+        .find(|&n| matches!(tree.node(node_id(n)).map(|x| x.kind), Some(Kind::Steps)));
+    // Its child starts again with each step. The step's time is counted
+    // from the wait that reads its time parameter: what comes before it
+    // (flows settling, RF coming on) is setting up.
+    let child = steps.and_then(|n| tree.children(node_id(n)).next());
+    if let Some(child) = child {
+        let now = gateway.snapshot().now;
+        let since = |n: NodeId| now.since(status.node_started[n.index()]).as_secs_f32();
+        let timed = timed_wait(tree, child, &behavior.params, run, step);
+        text.push_str(&match timed {
+            // Started in this step: its subtree is reset to Idle each step.
+            Some((wait, time)) if status.nodes[wait.index()] != NodeStatus::Idle => {
+                let counted = since(wait).min(time as f32);
+                match status.nodes[wait.index()] {
+                    NodeStatus::Running => format!(" ({counted:.1} / {time} s)"),
+                    _ => format!(" ({time} / {time} s)"),
+                }
+            }
+            Some(_) => format!(" (setting up {:.1} s)", since(child)),
+            None => format!(" ({:.1} s)", since(child)),
+        });
+    }
+    Some(text)
+}
+
+/// The wait under `node` that reads a time parameter, and that
+/// parameter's value in step `step` of `run`, in seconds: the part of a
+/// step its time is counted in.
+fn timed_wait(
+    tree: &Tree,
+    node: NodeId,
+    params: &[ParamDescription],
+    run: &vc_gateway::RecipeRun,
+    step: usize,
+) -> Option<(NodeId, f64)> {
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        if let Some(Kind::Wait(Time::Param(p))) = tree.node(n).map(|x| x.kind) {
+            let name = &params.get(usize::from(p.0))?.name;
+            let values = run.values.as_ref()?;
+            let time = values["steps"][step][name.as_str()].as_f64()?;
+            return Some((n, time));
+        }
+        stack.extend(tree.children(n));
+    }
+    None
+}
+
+/// What owner `o` is running or ran last, for a line outside the
+/// Behaviors tab, drawn as the Behaviors tab draws it: the behavior's
+/// title, then `Running 75.2 s · oxide_etch · step 2 of 2: Etch (23.4 /
+/// 60 s)` in its run's colour. Nothing before its first run.
+pub fn run_line(ui: &mut Ui, gateway: &Gateway, theme: &Theme, o: usize) {
+    let Some(status) = gateway.snapshot().owners.get(o) else {
+        return;
+    };
+    let Some(behavior) = gateway
+        .description()
+        .owners
+        .get(o)
+        .and_then(|owner| owner.behaviors.get(usize::from(status.behavior?.0)))
+    else {
+        return;
+    };
+    let title = behavior.title.as_deref().unwrap_or(&behavior.name);
+    ui.label(RichText::new(title).strong());
+    let mut text = run_text(status.run).to_owned();
+    if status.run == RunStatus::Running {
+        let elapsed = gateway.snapshot().now.since(status.started).as_secs_f32();
+        text.push_str(&format!(" {elapsed:.1} s"));
+        if let Some(progress) = recipe_progress(gateway, o, behavior, status) {
+            text.push_str(&format!(" · {progress}"));
+        }
+    }
+    ui.label(RichText::new(text).color(run_color(status.run, theme)));
+}
+
+/// The behavior a recipe for `behavior` of `owner` is written for, as
+/// `<system>.<behavior>`: its own, for one with a shape, or the one a
+/// tool behavior passes its recipe to (Goal 9). `None` for one that runs
+/// on no recipe.
+fn recipe_target(
+    description: &IoDescription,
+    owner: &OwnerDescription,
+    behavior: &BehaviorDescription,
+) -> Option<String> {
+    if !behavior.params.is_empty() {
+        return Some(format!("{}.{}", owner.name, behavior.name));
+    }
+    let target = behavior.passes?;
+    let (_, system) = description.owner(Owner::System(target.system))?;
+    let b = system.behaviors.get(usize::from(target.behavior.0))?;
+    Some(format!("{}.{}", system.name, b.name))
 }
 
 /// The owner's behavior `name` as written, from the library.

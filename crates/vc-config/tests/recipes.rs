@@ -341,3 +341,60 @@ fn a_step_parameter_cannot_be_called_name() {
         .to_string();
     assert!(message.contains("`name` is a step's own name"), "{message}");
 }
+
+// The demo tool's own recipes (step 9.8).
+
+#[test]
+fn the_demo_recipes_are_valid_for_the_demo_process() {
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).unwrap();
+    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
+    let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
+        .iter()
+        .map(|(owner, text)| BehaviorSource {
+            owner,
+            file: owner,
+            text,
+        })
+        .collect();
+    let all = resolve_behaviors(&sources, &devices, &bus).unwrap();
+    // Each type in both lists.
+    let (_, _, shape) = vc_config::recipe_behavior(&all, "chamber.process").unwrap();
+    for scope in [vc_config::ParamScope::Run, vc_config::ParamScope::Step] {
+        let kinds: Vec<&str> = shape
+            .params
+            .iter()
+            .filter(|p| p.scope == scope)
+            .map(|p| match p.kind {
+                vc_config::ParamKind::Float { .. } => "float",
+                vc_config::ParamKind::Time => "time",
+                vc_config::ParamKind::Choice { .. } => "choice",
+            })
+            .collect();
+        for kind in ["float", "time", "choice"] {
+            assert!(kinds.contains(&kind), "{scope:?} has no {kind}");
+        }
+    }
+    // The tool passes its recipe to it.
+    let tool = all.owner("tool").unwrap();
+    let run_recipe = &tool.behaviors[usize::from(tool.behavior("run_recipe").unwrap().0)];
+    assert!(run_recipe.passes.is_some());
+
+    let modes: Vec<f64> = vc_config::DEMO_RECIPES
+        .iter()
+        .map(|(name, text)| {
+            let def = parse_recipe(text).unwrap();
+            let checked = check_recipe(&def, &all)
+                .unwrap_or_else(|p| panic!("{name}: {}", problems_text(&p)));
+            assert!(checked.table(RecipeKey(1)).is_some());
+            checked.run[2]
+        })
+        .collect();
+    // Both branches of the regulation, and of the plasma.
+    assert_eq!(modes, [1.0, 0.0], "oxide_etch in load, descum forward");
+    let descum = parse_recipe(vc_config::DEMO_RECIPES[1].1).unwrap();
+    assert_eq!(
+        descum.steps[0].cell("plasma"),
+        Some(&RecipeCell::Name("off".into()))
+    );
+}

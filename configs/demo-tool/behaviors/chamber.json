@@ -1,6 +1,7 @@
 {
   "states": ["vented", "pumping_down", "high_vacuum", "venting",
-             "gas_starting", "gas_flowing", "gas_stopping", "gas_off"],
+             "gas_starting", "gas_flowing", "gas_stopping", "gas_off",
+             "processing"],
   "behaviors": [
     {
       "name": "pump_down",
@@ -127,6 +128,123 @@
                 ] },
               { "kind": "set_state", "state": "gas_off" }
             ] }
+        ]
+      }
+    },
+    {
+      "name": "process",
+      "title": "Run process",
+      "recipe": {
+        "max_steps": 20,
+        "run": [
+          { "name": "base_pressure", "title": "Base pressure", "type": "float",
+            "unit": "Torr", "min": 1e-6, "max": 1e-3, "default": 5e-5 },
+          { "name": "settle", "title": "Settle time", "type": "time",
+            "min": 1, "max": 600, "default": 5 },
+          { "name": "rf_mode", "title": "RF regulation", "type": "choice",
+            "options": [ { "name": "forward", "title": "Forward" },
+                         { "name": "load", "title": "Load" } ],
+            "default": "forward" }
+        ],
+        "step": [
+          { "name": "time", "title": "Step time", "type": "time",
+            "min": 1, "max": 3600, "default": 10 },
+          { "name": "ar_flow", "title": "Ar flow", "type": "float",
+            "unit": "sccm", "min": 5, "max": 150, "default": 50 },
+          { "name": "o2_flow", "title": "O2 flow", "type": "float",
+            "unit": "sccm", "min": 1, "max": 40, "default": 5 },
+          { "name": "rf_power", "title": "RF power", "type": "float",
+            "unit": "W", "min": 10, "max": 600, "default": 100 },
+          { "name": "plasma", "title": "Plasma", "type": "choice",
+            "options": [ { "name": "on", "title": "On" },
+                         { "name": "off", "title": "Off" } ],
+            "default": "on" }
+        ]
+      },
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "processing" },
+          { "kind": "wait_until", "title": "Wait for base pressure",
+            "conditions": [ { "device": "g_chamber", "below": { "param": "base_pressure" } } ],
+            "timeout_ms": 120000 },
+          { "kind": "wait", "title": "Settle", "ms": { "param": "settle" } },
+          { "kind": "selector", "title": "RF regulation",
+            "children": [
+              { "kind": "sequence",
+                "children": [
+                  { "kind": "check", "title": "Load?",
+                    "conditions": [ { "param": "rf_mode", "is": "load" } ] },
+                  { "kind": "command", "title": "Regulate load",
+                    "commands": [ { "device": "rf", "command": "rf.regulate_load" } ] }
+                ] },
+              { "kind": "sequence",
+                "children": [
+                  { "kind": "check", "title": "Forward?",
+                    "conditions": [ { "param": "rf_mode", "is": "forward" } ] },
+                  { "kind": "command", "title": "Regulate forward",
+                    "commands": [ { "device": "rf", "command": "rf.regulate_forward" } ] }
+                ] }
+            ] },
+          { "kind": "command", "title": "Open gas valves",
+            "commands": [
+              { "device": "v_ar", "command": "valve.open", "until": "open" },
+              { "device": "v_o2", "command": "valve.open", "until": "open" }
+            ] },
+          { "kind": "steps", "title": "Recipe steps",
+            "children": [
+              { "kind": "sequence", "title": "One step",
+                "children": [
+                  { "kind": "command", "title": "Set flows",
+                    "commands": [
+                      { "device": "mfc_ar", "command": "mfc.set_flow",
+                        "value": { "param": "ar_flow" }, "until": "controlling" },
+                      { "device": "mfc_o2", "command": "mfc.set_flow",
+                        "value": { "param": "o2_flow" }, "until": "controlling" }
+                    ],
+                    "timeout_ms": 10000 },
+                  { "kind": "command", "title": "Set power",
+                    "commands": [
+                      { "device": "rf", "command": "rf.set_power",
+                        "value": { "param": "rf_power" } }
+                    ] },
+                  { "kind": "selector", "title": "Plasma",
+                    "children": [
+                      { "kind": "sequence",
+                        "children": [
+                          { "kind": "check", "title": "Plasma on?",
+                            "conditions": [ { "param": "plasma", "is": "on" } ] },
+                          { "kind": "command", "title": "RF on",
+                            "commands": [ { "device": "rf", "command": "rf.on", "until": "on" } ],
+                            "timeout_ms": 5000 }
+                        ] },
+                      { "kind": "sequence",
+                        "children": [
+                          { "kind": "check", "title": "Plasma off?",
+                            "conditions": [ { "param": "plasma", "is": "off" } ] },
+                          { "kind": "command", "title": "RF off",
+                            "commands": [ { "device": "rf", "command": "rf.off", "until": "off" } ],
+                            "timeout_ms": 5000 }
+                        ] }
+                    ] },
+                  { "kind": "wait", "title": "Step time", "ms": { "param": "time" } }
+                ] }
+            ] },
+          { "kind": "command", "title": "RF off",
+            "commands": [ { "device": "rf", "command": "rf.off", "until": "off" } ],
+            "timeout_ms": 5000 },
+          { "kind": "command", "title": "Flows to zero",
+            "commands": [
+              { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0.0, "until": "idle" },
+              { "device": "mfc_o2", "command": "mfc.set_flow", "value": 0.0, "until": "idle" }
+            ],
+            "timeout_ms": 10000 },
+          { "kind": "command", "title": "Close gas valves",
+            "commands": [
+              { "device": "v_ar", "command": "valve.close", "until": "closed" },
+              { "device": "v_o2", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "set_state", "state": "high_vacuum" }
         ]
       }
     }

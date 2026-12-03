@@ -535,6 +535,12 @@ impl OperatorApp {
         let mut edit: Option<(String, vc_gateway::Edit)> = None;
         // And from the Recipe tab.
         let mut recipe_edit: Option<vc_gateway::RecipeEdit> = None;
+        // A start on a recipe, from the Behaviors tab (Goal 9).
+        let mut start: Option<(
+            vc_api::behavior::Owner,
+            vc_api::behavior::BehaviorId,
+            String,
+        )> = None;
         let mut confirm = None;
         let tab = Some(self.tab.access());
         let (gateway, session) = (&self.gateway, &self.session);
@@ -590,6 +596,11 @@ impl OperatorApp {
                     match self.behaviors.panel(ui, gateway, session, &theme) {
                         Some(Asked::Command(c)) => command = Some(c),
                         Some(Asked::Edit { owner, edit: e }) => edit = Some((owner, e)),
+                        Some(Asked::StartRecipe {
+                            owner,
+                            behavior,
+                            recipe,
+                        }) => start = Some((owner, behavior, recipe)),
                         None => {}
                     }
                 });
@@ -627,6 +638,8 @@ impl OperatorApp {
                             .and_then(|s| described.states.get(usize::from(s.0)))
                             .map_or("unknown", String::as_str);
                         ui.label(format!("State: {state}"));
+                        // What it runs, with the recipe and step (Goal 9).
+                        crate::behaviors::run_line(ui, gateway, &theme, o);
                     });
                     asked
                 };
@@ -646,6 +659,11 @@ impl OperatorApp {
             Tab::Behaviors => match self.behaviors.canvas(ui, gateway, session, &theme) {
                 Some(Asked::Command(c)) => command = Some(c),
                 Some(Asked::Edit { owner, edit: e }) => edit = Some((owner, e)),
+                Some(Asked::StartRecipe {
+                    owner,
+                    behavior,
+                    recipe,
+                }) => start = Some((owner, behavior, recipe)),
                 None => {}
             },
             Tab::Alarms => {
@@ -704,6 +722,15 @@ impl OperatorApp {
             };
             let result = self.gateway.edit_behavior(&self.session, tab, &owner, e);
             self.behaviors.edited(result, &what);
+        }
+        if let Some((owner, behavior, recipe)) = start {
+            match self
+                .gateway
+                .start_recipe(&self.session, tab, owner, behavior, &recipe)
+            {
+                Ok(_) => {}
+                Err(denial) => self.notice = Some(format!("not started: {denial}")),
+            }
         }
         if let Some(e) = recipe_edit {
             let what = match &e {
@@ -3404,7 +3431,7 @@ mod tests {
         steps(&mut h, 3);
         h.get_by_label(
             "vented, pumping_down, high_vacuum, venting, gas_starting, gas_flowing, \
-             gas_stopping, gas_off, baking",
+             gas_stopping, gas_off, processing, baking",
         );
         button(&h, "Save").click();
         steps(&mut h, 4);
@@ -3570,7 +3597,7 @@ mod tests {
         { "name": "Strike", "time": 0.3, "ar_flow": 100, "rf_power": 50, "argon": "open" },
         { "name": "Etch", "time": 0.5, "ar_flow": 40, "rf_power": 300, "argon": "open" } ] }"#;
 
-    /// The demo chamber's file with [`PROCESS`] added.
+    /// The demo chamber's file with [`PROCESS`] in place of its own.
     fn process_chamber() -> String {
         let chamber = vc_config::DEMO_BEHAVIORS
             .iter()
@@ -3579,7 +3606,10 @@ mod tests {
             .1;
         let mut file: serde_json::Value = serde_json::from_str(chamber).unwrap();
         let process: serde_json::Value = serde_json::from_str(PROCESS).unwrap();
-        file["behaviors"].as_array_mut().unwrap().push(process);
+        // In place of the demo's own `process` (step 9.8).
+        let behaviors = file["behaviors"].as_array_mut().unwrap();
+        behaviors.retain(|b| b["name"] != "process");
+        behaviors.push(process);
         file.to_string()
     }
 
@@ -3957,5 +3987,198 @@ mod tests {
                 .is_none()
         );
         let _ = std::fs::remove_dir_all(&other);
+    }
+
+    // The Behaviors tab and the demo's recipes (Goal 9 step 9.8).
+
+    /// The demo's `process` with short times, for a test that runs it.
+    const QUICK_ETCH: &str = r#"{ "for": "chamber.process", "title": "Quick etch",
+      "run": { "base_pressure": 5e-5, "settle": 1, "rf_mode": "load" },
+      "steps": [
+        { "name": "Strike", "time": 1, "ar_flow": 100, "o2_flow": 5, "rf_power": 50,
+          "plasma": "on" },
+        { "name": "Etch", "time": 1, "ar_flow": 100, "o2_flow": 20, "rf_power": 300,
+          "plasma": "on" } ] }"#;
+
+    /// The demo tool, its own behaviors and `recipes`, the chamber held at
+    /// 1e-5 Torr (1 V), below the base pressure, on the Behaviors tab's
+    /// chamber.
+    fn demo_recipes_as(
+        session: Session,
+        theme: &str,
+        recipes: &[(&str, &str)],
+    ) -> Harness<'static, OperatorApp> {
+        let mut a = demo_app_with(
+            vc_config::DEMO_DEVICES,
+            &[("ai.ch1.value", 3277), ("ai.ch2.value", 13107)],
+            None,
+            recipes,
+        );
+        a.select_theme(theme);
+        a.log_in(session);
+        let mut h = harness(a);
+        settle(&mut h, all_closed);
+        open_behaviors(&mut h, "Chamber");
+        h
+    }
+
+    #[test]
+    fn start_on_process_lists_its_recipes_and_runs_the_one_chosen_step_by_step() {
+        let bad = QUICK_ETCH.replace(r#""rf_power": 300"#, r#""rf_power": 800"#);
+        for theme in ["dark", "light"] {
+            let mut h = demo_recipes_as(
+                Session::login(vc_api::Level::Service),
+                theme,
+                &[("quick_etch", QUICK_ETCH), ("too_hot", &bad)],
+            );
+            h.get_by_label("process Idle").click();
+            steps(&mut h, 3);
+            button(&h, "Behavior mode").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
+            });
+            button(&h, "Start").click();
+            steps(&mut h, 3);
+            h.get_by_label("Start Run process");
+            h.get_by_label("Choose a recipe for chamber.process:");
+            assert!(is_disabled(&button(&h, "too_hot")), "invalid");
+            h.get_by_label("invalid");
+            button(&h, "quick_etch").click();
+            steps(&mut h, 3);
+            assert!(h.query_by_label("Start Run process").is_none(), "closed");
+            // The step's wait: its time is counted from there.
+            let wait = {
+                let d = h.state().gateway.description();
+                let chamber = d.owners.iter().find(|o| o.name == "chamber").unwrap();
+                let process = chamber
+                    .behaviors
+                    .iter()
+                    .find(|b| b.name == "process")
+                    .unwrap();
+                process.nodes.iter().position(|t| t == "Step time").unwrap()
+            };
+            let waiting = move |a: &OperatorApp| {
+                owner_status(a, "chamber").nodes[wait] == vc_bt::NodeStatus::Running
+            };
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").step == Some(0)
+            });
+            steps(&mut h, 2);
+            // The header: the recipe and the step, setting up until the
+            // flows settle and RF is on.
+            assert!(
+                h.query_all_by_label_contains("quick_etch · step 1 of 2: Strike (")
+                    .next()
+                    .is_some(),
+                "the header says the recipe and the step"
+            );
+            if !waiting(h.state()) {
+                assert!(
+                    h.query_all_by_label_contains("(setting up ")
+                        .next()
+                        .is_some()
+                );
+            }
+            settle_within(&mut h, BEHAVIOR_WAIT, waiting);
+            steps(&mut h, 1);
+            assert!(h.query_all_by_label_contains(" / 1 s)").next().is_some());
+            // And the Manual tab, beside the chamber's state.
+            button(&h, "Manual").click();
+            steps(&mut h, 3);
+            h.get_by_label("Run process");
+            assert!(h.query_all_by_label_contains("Running ").next().is_some());
+            assert!(
+                h.query_all_by_label_contains("quick_etch · step")
+                    .next()
+                    .is_some()
+            );
+            button(&h, "Behaviors").click();
+            steps(&mut h, 3);
+            // Load regulation, from the run parameter.
+            assert_eq!(rf(h.state()).unwrap().mode, vc_device::RfMode::Load);
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Succeeded
+            });
+            let status = owner_status(h.state(), "chamber");
+            assert_eq!(status.failure, None);
+            assert!(!rf(h.state()).unwrap().rf_on, "RF off at the end");
+            let log: Vec<String> = h
+                .state()
+                .gateway
+                .entries()
+                .iter()
+                .map(|e| e.to_json())
+                .collect();
+            assert!(log.iter().any(|l| l.contains("\"recipe\":\"quick_etch\"")));
+            assert_eq!(
+                log.iter()
+                    .filter(|l| l.contains("\"kind\":\"step\""))
+                    .count(),
+                2
+            );
+        }
+    }
+
+    #[test]
+    fn the_tools_run_recipe_lists_the_recipes_of_what_it_runs() {
+        let mut h = demo_recipes_as(
+            Session::login(vc_api::Level::Service),
+            "dark",
+            &vc_config::DEMO_RECIPES,
+        );
+        button(&h, "Tool").click();
+        steps(&mut h, 3);
+        h.get_by_label("run_recipe Idle").click();
+        steps(&mut h, 3);
+        button(&h, "Start").click();
+        steps(&mut h, 3);
+        h.get_by_label("Start Run a recipe");
+        h.get_by_label("Choose a recipe for chamber.process:");
+        assert!(!is_disabled(&button(&h, "oxide_etch")));
+        assert!(!is_disabled(&button(&h, "descum")));
+        // oxide_etch's Etch time is asked at run (D100).
+        h.get_by_label("1 asked at run: runs with the default");
+        button(&h, "Cancel").click();
+        steps(&mut h, 3);
+        assert!(h.query_by_label("Start Run a recipe").is_none());
+    }
+
+    #[test]
+    fn a_value_field_takes_a_parameter_and_the_shape_is_shown() {
+        let mut h = demo_recipes_as(Session::login(vc_api::Level::Admin), "dark", &[]);
+        h.get_by_label("process Idle").click();
+        steps(&mut h, 3);
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        h.get_by_label("Recipe shape");
+        h.get_by_label("  Ar flow: number, 5 to 150 sccm, default 50");
+        h.get_by_label("  Plasma: one of On, Off, default on");
+        h.get_by_label("For each step, up to 20 steps:");
+        // The step's wait reads the step time; set to a number, the
+        // parameter is read by no node and the draft says so.
+        h.get_by_label("Step time wait idle").click();
+        steps(&mut h, 3);
+        // On a parameter, the list is the field: "Milliseconds" names it.
+        h.get_by_role_and_label(egui::Role::ComboBox, "Milliseconds")
+            .click();
+        steps(&mut h, 3);
+        h.get_by_label("a number").click();
+        steps(&mut h, 3);
+        assert!(is_disabled(&button(&h, "Save")));
+        hover_button(&mut h, "Save");
+        assert!(h.query_all_by_label_contains("`time`").next().is_some());
+        // And back to the parameter.
+        h.get_by_label("Wait from").click();
+        steps(&mut h, 3);
+        h.get_by_label("Step time").click();
+        steps(&mut h, 3);
+        assert!(
+            is_disabled(&button(&h, "Save")),
+            "as opened: nothing to save"
+        );
+        // `steps` is in the palette of a behavior with step parameters.
+        h.get_by_label("Recipe steps steps idle").click();
+        steps(&mut h, 3);
+        button(&h, "Wrap in Steps");
     }
 }

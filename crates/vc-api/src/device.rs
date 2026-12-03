@@ -313,7 +313,7 @@ impl DeviceStatus {
                     DeviceCommand::Reset => RfCommand::Reset,
                     _ => return Some(NOT_THIS_KIND),
                 };
-                s.state.refusal(command, s.selectable, s.mode)
+                s.state.refusal(command, s.selectable)
             }
         }
     }

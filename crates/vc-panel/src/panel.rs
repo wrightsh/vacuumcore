@@ -50,6 +50,9 @@ pub struct Panel {
     /// The behavior picked in each owner's row, indexed like
     /// [`IoDescription::owners`].
     picked: Vec<usize>,
+    /// The recipe each owner runs or ran last, with its steps' names
+    /// (Goal 9), as the gateway last said.
+    recipes: Vec<Option<(String, Vec<String>)>>,
 }
 
 /// Why each command the panel can send is not allowed now; `None` where
@@ -125,6 +128,7 @@ impl Panel {
             access: Access::default(),
             confirm_override: None,
             picked: vec![0; owners],
+            recipes: Vec::new(),
         }
     }
 
@@ -236,6 +240,13 @@ impl Panel {
     pub fn refresh(&mut self, gateway: &Gateway) {
         let losses = self.snapshot.bus_losses;
         self.snapshot = gateway.snapshot().clone();
+        self.recipes = (0..self.description.owners.len())
+            .map(|n| {
+                gateway
+                    .running_recipe(n)
+                    .map(|r| (r.name.clone(), r.steps.clone()))
+            })
+            .collect();
         if self.snapshot.bus_losses > losses {
             // The task has switched everything off; forget the setpoints
             // so the panel does not suggest otherwise.
@@ -544,7 +555,10 @@ impl Panel {
                         .and_then(|s| owner.states.get(usize::from(s.0)))
                         .map_or(vc_api::behavior::UNKNOWN, String::as_str);
                     ui.label(state);
-                    let run = run_text(d, n, &status);
+                    let mut run = run_text(d, n, &status);
+                    if let Some(recipe) = recipe_text(self.recipes.get(n), &status) {
+                        run.push_str(&format!(" · {recipe}"));
+                    }
                     match status.run {
                         RunStatus::Failed => ui.colored_label(ui.visuals().error_fg_color, run),
                         _ => ui.label(run),
@@ -640,6 +654,24 @@ fn owner_title(description: &IoDescription, n: usize) -> String {
 /// The behavior owner `n` is running or last ran, and how it stands:
 /// `exercise: Running`, `exercise: Failed at Open v2: …`,
 /// `cycle: Stopped (stop)`; `—` when nothing has run.
+/// The recipe of a run, and the step it is in: `oxide_etch, step 2 of 3:
+/// Etch` (Goal 9). `None` for a run on no recipe.
+fn recipe_text(
+    recipe: Option<&Option<(String, Vec<String>)>>,
+    status: &OwnerStatus,
+) -> Option<String> {
+    status.recipe?;
+    let (name, steps) = recipe?.as_ref()?;
+    let mut text = name.clone();
+    if let (RunStatus::Running, Some(step)) = (status.run, status.step) {
+        text.push_str(&format!(", step {} of {}", step + 1, status.steps));
+        if let Some(step_name) = steps.get(usize::from(step)) {
+            text.push_str(&format!(": {step_name}"));
+        }
+    }
+    Some(text)
+}
+
 fn run_text(description: &IoDescription, n: usize, status: &OwnerStatus) -> String {
     let Some(owner) = description.owners.get(n) else {
         return String::new();
@@ -2103,5 +2135,35 @@ mod tests {
         h.get_by_label("overridden");
         h.get_by_label("Release").click();
         settle(&mut h, |s| !s.interlocks[o2].overridden);
+    }
+
+    #[test]
+    fn a_system_row_names_the_recipe_and_the_step() {
+        let mut status = OwnerStatus {
+            run: RunStatus::Running,
+            recipe: Some(vc_api::behavior::RecipeKey(3)),
+            step: Some(1),
+            steps: 3,
+            ..OwnerStatus::default()
+        };
+        let recipe = Some((
+            "oxide_etch".to_owned(),
+            vec!["Strike".into(), "Etch".into()],
+        ));
+        assert_eq!(
+            recipe_text(Some(&recipe), &status).as_deref(),
+            Some("oxide_etch, step 2 of 3: Etch")
+        );
+        status.run = RunStatus::Succeeded;
+        assert_eq!(
+            recipe_text(Some(&recipe), &status).as_deref(),
+            Some("oxide_etch")
+        );
+        status.recipe = None;
+        assert_eq!(
+            recipe_text(Some(&recipe), &status),
+            None,
+            "a run on no recipe"
+        );
     }
 }
