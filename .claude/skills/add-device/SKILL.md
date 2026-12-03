@@ -1,6 +1,6 @@
 ---
 name: add-device
-description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8.
+description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9.
 ---
 
 # Adding a device type
@@ -93,6 +93,11 @@ inputs, a value command, a mode output).
   commands), and `DeviceStatus::<Device>` in `is_fault`, `is_alarm`,
   `refusal`, `initial`, and `setpoint`.
 - `DeviceDescription.range` gives a value command's bounds to the screens.
+- `DeviceKind::value_places` (`crates/vc-api/src/interlock.rs`) lists
+  where a recipe parameter can stand in for one of the kind's values:
+  each command that takes a value (`ValuePlace::Command`), and for a
+  reading a condition compares, `ValuePlace::Threshold`. Every value
+  command must be there (step 7 checks it).
 
 ## 3. Device file (`crates/vc-config/src/devices.rs`)
 
@@ -106,6 +111,11 @@ inputs, a value command, a mode output).
   least two cycles). Linear scaling stays in the bus file; check that
   related analog signals share a unit.
 - Add the type to the dispatch in `build` and to the "is not …" message.
+- `ResolvedDevice::value_range` gives, for each place of step 2's
+  `value_places`, the values the device takes there (a full scale, a
+  maximum power, a gauge's span), and `unit` its unit. A recipe
+  parameter read there is limited to that range (D96); a kind that left
+  one out would let a recipe through that the device refuses at run.
 - Tests: the bench file resolves to the expected spec; a table of bad
   files, each saying which key is wrong; the new keys refused on another
   type.
@@ -223,6 +233,13 @@ arrived:
   through `DeviceStatus::is_fault` from step 2.
 - The Behaviors tab's pickers (`apps/vc-operator/src/edit_panel.rs`) read
   the same lists.
+- Its values reach recipes (Goal 9) through `value_places` (step 2) and
+  `value_range` and `unit` (step 3). A tree reads a parameter at one of
+  those places, and the device's range narrows the parameter's limits:
+  nothing in the recipe code (`vc-config/src/recipes.rs`, the gateway,
+  the Recipe tab) names a kind. A recipe's limits are process
+  correctness, not a safety function: the device and its interlocks
+  still check every command.
 
 Check it:
 
@@ -234,9 +251,19 @@ Check it:
   no device of the kind is in the demo tool (step 9). If the kind is not
   going into the demo tool, add one in the test on a spare signal, as it
   does for the two-position device.
+- `every_value_of_every_kind_reaches_a_recipe_with_its_devices_range`,
+  in the same file, binds a recipe parameter at each of a demo device's
+  value places and checks that its range is the device's, and that a
+  recipe value above it is refused naming the device. It fails if a
+  value command is missing from `value_places` or a place has no
+  `value_range`. A kind with a value place must be in the demo tool, and
+  in the list at the end of the test.
 - On screen (the user looks, step 12): in the Behaviors tab, a draft of
   the device's system gets a `command` node; the device, each command,
-  and each `until` state are in its pickers, and Save is accepted.
+  and each `until` state are in its pickers, and Save is accepted. For a
+  kind with a value place, in a behavior with a recipe shape, the value
+  field also offers the shape's parameters, and the Recipe tab shows the
+  device's range beside the parameter.
 
 Add the kind to a bench behavior:
 

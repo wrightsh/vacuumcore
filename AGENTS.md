@@ -56,6 +56,9 @@ These apply to everything that runs inside the cyclic task.
   behavior's commands go through the interlocks as a person's do. All off
   and a lost bus stop every behavior and put every system in Manual; after
   a restart no behavior is running and every system is in Manual (D75).
+- Recipe limits are process correctness, not a safety function, and are
+  never documented as one. A value inside its limits still goes through
+  the device and its interlocks like any command.
 
 ## Code conventions
 
@@ -124,13 +127,39 @@ Decisions D72 to D86 hold the reasons; the design is in
   An unknown key is an error, naming the owner, the behavior, the node,
   and the key. Node positions on the canvas are never saved (D78).
 
+## Recipes
+
+Decisions D96 to D106 hold the reasons; the design is in
+`docs/goals/goal-09-recipe-editor.md`.
+
+- A recipe never names a device (D96). A behavior's tree binds a
+  parameter to a device, and the device's range reaches the recipe's
+  check through `DeviceKind::value_places` and `value_range`. Nothing in
+  the recipe code names a device kind; a new kind follows the add-device
+  skill, step 7.
+- A recipe reaches the cyclic task only as a fixed `RecipeTable` on the
+  load ring, made and freed outside it. Reading a value in a tick is an
+  array index; keep it so.
+- Recipes are saved only through the gateway's recipe library
+  (`Gateway::edit_recipe`), which checks and writes the file. A start
+  reads the file again and checks it (`Gateway::start_recipe`). No other
+  code writes recipe files, except the demo's own written into an empty
+  folder at its first start.
+- Recipe files are JSON, one per recipe, named after it. An unknown key
+  is an error; an invalid recipe is listed with every problem by step and
+  parameter, never stops startup, and cannot be started. Nothing is
+  clamped or filled in silently: a value a person has not seen saved does
+  not run (D99).
+- The shape is part of the behavior file and is saved with the behavior,
+  at Admin. The Behaviors tab shows it and keeps it through a save.
+
 ## Layout
 
 ```
 apps/        binaries
 crates/      libraries
 catalog/     terminal type descriptions (data)
-configs/     bus, device, layout, and behavior files
+configs/     bus, device, layout, behavior, and recipe files
 xtask/       CI and developer tasks
 docs/        architecture, goals, setup, decisions
 ```

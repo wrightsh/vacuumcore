@@ -1248,3 +1248,105 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
         );
     }
 }
+
+/// A kind's values reach recipes from the tables it already fills (Goal 9
+/// step 9.9, the add-device skill): every command that takes a value is
+/// in `DeviceKind::value_places`, and a recipe parameter bound there
+/// takes the device's `value_range` as its range, so a recipe value
+/// outside it is refused and names the device. Run over every demo-tool
+/// device that takes a value, with no recipe code naming a kind.
+#[test]
+fn every_value_of_every_kind_reaches_a_recipe_with_its_devices_range() {
+    use vc_api::ValuePlace;
+    let catalogue = Catalogue::builtin().expect("built-in catalogue");
+    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).expect("demo bus");
+    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).expect("demo devices");
+    let mut seen = [false; 6];
+    for d in &devices.devices {
+        let kind = d.kind();
+        let places = kind.value_places();
+        // Every value command has its place.
+        for command in kind.commands().iter().filter(|c| c.value().is_some()) {
+            assert!(
+                places.iter().any(|p| p.same(ValuePlace::Command(*command))),
+                "{kind:?}: {command:?} is not in value_places"
+            );
+        }
+        for place in places {
+            seen[kind_index(kind)] = true;
+            let (lo, hi) = d
+                .value_range(*place)
+                .unwrap_or_else(|| panic!("{}: no value_range for {place:?}", d.name));
+            let system = d.system.clone().expect("every demo device has a system");
+            let short = d.name.as_str();
+            let node = match place {
+                ValuePlace::Command(command) => {
+                    let id = vc_api::registry::device_command_id(kind, *command)
+                        .expect("a registry id")
+                        .as_str();
+                    format!(
+                        r#"{{ "kind": "command", "commands": [ {{ "device": "{short}",
+                            "command": "{id}", "value": {{ "param": "v" }} }} ] }}"#
+                    )
+                }
+                ValuePlace::Threshold => format!(
+                    r#"{{ "kind": "wait_until", "timeout_ms": 1000, "conditions": [
+                        {{ "device": "{short}", "below": {{ "param": "v" }} }} ] }}"#
+                ),
+            };
+            let unit = d
+                .unit()
+                .map_or(String::new(), |u| format!(r#""unit": "{u}","#));
+            let file = format!(
+                r#"{{ "states": [], "behaviors": [ {{ "name": "t", "recipe": {{ "step": [
+                    {{ "name": "v", "type": "float", {unit} "min": -1e12, "max": 1e12,
+                       "default": {lo} }} ] }},
+                    "root": {{ "kind": "steps", "children": [ {node} ] }} }} ] }}"#
+            );
+            let sources = [BehaviorSource {
+                owner: &system,
+                file: "t.json",
+                text: &file,
+            }];
+            let all = resolve_behaviors(&sources, &devices, &bus)
+                .unwrap_or_else(|e| panic!("{} {place:?}: {e}", d.name));
+            let (_, _, shape) =
+                vc_config::recipe_behavior(&all, &format!("{system}.t")).expect("a shape");
+            let range = shape.param("v").and_then(|p| p.range);
+            assert_eq!(
+                range,
+                Some((f64::from(lo), f64::from(hi))),
+                "{} {place:?}: the device's range",
+                d.name
+            );
+            let recipe = |v: f64| {
+                vc_config::parse_recipe(&format!(
+                    r#"{{ "for": "{system}.t", "steps": [ {{ "name": "S", "v": {v} }} ] }}"#
+                ))
+                .expect("parses")
+            };
+            assert!(
+                vc_config::check_recipe(&recipe(f64::from(hi)), &all).is_ok(),
+                "{} {place:?}: the top of the range is taken",
+                d.name
+            );
+            let refused = vc_config::check_recipe(&recipe(f64::from(hi) * 2.0 + 1.0), &all)
+                .expect_err("above the device's range");
+            let text = vc_config::problems_text(&refused);
+            assert!(
+                text.contains(&format!("what `{}` takes", d.full_name())),
+                "{} {place:?}: {text}",
+                d.name
+            );
+        }
+    }
+    // Each kind that takes a value is in the demo tool.
+    for (kind, n) in [
+        (vc_api::DeviceKind::Gauge, 2),
+        (vc_api::DeviceKind::Mfc, 3),
+        (vc_api::DeviceKind::RfGenerator, 5),
+    ] {
+        assert!(seen[n], "{kind:?} has a value place but no demo device");
+        assert_eq!(kind_index(kind), n);
+    }
+}

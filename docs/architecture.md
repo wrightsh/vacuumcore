@@ -181,19 +181,39 @@ rules: no allocation, no blocking, bounded work per tick. Long actions
 measure time in bus time, like devices. Every running tree is ticked every
 cycle.
 
-## Recipes (planned, Goal 9)
+## Recipes (Goal 9)
 
-A recipe gives a system behavior its values (D96 to D102). The behavior
-declares the shape: run parameters and step parameters with types,
-limits, and defaults. A tree reads a parameter where it had a constant,
-and a `steps` node runs its child once per step. A recipe is one JSON
-file for one behavior, chosen at the start. It never names a device: the
-tree does, and a device's range reaches the recipe's check through that
-binding. Outside the cyclic task a recipe is checked and compiled to a
-fixed table, which reaches the system's recipe slot on the load ring as
-a tree does. The tool passes a recipe to a system behavior without
-reading it. Recipe limits are process correctness, not a safety
-function.
+A recipe gives a system behavior its values (D96 to D106).
+
+- **The shape** is declared by the behavior, in its behavior file: run
+  parameters, with one value for the run, and step parameters, with one
+  per step, each a `float`, a `time`, or a `choice`, with limits and a
+  default (D97, D98). It is saved with the behavior, at Admin.
+- **A tree reads a parameter** where it had a number (a command's value,
+  a gauge threshold, a wait, a timeout), and a `param` condition picks a
+  branch by a choice. A `steps` node runs its child once per step.
+- **A recipe never names a device** (D96). The tree does, and through
+  that binding the device's range (`value_range` of each
+  `DeviceKind::value_places`) narrows the parameter's limits. A recipe
+  value outside the narrower range is refused, naming the device.
+- **Files.** One JSON file per recipe in a recipe folder (`--recipes`,
+  the setting in Settings, or the default; D99, D105), kept by
+  `vc-gateway`'s recipe library. Each is checked when the folder is
+  read, after a behavior save, when opened, when saved, and when
+  started; an invalid one is listed, marked, and cannot be started.
+- **At the start** the gateway reads the file again, checks it, compiles
+  it to a fixed `RecipeTable`, and loads it into the system's recipe
+  slot on the load ring, as a tree; the start follows once the slot holds
+  it. The slot is not changed while a behavior that needs a recipe runs,
+  or while the tool runs one that passes its recipe to that system. In
+  the cyclic task a value is an array index; nothing allocates.
+- **The tool** is started on a recipe for the system behavior its `run`
+  node names and hands it on without reading it (D97).
+- **The log** has the start with the recipe's name, a hash of its file,
+  and every value it runs with, and an entry as each step begins (D101).
+
+Recipe limits are process correctness, not a safety function: every
+command still goes through the device and its interlocks.
 
 ## Workspace
 
@@ -213,12 +233,14 @@ crates/
   vc-api/          command and snapshot types shared with UIs (Goal 1, grows each goal)
                    + the command registry                     (Goal 5)
   vc-gateway/      sessions, access levels, command log       (Goal 5)
+                   + the behavior and recipe libraries        (Goals 7, 9)
   vc-device/       device state machines, no I/O              (Goal 3)
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)
   vc-system/       systems and the tool at run time           (Goal 7)
 configs/
-  demo-tool/       the demo tool: bus, devices, layout, behaviors/
+  demo-tool/       the demo tool: bus, devices, layout, behaviors/,
+                   recipes/                                   (Goal 9)
   bench-*.toml     the bench's bus and device files
   bench-behaviors/ the bench system's behaviors              (Goal 7)
 xtask/             cargo xtask ci
@@ -228,12 +250,14 @@ xtask/             cargo xtask ci
 
 `vc-bench` is a bench and diagnostic tool: it shows raw I/O and, from Goal
 3, a plain list of devices; from Goal 7, a row per system with its mode,
-state, and behavior, and Start and Stop, but no tree canvas. `vc-operator` (Goal 4) is the operator
+state, and behavior, and Start and Stop, but no tree canvas; from Goal 9,
+the recipe and step a system runs, though it starts no recipe. `vc-operator` (Goal 4) is the operator
 application: Run, Manual, Behaviors (Goal 7), Recipe, Alarms, Datalog, and
 Maintenance tabs, with the Manual tab a graphic of the tool and the
 Behaviors tab a graphic of each behavior tree, watched as it runs and
-edited in place (D84, D85). Recipe is filled by Goal 9
-and Run by Goal 10 (D71). It is drawn entirely from a theme (D30): code names
+edited in place (D84, D85). The Recipe tab (Goal 9) lists the recipes and
+edits one as a table of run parameters and a table of steps (D105); Run
+is filled by Goal 10 (D71). It is drawn entirely from a theme (D30): code names
 semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 12 and
 both use only the command queue and snapshot types from `vc-api`. In Goal 12
 that boundary moves onto a socket, the cyclic task moves into
