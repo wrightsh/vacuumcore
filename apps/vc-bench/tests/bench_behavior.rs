@@ -1,6 +1,7 @@
 //! A behavior on the bench (Goal 7 step 7.10): the bench as a small tool
 //! (`configs/bench-tool-devices.toml` on `configs/bench-mfc.toml`) runs the
-//! behaviors of `configs/bench-behaviors/bench.json`.
+//! behaviors of `configs/bench-behaviors/bench.json`, and from Goal 9 step
+//! 9.10 its recipe behavior on `configs/bench-recipes/flow_steps.json`.
 //!
 //! On the simulator it runs with every `cargo test`. On the real bus it is
 //! ignored by default; run it on the target with the bench wiring of Goal 4
@@ -13,6 +14,9 @@
 //!     -- --ignored --test-threads 1 --nocapture
 //! ```
 //!
+//! With `VC_BENCH_BUS=<bus file>`, it uses that bus file in place of
+//! `configs/bench-mfc.toml`, for a rail that differs from it.
+//!
 //! v2 has no switches and takes its travel time, so nothing has to be
 //! played while a behavior runs; v1's closed switch is held on so v1 does
 //! not fault, which would fail every behavior of the system (D76).
@@ -22,11 +26,14 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, OwnerStatus, RunStatus};
+use vc_api::behavior::{
+    BehaviorAction, BehaviorId, Load, Mode, Owner, OwnerStatus, RecipeEntry, RecipeKey, RunStatus,
+};
 use vc_api::{Command, CycleStats, DeviceStatus, OutputMode, SignalId, Snapshot};
 use vc_config::{
-    BENCH_BEHAVIORS, BENCH_MFC_CONFIG, BENCH_TOOL_DEVICES, BehaviorSource, Catalogue,
-    ResolvedBehaviors, ResolvedBus, ResolvedDevices, resolve, resolve_behaviors, resolve_devices,
+    BENCH_BEHAVIORS, BENCH_MFC_CONFIG, BENCH_RECIPES, BENCH_TOOL_DEVICES, BehaviorSource,
+    Catalogue, ResolvedBehaviors, ResolvedBus, ResolvedDevices, resolve, resolve_behaviors,
+    resolve_devices,
 };
 use vc_device::{MfcState, TurboState, ValveState};
 use vc_io::{IoBackend, describe_tool};
@@ -45,7 +52,15 @@ struct Tool {
 
 fn tool() -> Tool {
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
-    let bus = resolve("bench-mfc.toml", BENCH_MFC_CONFIG, &catalogue).expect("bus file");
+    // `VC_BENCH_BUS` names another bus file for a rail that differs from
+    // configs/bench-mfc.toml, such as one with a terminal taken out.
+    let bus = match std::env::var("VC_BENCH_BUS") {
+        Ok(path) => {
+            let text = std::fs::read_to_string(&path).expect("VC_BENCH_BUS");
+            resolve(&path, &text, &catalogue).expect("bus file")
+        }
+        Err(_) => resolve("bench-mfc.toml", BENCH_MFC_CONFIG, &catalogue).expect("bus file"),
+    };
     let devices =
         resolve_devices("bench-tool-devices.toml", BENCH_TOOL_DEVICES, &bus).expect("devices");
     let sources: Vec<BehaviorSource<'_>> = BENCH_BEHAVIORS
@@ -196,6 +211,10 @@ impl<B: IoBackend> Rig<B> {
     }
 
     fn behavior(&mut self, name: &str, action: BehaviorAction) {
+        self.behavior_on(name, action, None);
+    }
+
+    fn behavior_on(&mut self, name: &str, action: BehaviorAction, recipe: Option<RecipeKey>) {
         let n = self.tool.behaviors.owners[BENCH_STATUS]
             .behaviors
             .iter()
@@ -205,8 +224,32 @@ impl<B: IoBackend> Rig<B> {
             owner: BENCH,
             behavior: BehaviorId(u8::try_from(n).unwrap()),
             action,
-            recipe: None,
+            recipe,
         }]);
+    }
+
+    /// Check recipe `name` of the bench's and load it into the bench's
+    /// slot under `key`, as the gateway does before a start.
+    fn load_recipe(&mut self, name: &str, key: RecipeKey) {
+        let text = BENCH_RECIPES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .expect("a bench recipe")
+            .1;
+        let def = vc_config::parse_recipe(text).expect("parses");
+        let checked = vc_config::check_recipe(&def, &self.tool.behaviors).expect("valid");
+        let mut load = Load {
+            version: 1,
+            entries: Vec::new(),
+            states: Vec::new(),
+            recipes: vec![RecipeEntry {
+                system: 0,
+                table: checked.table(key),
+            }],
+            result: None,
+        };
+        self.task.load(&mut load);
+        assert_eq!(load.result, Some(Ok(())));
     }
 }
 
@@ -282,6 +325,51 @@ fn run_the_bench_behaviors<B: IoBackend>(rig: &mut Rig<B>) {
     assert_eq!(rig.state(), "stopped");
     assert!(!rig.snap.is_on(v2_out));
     assert_eq!(rig.mfc().state, MfcState::Idle);
+
+    // A recipe (Goal 9): flow_steps' three steps, 100, 200, and 50 sccm,
+    // v2 open, closed, open, round to the first again; then Stop, and
+    // rest.
+    rig.load_recipe("flow_steps", RecipeKey(1));
+    rig.behavior_on("recipe", BehaviorAction::Start, Some(RecipeKey(1)));
+    assert_eq!(rig.bench().run, RunStatus::Running, "{:?}", rig.bench());
+    // Each step as its wait runs: its flow controlling, v2 moved.
+    let wait = rig.tool.behaviors.owners[BENCH_STATUS]
+        .behaviors
+        .iter()
+        .find(|b| b.name == "recipe")
+        .and_then(|b| b.titles.iter().position(|t| t == "Step time"))
+        .expect("the step's wait");
+    let mut seen: Vec<(u8, f32, bool)> = Vec::new();
+    rig.wait_for(Duration::from_secs(20), "a round and the next", |r| {
+        let s = r.bench();
+        if let Some(step) = s.step
+            && s.nodes[wait] == vc_bt::NodeStatus::Running
+            && seen.last().map(|x| x.0) != Some(step)
+        {
+            seen.push((step, r.mfc().setpoint, r.snap.is_on(v2_out)));
+        }
+        seen.len() >= 4
+    });
+    assert_eq!(rig.state(), "running_recipe");
+    assert_eq!(rig.bench().recipe, Some(RecipeKey(1)));
+    assert_eq!(rig.bench().steps, 3);
+    assert_eq!(
+        seen,
+        [
+            (0, 100.0, true),
+            (1, 200.0, false),
+            (2, 50.0, true),
+            (0, 100.0, true)
+        ],
+        "each step's flow and v2, and round again"
+    );
+    rig.behavior("recipe", BehaviorAction::Stop);
+    assert_eq!(rig.bench().run, RunStatus::Stopped);
+    rig.behavior("rest", BehaviorAction::Start);
+    rig.wait_for(Duration::from_secs(10), "rest after the recipe", |r| {
+        r.bench().run != RunStatus::Running
+    });
+    assert_eq!(rig.bench().run, RunStatus::Succeeded, "{:?}", rig.bench());
 
     // Spin: the turbo's at-speed input is played from relay.ch2 once the
     // behavior has started it, and released once it is stopping.

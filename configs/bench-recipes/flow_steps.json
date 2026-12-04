@@ -1,0 +1,7 @@
+{ "for": "bench.recipe",
+  "title": "Flow steps",
+  "note": "Three steps through the MFC loopback, v2 open, closed, open; repeated until stopped.",
+  "steps": [
+    { "name": "Low", "flow": 100, "time": 1, "v2": "open" },
+    { "name": "High", "flow": 200, "time": 1, "v2": "closed" },
+    { "name": "Settle", "flow": 50, "time": 1, "v2": "open" } ] }

@@ -83,6 +83,12 @@ pub const BENCH_BEHAVIORS: [(&str, &str); 1] = [(
     include_str!("../../../configs/bench-behaviors/bench.json"),
 )];
 
+/// The bench system's recipes (Goal 9), as `(name, text)`.
+pub const BENCH_RECIPES: [(&str, &str); 1] = [(
+    "flow_steps",
+    include_str!("../../../configs/bench-recipes/flow_steps.json"),
+)];
+
 /// The demo tool, which runs on the simulator with no other files.
 pub const DEMO_BUS: &str = include_str!("../../../configs/demo-tool/bus.toml");
 pub const DEMO_DEVICES: &str = include_str!("../../../configs/demo-tool/devices.toml");

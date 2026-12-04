@@ -1,5 +1,5 @@
 {
-  "states": ["stopped", "exercising", "cycling", "spinning"],
+  "states": ["stopped", "exercising", "cycling", "spinning", "running_recipe"],
   "behaviors": [
     {
       "name": "exercise",
@@ -94,6 +94,67 @@
             ],
             "timeout_ms": 5000 },
           { "kind": "set_state", "state": "stopped" }
+        ]
+      }
+    },
+    {
+      "name": "recipe",
+      "title": "Recipe, repeating",
+      "recipe": {
+        "step": [
+          { "name": "flow", "title": "Flow", "type": "float", "unit": "sccm",
+            "min": 10, "max": 500, "default": 100 },
+          { "name": "time", "title": "Step time", "type": "time",
+            "min": 0.1, "max": 60, "default": 1 },
+          { "name": "v2", "title": "v2", "type": "choice",
+            "options": [ { "name": "open", "title": "Open" },
+                         { "name": "closed", "title": "Closed" } ],
+            "default": "open" }
+        ]
+      },
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "running_recipe" },
+          { "kind": "repeat", "forever": true,
+            "children": [
+              { "kind": "steps", "title": "Recipe steps",
+                "children": [
+                  { "kind": "sequence", "title": "One step",
+                    "children": [
+                      { "kind": "selector", "title": "v2",
+                        "children": [
+                          { "kind": "sequence",
+                            "children": [
+                              { "kind": "check", "title": "Open?",
+                                "conditions": [ { "param": "v2", "is": "open" } ] },
+                              { "kind": "command", "title": "Open v2",
+                                "commands": [
+                                  { "device": "v2", "command": "valve.open", "until": "open" }
+                                ],
+                                "timeout_ms": 2000 }
+                            ] },
+                          { "kind": "sequence",
+                            "children": [
+                              { "kind": "check", "title": "Closed?",
+                                "conditions": [ { "param": "v2", "is": "closed" } ] },
+                              { "kind": "command", "title": "Close v2",
+                                "commands": [
+                                  { "device": "v2", "command": "valve.close", "until": "closed" }
+                                ],
+                                "timeout_ms": 2000 }
+                            ] }
+                        ] },
+                      { "kind": "command", "title": "Set flow",
+                        "commands": [
+                          { "device": "mfc1", "command": "mfc.set_flow",
+                            "value": { "param": "flow" }, "until": "controlling" }
+                        ],
+                        "timeout_ms": 5000 },
+                      { "kind": "wait", "title": "Step time", "ms": { "param": "time" } }
+                    ] }
+                ] }
+            ] }
         ]
       }
     }

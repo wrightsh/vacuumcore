@@ -24,6 +24,7 @@ vc-panel.workspace = true
 vc-rt.workspace = true
 
 [dev-dependencies]
+vc-bt.workspace = true
 vc-device.workspace = true
 
 [lints]

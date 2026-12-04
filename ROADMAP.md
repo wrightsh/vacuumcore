@@ -114,8 +114,8 @@ behavior trees; devices run state machines.
   D104), 9.3 (shapes and parameters in behavior files), 9.4 (the
   recipe in the cyclic task), 9.5 (recipe files and the gateway), 9.6
   (tool behaviors with a recipe), 9.7 (the Recipe tab), 9.8 (the
-  Behaviors tab and the demo), and 9.9 (documents and the add-device
-  skill) done; 9.10, on the target, next.
+  Behaviors tab and the demo), 9.9 (documents and the add-device
+  skill), and 9.10 (on the target) done.
   Fills the Recipe tab. A system behavior declares the shape of its
   recipe: run parameters and step parameters, each with a type (a
   number, a time, a choice), limits, and a default. A tree reads a
