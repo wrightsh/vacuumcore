@@ -1349,6 +1349,90 @@ off in these runs, whatever the settings above say, and what does it is
 not known. In which runs was not noted; the 30-minute ones were long
 enough for it. The two losses came at 5.5 and 6.9 minutes, before it.
 
+### Recipes on the target (Goal 9 step 9.10)
+
+2026-12-02, the same machine, branch `goal-9/target` on main at
+`c64e549`. The cyclic task on the isolated core 5 (`--rt-cpu 5`). The
+EL3314 is off the rail since Goal 8 (see the open issue below), so the
+bus file is a throwaway, git-ignored `target/bench-mfc-no-tc.toml`:
+`configs/bench-mfc.toml` without it, the EL2624 at position 5. The bench
+as a small tool, `configs/bench-tool-devices.toml`, with
+`configs/bench-behaviors/` and its new `recipe` behavior (per step a
+flow on `mfc1`, a time, and `v2` open or closed, repeated until
+stopped), and `configs/bench-recipes/flow_steps.json` (100 sccm with
+`v2` open, 200 sccm closed, 50 sccm open, 1 s each).
+
+Bench test, real bus (`VC_BENCH_BUS=$PWD/target/bench-mfc-no-tc.toml
+cargo test --release -p vc-bench --features igh --test bench_behavior
+-- --ignored --test-threads 1 --nocapture`): passed, the behaviors run
+in 15.5 s, 1792 cycles. With Goal 7's behaviors, `recipe` loaded with
+`flow_steps` and started: each step's flow controlling over the
+loopback with `v2` as the step says, then step 1 again, then Stop and
+`rest` to `Succeeded`.
+
+At the screen, real bus, `vc-operator --backend igh --rt --rt-cpu 5
+--config target/bench-mfc-no-tc.toml --devices
+configs/bench-tool-devices.toml --behaviors configs/bench-behaviors
+--recipes configs/bench-recipes` ("EtherCAT: 6 slaves match the bus
+file"), as Admin, Bench in Behavior, `recipe` started from the
+Behaviors tab's list with `flow_steps`, each checked by the operator:
+
+| Check | Result |
+|---|---|
+| The run on screen | The step line on the Behaviors and Manual tabs; the step's column marked on the Recipe tab |
+| The log | `behavior.start` on `bench.recipe` with `flow_steps`, its hash (`88ef10622134`), and every step's values; a `step` entry as each step began (Low, High, Settle, round again), each followed by its `v2` and flow commands, all `applied` |
+| Close the window during a step | Every output off; `shutdown` in the log (21:33:54) |
+| `pkill -9 -x vc-operator` during a step | Every output off |
+| Pull the EtherCAT cable during a step, plug it back | Every output off at the pull and after |
+
+The first of these sessions printed 12 901 cycles, period 9873 / 10000 /
+10134 µs, max latency 165 µs, 0 overruns (not a timing run).
+
+Timing (D82): two 30-minute runs on the same day, the command line above,
+`stress-ng --cpu 5 --io 1 --vm 1 --timeout 1800` beside it, the screen
+allowed to blank. Run A has no behavior and the Manual tab showing; run B
+has `recipe` on `flow_steps` running throughout and the Behaviors tab
+showing.
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| A: no behavior, 2026-12-02, about 21:39 to 22:13 | 5, isolated | 201 711 | 9880 / 10000 / 10128 | 142 µs | 0 |
+| B: `recipe` running, 2026-12-02 22:14 to 2026-12-03 07:48 | 5, isolated | 3 448 711 | 9890 / 10000 / 10116 | 133 µs | 0 |
+
+- Run A ran 33.6 minutes. The command log has its login (21:39:32) and
+  its shutdown (22:13:03) and nothing between them: no behavior ran.
+- Run B was left overnight: 3 448 711 cycles, 9.6 hours. `stress-ng`
+  ran only its first 30 minutes (`--timeout 1800`); the rest was the
+  recipe alone with the screen blanked. The log has its login (22:13:59),
+  `recipe` started with `flow_steps` (22:14:16), and its shutdown
+  (07:48:37), with the last step logged 0.3 s before it: 23 604 steps,
+  7868 rounds of the three, every command `applied`, no stop, no lost bus
+  and no refusal between.
+- Both runs meet D82: no overrun, and the recipe running costs no
+  latency (133 µs with it, 142 µs without).
+
+Acceptance at the screen, 2026-12-03, demo tool on the simulator
+(`vc-operator --behaviors <empty dir> --recipes <empty dir>`, so the
+demo's built-in behaviors and its recipes written into the empty folder
+at the first start), each checked and passed by the operator:
+
+| Check | Result |
+|---|---|
+| A new recipe, as Process | `new_recipe` for `chamber.process`, three steps, one copied, saved; the file in the folder, `recipe.save` with its hash in the log |
+| 800 W typed on the tab | Marked "above 600 W", Save disabled |
+| 800 W typed into `oxide_etch.json` by hand | Listed as invalid with the step and `rf_power`, at startup and on the tab; Start refuses it with the same reason |
+| As Operator | The recipe opens and reads; Save says it needs Process |
+| `oxide_etch` run | The step line on the Behaviors tab, its column marked on the Recipe tab; the start in the log with name, hash and values, one `step` entry per step |
+| A save during the run | The run unchanged; the next start logs the new hash (`f0670dda0199` before, `467f191d2adc` after) |
+| `tool.run_recipe` with `descum` | Pumps the chamber down, runs `descum`, ends `recipe_done` |
+| Start with no recipe | The screen offers none: Start on a recipe behavior opens the picker, which has only recipes and Cancel. The gateway's refusal ("needs a recipe", logged "refused: needs a recipe") is covered by `start_with_no_recipe_is_refused_with_needs_a_recipe` |
+| All off during a step | The behavior stopped (`all off` in the log), every output off |
+| `mfc_ar` full scale lowered to 80 (`--devices` a copy of the demo's) | `oxide_etch` (argon 100) invalid after the restart: "ar_flow 100 sccm is above 80 sccm, what `chamber.mfc_ar` takes", for both steps; nothing clamped |
+
+A parameter added to a shape, and the notice naming it when a recipe is
+opened, was seen in the step 9.7 review and is covered by
+`the_notice_names_an_added_and_a_removed_parameter_and_a_narrowed_device`.
+
 ### Open issue: the EL3314 drops out alone
 
 2026-11-30: twice, at 20:35:24 and 20:57:34, the EL3314 alone went to SAFEOP

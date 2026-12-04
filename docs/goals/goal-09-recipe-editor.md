@@ -1,7 +1,8 @@
 # Goal 9 — Recipe editor
 
 Status: current, started with Goal 8's step 8.8 still open; steps 9.1,
-9.2, 9.2a, 9.3, 9.4, 9.5, 9.6, 9.7, 9.8, and 9.9 done. Written
+9.2, 9.2a, 9.3, 9.4, 9.5, 9.6, 9.7, 9.8, 9.9, and 9.10 done (every
+step; the goal is met, with Goal 8's 8.8 still open). Written
 2026-12-01 (D96 to D102; D103 after it), from the user's description of how recipes are
 to work. The design was gone through with the user the same day; the
 table under "Settled in step 9.1" says which decision holds each choice.
@@ -702,8 +703,20 @@ that a recipe value outside the new device's range is refused.
   which binds a recipe parameter at each value place of every demo
   device and checks the range and the refusal naming the device.
   `cargo xtask ci` passes.
-- [ ] **9.10 On the target.** The bench's recipe behavior; the
+- [x] **9.10 On the target.** The bench's recipe behavior; the
   acceptance criteria; timing.
+  *Result (2026-12-03):* the bench has a `recipe` behavior (per step a
+  flow on `mfc1`, a time, and `v2` open or closed, repeated until
+  stopped; state `running_recipe`) and `configs/bench-recipes/flow_steps.json`
+  (`vc_config::BENCH_RECIPES`); the bench test runs it on the real bus
+  and passes. At the screen on the real bus, the run, its log, and
+  closing, `kill -9` and a cable pull during a step each leave every
+  output off. Timing on the isolated core 5 (D82): without a behavior
+  201 711 cycles, max latency 142 µs; with `recipe` running overnight
+  3 448 711 cycles, 133 µs; 0 overruns in both. Every acceptance
+  criterion passed on the simulator demo, the operator checking each.
+  The EL3314 stays off the rail (Goal 8.8), so the bus file was the
+  bench's without it. Details in `docs/target-setup.md`.
 
 ## Acceptance criteria
 

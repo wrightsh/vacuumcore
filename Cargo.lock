@@ -2753,6 +2753,7 @@ dependencies = [
  "anyhow",
  "eframe",
  "vc-api",
+ "vc-bt",
  "vc-config",
  "vc-device",
  "vc-ethercat",

@@ -324,7 +324,7 @@ Add the kind to a bench behavior:
   count against a baseline at every step**, so a loss names its step.
 - Give the user the command; only one program may hold the master
   ("Device or resource busy" means another one does). On the Debian 13
-  bench machine pass `--rt-cpu 2`; plain `--rt` uses core 3.
+  bench machine pass `--rt-cpu 5`, the isolated core; plain `--rt` uses core 3.
 - Ask for what only they can see: meter readings, LEDs, the screen. For a
   device with outputs, a `kill -9` with the outputs on.
 - With the bench file's interlock: the blocked command is disabled with
