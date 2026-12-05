@@ -1,0 +1,559 @@
+# Goal 10 — Run screen
+
+Status: current; step 10.1 done. Written 2026-12-05 (D107 to D113)
+from the user's description of the Run tab. The design was gone through
+with the user the same day; the table under "Settled in step 10.1" says
+which decision holds each choice.
+
+## Outcome
+
+The Run tab is a canvas that an Admin lays out and an Operator runs the
+tool from.
+
+1. **A canvas of objects** on a dot grid like the Manual tab's. Each
+   object has a place and a size in grid cells.
+2. **Edit mode**, for Admin. A ribbon across the top adds objects by
+   type; a panel on the right holds the settings of the selected object.
+   An object is moved by dragging it and resized by dragging an anchor on
+   one of its corners; both snap to the grid's pitch. Place and size can
+   also be typed in the panel.
+3. **Five types of object** in this goal:
+   - a **behavior button**, which starts one behavior. Its text is set
+     by the Admin and is the behavior's own otherwise;
+   - a **recipe button**, which starts one behavior on one fixed recipe;
+   - a **recipe selector**, a button with a drop-down list beside it of
+     the recipes that behavior can run;
+   - a **variable table**, with a row per variable and three columns:
+     a name the Admin types, a setpoint, and a readback, the last two
+     each picked from a list of the devices' readings in engineering
+     units;
+   - a **status line**, which says what the tool or one system is doing:
+     its state, and its run with the recipe, step, and time.
+4. **More types later** cost a ribbon entry, a section of the panel, and
+   a drawing. Moving, resizing, snapping, selecting, and saving are the
+   same code for every type.
+5. **The screen is a file**, saved through the gateway at Admin, checked
+   when it is read and when it is saved.
+6. **Operator starts runs here.** A start from the Run tab is a command
+   of its own in the Goal 5 registry, at Operator, and reaches only what
+   the Admin has put on the screen (D61).
+7. **Ask at run** (D100). The Admin chooses, for each recipe button and
+   recipe selector, where a recipe's asked values are given: in a table
+   on the object itself, always in view (an etch time is the common
+   case), or in a window that opens at the start.
+8. **Stop.** The button of a running behavior becomes Stop.
+
+## Not in this goal
+
+How a running behavior is stopped or aborted, beyond the Stop that
+exists: the user wants this looked at in a later goal, and it is in
+the roadmap's note on what Stop leaves running (D110). A behavior
+that runs when another is stopped, or when an interlock trips (D76, D94;
+both stay on the roadmap). What a step's time counts. More
+than one run screen, or pages of one. Objects that set a device's value (a setpoint typed by the operator;
+the variable table is read only). Raw signals in the variable table:
+the Maintenance tab has them.
+Device icons on the run canvas: the Manual tab has them. Static drawing
+(lines, boxes, labels) on the run canvas. Trends and process data (Goal
+11). Selecting or moving several objects at once. Copying a screen
+between tools. The run screen on `vc-bench`.
+
+Starting a behavior from the Run tab is sequencing, like every start. It
+is not a safety function and is never documented as one (AGENTS.md).
+
+## Design for this goal
+
+### Words
+
+| Word | Meaning |
+|---|---|
+| Run screen | The file: a grid and a list of objects |
+| Object | One thing on the canvas: a type, a place, a size, and its type's settings |
+| Cell | One step of the grid. Places and sizes are whole cells |
+| Run mode | The tab as the operator uses it. Objects act |
+| Edit mode | The tab as the Admin changes it. Objects are selected, never run |
+| Reading | A number a device has, in its engineering unit: a gauge's pressure, an MFC's flow and its flow setpoint, a generator's forward power |
+| Asked value | A recipe cell marked "ask at run" (D100): given by the person who starts the run |
+
+### The run screen file
+
+One JSON file, `run.json`, beside the behaviors directory (in the
+configuration directory, or `/var/lib/vacuumcore/` on the real bus). It
+is JSON and not part of `layout.toml` because the program writes it:
+the layout file is written by hand and read only (D78 has the same
+split for behaviors).
+
+```json
+{ "grid": [48, 27],
+  "objects": [
+    { "type": "button", "at": [2, 2], "size": [8, 3],
+      "behavior": "tool.prepare" },
+    { "type": "recipe_button", "at": [2, 6], "size": [8, 3],
+      "behavior": "tool.run_recipe", "recipe": "descum",
+      "text": "Clean" },
+    { "type": "recipe_select", "at": [2, 10], "size": [16, 6],
+      "behavior": "tool.run_recipe", "asked": "table" },
+    { "type": "variables", "at": [24, 2], "size": [20, 5],
+      "rows": [
+        { "name": "Chamber pressure",
+          "readback": "chamber.g_chamber.pressure" },
+        { "name": "Ar flow", "setpoint": "chamber.mfc_ar.setpoint",
+          "readback": "chamber.mfc_ar.flow" } ] },
+    { "type": "status", "at": [24, 8], "size": [20, 1],
+      "owner": "chamber" }
+  ] }
+```
+
+| Key | | Meaning |
+|---|---|---|
+| `grid` | required | `[columns, rows]`, as in the layout file |
+| `type` | required | `button`, `recipe_button`, `recipe_select`, `variables`, `status` |
+| `at` | required | The cell of the object's top left corner |
+| `size` | required | `[width, height]` in cells, at least the type's minimum |
+| `behavior` | the three buttons | `owner.behavior`: `tool.prepare`, `chamber.vent` |
+| `recipe` | `recipe_button` only | A recipe's name. It must be for that behavior (or the one a tool behavior passes it to) |
+| `text` | the three buttons, optional | The button's text. Absent: the behavior's title, or its name if it has none, so a later retitle is followed |
+| `confirm` | the three buttons, optional | `true`: the start asks "Start …?" first |
+| `asked` | the two recipe types, optional | Where asked values are given: `"prompt"`, a window at the start (the default), or `"table"`, a table on the object |
+| `rows` | `variables` only | Each a `name` and an optional `setpoint` and `readback`, at least one of the two. Each is `system.device.reading` |
+| `owner` | `status` only | `tool`, or a system's name |
+
+- No sizes in points and no colours: where a thing is drawn is the
+  file's, how it looks is the theme's (AGENTS.md).
+- Unknown keys are refused, as in every VacuumCore file.
+- **The file is refused** for: an object outside the grid; one smaller
+  than its type's minimum; two objects that overlap; a `button` on a
+  behavior that needs a recipe, or a recipe type on one that takes none.
+- A button on the wrong kind of behavior can also come about under a
+  saved screen, when a behavior's shape is saved with or without a
+  recipe. So on a read it marks the object as below; only a save
+  refuses it.
+- **An object is marked, and the rest of the screen works,** for what
+  can change under it: a behavior that no longer exists, a recipe that
+  is gone or invalid, a reading or an owner the tool no longer has. In run mode it
+  is drawn greyed with the reason and does nothing. This never stops
+  startup, as an invalid recipe does not (D99).
+- No file: the tab says the screen is empty and, for Admin, offers Edit.
+
+### The canvas and its grid
+
+- Drawn as the Manual tab's: `viewport.background`, a dot at each cell
+  in `viewport.grid`, the grid fitted to the space with a margin. The
+  grid code moves out of `manual.rs` to be shared.
+- The dots are drawn in edit mode. Whether run mode keeps them, fainter
+  or not at all, is settled on screen in step 10.5.
+- Text does not scale with the canvas; it is the theme's. So a cell has
+  a smallest size (one line of body text). Below it the canvas scrolls
+  instead of shrinking, and the edit panel says so.
+- Minimums, in cells: a button 3 × 1; a recipe selector 8 × 1; a
+  variable table 9 wide and one row of cells per row of the table, plus
+  the heading; a status line 8 × 1. A recipe type with `"asked":
+  "table"` is at least 8 wide and two cells taller, for one row of the
+  table and its heading.
+- Text that does not fit its object is cut with "…" and given in full on
+  hover. The panel marks it in edit mode.
+
+### The objects
+
+**Behavior button.** Starts its behavior. Its face shows the text; while
+that behavior runs, it reads "Stop" with the text, and the press is
+Stop. Where the run is, is the status line's to say. When the start would be refused the button is
+greyed with the gateway's reason: the level it needs, "chamber is in
+Manual", "tool is running Prepare".
+
+**Recipe button.** The same, on a fixed recipe. The face has the text
+and, smaller, the recipe's title. An invalid recipe greys it with the
+problem.
+
+**Recipe selector.** A button and a drop-down list of the behavior's
+recipes, as the picker on the Behaviors tab lists them: invalid ones
+greyed with the problem. Nothing is chosen at startup and the button
+says "choose a recipe" until one is; the choice is kept until the
+application closes. While its behavior runs the list is locked on the
+recipe that is running.
+
+**Asked values in a table** (`"asked": "table"`, either recipe type).
+Under the button, the object has a table with a row for each asked cell
+of its recipe: the step's name, the parameter's title, the value, and
+its range with the unit ("1 to 3600 s").
+- A value starts at the cell's default. It is typed, applied on Enter
+  and put back on Esc (D105), and checked as the Recipe tab checks it.
+  While any value is out of range it is marked with the reason and the
+  button is greyed with the first problem.
+- The start uses the values in view. A person has seen every one of
+  them, which is what D99 asks.
+- A typed value is kept for the next run, until the recipe is saved
+  again, another recipe is chosen in a selector, or the application
+  closes. Then it is the default again.
+- While the behavior runs the table is locked and shows what the run
+  was started with.
+- A selector's table follows the chosen recipe, so its number of rows
+  changes. The object does not change size: rows that do not fit are
+  reached by scrolling. The table's scroll bar is always drawn, never
+  hidden until the pointer is over it, and the object says how many
+  values there are ("3 asked values"), so that none is out of view
+  unnoticed. With no recipe
+  chosen, or none asked, the table says so.
+- For a recipe button the rows are known when the screen is edited, and
+  the panel marks an object too short to show them all.
+
+**Asked values in a prompt** (`"asked": "prompt"`, the default). The
+start opens a window with the same table, a Start, and a Cancel. Start
+is greyed with the first problem. A recipe with no asked cells opens no
+window.
+
+The same window opens for a start on the Behaviors tab, so every start
+of a recipe with asked cells shows its values first.
+
+Either way the log's `asked` entries carry each value and where it came
+from: `"from": "operator"` for one that was typed, `"from": "default"`
+for one left as it was.
+
+**Variable table.** Read only. Columns Name, Setpoint, Readback; a value
+is drawn with its unit, a pressure as the Manual canvas setting says, an
+empty place as "—".
+- Both lists offer the devices' readings, in engineering units, grouped
+  by system and device. Raw signals are not offered.
+- The Setpoint list puts first what a device is told (an MFC's flow
+  setpoint, a generator's power setpoint); the Readback list what it
+  measures (a gauge's pressure, an MFC's flow, forward and reflected
+  power). Either list has every reading. A reading is a number: a
+  turbo has none (its at-speed is a state, on Manual and in the status
+  line).
+- Each kind lists its readings as data in `vc-api`, beside its command
+  and condition tables, each with a name, a title, a unit, and whether
+  it is a setpoint. Nothing in the run screen code names a kind, and a
+  new kind follows the add-device skill.
+
+**Status line.** For the tool or one system: its name, its state, and
+its run as the Manual tab already draws it (D106): `Run process: Running
+75.2 s · oxide_etch · step 2 of 2: Etch (23.4 / 60 s)`, in the run's
+colour. A system's line also says Manual or Behavior. It has no action.
+On a second row of cells, if it has one, the run goes under the state.
+
+### Starting, stopping, and levels
+
+- **New commands** in the registry: `run.start` and `run.stop`, target a
+  behavior, default **Operator**; `run_screen.save`, target the tool,
+  default **Admin**. `access.toml` raises them like any other, and sets
+  `run.start` per behavior as it sets `behavior.start` (`[behavior."chamber.vent"]`
+  scopes), so one button can need more than another.
+- `run.start` is `behavior.start` with one more check, made in the
+  gateway (D53): the behavior, and for a recipe button the recipe, is on
+  the saved run screen. So putting an object on the screen is how an
+  Admin opens a behavior to Operator, and nothing else is opened.
+  `behavior.start` stays at Service.
+- A start from here goes through `start_recipe` like any other: the file
+  read again, checked, logged with its values (Goal 9).
+- `run.stop` stops the owner of a behavior that is on the screen. It is
+  the Stop of Goal 7: what it leaves running is unchanged (D76).
+- A system behavior's button needs its system in Behavior, and says so
+  when it is in Manual. Switching the mode stays `system.set_behavior`,
+  at Service, on the Manual and Behaviors tabs.
+- **Asked values** reach the gateway with the start, from the table or
+  the prompt alike, and are checked there again against the effective
+  range before anything is loaded.
+- The command log's start entry names the tab, as it does today.
+
+### Edit mode
+
+As a draft on the Behaviors and Recipe tabs (D85):
+
+- Edit is on the tab's top line, greyed with the level it needs for
+  anyone below `run_screen.save`.
+- One draft. The tab reads "Run (editing)". The draft is checked after
+  each change by the code a save uses. Undo and redo.
+- In edit mode nothing on the canvas starts or stops anything. Objects
+  still show live values. All off, in the header, works as always.
+- A behavior that is running keeps running, and a save is allowed during
+  a run: the file is the screen's, and the cyclic task never sees it.
+- Save writes the file through the gateway. Discard asks first if
+  anything changed.
+
+**On the canvas:**
+
+| Action | Does |
+|---|---|
+| Click an object | Selects it. One at a time |
+| Click the canvas, or Esc | Clears the selection |
+| Drag an object | Moves it, by whole cells |
+| Drag a corner anchor | Resizes it from that corner; the opposite corner stays |
+| Arrow keys | Move the selection one cell |
+| Shift + arrow keys | Grow or shrink it one cell, from the bottom right |
+| Delete | Removes it |
+| Ctrl+D | A copy, placed in the nearest free space |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+
+- While dragging, an outline shows where the object will land, on whole
+  cells. Where it may not land (outside the grid, on another object,
+  below its minimum) the outline is in the problem colour, and letting
+  go there puts the object back. Nothing is nudged to a place the person
+  did not choose.
+- A drag is one undo step, made when it is let go.
+- The selected object has four corner anchors, a token's size, large
+  enough for a finger.
+
+### The ribbon: rules
+
+1. **Edit mode only.** In run mode the canvas has the whole tab, and the
+   tab's top line has only Edit.
+2. **Three groups, in a fixed order, never rearranged:** Add (one entry
+   per type), Edit (Undo, Redo, Duplicate, Delete), and at the right end
+   Draft (the problem count, Preview, Discard, Save).
+3. **Actions only.** The ribbon holds what acts on the canvas or the
+   draft. Every setting of an object is in the panel. Nothing is in
+   both.
+4. **Nothing is hidden.** An entry that cannot be used now is greyed
+   with the reason on hover: Delete with nothing selected, Recipe button
+   on a tool with no recipe behavior (D61's rule for levels, applied to
+   state). The types are Button, Recipe button, Recipe selector,
+   Variables, and Status, in that order.
+5. **Adding is two clicks.** A click on a type arms it: the entry is
+   highlighted and an outline of the type's default size follows the
+   pointer on the canvas. A click on the canvas places it. Esc, or a
+   second click on the entry, disarms. Dragging the entry onto the
+   canvas does the same in one movement.
+6. **One object per arming.** After a placement the ribbon disarms and
+   the new object is selected, so its settings are in the panel at once.
+7. **A new object is usable at once** (D85): it names the first behavior
+   that suits its type, a table starts with one row, and a status line
+   is the tool's.
+8. **Each entry is an icon and a word.** The word is its accessible
+   label, which is what the tests find it by.
+9. **One row.** With more types than fit, the Add group becomes one
+   "Add" menu; the ribbon does not wrap or scroll.
+10. **Save says why not.** While the draft has a problem, Save is greyed
+    with the first one, and the count beside it lists them all.
+11. **Preview** hides the ribbon and the panel and shows the canvas as
+    run mode will, without leaving the draft or acting on a click.
+
+### The edit panel: rules
+
+1. **Edit mode only, always there, fixed width.** It does not appear and
+   disappear with the selection, so the canvas never changes size during
+   an edit.
+2. **It shows one thing.** The selected object; or, with nothing
+   selected, the screen's own settings (the grid's columns and rows).
+3. **The same order for every type:** the type's name; its content (what
+   only this type has); Placement (X, Y, width, height, in cells);
+   Delete. Placement is the same code for every type, so a new type
+   writes only its content.
+4. **The panel and the canvas are one draft.** A drag changes the
+   numbers as it moves; a typed number moves the object. Either is one
+   undo step.
+5. **Typed values are deliberate** (D85, D105): applied on Enter, put
+   back on Esc or on clicking away. A list or a tick box applies at
+   once.
+6. **Nothing is clamped.** A number that would put the object outside
+   the grid, on another object, or below its minimum is marked with the
+   reason and not applied.
+7. **Lists offer only what fits.** A behavior button's list has no
+   recipe behaviors; a recipe type's list has only those. What exists
+   but cannot be used (an invalid recipe) is listed greyed with its
+   problem, never left out.
+8. **A default is shown as a default.** The text field shows the
+   behavior's title in the secondary colour until something is typed,
+   and clearing it brings the default back. The file keeps no text the
+   Admin did not type.
+9. **Problems are at the top.** An object's problem is marked on the
+   object and written first in its panel.
+10. **Lists of rows** (the variable table's) are edited in the panel:
+    Add row, Remove, Move up, Move down, and each row's name and two
+    lists, each with "none". Picking a reading for a row with no name
+    fills the name in.
+11. **A choice that changes the object's size says so.** Turning
+    "Asked values" from "In a window" to "On the object" needs room for
+    the table: the object grows downward if the cells are free, and
+    otherwise the choice is marked with the reason and not applied.
+12. **The selection outlives an edit.** Undo and redo keep it while the
+    object exists, and drop it when it does not.
+13. **Destructive things ask once, where they lose work:** Discard with
+    changes, and removing a table with rows. Delete of a button does
+    not ask; Undo brings it back.
+
+### Where things live
+
+```
+crates/vc-api           + registry ids run.start, run.stop, run_screen.save;
+                          each kind's readings
+crates/vc-config        + the run screen file: parse, check
+crates/vc-gateway       + the run screen library (read, check a draft, save);
+                          the check behind run.start; asked values with
+                          a start, and "from" in the log
+crates/vc-host          + where run.json is
+apps/vc-operator        + the Run tab: canvas, objects, edit mode, ribbon,
+                          panel, asked values (table and prompt); the
+                          grid shared with Manual
+crates/vc-theme, themes + tokens: the panel's width, the anchor, the
+                          outline, the smallest cell
+configs/demo-tool       + run.json
+docs, AGENTS.md         + a Run screen section; the add-device skill
+```
+
+Nothing is added to the cyclic task. A start from the Run tab is the
+start it already has.
+
+### The demo tool's screen
+
+Prepare, Shut down, and the load lock's Pump down (a system behavior)
+as behavior buttons; "Clean" as a recipe button on `tool.run_recipe`
+with `descum`; a recipe selector on `tool.run_recipe` with its asked
+values in a table, and `oxide_etch`'s Etch time asked; a table of
+chamber pressure, foreline pressure, Ar flow, O2 flow, and RF power
+with their setpoints; a status line each for the tool, the chamber, and
+the load lock.
+
+### Tests
+
+- Run screen files: the demo's loads; one test per refusal above; one
+  per marked object; unknown keys.
+- Gateway: `run.start` on and off the screen, as Operator and as Viewer;
+  a recipe button's recipe; a system behavior with its system in
+  Manual; `run.stop`; `run_screen.save` and its level; `check` and
+  `submit` agree; asked values in and out of range, and their `from`.
+- Draft logic, with no screen: move, resize from each corner, the
+  minimum, the edge of the grid, overlap, duplicate, undo and redo, the
+  selection after each.
+- Application (`egui_kittest`, both themes): as Operator a button starts
+  its behavior and shows the run, and Edit says it needs Admin; as
+  Admin an object of each type is added, moved by drag and by typing,
+  resized, saved, and used; a drop on another object goes back; asked
+  values in the table and in the prompt, each with a value out of
+  range, and the table locked during the run; a selector's table
+  following the recipe chosen, with its scroll bar drawn when rows do
+  not fit; the status line through a run; a button
+  that reads Stop and stops; an object whose behavior was deleted;
+  Preview; "Run (editing)".
+
+## Steps
+
+- [x] **10.1 Decisions and this document.** D107 to D113; ROADMAP.md,
+  AGENTS.md, the README's list, and `docs/architecture.md` follow.
+  *Check:* this document leaves nothing open.
+  *Result (2026-12-05):* settled with the user in four rounds: the
+  asked-values table, Stop, the readings, overlap, the status line, and
+  system behaviors first (rows 1 to 6 below); then how the table keeps
+  a value and scrolls (7 to 9); then the level, the file, and one
+  screen (10 to 12); then the remaining rows as proposed. The dots in
+  run mode are left to be looked at on screen in step 10.5.
+- [x] **10.2 The run screen file.** Parse and check in `vc-config`; the
+  demo's file.
+  *Check:* the file tests.
+  *Result (2026-12-05):* `vc-config::run_screen`: `parse_run_screen`
+  refuses what is wrong in the file itself; `RunScreen::place_problem`
+  is the placement check a draft will share; `check_run_screen` looks
+  names up through a `RunContext` the gateway answers in 10.4, and marks.
+  `configs/demo-tool/run.json` is `DEMO_RUN_SCREEN`. The readings in the
+  tests are listed by hand until 10.3.
+- [x] **10.3 Readings.** Each kind's readings in `vc-api`; the list of
+  variables a client is given.
+  *Check:* a test that every kind's readings are listed and read.
+  *Result (2026-12-05):* `vc_api::Reading` (pressure, setpoint, flow,
+  forward, reflected), `DeviceKind::readings` (setpoints first),
+  `DeviceStatus::reading`, and `IoDescription::variables` / `variable`
+  by `system.device.reading`. Every reading is in the device's own unit,
+  so a reading carries no unit of its own. Tested in `vc-api` (the
+  table) and on the demo in `vc-rt` (every variable listed, found by
+  name, and read); the run screen file tests now take their readings
+  from it. The add-device skill's line for readings is owed in 10.9.
+- [ ] **10.4 The gateway.** The library, the three commands, the check
+  behind `run.start`.
+  *Check:* the gateway tests, with `run.start` raised for one behavior
+  in `access.toml`.
+- [ ] **10.5 Run mode.** The canvas and the five objects, from the
+  demo's file, with no editing; Stop; the dots in run mode.
+  *Check:* the application tests for it; the user runs the demo from the
+  Run tab as Operator.
+- [ ] **10.6 Asked values.** The table on the object, the prompt, and
+  the log.
+  *Check:* its tests; the user starts `oxide_etch` with an asked time
+  both ways.
+- [ ] **10.7 Edit mode: the canvas.** The draft, select, move, resize,
+  snap, undo; tokens.
+  *Check:* the draft tests; the user moves and resizes on screen.
+- [ ] **10.8 Edit mode: the ribbon and the panel.** Adding, the panel
+  for each type, Preview, Save and Discard.
+  *Check:* the application tests; the user builds a screen from empty.
+- [ ] **10.9 Documents and the add-device skill.**
+  *Check:* `cargo xtask ci`.
+- [ ] **10.10 On the target.** A run screen for the bench tool; the
+  acceptance criteria; timing as in D82.
+
+## Acceptance criteria
+
+- On the demo tool, as Operator, Prepare is started from the Run tab and
+  its button shows the run. The same press on the Behaviors tab still
+  says it needs Service.
+- As Operator, a behavior that is not on the run screen cannot be
+  started by any means.
+- "Clean" runs `descum`; the log has the recipe, its hash, and its
+  values. The selector runs `oxide_etch` after it is chosen, and says
+  "choose a recipe" before.
+- With `oxide_etch`'s Etch time asked and the selector set to show
+  asked values on the object, the time is in the selector's table with
+  its range. 4000 s is marked "above 3600 s" and the button is greyed;
+  45 s runs the step for 45 s and is in the log as the operator's. The
+  table is locked during the run.
+- The same recipe from an object set to ask in a window opens the
+  window at the start, and Cancel starts nothing.
+- A running behavior's button reads Stop, and pressing it stops the
+  behavior as Stop on the Behaviors tab does.
+- The chamber's status line shows the state, the recipe, the step, and
+  the step's time through the run.
+- With the load lock in Manual, its Pump down button is greyed and says
+  so.
+- As Admin, from an empty screen: one object of each of the five types
+  is added, a
+  button is dragged and lands on whole cells, a corner is dragged and
+  the opposite corner stays, a width typed in the panel changes the
+  canvas, and after Save and a restart the screen is the same.
+- A button dropped on another goes back where it was.
+- With `descum` deleted, "Clean" is greyed with the reason and the rest
+  of the screen works.
+- The table shows the chamber pressure falling during a pump down, and
+  the argon setpoint and flow during a step.
+- As Viewer everything is visible and each action says what it needs.
+- Two 30-minute timing runs as in D82, with and without the Run tab
+  showing: 0 overruns, and no worse with it.
+
+## Settled in step 10.1
+
+| # | Question | Settled as | Decision |
+|---|---|---|---|
+| 1 | How an operator stops a run | The button of a running behavior becomes Stop, for now. How a running behavior is stopped or aborted is for a later goal | D110 |
+| 2 | What the table's two lists offer | Device readings in engineering units. Not raw signals | D112 |
+| 3 | May objects overlap? | No | D107 |
+| 4 | A status line | Yes, a fifth type | D108 |
+| 5 | Tool behaviors only, or system behaviors too? | Both | D108 |
+| 6 | Where asked values are given | Per object, on the two recipe types: in a table on the object, or in a window at the start | D111 |
+| 7 | Which is the default for asked values | The window. The table is chosen per object | D111 |
+| 8 | A value typed in an asked table, after the run | Kept for the next run, until the recipe is saved, another is chosen, or the application closes | D111 |
+| 9 | A table with more asked values than fit | The object keeps its size and the table scrolls. Its scroll bar is always shown | D111 |
+| 10 | What may Operator start? | Only what is on the run screen, through `run.start`; `behavior.start` stays at Service | D109 |
+| 11 | Where the screen is kept | `run.json`, saved through the gateway, not `layout.toml` | D107 |
+| 12 | One screen, or several pages | One, for now | D107 |
+| 13 | Can one object need more than Operator (a Vent button at Service)? | Yes: `access.toml` sets `run.start` per behavior, as it does `behavior.start` (changed at step 10.2) | D109 |
+| 14 | The button's default text | The behavior's title, or its name when it has none | D108 |
+| 15 | A confirmation before a start | Off, and a tick box per button turns it on | D108 |
+| 16 | The selector's choice after a restart | Not kept: nothing is chosen until a person chooses | D108 |
+| 17 | The dots in run mode | Left to step 10.5, to look at on screen | D107 |
+| 18 | The grid's size and the smallest cell | 48 × 27 by default, set in the panel; the canvas scrolls below one line of text per cell | D107 |
+| 19 | A behavior to run on Stop, or on a trip | Left on the roadmap, with stop and abort | D110 |
+| 20 | How the screen is edited, and the rules for the ribbon and the panel | As this document lists them | D113 |
+| 21 | A turbo's speed in the variable table | None: the turbo has no speed in engineering units, only at-speed, a state. Readings are numbers | D112 |
+| 22 | Asked values for a start on the Behaviors tab | The same window as the Run tab's, not the defaults | D111 |
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Operator can start more than the Admin meant | The check is in the gateway and is the saved file, not what a client draws; a test starts a behavior that is off the screen |
+| The screen looks different on another window size | The grid is fitted as on Manual, text is the theme's, and a smallest cell makes the canvas scroll rather than cut text; Preview shows it |
+| Stop from the Run tab leaves RF and gases on (D76) | Unchanged and said on the roadmap; All off is in the header. To be settled before a real process is run from here |
+| An operator starts the wrong recipe from the selector | The button names the recipe it will start; `confirm` per button |
+| An asked value left from the last run is run again without a look | Accepted by the user: it is in view on the object beside the button, and the log says what ran |
+| An asked value is scrolled out of view in a table | The scroll bar is always shown and the object says how many there are; the panel marks a recipe button too short for its rows |
+| A deleted behavior or recipe breaks the screen | The object is marked and the rest works; the Behaviors and Recipe tabs can later say what the run screen uses |
+| Admin edits the screen while the tool needs an operator | One station, one screen: edit mode has All off and shows live values; Preview and Discard are one click |
+| The editor grows into a drawing program | Five types, one selection, no free drawing; new types only add content to the panel |
+| Readings add code per device kind | They are a table per kind in `vc-api`, as commands and conditions are, with a test that every kind is covered |

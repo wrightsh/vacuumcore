@@ -12,6 +12,8 @@ Read this before changing anything. Then read the current goal document in
   Goal 3, systems in Goal 4 (grouping) and Goal 7 (behavior trees). The
   recipe layer is Goal 9 and the Run tab Goal 10 (D71, D91). In Goal 9
   a recipe never names a device, and no device kind is added (D96, D102).
+  In Goal 10 the run screen sets no device value, has one page, and
+  changes nothing about what Stop does (D107, D110).
 - When a decision changes, update `docs/decisions.md` in the same change.
 
 ## Clean-room rule
@@ -152,6 +154,33 @@ Decisions D96 to D106 hold the reasons; the design is in
   not run (D99).
 - The shape is part of the behavior file and is saved with the behavior,
   at Admin. The Behaviors tab shows it and keeps it through a save.
+
+## The run screen
+
+Decisions D107 to D113 hold the reasons; the design, and the rules for
+the ribbon and the edit panel, are in
+`docs/goals/goal-10-run-screen.md`.
+
+- The run screen is saved only through the gateway (`run_screen.save`,
+  at Admin). No other code writes `run.json`. An unknown key is an
+  error; an object whose behavior, recipe, or reading has gone is
+  marked and never stops startup.
+- A start from the Run tab is `run.start`, and the gateway checks it
+  against the saved run screen, not against what a client draws (D109).
+  Do not lower `behavior.start` to reach the same end.
+- `run.json` holds places and sizes in whole cells. No points, no
+  colours (the theme's), and no positions in a theme.
+- Nothing in the run screen code names a device kind. A kind's readings
+  reach the variable table as data in `vc-api`; a new kind follows the
+  add-device skill.
+- The run screen adds nothing to the cyclic task.
+- In edit mode nothing is clamped or nudged: a place or size that is
+  not allowed is marked with the reason and not applied (D113).
+- A new object type adds a ribbon entry, its section of the edit panel,
+  its drawing, and its check in the file. It does not add its own
+  moving, sizing, or selection code.
+- Starting a behavior from the Run tab is sequencing, not a safety
+  function, and is never documented as one.
 
 ## Layout
 

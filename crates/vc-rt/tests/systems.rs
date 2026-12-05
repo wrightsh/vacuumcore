@@ -2631,3 +2631,58 @@ fn stopping_the_tool_during_a_step_stops_the_recipe_run() {
     assert_eq!(r.owner("tool").run, RunStatus::Stopped);
     assert_eq!(r.load_recipe(Some(table(2, 0, 0.0))).result, Some(Ok(())));
 }
+
+/// Goal 10 step 10.3 (D112): every reading of every device of the demo
+/// tool is listed, by the name the run screen uses, and has a value in
+/// the snapshot; the demo has every kind that has readings.
+#[test]
+fn every_reading_of_the_demo_is_listed_and_read() {
+    let mut r = demo();
+    r.device(&r.full_name("mfc_ar"), DeviceCommand::SetFlow(50.0));
+    r.steps(50);
+    let variables = r.description.variables();
+    for kind in r.description.devices.iter().map(|d| d.kind) {
+        for reading in kind.readings() {
+            assert!(
+                variables.iter().any(|v| v.reading == *reading
+                    && r.description.devices[v.device.index()].kind == kind),
+                "{kind:?} {reading:?} is listed"
+            );
+        }
+    }
+    for kind in [
+        vc_api::DeviceKind::Gauge,
+        vc_api::DeviceKind::Mfc,
+        vc_api::DeviceKind::RfGenerator,
+    ] {
+        assert!(
+            r.description.devices.iter().any(|d| d.kind == kind),
+            "the demo has a {kind:?}"
+        );
+    }
+    for v in &variables {
+        assert_eq!(
+            r.description.variable(&v.name),
+            Some((v.device, v.reading)),
+            "{} is found by its name",
+            v.name
+        );
+        let value = r.snap.devices[v.device.index()].reading(v.reading);
+        assert!(value.is_some(), "{} reads {value:?}", v.name);
+    }
+    let names: Vec<&str> = variables.iter().map(|v| v.name.as_str()).collect();
+    for name in [
+        "chamber.g_chamber.pressure",
+        "chamber.g_fore.pressure",
+        "chamber.mfc_ar.setpoint",
+        "chamber.mfc_ar.flow",
+        "chamber.rf.forward",
+        "loadlock.g_lock.pressure",
+    ] {
+        assert!(names.contains(&name), "{name} in {names:?}");
+    }
+    let ar = r.description.variable("chamber.mfc_ar.setpoint").unwrap();
+    assert_eq!(r.snap.devices[ar.0.index()].reading(ar.1), Some(50.0));
+    assert_eq!(r.description.variable("chamber.tmp.speed"), None);
+    assert_eq!(r.description.variable("chamber.g_chamber.flow"), None);
+}
