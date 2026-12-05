@@ -172,9 +172,16 @@ impl Library {
                     .get(slot)
                     .map(vc_config::ResolvedBehavior::behavior)
             };
+            // A shape whose limits, options, or names changed is a change
+            // too, though the task's tree is the same: its slot is loaded
+            // again, so its version moves and a recipe table compiled
+            // against the old shape is refused at a start (D99).
+            let shape = |o: &vc_config::OwnerBehaviors, slot: usize| {
+                o.behaviors.get(slot).and_then(|b| b.recipe.clone())
+            };
             for slot in 0..old.behaviors.len().max(new.behaviors.len()) {
                 let behavior = compiled(new, slot);
-                if behavior != compiled(old, slot)
+                if (behavior != compiled(old, slot) || shape(new, slot) != shape(old, slot))
                     && let Ok(slot) = u8::try_from(slot)
                 {
                     entries.push(LoadEntry {
