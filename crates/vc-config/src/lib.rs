@@ -18,6 +18,7 @@ mod error;
 mod interlocks;
 mod layout;
 mod recipes;
+mod run_screen;
 mod scale;
 
 pub use behaviors::{
@@ -43,6 +44,10 @@ pub use layout::{Cell, Placement, ResolvedLayout, Shape, SystemLayout, ValueSide
 pub use recipes::{
     Asked, CheckedRecipe, RecipeCell, RecipeDef, RecipeProblem, StepDef, check_recipe,
     parse_recipe, problems_text, recipe_behavior, valid_recipe_name,
+};
+pub use run_screen::{
+    AskedPlace, ButtonDef, DEFAULT_GRID, ObjectKind, ObjectProblem, ObjectType, RunContext,
+    RunObject, RunProblem, RunScreen, VariableRow, check_run_screen, parse_run_screen,
 };
 pub use scale::Scale;
 
@@ -122,6 +127,9 @@ pub const DEMO_RECIPES: [(&str, &str); 2] = [
         include_str!("../../../configs/demo-tool/recipes/descum.json"),
     ),
 ];
+
+/// The demo tool's run screen (Goal 10): used until a `run.json` exists.
+pub const DEMO_RUN_SCREEN: &str = include_str!("../../../configs/demo-tool/run.json");
 
 /// A test fixture, not a demo: the demo tool as it was before Goal 9, with
 /// its gases in a second system, `gasbox` (D102). For tests about two

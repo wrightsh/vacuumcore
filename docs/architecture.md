@@ -215,6 +215,26 @@ A recipe gives a system behavior its values (D96 to D106).
 Recipe limits are process correctness, not a safety function: every
 command still goes through the device and its interlocks.
 
+## The run screen (Goal 10, planned)
+
+The Run tab is a canvas an Admin lays out and an Operator runs the tool
+from (D107 to D113). This is the design of step 10.1; nothing is built
+yet.
+
+- **The screen** is one file, `run.json`: a grid and a list of objects,
+  each with a type, a place, and a size in whole cells. It is kept by
+  `vc-gateway` and saved at Admin (`run_screen.save`).
+- **Objects**: a behavior button, a recipe button, a recipe selector, a
+  table of device readings, and a status line for the tool or a system.
+- **A start** from the Run tab is `run.start`, at Operator. The gateway
+  allows it only for a behavior, and a recipe, that the saved screen
+  has; from there it is the start of Goals 7 and 9. `run.stop` is the
+  Stop of D76.
+- **Asked values** of a recipe (D100) come with the start, from a table
+  on the object or a window, and are checked in the gateway (D111).
+- **Readings** are listed per device kind as data in `vc-api` (D112).
+- The cyclic task is not changed.
+
 ## Workspace
 
 ```
@@ -257,7 +277,8 @@ Maintenance tabs, with the Manual tab a graphic of the tool and the
 Behaviors tab a graphic of each behavior tree, watched as it runs and
 edited in place (D84, D85). The Recipe tab (Goal 9) lists the recipes and
 edits one as a table of run parameters and a table of steps (D105); Run
-is filled by Goal 10 (D71). It is drawn entirely from a theme (D30): code names
+is filled by Goal 10 (D71) with a canvas of buttons, tables, and status
+lines that an Admin lays out (D107). It is drawn entirely from a theme (D30): code names
 semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 12 and
 both use only the command queue and snapshot types from `vc-api`. In Goal 12
 that boundary moves onto a socket, the cyclic task moves into

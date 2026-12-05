@@ -195,6 +195,7 @@ Do the development steps first, then:
 | [docs/goals/goal-07-behavior-trees.md](docs/goals/goal-07-behavior-trees.md) | Goal 7: system and tool behavior trees, and the Behaviors tab |
 | [docs/goals/goal-08-interlock-trips.md](docs/goals/goal-08-interlock-trips.md) | Goal 8: interlocks that act when their conditions are lost |
 | [docs/goals/goal-09-recipe-editor.md](docs/goals/goal-09-recipe-editor.md) | Goal 9: recipes, behavior parameters, and the Recipe tab |
+| [docs/goals/goal-10-run-screen.md](docs/goals/goal-10-run-screen.md) | Goal 10: the run screen, its objects, and its edit mode |
 | [docs/target-setup.md](docs/target-setup.md) | Debian, PREEMPT_RT, and IgH master setup |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and questions still open |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and coding agents |

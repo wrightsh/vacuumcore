@@ -1511,6 +1511,97 @@ recipes (Goal 9).** Settled with the user on screen in step 9.8.
   the generator accepts it with RF off (D103): a person pressing it would
   expect a change.
 
+**D107 (2026-12-05) — The Run tab is a canvas of objects, kept in
+`run.json` (Goal 10).** From the user's description. An Admin lays the
+Run tab out and an Operator runs the tool from it. The screen is a grid
+and a list of objects, each with a type, a place, and a size in whole
+cells, drawn on the Manual tab's dot grid. It is one JSON file,
+`run.json`, written only through the gateway, as behaviors are (D78):
+`layout.toml` is written by hand and only read, so the run screen is
+not part of it. The file has no sizes in points and no colours. Objects
+may not overlap, on a drop or in the file. One screen for now; pages
+can come later. A file with an object outside the grid, too small, or
+overlapping is refused; an object whose behavior, recipe, reading, or
+owner has gone is marked and the rest of the screen works. The default
+grid is 48 × 27, and below one line of text per cell the canvas scrolls
+instead of shrinking. Whether the dots are drawn in run mode is settled
+on screen.
+
+**D108 (2026-12-05) — The run screen's five object types (Goal 10).**
+A behavior button; a recipe button, on one fixed recipe; a recipe
+selector, a button with a list of its behavior's recipes; a variable
+table; and a status line, which the user added when it was proposed. A
+button runs a tool behavior or a system behavior. Its text is the
+Admin's, and otherwise the behavior's title, or its name when it has
+none, so a later retitle is followed. A confirmation before the start
+is off, and a tick box per button turns it on. A selector's choice is
+not kept through a restart: nothing is chosen until a person chooses.
+The status line shows an owner's state and its run as the Manual tab
+does (D106). A new type is a ribbon entry, a section of the edit panel,
+and a drawing; placing, sizing, and saving are shared.
+
+**D109 (2026-12-05) — Operator starts only what is on the run screen
+(Goal 10).** `run.start` and `run.stop` join the registry at Operator
+and `run_screen.save` at Admin (D61). `run.start` is `behavior.start`
+with one more check, made in the gateway (D53): the behavior, and for a
+recipe button the recipe, is on the saved run screen. Putting an object
+on the screen is how an Admin opens a behavior to Operator;
+`behavior.start` stays at Service (D77). `access.toml` sets
+`run.start` per behavior as it does `behavior.start`, so a Vent button
+can need Service while Prepare needs Operator; the user chose this at
+step 10.2 over raising `run.start` only as a whole. A system behavior's button needs its system in
+Behavior, and switching the mode stays at Service on the other tabs.
+Alternative considered: lowering `behavior.start` to Operator.
+Rejected: it would open every behavior on the Behaviors tab.
+
+**D110 (2026-12-05) — On the Run tab a running behavior's button is
+Stop, for now (Goal 10).** It is the Stop of D76 and leaves devices as
+they are. The user wants how a running behavior is stopped or aborted
+looked at in a later goal; it joins the roadmap's note on what Stop
+leaves running. A behavior to run on a Stop or on an interlock trip
+(D76, D94) is not in Goal 10 either and stays on the roadmap.
+
+**D111 (2026-12-05) — Asked values are given on the object or in a
+window (Goal 10).** Completes D100. For each recipe button and recipe
+selector the Admin chooses where a recipe's "ask at run" cells are
+given: in a table on the object, always in view (the user's case is an
+etch time), or in a window that opens at the start. The window is the
+default. A value is typed and checked as on the Recipe tab (D105), and
+again in the gateway with the start. A value typed in an object's table
+is kept for the next run, until the recipe is saved again, another is
+chosen, or the application closes; the user chose this over going back
+to the default after each run. A table with more values than fit
+scrolls, with its scroll bar always shown and the number of values
+written on the object. The log says of each value whether the operator
+typed it or it was the default. A start on the Behaviors tab opens the
+same window, so no start runs an asked cell unseen.
+
+**D112 (2026-12-05) — The variable table shows device readings, not
+signals (Goal 10).** Its Setpoint and Readback lists offer the devices'
+readings in engineering units: a gauge's pressure, an MFC's flow and
+its flow setpoint, a generator's powers. A reading is a number; a
+turbo has none, since its at-speed is a state. Raw signals
+stay on the Maintenance tab. A chamber pressure is not a signal: the
+gauge makes it from volts. Each kind lists its readings as data in
+`vc-api`, beside its commands and conditions (D66, D87), so the run
+screen code names no kind. The table is read only.
+
+**D113 (2026-12-05) — How the run screen is edited (Goal 10).** Edit
+mode needs `run_screen.save` and is a draft as on the Behaviors and
+Recipe tabs (D85): one at a time, checked after each change by the code
+a save uses, undo and redo, the tab reading "Run (editing)". In edit
+mode no object starts or stops anything. An object is moved by dragging
+it and resized by a corner anchor, on whole cells; the same numbers can
+be typed in the panel. Nothing is clamped or nudged: a drop or a number
+that would overlap, leave the grid, or go below the type's minimum is
+marked with the reason and not applied. A ribbon across the top holds
+actions only (add by type, undo, redo, duplicate, delete, preview,
+discard, save) in a fixed order, with nothing hidden and what cannot be
+used greyed with the reason. A panel on the right, always there in edit
+mode and of fixed width, holds every setting of the selected object in
+the same order for every type, ending in its place and size. The rules
+are listed in the goal document.
+
 ## Open
 
 - **Q4 — API transport for Goal 12.** Unix socket with a compact binary

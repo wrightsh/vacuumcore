@@ -129,13 +129,20 @@ behavior trees; devices run state machines.
   to D102).
   Plan: [docs/goals/goal-09-recipe-editor.md](docs/goals/goal-09-recipe-editor.md)
 
-- **Goal 10 — Run screen.** Fills the Run tab: the operator's screen for
-  running the tool from recipes and tool behaviors, and seeing where a run
-  is. The prompt for a recipe's "ask at run" values comes here (D100). Tool-level commands for the Run tab join the Goal 5 registry with
-  their own levels, Operator among them (D61). A behavior to run when
-  another is stopped can come here: in Goal 7 a Stop leaves devices as
-  they are (D76). So can a behavior to run when an interlock trips: in
-  Goal 8 a trip only fails the running behavior (D94).
+- **Goal 10 — Run screen.** Current; step 10.1 (the design) done.
+  Fills the Run tab with a canvas that an Admin lays out and an Operator
+  runs the tool from (D107 to D113). Objects sit on a dot grid like the
+  Manual tab's, in whole cells: a behavior button, a button on a fixed
+  recipe, a button with a list of recipes, a table of device readings
+  (name, setpoint, readback), and a status line for the tool or a
+  system. In edit mode a ribbon adds objects by type and a panel on the
+  right holds the selected object's settings; objects are moved and
+  resized by dragging and snap to the grid. The screen is one file,
+  `run.json`, saved at Admin. Operator starts only what is on the
+  screen (`run.start`, D109), and a running behavior's button is Stop.
+  A recipe's "ask at run" values (D100) are given in a table on the
+  object or in a window at the start (D111).
+  Plan: [docs/goals/goal-10-run-screen.md](docs/goals/goal-10-run-screen.md)
 
 ## Later (sketch, order negotiable)
 
@@ -152,6 +159,10 @@ behavior trees; devices run state machines.
   the pumping. Review how stopping works: for example, a part of a
   behavior that runs when it is stopped, to bring its devices to a safe
   state. Raised by the user on 2026-12-02 while trying `oxide_etch`.
+  Raised again on 2026-12-05 with the Run tab, where an operator's Stop
+  is the same Stop (D110): look at how a running behavior is stopped or
+  aborted. A behavior to run when another is stopped (D76), or when an
+  interlock trips (D94), belongs here too; neither is in Goal 10.
 
 - **To place in a goal: what a step's time counts.** Step 9.8 counts a
   recipe step's time from the wait that reads its time parameter, so the

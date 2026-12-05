@@ -14,6 +14,7 @@ pub mod interlock;
 mod io;
 pub mod local;
 mod outcome;
+mod reading;
 pub mod registry;
 pub mod toggle;
 
@@ -27,6 +28,7 @@ pub use io::{
     SlaveDescription, Snapshot,
 };
 pub use outcome::{CommandResult, Discard, Outcome, OutcomeSink, RejectReason, Request};
+pub use reading::{Reading, Variable};
 pub use registry::{CommandId, CommandSpec, Level, id_of, spec, specs};
 
 /// How the cyclic task drives one output channel.
