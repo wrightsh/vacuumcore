@@ -653,7 +653,15 @@ impl Gateway {
                     detail = Some(format!("`{recipe}` is for {target}"));
                 }
             })?;
-            let table = checked.table(key).ok_or(Denial::RecipeInvalid)?;
+            let mut table = checked.table(key).ok_or(Denial::RecipeInvalid)?;
+            // Compiled against the behavior as saved now; the task refuses
+            // it once that behavior is saved again (D99).
+            let slot = library
+                .behaviors()
+                .owners
+                .iter()
+                .position(|o| o.owner == Owner::System(checked.system));
+            table.version = slot.map_or(0, |o| library.slot_version(o, checked.behavior));
             let def = file.def.as_ref().ok_or(Denial::RecipeInvalid)?;
             run = Some(RecipeRun::of_start(recipe, &file.hash, def, &checked.asked));
             Ok((checked.system, table))
@@ -952,19 +960,31 @@ impl Gateway {
         }
     }
 
-    /// Put a start whose recipe is in the slot on the queue.
+    /// Put a start whose recipe is in the slot on the queue. Only one whose
+    /// record still waits: a start that has ended (at shutdown, say) is
+    /// never sent after it, so the log never says a behavior did not start
+    /// when it did.
     fn send_start(&mut self, start: PendingStart) {
+        let Some(n) = self
+            .records
+            .iter()
+            .rposition(|r| r.seq == start.seq && matches!(r.result, RecordResult::Sent { .. }))
+        else {
+            return;
+        };
         if self
             .client
             .send(Request::new(start.seq, start.command))
             .is_err()
         {
-            let sent = self.records.iter().rposition(|r| r.seq == start.seq);
-            if let Some(n) = sent {
-                self.records[n].result = RecordResult::Denied(Denial::QueueFull);
-                self.waiting -= 1;
-                self.write_record(n);
-            }
+            self.records[n].result = RecordResult::Denied(Denial::QueueFull);
+            self.waiting -= 1;
+            self.write_record(n);
+        } else {
+            // The task answers from here.
+            self.records[n].result = RecordResult::Sent {
+                cycle: self.snapshot.cycle,
+            };
         }
     }
 
@@ -1125,9 +1145,14 @@ impl Gateway {
         }
         if self.waiting > 0 {
             let now = self.snapshot.cycle;
+            // A start still waiting for its recipe's table is not on the
+            // queue yet, so the task cannot have answered it: its time
+            // counts from when it is sent (Goal 9).
+            let loading: Vec<u32> = self.load_starts.iter().flatten().map(|s| s.seq).collect();
             for (n, record) in self.records.iter_mut().enumerate().rev() {
                 if let RecordResult::Sent { cycle } = record.result
                     && now > cycle.saturating_add(NO_OUTCOME_CYCLES)
+                    && !loading.contains(&record.seq)
                 {
                     record.result = RecordResult::NoOutcome;
                     self.waiting -= 1;

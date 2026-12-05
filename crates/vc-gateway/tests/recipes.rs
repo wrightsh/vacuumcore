@@ -7,17 +7,17 @@
 use std::path::PathBuf;
 
 use serde_json::Value;
-use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, RunStatus};
+use vc_api::behavior::{BehaviorAction, BehaviorId, FailReason, Mode, Owner, RunStatus};
 use vc_api::local::{self, CoreEnd};
-use vc_api::registry::{RECIPE_DELETE, RECIPE_SAVE};
-use vc_api::{Command, CycleStats, DeviceStatus, Level};
+use vc_api::registry::{BEHAVIOR_START, RECIPE_DELETE, RECIPE_SAVE};
+use vc_api::{Command, CommandResult, CycleStats, DeviceStatus, Level, RejectReason};
 use vc_config::{
     BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, FileDef, RecipeDef,
     parse_behavior_file, parse_recipe, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_gateway::{
-    Denial, Edit, EditError, Gateway, Library, Policy, RecipeEdit, RecipeLibrary, Session, Tab,
-    file_hash,
+    Denial, Edit, EditError, Gateway, Library, NO_OUTCOME_CYCLES, Policy, RecipeEdit,
+    RecipeLibrary, RecordResult, Session, Tab, file_hash,
 };
 use vc_io::{SimBackend, describe_tool};
 use vc_rt::CyclicTask;
@@ -50,7 +50,8 @@ const CHAMBER: &str = r#"{ "states": ["processing", "done"], "behaviors": [
       { "kind": "command", "timeout_ms": 10000, "commands": [
         { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0, "until": "idle" } ] },
       { "kind": "set_state", "state": "done" } ] } },
-  { "name": "hold", "root": { "kind": "wait", "ms": 600000 } } ] }"#;
+  { "name": "hold", "root": { "kind": "wait", "ms": 600000 } },
+  { "name": "brief", "root": { "kind": "wait", "ms": 200 } } ] }"#;
 
 const ETCH: &str = r#"{ "for": "chamber.process", "title": "Etch",
   "run": { "rf_mode": "forward" },
@@ -720,7 +721,10 @@ const TOOL: &str = r#"{ "states": ["done"], "behaviors": [
   { "name": "run_recipe", "root": { "kind": "sequence", "children": [
     { "kind": "run", "system": "chamber", "behavior": "process" },
     { "kind": "set_state", "state": "done" } ] } },
-  { "name": "plain", "root": { "kind": "run", "system": "chamber", "behavior": "hold" } } ] }"#;
+  { "name": "plain", "root": { "kind": "run", "system": "chamber", "behavior": "hold" } },
+  { "name": "brief_then_recipe", "root": { "kind": "sequence", "children": [
+    { "kind": "run", "system": "chamber", "behavior": "brief" },
+    { "kind": "run", "system": "chamber", "behavior": "process" } ] } } ] }"#;
 
 impl Rig {
     fn tool(&self) -> usize {
@@ -835,4 +839,104 @@ fn a_recipe_for_a_tool_behavior_that_passes_none_is_refused() {
     r.gateway.submit(&service, None, plain).unwrap();
     r.cycles(2);
     assert_eq!(r.tool_run(), RunStatus::Running);
+}
+
+#[test]
+fn a_behavior_saved_during_a_tools_run_is_not_run_on_the_table_made_before() {
+    let mut r = rig_with("tool-saved", &[("etch", ETCH)], Some(TOOL));
+    r.start_tool(2, "etch").unwrap();
+    r.cycles(1);
+    r.cycles(1);
+    assert_eq!(r.tool_run(), RunStatus::Running);
+    // The chamber runs `brief`, so `process` is not running and its save
+    // is let through: Ar flow is narrowed to 60 sccm, the shape's size
+    // unchanged. The table already in the slot gives it 100.
+    let mut file = r
+        .gateway
+        .library()
+        .unwrap()
+        .behaviors()
+        .owner("chamber")
+        .unwrap()
+        .file();
+    let process = file
+        .behaviors
+        .iter_mut()
+        .find(|b| b.name == "process")
+        .unwrap();
+    let shape = process.recipe.as_mut().unwrap();
+    shape
+        .step
+        .iter_mut()
+        .find(|p| p.name == "ar_flow")
+        .unwrap()
+        .max = Some(60.0);
+    let edit = Edit::Save {
+        states: file.states.clone(),
+        behavior: Box::new(process.clone()),
+    };
+    r.gateway
+        .edit_behavior(&as_level(Level::Admin), None, "chamber", edit)
+        .unwrap();
+
+    let mut seen = Vec::new();
+    for _ in 0..3000 {
+        r.cycles(1);
+        seen.push(r.mfc_setpoint());
+        if r.tool_run() != RunStatus::Running {
+            break;
+        }
+    }
+    // The `run` node is refused: the table is of the behavior as it was.
+    assert_eq!(r.tool_run(), RunStatus::Failed);
+    assert!(!seen.contains(&100.0), "the old table's flow was never set");
+    let failure = r.gateway.snapshot().owners[r.tool()].failure.unwrap();
+    assert!(matches!(
+        failure.reason,
+        FailReason::NotStarted {
+            reason: RejectReason::RecipeNotLoaded,
+            ..
+        }
+    ));
+    // And the recipe, now above the new limit, cannot be started again.
+    assert_eq!(r.start_tool(2, "etch"), Err(Denial::RecipeInvalid));
+}
+
+#[test]
+fn a_start_waiting_for_its_table_is_answered_however_late_the_poll() {
+    let mut r = rig("late-poll", &[("etch", ETCH)]);
+    r.start_recipe(Level::Service, "etch").unwrap();
+    // The task runs on with no poll for longer than a request waits for
+    // its outcome: the table reaches the slot, but the start is not on
+    // the queue until the next poll.
+    r.cycles(u32::try_from(NO_OUTCOME_CYCLES).unwrap() + 50);
+    r.cycles(1);
+    assert_eq!(r.run(), RunStatus::Running);
+    let start = r
+        .gateway
+        .records()
+        .iter()
+        .rev()
+        .find(|x| x.command == Some(BEHAVIOR_START))
+        .unwrap();
+    assert!(
+        matches!(start.result, RecordResult::Done(o) if o.result == CommandResult::Applied),
+        "{:?}",
+        start.result
+    );
+    // What the run uses is known, for its steps' entries.
+    let running = r.gateway.running_recipe(r.chamber().0).unwrap();
+    assert_eq!(running.name, "etch");
+    assert_eq!(r.finish(), RunStatus::Succeeded);
+    let log = r.log();
+    let starts: Vec<_> = log
+        .iter()
+        .filter(|l| l["command"] == "behavior.start")
+        .collect();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0]["result"], "applied");
+    let steps: Vec<_> = log.iter().filter(|l| l["kind"] == "step").collect();
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["recipe"], "etch");
+    assert_eq!(steps[0]["name"], "Strike");
 }

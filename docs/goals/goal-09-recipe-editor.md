@@ -342,6 +342,12 @@ effective range, or not one of the options; no steps, or more than
 - Start on a recipe behavior names the load it expects in the slot. With
   another table there, or none, it is refused. A recipe behavior cannot
   start with no recipe.
+- A table names the version of the behavior it was compiled for. A
+  behavior saved again after that, its shape's limits included, makes
+  the table one a start refuses, "the recipe is not loaded": a tool whose
+  `run` node reaches it after such a save fails there rather than run
+  values checked against the shape as it was (found in review after
+  9.10).
 - Reading a value in a tick is an array index. Nothing allocates;
   `no_alloc` covers a behavior running through its steps.
 - All off, a lost bus, Stop, a failure, a device fault, and a trip are as

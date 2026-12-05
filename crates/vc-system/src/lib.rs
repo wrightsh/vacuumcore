@@ -326,15 +326,19 @@ impl System {
         self.begin(behavior, recipe, now, true)
     }
 
-    /// Whether the slot holds table `key`, compiled for `behavior` and of
-    /// its size: what a start of it on `key` needs.
+    /// Whether the slot holds table `key`, compiled for `behavior` as it
+    /// is loaded now and of its size: what a start of it on `key` needs.
+    /// A table compiled before the behavior was saved again is refused,
+    /// even of the same size: the save may have changed what each value
+    /// means or its limits (D99).
     pub fn has_recipe(&self, behavior: BehaviorId, key: RecipeKey) -> bool {
         let Some(Some(shape)) = self.behaviors.get(behavior).map(|b| b.recipe) else {
             return false;
         };
-        self.recipe
-            .as_deref()
-            .is_some_and(|t| t.key == key && t.behavior == behavior && t.fits(shape))
+        let version = self.behaviors.version(behavior);
+        self.recipe.as_deref().is_some_and(|t| {
+            t.key == key && t.behavior == behavior && t.version == version && t.fits(shape)
+        })
     }
 
     /// How the last behavior the tool started here stands: running, or how

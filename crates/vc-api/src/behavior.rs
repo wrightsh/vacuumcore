@@ -192,6 +192,12 @@ pub struct RecipeTable {
     /// The behavior, of the system whose slot holds it, it was compiled
     /// for.
     pub behavior: BehaviorId,
+    /// The load that last changed that behavior's slot when the table was
+    /// compiled (0 for one unchanged since startup), as an owner's status
+    /// reports it. A start refuses a table compiled for an earlier version
+    /// of its behavior: a save may have changed the shape, so the values
+    /// would no longer mean what was checked. [`RecipeTable::new`] sets 0.
+    pub version: u32,
     run_len: u8,
     step_len: u8,
     steps: u8,
@@ -221,6 +227,7 @@ impl RecipeTable {
         let mut table = Box::new(RecipeTable {
             key,
             behavior,
+            version: 0,
             // All three are within the fixed numbers, so they fit.
             run_len: run.len() as u8,
             step_len: step_len as u8,
