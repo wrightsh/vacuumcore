@@ -984,19 +984,31 @@ fn timed_wait(
 /// title, then `Running 75.2 s · oxide_etch · step 2 of 2: Etch (23.4 /
 /// 60 s)` in its run's colour. Nothing before its first run.
 pub fn run_line(ui: &mut Ui, gateway: &Gateway, theme: &Theme, o: usize) {
-    let Some(status) = gateway.snapshot().owners.get(o) else {
+    let Some(run) = run_summary(gateway, o) else {
         return;
     };
-    let Some(behavior) = gateway
+    ui.label(RichText::new(run.title).strong());
+    ui.label(RichText::new(run.text).color(run_color(run.run, theme)));
+}
+
+/// What owner `o` is running or ran last, as [`run_line`] draws it.
+pub struct RunSummary {
+    /// The behavior's title, or its name.
+    pub title: String,
+    /// `Running 75.2 s · oxide_etch · step 2 of 2: Etch (23.4 / 60 s)`.
+    pub text: String,
+    pub run: RunStatus,
+}
+
+/// What owner `o` is running or ran last; `None` before its first run.
+pub fn run_summary(gateway: &Gateway, o: usize) -> Option<RunSummary> {
+    let status = gateway.snapshot().owners.get(o)?;
+    let behavior = gateway
         .description()
         .owners
         .get(o)
-        .and_then(|owner| owner.behaviors.get(usize::from(status.behavior?.0)))
-    else {
-        return;
-    };
+        .and_then(|owner| owner.behaviors.get(usize::from(status.behavior?.0)))?;
     let title = behavior.title.as_deref().unwrap_or(&behavior.name);
-    ui.label(RichText::new(title).strong());
     let mut text = run_text(status.run).to_owned();
     if status.run == RunStatus::Running {
         let elapsed = gateway.snapshot().now.since(status.started).as_secs_f32();
@@ -1005,14 +1017,18 @@ pub fn run_line(ui: &mut Ui, gateway: &Gateway, theme: &Theme, o: usize) {
             text.push_str(&format!(" · {progress}"));
         }
     }
-    ui.label(RichText::new(text).color(run_color(status.run, theme)));
+    Some(RunSummary {
+        title: title.to_owned(),
+        text,
+        run: status.run,
+    })
 }
 
 /// The behavior a recipe for `behavior` of `owner` is written for, as
 /// `<system>.<behavior>`: its own, for one with a shape, or the one a
 /// tool behavior passes its recipe to (Goal 9). `None` for one that runs
 /// on no recipe.
-fn recipe_target(
+pub fn recipe_target(
     description: &IoDescription,
     owner: &OwnerDescription,
     behavior: &BehaviorDescription,
@@ -1356,7 +1372,7 @@ fn run_text(run: RunStatus) -> &'static str {
     }
 }
 
-fn run_color(run: RunStatus, theme: &Theme) -> egui::Color32 {
+pub fn run_color(run: RunStatus, theme: &Theme) -> egui::Color32 {
     let b = &theme.color.behavior;
     match run {
         RunStatus::Idle | RunStatus::Stopped => b.idle,

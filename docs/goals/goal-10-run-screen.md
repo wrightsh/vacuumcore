@@ -140,8 +140,8 @@ split for behaviors).
 - Drawn as the Manual tab's: `viewport.background`, a dot at each cell
   in `viewport.grid`, the grid fitted to the space with a margin. The
   grid code moves out of `manual.rs` to be shared.
-- The dots are drawn in edit mode. Whether run mode keeps them, fainter
-  or not at all, is settled on screen in step 10.5.
+- The dots are drawn in edit mode only; run mode has none (settled on
+  screen in step 10.5).
 - Text does not scale with the canvas; it is the theme's. So a cell has
   a smallest size (one line of body text). Below it the canvas scrolls
   instead of shrinking, and the edit panel says so.
@@ -478,10 +478,24 @@ the load lock.
   `"from": "operator"` for a value given. `vc_host::run_screen_path`
   is `run.json` beside the behaviors directory. 16 tests in
   `vc-gateway/tests/run_screen.rs`.
-- [ ] **10.5 Run mode.** The canvas and the five objects, from the
+- [x] **10.5 Run mode.** The canvas and the five objects, from the
   demo's file, with no editing; Stop; the dots in run mode.
   *Check:* the application tests for it; the user runs the demo from the
   Run tab as Operator.
+  *Result (2026-12-05):* `apps/vc-operator/src/run.rs` draws the saved
+  screen; the grid is shared with Manual in `canvas.rs`; token
+  `size.run_cell` (the smallest cell; below it the canvas scrolls).
+  Buttons start through `run.start` and, while their behavior runs,
+  read "Stop …" and stop through `run.stop`; a greyed button says why,
+  including "Tool is running Prepare". The selector lists the
+  behavior's recipes, invalid ones greyed, and is locked on the one
+  running. The table shows readings with `vc_panel::reading_text`. The
+  status line uses the Manual tab's run line (`run_summary`). Settled on
+  screen with the user: no dots in run mode, button text centred, the
+  table's column names bold and every other row on the new token
+  `table.stripe` (D107). The user ran the demo from the Run tab as
+  Operator. Eight application tests. Asked values on the object are
+  left for 10.6: until then a start runs them with their defaults.
 - [ ] **10.6 Asked values.** The table on the object, the prompt, and
   the log.
   *Check:* its tests; the user starts `oxide_etch` with an asked time
@@ -554,7 +568,7 @@ the load lock.
 | 14 | The button's default text | The behavior's title, or its name when it has none | D108 |
 | 15 | A confirmation before a start | Off, and a tick box per button turns it on | D108 |
 | 16 | The selector's choice after a restart | Not kept: nothing is chosen until a person chooses | D108 |
-| 17 | The dots in run mode | Left to step 10.5, to look at on screen | D107 |
+| 17 | The dots in run mode | None: dropped on screen in step 10.5, where the user also asked for button text centred | D107 |
 | 18 | The grid's size and the smallest cell | 48 × 27 by default, set in the panel; the canvas scrolls below one line of text per cell | D107 |
 | 19 | A behavior to run on Stop, or on a trip | Left on the roadmap, with stop and abort | D110 |
 | 20 | How the screen is edited, and the rules for the ribbon and the panel | As this document lists them | D113 |

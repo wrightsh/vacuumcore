@@ -138,6 +138,14 @@ pub struct Recipe {
     pub running: Color32,
 }
 
+/// Tables of values (Goal 10): the run screen's variable table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Table {
+    /// Every other row's background, under the object's own, so a row is
+    /// read across without a rule.
+    pub stripe: Color32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Colors {
     pub panel: Panel,
@@ -154,6 +162,7 @@ pub struct Colors {
     pub interlock: Interlock,
     pub behavior: Behavior,
     pub recipe: Recipe,
+    pub table: Table,
 }
 
 /// Spacing, in egui points.
@@ -197,6 +206,9 @@ pub struct Size {
     pub recipe_label: f32,
     /// One value column of a recipe table.
     pub recipe_cell: f32,
+    /// The smallest cell of the run screen's grid (Goal 10): one line of
+    /// body text. Below it the canvas scrolls instead of shrinking.
+    pub run_cell: f32,
     pub border_width: f32,
     pub focus_width: f32,
 }
@@ -307,6 +319,7 @@ colors! {
     "recipe.marked" => recipe.marked,
     "recipe.ask" => recipe.ask,
     "recipe.running" => recipe.running,
+    "table.stripe" => table.stripe,
 }
 
 macro_rules! metrics {
@@ -356,6 +369,7 @@ metrics! {
     "size.recipe_list_width" => size.recipe_list_width,
     "size.recipe_label" => size.recipe_label,
     "size.recipe_cell" => size.recipe_cell,
+    "size.run_cell" => size.run_cell,
     "size.border_width" => size.border_width,
     "size.focus_width" => size.focus_width,
     "font.small" => font.small,
@@ -432,6 +446,13 @@ impl Theme {
             ("recipe.ask", c.recipe.ask),
         ] {
             check(fg_name, fg, "recipe.running", c.recipe.running);
+        }
+        // A striped row holds text and readings.
+        for (fg_name, fg) in [
+            ("text.primary", c.text.primary),
+            ("text.secondary", c.text.secondary),
+        ] {
+            check(fg_name, fg, "table.stripe", c.table.stripe);
         }
         out
     }

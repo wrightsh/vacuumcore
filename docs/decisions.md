@@ -1524,8 +1524,12 @@ can come later. A file with an object outside the grid, too small, or
 overlapping is refused; an object whose behavior, recipe, reading, or
 owner has gone is marked and the rest of the screen works. The default
 grid is 48 × 27, and below one line of text per cell the canvas scrolls
-instead of shrinking. Whether the dots are drawn in run mode is settled
-on screen.
+instead of shrinking. The dots are drawn in edit mode only: the user
+chose, on screen in step 10.5, to drop them in run mode, where nothing
+is placed. A button's text is centred on it. The variable table's
+column names are bold (drawn twice a border apart, as egui has no bold
+face), and every other row is on `table.stripe`, a little lighter than
+the table in the dark theme.
 
 **D108 (2026-12-05) — The run screen's five object types (Goal 10).**
 A behavior button; a recipe button, on one fixed recipe; a recipe

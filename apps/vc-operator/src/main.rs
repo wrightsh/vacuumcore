@@ -9,6 +9,7 @@
 mod alarms;
 mod app;
 mod behaviors;
+mod canvas;
 mod datalog;
 mod edit_panel;
 mod editor;
@@ -16,6 +17,7 @@ mod icons;
 mod manual;
 mod recipe_editor;
 mod recipes;
+mod run;
 mod settings;
 mod themes;
 mod tray;
