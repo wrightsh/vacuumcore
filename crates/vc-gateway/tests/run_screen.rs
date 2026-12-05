@@ -1,0 +1,643 @@
+//! The gateway in front of the run screen (Goal 10 step 10.4, D107 to
+//! D111), on the demo tool with its own behaviors, recipes, and screen:
+//! `run.start` on and off the screen and at each level, a recipe button's
+//! recipe, a system behavior in Manual, `run.stop`, `run_screen.save` and
+//! its checks, asked values, and `run.start` set per behavior.
+
+#![allow(clippy::unwrap_used)] // test helpers
+
+use std::path::PathBuf;
+
+use serde_json::Value;
+use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, RunStatus};
+use vc_api::local::{self, CoreEnd};
+use vc_api::{Command, CycleStats, Level};
+use vc_config::{
+    Asked, BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, DEMO_RECIPES,
+    DEMO_RUN_SCREEN, ObjectKind, RecipeCell, RunScreen, parse_run_screen, resolve,
+    resolve_behaviors, resolve_devices,
+};
+use vc_gateway::{
+    Denial, EditError, Gateway, Library, NOT_ON_RUN_SCREEN, NOT_RUNNING, Policy, RecipeLibrary,
+    RecordResult, RunScreenFile, Session, Tab,
+};
+use vc_io::{SimBackend, describe_tool};
+use vc_rt::CyclicTask;
+
+struct Rig {
+    gateway: Gateway,
+    core: CoreEnd,
+    task: CyclicTask<SimBackend>,
+    dir: PathBuf,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The demo tool, its recipes and its built-in run screen in a directory
+/// of the test's own, with `access` as `access.toml`, and both systems
+/// in Behavior.
+fn rig(name: &str, access: &str) -> Rig {
+    let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
+    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
+    let sources: Vec<BehaviorSource> = DEMO_BEHAVIORS
+        .iter()
+        .map(|(owner, text)| BehaviorSource {
+            owner,
+            file: "demo.json",
+            text,
+        })
+        .collect();
+    let behaviors = resolve_behaviors(&sources, &devices, &bus).unwrap();
+    let description = describe_tool(&bus, &devices, &behaviors);
+    let policy = Policy::from_toml("access.toml", access, &description).unwrap();
+    let (client, mut core) = local::link(description, 64);
+    let mut task = CyclicTask::with_behaviors(
+        SimBackend::new(&bus, true),
+        &bus,
+        &devices,
+        &behaviors,
+        100.0,
+    );
+    task.set_events(core.take_events().unwrap());
+    let dir = std::env::temp_dir().join(format!("vc-run-screen-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("recipes")).unwrap();
+    for (file, text) in DEMO_RECIPES {
+        std::fs::write(dir.join("recipes").join(format!("{file}.json")), text).unwrap();
+    }
+    let mut gateway = Gateway::new(client, policy, "test", 100.0);
+    gateway.set_library(Library::new(
+        dir.join("behaviors"),
+        &devices,
+        &bus,
+        &behaviors,
+    ));
+    gateway.set_recipes(RecipeLibrary::load(dir.join("recipes"), &behaviors));
+    gateway.set_run_screen(RunScreenFile::load(
+        dir.join("run.json"),
+        Some(DEMO_RUN_SCREEN),
+    ));
+    let mut r = Rig {
+        gateway,
+        core,
+        task,
+        dir,
+    };
+    r.cycles(60);
+    r.mode("chamber", Mode::Behavior);
+    r.mode("loadlock", Mode::Behavior);
+    r
+}
+
+fn as_level(level: Level) -> Session {
+    Session::login(level)
+}
+
+/// The Etch step's time, given.
+fn etch_time(seconds: f64) -> Asked {
+    Asked {
+        step: Some(2),
+        param: "time".into(),
+        value: RecipeCell::Number(seconds),
+    }
+}
+
+impl Rig {
+    fn cycles(&mut self, n: u32) {
+        for _ in 0..n {
+            let task = &mut self.task;
+            self.core.loads(|load| task.load(load));
+            self.core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        }
+        self.gateway.poll();
+    }
+
+    /// `n` cycles, each with a poll: a recipe's table reaches its slot
+    /// and then the start is sent, a poll apart.
+    fn polls(&mut self, n: u32) {
+        for _ in 0..n {
+            self.cycles(1);
+        }
+    }
+
+    fn mode(&mut self, system: &str, mode: Mode) {
+        let systems = &self.gateway.description().systems;
+        let system = u16::try_from(systems.iter().position(|s| s.name == system).unwrap()).unwrap();
+        self.gateway
+            .submit(
+                &as_level(Level::Service),
+                None,
+                Command::System { system, mode },
+            )
+            .unwrap();
+        self.cycles(1);
+    }
+
+    /// The owner and behavior `owner.behavior`.
+    fn behavior(&self, name: &str) -> (Owner, BehaviorId) {
+        let (owner, behavior) = name.split_once('.').unwrap();
+        let owners = &self.gateway.description().owners;
+        let o = owners.iter().find(|o| o.name == owner).unwrap();
+        let b = o.behaviors.iter().position(|b| b.name == behavior).unwrap();
+        (o.owner, BehaviorId(u8::try_from(b).unwrap()))
+    }
+
+    fn check(&self, level: Level, name: &str, recipe: Option<&str>) -> Result<(), Denial> {
+        let (owner, behavior) = self.behavior(name);
+        self.gateway
+            .check_run_start(&as_level(level), owner, behavior, recipe)
+    }
+
+    fn start(
+        &mut self,
+        level: Level,
+        name: &str,
+        recipe: Option<&str>,
+        given: &[Asked],
+    ) -> Result<u32, Denial> {
+        let (owner, behavior) = self.behavior(name);
+        self.gateway.run_start(
+            &as_level(level),
+            Some(Tab::Run),
+            owner,
+            behavior,
+            recipe,
+            given,
+        )
+    }
+
+    /// Start as `start` does, after checking that `check` agrees.
+    fn start_checked(
+        &mut self,
+        level: Level,
+        name: &str,
+        recipe: Option<&str>,
+        given: &[Asked],
+    ) -> Result<u32, Denial> {
+        let checked = self.check(level, name, recipe);
+        let started = self.start(level, name, recipe, given);
+        if given.is_empty() {
+            assert_eq!(checked, started.map(|_| ()), "check and start agree");
+        }
+        started
+    }
+
+    fn stop(&mut self, level: Level, name: &str) -> Result<u32, Denial> {
+        let (owner, behavior) = self.behavior(name);
+        let check = self
+            .gateway
+            .check_run_stop(&as_level(level), owner, behavior);
+        let stopped = self
+            .gateway
+            .run_stop(&as_level(level), Some(Tab::Run), owner, behavior);
+        assert_eq!(check, stopped.map(|_| ()), "check and stop agree");
+        stopped
+    }
+
+    fn run(&self, owner: &str) -> RunStatus {
+        let owners = &self.gateway.description().owners;
+        let n = owners.iter().position(|o| o.name == owner).unwrap();
+        self.gateway.snapshot().owners[n].run
+    }
+
+    fn log(&self) -> Vec<Value> {
+        let entries = self.gateway.entries().iter();
+        entries
+            .map(|e| serde_json::from_str(&e.to_json()).unwrap())
+            .collect()
+    }
+
+    fn screen(&self) -> RunScreen {
+        self.gateway.run_screen().unwrap().screen().unwrap().clone()
+    }
+
+    fn save(&mut self, level: Level, screen: RunScreen) -> Result<(), EditError> {
+        self.gateway
+            .save_run_screen(&as_level(level), Some(Tab::Run), screen)
+    }
+}
+
+#[test]
+fn the_demo_screen_matches_the_demo_tool() {
+    let r = rig("demo", "");
+    let screen = r.screen();
+    assert_eq!(r.gateway.run_screen_marks(&screen), vec![]);
+    assert_eq!(r.gateway.run_screen_problems(&screen), vec![]);
+}
+
+#[test]
+fn operator_starts_from_the_run_screen_and_not_from_the_behaviors_tab() {
+    let mut r = rig("operator", "");
+    r.start_checked(Level::Operator, "tool.prepare", None, &[])
+        .unwrap();
+    r.cycles(2);
+    assert_eq!(r.run("tool"), RunStatus::Running);
+    let log = r.log();
+    let start = log
+        .iter()
+        .find(|l| l["command"] == "run.start" && l["result"] == "applied")
+        .unwrap();
+    assert_eq!(start["target"], "tool.prepare");
+    assert_eq!(start["tab"], "run");
+    // The same start as behavior.start needs Service, as before (D109).
+    let (owner, behavior) = r.behavior("tool.shut_down");
+    let start = Command::Behavior {
+        owner,
+        behavior,
+        action: BehaviorAction::Start,
+        recipe: None,
+    };
+    assert_eq!(
+        r.gateway
+            .submit(&as_level(Level::Operator), Some(Tab::Behaviors), start),
+        Err(Denial::Level(Level::Service))
+    );
+}
+
+#[test]
+fn what_is_not_on_the_screen_cannot_be_started_or_stopped_from_it() {
+    let mut r = rig("off-screen", "");
+    for level in [Level::Operator, Level::Admin] {
+        assert_eq!(
+            r.start_checked(level, "chamber.vent", None, &[]),
+            Err(Denial::Refused(NOT_ON_RUN_SCREEN)),
+            "{level:?}"
+        );
+    }
+    // A recipe behavior has no plain button on the demo screen.
+    assert_eq!(
+        r.start_checked(Level::Operator, "tool.run_recipe", None, &[]),
+        Err(Denial::Refused(NOT_ON_RUN_SCREEN))
+    );
+    assert_eq!(
+        r.start_checked(Level::Operator, "chamber.process", Some("descum"), &[]),
+        Err(Denial::Refused(NOT_ON_RUN_SCREEN))
+    );
+    // As Viewer the level is said first.
+    assert_eq!(
+        r.start_checked(Level::Viewer, "tool.prepare", None, &[]),
+        Err(Denial::Level(Level::Operator))
+    );
+    assert_eq!(
+        r.start_checked(Level::Viewer, "chamber.vent", None, &[]),
+        Err(Denial::Level(Level::Operator))
+    );
+    r.cycles(2);
+    assert_eq!(r.run("chamber"), RunStatus::Idle, "nothing ran");
+    let refused = r
+        .log()
+        .into_iter()
+        .filter(|l| l["command"] == "run.start")
+        .filter(|l| l["result"] == "refused: not on the run screen")
+        .count();
+    assert_eq!(refused, 4);
+}
+
+#[test]
+fn a_recipe_button_opens_its_recipe_and_a_selector_every_recipe() {
+    let mut r = rig("recipes", "");
+    let op = Level::Operator;
+    r.check(op, "tool.run_recipe", Some("descum")).unwrap();
+    r.check(op, "tool.run_recipe", Some("oxide_etch")).unwrap();
+    // Without the selector, only the recipe button's recipe is open.
+    let mut screen = r.screen();
+    screen
+        .objects
+        .retain(|o| !matches!(o.kind, ObjectKind::RecipeSelect { .. }));
+    r.save(Level::Admin, screen).unwrap();
+    r.check(op, "tool.run_recipe", Some("descum")).unwrap();
+    assert_eq!(
+        r.start_checked(op, "tool.run_recipe", Some("oxide_etch"), &[]),
+        Err(Denial::Refused(NOT_ON_RUN_SCREEN))
+    );
+    r.start_checked(op, "tool.run_recipe", Some("descum"), &[])
+        .unwrap();
+    r.polls(4);
+    assert_eq!(r.run("tool"), RunStatus::Running);
+    let log = r.log();
+    let start = log
+        .iter()
+        .find(|l| l["command"] == "run.start" && l["result"] == "applied")
+        .unwrap();
+    assert_eq!(start["target"], "tool.run_recipe");
+    assert_eq!(start["recipe"], "descum");
+    assert!(start["hash"].as_str().is_some_and(|h| !h.is_empty()));
+    assert!(start["values"]["steps"].is_array());
+}
+
+#[test]
+fn a_system_behavior_needs_its_system_in_behavior() {
+    let mut r = rig("mode", "");
+    r.mode("loadlock", Mode::Manual);
+    let refused = r.start_checked(Level::Operator, "loadlock.pump_down", None, &[]);
+    assert!(
+        matches!(refused, Err(Denial::Mode(text)) if text.ends_with("is in Manual")),
+        "{refused:?}"
+    );
+    r.mode("loadlock", Mode::Behavior);
+    r.start_checked(Level::Operator, "loadlock.pump_down", None, &[])
+        .unwrap();
+    r.cycles(2);
+    assert_eq!(r.run("loadlock"), RunStatus::Running);
+}
+
+#[test]
+fn run_stop_stops_the_running_behavior_on_the_screen() {
+    let mut r = rig("stop", "");
+    assert_eq!(
+        r.stop(Level::Operator, "tool.prepare"),
+        Err(Denial::Refused(NOT_RUNNING))
+    );
+    r.start(Level::Operator, "tool.prepare", None, &[]).unwrap();
+    r.cycles(2);
+    assert_eq!(r.run("tool"), RunStatus::Running);
+    // Another behavior's button is no Stop for this one.
+    assert_eq!(
+        r.stop(Level::Operator, "tool.shut_down"),
+        Err(Denial::Refused(NOT_RUNNING))
+    );
+    assert_eq!(
+        r.stop(Level::Viewer, "tool.prepare"),
+        Err(Denial::Level(Level::Operator))
+    );
+    r.stop(Level::Operator, "tool.prepare").unwrap();
+    r.cycles(2);
+    assert_eq!(r.run("tool"), RunStatus::Stopped);
+    let log = r.log();
+    assert!(
+        log.iter()
+            .any(|l| l["command"] == "run.stop" && l["result"] == "applied"),
+        "{log:?}"
+    );
+}
+
+#[test]
+fn a_stop_of_a_behavior_off_the_screen_is_refused() {
+    let mut r = rig("stop-off", "");
+    let (owner, behavior) = r.behavior("chamber.vent");
+    r.gateway
+        .submit(
+            &as_level(Level::Service),
+            None,
+            Command::Behavior {
+                owner,
+                behavior,
+                action: BehaviorAction::Start,
+                recipe: None,
+            },
+        )
+        .unwrap();
+    r.cycles(2);
+    assert_eq!(r.run("chamber"), RunStatus::Running);
+    assert_eq!(
+        r.stop(Level::Operator, "chamber.vent"),
+        Err(Denial::Refused(NOT_ON_RUN_SCREEN))
+    );
+}
+
+#[test]
+fn run_start_is_set_per_behavior_in_the_access_file() {
+    let r = rig(
+        "access",
+        "[behavior.\"tool.shut_down\"]\n\"run.start\" = \"service\"\n",
+    );
+    assert_eq!(
+        r.check(Level::Operator, "tool.shut_down", None),
+        Err(Denial::Level(Level::Service))
+    );
+    r.check(Level::Service, "tool.shut_down", None).unwrap();
+    r.check(Level::Operator, "tool.prepare", None).unwrap();
+}
+
+#[test]
+fn run_start_can_be_raised_as_a_whole() {
+    let r = rig("access-all", "[commands]\n\"run.start\" = \"process\"\n");
+    assert_eq!(
+        r.check(Level::Operator, "tool.prepare", None),
+        Err(Denial::Level(Level::Process))
+    );
+    r.check(Level::Process, "tool.prepare", None).unwrap();
+}
+
+#[test]
+fn the_screen_is_saved_at_admin_and_read_back() {
+    let mut r = rig("save", "");
+    let mut screen = r.screen();
+    screen.objects[0].at = [2, 20];
+    assert_eq!(
+        r.save(Level::Process, screen.clone()),
+        Err(EditError::Denied(Denial::Level(Level::Admin)))
+    );
+    assert_eq!(
+        r.gateway.check_run_screen_save(&as_level(Level::Process)),
+        Err(Denial::Level(Level::Admin))
+    );
+    r.gateway
+        .check_run_screen_save(&as_level(Level::Admin))
+        .unwrap();
+    r.save(Level::Admin, screen.clone()).unwrap();
+    assert_eq!(r.screen(), screen);
+    let path = r.dir.join("run.json");
+    let again = RunScreenFile::load(&path, Some(DEMO_RUN_SCREEN));
+    assert_eq!(again.screen(), Some(&screen), "the file, not the built-in");
+    assert_eq!(
+        parse_run_screen(&std::fs::read_to_string(&path).unwrap()).unwrap(),
+        screen
+    );
+    let log = r.log();
+    let saves: Vec<_> = log
+        .iter()
+        .filter(|l| l["command"] == "run_screen.save")
+        .map(|l| l["result"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(saves, ["denied: needs admin", "applied"]);
+}
+
+#[test]
+fn a_save_is_refused_for_what_the_file_refuses() {
+    let mut r = rig("save-refused", "");
+    // Shut down onto Prepare.
+    let mut screen = r.screen();
+    screen.objects[1].at = screen.objects[0].at;
+    let refused = r.save(Level::Admin, screen.clone());
+    assert_eq!(
+        refused,
+        Err(EditError::Problem(
+            "object 2 (button): overlaps object 1 (button)".into()
+        ))
+    );
+    assert_eq!(r.gateway.run_screen_problems(&screen).len(), 1);
+    // A plain button on a recipe behavior.
+    let mut screen = r.screen();
+    if let ObjectKind::Button(b) = &mut screen.objects[0].kind {
+        b.behavior = "tool.run_recipe".into();
+    }
+    let Err(EditError::Problem(text)) = r.save(Level::Admin, screen) else {
+        panic!("refused");
+    };
+    assert_eq!(
+        text,
+        "object 1 (button): `tool.run_recipe` runs a recipe; use a recipe button or a recipe selector"
+    );
+    assert_eq!(r.screen(), parse_run_screen(DEMO_RUN_SCREEN).unwrap());
+    assert!(!r.dir.join("run.json").exists(), "nothing written");
+}
+
+#[test]
+fn a_screen_whose_names_have_gone_is_marked_and_still_saved() {
+    let mut r = rig("marked", "");
+    std::fs::remove_file(r.dir.join("recipes").join("descum.json")).unwrap();
+    let recipes = RecipeLibrary::load(
+        r.dir.join("recipes"),
+        r.gateway.library().unwrap().behaviors(),
+    );
+    r.gateway.set_recipes(recipes);
+    let mut screen = r.screen();
+    if let ObjectKind::Variables { rows } = &mut screen.objects[5].kind {
+        rows[0].readback = Some("chamber.tmp.speed".into());
+    }
+    let marks = r.gateway.run_screen_marks(&screen);
+    let marks: Vec<(usize, &str)> = marks.iter().map(|m| (m.object, m.text.as_str())).collect();
+    assert_eq!(
+        marks,
+        [
+            (3, "there is no recipe `descum`"),
+            (
+                5,
+                "row 1 (Chamber pressure): there is no reading `chamber.tmp.speed`"
+            ),
+        ]
+    );
+    // Marks do not refuse a save: they can change under a saved screen.
+    r.save(Level::Admin, screen).unwrap();
+    assert_eq!(
+        r.start_checked(Level::Operator, "tool.run_recipe", Some("descum"), &[]),
+        Err(Denial::RecipeInvalid)
+    );
+    // The rest of the screen works.
+    r.check(Level::Operator, "tool.prepare", None).unwrap();
+}
+
+#[test]
+fn asked_values_are_checked_again_with_the_start_and_logged_with_where_they_came_from() {
+    let mut r = rig("asked", "");
+    let op = Level::Operator;
+    // Out of range: refused, with the reason.
+    assert_eq!(
+        r.gateway.check_asked("oxide_etch", &[etch_time(4000.0)]),
+        Err(vec![vc_config::RecipeProblem {
+            step: Some((2, "Etch".into())),
+            param: Some("time".into()),
+            text: "4000 s is above 3600 s".into(),
+        }])
+    );
+    assert_eq!(
+        r.start(
+            op,
+            "tool.run_recipe",
+            Some("oxide_etch"),
+            &[etch_time(4000.0)]
+        ),
+        Err(Denial::AskedInvalid)
+    );
+    let refused = r.gateway.records().back().unwrap().clone();
+    assert_eq!(refused.result, RecordResult::Denied(Denial::AskedInvalid));
+    assert_eq!(
+        refused.detail.as_deref(),
+        Some("step 2 (Etch): time 4000 s is above 3600 s")
+    );
+    // A cell that is not asked cannot be given.
+    let strike = Asked {
+        step: Some(1),
+        ..etch_time(10.0)
+    };
+    assert_eq!(
+        r.start(op, "tool.run_recipe", Some("oxide_etch"), &[strike]),
+        Err(Denial::AskedInvalid)
+    );
+    assert_eq!(
+        r.gateway.records().back().unwrap().detail.as_deref(),
+        Some("step 1 (Strike): time is not asked at run")
+    );
+    r.cycles(2);
+    assert_eq!(r.run("tool"), RunStatus::Idle, "nothing ran");
+    // In range: started, and the log has the operator's value.
+    r.gateway
+        .check_asked("oxide_etch", &[etch_time(45.0)])
+        .unwrap();
+    r.start(
+        op,
+        "tool.run_recipe",
+        Some("oxide_etch"),
+        &[etch_time(45.0)],
+    )
+    .unwrap();
+    r.polls(4);
+    assert_eq!(r.run("tool"), RunStatus::Running);
+    let log = r.log();
+    let start = log
+        .iter()
+        .find(|l| l["command"] == "run.start" && l["result"] == "applied")
+        .unwrap();
+    assert_eq!(start["values"]["steps"][1]["time"], 45.0);
+    assert_eq!(
+        start["asked"],
+        serde_json::json!([{ "step": 2, "param": "time", "value": 45.0, "from": "operator" }])
+    );
+    // The file is not changed by a run's values.
+    let file = r.gateway.recipes().unwrap().get("oxide_etch").unwrap();
+    let etch = file.def.as_ref().unwrap().steps[1].cell("time").unwrap();
+    assert_eq!(etch, &RecipeCell::Ask(Box::new(RecipeCell::Number(60.0))));
+}
+
+#[test]
+fn an_asked_value_left_alone_is_logged_as_the_default() {
+    let mut r = rig("asked-default", "");
+    r.start(Level::Operator, "tool.run_recipe", Some("oxide_etch"), &[])
+        .unwrap();
+    r.polls(4);
+    let log = r.log();
+    let start = log
+        .iter()
+        .find(|l| l["command"] == "run.start" && l["result"] == "applied")
+        .unwrap();
+    assert_eq!(
+        start["asked"],
+        serde_json::json!([{ "step": 2, "param": "time", "value": 60.0, "from": "default" }])
+    );
+}
+
+#[test]
+fn with_no_run_screen_nothing_is_opened() {
+    let mut r = rig("none", "");
+    r.gateway.set_run_screen(RunScreenFile::load(
+        r.dir.join("missing").join("run.json"),
+        None,
+    ));
+    assert!(r.gateway.run_screen().unwrap().screen().is_none());
+    assert_eq!(
+        r.start_checked(Level::Operator, "tool.prepare", None, &[]),
+        Err(Denial::Refused(NOT_ON_RUN_SCREEN))
+    );
+    // An Admin can save one: the first screen.
+    r.save(Level::Admin, RunScreen::default()).unwrap();
+    assert!(r.dir.join("missing").join("run.json").exists());
+}
+
+#[test]
+fn a_refused_file_leaves_the_screen_empty_and_says_why() {
+    let dir = std::env::temp_dir().join(format!("vc-run-screen-bad-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("run.json");
+    std::fs::write(&path, r#"{ "grid": [4, 4], "pages": [] }"#).unwrap();
+    let file = RunScreenFile::load(&path, Some(DEMO_RUN_SCREEN));
+    assert_eq!(file.screen(), None, "not the built-in either");
+    assert_eq!(file.problem().unwrap().to_string(), "`pages`: unknown key");
+    let _ = std::fs::remove_dir_all(&dir);
+}

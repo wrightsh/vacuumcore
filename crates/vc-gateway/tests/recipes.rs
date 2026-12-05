@@ -198,6 +198,7 @@ impl Rig {
             owner,
             BehaviorId(0),
             recipe,
+            &[],
         )
     }
 
@@ -760,6 +761,7 @@ impl Rig {
             Owner::Tool,
             BehaviorId(behavior),
             recipe,
+            &[],
         )
     }
 }

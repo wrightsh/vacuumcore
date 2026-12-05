@@ -12,8 +12,8 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 use vc_api::behavior::Owner;
 use vc_api::registry::{
-    BEHAVIOR_DELETE, BEHAVIOR_SAVE, BEHAVIOR_START, BEHAVIOR_STOP, SYSTEM_SET_BEHAVIOR,
-    SYSTEM_SET_MANUAL,
+    BEHAVIOR_DELETE, BEHAVIOR_SAVE, BEHAVIOR_START, BEHAVIOR_STOP, RUN_START, RUN_STOP,
+    SYSTEM_SET_BEHAVIOR, SYSTEM_SET_MANUAL,
 };
 use vc_api::{CommandId, DeviceId, IoDescription, Level, registry::Target};
 
@@ -482,10 +482,12 @@ fn resolve(
             }
         }
     }
-    // Commands with no place of their own: those on a signal, and the
-    // recipe library's (Goal 9), which `[commands]` sets for the tool.
+    // Commands with no place of their own: those on a signal, the recipe
+    // library's (Goal 9), and the run screen's save (Goal 10), which
+    // `[commands]` sets for the tool. All off is always Viewer.
     for spec in vc_api::specs() {
-        if let Target::Signal(_) | Target::Recipe = spec.target {
+        let tool = spec.target == Target::Tool && spec.id != CommandId::ALL_OFF;
+        if tool || matches!(spec.target, Target::Signal(_) | Target::Recipe) {
             slots.push(Slot {
                 at: At::Signal,
                 id: spec.id,
@@ -494,10 +496,12 @@ fn resolve(
     }
     // The mode of each system that can run behaviors, and the behavior
     // commands (Goal 7): at each behavior, and at its owner for stopping
-    // and for a behavior made later.
-    const OF_A_BEHAVIOR: [CommandId; 3] = [BEHAVIOR_START, BEHAVIOR_SAVE, BEHAVIOR_DELETE];
+    // and for a behavior made later. A start from the Run tab is set per
+    // behavior like any start (D109).
+    const OF_A_BEHAVIOR: [CommandId; 4] =
+        [BEHAVIOR_START, BEHAVIOR_SAVE, BEHAVIOR_DELETE, RUN_START];
     for (o, owner) in description.owners.iter().enumerate() {
-        let mut at_owner = vec![BEHAVIOR_STOP];
+        let mut at_owner = vec![BEHAVIOR_STOP, RUN_STOP];
         at_owner.extend(OF_A_BEHAVIOR);
         if let Owner::System(_) = owner.owner {
             at_owner.extend([SYSTEM_SET_MANUAL, SYSTEM_SET_BEHAVIOR]);

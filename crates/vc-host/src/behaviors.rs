@@ -75,6 +75,30 @@ pub fn recipes(
     Ok(library)
 }
 
+/// The run screen file (Goal 10, D107): `run.json` beside the behaviors
+/// directory, so `/var/lib/vacuumcore/run.json` on the real bus. It
+/// need not exist.
+pub fn run_screen_path(args: &CommonArgs) -> Result<PathBuf> {
+    let dir = behaviors_dir(args)?;
+    Ok(dir
+        .parent()
+        .map_or_else(|| PathBuf::from("run.json"), |p| p.join("run.json")))
+}
+
+/// The run screen as saved, or `built_in` until a file exists. A file
+/// that is refused does not stop startup: it is named on the terminal,
+/// and the Run tab says why it is empty.
+pub fn run_screen(args: &CommonArgs, built_in: Option<&str>) -> Result<vc_gateway::RunScreenFile> {
+    let file = vc_gateway::RunScreenFile::load(run_screen_path(args)?, built_in);
+    if let Some(problem) = file.problem() {
+        eprintln!(
+            "note: the run screen {} is refused: {problem}",
+            file.path().display()
+        );
+    }
+    Ok(file)
+}
+
 /// The behaviors directory: `--behaviors`, or on the real bus
 /// [`TARGET_BEHAVIORS_DIR`], or `behaviors` in the per-user configuration
 /// directory. It need not exist.

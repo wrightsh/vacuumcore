@@ -726,7 +726,7 @@ impl OperatorApp {
         if let Some((owner, behavior, recipe)) = start {
             match self
                 .gateway
-                .start_recipe(&self.session, tab, owner, behavior, &recipe)
+                .start_recipe(&self.session, tab, owner, behavior, &recipe, &[])
             {
                 Ok(_) => {}
                 Err(denial) => self.notice = Some(format!("not started: {denial}")),
@@ -3809,7 +3809,7 @@ mod tests {
             });
             h.state_mut()
                 .gateway
-                .start_recipe(&service, None, system, behavior, "new_recipe")
+                .start_recipe(&service, None, system, behavior, "new_recipe", &[])
                 .unwrap();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
                 owner_status(a, "chamber").step == Some(1)
@@ -3866,7 +3866,7 @@ mod tests {
         // On the recipe: marked running in the list.
         h.state_mut()
             .gateway
-            .start_recipe(&service, None, owner, of, "etch")
+            .start_recipe(&service, None, owner, of, "etch", &[])
             .unwrap();
         settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             let s = owner_status(a, "chamber");

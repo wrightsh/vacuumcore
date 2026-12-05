@@ -296,6 +296,48 @@ pub struct Asked {
     pub value: RecipeCell,
 }
 
+/// `def` as a run given `given` will use it (Goal 10, D111): each
+/// given value takes the place of its asked cell's default, and the cell
+/// stays asked, so [`check_recipe`] checks it against the range and the
+/// compiled table and [`CheckedRecipe::asked`] carry it. A given value
+/// for a cell that is not asked is refused, naming the step and
+/// parameter; nothing is filled in.
+pub fn with_asked(def: &RecipeDef, given: &[Asked]) -> Result<RecipeDef, RecipeProblem> {
+    let mut out = def.clone();
+    for g in given {
+        let at = |text: &str| RecipeProblem {
+            step: g.step.map(|n| {
+                (
+                    n,
+                    def.steps
+                        .get(n.wrapping_sub(1))
+                        .map_or(String::new(), |s| s.name.clone()),
+                )
+            }),
+            param: Some(g.param.clone()),
+            text: text.to_owned(),
+        };
+        if g.value.is_ask() {
+            return Err(at("must be given plainly"));
+        }
+        let cells = match g.step {
+            None => &mut out.run,
+            Some(n) => match n.checked_sub(1).and_then(|i| out.steps.get_mut(i)) {
+                Some(step) => &mut step.cells,
+                None => return Err(at("is in no step of the recipe")),
+            },
+        };
+        match cells.iter_mut().find(|(p, _)| *p == g.param) {
+            Some((_, cell)) if cell.is_ask() => {
+                *cell = RecipeCell::Ask(Box::new(g.value.clone()));
+            }
+            Some(_) => return Err(at("is not asked at run")),
+            None => return Err(at("is not in the recipe")),
+        }
+    }
+    Ok(out)
+}
+
 /// A valid recipe, with what it compiles to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedRecipe {

@@ -456,10 +456,28 @@ the load lock.
   table) and on the demo in `vc-rt` (every variable listed, found by
   name, and read); the run screen file tests now take their readings
   from it. The add-device skill's line for readings is owed in 10.9.
-- [ ] **10.4 The gateway.** The library, the three commands, the check
+- [x] **10.4 The gateway.** The library, the three commands, the check
   behind `run.start`.
   *Check:* the gateway tests, with `run.start` raised for one behavior
   in `access.toml`.
+  *Result (2026-12-05):* registry `run.start`, `run.stop` (Operator,
+  target a behavior) and `run_screen.save` (Admin, the tool);
+  `access.toml` sets `run.start` per behavior and `run.stop` per owner.
+  `vc-gateway::RunScreenFile` reads `run.json` (a refused file leaves
+  the screen empty with its problem; the demo's built-in screen until a
+  file exists). `Gateway::{run_start, check_run_start, run_stop,
+  check_run_stop}` decide as `behavior.start`/`stop` at the run
+  commands' level, then refuse "not on the run screen", and a stop of
+  any behavior but the one running "not running". `save_run_screen`,
+  `run_screen_problems` (what a save refuses) and `run_screen_marks`
+  (the `RunContext` the gateway answers). Asked values: `start_recipe`
+  and `run_start` take the values given; `vc_config::with_asked` puts
+  them in the asked cells, the recipe check applies the ranges, and a
+  bad one is `Denial::AskedInvalid` with the problem as detail;
+  `check_asked` is the same check for a table. The log's `asked` says
+  `"from": "operator"` for a value given. `vc_host::run_screen_path`
+  is `run.json` beside the behaviors directory. 16 tests in
+  `vc-gateway/tests/run_screen.rs`.
 - [ ] **10.5 Run mode.** The canvas and the five objects, from the
   demo's file, with no editing; Stop; the dots in run mode.
   *Check:* the application tests for it; the user runs the demo from the

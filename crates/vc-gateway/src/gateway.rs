@@ -8,17 +8,20 @@ use vc_api::behavior::{
 use vc_api::local::ClientEnd;
 use vc_api::registry::{
     BEHAVIOR_DELETE, BEHAVIOR_SAVE, BEHAVIOR_START, INTERLOCK_OVERRIDE, INTERLOCK_RELEASE,
-    RECIPE_DELETE, RECIPE_SAVE,
+    RECIPE_DELETE, RECIPE_SAVE, RUN_SCREEN_SAVE, RUN_START, RUN_STOP,
 };
 use vc_api::{
     Command, CommandId, CommandResult, DeviceCommand, DeviceId, InterlockAction, IoDescription,
     Level, Outcome, OutputMode, RejectReason, Request, Snapshot, id_of, toggle,
 };
-use vc_config::{Asked, BehaviorDef, RecipeCell, RecipeDef};
+use vc_config::{
+    Asked, BehaviorDef, ObjectKind, ObjectProblem, RecipeCell, RecipeDef, RunContext, RunProblem,
+    RunScreen,
+};
 
 use crate::log::{Body, CommandLog, Entry, SessionEvent};
 use crate::recipes::check_recipe_name;
-use crate::{Library, Place, Policy, RecipeLibrary, Session, Tab};
+use crate::{Library, Place, Policy, RecipeLibrary, RunScreenFile, Session, Tab};
 
 /// Records kept in memory, oldest dropped first. The command log on disk
 /// (step 5.7) keeps everything.
@@ -32,6 +35,13 @@ pub const NO_OUTCOME_CYCLES: u64 = 100;
 /// Why a start sent with a recipe table's key is refused: a recipe is
 /// started by its name, through [`Gateway::start_recipe`].
 pub const RECIPE_BY_NAME: &str = "start a recipe by its name";
+
+/// Why `run.start` or `run.stop` is refused for what the Admin has not
+/// put on the run screen (D109).
+pub const NOT_ON_RUN_SCREEN: &str = "not on the run screen";
+
+/// Why `run.stop` is refused for a behavior that is not the one running.
+pub const NOT_RUNNING: &str = "not running";
 
 /// The refusal of a change to a behavior that is running.
 const BEHAVIOR_RUNNING: &str = "the behavior is running";
@@ -69,6 +79,11 @@ pub enum Denial {
     /// behavior (Goal 9). The record's `detail` says what is wrong.
     #[error("recipe invalid")]
     RecipeInvalid,
+    /// A value given for an asked cell is out of its range, or names a
+    /// cell that is not asked (Goal 10, D111). The record's `detail`
+    /// says which and why.
+    #[error("asked value not allowed")]
+    AskedInvalid,
 }
 
 /// A change to the recipe library (Goal 9, D99). Like an [`Edit`], it
@@ -103,13 +118,13 @@ pub struct RecipeRun {
     /// `{"run": {...}, "steps": [{"name": ..., ...}]}`, as the file gives
     /// them, an asked cell as its default. `None` for a save.
     pub values: Option<serde_json::Value>,
-    pub asked: Vec<Asked>,
+    pub asked: Vec<AskedRun>,
     /// The steps' names, for the step entries.
     pub steps: Vec<String>,
 }
 
 impl RecipeRun {
-    fn of_start(name: &str, hash: &str, def: &RecipeDef, asked: &[Asked]) -> Self {
+    fn of_start(name: &str, hash: &str, def: &RecipeDef, asked: &[Asked], given: &[Asked]) -> Self {
         let cell = |c: &RecipeCell| match c.value() {
             RecipeCell::Number(v) => serde_json::json!(v),
             RecipeCell::Name(n) => serde_json::json!(n),
@@ -135,10 +150,25 @@ impl RecipeRun {
             name: name.to_owned(),
             hash: hash.to_owned(),
             values: Some(serde_json::json!({ "run": run, "steps": steps })),
-            asked: asked.to_vec(),
+            asked: asked
+                .iter()
+                .map(|a| AskedRun {
+                    typed: given.iter().any(|g| g.step == a.step && g.param == a.param),
+                    asked: a.clone(),
+                })
+                .collect(),
             steps: def.steps.iter().map(|s| s.name.clone()).collect(),
         }
     }
+}
+
+/// An asked value as a run used it (D111): the cell and its value, and
+/// whether a person gave it with the start (`"from": "operator"` in the
+/// log) or it was the recipe's default (`"from": "default"`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AskedRun {
+    pub asked: Asked,
+    pub typed: bool,
 }
 
 /// A start waiting for its recipe's table to reach the system's slot.
@@ -245,6 +275,8 @@ pub struct Gateway {
     /// Per owner: the recipe its running or last behavior was started
     /// with, for the step entries and the Recipe tab.
     recipe_runs: Vec<Option<RecipeRun>>,
+    /// The run screen as saved, when there is one here (Goal 10).
+    run_screen: Option<RunScreenFile>,
     policy: Policy,
     source: &'static str,
     cycle_rate_hz: f64,
@@ -322,6 +354,7 @@ impl Gateway {
             recipes: None,
             recipe_key: 0,
             recipe_runs: Vec::new(),
+            run_screen: None,
             client,
             policy,
             source,
@@ -424,6 +457,284 @@ impl Gateway {
     /// it (D99).
     pub fn running_recipe(&self, owner: usize) -> Option<&RecipeRun> {
         self.recipe_runs.get(owner)?.as_ref()
+    }
+
+    /// Use `file` as the run screen (Goal 10). Without one, `run.start`
+    /// and `run.stop` start and stop nothing.
+    pub fn set_run_screen(&mut self, file: RunScreenFile) {
+        self.run_screen = Some(file);
+    }
+
+    /// The run screen as saved, with where its file is.
+    pub fn run_screen(&self) -> Option<&RunScreenFile> {
+        self.run_screen.as_ref()
+    }
+
+    /// The objects of `screen` whose behavior, recipe, reading, or owner
+    /// does not match the tool now (D107): drawn greyed with the reason,
+    /// and the rest of the screen works. At most one per object.
+    pub fn run_screen_marks(&self, screen: &RunScreen) -> Vec<ObjectProblem> {
+        vc_config::check_run_screen(screen, &ToolNames(self))
+    }
+
+    /// What a save of `screen` would refuse, first to last (D113): its
+    /// placement, then each button on the wrong kind of behavior. The
+    /// code a save uses, for a draft to show after each change.
+    pub fn run_screen_problems(&self, screen: &RunScreen) -> Vec<RunProblem> {
+        let mut problems = screen.placement_problems();
+        problems.extend(
+            self.run_screen_marks(screen)
+                .into_iter()
+                .filter(|m| m.refuses_save)
+                .map(|m| RunProblem {
+                    object: screen
+                        .objects
+                        .get(m.object)
+                        .map(|o| (m.object, o.kind.object_type())),
+                    text: m.text,
+                }),
+        );
+        problems
+    }
+
+    /// Whether [`Gateway::save_run_screen`] would be let through the
+    /// level now, for the Edit button.
+    pub fn check_run_screen_save(&self, session: &Session) -> Result<(), Denial> {
+        if self.run_screen.is_none() {
+            return Err(Denial::Unknown);
+        }
+        let needs = self.policy.required_at(RUN_SCREEN_SAVE, Place::None);
+        if session.level() < needs {
+            return Err(Denial::Level(needs));
+        }
+        Ok(())
+    }
+
+    /// Check `screen` as [`Gateway::run_screen_problems`] does and write
+    /// it to `run.json` (D107). Recorded and logged as `run_screen.save`.
+    /// A behavior that is running keeps running: the cyclic task never
+    /// sees the screen.
+    pub fn save_run_screen(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        screen: RunScreen,
+    ) -> Result<(), EditError> {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        let result = self
+            .check_run_screen_save(session)
+            .map_err(EditError::Denied)
+            .and_then(|()| match self.run_screen_problems(&screen).first() {
+                Some(problem) => Err(EditError::Problem(problem.to_string())),
+                None => Ok(()),
+            })
+            .and_then(|()| {
+                self.run_screen
+                    .as_mut()
+                    .ok_or(EditError::Denied(Denial::Unknown))?
+                    .write(screen)
+                    .map_err(EditError::File)
+            });
+        let record = Record {
+            seq,
+            time: SystemTime::now(),
+            user: session.user().to_owned(),
+            level: session.level(),
+            source: self.source,
+            tab,
+            target: "tool".to_owned(),
+            command: Some(RUN_SCREEN_SAVE),
+            value: None,
+            result: match &result {
+                Ok(()) => RecordResult::Done(Outcome {
+                    seq,
+                    cycle: self.snapshot.cycle,
+                    result: CommandResult::Applied,
+                }),
+                Err(EditError::Denied(denial)) => RecordResult::Denied(*denial),
+                Err(EditError::Problem(_)) => {
+                    RecordResult::Denied(Denial::Refused("the run screen has a problem"))
+                }
+                Err(EditError::File(_)) => {
+                    RecordResult::Denied(Denial::Refused("the file could not be written"))
+                }
+            },
+            cause: None,
+            recipe: None,
+            detail: match &result {
+                Err(EditError::Problem(text) | EditError::File(text)) => Some(text.clone()),
+                _ => None,
+            },
+        };
+        self.push(record);
+        self.write_record(self.records.len() - 1);
+        result
+    }
+
+    /// Whether [`Gateway::run_start`] would start `behavior` of `owner`,
+    /// on `recipe` for a recipe button or selector, now: the level of
+    /// `run.start` for that behavior, the object on the saved screen, the
+    /// mode, and the recipe as last read. For a button's greying.
+    pub fn check_run_start(
+        &self,
+        session: &Session,
+        owner: Owner,
+        behavior: BehaviorId,
+        recipe: Option<&str>,
+    ) -> Result<(), Denial> {
+        let command = Command::Behavior {
+            owner,
+            behavior,
+            action: BehaviorAction::Start,
+            recipe: recipe.map(|_| RecipeKey(0)),
+        };
+        self.decide_as(session, &command, true, Some(recipe))?;
+        if let Some(recipe) = recipe {
+            let file = self
+                .recipes
+                .as_ref()
+                .and_then(|r| r.get(recipe))
+                .ok_or(Denial::RecipeInvalid)?;
+            self.recipe_for(file, owner, behavior)?;
+        }
+        Ok(())
+    }
+
+    /// Start `behavior` of `owner` from the Run tab (Goal 10, D109): as
+    /// `behavior.start`, or [`Gateway::start_recipe`] with `recipe` and
+    /// the asked values `given`, at `run.start`'s level and only for what
+    /// is on the saved run screen. Recorded and logged as `run.start`.
+    pub fn run_start(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        owner: Owner,
+        behavior: BehaviorId,
+        recipe: Option<&str>,
+        given: &[Asked],
+    ) -> Result<u32, Denial> {
+        match recipe {
+            Some(recipe) => {
+                self.start_recipe_as(session, tab, owner, behavior, recipe, given, true)
+            }
+            None => {
+                let command = Command::Behavior {
+                    owner,
+                    behavior,
+                    action: BehaviorAction::Start,
+                    recipe: None,
+                };
+                self.send_as(session, tab, command, None, Some(None))
+            }
+        }
+    }
+
+    /// Whether [`Gateway::run_stop`] would stop `behavior` now.
+    pub fn check_run_stop(
+        &self,
+        session: &Session,
+        owner: Owner,
+        behavior: BehaviorId,
+    ) -> Result<(), Denial> {
+        let command = Command::Behavior {
+            owner,
+            behavior,
+            action: BehaviorAction::Stop,
+            recipe: None,
+        };
+        self.decide_as(session, &command, true, Some(None))
+            .map(|_| ())
+    }
+
+    /// The Stop of a running behavior's button on the Run tab (D110):
+    /// Goal 7's Stop of its owner, for a behavior that is on the saved
+    /// run screen and is the one running. Recorded and logged as
+    /// `run.stop`.
+    pub fn run_stop(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        owner: Owner,
+        behavior: BehaviorId,
+    ) -> Result<u32, Denial> {
+        let command = Command::Behavior {
+            owner,
+            behavior,
+            action: BehaviorAction::Stop,
+            recipe: None,
+        };
+        self.send_as(session, tab, command, None, Some(None))
+    }
+
+    /// What a start of `recipe` with `given` would find wrong with the
+    /// values (D111), as the start checks them: for an asked-values table
+    /// to mark a value and grey its button.
+    pub fn check_asked(
+        &self,
+        recipe: &str,
+        given: &[Asked],
+    ) -> Result<(), Vec<vc_config::RecipeProblem>> {
+        let problem = |text: String| {
+            vec![vc_config::RecipeProblem {
+                step: None,
+                param: None,
+                text,
+            }]
+        };
+        let (Some(library), Some(recipes)) = (self.library.as_ref(), self.recipes.as_ref()) else {
+            return Err(problem("there are no recipes here".into()));
+        };
+        let Some(def) = recipes.get(recipe).and_then(|f| f.def.as_ref()) else {
+            return Err(problem(format!("there is no recipe `{recipe}`")));
+        };
+        let def = vc_config::with_asked(def, given).map_err(|p| vec![p])?;
+        vc_config::check_recipe(&def, library.behaviors()).map(|_| ())
+    }
+
+    /// `owner.behavior`, as the run screen names it.
+    fn behavior_name(&self, owner: Owner, behavior: BehaviorId) -> Option<String> {
+        let (_, o) = self.description.owner(owner)?;
+        let b = o.behaviors.get(usize::from(behavior.0))?;
+        Some(format!("{}.{}", o.name, b.name))
+    }
+
+    /// An object on the saved run screen opens this to `run.start` or
+    /// `run.stop` (D109): for a start, a behavior button, a recipe button
+    /// on `recipe`, or a recipe selector; for a stop, any of the three.
+    fn on_run_screen(
+        &self,
+        owner: Owner,
+        behavior: BehaviorId,
+        action: BehaviorAction,
+        recipe: Option<&str>,
+    ) -> bool {
+        let Some(screen) = self.run_screen.as_ref().and_then(|f| f.screen()) else {
+            return false;
+        };
+        let Some(name) = self.behavior_name(owner, behavior) else {
+            return false;
+        };
+        screen
+            .objects
+            .iter()
+            .any(|o| match (&o.kind, action, recipe) {
+                (kind, BehaviorAction::Stop, _) => {
+                    kind.button().is_some_and(|b| b.behavior == name)
+                }
+                (ObjectKind::Button(b), BehaviorAction::Start, None) => b.behavior == name,
+                (
+                    ObjectKind::RecipeButton {
+                        button, recipe: r, ..
+                    },
+                    BehaviorAction::Start,
+                    Some(x),
+                ) => button.behavior == name && r == x,
+                (ObjectKind::RecipeSelect { button, .. }, BehaviorAction::Start, Some(_)) => {
+                    button.behavior == name
+                }
+                _ => false,
+            })
     }
 
     /// Whether [`Gateway::edit_recipe`] would be let through the level
@@ -651,6 +962,10 @@ impl Gateway {
     /// it. The run keeps that table whatever is saved later. Recorded and
     /// logged as `behavior.start`, with the recipe's name, its hash, and
     /// every value the run uses (D101).
+    ///
+    /// `given` holds the asked values a person gave (D111), each checked
+    /// against its range again here; an asked cell not in it runs with
+    /// its default. The log says which was which.
     pub fn start_recipe(
         &mut self,
         session: &Session,
@@ -658,6 +973,23 @@ impl Gateway {
         owner: Owner,
         behavior: BehaviorId,
         recipe: &str,
+        given: &[Asked],
+    ) -> Result<u32, Denial> {
+        self.start_recipe_as(session, tab, owner, behavior, recipe, given, false)
+    }
+
+    /// [`Gateway::start_recipe`], or with `run` the same start as
+    /// `run.start` (Goal 10).
+    #[allow(clippy::too_many_arguments)]
+    fn start_recipe_as(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        owner: Owner,
+        behavior: BehaviorId,
+        recipe: &str,
+        given: &[Asked],
+        run: bool,
     ) -> Result<u32, Denial> {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
@@ -669,35 +1001,60 @@ impl Gateway {
             action: BehaviorAction::Start,
             recipe: Some(key),
         };
-        let mut run = None;
+        let mut logged = None;
         let mut detail = None;
-        let decided = self.decide(session, &command, true).and_then(|_| {
-            let library = self.library.as_ref().ok_or(Denial::Unknown)?;
-            let recipes = self.recipes.as_mut().ok_or(Denial::Unknown)?;
-            let Some(file) = recipes.reread(recipe, library.behaviors()).cloned() else {
-                detail = Some(format!("there is no recipe `{recipe}`"));
-                return Err(Denial::RecipeInvalid);
-            };
-            detail = (!file.is_valid()).then(|| file.problem());
-            let checked = self.recipe_for(&file, owner, behavior).inspect_err(|_| {
-                if detail.is_none() {
-                    let target = file.behavior().unwrap_or("?");
-                    detail = Some(format!("`{recipe}` is for {target}"));
-                }
-            })?;
-            let mut table = checked.table(key).ok_or(Denial::RecipeInvalid)?;
-            // Compiled against the behavior as saved now; the task refuses
-            // it once that behavior is saved again (D99).
-            let slot = library
-                .behaviors()
-                .owners
-                .iter()
-                .position(|o| o.owner == Owner::System(checked.system));
-            table.version = slot.map_or(0, |o| library.slot_version(o, checked.behavior));
-            let def = file.def.as_ref().ok_or(Denial::RecipeInvalid)?;
-            run = Some(RecipeRun::of_start(recipe, &file.hash, def, &checked.asked));
-            Ok((checked.system, table))
-        });
+        let screen = run.then_some(Some(recipe));
+        let decided = self
+            .decide_as(session, &command, true, screen)
+            .and_then(|_| {
+                let library = self.library.as_ref().ok_or(Denial::Unknown)?;
+                let recipes = self.recipes.as_mut().ok_or(Denial::Unknown)?;
+                let Some(file) = recipes.reread(recipe, library.behaviors()).cloned() else {
+                    detail = Some(format!("there is no recipe `{recipe}`"));
+                    return Err(Denial::RecipeInvalid);
+                };
+                detail = (!file.is_valid()).then(|| file.problem());
+                let checked = self.recipe_for(&file, owner, behavior).inspect_err(|_| {
+                    if detail.is_none() {
+                        let target = file.behavior().unwrap_or("?");
+                        detail = Some(format!("`{recipe}` is for {target}"));
+                    }
+                })?;
+                let def = file.def.as_ref().ok_or(Denial::RecipeInvalid)?;
+                // The values given take the place of the defaults, and are
+                // checked against the range as a save checks them (D111).
+                let (def, checked) = if given.is_empty() {
+                    (def.clone(), checked.clone())
+                } else {
+                    let def = vc_config::with_asked(def, given).map_err(|p| {
+                        detail = Some(p.to_string());
+                        Denial::AskedInvalid
+                    })?;
+                    let checked =
+                        vc_config::check_recipe(&def, library.behaviors()).map_err(|p| {
+                            detail = Some(vc_config::problems_text(&p));
+                            Denial::AskedInvalid
+                        })?;
+                    (def, checked)
+                };
+                let mut table = checked.table(key).ok_or(Denial::RecipeInvalid)?;
+                // Compiled against the behavior as saved now; the task refuses
+                // it once that behavior is saved again (D99).
+                let slot = library
+                    .behaviors()
+                    .owners
+                    .iter()
+                    .position(|o| o.owner == Owner::System(checked.system));
+                table.version = slot.map_or(0, |o| library.slot_version(o, checked.behavior));
+                logged = Some(RecipeRun::of_start(
+                    recipe,
+                    &file.hash,
+                    &def,
+                    &checked.asked,
+                    given,
+                ));
+                Ok((checked.system, table))
+            });
         let result = match decided {
             Err(denial) => Err(denial),
             Ok((system, table)) => {
@@ -725,7 +1082,7 @@ impl Gateway {
             source: self.source,
             tab,
             target: self.target_name(&command),
-            command: Some(BEHAVIOR_START),
+            command: Some(if run { RUN_START } else { BEHAVIOR_START }),
             value: None,
             result: match result {
                 Ok(()) => {
@@ -737,7 +1094,7 @@ impl Gateway {
                 Err(denial) => RecordResult::Denied(denial),
             },
             cause: None,
-            recipe: run,
+            recipe: logged,
             detail: detail.filter(|_| result.is_err()),
         };
         let denied = matches!(record.result, RecordResult::Denied(_));
@@ -1211,7 +1568,7 @@ impl Gateway {
         let Some(record) = self.records.get(n) else {
             return;
         };
-        if record.command != Some(BEHAVIOR_START) {
+        if record.command != Some(BEHAVIOR_START) && record.command != Some(RUN_START) {
             return;
         }
         let Some((owner, _)) = record.target.rsplit_once('.') else {
@@ -1536,10 +1893,23 @@ impl Gateway {
         command: Command,
         cause: Option<&'static str>,
     ) -> Result<u32, Denial> {
+        self.send_as(session, tab, command, cause, None)
+    }
+
+    /// [`Gateway::send`]; with `screen`, as `run.start` or `run.stop`
+    /// (see [`Gateway::decide_as`]).
+    fn send_as(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        command: Command,
+        cause: Option<&'static str>,
+        screen: Option<Option<&str>>,
+    ) -> Result<u32, Denial> {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
         let decided = Self::no_recipe_key(&command)
-            .and_then(|()| self.decide(session, &command, cause.is_none()));
+            .and_then(|()| self.decide_as(session, &command, cause.is_none(), screen));
         let result = match decided {
             Err(denial) => Err(denial),
             Ok(_) => self
@@ -1555,7 +1925,10 @@ impl Gateway {
             source: self.source,
             tab,
             target: self.target_name(&command),
-            command: id_of(&command, self.description()),
+            command: match screen {
+                Some(_) => Self::run_id(&command),
+                None => id_of(&command, self.description()),
+            },
             value: self.value(&command),
             result: match result {
                 Ok(()) => {
@@ -1599,7 +1972,40 @@ impl Gateway {
         command: &Command,
         level: bool,
     ) -> Result<CommandId, Denial> {
+        self.decide_as(session, command, level, None)
+    }
+
+    /// `run.start` for a start and `run.stop` for a stop.
+    fn run_id(command: &Command) -> Option<CommandId> {
+        match command {
+            Command::Behavior {
+                action: BehaviorAction::Start,
+                ..
+            } => Some(RUN_START),
+            Command::Behavior {
+                action: BehaviorAction::Stop,
+                ..
+            } => Some(RUN_STOP),
+            _ => None,
+        }
+    }
+
+    /// [`Gateway::decide`]. With `screen`, a behavior command is decided
+    /// as `run.start` or `run.stop` (Goal 10, D109): at that command's
+    /// level, and only for what is on the saved run screen, a start with
+    /// the recipe `screen` names. A stop is only of the behavior running.
+    fn decide_as(
+        &self,
+        session: &Session,
+        command: &Command,
+        level: bool,
+        screen: Option<Option<&str>>,
+    ) -> Result<CommandId, Denial> {
         let id = id_of(command, self.description()).ok_or(Denial::Unknown)?;
+        let id = match screen {
+            Some(_) => Self::run_id(command).ok_or(Denial::Unknown)?,
+            None => id,
+        };
         if id == CommandId::ALL_OFF {
             return Ok(id);
         }
@@ -1624,6 +2030,29 @@ impl Gateway {
         let needs = self.policy.required_at(id, place);
         if level && session.level() < needs {
             return Err(Denial::Level(needs));
+        }
+        if let (
+            Some(recipe),
+            Command::Behavior {
+                owner,
+                behavior,
+                action,
+                ..
+            },
+        ) = (screen, command)
+        {
+            if !self.on_run_screen(*owner, *behavior, *action, recipe) {
+                return Err(Denial::Refused(NOT_ON_RUN_SCREEN));
+            }
+            if *action == BehaviorAction::Stop {
+                let running = description
+                    .owner(*owner)
+                    .and_then(|(n, _)| self.snapshot.owners.get(n))
+                    .is_some_and(|s| s.run == RunStatus::Running && s.behavior == Some(*behavior));
+                if !running {
+                    return Err(Denial::Refused(NOT_RUNNING));
+                }
+            }
         }
         self.mode_allows(command)?;
         if let Command::Device { device, command } = command {
@@ -1793,5 +2222,51 @@ impl Gateway {
             Command::Device { command, .. } => command.value(),
             Command::Interlock { .. } | Command::System { .. } | Command::Behavior { .. } => None,
         }
+    }
+}
+
+/// The tool's names as the run screen check looks them up (D107): its
+/// behaviors, recipes, readings, and owners.
+struct ToolNames<'a>(&'a Gateway);
+
+impl ToolNames<'_> {
+    /// The owner and behavior named `owner.behavior`.
+    fn find(
+        &self,
+        name: &str,
+    ) -> Option<(Owner, BehaviorId, &vc_api::behavior::BehaviorDescription)> {
+        let (owner, behavior) = name.split_once('.')?;
+        let o = self.0.description.owners.iter().find(|o| o.name == owner)?;
+        let n = o.behaviors.iter().position(|b| b.name == behavior)?;
+        Some((o.owner, BehaviorId(u8::try_from(n).ok()?), &o.behaviors[n]))
+    }
+}
+
+impl RunContext for ToolNames<'_> {
+    fn behavior(&self, behavior: &str) -> Option<bool> {
+        let (_, _, b) = self.find(behavior)?;
+        Some(!b.params.is_empty() || b.passes.is_some())
+    }
+
+    fn recipe_problem(&self, behavior: &str, recipe: &str) -> Option<String> {
+        let Some(file) = self.0.recipes.as_ref().and_then(|r| r.get(recipe)) else {
+            return Some(format!("there is no recipe `{recipe}`"));
+        };
+        if !file.is_valid() {
+            return Some(file.problem());
+        }
+        let (owner, id, _) = self.find(behavior)?;
+        self.0
+            .recipe_for(file, owner, id)
+            .err()
+            .map(|_| format!("`{recipe}` is for {}", file.behavior().unwrap_or("?")))
+    }
+
+    fn has_reading(&self, reading: &str) -> bool {
+        self.0.description.variable(reading).is_some()
+    }
+
+    fn has_owner(&self, owner: &str) -> bool {
+        self.0.description.owners.iter().any(|o| o.name == owner)
     }
 }

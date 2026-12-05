@@ -18,17 +18,19 @@ mod library;
 pub mod log;
 mod policy;
 mod recipes;
+mod run_screen;
 mod session;
 mod users;
 
 pub use access::{AccessError, ownership_problem};
 pub use gateway::{
-    Denial, Edit, EditError, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, RECIPE_BY_NAME, RecipeEdit,
-    RecipeRun, Record, RecordResult,
+    AskedRun, Denial, Edit, EditError, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, NOT_ON_RUN_SCREEN,
+    NOT_RUNNING, RECIPE_BY_NAME, RecipeEdit, RecipeRun, Record, RecordResult,
 };
 pub use library::{DraftProblem, Library};
 pub use log::{CommandLog, SessionEvent};
 pub use policy::{Lowering, Place, Policy, Tab};
 pub use recipes::{RecipeFile, RecipeLibrary, check_recipe_name, file_hash};
+pub use run_screen::RunScreenFile;
 pub use session::Session;
 pub use users::{Authenticator, IdleLogout, LoginError, MIN_PASSWORD_CHARS, PasswordError, Users};
