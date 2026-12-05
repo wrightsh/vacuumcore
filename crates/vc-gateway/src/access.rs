@@ -482,8 +482,10 @@ fn resolve(
             }
         }
     }
+    // Commands with no place of their own: those on a signal, and the
+    // recipe library's (Goal 9), which `[commands]` sets for the tool.
     for spec in vc_api::specs() {
-        if let Target::Signal(_) = spec.target {
+        if let Target::Signal(_) | Target::Recipe = spec.target {
             slots.push(Slot {
                 at: At::Signal,
                 id: spec.id,

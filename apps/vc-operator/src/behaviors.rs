@@ -559,9 +559,13 @@ impl Behaviors {
                         owner: owner.owner,
                         behavior: id,
                         action,
-                        recipe: on_recipe.then_some(vc_api::behavior::RecipeKey(0)),
+                        recipe: None,
                     };
-                    let check = gateway.check(session, Some(vc_gateway::Tab::Behaviors), &command);
+                    let check = if on_recipe {
+                        gateway.check_start_on_recipe(session, owner.owner, id)
+                    } else {
+                        gateway.check(session, Some(vc_gateway::Tab::Behaviors), &command)
+                    };
                     let response = ui
                         .add_enabled(check.is_ok(), Button::new(label))
                         .on_disabled_hover_text(

@@ -586,3 +586,28 @@ fn an_unknown_behavior_or_a_command_that_is_not_a_behaviors_is_an_error() {
         e.problem
     );
 }
+
+#[test]
+fn the_recipe_commands_are_set_in_commands_for_the_whole_tool() {
+    let save = id("recipe.save");
+    let delete = id("recipe.delete");
+    let p = load("[commands]\n\"recipe.delete\" = \"admin\"\n").unwrap();
+    assert_eq!(p.required_at(delete, Place::None), Level::Admin);
+    assert_eq!(p.required_at(save, Place::None), Level::Process);
+    let p = load("[commands]\n\"recipe.*\" = \"engineer\"\n").unwrap();
+    assert_eq!(p.required_at(save, Place::None), Level::Engineer);
+
+    // Lowered, it needs a reason as any command does.
+    let (line, problem) = error("[commands]\n\"recipe.save\" = \"operator\"\n");
+    assert_eq!(line, Some(2));
+    assert!(
+        problem.contains("lowers recipe.save from process to operator"),
+        "{problem}"
+    );
+    let p = load(
+        "[commands]\n\"recipe.save\" = { level = \"operator\", lower = \"operators keep recipes here\" }\n",
+    )
+    .unwrap();
+    assert_eq!(p.required_at(save, Place::None), Level::Operator);
+    assert_eq!(p.lowerings().len(), 1);
+}
