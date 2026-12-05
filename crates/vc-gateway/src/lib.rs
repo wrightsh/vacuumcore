@@ -23,8 +23,8 @@ mod users;
 
 pub use access::{AccessError, ownership_problem};
 pub use gateway::{
-    Denial, Edit, EditError, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, RecipeEdit, RecipeRun,
-    Record, RecordResult,
+    Denial, Edit, EditError, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, RECIPE_BY_NAME, RecipeEdit,
+    RecipeRun, Record, RecordResult,
 };
 pub use library::{DraftProblem, Library};
 pub use log::{CommandLog, SessionEvent};

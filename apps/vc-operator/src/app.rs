@@ -3825,6 +3825,93 @@ mod tests {
     }
 
     #[test]
+    fn a_behavior_with_no_recipe_does_not_mark_the_last_recipe_running() {
+        use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, RunStatus};
+        let mut h = recipes_as(
+            Session::login(vc_api::Level::Service),
+            "dark",
+            vc_config::DEMO_DEVICES,
+            &[("etch", ETCH)],
+        );
+        let (owner, of) = {
+            let d = h.state().gateway.description();
+            let chamber = d.owners.iter().find(|o| o.name == "chamber").unwrap();
+            let of = |name: &str| {
+                let b = chamber.behaviors.iter().position(|b| b.name == name);
+                BehaviorId(u8::try_from(b.unwrap()).unwrap())
+            };
+            (chamber.owner, of("process"))
+        };
+        let Owner::System(n) = owner else {
+            panic!("a system");
+        };
+        let service = Session::login(vc_api::Level::Service);
+        let to_behavior = Command::System {
+            system: n,
+            mode: Mode::Behavior,
+        };
+        h.state_mut()
+            .gateway
+            .submit(&service, None, to_behavior)
+            .unwrap();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").mode == Mode::Behavior
+        });
+        let stop = |behavior| Command::Behavior {
+            owner,
+            behavior,
+            action: BehaviorAction::Stop,
+            recipe: None,
+        };
+        // On the recipe: marked running in the list.
+        h.state_mut()
+            .gateway
+            .start_recipe(&service, None, owner, of, "etch")
+            .unwrap();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            let s = owner_status(a, "chamber");
+            s.run == RunStatus::Running && s.recipe.is_some()
+        });
+        steps(&mut h, 2);
+        assert_eq!(h.get_all_by_label("running").count(), 1);
+        h.state_mut()
+            .gateway
+            .submit(&service, None, stop(of))
+            .unwrap();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").run != RunStatus::Running
+        });
+
+        // Then the tool runs it on a behavior that takes none, as
+        // `prepare` runs the pump-down: the recipe is not running.
+        let prepare = {
+            let d = h.state().gateway.description();
+            let tool = d.owners.iter().find(|o| o.owner == Owner::Tool).unwrap();
+            let b = tool.behaviors.iter().position(|b| b.name == "prepare");
+            BehaviorId(u8::try_from(b.unwrap()).unwrap())
+        };
+        let start = Command::Behavior {
+            owner: Owner::Tool,
+            behavior: prepare,
+            action: BehaviorAction::Start,
+            recipe: None,
+        };
+        h.state_mut().gateway.submit(&service, None, start).unwrap();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").run == RunStatus::Running
+        });
+        steps(&mut h, 2);
+        assert_eq!(h.query_all_by_label("running").count(), 0);
+        let stop = Command::Behavior {
+            owner: Owner::Tool,
+            behavior: prepare,
+            action: BehaviorAction::Stop,
+            recipe: None,
+        };
+        h.state_mut().gateway.submit(&service, None, stop).unwrap();
+    }
+
+    #[test]
     fn a_value_out_of_range_blocks_save_with_why_and_ask_and_undo_work() {
         for theme in ["dark", "light"] {
             let mut h = recipes_as(

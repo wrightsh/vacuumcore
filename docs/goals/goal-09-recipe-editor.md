@@ -370,6 +370,10 @@ effective range, or not one of the options; no steps, or more than
   `run` nodes on two different ones is refused.
 - Levels are as they are: `behavior.start` at Service (D77). Operator
   starts runs from the Run tab in Goal 10.
+- A start is given a recipe only by `start_recipe`, by the recipe's name.
+  A request that carries a table's key itself is refused ("start a recipe
+  by its name"), so every run is read, checked, and logged with its
+  values (found in review after 9.10).
 
 ### In the gateway
 

@@ -29,6 +29,10 @@ pub const MAX_RECORDS: usize = 10_000;
 /// takes the request, so this is far more than a queue's worth.
 pub const NO_OUTCOME_CYCLES: u64 = 100;
 
+/// Why a start sent with a recipe table's key is refused: a recipe is
+/// started by its name, through [`Gateway::start_recipe`].
+pub const RECIPE_BY_NAME: &str = "start a recipe by its name";
+
 /// The refusal of a change to a behavior that is running.
 const BEHAVIOR_RUNNING: &str = "the behavior is running";
 
@@ -455,7 +459,22 @@ impl Gateway {
         let (name, id) = match &edit {
             RecipeEdit::Save { name, .. } => (name.clone(), RECIPE_SAVE),
             RecipeEdit::Delete { name } => (name.clone(), RECIPE_DELETE),
-            RecipeEdit::Rename { from, .. } => (from.clone(), RECIPE_SAVE),
+            // A rename needs both; it is recorded as the one the level
+            // lacks, or as a save.
+            RecipeEdit::Rename { from, .. } => {
+                let delete = self.check_recipe_edit(session, RECIPE_SAVE).is_ok()
+                    && self.check_recipe_edit(session, RECIPE_DELETE).is_err();
+                (
+                    from.clone(),
+                    if delete { RECIPE_DELETE } else { RECIPE_SAVE },
+                )
+            }
+        };
+        // What a rename made of it, for the log: the old name is the
+        // target, the new one is said.
+        let renamed = match &edit {
+            RecipeEdit::Rename { to, .. } => Some(format!("renamed to `{to}`")),
+            _ => None,
         };
         let result = self.try_recipe_edit(session, edit);
         let (recipe, detail) = match &result {
@@ -467,7 +486,7 @@ impl Gateway {
                     asked: Vec::new(),
                     steps: Vec::new(),
                 }),
-                None,
+                renamed,
             ),
             Err(EditError::Problem(text) | EditError::File(text)) => (None, Some(text.clone())),
             Err(_) => (None, None),
@@ -558,6 +577,25 @@ impl Gateway {
     }
 
     /// Whether [`Gateway::start_recipe`] would start `behavior` of `owner`
+    /// on some valid recipe now, for the Start button that opens the list
+    /// of recipes: the level, the mode, and whether it is running. Each
+    /// recipe is then checked with [`Gateway::check_start_recipe`].
+    pub fn check_start_on_recipe(
+        &self,
+        session: &Session,
+        owner: Owner,
+        behavior: BehaviorId,
+    ) -> Result<(), Denial> {
+        let command = Command::Behavior {
+            owner,
+            behavior,
+            action: BehaviorAction::Start,
+            recipe: Some(RecipeKey(0)),
+        };
+        self.decide(session, &command, true).map(|_| ())
+    }
+
+    /// Whether [`Gateway::start_recipe`] would start `behavior` of `owner`
     /// on recipe `recipe` now, for a button and a picker: the checks a
     /// start makes, with the recipe as last read.
     pub fn check_start_recipe(
@@ -567,13 +605,7 @@ impl Gateway {
         behavior: BehaviorId,
         recipe: &str,
     ) -> Result<(), Denial> {
-        let command = Command::Behavior {
-            owner,
-            behavior,
-            action: BehaviorAction::Start,
-            recipe: Some(RecipeKey(0)),
-        };
-        self.decide(session, &command, true)?;
+        self.check_start_on_recipe(session, owner, behavior)?;
         let file = self
             .recipes
             .as_ref()
@@ -1429,7 +1461,24 @@ impl Gateway {
         _tab: Option<Tab>,
         command: &Command,
     ) -> Result<(), Denial> {
+        Self::no_recipe_key(command)?;
         self.decide(session, command, true).map(|_| ())
+    }
+
+    /// A start a client sends names no recipe table: only
+    /// [`Gateway::start_recipe`] puts one in a start, after reading the
+    /// file again, checking it, and loading its table, so that the log
+    /// has its name, hash, and values (D99, D101). A client that named a
+    /// table still in a slot would run it with none of that.
+    fn no_recipe_key(command: &Command) -> Result<(), Denial> {
+        match command {
+            Command::Behavior {
+                action: BehaviorAction::Start,
+                recipe: Some(_),
+                ..
+            } => Err(Denial::Refused(RECIPE_BY_NAME)),
+            _ => Ok(()),
+        }
     }
 
     /// Check `command` as [`Gateway::check`] does, record it, and put it on
@@ -1489,7 +1538,8 @@ impl Gateway {
     ) -> Result<u32, Denial> {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
-        let decided = self.decide(session, &command, cause.is_none());
+        let decided = Self::no_recipe_key(&command)
+            .and_then(|()| self.decide(session, &command, cause.is_none()));
         let result = match decided {
             Err(denial) => Err(denial),
             Ok(_) => self

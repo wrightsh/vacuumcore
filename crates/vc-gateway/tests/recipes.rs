@@ -16,8 +16,8 @@ use vc_config::{
     parse_behavior_file, parse_recipe, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_gateway::{
-    Denial, Edit, EditError, Gateway, Library, NO_OUTCOME_CYCLES, Policy, RecipeEdit,
-    RecipeLibrary, RecordResult, Session, Tab, file_hash,
+    Denial, Edit, EditError, Gateway, Library, NO_OUTCOME_CYCLES, Policy, RECIPE_BY_NAME,
+    RecipeEdit, RecipeLibrary, RecordResult, Session, Tab, file_hash,
 };
 use vc_io::{SimBackend, describe_tool};
 use vc_rt::CyclicTask;
@@ -82,6 +82,11 @@ fn rig(name: &str, before: &[(&str, &str)]) -> Rig {
 
 /// [`rig`], with `tool` as the tool's behavior file.
 fn rig_with(name: &str, before: &[(&str, &str)], tool: Option<&str>) -> Rig {
+    rig_access(name, before, tool, "")
+}
+
+/// [`rig_with`], with `access` as `access.toml`.
+fn rig_access(name: &str, before: &[(&str, &str)], tool: Option<&str>, access: &str) -> Rig {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
     let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
     let mut sources = vec![
@@ -105,7 +110,7 @@ fn rig_with(name: &str, before: &[(&str, &str)], tool: Option<&str>) -> Rig {
     }
     let behaviors = resolve_behaviors(&sources, &devices, &bus).unwrap();
     let description = describe_tool(&bus, &devices, &behaviors);
-    let policy = Policy::from_toml("access.toml", "", &description).unwrap();
+    let policy = Policy::from_toml("access.toml", access, &description).unwrap();
     let (client, mut core) = local::link(description, 64);
     let mut task = CyclicTask::with_behaviors(
         SimBackend::new(&bus, true),
@@ -360,6 +365,18 @@ fn rename_and_delete_and_their_levels() {
         .map(|f| f.name.as_str())
         .collect();
     assert_eq!(names, ["etch2", "strike"]);
+    // The log names what it became.
+    let renames: Vec<_> = r
+        .log()
+        .into_iter()
+        .filter(|l| l["command"] == "recipe.save" && l["target"] == "etch")
+        .map(|l| l["result"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        renames.last().unwrap(),
+        "applied: renamed to `etch2`",
+        "{renames:?}"
+    );
 
     let delete = |name: &str| RecipeEdit::Delete { name: name.into() };
     assert_eq!(
@@ -939,4 +956,54 @@ fn a_start_waiting_for_its_table_is_answered_however_late_the_poll() {
     assert_eq!(steps.len(), 2);
     assert_eq!(steps[0]["recipe"], "etch");
     assert_eq!(steps[0]["name"], "Strike");
+}
+
+#[test]
+fn a_rename_refused_for_the_delete_level_is_recorded_as_a_delete() {
+    let access = "[commands]\n\"recipe.delete\" = \"admin\"\n";
+    let mut r = rig_access("rename-level", &[("etch", ETCH)], None, access);
+    let process = as_level(Level::Process);
+    let rename = RecipeEdit::Rename {
+        from: "etch".into(),
+        to: "etch2".into(),
+    };
+    assert_eq!(
+        r.gateway.edit_recipe(&process, None, rename),
+        Err(EditError::Denied(Denial::Level(Level::Admin)))
+    );
+    assert!(r.file("etch").exists());
+    let log = r.log();
+    let entry = log.iter().rfind(|l| l["target"] == "etch").unwrap();
+    assert_eq!(entry["command"], "recipe.delete");
+    assert_eq!(entry["result"], "denied: needs admin");
+}
+
+#[test]
+fn a_start_sent_with_a_tables_key_is_refused() {
+    let mut r = rig("keyed", &[("etch", ETCH)]);
+    // A run puts the table in the slot, and it stays there after.
+    r.go("etch");
+    assert_eq!(r.finish(), RunStatus::Succeeded);
+    let service = as_level(Level::Service);
+    let owner = r.chamber().1;
+    let key = r.gateway.snapshot().owners[r.chamber().0].recipe.unwrap();
+    let keyed = Command::Behavior {
+        owner,
+        behavior: BehaviorId(0),
+        action: BehaviorAction::Start,
+        recipe: Some(key),
+    };
+    let refused = Denial::Refused(RECIPE_BY_NAME);
+    assert_eq!(r.gateway.check(&service, None, &keyed), Err(refused));
+    assert_eq!(r.gateway.submit(&service, None, keyed), Err(refused));
+    r.cycles(2);
+    assert_eq!(r.run(), RunStatus::Succeeded, "not run again");
+    let log = r.log();
+    let entry = log
+        .iter()
+        .rfind(|l| l["command"] == "behavior.start")
+        .unwrap();
+    assert_eq!(entry["result"], "refused: start a recipe by its name");
+    // By its name, it runs.
+    r.go("etch");
 }

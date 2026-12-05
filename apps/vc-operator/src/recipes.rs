@@ -758,7 +758,9 @@ fn run_state(gateway: &Gateway, file: &RecipeFile) -> Option<RunState> {
     let (o, owner) = gateway.description().owner(Owner::System(system))?;
     let status = gateway.snapshot().owners.get(o)?;
     let run = gateway.running_recipe(o)?;
-    if status.run != RunStatus::Running || run.name != file.name {
+    // Running on a recipe now: a behavior that takes none, such as a
+    // pump-down a tool started, leaves the last recipe with the system.
+    if status.run != RunStatus::Running || status.recipe.is_none() || run.name != file.name {
         return None;
     }
     let earlier = run.hash != file.hash;
@@ -774,7 +776,10 @@ fn run_state(gateway: &Gateway, file: &RecipeFile) -> Option<RunState> {
 fn running_names(gateway: &Gateway) -> Vec<&str> {
     let snapshot = gateway.snapshot();
     (0..snapshot.owners.len())
-        .filter(|&o| snapshot.owners[o].run == RunStatus::Running)
+        .filter(|&o| {
+            let status = &snapshot.owners[o];
+            status.run == RunStatus::Running && status.recipe.is_some()
+        })
         .filter_map(|o| gateway.running_recipe(o).map(|r| r.name.as_str()))
         .collect()
 }
