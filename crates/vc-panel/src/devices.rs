@@ -234,6 +234,25 @@ pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -
     Some(format!("{prefix}{text}"))
 }
 
+/// One reading of a device with its unit (Goal 10, D112), as the run
+/// screen's variable table shows it: a pressure as `display` says and as
+/// a gauge's value is drawn, any other number to three figures, and `—`
+/// with no value.
+pub fn reading_text(
+    status: &DeviceStatus,
+    reading: vc_api::Reading,
+    unit: &str,
+    display: PressureDisplay,
+) -> String {
+    if reading == vc_api::Reading::Pressure {
+        return value_text(status, unit, display).unwrap_or_else(|| "—".to_owned());
+    }
+    match status.reading(reading) {
+        Some(v) => format!("{} {unit}", three_figures(v)).trim_end().to_owned(),
+        None => "—".to_owned(),
+    }
+}
+
 fn flow_number(flow: Option<f32>) -> String {
     flow.map_or("—".to_owned(), |f| format!("{f:.1}"))
 }

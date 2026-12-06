@@ -43,7 +43,7 @@ pub use interlocks::{Condition, ResolvedInterlock};
 pub use layout::{Cell, Placement, ResolvedLayout, Shape, SystemLayout, ValueSide, resolve_layout};
 pub use recipes::{
     Asked, CheckedRecipe, RecipeCell, RecipeDef, RecipeProblem, StepDef, check_recipe,
-    parse_recipe, problems_text, recipe_behavior, valid_recipe_name,
+    parse_recipe, problems_text, recipe_behavior, valid_recipe_name, with_asked,
 };
 pub use run_screen::{
     AskedPlace, ButtonDef, DEFAULT_GRID, ObjectKind, ObjectProblem, ObjectType, RunContext,

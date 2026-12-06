@@ -9,6 +9,7 @@
 mod alarms;
 mod app;
 mod behaviors;
+mod canvas;
 mod datalog;
 mod edit_panel;
 mod editor;
@@ -16,6 +17,7 @@ mod icons;
 mod manual;
 mod recipe_editor;
 mod recipes;
+mod run;
 mod settings;
 mod themes;
 mod tray;
@@ -121,6 +123,9 @@ fn main() -> Result<()> {
         eprintln!("note: {note}");
     }
     gateway.set_recipes(vc_host::recipes(&recipe_args, &behaviors)?);
+    // The demo's own run screen until one is saved (Goal 10).
+    let built_in_screen = uses_demo.then_some(vc_config::DEMO_RUN_SCREEN);
+    gateway.set_run_screen(vc_host::run_screen(&args, built_in_screen)?);
     // Nobody is logged in at the start: the station is at Viewer (D60).
     let session = Session::nobody();
     let users = Arc::new(vc_host::users(&args)?);

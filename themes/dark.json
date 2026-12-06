@@ -91,6 +91,9 @@
       "marked": "{error.text}",
       "ask": "{accent.300}",
       "running": "{accent.900}"
+    },
+    "table": {
+      "stripe": "#343940"
     }
   },
   "space": {
@@ -120,6 +123,7 @@
     "recipe_list_width": 300,
     "recipe_label": 160,
     "recipe_cell": 96,
+    "run_cell": 24,
     "border_width": 1,
     "focus_width": 2
   },

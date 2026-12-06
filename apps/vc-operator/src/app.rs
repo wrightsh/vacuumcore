@@ -68,19 +68,6 @@ impl Tab {
             Tab::Maintenance => vc_gateway::Tab::Maintenance,
         }
     }
-
-    /// What the tab says until the goal that fills it arrives.
-    fn placeholder(self) -> Option<&'static str> {
-        match self {
-            Tab::Run => Some("Run: filled by Goal 10 (the run screen)."),
-            Tab::Manual
-            | Tab::Recipe
-            | Tab::Behaviors
-            | Tab::Alarms
-            | Tab::Datalog
-            | Tab::Maintenance => None,
-        }
-    }
 }
 
 /// What the application was started on.
@@ -172,6 +159,8 @@ pub struct OperatorApp {
     manual: Manual,
     pub(crate) behaviors: Behaviors,
     pub(crate) recipes: Recipes,
+    /// The Run tab (Goal 10).
+    pub(crate) run: crate::run::Run,
     alarms: Alarms,
     pub(crate) datalog: Datalog,
     pub tab: Tab,
@@ -249,6 +238,7 @@ impl OperatorApp {
             manual: Manual::new(layout),
             behaviors: Behaviors::default(),
             recipes: Recipes::default(),
+            run: crate::run::Run::default(),
             alarms: Alarms::new(description.devices.len()),
             datalog: Datalog::default(),
             description,
@@ -541,6 +531,8 @@ impl OperatorApp {
             vc_api::behavior::BehaviorId,
             String,
         )> = None;
+        // A start or a stop from the Run tab (Goal 10).
+        let mut run_ask: Option<crate::run::RunAsk> = None;
         let mut confirm = None;
         let tab = Some(self.tab.access());
         let (gateway, session) = (&self.gateway, &self.session);
@@ -690,8 +682,7 @@ impl OperatorApp {
                 }
             }
             Tab::Run => {
-                ui.heading(self.tab.title());
-                ui.label(self.tab.placeholder().unwrap_or_default());
+                run_ask = self.run.show(ui, gateway, session, &theme, self.pressure);
             }
         });
         if self.tab == Tab::Maintenance {
@@ -726,11 +717,36 @@ impl OperatorApp {
         if let Some((owner, behavior, recipe)) = start {
             match self
                 .gateway
-                .start_recipe(&self.session, tab, owner, behavior, &recipe)
+                .start_recipe(&self.session, tab, owner, behavior, &recipe, &[])
             {
                 Ok(_) => {}
                 Err(denial) => self.notice = Some(format!("not started: {denial}")),
             }
+        }
+        match run_ask {
+            Some(crate::run::RunAsk::Start {
+                owner,
+                behavior,
+                recipe,
+            }) => {
+                let started = self.gateway.run_start(
+                    &self.session,
+                    tab,
+                    owner,
+                    behavior,
+                    recipe.as_deref(),
+                    &[],
+                );
+                if let Err(denial) = started {
+                    self.notice = Some(format!("not started: {denial}"));
+                }
+            }
+            Some(crate::run::RunAsk::Stop { owner, behavior }) => {
+                if let Err(denial) = self.gateway.run_stop(&self.session, tab, owner, behavior) {
+                    self.notice = Some(format!("not stopped: {denial}"));
+                }
+            }
+            None => {}
         }
         if let Some(e) = recipe_edit {
             let what = match &e {
@@ -1634,6 +1650,11 @@ mod tests {
             std::fs::write(recipes_dir.join(format!("{name}.json")), text).unwrap();
         }
         gateway.set_recipes(vc_gateway::RecipeLibrary::load(&recipes_dir, &behaviors));
+        // The demo's own run screen, saved beside its behaviors (Goal 10).
+        gateway.set_run_screen(vc_gateway::RunScreenFile::load(
+            format!("{}-run.json", dir.display()),
+            (devices_text == vc_config::DEMO_DEVICES).then_some(vc_config::DEMO_RUN_SCREEN),
+        ));
         gateway.set_library(vc_gateway::Library::new(dir, &devices, &bus, &behaviors));
         OperatorApp::new(
             gateway,
@@ -2127,7 +2148,7 @@ mod tests {
         let mut h = harness(app(None, Some(theme)));
         settle(&mut h, |a| a.snapshot.cycle > 0);
         for (tab, shows) in [
-            ("Run", "Run: filled by Goal 10"),
+            ("Run", "This tool has no run screen."),
             ("Recipe", "There is no recipe directory here."),
             ("Alarms", "No alarms."),
             ("Behaviors", "This tool has no behaviors."),
@@ -3809,7 +3830,7 @@ mod tests {
             });
             h.state_mut()
                 .gateway
-                .start_recipe(&service, None, system, behavior, "new_recipe")
+                .start_recipe(&service, None, system, behavior, "new_recipe", &[])
                 .unwrap();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
                 owner_status(a, "chamber").step == Some(1)
@@ -3866,7 +3887,7 @@ mod tests {
         // On the recipe: marked running in the list.
         h.state_mut()
             .gateway
-            .start_recipe(&service, None, owner, of, "etch")
+            .start_recipe(&service, None, owner, of, "etch", &[])
             .unwrap();
         settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             let s = owner_status(a, "chamber");
@@ -4267,5 +4288,195 @@ mod tests {
         h.get_by_label("Recipe steps steps idle").click();
         steps(&mut h, 3);
         button(&h, "Wrap in Steps");
+    }
+
+    // The Run tab in run mode (Goal 10 step 10.5).
+
+    /// The demo tool with its recipes and run screen, both systems in
+    /// Behavior, `session` at the station, on the Run tab.
+    fn run_tab_as(session: Session, theme: &str) -> Harness<'static, OperatorApp> {
+        let mut a = demo_app_with(
+            vc_config::DEMO_DEVICES,
+            &[("ai.ch1.value", 3277), ("ai.ch2.value", 13107)],
+            None,
+            &vc_config::DEMO_RECIPES,
+        );
+        a.select_theme(theme);
+        let service = Session::login(vc_api::Level::Service);
+        for system in 0..2 {
+            a.gateway
+                .submit(
+                    &service,
+                    None,
+                    Command::System {
+                        system,
+                        mode: vc_api::behavior::Mode::Behavior,
+                    },
+                )
+                .unwrap();
+        }
+        a.log_in(session);
+        a.tab = Tab::Run;
+        let mut h = harness(a);
+        settle(&mut h, |a| {
+            all_closed(a)
+                && a.snapshot.owners.len() == 3
+                && a.snapshot
+                    .owners
+                    .iter()
+                    .skip(1)
+                    .all(|o| o.mode == vc_api::behavior::Mode::Behavior)
+        });
+        h
+    }
+
+    /// The text of `label`'s button's tooltip, once hovered.
+    fn disabled_reason(h: &mut Harness<'static, OperatorApp>, label: &str, says: &str) {
+        assert!(is_disabled(&button(h, label)), "{label} is greyed");
+        hover_button(h, label);
+        h.get_by_label_contains(says);
+    }
+
+    #[test]
+    fn as_operator_a_button_starts_its_behavior_and_is_its_stop() {
+        for theme in ["dark", "light"] {
+            let mut h = run_tab_as(Session::login(vc_api::Level::Operator), theme);
+            h.get_by_label("Run canvas");
+            assert!(!is_disabled(&button(&h, "Prepare")));
+            button(&h, "Prepare").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Running
+            });
+            let record = h.state().gateway.records().back().unwrap().clone();
+            assert_eq!(record.command, Some(vc_api::registry::RUN_START));
+            assert_eq!(record.tab, Some(vc_gateway::Tab::Run));
+            // The button is now the behavior's Stop, and the status line
+            // shows the run.
+            h.get_by_label_contains("Status tool");
+            h.get_by_label_contains("Prepare: Running");
+            // Shut down is the tool's too: busy.
+            disabled_reason(&mut h, "Shut down", "Tool is running Prepare");
+            button(&h, "Stop Prepare").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Stopped
+            });
+            let record = h.state().gateway.records().back().unwrap().clone();
+            assert_eq!(record.command, Some(vc_api::registry::RUN_STOP));
+            assert!(!is_disabled(&button(&h, "Prepare")));
+        }
+    }
+
+    #[test]
+    fn as_viewer_the_screen_is_shown_and_each_button_says_what_it_needs() {
+        for theme in ["dark", "light"] {
+            let mut h = run_tab_as(Session::nobody(), theme);
+            for label in ["Prepare", "Shut down", "Pump down", "Clean"] {
+                assert!(is_disabled(&button(&h, label)), "{label}");
+            }
+            disabled_reason(&mut h, "Prepare", "Needs Operator");
+            h.get_by_label("Chamber pressure");
+            h.get_by_label("Ar flow");
+            h.get_by_label_contains("Status chamber");
+        }
+    }
+
+    #[test]
+    fn a_system_behavior_in_manual_is_greyed_and_says_so() {
+        let mut h = run_tab_as(Session::login(vc_api::Level::Operator), "dark");
+        let service = Session::login(vc_api::Level::Service);
+        let system = 1;
+        h.state_mut()
+            .gateway
+            .submit(
+                &service,
+                None,
+                Command::System {
+                    system,
+                    mode: vc_api::behavior::Mode::Manual,
+                },
+            )
+            .unwrap();
+        settle(&mut h, |a| {
+            owner_status(a, "loadlock").mode == vc_api::behavior::Mode::Manual
+        });
+        disabled_reason(&mut h, "Pump down", "is in Manual");
+        h.get_by_label_contains("· Manual");
+    }
+
+    #[test]
+    fn the_recipe_button_runs_its_recipe() {
+        let mut h = run_tab_as(Session::login(vc_api::Level::Operator), "dark");
+        button(&h, "Clean").click();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "tool").run == vc_api::behavior::RunStatus::Running
+        });
+        let record = h.state().gateway.records().back().unwrap().clone();
+        assert_eq!(record.command, Some(vc_api::registry::RUN_START));
+        assert_eq!(record.recipe.as_ref().unwrap().name, "descum");
+        button(&h, "Stop Clean");
+    }
+
+    #[test]
+    fn the_selector_says_choose_a_recipe_until_one_is_chosen() {
+        let mut h = run_tab_as(Session::login(vc_api::Level::Operator), "dark");
+        disabled_reason(&mut h, "Run a recipe", "choose a recipe");
+        h.get_by_role(egui::Role::ComboBox).click();
+        steps(&mut h, 3);
+        button(&h, "oxide_etch").click();
+        steps(&mut h, 3);
+        assert!(!is_disabled(&button(&h, "Run a recipe")));
+        button(&h, "Run a recipe").click();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "tool").run == vc_api::behavior::RunStatus::Running
+        });
+        let record = h.state().gateway.records().back().unwrap().clone();
+        assert_eq!(record.recipe.as_ref().unwrap().name, "oxide_etch");
+        // Locked on the recipe running.
+        let list = h.get_by_role(egui::Role::ComboBox);
+        assert!(is_disabled(&list));
+    }
+
+    #[test]
+    fn an_object_whose_recipe_has_gone_is_greyed_and_the_rest_works() {
+        let mut h = run_tab_as(Session::login(vc_api::Level::Operator), "dark");
+        let dir = h.state().gateway.recipes().unwrap().dir().to_owned();
+        std::fs::remove_file(dir.join("descum.json")).unwrap();
+        let behaviors = h.state().gateway.library().unwrap().behaviors().clone();
+        h.state_mut()
+            .gateway
+            .set_recipes(vc_gateway::RecipeLibrary::load(&dir, &behaviors));
+        steps(&mut h, 3);
+        disabled_reason(&mut h, "Clean", "there is no recipe `descum`");
+        assert!(!is_disabled(&button(&h, "Prepare")));
+    }
+
+    #[test]
+    fn the_variable_table_shows_readings_in_their_units() {
+        let h = run_tab_as(Session::login(vc_api::Level::Operator), "dark");
+        for name in [
+            "Name",
+            "Setpoint",
+            "Readback",
+            "Chamber pressure",
+            "RF power",
+        ] {
+            h.get_by_label(name);
+        }
+        // Chamber and foreline pressures as the Manual canvas shows them
+        // (held at 1 V and 10 mTorr), the gases in sccm, RF in W; no
+        // setpoint for a gauge.
+        h.get_by_label("1.00e-5 Torr");
+        h.get_by_label("10.0 mTorr");
+        assert_eq!(h.get_all_by_label("—").count(), 2);
+        assert_eq!(h.get_all_by_label("0.00 sccm").count(), 4);
+        assert_eq!(h.get_all_by_label("0.00 W").count(), 2);
+    }
+
+    #[test]
+    fn a_tool_without_a_run_screen_says_so() {
+        let mut h = harness(app(None, Some("dark")));
+        h.state_mut().tab = Tab::Run;
+        steps(&mut h, 3);
+        h.get_by_label("This tool has no run screen.");
     }
 }

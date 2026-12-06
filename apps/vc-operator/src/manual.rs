@@ -1,17 +1,16 @@
 //! The Manual tab: one subtab per system, each a canvas of device icons.
 
 use eframe::egui::{
-    self, Align2, Button, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    self, Align2, Button, FontId, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
 };
 use vc_api::{Command, DeviceId, DeviceStatus, IoDescription, Snapshot};
-use vc_config::{Cell, ResolvedLayout, Shape, SystemLayout, ValueSide};
+use vc_config::{ResolvedLayout, Shape, SystemLayout, ValueSide};
 use vc_theme::Theme;
 
+use crate::canvas::{Grid, paint_dots};
 use crate::icons;
 use crate::settings::MfcReading;
 
-/// Empty cells kept around the drawing, in total on each axis.
-const MARGIN_CELLS: f32 = 2.0;
 /// An icon is at most this many cells wide, however large its token.
 const ICON_CELLS: f32 = 2.5;
 
@@ -21,31 +20,6 @@ pub struct Manual {
     system: usize,
     /// One per system, so a selection survives a change of subtab.
     selected: Vec<Option<DeviceId>>,
-}
-
-/// Maps grid cells onto the screen.
-#[derive(Clone, Copy)]
-struct Grid {
-    origin: Pos2,
-    cell: f32,
-}
-
-impl Grid {
-    fn fit(rect: Rect, grid: Cell) -> Self {
-        let (columns, rows) = (f32::from(grid[0]), f32::from(grid[1]));
-        let cell = (rect.width() / (columns + MARGIN_CELLS))
-            .min(rect.height() / (rows + MARGIN_CELLS))
-            .max(1.0);
-        let drawing = Vec2::new(columns, rows) * cell;
-        Grid {
-            origin: rect.center() - drawing / 2.0,
-            cell,
-        }
-    }
-
-    fn at(self, cell: Cell) -> Pos2 {
-        self.origin + Vec2::new(f32::from(cell[0]), f32::from(cell[1])) * self.cell
-    }
 }
 
 impl Manual {
@@ -122,8 +96,8 @@ impl Manual {
 
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, theme.radius.m, theme.color.viewport.background);
-        let grid = Grid::fit(rect, drawn.grid);
-        paint_grid(&painter, grid, drawn.grid, theme);
+        let grid = Grid::fit(rect, drawn.grid, 1.0);
+        paint_dots(&painter, grid, drawn.grid, theme);
         paint_shapes(&painter, grid, drawn, theme);
 
         let largest = grid.cell * ICON_CELLS;
@@ -237,18 +211,6 @@ impl Manual {
             *slot = selection;
         }
         asked
-    }
-}
-
-fn paint_grid(painter: &egui::Painter, grid: Grid, size: Cell, theme: &Theme) {
-    for x in 0..=size[0] {
-        for y in 0..=size[1] {
-            painter.circle_filled(
-                grid.at([x, y]),
-                theme.size.border_width,
-                theme.color.viewport.grid,
-            );
-        }
     }
 }
 

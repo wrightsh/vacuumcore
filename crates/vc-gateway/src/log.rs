@@ -228,6 +228,7 @@ pub fn result_text(result: &RecordResult) -> String {
         RecordResult::Denied(Denial::Mode(text)) => format!("refused: {text}"),
         RecordResult::Denied(Denial::NeedsRecipe) => "refused: needs a recipe".to_owned(),
         RecordResult::Denied(Denial::RecipeInvalid) => "refused: recipe invalid".to_owned(),
+        RecordResult::Denied(Denial::AskedInvalid) => "refused: asked value not allowed".to_owned(),
         RecordResult::Sent { .. } => "sent".to_owned(),
         RecordResult::Done(outcome) => match outcome.result {
             CommandResult::Applied => "applied".to_owned(),
@@ -292,7 +293,8 @@ impl Entry {
                         let asked: Vec<Value> = recipe
                             .asked
                             .iter()
-                            .map(|a| {
+                            .map(|run| {
+                                let a = &run.asked;
                                 let value = match &a.value {
                                     vc_config::RecipeCell::Number(v) => json!(v),
                                     other => json!(other.to_string()),
@@ -303,7 +305,8 @@ impl Entry {
                                 }
                                 cell.insert("param".into(), json!(a.param));
                                 cell.insert("value".into(), value);
-                                cell.insert("from".into(), json!("default"));
+                                let from = if run.typed { "operator" } else { "default" };
+                                cell.insert("from".into(), json!(from));
                                 Value::Object(cell)
                             })
                             .collect();

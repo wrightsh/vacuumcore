@@ -316,6 +316,11 @@ static SPECS: &[CommandSpec] = &[
     // stay with the behavior, at Admin.
     entry("recipe.save", "Save", Target::Recipe, None, L::Process),
     entry("recipe.delete", "Delete", Target::Recipe, None, L::Process),
+    // The Run tab (Goal 10, D109): a start or stop of a behavior that is
+    // on the saved run screen, and saving that screen.
+    entry("run.start", "Start", Target::Behavior, None, L::Operator),
+    entry("run.stop", "Stop", Target::Behavior, None, L::Operator),
+    entry("run_screen.save", "Save", Target::Tool, None, L::Admin),
 ];
 
 /// `interlock.override` (D67).
@@ -342,6 +347,17 @@ pub const BEHAVIOR_DELETE: CommandId = CommandId("behavior.delete");
 pub const RECIPE_SAVE: CommandId = CommandId("recipe.save");
 /// `recipe.delete`; like [`RECIPE_SAVE`].
 pub const RECIPE_DELETE: CommandId = CommandId("recipe.delete");
+
+/// `run.start` (Goal 10, D109): `behavior.start` for a behavior, and
+/// for a recipe button its recipe, that is on the saved run screen. The
+/// command the task gets is the same start; only the gateway tells them
+/// apart.
+pub const RUN_START: CommandId = CommandId("run.start");
+/// `run.stop`: the Stop of a running behavior that is on the run screen.
+pub const RUN_STOP: CommandId = CommandId("run.stop");
+/// `run_screen.save`. It never reaches the command queue: the gateway
+/// checks the screen and writes `run.json`.
+pub const RUN_SCREEN_SAVE: CommandId = CommandId("run_screen.save");
 
 /// Every command, in a fixed order.
 pub fn specs() -> &'static [CommandSpec] {
@@ -477,12 +493,14 @@ mod tests {
             let kind = s.id.kind().expect("kind.verb");
             assert!(!s.id.verb().unwrap_or("").is_empty(), "{}", s.id);
             match s.target {
-                Target::Tool => panic!("{} targets the tool", s.id),
+                // Saving the run screen (Goal 10).
+                Target::Tool => assert_eq!(kind, "run_screen"),
                 Target::Signal(_) => assert_eq!(kind, "io"),
                 Target::Device(k) => assert_eq!(Some(kind), CommandSpec::kind_name(k)),
                 Target::Interlock => assert_eq!(kind, "interlock"),
                 Target::System => assert_eq!(kind, "system"),
-                Target::Behavior => assert_eq!(kind, "behavior"),
+                // `run.start` and `run.stop` are the Run tab's (D109).
+                Target::Behavior => assert!(["behavior", "run"].contains(&kind), "{}", s.id),
                 Target::Recipe => assert_eq!(kind, "recipe"),
             }
         }
@@ -680,12 +698,16 @@ mod tests {
     fn device_commands_default_to_service_and_raw_io_to_engineer() {
         for s in specs() {
             let want = match s.target {
-                Target::Tool => Level::Viewer,
+                // All off is anyone's; the run screen is Admin's (D113).
+                Target::Tool if s.id == CommandId::ALL_OFF => Level::Viewer,
+                Target::Tool => Level::Admin,
                 Target::Device(_) | Target::Interlock | Target::System => Level::Service,
                 Target::Signal(_) => Level::Engineer,
                 // Running one is Service's; changing one is Admin's (D77).
-                Target::Behavior => match s.id.verb() {
-                    Some("save" | "delete") => Level::Admin,
+                // From the Run tab, Operator's (D109).
+                Target::Behavior => match (s.id.kind(), s.id.verb()) {
+                    (Some("run"), _) => Level::Operator,
+                    (_, Some("save" | "delete")) => Level::Admin,
                     _ => Level::Service,
                 },
                 // Writing recipes is Process's (D61, D101).
