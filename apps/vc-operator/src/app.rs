@@ -776,6 +776,10 @@ impl OperatorApp {
                     self.notice = Some(format!("not started: {denial}"));
                 }
             }
+            Some(crate::run::RunAsk::Save(screen)) => {
+                let result = self.gateway.save_run_screen(&self.session, tab, screen);
+                self.run.saved(result);
+            }
             Some(crate::run::RunAsk::Stop { owner, behavior }) => {
                 if let Err(denial) = self.gateway.run_stop(&self.session, tab, owner, behavior) {
                     self.notice = Some(format!("not stopped: {denial}"));
@@ -839,6 +843,7 @@ impl OperatorApp {
                         "Behaviors (editing)".to_owned()
                     }
                     (Tab::Recipe, _) if self.recipes.editing() => "Recipe (editing)".to_owned(),
+                    (Tab::Run, _) if self.run.editing() => "Run (editing)".to_owned(),
                     (Tab::Recipe, _) => match crate::recipes::invalid_count(&self.gateway) {
                         0 => tab.title().to_owned(),
                         n => format!("Recipe ({n} invalid)"),
@@ -4716,5 +4721,197 @@ mod tests {
         let record = h.state().gateway.records().back().unwrap().clone();
         assert_eq!(record.command, Some(vc_api::registry::BEHAVIOR_START));
         assert_eq!(last_asked(&h), [(60.0, false)]);
+    }
+
+    // Edit mode on the Run tab's canvas (Goal 10 step 10.7).
+
+    /// Press at `from`, move to `to` in steps, and let go.
+    fn drag(h: &mut Harness<'static, OperatorApp>, from: egui::Pos2, to: egui::Pos2) {
+        use egui::{Event, Modifiers, PointerButton};
+        h.event(Event::PointerMoved(from));
+        h.step();
+        h.event(Event::PointerButton {
+            pos: from,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+        for t in [0.25, 0.5, 0.75, 1.0] {
+            h.event(Event::PointerMoved(from + (to - from) * t));
+            h.step();
+        }
+        h.event(Event::PointerButton {
+            pos: to,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        steps(h, 3);
+    }
+
+    /// Object `n`'s place and size in the draft.
+    fn drafted(h: &Harness<'static, OperatorApp>, n: usize) -> ([u16; 2], [u16; 2]) {
+        let o = &h.state().run.draft().unwrap().screen().objects[n];
+        (o.at, o.size)
+    }
+
+    /// The demo as Admin on the Run tab, in edit mode; one cell's side.
+    fn editing(theme: &str) -> (Harness<'static, OperatorApp>, f32) {
+        let mut h = run_tab_as(Session::login(vc_api::Level::Admin), theme);
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        button(&h, "Run (editing)");
+        // Prepare is 8 cells wide.
+        let cell = h.get_by_label("object 1 (button)").rect().width() / 8.0;
+        (h, cell)
+    }
+
+    #[test]
+    fn edit_says_it_needs_admin() {
+        let mut h = run_tab_as(Session::login(vc_api::Level::Operator), "dark");
+        disabled_reason(&mut h, "Edit", "Needs Admin");
+    }
+
+    #[test]
+    fn an_object_is_dragged_on_whole_cells_and_a_drop_on_another_goes_back() {
+        for theme in ["dark", "light"] {
+            let (mut h, cell) = editing(theme);
+            // A click selects and starts nothing.
+            h.get_by_label("object 1 (button)").click();
+            steps(&mut h, 3);
+            assert_eq!(h.state().run.draft().unwrap().selected(), Some(0));
+            assert_eq!(
+                owner_status(h.state(), "tool").run,
+                vc_api::behavior::RunStatus::Idle
+            );
+            // Down 18 cells and a bit: whole cells.
+            let from = h.get_by_label("object 1 (button)").rect().center();
+            drag(&mut h, from, from + egui::vec2(0.2, 18.3) * cell);
+            assert_eq!(drafted(&h, 0), ([2, 20], [8, 3]));
+            // Shut down onto Clean: back where it was, and why.
+            let from = h.get_by_label("object 2 (button)").rect().center();
+            drag(&mut h, from, from + egui::vec2(0.0, 4.0) * cell);
+            assert_eq!(drafted(&h, 1), ([12, 2], [8, 3]));
+            h.get_by_label("not moved: overlaps object 4 (recipe button)");
+            // Off the grid: back too.
+            let from = h.get_by_label("object 2 (button)").rect().center();
+            drag(&mut h, from, from - egui::vec2(0.0, 5.0) * cell);
+            assert_eq!(drafted(&h, 1), ([12, 2], [8, 3]));
+            // One undo step per drag.
+            button(&h, "Undo").click();
+            steps(&mut h, 3);
+            assert_eq!(drafted(&h, 0), ([2, 2], [8, 3]));
+            assert!(!h.state().run.draft().unwrap().changed());
+        }
+    }
+
+    #[test]
+    fn a_corner_resizes_and_the_opposite_corner_stays() {
+        let (mut h, cell) = editing("dark");
+        h.get_by_label("object 1 (button)").click();
+        steps(&mut h, 3);
+        let from = h.get_by_label("BottomRight anchor").rect().center();
+        drag(&mut h, from, from + egui::vec2(1.0, 0.0) * cell);
+        assert_eq!(drafted(&h, 0), ([2, 2], [9, 3]));
+        let from = h.get_by_label("TopLeft anchor").rect().center();
+        drag(&mut h, from, from - egui::vec2(1.0, 1.0) * cell);
+        assert_eq!(drafted(&h, 0), ([1, 1], [10, 4]));
+        // Below the minimum: back, and why.
+        let from = h.get_by_label("BottomRight anchor").rect().center();
+        drag(&mut h, from, from - egui::vec2(8.0, 0.0) * cell);
+        assert_eq!(drafted(&h, 0), ([1, 1], [10, 4]));
+        h.get_by_label("not resized: smaller than a button's 3 × 1 cells");
+    }
+
+    #[test]
+    fn keys_move_grow_delete_copy_and_undo() {
+        let (mut h, _) = editing("dark");
+        h.get_by_label("object 1 (button)").click();
+        steps(&mut h, 3);
+        h.key_press(egui::Key::ArrowDown);
+        steps(&mut h, 2);
+        assert_eq!(drafted(&h, 0), ([2, 3], [8, 3]));
+        // Onto Pump down: not applied.
+        h.key_press(egui::Key::ArrowDown);
+        steps(&mut h, 2);
+        assert_eq!(drafted(&h, 0), ([2, 3], [8, 3]));
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+        steps(&mut h, 2);
+        assert_eq!(drafted(&h, 0), ([2, 3], [9, 3]));
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::D);
+        steps(&mut h, 2);
+        let draft = h.state().run.draft().unwrap();
+        assert_eq!(draft.screen().objects.len(), 10);
+        assert_eq!(draft.selected(), Some(9));
+        h.key_press(egui::Key::Delete);
+        steps(&mut h, 2);
+        assert_eq!(h.state().run.draft().unwrap().screen().objects.len(), 9);
+        h.key_press(egui::Key::Escape);
+        steps(&mut h, 2);
+        assert_eq!(h.state().run.draft().unwrap().selected(), None);
+        for _ in 0..4 {
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+            steps(&mut h, 2);
+        }
+        assert!(!h.state().run.draft().unwrap().changed());
+    }
+
+    #[test]
+    fn a_saved_screen_is_the_one_used() {
+        let (mut h, cell) = editing("dark");
+        let from = h.get_by_label("object 1 (button)").rect().center();
+        drag(&mut h, from, from + egui::vec2(0.0, 18.0) * cell);
+        button(&h, "Save").click();
+        steps(&mut h, 3);
+        assert!(h.state().run.draft().is_none());
+        button(&h, "Run");
+        let saved = h.state().gateway.run_screen().unwrap();
+        assert_eq!(saved.screen().unwrap().objects[0].at, [2, 20]);
+        assert!(saved.path().exists());
+        // And it runs.
+        button(&h, "Prepare").click();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "tool").run == vc_api::behavior::RunStatus::Running
+        });
+    }
+
+    #[test]
+    fn discard_asks_only_when_something_would_be_lost() {
+        let (mut h, _) = editing("dark");
+        button(&h, "Discard").click();
+        steps(&mut h, 3);
+        assert!(
+            h.state().run.draft().is_none(),
+            "nothing changed: no question"
+        );
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        h.get_by_label("object 1 (button)").click();
+        steps(&mut h, 2);
+        h.key_press(egui::Key::ArrowDown);
+        steps(&mut h, 2);
+        button(&h, "Discard").click();
+        steps(&mut h, 3);
+        h.get_by_label("Discard the changes to the run screen?");
+        button(&h, "Keep editing").click();
+        steps(&mut h, 3);
+        assert!(h.state().run.draft().unwrap().changed());
+        button(&h, "Discard").click();
+        steps(&mut h, 3);
+        button(&h, "Discard changes").click();
+        steps(&mut h, 3);
+        assert!(h.state().run.draft().is_none());
+        assert_eq!(
+            h.state()
+                .gateway
+                .run_screen()
+                .unwrap()
+                .screen()
+                .unwrap()
+                .objects[0]
+                .at,
+            [2, 2]
+        );
     }
 }

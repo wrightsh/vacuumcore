@@ -48,6 +48,12 @@ impl Grid {
         self.origin + Vec2::new(f32::from(cell[0]), f32::from(cell[1])) * self.cell
     }
 
+    /// The grid point nearest `pos`, which may be off the grid.
+    pub fn nearest(self, pos: Pos2) -> [i32; 2] {
+        let d = (pos - self.origin) / self.cell;
+        [d.x.round() as i32, d.y.round() as i32]
+    }
+
     /// The rectangle of `size` cells from `at`.
     pub fn rect(self, at: Cell, size: Cell) -> Rect {
         Rect::from_min_size(

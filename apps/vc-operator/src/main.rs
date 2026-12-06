@@ -19,6 +19,7 @@ mod manual;
 mod recipe_editor;
 mod recipes;
 mod run;
+mod run_draft;
 mod settings;
 mod themes;
 mod tray;

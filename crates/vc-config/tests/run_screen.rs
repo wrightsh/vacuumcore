@@ -284,7 +284,7 @@ fn objects_that_overlap_are_refused() {
         { "type": "button", "at": [7, 1], "size": [3, 1], "behavior": "tool.shut_down" } ] }"#;
     assert_eq!(
         refused(text),
-        "object 3 (button): overlaps object 1 (status)"
+        "object 3 (button): overlaps object 1 (status line)"
     );
     // Side by side is not an overlap.
     let text = text.replace("[7, 1]", "[8, 1]");
