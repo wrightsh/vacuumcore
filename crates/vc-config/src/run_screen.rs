@@ -226,7 +226,7 @@ pub struct RunProblem {
 }
 
 impl fmt::Display for RunProblem {
-    /// `object 3 (button): overlaps object 1 (status)`, counting from 1.
+    /// `object 3 (button): overlaps object 1 (status line)`, counting from 1.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some((n, t)) = self.object {
             write!(f, "object {} ({}): ", n + 1, t.key())?;
@@ -277,7 +277,13 @@ impl RunScreen {
             .enumerate()
             .filter(|(n, _)| Some(*n) != index)
             .find(|(_, o)| overlap(at, size, o.at, o.size))
-            .map(|(n, o)| format!("overlaps object {} ({})", n + 1, o.kind.object_type().key()))
+            .map(|(n, o)| {
+                format!(
+                    "overlaps object {} ({})",
+                    n + 1,
+                    o.kind.object_type().title()
+                )
+            })
     }
 
     /// Every placement problem, one per object at most, and a grid of

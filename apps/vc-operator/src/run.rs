@@ -13,14 +13,15 @@ use eframe::egui::{
 };
 use vc_api::IoDescription;
 use vc_api::behavior::{BehaviorDescription, BehaviorId, Mode, Owner, RunStatus};
-use vc_config::{Asked, AskedPlace, ButtonDef, ObjectKind, RunObject, VariableRow};
-use vc_gateway::{Gateway, Session};
+use vc_config::{Asked, AskedPlace, ButtonDef, ObjectKind, RunObject, RunScreen, VariableRow};
+use vc_gateway::{EditError, Gateway, Session};
 use vc_panel::PressureDisplay;
 use vc_theme::Theme;
 
 use crate::asked::{AskedValues, Prompt, count_text};
 use crate::behaviors::{recipe_target, run_color, run_summary};
-use crate::canvas::Grid;
+use crate::canvas::{Grid, paint_dots};
+use crate::run_draft::{Corner, RunDraft};
 
 /// What a press on the Run tab asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +37,8 @@ pub enum RunAsk {
         owner: Owner,
         behavior: BehaviorId,
     },
+    /// Save the draft as the run screen (D113).
+    Save(RunScreen),
 }
 
 /// What run mode keeps between frames.
@@ -53,6 +56,16 @@ pub struct Run {
     values: HashMap<usize, AskedValues>,
     /// A start waiting in its asked-values window (D111).
     prompt: Option<(RunAsk, Prompt)>,
+    /// Edit mode's draft (D113), while one is open.
+    draft: Option<RunDraft>,
+    /// Discard asks first when the draft has changes.
+    discarding: bool,
+    /// Where the pointer was pressed for the drag going on: egui forgets
+    /// it on the frame the button is let go, when the drop is applied.
+    drag_from: Option<egui::Pos2>,
+    /// Why the last change in edit mode was not applied, or why a save
+    /// was refused.
+    note: Option<String>,
 }
 
 /// A behavior the run screen names, found in the tool.
@@ -107,8 +120,32 @@ fn behavior_title(b: &BehaviorDescription) -> &str {
 }
 
 impl Run {
-    /// The tab in run mode. Returns a start or a stop the person asked
-    /// for, after its "Start …?" if the button has one.
+    /// A draft is open: the tab reads "Run (editing)" (D113).
+    pub fn editing(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    /// The draft, for the tests.
+    #[cfg(test)]
+    pub fn draft(&self) -> Option<&RunDraft> {
+        self.draft.as_ref()
+    }
+
+    /// The gateway's answer to [`RunAsk::Save`]: the draft closes once it
+    /// is saved, and stays open with the reason if not.
+    pub fn saved(&mut self, result: Result<(), EditError>) {
+        match result {
+            Ok(()) => {
+                self.draft = None;
+                self.note = None;
+            }
+            Err(e) => self.note = Some(format!("not saved: {e}")),
+        }
+    }
+
+    /// The tab: its top line, then the saved run screen with its objects
+    /// live, or in edit mode the draft. Returns a start, a stop, or a
+    /// save the person asked for.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -121,21 +158,31 @@ impl Run {
             ui.label("This tool has no run screen.");
             return None;
         };
-        if let Some(problem) = file.problem() {
-            ui.label(
-                RichText::new(format!(
-                    "The run screen {} is refused: {problem}",
-                    file.path().display()
-                ))
-                .color(theme.color.error.text),
-            );
-            return None;
-        }
-        let Some(screen) = file.screen() else {
-            ui.label("The run screen is empty.");
-            return None;
+        let mut asked = self.top_line(ui, gateway, session, theme, file.screen());
+        let screen = match &self.draft {
+            Some(draft) => draft.screen().clone(),
+            None => {
+                if let Some(problem) = file.problem() {
+                    ui.label(
+                        RichText::new(format!(
+                            "The run screen {} is refused: {problem}",
+                            file.path().display()
+                        ))
+                        .color(theme.color.error.text),
+                    );
+                    return asked;
+                }
+                match file.screen() {
+                    Some(screen) => screen.clone(),
+                    None => {
+                        ui.label("The run screen is empty.");
+                        return asked;
+                    }
+                }
+            }
         };
-        let marks = gateway.run_screen_marks(screen);
+        let editing = self.draft.is_some();
+        let marks = gateway.run_screen_marks(&screen);
         let mark = |n: usize| {
             marks
                 .iter()
@@ -143,14 +190,16 @@ impl Run {
                 .map(|m| m.text.as_str())
         };
         let button_cells = button_cells(&screen.objects);
-        let mut asked = None;
         let mut draw = |ui: &mut Ui, rect: Rect| {
             let canvas = ui.allocate_rect(rect, Sense::hover());
             canvas.widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, "Run canvas"));
             let painter = ui.painter_at(rect);
             painter.rect_filled(rect, theme.radius.m, theme.color.viewport.background);
             let grid = Grid::fit(rect, screen.grid, theme.size.run_cell);
-            // No dots in run mode: they are for placing objects (D107).
+            // Dots for placing objects, in edit mode only (D107).
+            if editing {
+                paint_dots(&painter, grid, screen.grid, theme);
+            }
             for (n, object) in screen.objects.iter().enumerate() {
                 let place = Place {
                     rect: grid.rect(object.at, object.size).shrink(theme.space.xs),
@@ -165,9 +214,14 @@ impl Run {
                     n,
                     button_cells,
                 };
-                if let Some(a) = self.object(ui, &ctx, place, n, object) {
-                    asked = Some(a);
+                let pressed = self.object(ui, &ctx, place, n, object);
+                // In edit mode nothing starts or stops (D113).
+                if !editing && pressed.is_some() {
+                    asked = pressed;
                 }
+            }
+            if editing {
+                self.edit_canvas(ui, rect, grid, theme, &screen);
             }
         };
         // Text is the theme's and does not shrink: below the smallest
@@ -182,6 +236,10 @@ impl Run {
                 draw(ui, rect);
             });
         }
+        if editing {
+            self.keys(ui);
+            return asked.or_else(|| self.discard(ui.ctx()));
+        }
         if let Some(a) = asked {
             return Some(a);
         }
@@ -189,6 +247,335 @@ impl Run {
             return Some(a);
         }
         self.prompt(ui.ctx(), gateway, theme)
+    }
+
+    /// The tab's top line. In run mode, Edit only, greyed with the level
+    /// it needs. In edit mode, Undo, Redo, the draft's problems, Discard,
+    /// and Save, greyed with the first problem (the ribbon of step 10.8
+    /// takes these over).
+    fn top_line(
+        &mut self,
+        ui: &mut Ui,
+        gateway: &Gateway,
+        session: &Session,
+        theme: &Theme,
+        saved: Option<&RunScreen>,
+    ) -> Option<RunAsk> {
+        let mut asked = None;
+        ui.horizontal(|ui| {
+            ui.set_min_height(theme.size.control_height);
+            let Some(draft) = self.draft.as_mut() else {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let can = gateway.check_run_screen_save(session);
+                    let edit = ui
+                        .add_enabled(can.is_ok(), Button::new("Edit"))
+                        .on_disabled_hover_text(
+                            can.err().map(|d| d.to_string()).unwrap_or_default(),
+                        );
+                    if edit.clicked() {
+                        self.draft = Some(RunDraft::open(saved.cloned().unwrap_or_default()));
+                        self.note = None;
+                    }
+                });
+                return;
+            };
+            if ui
+                .add_enabled(draft.can_undo(), Button::new("Undo"))
+                .clicked()
+            {
+                draft.undo();
+            }
+            if ui
+                .add_enabled(draft.can_redo(), Button::new("Redo"))
+                .clicked()
+            {
+                draft.redo();
+            }
+            ui.separator();
+            let problems = gateway.run_screen_problems(draft.screen());
+            match problems.len() {
+                0 => {
+                    ui.label(RichText::new("No problems").color(theme.color.text.secondary));
+                }
+                n => {
+                    let list = problems
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let text = if n == 1 {
+                        "1 problem".to_owned()
+                    } else {
+                        format!("{n} problems")
+                    };
+                    ui.label(RichText::new(text).color(theme.color.error.text))
+                        .on_hover_text(list);
+                }
+            }
+            if let Some(note) = &self.note {
+                ui.label(RichText::new(note).color(theme.color.error.text));
+            }
+            let mut discard = false;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let why = problems.first().map(ToString::to_string);
+                if ui
+                    .add_enabled(why.is_none(), Button::new("Save"))
+                    .on_disabled_hover_text(why.unwrap_or_default())
+                    .clicked()
+                {
+                    asked = Some(RunAsk::Save(draft.screen().clone()));
+                }
+                discard = ui.button("Discard").clicked();
+            });
+            // Discard asks first when there is something to lose.
+            if discard {
+                if draft.changed() {
+                    self.discarding = true;
+                } else {
+                    self.draft = None;
+                    self.note = None;
+                }
+            }
+        });
+        asked
+    }
+
+    /// "Discard the changes?" when the draft has any (D113).
+    fn discard(&mut self, ctx: &egui::Context) -> Option<RunAsk> {
+        if !self.discarding {
+            return None;
+        }
+        egui::Window::new("Discard changes")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label("Discard the changes to the run screen?");
+                ui.horizontal(|ui| {
+                    if ui.button("Discard changes").clicked() {
+                        self.draft = None;
+                        self.note = None;
+                        self.discarding = false;
+                    }
+                    if ui.button("Keep editing").clicked() {
+                        self.discarding = false;
+                    }
+                });
+            });
+        None
+    }
+
+    /// Edit mode on the canvas (D113): a click selects, a drag moves by
+    /// whole cells, a corner anchor resizes with the opposite corner
+    /// staying. While dragging, an outline shows where the object will
+    /// land, in the problem colour where it may not; letting go there
+    /// puts it back.
+    fn edit_canvas(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        grid: Grid,
+        theme: &Theme,
+        screen: &RunScreen,
+    ) {
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        let mut note = None;
+        let background = ui.interact(rect, ui.scope_id().with("edit canvas"), Sense::click());
+        if background.clicked() {
+            draft.select(None);
+        }
+        let (press, pointer) = ui.input(|i| (i.pointer.press_origin(), i.pointer.interact_pos()));
+        // Where a drag would land, and whether it may.
+        let mut outline: Option<(Rect, bool)> = None;
+        for (n, object) in screen.objects.iter().enumerate() {
+            let r = grid.rect(object.at, object.size);
+            let response = ui.interact(
+                r,
+                ui.scope_id().with(("edit object", n)),
+                Sense::click_and_drag(),
+            );
+            let label = format!("object {} ({})", n + 1, object.kind.object_type().title());
+            response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &label));
+            if response.clicked() || response.drag_started() {
+                draft.select(Some(n));
+            }
+            if response.drag_started() {
+                self.drag_from = press;
+            }
+            if !(response.dragged() || response.drag_stopped()) {
+                continue;
+            }
+            let (Some(p0), Some(p)) = (self.drag_from.or(press), pointer) else {
+                continue;
+            };
+            if response.drag_stopped() {
+                self.drag_from = None;
+            }
+            let d = (p - p0) / grid.cell;
+            let at = [
+                i32::from(object.at[0]) + d.x.round() as i32,
+                i32::from(object.at[1]) + d.y.round() as i32,
+            ];
+            let at = (u16::try_from(at[0]).ok(), u16::try_from(at[1]).ok());
+            let problem = match at {
+                (Some(x), Some(y)) => draft.place_problem(n, [x, y], object.size),
+                _ => Some(format!(
+                    "outside the grid of {} × {} cells",
+                    screen.grid[0], screen.grid[1]
+                )),
+            };
+            let shown = match at {
+                (Some(x), Some(y)) => grid.rect([x, y], object.size),
+                _ => r.translate(egui::vec2(d.x.round(), d.y.round()) * grid.cell),
+            };
+            if response.drag_stopped() {
+                match (at, &problem) {
+                    (_, Some(p)) => note = Some(format!("not moved: {p}")),
+                    ((Some(x), Some(y)), None) => {
+                        if let Err(p) = draft.place(n, [x, y], object.size) {
+                            note = Some(format!("not moved: {p}"));
+                        }
+                    }
+                    _ => {}
+                }
+            } else {
+                outline = Some((shown, problem.is_none()));
+            }
+        }
+        // The selected object: its outline and its four anchors.
+        if let Some(n) = draft.selected()
+            && let Some(object) = screen.objects.get(n)
+        {
+            let r = grid.rect(object.at, object.size);
+            ui.painter().rect_stroke(
+                r,
+                theme.radius.s,
+                Stroke::new(theme.size.focus_width, theme.color.selection.border),
+                StrokeKind::Outside,
+            );
+            for (k, corner) in Corner::ALL.into_iter().enumerate() {
+                let [x, y] = corner.of(object.at, object.size);
+                let center = grid.origin + egui::vec2(x as f32, y as f32) * grid.cell;
+                let anchor = Rect::from_center_size(center, Vec2::splat(theme.size.run_anchor));
+                let response =
+                    ui.interact(anchor, ui.scope_id().with(("anchor", n, k)), Sense::drag());
+                let label = format!("{corner:?} anchor");
+                response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &label));
+                ui.painter()
+                    .rect_filled(anchor, theme.radius.s, theme.color.selection.border);
+                if !(response.dragged() || response.drag_stopped()) {
+                    continue;
+                }
+                let Some(p) = pointer else {
+                    continue;
+                };
+                let to = grid.nearest(p);
+                let landing = draft.resized(n, corner, to);
+                let problem = match landing {
+                    Some((at, size)) => draft.place_problem(n, at, size),
+                    None => {
+                        let min = object.kind.minimum();
+                        Some(format!(
+                            "smaller than a {}'s {} × {} cells",
+                            object.kind.object_type().title(),
+                            min[0],
+                            min[1]
+                        ))
+                    }
+                };
+                if response.drag_stopped() {
+                    match (landing, problem) {
+                        (_, Some(p)) => note = Some(format!("not resized: {p}")),
+                        (Some((at, size)), None) => {
+                            if let Err(p) = draft.place(n, at, size) {
+                                note = Some(format!("not resized: {p}"));
+                            }
+                        }
+                        (None, None) => {}
+                    }
+                } else if let Some((at, size)) = landing {
+                    outline = Some((grid.rect(at, size), problem.is_none()));
+                }
+            }
+        }
+        if let Some((r, fits)) = outline {
+            let color = if fits {
+                theme.color.selection.border
+            } else {
+                theme.color.error.border
+            };
+            ui.painter().rect_stroke(
+                r,
+                theme.radius.s,
+                Stroke::new(theme.size.focus_width, color),
+                StrokeKind::Inside,
+            );
+        }
+        if note.is_some() {
+            self.note = note;
+        }
+    }
+
+    /// Edit mode's keys (D113), unless a field has the keyboard: Esc
+    /// clears the selection, the arrows move it a cell, Shift and the
+    /// arrows grow or shrink it from the bottom right, Delete removes it,
+    /// Ctrl+D copies it, Ctrl+Z and Ctrl+Y undo and redo.
+    fn keys(&mut self, ui: &mut Ui) {
+        if ui.ctx().egui_wants_keyboard_input() {
+            return;
+        }
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        use egui::{Key, Modifiers};
+        let pressed = |ui: &mut Ui, m: Modifiers, k: Key| ui.input_mut(|i| i.consume_key(m, k));
+        if pressed(ui, Modifiers::COMMAND, Key::Z) {
+            draft.undo();
+        }
+        if pressed(ui, Modifiers::COMMAND, Key::Y)
+            || pressed(ui, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+        {
+            draft.redo();
+        }
+        if pressed(ui, Modifiers::NONE, Key::Escape) {
+            draft.select(None);
+        }
+        let Some(n) = draft.selected() else {
+            return;
+        };
+        let mut result = Ok(());
+        for (key, dx, dy) in [
+            (Key::ArrowLeft, -1, 0),
+            (Key::ArrowRight, 1, 0),
+            (Key::ArrowUp, 0, -1),
+            (Key::ArrowDown, 0, 1),
+        ] {
+            if pressed(ui, Modifiers::SHIFT, key) {
+                result = draft
+                    .grow(n, dx, dy)
+                    .map_err(|p| format!("not resized: {p}"));
+            } else if pressed(ui, Modifiers::NONE, key) {
+                result = draft
+                    .nudge(n, dx, dy)
+                    .map_err(|p| format!("not moved: {p}"));
+            }
+        }
+        if pressed(ui, Modifiers::NONE, Key::Delete) || pressed(ui, Modifiers::NONE, Key::Backspace)
+        {
+            result = draft.delete(n);
+        }
+        if pressed(ui, Modifiers::COMMAND, Key::D) {
+            result = draft
+                .duplicate(n)
+                .map(|_| ())
+                .map_err(|p| format!("not copied: {p}"));
+        }
+        match result {
+            Ok(()) => {}
+            Err(note) => self.note = Some(note),
+        }
     }
 
     /// The asked-values window of a start (D111). Start sends what was

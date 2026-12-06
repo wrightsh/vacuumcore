@@ -519,9 +519,22 @@ the load lock.
   `oxide_etch` from the selector's table and in the window (from the
   Behaviors tab; the demo screen has no window object on a recipe with
   asked cells until edit mode). Four application tests.
-- [ ] **10.7 Edit mode: the canvas.** The draft, select, move, resize,
+- [x] **10.7 Edit mode: the canvas.** The draft, select, move, resize,
   snap, undo; tokens.
   *Check:* the draft tests; the user moves and resizes on screen.
+  *Result (2026-12-05):* `apps/vc-operator/src/run_draft.rs` (the
+  draft, with ids so the selection follows its object through undo;
+  every change checked by `RunScreen::place_problem`, nothing clamped)
+  and edit mode in `run.rs`: Edit on the top line at
+  `run_screen.save`'s level; drag to move by whole cells, four corner
+  anchors (token `size.run_anchor`) to resize with the opposite corner
+  staying, an outline in the problem colour where a drop may not land
+  and the reason when it goes back; the keys of the design. Until the
+  ribbon (10.8) the top line has Undo, Redo, the problem count,
+  Discard (asks when something would be lost), and Save. An overlap now
+  names the other object's type as a person reads it ("recipe button").
+  Six draft tests and six application tests; the user moved and
+  resized on screen.
 - [ ] **10.8 Edit mode: the ribbon and the panel.** Adding, the panel
   for each type, Preview, Save and Discard.
   *Check:* the application tests; the user builds a screen from empty.
