@@ -162,7 +162,8 @@ the ribbon and the edit panel, are in
 `docs/goals/goal-10-run-screen.md`.
 
 - The run screen is saved only through the gateway (`run_screen.save`,
-  at Admin). No other code writes `run.json`. An unknown key is an
+  at Admin). No other code writes `run.json`, which sits beside the
+  behaviors directory. An unknown key is an
   error; an object whose behavior, recipe, or reading has gone is
   marked and never stops startup.
 - A start from the Run tab is `run.start`, and the gateway checks it
@@ -171,14 +172,20 @@ the ribbon and the edit panel, are in
 - `run.json` holds places and sizes in whole cells. No points, no
   colours (the theme's), and no positions in a theme.
 - Nothing in the run screen code names a device kind. A kind's readings
-  reach the variable table as data in `vc-api`; a new kind follows the
+  reach the variable table as data in `vc-api` (`DeviceKind::readings`
+  and `DeviceStatus::reading` in `reading.rs`); a new kind follows the
   add-device skill.
 - The run screen adds nothing to the cyclic task.
 - In edit mode nothing is clamped or nudged: a place or size that is
   not allowed is marked with the reason and not applied (D113).
-- A new object type adds a ribbon entry, its section of the edit panel,
-  its drawing, and its check in the file. It does not add its own
-  moving, sizing, or selection code.
+- A new object type adds a ribbon entry and its new object
+  (`run_edit.rs`), its section of the edit panel (`run_panel.rs`), its
+  drawing (`run.rs`), and its keys, minimum, and check in the file
+  (`vc-config/src/run_screen.rs`). It does not add its own moving,
+  sizing, or selection code.
+- An object is laid out from its own size and settings only, never from
+  other objects on the screen: one that followed the screen's buttons
+  moved whenever a button was resized (D111).
 - Starting a behavior from the Run tab is sequencing, not a safety
   function, and is never documented as one.
 

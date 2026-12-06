@@ -1,6 +1,6 @@
 # Goal 10 — Run screen
 
-Status: current; step 10.1 done. Written 2026-12-05 (D107 to D113)
+Status: current; steps 10.1 to 10.9 done. Written 2026-12-05 (D107 to D113)
 from the user's description of the Run tab. The design was gone through
 with the user the same day; the table under "Settled in step 10.1" says
 which decision holds each choice.
@@ -563,8 +563,18 @@ the load lock.
   or by dragging the divider, a resize that squeezes the values refused
   (D111). The user built a screen from empty. Tests: draft, file, and
   seven application tests.
-- [ ] **10.9 Documents and the add-device skill.**
+- [x] **10.9 Documents and the add-device skill.**
   *Check:* `cargo xtask ci`.
+  *Result (2026-12-06):* `docs/architecture.md`'s run screen section
+  as built (the file and where it is, the gateway's checks, asked
+  values, readings, and the operator application's modules), its
+  workspace list, and the two GUIs; AGENTS.md's run screen rules (where
+  `run.json` and the readings live, what a new object type adds, and
+  that an object is laid out from its own size only); the README's
+  model; the roadmap's status. The add-device skill: the readings in
+  step 0's questions, step 2 (`DeviceKind::readings`,
+  `DeviceStatus::reading`), step 8 (no run screen code for a kind), and
+  step 9 (the two tests that list the kinds).
 - [ ] **10.10 On the target.** A run screen for the bench tool; the
   acceptance criteria; timing as in D82.
 
