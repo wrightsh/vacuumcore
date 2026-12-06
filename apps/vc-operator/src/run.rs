@@ -1,8 +1,9 @@
 //! The Run tab in run mode (Goal 10, D107 to D111): the saved run screen
 //! drawn on the grid, without its dots, its objects live. A button starts its behavior
 //! through `run.start`, and while that behavior runs it is its Stop
-//! (`run.stop`). Edit mode comes with steps 10.7 and 10.8; asked values
-//! on the object and in a window with step 10.6.
+//! (`run.stop`). A recipe's asked values are given in a table on the
+//! object or in a window at the start (D111). Edit mode comes with steps
+//! 10.7 and 10.8.
 
 use std::collections::HashMap;
 
@@ -12,11 +13,12 @@ use eframe::egui::{
 };
 use vc_api::IoDescription;
 use vc_api::behavior::{BehaviorDescription, BehaviorId, Mode, Owner, RunStatus};
-use vc_config::{AskedPlace, ButtonDef, ObjectKind, RunObject, VariableRow};
+use vc_config::{Asked, AskedPlace, ButtonDef, ObjectKind, RunObject, VariableRow};
 use vc_gateway::{Gateway, Session};
 use vc_panel::PressureDisplay;
 use vc_theme::Theme;
 
+use crate::asked::{AskedValues, Prompt, count_text};
 use crate::behaviors::{recipe_target, run_color, run_summary};
 use crate::canvas::Grid;
 
@@ -27,6 +29,8 @@ pub enum RunAsk {
         owner: Owner,
         behavior: BehaviorId,
         recipe: Option<String>,
+        /// The asked values a person typed (D111).
+        given: Vec<Asked>,
     },
     Stop {
         owner: Owner,
@@ -43,6 +47,12 @@ pub struct Run {
     /// A start waiting for its "Start …?" (D108): the start and the
     /// button's text.
     confirming: Option<(RunAsk, String)>,
+    /// The values in view in each recipe object's table, by its place in
+    /// the screen: kept for the next run until the recipe is saved again,
+    /// another is chosen, or the application closes (D111).
+    values: HashMap<usize, AskedValues>,
+    /// A start waiting in its asked-values window (D111).
+    prompt: Option<(RunAsk, Prompt)>,
 }
 
 /// A behavior the run screen names, found in the tool.
@@ -132,6 +142,7 @@ impl Run {
                 .find(|m| m.object == n)
                 .map(|m| m.text.as_str())
         };
+        let button_cells = button_cells(&screen.objects);
         let mut asked = None;
         let mut draw = |ui: &mut Ui, rect: Rect| {
             let canvas = ui.allocate_rect(rect, Sense::hover());
@@ -152,6 +163,7 @@ impl Run {
                     pressure,
                     mark: mark(n),
                     n,
+                    button_cells,
                 };
                 if let Some(a) = self.object(ui, &ctx, place, n, object) {
                     asked = Some(a);
@@ -173,7 +185,66 @@ impl Run {
         if let Some(a) = asked {
             return Some(a);
         }
-        self.confirm(ui.ctx())
+        if let Some(a) = self.confirm(ui.ctx()) {
+            return Some(a);
+        }
+        self.prompt(ui.ctx(), gateway, theme)
+    }
+
+    /// The asked-values window of a start (D111). Start sends what was
+    /// typed in it; Cancel starts nothing.
+    fn prompt(&mut self, ctx: &egui::Context, gateway: &Gateway, theme: &Theme) -> Option<RunAsk> {
+        let (_, prompt) = self.prompt.as_mut()?;
+        match prompt.show(ctx, gateway, theme)? {
+            true => {
+                let (mut ask, prompt) = self.prompt.take()?;
+                if let RunAsk::Start { given, .. } = &mut ask {
+                    *given = prompt.values.given();
+                }
+                Some(ask)
+            }
+            false => {
+                self.prompt = None;
+                None
+            }
+        }
+    }
+
+    /// What follows a press: a stop as it is; a start through its
+    /// window, when its asked values are given in one and it has any;
+    /// otherwise with the values of its table, through "Start …?" if the
+    /// button has one.
+    fn pressed(
+        &mut self,
+        gateway: &Gateway,
+        def: &ButtonDef,
+        place: Option<AskedPlace>,
+        values: Option<&AskedValues>,
+        (mut ask, text): (RunAsk, String),
+    ) -> Option<RunAsk> {
+        let RunAsk::Start { recipe, given, .. } = &mut ask else {
+            return Some(ask);
+        };
+        match (place, recipe.as_deref()) {
+            (Some(AskedPlace::Prompt), Some(recipe)) => {
+                if let Some(values) = AskedValues::of(gateway, recipe)
+                    && !values.rows.is_empty()
+                {
+                    let title = format!("Start {text}");
+                    self.prompt = Some((ask, Prompt { title, values }));
+                    return None;
+                }
+            }
+            (Some(AskedPlace::Table), Some(_)) => {
+                *given = values.map(AskedValues::given).unwrap_or_default();
+            }
+            _ => {}
+        }
+        if def.confirm {
+            self.confirming = Some((ask, text));
+            return None;
+        }
+        Some(ask)
     }
 
     /// The "Start …?" window of a button with `confirm` (D108).
@@ -214,38 +285,149 @@ impl Run {
         n: usize,
         object: &RunObject,
     ) -> Option<RunAsk> {
-        // A recipe type with its asked values on the object keeps its
-        // bottom two rows and more for the table (step 10.6).
-        let top = match object.kind.asked() {
-            Some(AskedPlace::Table) => {
-                let rows = f32::from(object.size[1].saturating_sub(2).max(1));
-                let mut r = place.rect;
-                r.set_height((rows * place.cell - ctx.theme.space.xs * 2.0).max(place.cell / 2.0));
-                r
+        let gateway = ctx.gateway;
+        let asked = object.kind.asked();
+        let layout = Layout::of(object, place, ctx);
+        let (def, recipe, face_top) = match &object.kind {
+            ObjectKind::Button(b) => {
+                let pressed = self.button(ui, ctx, layout.button, b, Face::Plain, None)?;
+                return self.pressed(gateway, b, None, None, pressed);
             }
-            _ => place.rect,
-        };
-        match &object.kind {
-            ObjectKind::Button(b) => self.button(ui, ctx, top, b, Face::Plain),
-            ObjectKind::RecipeButton { button, recipe, .. } => {
-                let title = ctx
-                    .gateway
-                    .recipes()
-                    .and_then(|r| r.get(recipe))
-                    .and_then(|f| f.def.as_ref()?.title.clone())
-                    .unwrap_or_else(|| recipe.clone());
-                self.button(ui, ctx, top, button, Face::Recipe(recipe, title))
-            }
-            ObjectKind::RecipeSelect { button, .. } => self.select(ui, ctx, top, n, button),
             ObjectKind::Variables { rows } => {
                 variables(ui, ctx, place, rows);
-                None
+                return None;
             }
             ObjectKind::Status { owner } => {
                 status(ui, ctx, place, owner);
-                None
+                return None;
             }
+            ObjectKind::RecipeButton { button, recipe, .. } => {
+                (button, Some(recipe.clone()), layout.button)
+            }
+            ObjectKind::RecipeSelect { button, .. } => {
+                if layout.framed {
+                    frame(
+                        ui,
+                        ctx,
+                        place.rect,
+                        &format!("Recipe selector {}", button.behavior),
+                    );
+                }
+                let list = layout.list.unwrap_or(layout.button);
+                let chosen = self.select(ui, ctx, list, n, button);
+                (button, chosen, layout.button)
+            }
+        };
+        // The values in view, while the object has a table.
+        let values = match (asked, &recipe) {
+            (Some(AskedPlace::Table), Some(r)) => {
+                AskedValues::keep(self.values.remove(&n), gateway, r)
+            }
+            _ => None,
+        };
+        let problems = values
+            .as_ref()
+            .map(|v| v.problems(gateway))
+            .unwrap_or_default();
+        let face = match &object.kind {
+            ObjectKind::RecipeButton { recipe, .. } => {
+                Face::Recipe(recipe.as_str(), recipe_title(gateway, recipe))
+            }
+            _ => Face::Chosen(recipe.as_deref().map(|r| (r, recipe_title(gateway, r)))),
+        };
+        let why = problems.first().map(ToString::to_string);
+        let pressed = self.button(ui, ctx, face_top, def, face, why);
+        if let Some(table) = layout.table {
+            let mut values = values;
+            self.asked_table(
+                ui,
+                ctx,
+                table,
+                !layout.framed,
+                n,
+                def,
+                recipe.is_some(),
+                values.as_mut(),
+                &problems,
+            );
+            let ask = pressed.and_then(|p| self.pressed(gateway, def, asked, values.as_ref(), p));
+            if let Some(v) = values {
+                self.values.insert(n, v);
+            }
+            return ask;
         }
+        self.pressed(gateway, def, asked, None, pressed?)
+    }
+
+    /// A recipe object's table of asked values (D111): how many there
+    /// are, then a row each. While its behavior runs on that recipe, the
+    /// table is locked and shows what the run was started with.
+    #[allow(clippy::too_many_arguments)]
+    fn asked_table(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &Ctx<'_>,
+        rect: Rect,
+        framed: bool,
+        n: usize,
+        def: &ButtonDef,
+        chosen: bool,
+        values: Option<&mut AskedValues>,
+        problems: &[vc_config::RecipeProblem],
+    ) {
+        let theme = ctx.theme;
+        let gateway = ctx.gateway;
+        // In a frame of its own, or inside its object's.
+        let (color, inner) = if framed {
+            let color = frame(ui, ctx, rect, &format!("Asked values {}", def.behavior));
+            (color, rect.shrink(theme.space.s))
+        } else {
+            let color = match ctx.mark {
+                Some(_) => theme.color.text.disabled,
+                None => theme.color.text.primary,
+            };
+            (color, rect)
+        };
+        let heading = Rect::from_min_size(
+            inner.min,
+            Vec2::new(inner.width(), ctx.theme.size.control_height),
+        );
+        let Some(values) = values else {
+            let text = if chosen {
+                "This recipe cannot be read."
+            } else {
+                "Choose a recipe to see its asked values."
+            };
+            text_in(
+                ui,
+                heading,
+                RichText::new(text).color(theme.color.text.secondary),
+            );
+            return;
+        };
+        if values.rows.is_empty() {
+            text_in(
+                ui,
+                heading,
+                RichText::new("No values are asked at run.").color(theme.color.text.secondary),
+            );
+            return;
+        }
+        bold_in(ui, theme, heading, &count_text(values.rows.len()), color);
+        // Locked on what the run was started with, while it runs.
+        let ran = find(gateway.description(), &def.behavior).and_then(|f| {
+            let s = gateway.snapshot().owners.get(f.o)?;
+            let running = s.run == RunStatus::Running && s.behavior == Some(f.id);
+            let run = gateway.running_recipe(f.o).filter(|_| running)?;
+            (run.name == values.recipe).then_some(run.asked.as_slice())
+        });
+        let mut rows = inner;
+        rows.set_top(heading.bottom());
+        let id = ui.make_persistent_id(("run asked values", n));
+        ui.scope_builder(UiBuilder::new().max_rect(rows), |ui| {
+            ui.set_clip_rect(rows.intersect(ui.clip_rect()));
+            crate::asked::table(ui, theme, id, values, problems, ran);
+        });
     }
 
     /// One of the three buttons. While its behavior runs it is that
@@ -257,7 +439,8 @@ impl Run {
         rect: Rect,
         def: &ButtonDef,
         face: Face<'_>,
-    ) -> Option<RunAsk> {
+        asked: Option<String>,
+    ) -> Option<(RunAsk, String)> {
         let gateway = ctx.gateway;
         let description = gateway.description();
         let found = find(description, &def.behavior);
@@ -308,6 +491,8 @@ impl Run {
                     (Some(mark), _, _) => Some(mark.to_owned()),
                     (_, Face::Chosen(None), _) => Some("choose a recipe".to_owned()),
                     (_, _, Some(busy)) => Some(busy),
+                    // A value in its table is out of range (D111).
+                    _ if asked.is_some() => asked,
                     _ => gateway
                         .check_run_start(ctx.session, f.owner, f.id, recipe)
                         .err()
@@ -317,6 +502,7 @@ impl Run {
                     owner: f.owner,
                     behavior: f.id,
                     recipe: recipe.map(str::to_owned),
+                    given: Vec::new(),
                 };
                 (text.clone(), Some(ask), why)
             }
@@ -349,12 +535,7 @@ impl Run {
                 theme.color.text.secondary,
             );
         }
-        let ask = ask.filter(|_| clicked)?;
-        if def.confirm && matches!(ask, RunAsk::Start { .. }) {
-            self.confirming = Some((ask, text));
-            return None;
-        }
-        Some(ask)
+        ask.filter(|_| clicked).map(|a| (a, text))
     }
 
     /// A recipe selector: its button on the left, the list of its
@@ -365,10 +546,10 @@ impl Run {
         &mut self,
         ui: &mut Ui,
         ctx: &Ctx<'_>,
-        rect: Rect,
+        right: Rect,
         n: usize,
         def: &ButtonDef,
-    ) -> Option<RunAsk> {
+    ) -> Option<String> {
         let gateway = ctx.gateway;
         let description = gateway.description();
         let key = (n, def.behavior.clone());
@@ -387,13 +568,6 @@ impl Run {
             (Some(r), Some(t)) => r.for_behavior(t).collect(),
             _ => Vec::new(),
         };
-        let gap = ctx.theme.space.s;
-        let half = (rect.width() - gap) / 2.0;
-        let left = Rect::from_min_size(rect.min, Vec2::new(half, rect.height()));
-        let right = Rect::from_min_size(
-            rect.min + Vec2::X * (half + gap),
-            Vec2::new(half, ctx.theme.size.control_height.min(rect.height())),
-        );
         let shown = running.clone().or_else(|| self.chosen.get(&key).cloned());
         ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
             ui.add_enabled_ui(running.is_none() && ctx.mark.is_none(), |ui| {
@@ -419,17 +593,125 @@ impl Run {
                     });
             });
         });
-        let chosen = shown.as_deref().and_then(|name| {
-            let file = files.iter().find(|f| f.name == name)?;
-            let title = file
-                .def
-                .as_ref()
-                .and_then(|d| d.title.clone())
-                .unwrap_or_else(|| file.name.clone());
-            Some((name, title))
-        });
-        self.button(ui, ctx, left, def, Face::Chosen(chosen))
+        // Only a recipe it lists: one deleted since is chosen no more.
+        shown.filter(|name| files.iter().any(|f| f.name == *name))
     }
+}
+
+/// The size of most of the screen's behavior and recipe buttons, in
+/// cells; 8 × 3 with none.
+fn button_cells(objects: &[RunObject]) -> [u16; 2] {
+    let mut counts: Vec<([u16; 2], usize)> = Vec::new();
+    for o in objects {
+        let plain = matches!(o.kind, ObjectKind::Button(_))
+            || matches!(
+                o.kind,
+                ObjectKind::RecipeButton {
+                    asked: AskedPlace::Prompt,
+                    ..
+                }
+            );
+        if plain {
+            match counts.iter_mut().find(|(size, _)| *size == o.size) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((o.size, 1)),
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .max_by_key(|(size, n)| (*n, *size))
+        .map_or([8, 3], |(size, _)| size)
+}
+
+/// Where the parts of a button object go.
+struct Layout {
+    button: Rect,
+    /// A selector's list.
+    list: Option<Rect>,
+    /// The asked values on the object.
+    table: Option<Rect>,
+    /// The parts share one frame, and the table has none of its own.
+    framed: bool,
+}
+
+impl Layout {
+    fn of(object: &RunObject, place: Place, ctx: &Ctx<'_>) -> Self {
+        let theme = ctx.theme;
+        let rect = place.rect;
+        let gap = theme.space.s;
+        let select = matches!(object.kind, ObjectKind::RecipeSelect { .. });
+        match (select, object.kind.asked()) {
+            // The list at the top left and the button under it, each as
+            // wide as the screen's buttons and the button as tall, and the
+            // values to the right in the rest; one frame round the three
+            // (D111).
+            (true, Some(AskedPlace::Table)) => {
+                let inner = rect.shrink(gap);
+                let [w, h] = ctx
+                    .button_cells
+                    .map(|c| f32::from(c) * place.cell - theme.space.xs * 2.0);
+                // At most half, so the values keep room.
+                let left = w.min((inner.width() - gap) / 2.0).max(0.0);
+                let list_height = theme.size.control_height.min(inner.height());
+                let list = Rect::from_min_size(inner.min, Vec2::new(left, list_height));
+                let top = list.bottom() + gap;
+                let height = h.min(inner.bottom() - top).max(0.0);
+                let button =
+                    Rect::from_min_size(egui::pos2(inner.left(), top), Vec2::new(left, height));
+                let mut table = inner;
+                table.set_left(inner.left() + left + gap);
+                Layout {
+                    button,
+                    list: Some(list),
+                    table: Some(table),
+                    framed: true,
+                }
+            }
+            // The button, and the list beside it.
+            (true, _) => {
+                let half = (rect.width() - gap) / 2.0;
+                Layout {
+                    button: Rect::from_min_size(rect.min, Vec2::new(half, rect.height())),
+                    list: Some(Rect::from_min_size(
+                        rect.min + Vec2::X * (half + gap),
+                        Vec2::new(half, theme.size.control_height.min(rect.height())),
+                    )),
+                    table: None,
+                    framed: false,
+                }
+            }
+            // A recipe button's values under it: two rows and more.
+            (false, Some(AskedPlace::Table)) => {
+                let rows = f32::from(object.size[1].saturating_sub(2).max(1));
+                let mut button = rect;
+                button.set_height((rows * place.cell - theme.space.xs * 2.0).max(place.cell / 2.0));
+                let mut table = rect;
+                table.set_top(button.bottom() + theme.space.xs);
+                Layout {
+                    button,
+                    list: None,
+                    table: Some(table),
+                    framed: false,
+                }
+            }
+            _ => Layout {
+                button: rect,
+                list: None,
+                table: None,
+                framed: false,
+            },
+        }
+    }
+}
+
+/// A recipe's title, or its name.
+fn recipe_title(gateway: &Gateway, recipe: &str) -> String {
+    gateway
+        .recipes()
+        .and_then(|r| r.get(recipe))
+        .and_then(|f| f.def.as_ref()?.title.clone())
+        .unwrap_or_else(|| recipe.to_owned())
 }
 
 /// What a button shows under its text.
@@ -458,6 +740,10 @@ struct Ctx<'a> {
     pressure: PressureDisplay,
     /// The object's mark, if its names do not match the tool (D107).
     mark: Option<&'a str>,
+    /// The size, in cells, of the screen's buttons: a selector with its
+    /// asked values beside it gives its list and button the same width,
+    /// and its button the same height.
+    button_cells: [u16; 2],
     /// Its place in the screen's list.
     n: usize,
 }

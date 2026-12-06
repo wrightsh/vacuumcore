@@ -147,9 +147,9 @@ split for behaviors).
   instead of shrinking, and the edit panel says so.
 - Minimums, in cells: a button 3 × 1; a recipe selector 8 × 1; a
   variable table 9 wide and one row of cells per row of the table, plus
-  the heading; a status line 8 × 1. A recipe type with `"asked":
+  the heading; a status line 8 × 1. A recipe button with `"asked":
   "table"` is at least 8 wide and two cells taller, for one row of the
-  table and its heading.
+  table and its heading; a recipe selector with it is at least 16 × 3.
 - Text that does not fit its object is cut with "…" and given in full on
   hover. The panel marks it in edit mode.
 
@@ -173,7 +173,12 @@ application closes. While its behavior runs the list is locked on the
 recipe that is running.
 
 **Asked values in a table** (`"asked": "table"`, either recipe type).
-Under the button, the object has a table with a row for each asked cell
+On a recipe button the table is under the button. On a recipe selector
+(settled on screen in step 10.6) the list is at the top left and the
+button under it, each as wide as the screen's other buttons and the
+button as tall, and the table to the right in the rest, with one border
+round the three. A value's field is six characters wide. The object
+has a table with a row for each asked cell
 of its recipe: the step's name, the parameter's title, the value, and
 its range with the unit ("1 to 3600 s").
 - A value starts at the cell's default. It is typed, applied on Enter
@@ -496,10 +501,24 @@ the load lock.
   `table.stripe` (D107). The user ran the demo from the Run tab as
   Operator. Eight application tests. Asked values on the object are
   left for 10.6: until then a start runs them with their defaults.
-- [ ] **10.6 Asked values.** The table on the object, the prompt, and
+- [x] **10.6 Asked values.** The table on the object, the prompt, and
   the log.
   *Check:* its tests; the user starts `oxide_etch` with an asked time
   both ways.
+  *Result (2026-12-05):* `apps/vc-operator/src/asked.rs`: the asked
+  values of a recipe (`AskedValues`), their table, and the start window
+  (`Prompt`), shared by the Run tab's recipe objects and the Behaviors
+  tab, whose start now opens the same window. Values are typed and
+  applied on Enter, checked with `Gateway::check_asked`, and only typed
+  ones are sent; the log says `"from": "operator"` for them. A table's
+  values are kept until the recipe is saved again or another is chosen,
+  and are locked during the run on what it was started with. Settled
+  on screen with the user: the selector's table beside its list and
+  button (minimum 16 × 3), the list and button as wide as the screen's
+  buttons, the value field six characters wide (D111). The user started
+  `oxide_etch` from the selector's table and in the window (from the
+  Behaviors tab; the demo screen has no window object on a recipe with
+  asked cells until edit mode). Four application tests.
 - [ ] **10.7 Edit mode: the canvas.** The draft, select, move, resize,
   snap, undo; tokens.
   *Check:* the draft tests; the user moves and resizes on screen.

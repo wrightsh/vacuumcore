@@ -1059,9 +1059,7 @@ fn cell(
             }
             if value.is_ask() {
                 ui.label(RichText::new("ask").color(theme.color.recipe.ask).small())
-                    .on_hover_text(
-                        "Asked for when a run starts; runs with this value until the Run tab asks",
-                    );
+                    .on_hover_text("Asked for when a run starts; this is its default");
             }
         });
         if let Some(text) = problem {
@@ -1123,7 +1121,7 @@ fn field(
                 _ => p.default,
             };
             let cell_id = ui.make_persistent_id(("recipe cell", id));
-            let response = number_cell(ui, theme, cell_id, before, |v| {
+            let response = number_cell(ui, theme, cell_id, before, theme.size.recipe_cell, |v| {
                 changes.push(Change::Value(place.clone(), RecipeCell::Number(v)));
             });
             let response = response.accessible_name(&label).on_hover_text(&label);
@@ -1140,11 +1138,12 @@ fn field(
 /// away puts back the value it had (D85). No dragging. A value reads as
 /// the file writes it: 0.5, 100, 0.00005. Text that is not a number stays
 /// in the field, marked, until it is fixed or put back.
-fn number_cell(
+pub(crate) fn number_cell(
     ui: &mut Ui,
     theme: &Theme,
     id: egui::Id,
     value: f64,
+    width: f32,
     mut apply: impl FnMut(f64),
 ) -> egui::Response {
     let typed = id.with("typed");
@@ -1155,7 +1154,7 @@ fn number_cell(
     let response = ui.add(
         TextEdit::singleline(&mut text)
             .id(id)
-            .desired_width(theme.size.recipe_cell)
+            .desired_width(width)
             .align(egui::Align2::CENTER_CENTER),
     );
     if response.gained_focus() {
@@ -1212,7 +1211,7 @@ fn range_label(ui: &mut Ui, theme: &Theme, p: &ResolvedParam) {
 
 /// What a value must be within: the effective range of a float (D96),
 /// the limits of a time, the options of a choice.
-fn range_text(p: &ResolvedParam) -> String {
+pub(crate) fn range_text(p: &ResolvedParam) -> String {
     match &p.kind {
         ParamKind::Choice { options } => options
             .iter()

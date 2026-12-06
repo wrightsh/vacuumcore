@@ -161,6 +161,14 @@ pub struct OperatorApp {
     pub(crate) recipes: Recipes,
     /// The Run tab (Goal 10).
     pub(crate) run: crate::run::Run,
+    /// A start on a recipe from the Behaviors tab, in its asked-values
+    /// window (D111): the owner, the behavior, the recipe, and the window.
+    behaviors_prompt: Option<(
+        vc_api::behavior::Owner,
+        vc_api::behavior::BehaviorId,
+        String,
+        crate::asked::Prompt,
+    )>,
     alarms: Alarms,
     pub(crate) datalog: Datalog,
     pub tab: Tab,
@@ -239,6 +247,7 @@ impl OperatorApp {
             behaviors: Behaviors::default(),
             recipes: Recipes::default(),
             run: crate::run::Run::default(),
+            behaviors_prompt: None,
             alarms: Alarms::new(description.devices.len()),
             datalog: Datalog::default(),
             description,
@@ -714,20 +723,46 @@ impl OperatorApp {
             let result = self.gateway.edit_behavior(&self.session, tab, &owner, e);
             self.behaviors.edited(result, &what);
         }
+        // A recipe with asked cells opens their window first, as on the
+        // Run tab (D111); one with none starts at once.
         if let Some((owner, behavior, recipe)) = start {
-            match self
-                .gateway
-                .start_recipe(&self.session, tab, owner, behavior, &recipe, &[])
-            {
-                Ok(_) => {}
-                Err(denial) => self.notice = Some(format!("not started: {denial}")),
+            let values = crate::asked::AskedValues::of(&self.gateway, &recipe)
+                .filter(|v| !v.rows.is_empty());
+            match values {
+                Some(values) => {
+                    let title = self
+                        .gateway
+                        .description()
+                        .owner(owner)
+                        .and_then(|(_, o)| o.behaviors.get(usize::from(behavior.0)))
+                        .map_or(recipe.clone(), |b| {
+                            b.title.clone().unwrap_or_else(|| b.name.clone())
+                        });
+                    let prompt = crate::asked::Prompt {
+                        title: format!("Start {title}"),
+                        values,
+                    };
+                    self.behaviors_prompt = Some((owner, behavior, recipe, prompt));
+                }
+                None => self.start_recipe(tab, owner, behavior, &recipe, &[]),
             }
+        }
+        let answer = self
+            .behaviors_prompt
+            .as_mut()
+            .and_then(|(_, _, _, p)| p.show(ui.ctx(), &self.gateway, &theme));
+        if let Some(start) = answer
+            && let Some((owner, behavior, recipe, prompt)) = self.behaviors_prompt.take()
+            && start
+        {
+            self.start_recipe(tab, owner, behavior, &recipe, &prompt.values.given());
         }
         match run_ask {
             Some(crate::run::RunAsk::Start {
                 owner,
                 behavior,
                 recipe,
+                given,
             }) => {
                 let started = self.gateway.run_start(
                     &self.session,
@@ -735,7 +770,7 @@ impl OperatorApp {
                     owner,
                     behavior,
                     recipe.as_deref(),
-                    &[],
+                    &given,
                 );
                 if let Err(denial) = started {
                     self.notice = Some(format!("not started: {denial}"));
@@ -769,6 +804,24 @@ impl OperatorApp {
 
         // Repaint at display rate; the snapshot changes every cycle.
         ui.ctx().request_repaint();
+    }
+
+    /// Start `behavior` on `recipe` from the Behaviors tab, with the
+    /// asked values `given`; a refusal goes in the notice.
+    fn start_recipe(
+        &mut self,
+        tab: Option<vc_gateway::Tab>,
+        owner: vc_api::behavior::Owner,
+        behavior: vc_api::behavior::BehaviorId,
+        recipe: &str,
+        given: &[vc_config::Asked],
+    ) {
+        let started = self
+            .gateway
+            .start_recipe(&self.session, tab, owner, behavior, recipe, given);
+        if let Err(denial) = started {
+            self.notice = Some(format!("not started: {denial}"));
+        }
     }
 
     /// The tabs, then on the right: All off, the session, and Settings.
@@ -4245,7 +4298,7 @@ mod tests {
         assert!(!is_disabled(&button(&h, "oxide_etch")));
         assert!(!is_disabled(&button(&h, "descum")));
         // oxide_etch's Etch time is asked at run (D100).
-        h.get_by_label("1 asked at run: runs with the default");
+        h.get_by_label("1 asked at run");
         button(&h, "Cancel").click();
         steps(&mut h, 3);
         assert!(h.query_by_label("Start Run a recipe").is_none());
@@ -4478,5 +4531,190 @@ mod tests {
         h.state_mut().tab = Tab::Run;
         steps(&mut h, 3);
         h.get_by_label("This tool has no run screen.");
+    }
+
+    // Asked values on the Run tab and in a window (Goal 10 step 10.6).
+
+    /// Choose `recipe` in the demo screen's recipe selector.
+    fn choose(h: &mut Harness<'static, OperatorApp>, recipe: &str) {
+        h.get_by_role(egui::Role::ComboBox).click();
+        steps(h, 3);
+        button(h, recipe).click();
+        steps(h, 3);
+    }
+
+    /// The last record's asked values: each value and whether it was typed.
+    fn last_asked(h: &Harness<'static, OperatorApp>) -> Vec<(f64, bool)> {
+        let record = h.state().gateway.records().back().unwrap().clone();
+        record
+            .recipe
+            .unwrap()
+            .asked
+            .iter()
+            .map(|a| match a.asked.value {
+                vc_config::RecipeCell::Number(v) => (v, a.typed),
+                _ => panic!("a number"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn asked_values_in_the_selectors_table_are_checked_kept_and_locked() {
+        for theme in ["dark", "light"] {
+            let mut h = run_tab_as(Session::login(vc_api::Level::Operator), theme);
+            h.get_by_label("Choose a recipe to see its asked values.");
+            choose(&mut h, "oxide_etch");
+            h.get_by_label("1 asked value");
+            h.get_by_label("1 to 3600 s");
+            // Out of range: marked, and the button says why.
+            enter(&mut h, "Step time, step 2", "4000");
+            h.get_by_label("4000 s is above 3600 s");
+            disabled_reason(
+                &mut h,
+                "Run a recipe",
+                "step 2 (Etch): time 4000 s is above 3600 s",
+            );
+            enter(&mut h, "Step time, step 2", "45");
+            assert!(!is_disabled(&button(&h, "Run a recipe")));
+            // Another recipe and back: the default again.
+            choose(&mut h, "descum");
+            h.get_by_label("No values are asked at run.");
+            choose(&mut h, "oxide_etch");
+            assert!(
+                spin(&h, "Step time, step 2")
+                    .value()
+                    .is_some_and(|v| v == "60")
+            );
+            enter(&mut h, "Step time, step 2", "45");
+            button(&h, "Run a recipe").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Running
+            });
+            let record = h.state().gateway.records().back().unwrap().clone();
+            assert_eq!(record.command, Some(vc_api::registry::RUN_START));
+            assert_eq!(last_asked(&h), [(45.0, true)]);
+            // Locked: what the run was started with, and no field.
+            assert!(
+                h.query_by_role_and_label(egui::Role::TextInput, "Step time, step 2")
+                    .is_none()
+            );
+            h.get_by_label("45 s");
+            // Kept for the next run (D111).
+            button(&h, "Stop Run a recipe").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Stopped
+            });
+            assert!(
+                spin(&h, "Step time, step 2")
+                    .value()
+                    .is_some_and(|v| v == "45")
+            );
+        }
+    }
+
+    /// The demo screen with Clean on `oxide_etch`, its values asked in a
+    /// window.
+    fn clean_on_oxide_etch(h: &mut Harness<'static, OperatorApp>) {
+        let admin = Session::login(vc_api::Level::Admin);
+        let gateway = &mut h.state_mut().gateway;
+        let mut screen = gateway.run_screen().unwrap().screen().unwrap().clone();
+        for object in &mut screen.objects {
+            if let vc_config::ObjectKind::RecipeButton { recipe, .. } = &mut object.kind {
+                *recipe = "oxide_etch".into();
+            }
+        }
+        gateway.save_run_screen(&admin, None, screen).unwrap();
+        steps(h, 3);
+    }
+
+    #[test]
+    fn asked_values_in_a_window_at_the_start() {
+        for theme in ["dark", "light"] {
+            let mut h = run_tab_as(Session::login(vc_api::Level::Operator), theme);
+            clean_on_oxide_etch(&mut h);
+            // Cancel starts nothing.
+            button(&h, "Clean").click();
+            steps(&mut h, 3);
+            h.get_by_label("oxide_etch: 1 asked value");
+            button(&h, "Cancel").click();
+            steps(&mut h, 3);
+            assert!(h.query_by_label("oxide_etch: 1 asked value").is_none());
+            assert_eq!(
+                owner_status(h.state(), "tool").run,
+                vc_api::behavior::RunStatus::Idle
+            );
+            // Start is greyed with the first problem.
+            button(&h, "Clean").click();
+            steps(&mut h, 3);
+            enter(&mut h, "Step time, step 2", "4000");
+            disabled_reason(
+                &mut h,
+                "Start",
+                "step 2 (Etch): time 4000 s is above 3600 s",
+            );
+            enter(&mut h, "Step time, step 2", "45");
+            button(&h, "Start").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Running
+            });
+            assert_eq!(last_asked(&h), [(45.0, true)]);
+            let start = h
+                .state()
+                .gateway
+                .entries()
+                .iter()
+                .map(|e| e.to_json())
+                .find(|l| l.contains(r#""command":"run.start""#) && l.contains("applied"))
+                .unwrap();
+            assert!(start.contains(r#""from":"operator""#), "{start}");
+        }
+    }
+
+    #[test]
+    fn a_recipe_with_no_asked_values_opens_no_window() {
+        let mut h = run_tab_as(Session::login(vc_api::Level::Operator), "dark");
+        button(&h, "Clean").click();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "tool").run == vc_api::behavior::RunStatus::Running
+        });
+        assert!(last_asked(&h).is_empty());
+    }
+
+    #[test]
+    fn the_behaviors_tab_asks_too() {
+        let mut h = run_tab_as(Session::login(vc_api::Level::Service), "dark");
+        h.state_mut().tab = Tab::Behaviors;
+        steps(&mut h, 3);
+        button(&h, "Tool").click();
+        steps(&mut h, 3);
+        h.get_by_label("run_recipe Idle").click();
+        steps(&mut h, 3);
+        button(&h, "Start").click();
+        steps(&mut h, 3);
+        h.get_by_label("1 asked at run");
+        button(&h, "oxide_etch").click();
+        steps(&mut h, 3);
+        h.get_by_label("oxide_etch: 1 asked value");
+        button(&h, "Cancel").click();
+        steps(&mut h, 3);
+        assert_eq!(
+            owner_status(h.state(), "tool").run,
+            vc_api::behavior::RunStatus::Idle
+        );
+        button(&h, "Start").click();
+        steps(&mut h, 3);
+        button(&h, "oxide_etch").click();
+        steps(&mut h, 3);
+        // The window's Start, drawn after the behavior's own.
+        h.get_all_by_role_and_label(egui::Role::Button, "Start")
+            .last()
+            .unwrap()
+            .click();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "tool").run == vc_api::behavior::RunStatus::Running
+        });
+        let record = h.state().gateway.records().back().unwrap().clone();
+        assert_eq!(record.command, Some(vc_api::registry::BEHAVIOR_START));
+        assert_eq!(last_asked(&h), [(60.0, false)]);
     }
 }

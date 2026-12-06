@@ -1578,7 +1578,13 @@ to the default after each run. A table with more values than fit
 scrolls, with its scroll bar always shown and the number of values
 written on the object. The log says of each value whether the operator
 typed it or it was the default. A start on the Behaviors tab opens the
-same window, so no start runs an asked cell unseen.
+same window, so no start runs an asked cell unseen. On a recipe
+selector the table goes beside the list and the button, not under them,
+so its values have room: the user's layout, settled on screen in step
+10.6 (the list at the top left and the button under it, each as wide as
+the screen's other buttons and the button as tall, the table to the
+right in the rest, one border round the three). An asked value's field
+is six characters wide.
 
 **D112 (2026-12-05) — The variable table shows device readings, not
 signals (Goal 10).** Its Setpoint and Readback lists offer the devices'

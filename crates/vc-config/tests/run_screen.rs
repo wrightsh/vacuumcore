@@ -253,8 +253,8 @@ fn an_object_below_its_minimum_is_refused() {
             "recipe selector's 8 × 1",
         ),
         (
-            r#"{ "type": "recipe_select", "at": [0, 0], "size": [8, 2], "behavior": "tool.run_recipe", "asked": "table" }"#,
-            "recipe selector's 8 × 3",
+            r#"{ "type": "recipe_select", "at": [0, 0], "size": [15, 3], "behavior": "tool.run_recipe", "asked": "table" }"#,
+            "recipe selector's 16 × 3",
         ),
         (
             r#"{ "type": "variables", "at": [0, 0], "size": [9, 2], "rows": [
