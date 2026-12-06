@@ -424,3 +424,142 @@ pub fn paint_interlock_badge(painter: &Painter, hit: Rect, badge: Badge, theme: 
         }
     }
 }
+
+/// The ribbon's icons on the Run tab in edit mode (Goal 10, D113), drawn
+/// in a square from shares of its own size, in the button's text colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RibbonIcon {
+    Button,
+    RecipeButton,
+    RecipeSelect,
+    Variables,
+    Status,
+    Undo,
+    Redo,
+    Duplicate,
+    Delete,
+    Preview,
+    Discard,
+    Save,
+}
+
+/// A point at shares `x`, `y` of `r`.
+fn share(r: Rect, x: f32, y: f32) -> Pos2 {
+    Pos2::new(r.left() + r.width() * x, r.top() + r.height() * y)
+}
+
+/// The rectangle between shares `(x0, y0)` and `(x1, y1)` of `r`.
+fn shares(r: Rect, x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
+    Rect::from_two_pos(share(r, x0, y0), share(r, x1, y1))
+}
+
+/// Paint `icon` in the square `r`.
+pub fn paint_ribbon_icon(
+    painter: &Painter,
+    r: Rect,
+    icon: RibbonIcon,
+    color: eframe::egui::Color32,
+    theme: &Theme,
+) {
+    let stroke = Stroke::new(theme.size.border_width * LINE, color);
+    let line = |a: Pos2, b: Pos2| painter.line_segment([a, b], stroke);
+    let frame = |f: Rect| painter.rect_stroke(f, theme.radius.s, stroke, StrokeKind::Middle);
+    let arrow = |tip: Pos2, back: f32| {
+        // An arrowhead at `tip`, pointing along x by the sign of `back`.
+        line(
+            tip,
+            tip + Vec2::X * back * r.width() * ARROW_HEAD + Vec2::Y * r.height() * ARROW_HEAD,
+        );
+        line(
+            tip,
+            tip + Vec2::X * back * r.width() * ARROW_HEAD - Vec2::Y * r.height() * ARROW_HEAD,
+        );
+    };
+    match icon {
+        RibbonIcon::Button => {
+            frame(shares(r, 0.1, 0.25, 0.9, 0.75));
+            line(share(r, 0.35, 0.5), share(r, 0.65, 0.5));
+        }
+        RibbonIcon::RecipeButton => {
+            frame(shares(r, 0.2, 0.1, 0.8, 0.9));
+            for y in [0.35, 0.55, 0.75] {
+                line(share(r, 0.32, y), share(r, 0.68, y));
+            }
+        }
+        RibbonIcon::RecipeSelect => {
+            frame(shares(r, 0.1, 0.25, 0.9, 0.75));
+            line(share(r, 0.62, 0.25), share(r, 0.62, 0.75));
+            painter.add(Shape::convex_polygon(
+                vec![
+                    share(r, 0.68, 0.43),
+                    share(r, 0.84, 0.43),
+                    share(r, 0.76, 0.58),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        RibbonIcon::Variables => {
+            frame(shares(r, 0.1, 0.15, 0.9, 0.85));
+            for y in [0.38, 0.62] {
+                line(share(r, 0.1, y), share(r, 0.9, y));
+            }
+            line(share(r, 0.42, 0.15), share(r, 0.42, 0.85));
+        }
+        RibbonIcon::Status => {
+            painter.circle_stroke(share(r, 0.22, 0.5), r.width() * DOT, stroke);
+            line(share(r, 0.42, 0.4), share(r, 0.9, 0.4));
+            line(share(r, 0.42, 0.6), share(r, 0.75, 0.6));
+        }
+        RibbonIcon::Undo | RibbonIcon::Redo => {
+            let back = if icon == RibbonIcon::Undo { 1.0 } else { -1.0 };
+            let (from, to) = if back > 0.0 {
+                (0.15, 0.85)
+            } else {
+                (0.85, 0.15)
+            };
+            // A hook: across the top, then down and back.
+            line(share(r, from, 0.35), share(r, to, 0.35));
+            line(share(r, to, 0.35), share(r, to, 0.75));
+            line(share(r, to, 0.75), share(r, 0.5, 0.75));
+            arrow(share(r, from, 0.35), back);
+        }
+        RibbonIcon::Duplicate => {
+            frame(shares(r, 0.1, 0.1, 0.62, 0.62));
+            frame(shares(r, 0.38, 0.38, 0.9, 0.9));
+        }
+        RibbonIcon::Delete => {
+            line(share(r, 0.15, 0.25), share(r, 0.85, 0.25));
+            line(share(r, 0.4, 0.12), share(r, 0.6, 0.12));
+            frame(shares(r, 0.25, 0.25, 0.75, 0.9));
+        }
+        RibbonIcon::Preview => {
+            painter.add(Shape::ellipse_stroke(
+                share(r, 0.5, 0.5),
+                r.size() * Vec2::new(EYE_WIDE, EYE_TALL),
+                stroke,
+            ));
+            painter.circle_filled(share(r, 0.5, 0.5), r.width() * DOT, color);
+        }
+        RibbonIcon::Discard => {
+            line(share(r, 0.2, 0.2), share(r, 0.8, 0.8));
+            line(share(r, 0.8, 0.2), share(r, 0.2, 0.8));
+        }
+        RibbonIcon::Save => {
+            line(share(r, 0.5, 0.1), share(r, 0.5, 0.65));
+            line(share(r, 0.5, 0.65), share(r, 0.3, 0.45));
+            line(share(r, 0.5, 0.65), share(r, 0.7, 0.45));
+            line(share(r, 0.15, 0.88), share(r, 0.85, 0.88));
+        }
+    }
+}
+
+/// An eye's half width and half height, as shares of the icon.
+const EYE_WIDE: f32 = 0.42;
+const EYE_TALL: f32 = 0.25;
+/// A ribbon icon's lines, as a share more than a border.
+const LINE: f32 = 1.5;
+/// An arrowhead's arms, as a share of the icon.
+const ARROW_HEAD: f32 = 0.15;
+/// A small circle's radius, as a share of the icon.
+const DOT: f32 = 0.12;

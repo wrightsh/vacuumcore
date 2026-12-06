@@ -115,6 +115,7 @@ split for behaviors).
 | `text` | the three buttons, optional | The button's text. Absent: the behavior's title, or its name if it has none, so a later retitle is followed |
 | `confirm` | the three buttons, optional | `true`: the start asks "Start …?" first |
 | `asked` | the two recipe types, optional | Where asked values are given: `"prompt"`, a window at the start (the default), or `"table"`, a table on the object |
+| `list` | `recipe_select` with `"asked": "table"`, optional | The width in cells of the list and button's column, at least 5; the asked values have the rest, at least 8. Absent: half each. Set in the panel or by dragging the divider (step 10.8) |
 | `rows` | `variables` only | Each a `name` and an optional `setpoint` and `readback`, at least one of the two. Each is `system.device.reading` |
 | `owner` | `status` only | `tool`, or a system's name |
 
@@ -145,7 +146,7 @@ split for behaviors).
 - Text does not scale with the canvas; it is the theme's. So a cell has
   a smallest size (one line of body text). Below it the canvas scrolls
   instead of shrinking, and the edit panel says so.
-- Minimums, in cells: a button 3 × 1; a recipe selector 8 × 1; a
+- Minimums, in cells: a button 3 × 1; a recipe selector 5 × 2; a
   variable table 9 wide and one row of cells per row of the table, plus
   the heading; a status line 8 × 1. A recipe button with `"asked":
   "table"` is at least 8 wide and two cells taller, for one row of the
@@ -166,18 +167,21 @@ and, smaller, the recipe's title. An invalid recipe greys it with the
 problem.
 
 **Recipe selector.** A button and a drop-down list of the behavior's
-recipes, as the picker on the Behaviors tab lists them: invalid ones
-greyed with the problem. Nothing is chosen at startup and the button
+recipes, in one border: the list at the top left and the button under
+it filling the rest of the height, both as wide as the selector
+(settled on screen in step 10.8). With its asked values on the object,
+the list and the button take the left half and the values the right. The list offers the behavior's recipes, as the picker on
+the Behaviors tab lists them: invalid ones greyed with the problem. Nothing is chosen at startup and the button
 says "choose a recipe" until one is; the choice is kept until the
 application closes. While its behavior runs the list is locked on the
 recipe that is running.
 
 **Asked values in a table** (`"asked": "table"`, either recipe type).
 On a recipe button the table is under the button. On a recipe selector
-(settled on screen in step 10.6) the list is at the top left and the
-button under it, each as wide as the screen's other buttons and the
-button as tall, and the table to the right in the rest, with one border
-round the three. A value's field is six characters wide. The object
+(settled on screen in steps 10.6 and 10.8) the list and the button
+take the left half and the table the right half, with one border round
+the three, unless `list` gives the list's column its own width. A
+value's field is six characters wide. The object
 has a table with a row for each asked cell
 of its recipe: the step's name, the parameter's title, the value, and
 its range with the unit ("1 to 3600 s").
@@ -535,9 +539,30 @@ the load lock.
   names the other object's type as a person reads it ("recipe button").
   Six draft tests and six application tests; the user moved and
   resized on screen.
-- [ ] **10.8 Edit mode: the ribbon and the panel.** Adding, the panel
+- [x] **10.8 Edit mode: the ribbon and the panel.** Adding, the panel
   for each type, Preview, Save and Discard.
   *Check:* the application tests; the user builds a screen from empty.
+  *Result (2026-12-06):* the ribbon (`run.rs`), drawn by the app as a
+  bar across the tab, over the panel too: Add (armed by a click, or
+  dragged onto the canvas; an outline follows the pointer; one object
+  per arming, selected), Edit (Undo, Redo, Duplicate, Delete), and Draft
+  (problems, Preview, Discard, Save), greyed with the reason; an "Add"
+  menu when the row does not fit. Its icons are painted, as egui 0.37
+  has no icon font. New objects are usable at once
+  (`run_edit.rs`). The panel (`run_panel.rs`, token
+  `size.run_panel_width`): the grid with nothing selected; otherwise
+  problems first, each type's content, Placement, Delete; typed values
+  on Enter, lists at once, settings that need room growing the object
+  where the cells are free (`RunDraft::set_kind`, `set_grid`); removing
+  a table with rows asks. Preview hides the ribbon and panel. Settled on
+  screen with the user: a recipe button switched to asked values on the
+  object grows two rows; a selector is one border, its list above its
+  button filling the height, laid out from its own size only (it used
+  to follow the screen's buttons, so resizing one moved every
+  selector); its minimum 5 × 2; its split set with `list`, in the panel
+  or by dragging the divider, a resize that squeezes the values refused
+  (D111). The user built a screen from empty. Tests: draft, file, and
+  seven application tests.
 - [ ] **10.9 Documents and the add-device skill.**
   *Check:* `cargo xtask ci`.
 - [ ] **10.10 On the target.** A run screen for the bench tool; the

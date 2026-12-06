@@ -21,6 +21,11 @@ use serde_json::{Map, Value};
 
 use crate::Cell;
 
+/// A recipe selector's list and button: at least this many cells wide.
+pub const LIST_MIN: u16 = 5;
+/// The asked values beside a selector's list: at least this many cells.
+pub const VALUES_MIN: u16 = 8;
+
 /// The grid of a new screen (D107).
 pub const DEFAULT_GRID: Cell = [48, 27];
 
@@ -66,6 +71,10 @@ pub enum ObjectKind {
     RecipeSelect {
         button: ButtonDef,
         asked: AskedPlace,
+        /// With its asked values on the object: the width, in cells, of
+        /// the column of its list and button, the values having the rest.
+        /// `None`: half each.
+        list: Option<u16>,
     },
     /// A read-only table of readings (D112).
     Variables { rows: Vec<VariableRow> },
@@ -114,6 +123,17 @@ impl ObjectType {
         }
     }
 
+    /// The name as a ribbon entry says it: `Recipe selector`.
+    pub fn title_cap(self) -> &'static str {
+        match self {
+            ObjectType::Button => "Button",
+            ObjectType::RecipeButton => "Recipe button",
+            ObjectType::RecipeSelect => "Recipe selector",
+            ObjectType::Variables => "Variables",
+            ObjectType::Status => "Status",
+        }
+    }
+
     fn of_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|t| t.key() == key)
     }
@@ -124,7 +144,7 @@ impl ObjectType {
         match self {
             ObjectType::Button => &["behavior", "text", "confirm"],
             ObjectType::RecipeButton => &["behavior", "recipe", "text", "confirm", "asked"],
-            ObjectType::RecipeSelect => &["behavior", "text", "confirm", "asked"],
+            ObjectType::RecipeSelect => &["behavior", "text", "confirm", "asked", "list"],
             ObjectType::Variables => &["rows"],
             ObjectType::Status => &["owner"],
         }
@@ -193,7 +213,8 @@ impl ObjectKind {
     }
 
     /// The smallest size, in cells (goal 10, "The canvas and its grid"):
-    /// a button 3 × 1, a selector and a status line 8 × 1, a table 9
+    /// a button 3 × 1, a status line 8 × 1, a selector 5 × 2 (its list
+    /// above its button, settled on screen in step 10.8), a table 9
     /// wide and a row of cells per row plus the heading. Asked values on
     /// a recipe button need 8 wide and two more rows under it, for a row
     /// of the table and its heading; on a selector they are beside the
@@ -201,7 +222,8 @@ impl ObjectKind {
     pub fn minimum(&self) -> Cell {
         let base = match self {
             ObjectKind::Button(_) | ObjectKind::RecipeButton { .. } => [3, 1],
-            ObjectKind::RecipeSelect { .. } | ObjectKind::Status { .. } => [8, 1],
+            ObjectKind::RecipeSelect { .. } => [LIST_MIN, 2],
+            ObjectKind::Status { .. } => [8, 1],
             ObjectKind::Variables { rows } => [
                 9,
                 u16::try_from(rows.len())
@@ -210,7 +232,11 @@ impl ObjectKind {
             ],
         };
         match (self, self.asked()) {
-            (ObjectKind::RecipeSelect { .. }, Some(AskedPlace::Table)) => [16, 3],
+            (ObjectKind::RecipeSelect { list, .. }, Some(AskedPlace::Table)) => [
+                list.map_or(2 * VALUES_MIN, |l| l.saturating_add(VALUES_MIN))
+                    .max(2 * VALUES_MIN),
+                3,
+            ],
             (_, Some(AskedPlace::Table)) => [base[0].max(8), base[1] + 2],
             _ => base,
         }
@@ -254,6 +280,19 @@ impl RunScreen {
         size: Cell,
     ) -> Option<String> {
         let min = kind.minimum();
+        // A selector's split: say what it is that does not fit.
+        if let ObjectKind::RecipeSelect {
+            asked: AskedPlace::Table,
+            list: Some(list),
+            ..
+        } = kind
+            && size[0] < list.saturating_add(VALUES_MIN)
+            && size[1] >= min[1]
+        {
+            return Some(format!(
+                "the asked values need {VALUES_MIN} cells beside a list of {list}"
+            ));
+        }
         if size[0] < min[0] || size[1] < min[1] {
             return Some(format!(
                 "smaller than a {}'s {} × {} cells",
@@ -343,6 +382,12 @@ impl RunScreen {
             }
             if o.kind.asked() == Some(AskedPlace::Table) {
                 fields.push_str(", \"asked\": \"table\"");
+            }
+            if let ObjectKind::RecipeSelect {
+                list: Some(list), ..
+            } = &o.kind
+            {
+                fields.push_str(&format!(", \"list\": {list}"));
             }
             match &o.kind {
                 ObjectKind::Variables { rows } => {
@@ -522,10 +567,33 @@ fn object_of(n: usize, item: &Value) -> Result<RunObject, RunProblem> {
             recipe: required("recipe", "name the recipe it starts")?,
             asked: asked()?,
         },
-        ObjectType::RecipeSelect => ObjectKind::RecipeSelect {
-            button: button()?,
-            asked: asked()?,
-        },
+        ObjectType::RecipeSelect => {
+            let asked = asked()?;
+            let list =
+                match map.get("list") {
+                    None => None,
+                    Some(v) => Some(v.as_u64().and_then(|n| u16::try_from(n).ok()).ok_or_else(
+                        || at_object("`list` must be a whole number of cells".into()),
+                    )?),
+                };
+            if let Some(l) = list {
+                if asked != AskedPlace::Table {
+                    return Err(at_object(
+                        "`list` goes with `\"asked\": \"table\"`: it is the list's share beside the values".into(),
+                    ));
+                }
+                if l < LIST_MIN {
+                    return Err(at_object(format!(
+                        "`list` must be at least {LIST_MIN} cells"
+                    )));
+                }
+            }
+            ObjectKind::RecipeSelect {
+                button: button()?,
+                asked,
+                list,
+            }
+        }
         ObjectType::Variables => {
             let Some(Value::Array(items)) = map.get("rows") else {
                 return Err(at_object(

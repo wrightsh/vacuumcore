@@ -46,8 +46,9 @@ pub use recipes::{
     parse_recipe, problems_text, recipe_behavior, valid_recipe_name, with_asked,
 };
 pub use run_screen::{
-    AskedPlace, ButtonDef, DEFAULT_GRID, ObjectKind, ObjectProblem, ObjectType, RunContext,
-    RunObject, RunProblem, RunScreen, VariableRow, check_run_screen, parse_run_screen,
+    AskedPlace, ButtonDef, DEFAULT_GRID, LIST_MIN, ObjectKind, ObjectProblem, ObjectType,
+    RunContext, RunObject, RunProblem, RunScreen, VALUES_MIN, VariableRow, check_run_screen,
+    parse_run_screen,
 };
 pub use scale::Scale;
 

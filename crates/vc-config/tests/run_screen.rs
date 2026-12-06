@@ -249,8 +249,8 @@ fn an_object_below_its_minimum_is_refused() {
             "recipe button's 8 × 3",
         ),
         (
-            r#"{ "type": "recipe_select", "at": [0, 0], "size": [7, 1], "behavior": "tool.run_recipe" }"#,
-            "recipe selector's 8 × 1",
+            r#"{ "type": "recipe_select", "at": [0, 0], "size": [8, 1], "behavior": "tool.run_recipe" }"#,
+            "recipe selector's 5 × 2",
         ),
         (
             r#"{ "type": "recipe_select", "at": [0, 0], "size": [15, 3], "behavior": "tool.run_recipe", "asked": "table" }"#,
@@ -365,7 +365,7 @@ fn a_button_on_the_wrong_kind_of_behavior_refuses_a_save() {
     );
     assert_eq!(
         marks(
-            r#"{ "type": "recipe_select", "at": [0, 0], "size": [8, 1], "behavior": "tool.prepare" }"#
+            r#"{ "type": "recipe_select", "at": [0, 0], "size": [8, 2], "behavior": "tool.prepare" }"#
         ),
         vec![("`tool.prepare` takes no recipe".into(), true)]
     );
@@ -386,4 +386,43 @@ fn the_other_objects_of_a_marked_screen_are_not_marked() {
     let problems = check_run_screen(&screen, &Demo);
     assert_eq!(problems.len(), 1);
     assert_eq!(problems[0].object, 3);
+}
+
+#[test]
+fn a_selectors_split_is_kept_and_checked() {
+    let with = |list: &str, asked: &str, width: u16| {
+        one(&format!(
+            r#"{{ "type": "recipe_select", "at": [0, 0], "size": [{width}, 4], "behavior": "tool.run_recipe", "asked": "{asked}"{list} }}"#
+        ))
+    };
+    // Kept through a write and a read.
+    let screen = parse_run_screen(&with(r#", "list": 6"#, "table", 16)).unwrap();
+    let ObjectKind::RecipeSelect { list, .. } = &screen.objects[0].kind else {
+        panic!("a selector");
+    };
+    assert_eq!(*list, Some(6));
+    assert!(screen.to_json().contains(r#""list": 6"#));
+    assert_eq!(parse_run_screen(&screen.to_json()).unwrap(), screen);
+    // Half and half when left out.
+    let screen = parse_run_screen(&with("", "table", 16)).unwrap();
+    assert!(!screen.to_json().contains("list"));
+    // Only beside values on the object, at least 5 cells, whole cells.
+    assert_eq!(
+        refused(&with(r#", "list": 6"#, "prompt", 16)),
+        "object 1 (recipe_select): `list` goes with `\"asked\": \"table\"`: it is the list's share beside the values"
+    );
+    assert_eq!(
+        refused(&with(r#", "list": 4"#, "table", 16)),
+        "object 1 (recipe_select): `list` must be at least 5 cells"
+    );
+    assert_eq!(
+        refused(&with(r#", "list": 6.5"#, "table", 16)),
+        "object 1 (recipe_select): `list` must be a whole number of cells"
+    );
+    // The values keep their 8 cells beside it.
+    assert_eq!(
+        refused(&with(r#", "list": 10"#, "table", 17)),
+        "object 1 (recipe_select): the asked values need 8 cells beside a list of 10"
+    );
+    parse_run_screen(&with(r#", "list": 10"#, "table", 18)).unwrap();
 }

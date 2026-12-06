@@ -212,6 +212,9 @@ pub struct Size {
     /// A corner anchor of the selected object in the run screen's edit
     /// mode, dragged to resize it: large enough for a finger (D113).
     pub run_anchor: f32,
+    /// The edit panel on the right of the Run tab in edit mode: fixed, so
+    /// the canvas never changes size during an edit (D113).
+    pub run_panel_width: f32,
     pub border_width: f32,
     pub focus_width: f32,
 }
@@ -374,6 +377,7 @@ metrics! {
     "size.recipe_cell" => size.recipe_cell,
     "size.run_cell" => size.run_cell,
     "size.run_anchor" => size.run_anchor,
+    "size.run_panel_width" => size.run_panel_width,
     "size.border_width" => size.border_width,
     "size.focus_width" => size.focus_width,
     "font.small" => font.small,
