@@ -864,7 +864,7 @@ impl Behaviors {
                             ui.label(RichText::new("invalid").color(theme.color.recipe.marked))
                                 .on_hover_text(file.problem());
                         }
-                        // Until the Run tab asks (D100), say what will not be.
+                        // Asked in a window when it is chosen (D111).
                         let asked = file.def.as_ref().map_or(0, |d| {
                             d.run.iter().filter(|(_, c)| c.is_ask()).count()
                                 + d.steps
@@ -874,7 +874,7 @@ impl Behaviors {
                                     .count()
                         });
                         if asked > 0 {
-                            let text = format!("{asked} asked at run: runs with the default");
+                            let text = format!("{asked} asked at run");
                             ui.label(RichText::new(text).color(theme.color.recipe.ask));
                         }
                     });

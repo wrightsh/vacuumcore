@@ -195,8 +195,9 @@ impl ObjectKind {
     /// The smallest size, in cells (goal 10, "The canvas and its grid"):
     /// a button 3 × 1, a selector and a status line 8 × 1, a table 9
     /// wide and a row of cells per row plus the heading. Asked values on
-    /// the object need 8 wide and two more rows, for a row of the table
-    /// and its heading.
+    /// a recipe button need 8 wide and two more rows under it, for a row
+    /// of the table and its heading; on a selector they are beside the
+    /// list and the button, as wide as the list, so 16 × 3 (D111).
     pub fn minimum(&self) -> Cell {
         let base = match self {
             ObjectKind::Button(_) | ObjectKind::RecipeButton { .. } => [3, 1],
@@ -208,8 +209,9 @@ impl ObjectKind {
                     .saturating_add(1),
             ],
         };
-        match self.asked() {
-            Some(AskedPlace::Table) => [base[0].max(8), base[1] + 2],
+        match (self, self.asked()) {
+            (ObjectKind::RecipeSelect { .. }, Some(AskedPlace::Table)) => [16, 3],
+            (_, Some(AskedPlace::Table)) => [base[0].max(8), base[1] + 2],
             _ => base,
         }
     }

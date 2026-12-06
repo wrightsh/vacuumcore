@@ -8,6 +8,7 @@
 
 mod alarms;
 mod app;
+mod asked;
 mod behaviors;
 mod canvas;
 mod datalog;
