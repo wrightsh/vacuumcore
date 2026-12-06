@@ -28,6 +28,9 @@ Tool                      e.g. an RIE
 - **Systems** run behavior trees that control their devices.
 - **Recipes** give a system's behavior the values of one run: its
   parameters, and a list of steps. A recipe never names a device.
+- **The run screen** is where an operator runs the tool: buttons that
+  start behaviors and recipes, tables of readings, and status lines, on
+  a canvas an Admin lays out.
 
 ## Platform
 

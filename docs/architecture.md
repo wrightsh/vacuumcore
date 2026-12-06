@@ -215,24 +215,43 @@ A recipe gives a system behavior its values (D96 to D106).
 Recipe limits are process correctness, not a safety function: every
 command still goes through the device and its interlocks.
 
-## The run screen (Goal 10, planned)
+## The run screen (Goal 10)
 
 The Run tab is a canvas an Admin lays out and an Operator runs the tool
-from (D107 to D113). This is the design of step 10.1; nothing is built
-yet.
+from (D107 to D113).
 
-- **The screen** is one file, `run.json`: a grid and a list of objects,
-  each with a type, a place, and a size in whole cells. It is kept by
-  `vc-gateway` and saved at Admin (`run_screen.save`).
+- **The screen** is one file, `run.json`, beside the behaviors
+  directory (`/var/lib/vacuumcore/run.json` on the target): a grid and a
+  list of objects, each with a type, a place, and a size in whole
+  cells. `vc-config` parses it (`parse_run_screen` refuses what is wrong
+  in the file itself: keys, the grid, minimum sizes, overlap) and checks
+  its names against the tool through a `RunContext`
+  (`check_run_screen`), which marks an object whose behavior, recipe,
+  reading, or owner has gone; the rest of the screen works. A tool's
+  built-in screen (the demo's) is used until a file exists.
 - **Objects**: a behavior button, a recipe button, a recipe selector, a
   table of device readings, and a status line for the tool or a system.
-- **A start** from the Run tab is `run.start`, at Operator. The gateway
-  allows it only for a behavior, and a recipe, that the saved screen
-  has; from there it is the start of Goals 7 and 9. `run.stop` is the
-  Stop of D76.
-- **Asked values** of a recipe (D100) come with the start, from a table
-  on the object or a window, and are checked in the gateway (D111).
-- **Readings** are listed per device kind as data in `vc-api` (D112).
+  Each is laid out from its own size only.
+- **The gateway** keeps the screen (`RunScreenFile`) and saves it at
+  Admin (`run_screen.save`). `run.start` and `run.stop`, at Operator and
+  set per behavior in `access.toml`, are decided as `behavior.start` and
+  `behavior.stop`, then refused for anything the saved screen does not
+  have; a stop only for the behavior running (D109, D110). From there a
+  start is the start of Goals 7 and 9.
+- **Asked values** of a recipe (D100, D111) come with the start, from a
+  table on the object or a window, and are checked in the gateway
+  (`vc_config::with_asked` puts them in the asked cells, and the recipe
+  check applies the ranges). The log says of each whether the operator
+  gave it or it was the default. The Behaviors tab's start opens the
+  same window.
+- **Readings** are listed per device kind as data in `vc-api`
+  (`DeviceKind::readings`, `DeviceStatus::reading`,
+  `IoDescription::variables`, D112), so the run screen names no kind.
+- **The operator application**: run mode in `run.rs`; edit mode is a
+  draft (`run_draft.rs`) with a ribbon across the tab, a panel on the
+  right (`run_panel.rs`), and what the tool offers each type
+  (`run_edit.rs`); asked values in `asked.rs`; the dot grid shared with
+  the Manual tab in `canvas.rs`.
 - The cyclic task is not changed.
 
 ## Workspace
@@ -254,13 +273,14 @@ crates/
                    + the command registry                     (Goal 5)
   vc-gateway/      sessions, access levels, command log       (Goal 5)
                    + the behavior and recipe libraries        (Goals 7, 9)
+                   + the run screen, run.start and run.stop   (Goal 10)
   vc-device/       device state machines, no I/O              (Goal 3)
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)
   vc-system/       systems and the tool at run time           (Goal 7)
 configs/
   demo-tool/       the demo tool: bus, devices, layout, behaviors/,
-                   recipes/                                   (Goal 9)
+                   recipes/ (Goal 9), run.json (Goal 10)
   bench-*.toml     the bench's bus and device files
   bench-behaviors/ the bench system's behaviors              (Goal 7)
 xtask/             cargo xtask ci
@@ -276,9 +296,10 @@ application: Run, Manual, Behaviors (Goal 7), Recipe, Alarms, Datalog, and
 Maintenance tabs, with the Manual tab a graphic of the tool and the
 Behaviors tab a graphic of each behavior tree, watched as it runs and
 edited in place (D84, D85). The Recipe tab (Goal 9) lists the recipes and
-edits one as a table of run parameters and a table of steps (D105); Run
-is filled by Goal 10 (D71) with a canvas of buttons, tables, and status
-lines that an Admin lays out (D107). It is drawn entirely from a theme (D30): code names
+edits one as a table of run parameters and a table of steps (D105). The
+Run tab (Goal 10) is a canvas of buttons, tables, and status lines that
+an Admin lays out in an edit mode and an Operator runs the tool from
+(D107 to D113); `vc-bench` has no run screen. It is drawn entirely from a theme (D30): code names
 semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 12 and
 both use only the command queue and snapshot types from `vc-api`. In Goal 12
 that boundary moves onto a socket, the cyclic task moves into

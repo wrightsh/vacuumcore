@@ -1,6 +1,6 @@
 ---
 name: add-device
-description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9.
+description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10.
 ---
 
 # Adding a device type
@@ -50,6 +50,10 @@ inputs, a value command, a mode output).
       switch an output on (D95).
     - Show all three lists as tables, as in the Goal 6 and
       Goal 8 documents, and get a yes.
+  - **Readings (Goal 10, D112).** Which numbers does it have for the run
+    screen's variable table, and which of them is a setpoint (what it is
+    told) rather than a measurement? Only numbers in the device's unit:
+    a turbo's at-speed is a state, and it has no reading.
 - Ask whether the user's icon set has one: `gh api
   repos/OpenToolController/OTC_Icons/contents/device_icons`. The user owns
   that repository, so following its icons is within the clean-room rule;
@@ -98,6 +102,14 @@ inputs, a value command, a mode output).
   each command that takes a value (`ValuePlace::Command`), and for a
   reading a condition compares, `ValuePlace::Threshold`. Every value
   command must be there (step 7 checks it).
+- `DeviceKind::readings` and `DeviceStatus::reading`
+  (`crates/vc-api/src/reading.rs`): the numbers the device has in its
+  own unit, for the run screen's variable table (Goal 10, D112). What it
+  is told comes first (`Reading::Setpoint`), then what it measures. A
+  reading is a number; a state (at speed, on) is not one. A new kind of
+  number is a new `Reading` variant with a name, a title, and whether it
+  is a setpoint. Settle the list with the user in step 0, as the
+  interlock tables are.
 
 ## 3. Device file (`crates/vc-config/src/devices.rs`)
 
@@ -297,10 +309,23 @@ Add the kind to a bench behavior:
   dispatch in `manual.rs`, the kind label in `tray.rs`, and an
   `egui_kittest` test that drives it from the tray under both themes.
 
+- The run screen needs no code for the kind: its readings reach the
+  variable table through `IoDescription::variables`, and
+  `vc_panel::reading_text` draws them (a pressure as the Manual canvas
+  setting says, any other number to three figures with the device's
+  unit). Check a table row of each reading on the demo's Run tab.
+
 ## 9. Demo tool (`configs/demo-tool/`)
 
 - Simulated terminals in `bus.toml` (renamed, scaled signals) and the
   model; the device in `devices.toml`; a place in `layout.toml`.
+- If the kind has readings: add it to the list of kinds the demo must
+  have in `every_reading_of_the_demo_is_listed_and_read`
+  (`crates/vc-rt/tests/systems.rs`), which also checks each reading is
+  found by its name and has a value, and give it a row in
+  `the_readings_of_each_kind_match_the_goal_10_design`
+  (`crates/vc-api/src/reading.rs`). A row on the demo's run screen
+  (`configs/demo-tool/run.json`) is optional.
 - Then fix the counts this breaks: the layout tests in
   `vc-config/src/layout.rs` (the `chamber()` helper and the device counts)
   and the device count in `vc-config/tests/configs.rs`.

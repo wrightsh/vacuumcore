@@ -129,7 +129,8 @@ behavior trees; devices run state machines.
   to D102).
   Plan: [docs/goals/goal-09-recipe-editor.md](docs/goals/goal-09-recipe-editor.md)
 
-- **Goal 10 — Run screen.** Current; step 10.1 (the design) done.
+- **Goal 10 — Run screen.** Current; steps 10.1 to 10.9 done, step
+  10.10 (on the target) remains.
   Fills the Run tab with a canvas that an Admin lays out and an Operator
   runs the tool from (D107 to D113). Objects sit on a dot grid like the
   Manual tab's, in whole cells: a behavior button, a button on a fixed
