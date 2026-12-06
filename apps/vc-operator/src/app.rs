@@ -616,6 +616,24 @@ impl OperatorApp {
                     }
                 });
         }
+        // The run screen's ribbon, across the tab in edit mode (D113).
+        let mut ribbon_ask = None;
+        if self.tab == Tab::Run && self.run.ribbon_shown() {
+            egui::Panel::top("run ribbon").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_min_height(theme.size.control_height);
+                    ribbon_ask = self.run.ribbon(ui, gateway, &theme);
+                });
+            });
+        }
+        // The run screen's edit panel: always there while editing, of a
+        // fixed width (D113).
+        if self.tab == Tab::Run && self.run.panel_shown() {
+            egui::Panel::right("run edit panel")
+                .resizable(false)
+                .exact_size(theme.size.run_panel_width)
+                .show(ui, |ui| self.run.panel(ui, gateway, &theme));
+        }
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
             Tab::Manual => {
                 // A system that can run behaviors shows its mode, with the
@@ -757,6 +775,7 @@ impl OperatorApp {
         {
             self.start_recipe(tab, owner, behavior, &recipe, &prompt.values.given());
         }
+        let run_ask = run_ask.or(ribbon_ask);
         match run_ask {
             Some(crate::run::RunAsk::Start {
                 owner,
@@ -4353,6 +4372,11 @@ mod tests {
     /// The demo tool with its recipes and run screen, both systems in
     /// Behavior, `session` at the station, on the Run tab.
     fn run_tab_as(session: Session, theme: &str) -> Harness<'static, OperatorApp> {
+        run_tab_sized(session, theme, 1200.0)
+    }
+
+    /// [`run_tab_as`] in a window `width` points wide.
+    fn run_tab_sized(session: Session, theme: &str, width: f32) -> Harness<'static, OperatorApp> {
         let mut a = demo_app_with(
             vc_config::DEMO_DEVICES,
             &[("ai.ch1.value", 3277), ("ai.ch2.value", 13107)],
@@ -4375,7 +4399,9 @@ mod tests {
         }
         a.log_in(session);
         a.tab = Tab::Run;
-        let mut h = harness(a);
+        let mut h = Harness::builder()
+            .with_size(egui::Vec2::new(width, 1500.0))
+            .build_ui_state(|ui, app: &mut OperatorApp| app.show(ui), a);
         settle(&mut h, |a| {
             all_closed(a)
                 && a.snapshot.owners.len() == 3
@@ -4913,5 +4939,292 @@ mod tests {
                 .at,
             [2, 2]
         );
+    }
+
+    // Edit mode's ribbon and panel (Goal 10 step 10.8).
+
+    /// A press and release at `at`.
+    fn click_at(h: &mut Harness<'static, OperatorApp>, at: egui::Pos2) {
+        use egui::{Event, Modifiers, PointerButton};
+        h.event(Event::PointerMoved(at));
+        h.step();
+        for pressed in [true, false] {
+            h.event(Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            h.step();
+        }
+        steps(h, 2);
+    }
+
+    /// The demo as Admin, editing an empty run screen; the canvas grid.
+    fn editing_empty(theme: &str) -> (Harness<'static, OperatorApp>, crate::canvas::Grid) {
+        // Wide enough that the canvas beside the panel does not scroll.
+        let mut h = run_tab_sized(Session::login(vc_api::Level::Admin), theme, 1800.0);
+        let admin = Session::login(vc_api::Level::Admin);
+        h.state_mut()
+            .gateway
+            .save_run_screen(&admin, None, vc_config::RunScreen::default())
+            .unwrap();
+        steps(&mut h, 2);
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        let rect = h.get_by_label("Run canvas").rect();
+        let grid = crate::canvas::Grid::fit(rect, [48, 27], h.state().themes.theme().size.run_cell);
+        (h, grid)
+    }
+
+    /// The middle of cell `at` on the canvas.
+    fn cell_at(grid: crate::canvas::Grid, at: [u16; 2]) -> egui::Pos2 {
+        grid.rect(at, [1, 1]).center()
+    }
+
+    /// Arm `word` on the ribbon, from its Add menu if the ribbon has one,
+    /// and click cell `at`.
+    fn add(
+        h: &mut Harness<'static, OperatorApp>,
+        grid: crate::canvas::Grid,
+        word: &str,
+        at: [u16; 2],
+    ) {
+        arm(h, word);
+        click_at(h, cell_at(grid, at));
+    }
+
+    fn arm(h: &mut Harness<'static, OperatorApp>, word: &str) {
+        if h.query_by_role_and_label(egui::Role::Button, word)
+            .is_none()
+        {
+            button(h, "Add").click();
+            steps(h, 2);
+        }
+        button(h, word).click();
+        steps(h, 2);
+    }
+    #[test]
+    fn as_admin_a_screen_is_built_from_empty_saved_and_used() {
+        for theme in ["dark", "light"] {
+            let (mut h, grid) = editing_empty(theme);
+            h.get_by_label("Run screen");
+            disabled_reason(&mut h, "Delete", "nothing is selected");
+            // One of each type, each usable at once and selected.
+            add(&mut h, grid, "Button", [2, 2]);
+            h.get_by_label("Placement");
+            add(&mut h, grid, "Recipe button", [12, 2]);
+            add(&mut h, grid, "Recipe selector", [2, 7]);
+            add(&mut h, grid, "Variables", [24, 2]);
+            add(&mut h, grid, "Status", [24, 6]);
+            let draft = h.state().run.draft().unwrap();
+            let types: Vec<_> = draft
+                .screen()
+                .objects
+                .iter()
+                .map(|o| (o.kind.object_type(), o.at))
+                .collect();
+            use vc_config::ObjectType as T;
+            assert_eq!(
+                types,
+                [
+                    (T::Button, [2, 2]),
+                    (T::RecipeButton, [12, 2]),
+                    (T::RecipeSelect, [2, 7]),
+                    (T::Variables, [24, 2]),
+                    (T::Status, [24, 6]),
+                ]
+            );
+            assert_eq!(draft.selected(), Some(4), "the new one is selected");
+            assert!(h.state().run.armed.is_none(), "one object per arming");
+            assert!(
+                h.state()
+                    .gateway
+                    .run_screen_problems(draft.screen())
+                    .is_empty()
+            );
+            // A placement on another object is refused, and stays armed.
+            add(&mut h, grid, "Button", [3, 3]);
+            assert_eq!(h.state().run.draft().unwrap().screen().objects.len(), 5);
+            h.get_by_label("not placed: overlaps object 1 (button)");
+            h.key_press(egui::Key::Escape);
+            steps(&mut h, 2);
+            assert!(h.state().run.armed.is_none(), "Esc disarms");
+            // A width typed in the panel changes the canvas.
+            h.get_by_label("object 1 (button)").click();
+            steps(&mut h, 3);
+            enter(&mut h, "Width", "10");
+            assert_eq!(drafted(&h, 0), ([2, 2], [10, 3]));
+            // Onto the recipe button: refused with the reason, not applied.
+            enter(&mut h, "Width", "11");
+            assert_eq!(drafted(&h, 0), ([2, 2], [10, 3]));
+            h.get_by_label("not changed: overlaps object 2 (recipe button)");
+            // Save, then the saved screen is the one read again.
+            button(&h, "Save").click();
+            steps(&mut h, 3);
+            assert!(h.state().run.draft().is_none());
+            let saved = h.state().gateway.run_screen().unwrap().clone();
+            let again = vc_gateway::RunScreenFile::load(saved.path(), None);
+            assert_eq!(again.screen(), saved.screen());
+            assert_eq!(again.screen().unwrap().objects.len(), 5);
+            // And it runs.
+            button(&h, "Prepare").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Running
+            });
+        }
+    }
+
+    #[test]
+    fn an_add_entry_dragged_onto_the_canvas_places_its_object() {
+        let (mut h, grid) = editing_empty("dark");
+        let from = button(&h, "Status").rect().center();
+        drag(&mut h, from, cell_at(grid, [5, 5]));
+        let draft = h.state().run.draft().unwrap();
+        assert_eq!(draft.screen().objects.len(), 1);
+        assert_eq!(draft.screen().objects[0].at, [5, 5]);
+    }
+
+    #[test]
+    fn the_panel_changes_settings_and_grows_the_object_where_it_must() {
+        let (mut h, grid) = editing_empty("dark");
+        add(&mut h, grid, "Recipe button", [2, 2]);
+        // Asked values on the object need two more rows: it grows.
+        h.get_by_label("On the object").click();
+        steps(&mut h, 3);
+        assert_eq!(drafted(&h, 0), ([2, 2], [8, 5]));
+        // Text: the behavior's title is the default; typed, it is kept.
+        enter(&mut h, "Text", "Clean");
+        let kind = &h.state().run.draft().unwrap().screen().objects[0].kind;
+        assert_eq!(kind.button().unwrap().text.as_deref(), Some("Clean"));
+        h.get_by_label("Ask \"Start …?\" first").click();
+        steps(&mut h, 3);
+        let kind = &h.state().run.draft().unwrap().screen().objects[0].kind;
+        assert!(kind.button().unwrap().confirm);
+        // A table's new row grows it by a row.
+        add(&mut h, grid, "Variables", [20, 2]);
+        assert_eq!(drafted(&h, 1), ([20, 2], [16, 2]));
+        button(&h, "Add row").click();
+        steps(&mut h, 3);
+        assert_eq!(drafted(&h, 1), ([20, 2], [16, 3]));
+        // Removing a table with rows asks first.
+        button(&h, "Delete").click();
+        steps(&mut h, 3);
+        h.get_by_label("Remove the variable table and its 2 rows?");
+        button(&h, "Keep").click();
+        steps(&mut h, 3);
+        assert_eq!(h.state().run.draft().unwrap().screen().objects.len(), 2);
+        // A button goes at once; Undo brings it back.
+        h.get_by_label("object 1 (recipe button)").click();
+        steps(&mut h, 3);
+        button(&h, "Delete").click();
+        steps(&mut h, 3);
+        assert_eq!(h.state().run.draft().unwrap().screen().objects.len(), 1);
+        button(&h, "Undo").click();
+        steps(&mut h, 3);
+        assert_eq!(h.state().run.draft().unwrap().screen().objects.len(), 2);
+    }
+
+    #[test]
+    fn the_grid_is_set_in_the_panel_with_nothing_selected() {
+        let (mut h, grid) = editing_empty("dark");
+        // A status line from column 10 to 26.
+        add(&mut h, grid, "Status", [10, 20]);
+        h.key_press(egui::Key::Escape);
+        steps(&mut h, 2);
+        h.get_by_label("Run screen");
+        enter(&mut h, "Columns", "40");
+        assert_eq!(h.state().run.draft().unwrap().screen().grid, [40, 27]);
+        enter(&mut h, "Columns", "20");
+        assert_eq!(h.state().run.draft().unwrap().screen().grid, [40, 27]);
+        h.get_by_label("not changed: object 1 (status): outside the grid of 20 × 27 cells");
+    }
+
+    #[test]
+    fn preview_hides_the_ribbon_and_the_panel_and_keeps_the_draft() {
+        let (mut h, grid) = editing_empty("dark");
+        add(&mut h, grid, "Button", [2, 2]);
+        button(&h, "Preview").click();
+        steps(&mut h, 3);
+        assert!(h.query_by_label("Placement").is_none(), "no panel");
+        assert!(
+            h.query_by_role_and_label(egui::Role::Button, "Save")
+                .is_none(),
+            "no ribbon"
+        );
+        // As run mode draws it, and a press starts nothing.
+        button(&h, "Prepare").click();
+        steps(&mut h, 5);
+        assert_eq!(
+            owner_status(h.state(), "tool").run,
+            vc_api::behavior::RunStatus::Idle
+        );
+        button(&h, "End preview").click();
+        steps(&mut h, 3);
+        assert_eq!(h.state().run.draft().unwrap().screen().objects.len(), 1);
+        h.get_by_label("Placement");
+    }
+
+    #[test]
+    fn resizing_a_button_leaves_the_selectors_button_alone() {
+        let mut h = run_tab_sized(Session::login(vc_api::Level::Admin), "dark", 1800.0);
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        let before = button(&h, "Run a recipe").rect();
+        // Three of the four plain buttons made shorter: most buttons on
+        // the screen are now another size, which used to move the
+        // selector's button with them.
+        for n in 1..=3 {
+            h.get_by_label(&format!("object {n} (button)")).click();
+            steps(&mut h, 3);
+            enter(&mut h, "Height", "2");
+            assert_eq!(drafted(&h, n - 1).1, [8, 2]);
+        }
+        assert_eq!(button(&h, "Run a recipe").rect(), before);
+    }
+
+    #[test]
+    fn a_selectors_split_is_typed_or_dragged_and_a_resize_keeps_to_it() {
+        let mut h = run_tab_sized(Session::login(vc_api::Level::Admin), "dark", 1800.0);
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        let cell = h.get_by_label("object 1 (button)").rect().width() / 8.0;
+        // The demo's selector, 18 wide, its values beside its list.
+        h.get_by_label("object 5 (recipe selector)").click();
+        steps(&mut h, 3);
+        let split = |h: &Harness<'static, OperatorApp>| match &h
+            .state()
+            .run
+            .draft()
+            .unwrap()
+            .screen()
+            .objects[4]
+            .kind
+        {
+            vc_config::ObjectKind::RecipeSelect { list, .. } => *list,
+            _ => panic!("a selector"),
+        };
+        assert_eq!(split(&h), None);
+        enter(&mut h, "List width", "6");
+        assert_eq!(split(&h), Some(6));
+        enter(&mut h, "List width", "4");
+        assert_eq!(split(&h), Some(6));
+        h.get_by_label("not changed: the list is at least 5 cells wide, in whole cells");
+        // Dragged two cells right.
+        let from = h.get_by_label("Divider").rect().center();
+        drag(&mut h, from, from + egui::vec2(2.0, 0.0) * cell);
+        assert_eq!(split(&h), Some(8));
+        // Too far: the values would have fewer than 8 cells.
+        let from = h.get_by_label("Divider").rect().center();
+        drag(&mut h, from, from + egui::vec2(3.0, 0.0) * cell);
+        assert_eq!(split(&h), Some(8));
+        // A resize that would squeeze the values is refused, with why.
+        enter(&mut h, "Width", "15");
+        assert_eq!(drafted(&h, 4).1, [18, 8]);
+        h.get_by_label("not changed: the asked values need 8 cells beside a list of 8");
+        // In a window, the split goes.
+        h.get_by_label("In a window").click();
+        steps(&mut h, 3);
+        assert_eq!(split(&h), None);
     }
 }

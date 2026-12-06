@@ -1580,10 +1580,18 @@ written on the object. The log says of each value whether the operator
 typed it or it was the default. A start on the Behaviors tab opens the
 same window, so no start runs an asked cell unseen. On a recipe
 selector the table goes beside the list and the button, not under them,
-so its values have room: the user's layout, settled on screen in step
-10.6 (the list at the top left and the button under it, each as wide as
-the screen's other buttons and the button as tall, the table to the
-right in the rest, one border round the three). An asked value's field
+so its values have room. Settled on screen in steps 10.6 and 10.8: a
+selector is one border with its list at the top left and its button
+under it filling the rest of the height, both as wide as the selector,
+or beside a table the left half with the values in the right half. It
+is laid out from its own size only: an earlier version took its width
+from the screen's other buttons, so resizing one button moved every
+selector. Its minimum is 5 × 2. The Admin can set the split between
+the list's column and the values: `list`, the column's width in whole
+cells (at least 5, the values keeping at least 8), typed in the panel or
+set by dragging the divider; without it, half each. A resize that would
+leave the values fewer than 8 cells is refused with the reason, not
+taken out of the list's column (the user's choice, step 10.8). An asked value's field
 is six characters wide.
 
 **D112 (2026-12-05) — The variable table shows device readings, not
@@ -1610,7 +1618,10 @@ discard, save) in a fixed order, with nothing hidden and what cannot be
 used greyed with the reason. A panel on the right, always there in edit
 mode and of fixed width, holds every setting of the selected object in
 the same order for every type, ending in its place and size. The rules
-are listed in the goal document.
+are listed in the goal document. The ribbon runs across the whole tab,
+over the panel too, so its one row has room (step 10.8). Its icons are
+painted from the theme, as the device icons are: egui 0.37 ships no icon
+font.
 
 ## Open
 

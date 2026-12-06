@@ -125,6 +125,7 @@
     "recipe_cell": 96,
     "run_cell": 24,
     "run_anchor": 16,
+    "run_panel_width": 300,
     "border_width": 1,
     "focus_width": 2
   },

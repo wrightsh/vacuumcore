@@ -19,6 +19,14 @@ use crate::recipes::{number_cell, range_text};
 /// The characters an asked value's field shows.
 const VALUE_CHARS: f32 = 6.0;
 
+/// A number field's width: six characters of body text, an etch time
+/// or a flow, not a sentence.
+pub fn value_width(ui: &Ui) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let digit = ui.ctx().fonts_mut(|f| f.glyph_width(&font, '0'));
+    digit * VALUE_CHARS
+}
+
 /// One asked cell of a recipe.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AskedRow {
@@ -244,10 +252,7 @@ fn value_field(ui: &mut Ui, theme: &Theme, id: egui::Id, label: &str, row: &mut 
             };
             let id = id.with("number");
             let mut applied = None;
-            // Six characters: an etch time or a flow, not a sentence.
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            let digit = ui.ctx().fonts_mut(|f| f.glyph_width(&font, '0'));
-            let width = digit * VALUE_CHARS;
+            let width = value_width(ui);
             let response = number_cell(ui, theme, id, before, width, |v| applied = Some(v));
             response.accessible_name(label).on_hover_text(label);
             if let Some(v) = applied {

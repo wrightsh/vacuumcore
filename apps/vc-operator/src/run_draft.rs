@@ -6,7 +6,7 @@
 //! nudged. Nothing here reaches the tool until the draft is saved through
 //! the gateway, which checks it again.
 
-use vc_config::{Cell, RunObject, RunScreen};
+use vc_config::{AskedPlace, Cell, ObjectKind, RunObject, RunScreen};
 
 /// A corner of an object, by its anchor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,6 +216,70 @@ impl RunDraft {
             )
         })?;
         self.place(n, object.at, size)
+    }
+
+    /// Give object `n` the settings `kind` (the panel, D113). Settings
+    /// that need more room than the object has (a table's new row, asked
+    /// values on the object) grow it downward and to the right to the
+    /// least they need, if the cells are free; otherwise nothing changes
+    /// and the reason is given. Nothing is placed anywhere else.
+    pub fn set_kind(&mut self, n: usize, kind: ObjectKind) -> Result<(), String> {
+        let object = self.object(n)?;
+        // A recipe button's table goes under its button: two more rows,
+        // for the table and its heading (D111); and back without it.
+        let rows: i32 = match (object.kind.asked(), kind.asked(), &kind) {
+            (
+                Some(AskedPlace::Prompt),
+                Some(AskedPlace::Table),
+                ObjectKind::RecipeButton { .. },
+            ) => 2,
+            (
+                Some(AskedPlace::Table),
+                Some(AskedPlace::Prompt),
+                ObjectKind::RecipeButton { .. },
+            ) => -2,
+            _ => 0,
+        };
+        let height = u16::try_from((i32::from(object.size[1]) + rows).max(1)).unwrap_or(u16::MAX);
+        let min = kind.minimum();
+        let size = [object.size[0].max(min[0]), height.max(min[1])];
+        if let Some(problem) = self
+            .now
+            .screen
+            .place_problem(Some(n), &kind, object.at, size)
+        {
+            return Err(if size == object.size {
+                problem
+            } else {
+                format!("needs {} × {} cells: {problem}", size[0], size[1])
+            });
+        }
+        self.change(|state, _| {
+            let o = state
+                .screen
+                .objects
+                .get_mut(n)
+                .ok_or_else(|| "no such object".to_owned())?;
+            o.kind = kind;
+            o.size = size;
+            Ok(())
+        })
+    }
+
+    /// Make the grid `grid` (`[columns, rows]`), if every object is still
+    /// on it.
+    pub fn set_grid(&mut self, grid: Cell) -> Result<(), String> {
+        let screen = RunScreen {
+            grid,
+            objects: self.now.screen.objects.clone(),
+        };
+        if let Some(problem) = screen.placement_problems().into_iter().next() {
+            return Err(problem.to_string());
+        }
+        self.change(|state, _| {
+            state.screen.grid = grid;
+            Ok(())
+        })
     }
 
     /// Remove object `n`. The selection goes with it.
@@ -479,6 +543,54 @@ mod tests {
             full.duplicate(0),
             Err("there is no free space for a copy".into())
         );
+    }
+
+    #[test]
+    fn settings_that_need_room_grow_the_object_where_the_cells_are_free() {
+        let mut d = draft();
+        let table = |rows: usize| ObjectKind::Variables {
+            rows: (0..rows)
+                .map(|r| vc_config::VariableRow {
+                    name: format!("row {r}"),
+                    setpoint: None,
+                    readback: Some("chamber.g_chamber.pressure".into()),
+                })
+                .collect(),
+        };
+        d.place(1, [14, 2], [4, 2]).unwrap();
+        // A as a table of one row: 9 wide, so it grows right.
+        d.set_kind(0, table(1)).unwrap();
+        assert_eq!(place(&d, 0), ([2, 2], [9, 2]));
+        // Two more rows: down to 4 rows of cells.
+        d.set_kind(0, table(3)).unwrap();
+        assert_eq!(place(&d, 0), ([2, 2], [9, 4]));
+        // Twelve: past the bottom of the grid; nothing changes.
+        assert_eq!(
+            d.set_kind(0, table(12)),
+            Err("needs 9 × 13 cells: outside the grid of 20 × 10 cells".into())
+        );
+        assert_eq!(place(&d, 0), ([2, 2], [9, 4]));
+        // B grown into A's way is refused too.
+        let mut d = draft();
+        d.place(0, [2, 2], [8, 2]).unwrap();
+        d.place(1, [10, 2], [4, 2]).unwrap();
+        assert_eq!(
+            d.set_kind(0, table(1)),
+            Err("needs 9 × 2 cells: overlaps object 2 (button)".into())
+        );
+    }
+
+    #[test]
+    fn the_grid_changes_only_while_every_object_stays_on_it() {
+        let mut d = draft();
+        d.set_grid([30, 12]).unwrap();
+        assert_eq!(d.screen().grid, [30, 12]);
+        assert_eq!(
+            d.set_grid([12, 12]),
+            Err("object 2 (button): outside the grid of 12 × 12 cells".into())
+        );
+        d.undo();
+        assert_eq!(d.screen().grid, [20, 10]);
     }
 
     #[test]

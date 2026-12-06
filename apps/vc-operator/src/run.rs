@@ -13,7 +13,9 @@ use eframe::egui::{
 };
 use vc_api::IoDescription;
 use vc_api::behavior::{BehaviorDescription, BehaviorId, Mode, Owner, RunStatus};
-use vc_config::{Asked, AskedPlace, ButtonDef, ObjectKind, RunObject, RunScreen, VariableRow};
+use vc_config::{
+    Asked, AskedPlace, ButtonDef, Cell, ObjectKind, ObjectType, RunObject, RunScreen, VariableRow,
+};
 use vc_gateway::{EditError, Gateway, Session};
 use vc_panel::PressureDisplay;
 use vc_theme::Theme;
@@ -22,6 +24,7 @@ use crate::asked::{AskedValues, Prompt, count_text};
 use crate::behaviors::{recipe_target, run_color, run_summary};
 use crate::canvas::{Grid, paint_dots};
 use crate::run_draft::{Corner, RunDraft};
+use crate::run_edit::{Choices, default_size, new_kind};
 
 /// What a press on the Run tab asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,26 +49,41 @@ pub enum RunAsk {
 pub struct Run {
     /// Each recipe selector's choice, by its place in the screen and its
     /// behavior. Kept until the application closes, never saved (D108).
-    chosen: HashMap<(usize, String), String>,
+    pub(crate) chosen: HashMap<(usize, String), String>,
     /// A start waiting for its "Start …?" (D108): the start and the
     /// button's text.
-    confirming: Option<(RunAsk, String)>,
+    pub(crate) confirming: Option<(RunAsk, String)>,
     /// The values in view in each recipe object's table, by its place in
     /// the screen: kept for the next run until the recipe is saved again,
     /// another is chosen, or the application closes (D111).
-    values: HashMap<usize, AskedValues>,
+    pub(crate) values: HashMap<usize, AskedValues>,
     /// A start waiting in its asked-values window (D111).
-    prompt: Option<(RunAsk, Prompt)>,
+    pub(crate) prompt: Option<(RunAsk, Prompt)>,
     /// Edit mode's draft (D113), while one is open.
-    draft: Option<RunDraft>,
+    pub(crate) draft: Option<RunDraft>,
     /// Discard asks first when the draft has changes.
-    discarding: bool,
+    pub(crate) discarding: bool,
     /// Where the pointer was pressed for the drag going on: egui forgets
     /// it on the frame the button is let go, when the drop is applied.
-    drag_from: Option<egui::Pos2>,
+    pub(crate) drag_from: Option<egui::Pos2>,
     /// Why the last change in edit mode was not applied, or why a save
     /// was refused.
-    note: Option<String>,
+    pub(crate) note: Option<String>,
+    /// The type the ribbon has armed: the next click on the canvas places
+    /// one (D113).
+    pub(crate) armed: Option<ObjectType>,
+    /// A ribbon entry was dragged and let go this frame: placed where it
+    /// was let go, if on the canvas.
+    pub(crate) dropping: bool,
+    /// Preview: the canvas as run mode will show it, the draft kept.
+    pub(crate) preview: bool,
+    /// A table with rows waiting for "Remove it?" (D113).
+    pub(crate) removing: Option<usize>,
+    /// While a drag goes on: the object and where it would land, for the
+    /// panel's numbers (D113).
+    pub(crate) live: Option<(usize, Cell, Cell)>,
+    /// One cell's side on the canvas last drawn, for the panel's notes.
+    pub(crate) cell: f32,
 }
 
 /// A behavior the run screen names, found in the tool.
@@ -135,10 +153,7 @@ impl Run {
     /// is saved, and stays open with the reason if not.
     pub fn saved(&mut self, result: Result<(), EditError>) {
         match result {
-            Ok(()) => {
-                self.draft = None;
-                self.note = None;
-            }
+            Ok(()) => self.close(),
             Err(e) => self.note = Some(format!("not saved: {e}")),
         }
     }
@@ -158,7 +173,12 @@ impl Run {
             ui.label("This tool has no run screen.");
             return None;
         };
-        let mut asked = self.top_line(ui, gateway, session, theme, file.screen());
+        // In edit mode the ribbon is the app's bar across the tab, over
+        // the panel too (D113); otherwise the tab's own top line.
+        let mut asked = None;
+        if !self.ribbon_shown() {
+            self.top_line(ui, gateway, session, theme, file.screen());
+        }
         let screen = match &self.draft {
             Some(draft) => draft.screen().clone(),
             None => {
@@ -181,7 +201,10 @@ impl Run {
                 }
             }
         };
-        let editing = self.draft.is_some();
+        // Edit mode's canvas, unless the draft is being previewed as run
+        // mode will show it (D113); either way nothing starts.
+        let held = self.draft.is_some();
+        let editing = held && !self.preview;
         let marks = gateway.run_screen_marks(&screen);
         let mark = |n: usize| {
             marks
@@ -189,7 +212,6 @@ impl Run {
                 .find(|m| m.object == n)
                 .map(|m| m.text.as_str())
         };
-        let button_cells = button_cells(&screen.objects);
         let mut draw = |ui: &mut Ui, rect: Rect| {
             let canvas = ui.allocate_rect(rect, Sense::hover());
             canvas.widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, "Run canvas"));
@@ -204,6 +226,7 @@ impl Run {
                 let place = Place {
                     rect: grid.rect(object.at, object.size).shrink(theme.space.xs),
                     cell: grid.cell,
+                    inset: theme.space.xs,
                 };
                 let ctx = Ctx {
                     gateway,
@@ -212,16 +235,16 @@ impl Run {
                     pressure,
                     mark: mark(n),
                     n,
-                    button_cells,
                 };
                 let pressed = self.object(ui, &ctx, place, n, object);
                 // In edit mode nothing starts or stops (D113).
-                if !editing && pressed.is_some() {
+                if !held && pressed.is_some() {
                     asked = pressed;
                 }
             }
+            self.cell = grid.cell;
             if editing {
-                self.edit_canvas(ui, rect, grid, theme, &screen);
+                self.edit_canvas(ui, rect, grid, theme, &screen, gateway);
             }
         };
         // Text is the theme's and does not shrink: below the smallest
@@ -236,8 +259,11 @@ impl Run {
                 draw(ui, rect);
             });
         }
-        if editing {
-            self.keys(ui);
+        if held {
+            if editing {
+                self.keys(ui);
+            }
+            self.remove_window(ui.ctx());
             return asked.or_else(|| self.discard(ui.ctx()));
         }
         if let Some(a) = asked {
@@ -250,9 +276,7 @@ impl Run {
     }
 
     /// The tab's top line. In run mode, Edit only, greyed with the level
-    /// it needs. In edit mode, Undo, Redo, the draft's problems, Discard,
-    /// and Save, greyed with the first problem (the ribbon of step 10.8
-    /// takes these over).
+    /// it needs. In edit mode, the ribbon; in Preview, a way back.
     fn top_line(
         &mut self,
         ui: &mut Ui,
@@ -260,8 +284,7 @@ impl Run {
         session: &Session,
         theme: &Theme,
         saved: Option<&RunScreen>,
-    ) -> Option<RunAsk> {
-        let mut asked = None;
+    ) {
         ui.horizontal(|ui| {
             ui.set_min_height(theme.size.control_height);
             let Some(draft) = self.draft.as_mut() else {
@@ -279,20 +302,159 @@ impl Run {
                 });
                 return;
             };
-            if ui
-                .add_enabled(draft.can_undo(), Button::new("Undo"))
-                .clicked()
-            {
-                draft.undo();
+            if self.preview {
+                ui.label(RichText::new("Preview: the run screen as it will be").strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("End preview").clicked() {
+                        self.preview = false;
+                    }
+                });
+                return;
             }
-            if ui
-                .add_enabled(draft.can_redo(), Button::new("Redo"))
-                .clicked()
-            {
-                draft.redo();
+            let _ = draft;
+        });
+    }
+
+    /// The ribbon (D113): one row of actions in three groups in a fixed
+    /// order. Add, a type per entry; Edit, on the draft and the
+    /// selection; and at the right end Draft, with the problems, Preview,
+    /// Discard, and Save. Nothing is hidden: what cannot be used now is
+    /// greyed with the reason. Each entry is an icon and a word, the word
+    /// its accessible name.
+    pub fn ribbon(&mut self, ui: &mut Ui, gateway: &Gateway, theme: &Theme) -> Option<RunAsk> {
+        use crate::icons::RibbonIcon as I;
+        let choices = Choices::of(gateway.description());
+        let mut asked = None;
+        let adds: Vec<(ObjectType, Result<ObjectKind, String>)> = ObjectType::ALL
+            .into_iter()
+            .map(|t| (t, new_kind(t, &choices, gateway)))
+            .collect();
+        // Add: in one row while the whole ribbon fits, else one "Add" menu
+        // (D113). The ribbon never wraps or scrolls.
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let spacing = ui.spacing();
+        let pad = spacing.button_padding.x * 2.0 + spacing.item_spacing.x * 2.0 + theme.size.icon;
+        let width = |text: &str| {
+            ui.ctx().fonts_mut(|f| {
+                f.layout_no_wrap(text.to_owned(), font.clone(), theme.color.text.primary)
+                    .size()
+                    .x
+            }) + pad
+        };
+        let add_width: f32 = ObjectType::ALL
+            .into_iter()
+            .map(|t| width(t.title_cap()))
+            .sum();
+        let rest: f32 = [
+            "Undo",
+            "Redo",
+            "Duplicate",
+            "Delete",
+            "9 problems",
+            "Preview",
+            "Discard",
+            "Save",
+        ]
+        .into_iter()
+        .map(width)
+        .sum();
+        let in_row = ui.available_width() >= add_width + rest;
+        if in_row {
+            for (t, kind) in &adds {
+                let why = kind.as_ref().err().cloned().unwrap_or_default();
+                let response = ribbon_entry(
+                    ui,
+                    theme,
+                    type_icon(*t),
+                    t.title_cap(),
+                    self.armed == Some(*t),
+                    kind.is_ok(),
+                    &why,
+                    true,
+                );
+                if response.clicked() {
+                    self.armed = if self.armed == Some(*t) {
+                        None
+                    } else {
+                        Some(*t)
+                    };
+                }
+                if response.drag_started() {
+                    self.armed = Some(*t);
+                }
+                if response.drag_stopped() {
+                    self.dropping = true;
+                }
             }
-            ui.separator();
-            let problems = gateway.run_screen_problems(draft.screen());
+        } else {
+            ui.menu_button("Add", |ui| {
+                for (t, kind) in &adds {
+                    let why = kind.as_ref().err().cloned().unwrap_or_default();
+                    let response = ribbon_entry(
+                        ui,
+                        theme,
+                        type_icon(*t),
+                        t.title_cap(),
+                        self.armed == Some(*t),
+                        kind.is_ok(),
+                        &why,
+                        false,
+                    );
+                    if response.clicked() {
+                        self.armed = if self.armed == Some(*t) {
+                            None
+                        } else {
+                            Some(*t)
+                        };
+                        ui.close();
+                    }
+                }
+            });
+        }
+        ui.separator();
+        let draft = self.draft.as_mut()?;
+        let selected = draft.selected();
+        let none = "nothing is selected";
+        let entry = |ui: &mut Ui, icon: I, word: &str, enabled: bool, why: &str| {
+            ribbon_entry(ui, theme, icon, word, false, enabled, why, false)
+        };
+        if entry(ui, I::Undo, "Undo", draft.can_undo(), "nothing to undo").clicked() {
+            draft.undo();
+        }
+        if entry(ui, I::Redo, "Redo", draft.can_redo(), "nothing to redo").clicked() {
+            draft.redo();
+        }
+        if entry(ui, I::Duplicate, "Duplicate", selected.is_some(), none).clicked()
+            && let Some(n) = selected
+            && let Err(p) = draft.duplicate(n)
+        {
+            self.note = Some(format!("not copied: {p}"));
+        }
+        let delete = entry(ui, I::Delete, "Delete", selected.is_some(), none).clicked();
+        if let Some(note) = &self.note {
+            ui.add(egui::Label::new(RichText::new(note).color(theme.color.error.text)).truncate());
+        }
+        let draft = self.draft.as_mut()?;
+        let problems = gateway.run_screen_problems(draft.screen());
+        let mut discard = false;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let why = problems.first().map(ToString::to_string);
+            if entry(
+                ui,
+                I::Save,
+                "Save",
+                why.is_none(),
+                why.as_deref().unwrap_or_default(),
+            )
+            .clicked()
+            {
+                asked = Some(RunAsk::Save(draft.screen().clone()));
+            }
+            discard = entry(ui, I::Discard, "Discard", true, "").clicked();
+            if entry(ui, I::Preview, "Preview", true, "").clicked() {
+                self.preview = true;
+                self.armed = None;
+            }
             match problems.len() {
                 0 => {
                     ui.label(RichText::new("No problems").color(theme.color.text.secondary));
@@ -312,32 +474,89 @@ impl Run {
                         .on_hover_text(list);
                 }
             }
-            if let Some(note) = &self.note {
-                ui.label(RichText::new(note).color(theme.color.error.text));
-            }
-            let mut discard = false;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let why = problems.first().map(ToString::to_string);
-                if ui
-                    .add_enabled(why.is_none(), Button::new("Save"))
-                    .on_disabled_hover_text(why.unwrap_or_default())
-                    .clicked()
-                {
-                    asked = Some(RunAsk::Save(draft.screen().clone()));
-                }
-                discard = ui.button("Discard").clicked();
-            });
-            // Discard asks first when there is something to lose.
-            if discard {
-                if draft.changed() {
-                    self.discarding = true;
-                } else {
-                    self.draft = None;
-                    self.note = None;
-                }
-            }
         });
+        if delete && let Some(n) = selected {
+            self.delete(n);
+        }
+        // Discard asks first when there is something to lose.
+        if discard {
+            if self.draft.as_ref().is_some_and(RunDraft::changed) {
+                self.discarding = true;
+            } else {
+                self.close();
+            }
+        }
         asked
+    }
+
+    /// The ribbon is drawn: a draft is open, and not in Preview.
+    pub fn ribbon_shown(&self) -> bool {
+        self.draft.is_some() && !self.preview
+    }
+
+    /// Close the draft and everything of edit mode.
+    pub(crate) fn close(&mut self) {
+        self.draft = None;
+        self.note = None;
+        self.armed = None;
+        self.preview = false;
+        self.removing = None;
+        self.live = None;
+    }
+
+    /// Remove object `n`: at once, or for a table with rows after "Remove
+    /// it?" (D113). Undo brings it back either way.
+    pub(crate) fn delete(&mut self, n: usize) {
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        let table = matches!(
+            draft.screen().objects.get(n).map(|o| &o.kind),
+            Some(ObjectKind::Variables { rows }) if !rows.is_empty()
+        );
+        if table {
+            self.removing = Some(n);
+        } else if let Err(p) = draft.delete(n) {
+            self.note = Some(p);
+        }
+    }
+
+    /// "Remove the table?" for a table with rows.
+    fn remove_window(&mut self, ctx: &egui::Context) {
+        let Some(n) = self.removing else {
+            return;
+        };
+        let rows = match self.draft.as_ref().and_then(|d| d.screen().objects.get(n)) {
+            Some(RunObject {
+                kind: ObjectKind::Variables { rows },
+                ..
+            }) => rows.len(),
+            _ => {
+                self.removing = None;
+                return;
+            }
+        };
+        egui::Window::new("Remove table")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                let s = if rows == 1 { "" } else { "s" };
+                ui.label(format!("Remove the variable table and its {rows} row{s}?"));
+                ui.horizontal(|ui| {
+                    if ui.button("Remove").clicked() {
+                        if let Some(draft) = self.draft.as_mut()
+                            && let Err(p) = draft.delete(n)
+                        {
+                            self.note = Some(p);
+                        }
+                        self.removing = None;
+                    }
+                    if ui.button("Keep").clicked() {
+                        self.removing = None;
+                    }
+                });
+            });
     }
 
     /// "Discard the changes?" when the draft has any (D113).
@@ -353,8 +572,7 @@ impl Run {
                 ui.label("Discard the changes to the run screen?");
                 ui.horizontal(|ui| {
                     if ui.button("Discard changes").clicked() {
-                        self.draft = None;
-                        self.note = None;
+                        self.close();
                         self.discarding = false;
                     }
                     if ui.button("Keep editing").clicked() {
@@ -377,18 +595,59 @@ impl Run {
         grid: Grid,
         theme: &Theme,
         screen: &RunScreen,
+        gateway: &Gateway,
     ) {
+        let armed = self.armed;
+        let dropping = std::mem::take(&mut self.dropping);
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
         let mut note = None;
+        let mut live = None;
         let background = ui.interact(rect, ui.scope_id().with("edit canvas"), Sense::click());
-        if background.clicked() {
+        if background.clicked() && armed.is_none() {
             draft.select(None);
         }
-        let (press, pointer) = ui.input(|i| (i.pointer.press_origin(), i.pointer.interact_pos()));
+        let (press, pointer, hover) = ui.input(|i| {
+            (
+                i.pointer.press_origin(),
+                i.pointer.interact_pos(),
+                i.pointer.latest_pos(),
+            )
+        });
         // Where a drag would land, and whether it may.
         let mut outline: Option<(Rect, bool)> = None;
+        // An armed type: an outline of its new object follows the pointer,
+        // and a click on the canvas, or letting go of the entry dragged
+        // there, places it (D113). Then the ribbon disarms and the new
+        // object is selected.
+        let mut placed_click = false;
+        if let Some(t) = armed
+            && let Ok(kind) = new_kind(t, &Choices::of(gateway.description()), gateway)
+        {
+            let min = kind.minimum();
+            let want = default_size(t);
+            let size = [want[0].max(min[0]), want[1].max(min[1])];
+            let at = hover.filter(|p| rect.contains(*p)).map(|p| {
+                let d = (p - grid.origin) / grid.cell;
+                [d.x.floor().max(0.0) as u16, d.y.floor().max(0.0) as u16]
+            });
+            if let Some(at) = at {
+                let problem = screen.place_problem(None, &kind, at, size);
+                outline = Some((grid.rect(at, size), problem.is_none()));
+                let clicked = ui.input(|i| i.pointer.primary_clicked());
+                if clicked || dropping {
+                    placed_click = true;
+                    match draft.add(RunObject { at, size, kind }) {
+                        Ok(_) => self.armed = None,
+                        Err(p) => note = Some(format!("not placed: {p}")),
+                    }
+                }
+            } else if dropping {
+                // Let go off the canvas: nothing placed.
+                self.armed = None;
+            }
+        }
         for (n, object) in screen.objects.iter().enumerate() {
             let r = grid.rect(object.at, object.size);
             let response = ui.interact(
@@ -398,6 +657,9 @@ impl Run {
             );
             let label = format!("object {} ({})", n + 1, object.kind.object_type().title());
             response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &label));
+            if armed.is_some() || placed_click {
+                continue;
+            }
             if response.clicked() || response.drag_started() {
                 draft.select(Some(n));
             }
@@ -442,6 +704,9 @@ impl Run {
                 }
             } else {
                 outline = Some((shown, problem.is_none()));
+                if let (Some(x), Some(y)) = at {
+                    live = Some((n, [x, y], object.size));
+                }
             }
         }
         // The selected object: its outline and its four anchors.
@@ -497,6 +762,84 @@ impl Run {
                     }
                 } else if let Some((at, size)) = landing {
                     outline = Some((grid.rect(at, size), problem.is_none()));
+                    live = Some((n, at, size));
+                }
+            }
+        }
+        // A selected selector with its values beside its list: the divider
+        // between them, dragged to a grid line (D111).
+        if let Some(n) = draft.selected()
+            && let Some(object) = screen.objects.get(n)
+            && let ObjectKind::RecipeSelect {
+                button,
+                asked: AskedPlace::Table,
+                list,
+            } = &object.kind
+        {
+            let r = grid.rect(object.at, object.size);
+            let x = match list {
+                Some(l) => grid.at([object.at[0] + l, object.at[1]]).x,
+                None => r.center().x,
+            };
+            let handle = Rect::from_center_size(
+                egui::pos2(x, r.center().y),
+                egui::vec2(theme.size.run_anchor, r.height()),
+            );
+            let response = ui
+                .interact(handle, ui.scope_id().with(("divider", n)), Sense::drag())
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, "Divider"));
+            if response.hovered() || response.dragged() {
+                ui.painter().line_segment(
+                    [egui::pos2(x, r.top()), egui::pos2(x, r.bottom())],
+                    Stroke::new(theme.size.focus_width, theme.color.selection.border),
+                );
+            }
+            if (response.dragged() || response.drag_stopped())
+                && let Some(p) = pointer
+            {
+                let to = grid.nearest(p)[0] - i32::from(object.at[0]);
+                let wanted = u16::try_from(to).ok().map(|l| ObjectKind::RecipeSelect {
+                    button: button.clone(),
+                    asked: AskedPlace::Table,
+                    list: Some(l),
+                });
+                let problem = match &wanted {
+                    Some(ObjectKind::RecipeSelect { list: Some(l), .. })
+                        if *l < vc_config::LIST_MIN =>
+                    {
+                        Some(format!(
+                            "the list is at least {} cells wide",
+                            vc_config::LIST_MIN
+                        ))
+                    }
+                    Some(kind) => screen.place_problem(Some(n), kind, object.at, object.size),
+                    None => Some(format!(
+                        "the list is at least {} cells wide",
+                        vc_config::LIST_MIN
+                    )),
+                };
+                let at_x = grid.origin.x + (f32::from(object.at[0]) + to as f32) * grid.cell;
+                if response.drag_stopped() {
+                    match (wanted, problem) {
+                        (_, Some(p)) => note = Some(format!("not changed: {p}")),
+                        (Some(kind), None) => {
+                            if let Err(p) = draft.set_kind(n, kind) {
+                                note = Some(format!("not changed: {p}"));
+                            }
+                        }
+                        (None, None) => {}
+                    }
+                } else {
+                    let color = if problem.is_none() {
+                        theme.color.selection.border
+                    } else {
+                        theme.color.error.border
+                    };
+                    ui.painter().line_segment(
+                        [egui::pos2(at_x, r.top()), egui::pos2(at_x, r.bottom())],
+                        Stroke::new(theme.size.focus_width, color),
+                    );
                 }
             }
         }
@@ -516,6 +859,7 @@ impl Run {
         if note.is_some() {
             self.note = note;
         }
+        self.live = live;
     }
 
     /// Edit mode's keys (D113), unless a field has the keyboard: Esc
@@ -540,7 +884,11 @@ impl Run {
             draft.redo();
         }
         if pressed(ui, Modifiers::NONE, Key::Escape) {
-            draft.select(None);
+            if self.armed.is_some() {
+                self.armed = None;
+            } else {
+                draft.select(None);
+            }
         }
         let Some(n) = draft.selected() else {
             return;
@@ -562,10 +910,8 @@ impl Run {
                     .map_err(|p| format!("not moved: {p}"));
             }
         }
-        if pressed(ui, Modifiers::NONE, Key::Delete) || pressed(ui, Modifiers::NONE, Key::Backspace)
-        {
-            result = draft.delete(n);
-        }
+        let delete = pressed(ui, Modifiers::NONE, Key::Delete)
+            || pressed(ui, Modifiers::NONE, Key::Backspace);
         if pressed(ui, Modifiers::COMMAND, Key::D) {
             result = draft
                 .duplicate(n)
@@ -575,6 +921,9 @@ impl Run {
         match result {
             Ok(()) => {}
             Err(note) => self.note = Some(note),
+        }
+        if delete {
+            self.delete(n);
         }
     }
 
@@ -985,30 +1334,63 @@ impl Run {
     }
 }
 
-/// The size of most of the screen's behavior and recipe buttons, in
-/// cells; 8 × 3 with none.
-fn button_cells(objects: &[RunObject]) -> [u16; 2] {
-    let mut counts: Vec<([u16; 2], usize)> = Vec::new();
-    for o in objects {
-        let plain = matches!(o.kind, ObjectKind::Button(_))
-            || matches!(
-                o.kind,
-                ObjectKind::RecipeButton {
-                    asked: AskedPlace::Prompt,
-                    ..
-                }
-            );
-        if plain {
-            match counts.iter_mut().find(|(size, _)| *size == o.size) {
-                Some((_, n)) => *n += 1,
-                None => counts.push((o.size, 1)),
-            }
-        }
+/// A ribbon entry's icon for a type.
+fn type_icon(t: ObjectType) -> crate::icons::RibbonIcon {
+    use crate::icons::RibbonIcon as I;
+    match t {
+        ObjectType::Button => I::Button,
+        ObjectType::RecipeButton => I::RecipeButton,
+        ObjectType::RecipeSelect => I::RecipeSelect,
+        ObjectType::Variables => I::Variables,
+        ObjectType::Status => I::Status,
     }
-    counts
-        .into_iter()
-        .max_by_key(|(size, n)| (*n, *size))
-        .map_or([8, 3], |(size, _)| size)
+}
+
+/// A ribbon entry (D113): a painted icon and a word, the word its
+/// accessible name; greyed with `why` when it cannot be used now.
+/// `selected` for an armed type; `drag` lets an Add entry be dragged
+/// onto the canvas.
+#[allow(clippy::too_many_arguments)]
+fn ribbon_entry(
+    ui: &mut Ui,
+    theme: &Theme,
+    icon: crate::icons::RibbonIcon,
+    word: &str,
+    selected: bool,
+    enabled: bool,
+    why: &str,
+    drag: bool,
+) -> egui::Response {
+    let salt = egui::IdSalt::new(("ribbon icon", word));
+    let mut button = Button::new((egui::Atom::custom(salt, Vec2::splat(theme.size.icon)), word))
+        .selected(selected);
+    if drag {
+        button = button.sense(Sense::click_and_drag());
+    }
+    let shown = ui.add_enabled_ui(enabled, |ui| button.atom_ui(ui)).inner;
+    let color = if enabled {
+        theme.color.control.text
+    } else {
+        theme.color.text.disabled
+    };
+    if let Some(r) = shown.rect(salt) {
+        crate::icons::paint_ribbon_icon(ui.painter(), r, icon, color, theme);
+    }
+    shown.response.on_disabled_hover_text(why)
+}
+
+/// Where a selector's list column ends and its asked values begin, on
+/// the grid line `list` cells from its left; `None` for one split half
+/// and half, or with no values beside its list.
+fn divider(object: &RunObject, place: Place) -> Option<f32> {
+    match object.kind {
+        ObjectKind::RecipeSelect {
+            asked: AskedPlace::Table,
+            list: Some(list),
+            ..
+        } => Some(place.rect.left() - place.inset + f32::from(list) * place.cell),
+        _ => None,
+    }
 }
 
 /// Where the parts of a button object go.
@@ -1029,43 +1411,34 @@ impl Layout {
         let gap = theme.space.s;
         let select = matches!(object.kind, ObjectKind::RecipeSelect { .. });
         match (select, object.kind.asked()) {
-            // The list at the top left and the button under it, each as
-            // wide as the screen's buttons and the button as tall, and the
-            // values to the right in the rest; one frame round the three
-            // (D111).
-            (true, Some(AskedPlace::Table)) => {
+            // A selector: one frame, its list at the top left and its
+            // button under it filling the rest of the height, both as wide
+            // as the selector, or with its asked values on the object half
+            // of it, the values in the other half (D108, D111). Laid out
+            // from its own size only.
+            (true, asked) => {
+                let table = asked == Some(AskedPlace::Table);
                 let inner = rect.shrink(gap);
-                let [w, h] = ctx
-                    .button_cells
-                    .map(|c| f32::from(c) * place.cell - theme.space.xs * 2.0);
-                // At most half, so the values keep room.
-                let left = w.min((inner.width() - gap) / 2.0).max(0.0);
+                let left = match (table, divider(object, place)) {
+                    (true, Some(x)) => x - gap / 2.0 - inner.left(),
+                    (true, None) => (inner.width() - gap) / 2.0,
+                    (false, _) => inner.width(),
+                }
+                .max(0.0);
                 let list_height = theme.size.control_height.min(inner.height());
                 let list = Rect::from_min_size(inner.min, Vec2::new(left, list_height));
                 let top = list.bottom() + gap;
-                let height = h.min(inner.bottom() - top).max(0.0);
-                let button =
-                    Rect::from_min_size(egui::pos2(inner.left(), top), Vec2::new(left, height));
-                let mut table = inner;
-                table.set_left(inner.left() + left + gap);
+                let button = Rect::from_min_max(
+                    egui::pos2(inner.left(), top.min(inner.bottom())),
+                    egui::pos2(inner.left() + left, inner.bottom()),
+                );
+                let mut values = inner;
+                values.set_left(inner.left() + left + gap);
                 Layout {
                     button,
                     list: Some(list),
-                    table: Some(table),
+                    table: table.then_some(values),
                     framed: true,
-                }
-            }
-            // The button, and the list beside it.
-            (true, _) => {
-                let half = (rect.width() - gap) / 2.0;
-                Layout {
-                    button: Rect::from_min_size(rect.min, Vec2::new(half, rect.height())),
-                    list: Some(Rect::from_min_size(
-                        rect.min + Vec2::X * (half + gap),
-                        Vec2::new(half, theme.size.control_height.min(rect.height())),
-                    )),
-                    table: None,
-                    framed: false,
                 }
             }
             // A recipe button's values under it: two rows and more.
@@ -1117,6 +1490,8 @@ struct Place {
     rect: Rect,
     /// One cell, in points.
     cell: f32,
+    /// How far `rect` is drawn inside the object's cells.
+    inset: f32,
 }
 
 /// What every object is drawn with.
@@ -1127,10 +1502,6 @@ struct Ctx<'a> {
     pressure: PressureDisplay,
     /// The object's mark, if its names do not match the tool (D107).
     mark: Option<&'a str>,
-    /// The size, in cells, of the screen's buttons: a selector with its
-    /// asked values beside it gives its list and button the same width,
-    /// and its button the same height.
-    button_cells: [u16; 2],
     /// Its place in the screen's list.
     n: usize,
 }
