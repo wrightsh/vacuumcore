@@ -1497,7 +1497,7 @@ its table, status line and Stop button.
 - The log lost behavior entries in both runs while the screen was
   blank: see the open issue below. The cyclic task was not affected.
 
-### Open issue: the log loses behavior entries while the window is not drawn
+### Fixed: the log lost behavior entries while the window was not drawn
 
 Found in step 10.10's timing runs (2026-12-06). The cyclic task hands
 behavior events (each step, each command a behavior sends, state
@@ -1521,10 +1521,27 @@ application the kept ones were written with that moment's time.
   (blanking allowed by the session's settings rather than off by
   `xset`) is not yet pinned down.
 
-A fix makes the log independent of drawing: the gateway polled on its
-own timer as well as each frame, or stamped from the event's cycle
-rather than the moment it is written, or both. Until then, a log taken
-while the screen was blank is not complete.
+Fixed (D114): the gateway's ring drain thread empties the event and
+outcome rings every 10 ms whether or not the window is drawn, each
+behavior and trip entry is dated by its event's cycle, and anything
+dropped is logged as a `lost` entry with the counts. The tests in
+`crates/vc-gateway/tests/ring_drain.rs` push three ringfuls with no
+`poll` and find every one, and check that an entry written late keeps
+its cycle's time.
+
+Confirmed on the target, 2026-12-06 19:34:10 to 20:04:45: a 30-minute
+run built with the fix, `stress-ng` beside it, and `flow_steps` started
+from the Run tab. The screen blanked for several minutes during it (the
+operator's observation; the log does not record it).
+
+- 184 810 cycles: period min 9862 / mean 9999 / max 10 132 µs, maximum
+  latency 165 µs, 0 overruns (10.10: 138 and 141 µs).
+- 3759 entries, 1250 of them steps, in cycle order from 19:34:21 to
+  20:04:44, the largest gap between two 1.57 s (one step's length).
+- Each entry's time is within 0.010 s (one cycle, with the log's
+  millisecond rounding) of what the cycle numbers give, so none was
+  dated at the moment the screen woke.
+- No `lost` entry.
 
 ### Open issue: the EL3314 drops out alone
 
