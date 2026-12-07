@@ -477,7 +477,7 @@ fn signal(
 }
 
 /// The terminal types compiled into the binary.
-const BUILTIN: [(&str, &str); 7] = [
+const BUILTIN: [(&str, &str); 9] = [
     (
         "catalog/beckhoff/ek1100.toml",
         include_str!("../../../catalog/beckhoff/ek1100.toml"),
@@ -499,12 +499,20 @@ const BUILTIN: [(&str, &str); 7] = [
         include_str!("../../../catalog/beckhoff/el3062.toml"),
     ),
     (
+        "catalog/beckhoff/el3064.toml",
+        include_str!("../../../catalog/beckhoff/el3064.toml"),
+    ),
+    (
         "catalog/beckhoff/el3314.toml",
         include_str!("../../../catalog/beckhoff/el3314.toml"),
     ),
     (
         "catalog/beckhoff/el4002.toml",
         include_str!("../../../catalog/beckhoff/el4002.toml"),
+    ),
+    (
+        "catalog/beckhoff/el4104.toml",
+        include_str!("../../../catalog/beckhoff/el4104.toml"),
     ),
 ];
 
@@ -623,14 +631,16 @@ mod tests {
             ("EL2008", 0x07d8_3052),
             ("EL2624", 0x0a40_3052),
             ("EL3062", 0x0bf6_3052),
+            ("EL3064", 0x0bf8_3052),
             ("EL3314", 0x0cf2_3052),
             ("EL4002", 0x0fa2_3052),
+            ("EL4104", 0x1008_3052),
         ] {
             let t = catalogue.get(name).unwrap();
             assert_eq!((t.vendor_id, t.product_code), (2, code), "{name}");
             assert_eq!(catalogue.find(2, code).unwrap().name, name);
         }
-        assert_eq!(catalogue.iter().count(), 7);
+        assert_eq!(catalogue.iter().count(), 9);
         assert!(builtin("EK1100").syncs.is_empty());
     }
 
@@ -758,6 +768,64 @@ mod tests {
         assert!(t.signals.iter().all(|s| s.safe == 0 && s.scale.is_some()));
     }
 
+    #[test]
+    fn el3064_matches_the_bench() {
+        let t = builtin("EL3064");
+        let l = layout(&t);
+        assert_eq!(
+            l.iter().map(|p| p.0).collect::<Vec<_>>(),
+            [0x1a00, 0x1a02, 0x1a04, 0x1a06]
+        );
+        // Each channel has the EL3062's layout, with its own objects.
+        let el3062 = layout(&builtin("EL3062"));
+        for (n, (_, entries)) in l.iter().enumerate() {
+            let shift = |(i, s, b): (u16, u8, u8)| match i {
+                0 => (0, s, b),
+                0x6000.. => (i + 0x10 * n as u16, s, b),
+                _ => (i + 2 * n as u16, s, b),
+            };
+            let expected: Vec<_> = el3062[0].1.iter().copied().map(shift).collect();
+            assert_eq!(*entries, expected, "channel {}", n + 1);
+        }
+        assert_eq!(pdo_bits(&t), [32; 4]);
+        let value = t
+            .signals
+            .iter()
+            .position(|s| s.name == "ch4.value")
+            .unwrap();
+        let s = &t.signals[value];
+        assert_eq!(s.scale.as_ref().unwrap().to_eng(32767), 10.0);
+        let faults: Vec<_> = s
+            .fault
+            .iter()
+            .map(|&n| t.signals[n].name.as_str())
+            .collect();
+        assert_eq!(faults, ["ch4.error", "ch4.txpdo_state"]);
+    }
+
+    #[test]
+    fn el4104_matches_the_bench() {
+        let t = builtin("EL4104");
+        let sm = &t.syncs[0];
+        assert_eq!(
+            (sm.index, sm.direction, sm.watchdog),
+            (2, Direction::Output, true)
+        );
+        let expected: Vec<_> = (0..4)
+            .map(|n| (0x1600 + n, vec![(0x7000 + 0x10 * n, 1, 16)]))
+            .collect();
+        assert_eq!(layout(&t), expected);
+        assert!(t.signals.iter().all(|s| s.safe == 0 && s.scale.is_some()));
+        let p = t.params.iter().find(|p| p.name == "ch4.watchdog").unwrap();
+        assert_eq!((p.index, p.subindex, p.ty), (0x8030, 0x05, ParamType::U8));
+        let p = t
+            .params
+            .iter()
+            .find(|p| p.name == "ch3.default_output")
+            .unwrap();
+        assert_eq!((p.index, p.subindex), (0x8020, 0x13));
+    }
+
     const HEAD: &str = "name = \"T\"\nvendor_id = 2\nproduct_code = 7\n";
 
     fn problem(body: &str) -> String {
@@ -857,7 +925,7 @@ mod tests {
         let mut catalogue = Catalogue::builtin().unwrap();
         let replacement = "name = \"EL1008\"\nvendor_id = 2\nproduct_code = 0x03f03052\n";
         catalogue.add_str("mine.toml", replacement).unwrap();
-        assert_eq!(catalogue.iter().count(), 7);
+        assert_eq!(catalogue.iter().count(), 9);
         assert!(catalogue.get("EL1008").unwrap().syncs.is_empty());
 
         let clash = "name = \"Other\"\nvendor_id = 2\nproduct_code = 0x07d83052\n";
