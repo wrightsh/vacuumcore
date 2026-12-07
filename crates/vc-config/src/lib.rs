@@ -89,6 +89,9 @@ pub const BENCH_BEHAVIORS: [(&str, &str); 1] = [(
     include_str!("../../../configs/bench-behaviors/bench.json"),
 )];
 
+/// The bench tool's run screen (Goal 10), for `--run-screen`.
+pub const BENCH_RUN_SCREEN: &str = include_str!("../../../configs/bench-run.json");
+
 /// The bench system's recipes (Goal 9), as `(name, text)`.
 pub const BENCH_RECIPES: [(&str, &str); 1] = [(
     "flow_steps",

@@ -575,8 +575,20 @@ the load lock.
   step 0's questions, step 2 (`DeviceKind::readings`,
   `DeviceStatus::reading`), step 8 (no run screen code for a kind), and
   step 9 (the two tests that list the kinds).
-- [ ] **10.10 On the target.** A run screen for the bench tool; the
+- [x] **10.10 On the target.** A run screen for the bench tool; the
   acceptance criteria; timing as in D82.
+  *Result (2026-12-06):* `configs/bench-run.json` (four behavior
+  buttons, a Flow steps recipe button, a selector with its asked values
+  on the object, a table of `g1` pressure and `mfc1` setpoint and flow,
+  the bench's status line), given with a new `--run-screen <file>`
+  option and checked against the bench tool by
+  `the_bench_screen_matches_the_bench_tool`. The criteria not covered
+  by tests passed at the screen on the demo, and the bench was run from
+  its Run tab on the real bus. Timing, 30 minutes each with `stress-ng`
+  and `flow_steps` running: Manual tab 138 µs, Run tab 141 µs, 0
+  overruns in both. The runs found that the command log loses behavior
+  entries while the window is not drawn (an open issue in
+  `docs/target-setup.md`). Details in `docs/target-setup.md`.
 
 ## Acceptance criteria
 

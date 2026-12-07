@@ -1433,6 +1433,99 @@ A parameter added to a shape, and the notice naming it when a recipe is
 opened, was seen in the step 9.7 review and is covered by
 `the_notice_names_an_added_and_a_removed_parameter_and_a_narrowed_device`.
 
+### The run screen on the target (Goal 10 step 10.10)
+
+2026-12-06, the same machine, branch `goal-10/target` on main at
+`53a3d61`. The cyclic task on the isolated core 5 (`--rt-cpu 5`), the
+bus file `target/bench-mfc-no-tc.toml` and the bench tool as in 9.10.
+New for this step: `configs/bench-run.json`, the bench's run screen,
+given with the new `--run-screen <file>` option (without it the screen
+is `run.json` beside the behaviors directory, and the repository's
+`configs/` holds no `run.json` there). On it: a button each for
+`exercise`, `cycle`, `rest` and `spin`; a recipe button on `recipe` with
+`flow_steps`; a recipe selector on `recipe` with its asked values on the
+object; a table of `g1`'s pressure and `mfc1`'s setpoint and flow; and
+a status line for the bench. The gateway test
+`the_bench_screen_matches_the_bench_tool` checks that every name on it
+is on the bench tool.
+
+Acceptance at the screen, demo tool on the simulator (`vc-operator
+--behaviors <empty dir> --recipes <empty dir>`), checked and passed by
+the operator: as Operator, Prepare started from the Run tab with its
+button reading Stop while the Behaviors tab's Start still needs Service;
+`oxide_etch` chosen in the selector, 45 s typed for the Etch time and
+run, the chamber's status line showing the state, recipe, step and the
+step's time to 45 s; the table showing the chamber pressure falling in a
+pump down and the argon setpoint and flow in a step; as Viewer
+everything visible and each greyed action saying what it needs. The
+other criteria are covered by tests (the goal's step results list them).
+
+At the screen, real bus, `vc-operator --backend igh --rt --rt-cpu 5
+--config target/bench-mfc-no-tc.toml --devices
+configs/bench-tool-devices.toml --behaviors configs/bench-behaviors
+--recipes configs/bench-recipes --run-screen configs/bench-run.json`
+("EtherCAT: 6 slaves match the bus file"), Bench put in Behavior at
+Service from the Manual tab, then as Operator from the Run tab, checked
+and passed by the operator: `exercise` started and stopped by its
+button; `flow_steps` started by its recipe button and from the selector
+and stopped by Stop; the table's `mfc1` flow following its setpoint
+through the steps and the status line showing the run; as Viewer the
+buttons greyed with what they need. The log has each as `run.start` or
+`run.stop` with `"tab":"run"`, the recipe's start with its name, hash
+(`88ef10622134`) and values, all `applied`. That session printed 11 443
+cycles, period 9887 / 9999 / 10128 µs, max latency 157 µs, 0 overruns
+(not a timing run).
+
+Timing (D82): two 30-minute runs on the same evening, the command line
+above, `stress-ng --cpu 5 --io 1 --vm 1 --timeout 1800` beside it, the
+screen allowed to blank, and in both `recipe` on `flow_steps` started
+from the Run tab and running to the end, so the runs differ only in the
+tab showing. Run A has the Manual tab showing; run B the Run tab, with
+its table, status line and Stop button.
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| A: Manual tab, 2026-12-06 17:22 to 17:52 | 5, isolated | 183 236 | 9883 / 9999 / 10131 | 138 µs | 0 |
+| B: Run tab, 2026-12-06 17:52 to 18:28 | 5, isolated | 213 600 | 9891 / 10000 / 10113 | 141 µs | 0 |
+
+- Both runs meet D82: no overrun, and the Run tab costs no latency:
+  141 µs with it and 138 µs without is within the spread between runs
+  (9.10's two were 142 and 133 µs, the higher one without a behavior).
+- In both the recipe ran to the shutdown: the last step entry is 0.1 s
+  (A) and 1.1 s (B) before it, every command `applied`, no stop and no
+  refusal.
+- The log lost behavior entries in both runs while the screen was
+  blank: see the open issue below. The cyclic task was not affected.
+
+### Open issue: the log loses behavior entries while the window is not drawn
+
+Found in step 10.10's timing runs (2026-12-06). The cyclic task hands
+behavior events (each step, each command a behavior sends, state
+changes) to a ring of 1024 (`vc_api::local::EVENT_CAPACITY`), and the
+gateway empties it in `Gateway::poll`, which the operator application
+calls once a frame. With the screen blanked, the window was not drawn,
+so nothing emptied the ring: the next 1024 events were kept, every
+event after that was dropped, and when the screen woke to close the
+application the kept ones were written with that moment's time.
+
+- Run A: entries from about 17:31 on were written late, and the events
+  of cycles 135 921 to 182 787 were lost (about 17:44 to 17:52, 469 s
+  of steps); the kept ones were written at 17:52:12.
+- Run B: entries from 17:57 on were written late, and cycles 77 712 to
+  212 304 were lost (about 18:05 to 18:28, 1346 s); the kept ones were
+  written at 18:28:05.
+- Command outcomes (`run.start`, `run.stop`) were not lost: none was
+  sent while the screen was blank.
+- 9.10's overnight run B logged all 23 604 steps with the screen
+  "blanked", so the window was still drawn then; what differs today
+  (blanking allowed by the session's settings rather than off by
+  `xset`) is not yet pinned down.
+
+A fix makes the log independent of drawing: the gateway polled on its
+own timer as well as each frame, or stamped from the event's cycle
+rather than the moment it is written, or both. Until then, a log taken
+while the screen was blank is not complete.
+
 ### Open issue: the EL3314 drops out alone
 
 2026-11-30: twice, at 20:35:24 and 20:57:34, the EL3314 alone went to SAFEOP

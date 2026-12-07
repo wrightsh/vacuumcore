@@ -14,6 +14,8 @@ pub const COMMON_USAGE: &str = "\
   --recipes <dir>       recipe files, one <name>.json per recipe (default:
                         /var/lib/vacuumcore/recipes on the real bus, else in
                         your configuration directory)
+  --run-screen <file>   the run screen (default: run.json beside the
+                        behaviors directory)
   --access <file>       access levels (default: /etc/vacuumcore/access.toml
                         on the real bus if it exists, else built-in levels)
   --users <file>        password file (default: /var/lib/vacuumcore/users.toml
@@ -51,6 +53,8 @@ pub struct CommonArgs {
     pub behaviors: Option<PathBuf>,
     /// `--recipes`: the directory of recipe files (Goal 9).
     pub recipes: Option<PathBuf>,
+    /// `--run-screen`: the run screen file (Goal 10).
+    pub run_screen: Option<PathBuf>,
     /// `--access`: the access file.
     pub access: Option<PathBuf>,
     /// `--users`: the password file.
@@ -87,6 +91,7 @@ impl CommonArgs {
             catalogs: Vec::new(),
             behaviors: None,
             recipes: None,
+            run_screen: None,
             access: None,
             users: None,
             log_dir: None,
@@ -112,6 +117,7 @@ impl CommonArgs {
                 "--catalog" => parsed.catalogs.push(value()?.into()),
                 "--behaviors" => parsed.behaviors = Some(value()?.into()),
                 "--recipes" => parsed.recipes = Some(value()?.into()),
+                "--run-screen" => parsed.run_screen = Some(value()?.into()),
                 "--access" => parsed.access = Some(value()?.into()),
                 "--users" => parsed.users = Some(value()?.into()),
                 "--log-dir" => parsed.log_dir = Some(value()?.into()),
@@ -207,6 +213,8 @@ mod tests {
             "trees",
             "--recipes",
             "etches",
+            "--run-screen",
+            "screen.json",
             "--sim-force",
             "tc.ch3.error=1",
             "--sim-force",
@@ -219,6 +227,7 @@ mod tests {
         assert_eq!(a.catalogs, [PathBuf::from("a"), PathBuf::from("b")]);
         assert_eq!(a.behaviors, Some("trees".into()));
         assert_eq!(a.recipes, Some("etches".into()));
+        assert_eq!(a.run_screen, Some("screen.json".into()));
         assert_eq!(
             a.sim_force,
             [("tc.ch3.error".to_owned(), 1), ("x".to_owned(), -5)]
@@ -248,6 +257,7 @@ mod tests {
             &["--devices"],
             &["--behaviors"],
             &["--recipes"],
+            &["--run-screen"],
             &["--sim-force", "nope"],
             &["--sim-force", "a=b"],
             &["--rt-cpu", "x"],

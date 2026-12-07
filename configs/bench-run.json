@@ -1,0 +1,13 @@
+{ "grid": [48, 27],
+  "objects": [
+    { "type": "button", "at": [2, 2], "size": [8, 3], "behavior": "bench.exercise" },
+    { "type": "button", "at": [11, 2], "size": [8, 3], "behavior": "bench.cycle" },
+    { "type": "button", "at": [20, 2], "size": [8, 3], "behavior": "bench.rest" },
+    { "type": "button", "at": [29, 2], "size": [8, 3], "behavior": "bench.spin" },
+    { "type": "recipe_button", "at": [2, 6], "size": [8, 3], "behavior": "bench.recipe", "recipe": "flow_steps", "text": "Flow steps" },
+    { "type": "recipe_select", "at": [11, 6], "size": [26, 6], "behavior": "bench.recipe", "asked": "table" },
+    { "type": "variables", "at": [2, 13], "size": [22, 4],
+      "rows": [
+        { "name": "Pressure", "readback": "bench.g1.pressure" },
+        { "name": "MFC flow", "setpoint": "bench.mfc1.setpoint", "readback": "bench.mfc1.flow" } ] },
+    { "type": "status", "at": [26, 13], "size": [20, 2], "owner": "bench" } ] }
