@@ -1623,6 +1623,41 @@ over the panel too, so its one row has room (step 10.8). Its icons are
 painted from the theme, as the device icons are: egui 0.37 ships no icon
 font.
 
+**D114 (2026-12-06) — The command log does not wait for the window.**
+Step 10.10's timing runs lost 469 s and 1346 s of steps while the
+screen was blank: `Gateway::poll`, called once a frame, was the only
+thing that emptied the behavior event ring, eframe stops drawing a
+window that cannot be seen, and the ring (1024) filled. The kept events
+were then written with the time the screen woke. Three changes:
+
+- The gateway starts a thread, the ring drain, that empties the outcome
+  and event rings every 10 ms into a queue in memory, and `poll` logs
+  from that queue. The ring takes a quarter of a second or more to
+  fill, so it never does while the thread runs. The queue holds
+  262 144 events (about a day and a half of steps at the bench's rate,
+  16 MB at most); `Gateway::shutdown` logs what is in it. Only the
+  rings moved: the rest of the gateway stays on the UI thread, so the
+  applications are unchanged. Writing the entries from the thread as
+  well would need the whole gateway behind a lock, used in some 150
+  places; until the service (Goal 12) runs the gateway on its own
+  loop, the entries reach the file when the window is next drawn.
+- Each behavior and trip entry is dated by its cycle: the drain reads
+  the cycle of the last published snapshot and the clock together, and
+  takes off one period for each cycle since the event's. The cyclic
+  task writes no clock; `CoreEnd::exchange` copies the snapshot's cycle
+  and its two loss counts into three atomics, three stores a cycle,
+  with no wait and no allocation. Dating at the moment of taking would
+  be off by however long the thread was held up.
+- Whatever never reached the log, dropped by the task (the snapshot's
+  `events_lost` and `outcomes_lost`) or beyond the queue, is written in
+  its place as `{"kind":"lost","events":…,"outcomes":…,"cycle":…}`. The
+  task drops an event only while its ring is full, so the entry sits
+  after everything kept before the gap.
+
+Not chosen: dating alone, which leaves the loss; a larger ring, which
+only moves it; asking eframe to keep drawing, which depends on the
+window system and costs drawing while nobody looks.
+
 ## Open
 
 - **Q4 — API transport for Goal 12.** Unix socket with a compact binary

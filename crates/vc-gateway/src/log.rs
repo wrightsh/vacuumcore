@@ -150,6 +150,14 @@ pub enum Body {
     Shutdown,
     /// Entries that could not be kept.
     Lost { count: u64 },
+    /// Behavior events and command outcomes the cyclic task reported
+    /// that never reached the log, noticed by `cycle` (D114). The log
+    /// has a gap here.
+    Dropped {
+        events: u64,
+        outcomes: u64,
+        cycle: u64,
+    },
 }
 
 /// Why a behavior failed, in words, as the log and the screen say it.
@@ -434,6 +442,17 @@ impl Entry {
             Body::Lost { count } => {
                 put("kind", json!("lost"));
                 put("count", json!(count));
+            }
+            Body::Dropped {
+                events,
+                outcomes,
+                cycle,
+            } => {
+                put("kind", json!("lost"));
+                put("source", json!(self.source));
+                put("events", json!(events));
+                put("outcomes", json!(outcomes));
+                put("cycle", json!(cycle));
             }
         }
         Value::Object(line).to_string()

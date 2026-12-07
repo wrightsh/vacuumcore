@@ -44,6 +44,11 @@ These apply to everything that runs inside the cyclic task.
   the task applies between cycles; a replaced tree goes back on the return
   ring to be freed outside (D79). Events go out on a ring with a fixed
   capacity and are counted when they do not fit, never waited for.
+- The command log never depends on the window being drawn (D114). The
+  gateway's ring drain thread empties the outcome and event rings; a
+  behavior entry takes its time from the event's cycle, never from when
+  it is written; and what never reached the log is logged as `lost`.
+  Do not empty those rings anywhere else in an application.
 
 ## Safety rules
 

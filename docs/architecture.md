@@ -66,6 +66,12 @@ boundary onto a socket without changing either side.
   failed, or stopped, a state set, each command a tree sent) and
   interlock trips (Goal 8) out to the command log. Loads are applied between two cycles; an event
   that does not fit is counted in the snapshot, never waited for.
+- **Ring drain (D114).** The gateway empties the outcome and event rings
+  on a thread of its own every 10 ms, whether or not the window is
+  drawn, and keeps what it takes for the next `Gateway::poll` to log.
+  Each event is dated by its cycle, so an entry written late keeps the
+  time it happened. Anything the task dropped, or the drain had no room
+  for, is logged as a `lost` entry with the counts.
 - **I/O backend (Goal 1).** A trait with two implementations: `igh` (real
   bus) and `sim` (in-memory, optional output-to-input loopback). The rest of
   the program does not know which is in use.

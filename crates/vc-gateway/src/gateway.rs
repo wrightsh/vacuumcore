@@ -21,6 +21,7 @@ use vc_config::{
 
 use crate::log::{Body, CommandLog, Entry, SessionEvent};
 use crate::recipes::check_recipe_name;
+use crate::ring_drain::{DrainThread, RingDrain, Taken};
 use crate::{Library, Place, Policy, RecipeLibrary, RunScreenFile, Session, Tab};
 
 /// Records kept in memory, oldest dropped first. The command log on disk
@@ -280,6 +281,11 @@ pub struct Gateway {
     policy: Policy,
     source: &'static str,
     cycle_rate_hz: f64,
+    /// What empties the outcome and event rings (D114); `None` only if
+    /// the client's feed had already been taken.
+    drain: Option<RingDrain>,
+    /// Drains `drain` every few milliseconds, drawn or not.
+    drain_thread: Option<DrainThread>,
     /// As of the last [`Gateway::poll`].
     snapshot: Snapshot,
     next_seq: u32,
@@ -310,12 +316,20 @@ pub struct Gateway {
 impl Gateway {
     /// A gateway for `client`. `source` names the application in the
     /// records; `cycle_rate_hz` turns toggle settings into frequencies.
+    ///
+    /// Starts a thread that empties the task's outcome and event rings
+    /// every [`DRAIN_PERIOD`](crate::DRAIN_PERIOD), so that nothing is lost
+    /// while `poll` is not called (D114).
     pub fn new(
-        client: ClientEnd,
+        mut client: ClientEnd,
         policy: Policy,
         source: &'static str,
         cycle_rate_hz: f64,
     ) -> Self {
+        let drain = client
+            .take_feed()
+            .map(|feed| RingDrain::new(feed, cycle_rate_hz));
+        let drain_thread = drain.as_ref().and_then(RingDrain::spawn);
         let snapshot = Snapshot::for_description(client.description());
         let reasons = client
             .description()
@@ -359,6 +373,8 @@ impl Gateway {
             policy,
             source,
             cycle_rate_hz,
+            drain,
+            drain_thread,
             snapshot,
             next_seq: 1,
             records: VecDeque::new(),
@@ -1439,6 +1455,9 @@ impl Gateway {
     /// The application is closing: requests still waiting get no outcome,
     /// a `shutdown` entry is written, and the log is synced and closed.
     pub fn shutdown(&mut self) {
+        // What the task reported last, before the entry that ends it.
+        self.drain_thread = None;
+        self.poll();
         let waiting: Vec<usize> = (0..self.records.len())
             .filter(|n| matches!(self.records[*n].result, RecordResult::Sent { .. }))
             .collect();
@@ -1510,13 +1529,28 @@ impl Gateway {
         &self.records
     }
 
-    /// Take the latest snapshot and the outcomes reported since the last
-    /// call. Call once a frame.
+    /// What empties the task's rings, to drain by hand (tests that
+    /// choose when, with [`Gateway::stop_drain_thread`]).
+    pub fn ring_drain(&self) -> Option<&RingDrain> {
+        self.drain.as_ref()
+    }
+
+    /// Stop the thread that empties the task's rings; they are then
+    /// emptied only by `poll` and [`RingDrain::drain`]. For tests.
+    pub fn stop_drain_thread(&mut self) {
+        self.drain_thread = None;
+    }
+
+    /// Take the latest snapshot, and log the outcomes and behavior events
+    /// reported since the last call. Call once a frame. What was reported
+    /// while it was not called has been kept, and an event's entry has
+    /// the time of its cycle (D114).
     pub fn poll(&mut self) {
         self.snapshot.clone_from(self.client.latest());
         let mut done = Vec::new();
         let mut applied = Vec::new();
-        for outcome in self.client.outcomes() {
+        let (outcomes, taken) = self.drain.as_ref().map(RingDrain::take).unwrap_or_default();
+        for outcome in outcomes {
             let sent = self.records.iter().rposition(|r| {
                 r.seq == outcome.seq && matches!(r.result, RecordResult::Sent { .. })
             });
@@ -1556,9 +1590,23 @@ impl Gateway {
         // After the outcomes: a start's entry comes before what the
         // behavior then did, and names who started it.
         self.exchange_loads();
-        let events: Vec<BehaviorEvent> = self.client.events().collect();
-        for event in events {
-            self.log_event(event);
+        for taken in taken {
+            match taken {
+                Taken::Event { event, time } => self.log_event(event, time.into()),
+                Taken::Lost {
+                    events,
+                    outcomes,
+                    cycle,
+                    time,
+                } => {
+                    let body = Body::Dropped {
+                        events,
+                        outcomes,
+                        cycle,
+                    };
+                    self.write(body, time.into());
+                }
+            }
         }
     }
 
@@ -1601,6 +1649,7 @@ impl Gateway {
     /// Write a trip, or a held one, to the log.
     fn log_trip(
         &mut self,
+        time: chrono::DateTime<chrono::Local>,
         cycle: u64,
         device: DeviceId,
         interlock: u8,
@@ -1625,11 +1674,12 @@ impl Gateway {
             cause: format!("interlock: {}", reason(interlock)),
             cycle,
         };
-        self.write(body, chrono::Local::now());
+        self.write(body, time);
     }
 
-    /// Write one behavior event to the log, with names for its numbers.
-    fn log_event(&mut self, e: BehaviorEvent) {
+    /// Write one behavior event to the log, with names for its numbers,
+    /// at `time`, when its cycle ran.
+    fn log_event(&mut self, e: BehaviorEvent, time: chrono::DateTime<chrono::Local>) {
         // A trip is a device's; whose the event is plays no part, and a
         // tool with no behaviors has no owner to find.
         if let EventKind::Trip {
@@ -1639,7 +1689,7 @@ impl Gateway {
             held_by,
         } = e.kind
         {
-            self.log_trip(e.cycle, device, interlock, command, held_by);
+            self.log_trip(time, e.cycle, device, interlock, command, held_by);
             return;
         }
         let description = &self.description;
@@ -1662,7 +1712,7 @@ impl Gateway {
                 recipe: run.map(|r| r.name.clone()),
                 cycle: e.cycle,
             };
-            self.write(body, chrono::Local::now());
+            self.write(body, time);
             return;
         }
         self.started_by
@@ -1805,7 +1855,7 @@ impl Gateway {
         ) {
             self.started_by[o].1 = false;
         }
-        self.write(body, chrono::Local::now());
+        self.write(body, time);
     }
 
     /// Whether [`Gateway::submit`] would send `command` now, without

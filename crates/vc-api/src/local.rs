@@ -5,6 +5,14 @@
 //! that always holds the latest one; behavior events through a ring of
 //! their own. All are wait-free on both sides and allocate only in
 //! [`link`].
+//!
+//! The outcome and event rings, with the number of the last published
+//! cycle, can be taken from the client as a [`Feed`] and emptied on a
+//! thread of their own, so that a client that stops drawing does not let
+//! them fill (D114).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::behavior::{BehaviorEvent, Load};
 use crate::{IoDescription, Outcome, OutcomeSink, Request, Snapshot};
@@ -19,8 +27,9 @@ pub struct QueueFull(pub Request);
 /// before outcomes are lost.
 pub const OUTCOMES_PER_COMMAND: usize = 4;
 
-/// Behavior events the ring holds between two reads by the client. A
-/// client that reads once a frame sees a few a cycle at most.
+/// Behavior events the ring holds between two reads by the client. The
+/// owners report a few a cycle at most; the gateway empties the ring
+/// every few milliseconds whether or not its window is drawn (D114).
 pub const EVENT_CAPACITY: usize = 1024;
 
 /// Loads in flight each way. A save makes one, and the client takes each
@@ -38,13 +47,17 @@ pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, 
     let (event_tx, event_rx) = rtrb::RingBuffer::new(EVENT_CAPACITY);
     let (load_tx, load_rx) = rtrb::RingBuffer::new(LOAD_CAPACITY);
     let (back_tx, back_rx) = rtrb::RingBuffer::new(LOAD_CAPACITY);
+    let counts = Arc::new(Counts::default());
     (
         ClientEnd {
             description,
             commands: cmd_tx,
-            outcomes: out_rx,
             snapshots: snap_rx,
-            events: event_rx,
+            feed: Some(Feed {
+                outcomes: out_rx,
+                events: event_rx,
+                counts: Arc::clone(&counts),
+            }),
             loads: load_tx,
             loaded: back_rx,
         },
@@ -55,6 +68,7 @@ pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, 
             events: Some(EventSender(event_tx)),
             loads: load_rx,
             loaded: back_tx,
+            counts,
         },
     )
 }
@@ -63,11 +77,60 @@ pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, 
 pub struct ClientEnd {
     description: IoDescription,
     commands: rtrb::Producer<Request>,
-    outcomes: rtrb::Consumer<Outcome>,
     snapshots: triple_buffer::Output<Snapshot>,
-    events: rtrb::Consumer<BehaviorEvent>,
+    /// Until [`ClientEnd::take_feed`].
+    feed: Option<Feed>,
     loads: rtrb::Producer<Box<Load>>,
     loaded: rtrb::Consumer<Box<Load>>,
+}
+
+/// What the cyclic task reports back besides snapshots: the outcome and
+/// event rings, the number of the last cycle it published, and how many
+/// of each it has dropped. It can be moved to another thread
+/// ([`ClientEnd::take_feed`]).
+pub struct Feed {
+    outcomes: rtrb::Consumer<Outcome>,
+    events: rtrb::Consumer<BehaviorEvent>,
+    counts: Arc<Counts>,
+}
+
+/// Copied from each snapshot as it is published, for a [`Feed`] that does
+/// not read snapshots.
+#[derive(Default)]
+struct Counts {
+    cycle: AtomicU64,
+    events_lost: AtomicU64,
+    outcomes_lost: AtomicU64,
+}
+
+impl Feed {
+    /// The outcomes reported since the last call, oldest first. Never
+    /// blocks.
+    pub fn outcomes(&mut self) -> impl Iterator<Item = Outcome> + '_ {
+        std::iter::from_fn(|| self.outcomes.pop().ok())
+    }
+
+    /// The behavior events reported since the last call, oldest first.
+    /// Never blocks.
+    pub fn events(&mut self) -> impl Iterator<Item = BehaviorEvent> + '_ {
+        std::iter::from_fn(|| self.events.pop().ok())
+    }
+
+    /// The cycle of the snapshot published last: with the time it is
+    /// read, what dates an event by its cycle. 0 before the first.
+    pub fn cycle(&self) -> u64 {
+        self.counts.cycle.load(Ordering::Acquire)
+    }
+
+    /// [`Snapshot::events_lost`] as of [`Feed::cycle`].
+    pub fn events_lost(&self) -> u64 {
+        self.counts.events_lost.load(Ordering::Acquire)
+    }
+
+    /// [`Snapshot::outcomes_lost`] as of [`Feed::cycle`].
+    pub fn outcomes_lost(&self) -> u64 {
+        self.counts.outcomes_lost.load(Ordering::Acquire)
+    }
 }
 
 impl ClientEnd {
@@ -84,16 +147,21 @@ impl ClientEnd {
             .map_err(|rtrb::PushError::Full(r)| QueueFull(r))
     }
 
-    /// The outcomes reported since the last call, oldest first. Never
-    /// blocks.
+    /// The outcomes reported since the last call, oldest first; none
+    /// once the feed has been taken. Never blocks.
     pub fn outcomes(&mut self) -> impl Iterator<Item = Outcome> + '_ {
-        std::iter::from_fn(|| self.outcomes.pop().ok())
+        self.feed.iter_mut().flat_map(Feed::outcomes)
     }
 
-    /// The behavior events reported since the last call, oldest first.
-    /// Never blocks.
+    /// The behavior events reported since the last call, oldest first;
+    /// none once the feed has been taken. Never blocks.
     pub fn events(&mut self) -> impl Iterator<Item = BehaviorEvent> + '_ {
-        std::iter::from_fn(|| self.events.pop().ok())
+        self.feed.iter_mut().flat_map(Feed::events)
+    }
+
+    /// The outcome and event rings, once, to be emptied elsewhere.
+    pub fn take_feed(&mut self) -> Option<Feed> {
+        self.feed.take()
     }
 
     /// Hand `load` to the cyclic task, which applies it whole or not at
@@ -158,6 +226,8 @@ pub struct CoreEnd {
     events: Option<EventSender>,
     loads: rtrb::Consumer<Box<Load>>,
     loaded: rtrb::Producer<Box<Load>>,
+    /// From the snapshot published last, for the [`Feed`].
+    counts: Arc<Counts>,
 }
 
 impl CoreEnd {
@@ -186,17 +256,26 @@ impl CoreEnd {
     /// One cycle's exchange: `cycle` drains the pending requests, reports
     /// their outcomes, and fills the snapshot in place, and the snapshot is
     /// then published, replacing any the client has not read. Never blocks
-    /// or allocates.
+    /// or allocates. The snapshot's cycle number and loss counts are then
+    /// also stored for the [`Feed`]: three atomic stores.
     ///
     /// The snapshot handed to `cycle` holds stale values from an earlier
     /// cycle; `cycle` must overwrite every field.
     pub fn exchange(&mut self, cycle: impl FnOnce(Requests<'_>, &mut Snapshot, Outcomes<'_>)) {
+        let snapshot = self.snapshots.input_buffer_mut();
         cycle(
             Requests(&mut self.commands),
-            self.snapshots.input_buffer_mut(),
+            snapshot,
             Outcomes(&mut self.outcomes),
         );
+        let (number, events_lost, outcomes_lost) =
+            (snapshot.cycle, snapshot.events_lost, snapshot.outcomes_lost);
         self.snapshots.publish();
+        // The counts first: a reader that sees the cycle sees its counts.
+        let counts = &self.counts;
+        counts.events_lost.store(events_lost, Ordering::Relaxed);
+        counts.outcomes_lost.store(outcomes_lost, Ordering::Relaxed);
+        counts.cycle.store(number, Ordering::Release);
     }
 }
 
@@ -255,9 +334,16 @@ mod tests {
             core.exchange(|_, snapshot, _| {
                 assert_eq!(snapshot.raw.len(), 5);
                 snapshot.cycle = cycle;
+                snapshot.events_lost = cycle * 2;
                 snapshot.raw[2] = 1;
             });
         }
+        let feed = client.take_feed().unwrap();
+        assert_eq!(
+            (feed.cycle(), feed.events_lost(), feed.outcomes_lost()),
+            (3, 6, 0)
+        );
+        assert!(client.take_feed().is_none(), "taken once");
         let latest = client.latest();
         assert_eq!(latest.cycle, 3);
         assert!(latest.is_on(SignalId(2)));
