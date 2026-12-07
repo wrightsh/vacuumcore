@@ -641,3 +641,65 @@ fn a_refused_file_leaves_the_screen_empty_and_says_why() {
     assert_eq!(file.problem().unwrap().to_string(), "`pages`: unknown key");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The bench tool (step 10.10): its run screen names only what it has,
+/// and Operator can start what is on it.
+#[test]
+fn the_bench_screen_matches_the_bench_tool() {
+    use vc_config::{
+        BENCH_BEHAVIORS, BENCH_MFC_CONFIG, BENCH_RECIPES, BENCH_RUN_SCREEN, BENCH_TOOL_DEVICES,
+    };
+    let bus = resolve("bus.toml", BENCH_MFC_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
+    let devices = resolve_devices("devices.toml", BENCH_TOOL_DEVICES, &bus).unwrap();
+    let sources: Vec<BehaviorSource> = BENCH_BEHAVIORS
+        .iter()
+        .map(|(owner, text)| BehaviorSource {
+            owner,
+            file: "bench.json",
+            text,
+        })
+        .collect();
+    let behaviors = resolve_behaviors(&sources, &devices, &bus).unwrap();
+    let description = describe_tool(&bus, &devices, &behaviors);
+    let (client, _core) = local::link(description, 64);
+    let dir = std::env::temp_dir().join(format!("vc-run-screen-bench-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("recipes")).unwrap();
+    for (file, text) in BENCH_RECIPES {
+        std::fs::write(dir.join("recipes").join(format!("{file}.json")), text).unwrap();
+    }
+    let mut gateway = Gateway::new(client, Policy::defaults(), "test", 100.0);
+    gateway.set_library(Library::new(
+        dir.join("behaviors"),
+        &devices,
+        &bus,
+        &behaviors,
+    ));
+    gateway.set_recipes(RecipeLibrary::load(dir.join("recipes"), &behaviors));
+    gateway.set_run_screen(RunScreenFile::load(
+        dir.join("missing.json"),
+        Some(BENCH_RUN_SCREEN),
+    ));
+    let screen = gateway.run_screen().unwrap().screen().unwrap().clone();
+    assert_eq!(gateway.run_screen_marks(&screen), vec![]);
+    assert_eq!(gateway.run_screen_problems(&screen), vec![]);
+    let owners = &gateway.description().owners;
+    let bench = owners.iter().find(|o| o.name == "bench").unwrap();
+    let id = |name: &str| {
+        BehaviorId(
+            u8::try_from(bench.behaviors.iter().position(|b| b.name == name).unwrap()).unwrap(),
+        )
+    };
+    let (owner, exercise, recipe) = (bench.owner, id("exercise"), id("recipe"));
+    let operator = as_level(Level::Operator);
+    // The bench starts in Manual: on the screen, the mode is what stops it.
+    assert!(matches!(
+        gateway.check_run_start(&operator, owner, exercise, None),
+        Err(Denial::Mode(_))
+    ));
+    assert!(matches!(
+        gateway.check_run_start(&operator, owner, recipe, Some("flow_steps")),
+        Err(Denial::Mode(_))
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}

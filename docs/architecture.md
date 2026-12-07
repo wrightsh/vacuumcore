@@ -221,9 +221,10 @@ The Run tab is a canvas an Admin lays out and an Operator runs the tool
 from (D107 to D113).
 
 - **The screen** is one file, `run.json`, beside the behaviors
-  directory (`/var/lib/vacuumcore/run.json` on the target): a grid and a
-  list of objects, each with a type, a place, and a size in whole
-  cells. `vc-config` parses it (`parse_run_screen` refuses what is wrong
+  directory (`/var/lib/vacuumcore/run.json` on the target) or given
+  with `--run-screen <file>` (the bench's is `configs/bench-run.json`):
+  a grid and a list of objects, each with a type, a place, and a size
+  in whole cells. `vc-config` parses it (`parse_run_screen` refuses what is wrong
   in the file itself: keys, the grid, minimum sizes, overlap) and checks
   its names against the tool through a `RunContext`
   (`check_run_screen`), which marks an object whose behavior, recipe,

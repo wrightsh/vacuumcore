@@ -75,10 +75,13 @@ pub fn recipes(
     Ok(library)
 }
 
-/// The run screen file (Goal 10, D107): `run.json` beside the behaviors
-/// directory, so `/var/lib/vacuumcore/run.json` on the real bus. It
-/// need not exist.
+/// The run screen file (Goal 10, D107): `--run-screen`, or `run.json`
+/// beside the behaviors directory, so `/var/lib/vacuumcore/run.json` on
+/// the real bus. It need not exist.
 pub fn run_screen_path(args: &CommonArgs) -> Result<PathBuf> {
+    if let Some(file) = &args.run_screen {
+        return Ok(file.clone());
+    }
     let dir = behaviors_dir(args)?;
     Ok(dir
         .parent()
