@@ -1,0 +1,94 @@
+# Written from Beckhoff public documentation and `ethercat pdos` on the bench
+# (docs/target-setup.md).
+
+name = "EL4104"
+vendor_id = 0x00000002
+product_code = 0x10083052
+description = "4-channel analog output, 0-10 V, 16 bit"
+
+[[sync]]
+index = 2
+direction = "output"
+watchdog = true
+
+[[sync.pdo]]
+index = 0x1600
+entries = [{ index = 0x7000, sub = 0x01, bits = 16, signal = "ch1.value" }]
+
+[[sync.pdo]]
+index = 0x1601
+entries = [{ index = 0x7010, sub = 0x01, bits = 16, signal = "ch2.value" }]
+
+[[sync.pdo]]
+index = 0x1602
+entries = [{ index = 0x7020, sub = 0x01, bits = 16, signal = "ch3.value" }]
+
+[[sync.pdo]]
+index = 0x1603
+entries = [{ index = 0x7030, sub = 0x01, bits = 16, signal = "ch4.value" }]
+
+[signal."ch1.value"]
+type = "i16"
+scale = { raw = [0, 32767], eng = [0.0, 10.0], unit = "V" }
+
+[signal."ch2.value"]
+type = "i16"
+scale = { raw = [0, 32767], eng = [0.0, 10.0], unit = "V" }
+
+[signal."ch3.value"]
+type = "i16"
+scale = { raw = [0, 32767], eng = [0.0, 10.0], unit = "V" }
+
+[signal."ch4.value"]
+type = "i16"
+scale = { raw = [0, 32767], eng = [0.0, 10.0], unit = "V" }
+
+# Watchdog behaviour and default output, as on the EL4002. Indices read
+# from the terminal's object dictionary (`ethercat sdos -p 7`, 2026-12-06).
+
+[param."ch1.watchdog"]
+index = 0x8000
+sub = 0x05
+type = "u8"
+values = { default_output = 0, ramp = 1, hold_last = 2 }
+
+[param."ch2.watchdog"]
+index = 0x8010
+sub = 0x05
+type = "u8"
+values = { default_output = 0, ramp = 1, hold_last = 2 }
+
+[param."ch3.watchdog"]
+index = 0x8020
+sub = 0x05
+type = "u8"
+values = { default_output = 0, ramp = 1, hold_last = 2 }
+
+[param."ch4.watchdog"]
+index = 0x8030
+sub = 0x05
+type = "u8"
+values = { default_output = 0, ramp = 1, hold_last = 2 }
+
+# The raw value driven on watchdog with `watchdog = "default_output"`, on
+# the same 0-32767 scale as `chN.value` (0 = 0 V). Non-negative only.
+
+[param."ch1.default_output"]
+index = 0x8000
+sub = 0x13
+type = "u16"
+
+[param."ch2.default_output"]
+index = 0x8010
+sub = 0x13
+type = "u16"
+
+[param."ch3.default_output"]
+index = 0x8020
+sub = 0x13
+type = "u16"
+
+[param."ch4.default_output"]
+index = 0x8030
+sub = 0x13
+type = "u16"
