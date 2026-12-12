@@ -388,8 +388,7 @@ impl HaltCause {
     /// Short text for the command log and the screen.
     pub fn text(self) -> &'static str {
         match self {
-            // The screens and the log say Stop until steps 11.9 and 11.10.
-            HaltCause::Person => "stop",
+            HaltCause::Person => "halt",
             HaltCause::Abort => "abort with no on_abort",
             HaltCause::Manual => "manual",
             HaltCause::AllOff => "all off",
@@ -612,6 +611,12 @@ pub struct OwnerStatus {
     pub abort_failure: Option<Failure>,
     /// For [`RunStatus::Held`] (Goal 11).
     pub held: Option<HeldStatus>,
+    /// While Held: the device and interlock of a trip of the run whose
+    /// conditions are still lost, which refuses a Retry (D117).
+    pub retry_blocked: Option<(DeviceId, u8)>,
+    /// A `run` node of the tool started the behavior that is running, or
+    /// that ran last (D121).
+    pub from_tool: bool,
     /// The recipe table that behavior was started on (Goal 9); `None` for
     /// a behavior that takes no recipe.
     pub recipe: Option<RecipeKey>,
@@ -645,6 +650,8 @@ impl Default for OwnerStatus {
             aborted_by: None,
             abort_failure: None,
             held: None,
+            retry_blocked: None,
+            from_tool: false,
             recipe: None,
             step: None,
             steps: 0,
@@ -670,6 +677,11 @@ pub struct BehaviorDescription {
     pub params: Vec<ParamDescription>,
     /// A tool behavior: the system behavior its recipe goes to.
     pub passes: Option<RecipeTarget>,
+    /// `false`: nobody can abort it while it runs (Goal 11, D122).
+    pub interruptible: bool,
+    /// It has an `on_abort`, its own or its file's; without one an abort
+    /// halts it (D116).
+    pub has_on_abort: bool,
 }
 
 /// What a client needs to know of one recipe parameter to show where a

@@ -1,6 +1,6 @@
 # Goal 11 — Abort, hold, and retry
 
-Status: current; steps 11.1 to 11.8 done. Written 2026-12-11 (D115 to D124) from
+Status: current; steps 11.1 to 11.9 done. Written 2026-12-11 (D115 to D124) from
 four use cases the user described, and from the roadmap's notes on what
 Stop leaves running (2026-12-02, 2026-12-05) and on what a step's time
 counts (2026-12-02). The design was gone through with the user the same
@@ -615,10 +615,24 @@ and pin-out sheet (clean-room rule).
   valve through the chamber's `on_abort` before its own, the process
   aborted alone and the tool going on, and the tool's Retry through
   the task; `no_alloc` covers the tool's abort.
-- [ ] **11.9 The gateway:** the registry ids, access, `run.abort` and
+- [x] **11.9 The gateway:** the registry ids, access, `run.abort` and
   `run.retry`, the log entries.
   *Check:* the gateway tests; an old `access.toml` with `behavior.stop`
   or `run.stop` stops startup with a message that names the new ids.
+  *Result (2026-12-12):* `behavior.abort`, `behavior.retry`,
+  `behavior.halt`, `run.abort`, and `run.retry` in the registry and in
+  `access.toml`, at their owner; `Gateway::run_act` and
+  `check_run_act` for the Run tab; the gateway's own checks of an abort
+  and a retry (D123); the log entries `halted`, `aborting`, `aborted`,
+  `abort_failed`, `held`, and `retried`. An old `access.toml` stops
+  startup with, for example, `"run.stop" is no longer a command (Goal
+  11): set "run.abort" and "run.retry" in its place`. Until step 11.10
+  the Run tab's Stop button sends `run.abort`, and the screens say
+  Halted where they said Stopped. Tests: the old ids and the new ones
+  in `crates/vc-gateway/tests/access.rs`; a hold, a retry, an abort, and
+  a failed `on_abort` in the log in `tests/behaviors.rs`; `run.retry`,
+  `run.abort`, and the refusals in `tests/run_screen.rs`; the snapshot's
+  `retry_blocked` in the cyclic task's trip test.
 - [ ] **11.10 The screens:** Run, Behaviors, Manual, status line,
   `vc-bench`; theme tokens.
   *Check:* the screen tests; the user looks at each.

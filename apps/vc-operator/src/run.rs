@@ -1199,7 +1199,8 @@ impl Run {
         let (label, ask, why) = match &found {
             None => (text.clone(), None, ctx.mark.map(str::to_owned)),
             Some(f) if running => {
-                let check = gateway.check_run_stop(ctx.session, f.owner, f.id);
+                let abort = vc_api::behavior::BehaviorAction::Abort;
+                let check = gateway.check_run_act(ctx.session, f.owner, f.id, abort);
                 let ask = RunAsk::Stop {
                     owner: f.owner,
                     behavior: f.id,

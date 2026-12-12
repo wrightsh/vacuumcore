@@ -588,6 +588,8 @@ impl ResolvedBehaviors {
                                 .collect()
                         }),
                         passes: b.passes,
+                        interruptible: b.interruptible,
+                        has_on_abort: b.tree.on_abort().is_some(),
                     })
                     .collect(),
             })

@@ -463,7 +463,13 @@ const GASBOX: Owner = Owner::System(1);
 #[test]
 fn mode_and_behavior_commands_default_to_service_and_saving_to_admin() {
     let p = load_behaviors("").unwrap();
-    for command in ["system.set_manual", "system.set_behavior", "behavior.stop"] {
+    for command in [
+        "system.set_manual",
+        "system.set_behavior",
+        "behavior.abort",
+        "behavior.retry",
+        "behavior.halt",
+    ] {
         assert_eq!(
             p.required_at(id(command), Place::Owner(CHAMBER)),
             Level::Service
@@ -530,9 +536,13 @@ fn behavior_then_system_then_commands_then_default() {
     // A behavior made later takes its owner's level.
     assert_eq!(start(GASBOX, "made_later"), Level::Engineer);
     assert_eq!(start(CHAMBER, "made_later"), Level::Admin);
-    // Stopping is the owner's.
-    let stop = |owner| p.required_at(id("behavior.stop"), Place::Owner(owner));
-    assert_eq!(stop(GASBOX), Level::Admin);
+    // Aborting, retrying, and halting are the owner's.
+    for command in ["behavior.abort", "behavior.retry", "behavior.halt"] {
+        assert_eq!(
+            p.required_at(id(command), Place::Owner(GASBOX)),
+            Level::Admin
+        );
+    }
     let mode = |command, owner| p.required_at(id(command), Place::Owner(owner));
     assert_eq!(mode("system.set_manual", GASBOX), Level::Service);
     assert_eq!(mode("system.set_behavior", GASBOX), Level::Engineer);
@@ -572,8 +582,8 @@ fn an_unknown_behavior_or_a_command_that_is_not_a_behaviors_is_an_error() {
         p.contains("is not a command of behavior chamber.vent"),
         "{p}"
     );
-    // Stopping is its owner's, not one behavior's.
-    let p = problem("[behavior.\"chamber.vent\"]\n\"behavior.stop\" = \"admin\"\n");
+    // Aborting is its owner's, not one behavior's.
+    let p = problem("[behavior.\"chamber.vent\"]\n\"behavior.abort\" = \"admin\"\n");
     assert!(
         p.contains("is not a command of behavior chamber.vent"),
         "{p}"
@@ -610,4 +620,50 @@ fn the_recipe_commands_are_set_in_commands_for_the_whole_tool() {
     .unwrap();
     assert_eq!(p.required_at(save, Place::None), Level::Operator);
     assert_eq!(p.lowerings().len(), 1);
+}
+
+/// Goal 11 (D123): an `access.toml` that still names the old stop ids
+/// stops startup and says what replaced them, wherever it names them.
+#[test]
+fn the_old_stop_ids_stop_loading_and_name_the_new_ones() {
+    for (text, line) in [
+        ("[commands]\n\"behavior.stop\" = \"admin\"\n", 2),
+        ("[system.chamber]\n\"behavior.stop\" = \"engineer\"\n", 2),
+        ("[commands]\n\n\"run.stop\" = \"service\"\n", 3),
+    ] {
+        let e = load_behaviors(text).unwrap_err();
+        assert_eq!(e.line, Some(line), "{text}");
+        assert!(e.to_string().starts_with("access file access.toml"), "{e}");
+        let wanted = if text.contains("run.stop") {
+            "\"run.stop\" is no longer a command (Goal 11): set \"run.abort\" and \"run.retry\" in \
+             its place"
+        } else {
+            "\"behavior.stop\" is no longer a command (Goal 11): set \"behavior.abort\", \
+             \"behavior.retry\", and \"behavior.halt\" in its place"
+        };
+        assert_eq!(e.problem, wanted);
+    }
+    // `*.stop` is a device's stop now: it reaches no behavior.
+    let p = load_behaviors("[commands]\n\"*.stop\" = \"admin\"\n").unwrap();
+    assert_eq!(
+        p.required_at(id("behavior.halt"), Place::Owner(CHAMBER)),
+        Level::Service
+    );
+    // The new ids set where stop was.
+    let p = load_behaviors(
+        "[system.chamber]\n\"run.abort\" = { level = \"service\" }\n\"run.retry\" = \"engineer\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        p.required_at(id("run.abort"), Place::Owner(CHAMBER)),
+        Level::Service
+    );
+    assert_eq!(
+        p.required_at(id("run.retry"), Place::Owner(CHAMBER)),
+        Level::Engineer
+    );
+    assert_eq!(
+        p.required_at(id("run.abort"), Place::Owner(GASBOX)),
+        Level::Operator
+    );
 }

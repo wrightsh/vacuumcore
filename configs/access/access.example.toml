@@ -13,15 +13,20 @@
 # needs service, on each device with an interlock that can be overridden.
 #
 # Behaviors: switching a system between Manual and Behavior mode
-# ("system.set_manual", "system.set_behavior") and starting or stopping a
-# behavior ("behavior.start", "behavior.stop") need service. Saving or
+# ("system.set_manual", "system.set_behavior"), starting a behavior
+# ("behavior.start"), aborting it, answering its hold, and halting it
+# ("behavior.abort", "behavior.retry", "behavior.halt") need service.
+# "behavior.stop" is gone (Goal 11): a file that names it stops startup.
+# Saving or
 # deleting one ("behavior.save", "behavior.delete") needs admin. The
 # device commands a behavior sends are not checked against a level: the
 # person who started it needed "behavior.start".
 #
-# The Run tab: starting or stopping a behavior that the run screen has a
-# button for ("run.start", "run.stop") needs operator; nothing else is
-# opened by it. Saving the run screen ("run_screen.save") needs admin.
+# The Run tab: starting, aborting, or retrying a behavior that the run
+# screen has a button for ("run.start", "run.abort", "run.retry") needs
+# operator; nothing else is opened by it, and it has no halt. "run.stop"
+# is gone (Goal 11). Saving the run screen ("run_screen.save") needs
+# admin.
 #
 # Raising a level is always accepted. Lowering one below what would apply
 # without the entry needs a reason, written as
@@ -34,10 +39,10 @@
 # The most specific table wins: [device."<system>.<name>"] or
 # [behavior."<owner>.<name>"], then [system.<name>], then [commands], then
 # the default. A behavior's table takes "behavior.start", "behavior.save",
-# "behavior.delete", and "run.start"; stopping is set for its system or in
-# [commands]. A verb key reaches every kind: "*.start" is turbo.start,
-# behavior.start, and run.start; "*.stop" is turbo.stop, behavior.stop,
-# and run.stop.
+# "behavior.delete", and "run.start"; aborting, retrying, and halting are
+# set for its system or in [commands]. A verb key reaches every kind:
+# "*.start" is turbo.start, behavior.start, and run.start; "*.abort" is
+# behavior.abort and run.abort; "*.stop" is a device's stop only.
 
 [session]
 # Minutes without input before a level with no idle logout of its own is

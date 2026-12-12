@@ -128,8 +128,8 @@ pub enum Target {
     Interlock,
     /// One declared system that can run behaviors (Goal 7).
     System,
-    /// One behavior of the tool or of a system; for `behavior.stop`, its
-    /// owner (Goal 7).
+    /// One behavior of the tool or of a system; for an abort, a retry, or
+    /// a halt, its owner (Goals 7 and 11).
     Behavior,
     /// One recipe file (Goal 9).
     Recipe,
@@ -313,7 +313,23 @@ static SPECS: &[CommandSpec] = &[
         None,
         L::Service,
     ),
-    entry("behavior.stop", "Stop", Target::Behavior, None, L::Service),
+    // Goal 11 (D123): Abort runs `on_abort`, Retry answers a hold, and
+    // Halt is the Stop of Goal 7.
+    entry(
+        "behavior.abort",
+        "Abort",
+        Target::Behavior,
+        None,
+        L::Service,
+    ),
+    entry(
+        "behavior.retry",
+        "Retry",
+        Target::Behavior,
+        None,
+        L::Service,
+    ),
+    entry("behavior.halt", "Halt", Target::Behavior, None, L::Service),
     // A behavior is part of the tool's definition (D77).
     entry("behavior.save", "Save", Target::Behavior, None, L::Admin),
     entry(
@@ -327,10 +343,12 @@ static SPECS: &[CommandSpec] = &[
     // stay with the behavior, at Admin.
     entry("recipe.save", "Save", Target::Recipe, None, L::Process),
     entry("recipe.delete", "Delete", Target::Recipe, None, L::Process),
-    // The Run tab (Goal 10, D109): a start or stop of a behavior that is
-    // on the saved run screen, and saving that screen.
+    // The Run tab (Goal 10, D109): a start, an abort, or a retry of a
+    // behavior that is on the saved run screen, and saving that screen.
+    // There is no `run.halt` (D123).
     entry("run.start", "Start", Target::Behavior, None, L::Operator),
-    entry("run.stop", "Stop", Target::Behavior, None, L::Operator),
+    entry("run.abort", "Abort", Target::Behavior, None, L::Operator),
+    entry("run.retry", "Retry", Target::Behavior, None, L::Operator),
     entry("run_screen.save", "Save", Target::Tool, None, L::Admin),
 ];
 
@@ -345,8 +363,14 @@ pub const SYSTEM_SET_MANUAL: CommandId = CommandId("system.set_manual");
 pub const SYSTEM_SET_BEHAVIOR: CommandId = CommandId("system.set_behavior");
 /// `behavior.start`.
 pub const BEHAVIOR_START: CommandId = CommandId("behavior.start");
-/// `behavior.stop`: stops whatever its owner is running.
-pub const BEHAVIOR_STOP: CommandId = CommandId("behavior.stop");
+/// `behavior.abort` (Goal 11): runs the `on_abort` of whatever its owner
+/// is running.
+pub const BEHAVIOR_ABORT: CommandId = CommandId("behavior.abort");
+/// `behavior.retry` (Goal 11): answers its owner's hold.
+pub const BEHAVIOR_RETRY: CommandId = CommandId("behavior.retry");
+/// `behavior.halt` (Goal 11; was `behavior.stop`): ends whatever its
+/// owner is running where it is.
+pub const BEHAVIOR_HALT: CommandId = CommandId("behavior.halt");
 /// `behavior.save`. It never reaches the command queue: the gateway
 /// writes the file and hands the tree to the task (D77).
 pub const BEHAVIOR_SAVE: CommandId = CommandId("behavior.save");
@@ -364,8 +388,22 @@ pub const RECIPE_DELETE: CommandId = CommandId("recipe.delete");
 /// command the task gets is the same start; only the gateway tells them
 /// apart.
 pub const RUN_START: CommandId = CommandId("run.start");
-/// `run.stop`: the Stop of a running behavior that is on the run screen.
-pub const RUN_STOP: CommandId = CommandId("run.stop");
+/// `run.abort` (Goal 11): `behavior.abort` of a behavior that is on the
+/// run screen.
+pub const RUN_ABORT: CommandId = CommandId("run.abort");
+/// `run.retry` (Goal 11): `behavior.retry` of a behavior that is on the
+/// run screen.
+pub const RUN_RETRY: CommandId = CommandId("run.retry");
+
+/// Ids an older `access.toml` may name that are gone, each with the ids
+/// that replace it (Goal 11, D123).
+pub const RENAMED: [(&str, &[&str]); 2] = [
+    (
+        "behavior.stop",
+        &["behavior.abort", "behavior.retry", "behavior.halt"],
+    ),
+    ("run.stop", &["run.abort", "run.retry"]),
+];
 /// `run_screen.save`. It never reaches the command queue: the gateway
 /// checks the screen and writes `run.json`.
 pub const RUN_SCREEN_SAVE: CommandId = CommandId("run_screen.save");
@@ -478,11 +516,10 @@ pub fn id_of(command: &Command, description: &IoDescription) -> Option<CommandId
                     .behaviors
                     .get(usize::from(behavior.0))
                     .map(|_| BEHAVIOR_START),
-                // These do not look at the behavior. Abort and Retry share
-                // Halt's id, at Service, until step 11.9 gives each its own.
-                BehaviorAction::Abort | BehaviorAction::Retry | BehaviorAction::Halt => {
-                    Some(BEHAVIOR_STOP)
-                }
+                // These do not look at the behavior.
+                BehaviorAction::Abort => Some(BEHAVIOR_ABORT),
+                BehaviorAction::Retry => Some(BEHAVIOR_RETRY),
+                BehaviorAction::Halt => Some(BEHAVIOR_HALT),
             }
         }
     }
@@ -524,7 +561,8 @@ mod tests {
                 Target::Device(k) => assert_eq!(Some(kind), CommandSpec::kind_name(k)),
                 Target::Interlock => assert_eq!(kind, "interlock"),
                 Target::System => assert_eq!(kind, "system"),
-                // `run.start` and `run.stop` are the Run tab's (D109).
+                // `run.start`, `run.abort`, and `run.retry` are the Run
+                // tab's (D109, D123).
                 Target::Behavior => assert!(["behavior", "run"].contains(&kind), "{}", s.id),
                 Target::Recipe => assert_eq!(kind, "recipe"),
             }
@@ -688,6 +726,8 @@ mod tests {
                     tree: crate::behavior::Tree::build(vc_bt::Spec::Success).unwrap(),
                     params: Vec::new(),
                     passes: None,
+                    interruptible: true,
+                    has_on_abort: false,
                 })
                 .collect(),
         };
@@ -710,12 +750,14 @@ mod tests {
             action,
             recipe: None,
         };
-        use BehaviorAction::{Halt, Start};
+        use BehaviorAction::{Abort, Halt, Retry, Start};
         assert_eq!(id(run(Owner::Tool, 0, Start)), Some("behavior.start"));
         assert_eq!(id(run(Owner::Tool, 1, Start)), None, "no such behavior");
         assert_eq!(id(run(Owner::System(1), 1, Start)), Some("behavior.start"));
         assert_eq!(id(run(Owner::System(0), 0, Start)), None);
-        assert_eq!(id(run(Owner::System(1), 99, Halt)), Some("behavior.stop"));
+        assert_eq!(id(run(Owner::System(1), 99, Halt)), Some("behavior.halt"));
+        assert_eq!(id(run(Owner::System(1), 99, Abort)), Some("behavior.abort"));
+        assert_eq!(id(run(Owner::Tool, 99, Retry)), Some("behavior.retry"));
         assert_eq!(id(run(Owner::System(0), 0, Halt)), None);
     }
 

@@ -1856,6 +1856,18 @@ In `access.toml` they are set for a system or in `[commands]`, as stop
 was; a file that still names `behavior.stop` or `run.stop` stops
 startup and names the new ids, so that abort is never left at a level
 nobody chose.
+In the gateway (step 11.9): the gateway refuses what the task would,
+from the snapshot: an abort while aborting, of a behavior that cannot
+be interrupted, or of the tool while a system behavior it started
+cannot be; a retry when nothing is held, while `on_hold` runs, with no
+retries left, and while a trip of the run is lost, then with the
+interlock's reason. For that the snapshot gains `retry_blocked` (a
+cycle behind the task's own check) and `from_tool`, and a behavior's
+description `interruptible` and `has_on_abort`. A Halt from the Run
+tab is no `run` command: it is checked as `behavior.halt`. The log's
+`stopped` is now `halted`, with the cause `halt`; `held` carries the
+node where the child failed, why, the step from 1, `counted_ms`, and
+`retries_left`; `retried` carries `retry` and `max_retries`.
 
 **D124 (2026-12-11) — A basic throttle valve, on the MKS 153E's analog
 interface (Goal 11).** The descum case needs pressure control, and the

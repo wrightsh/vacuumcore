@@ -653,7 +653,7 @@ fn owner_title(description: &IoDescription, n: usize) -> String {
 
 /// The behavior owner `n` is running or last ran, and how it stands:
 /// `exercise: Running`, `exercise: Failed at Open v2: …`,
-/// `cycle: Stopped (stop)`; `—` when nothing has run.
+/// `cycle: Halted (halt)`; `—` when nothing has run.
 /// The recipe of a run, and the step it is in: `oxide_etch, step 2 of 3:
 /// Etch` (Goal 9). `None` for a run on no recipe.
 fn recipe_text(
@@ -692,8 +692,8 @@ fn run_text(description: &IoDescription, n: usize, status: &OwnerStatus) -> Stri
         RunStatus::Aborted => format!("{name}: Aborted"),
         RunStatus::Succeeded => format!("{name}: Succeeded"),
         RunStatus::Halted => match status.halted_by {
-            Some(cause) => format!("{name}: Stopped ({})", cause.text()),
-            None => format!("{name}: Stopped"),
+            Some(cause) => format!("{name}: Halted ({})", cause.text()),
+            None => format!("{name}: Halted"),
         },
         RunStatus::Failed => match status.failure {
             Some(failure) => {
@@ -2079,7 +2079,7 @@ mod tests {
         state_label(&h, "cycling");
         button(&h, "Stop behavior").click();
         settle(&mut h, |s| bench_status(s).run == RunStatus::Halted);
-        h.get_by_label("cycle: Stopped (stop)");
+        h.get_by_label("cycle: Halted (halt)");
 
         h.get_by_label("Manual mode").click();
         settle(&mut h, |s| bench_status(s).mode == Mode::Manual);

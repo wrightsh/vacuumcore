@@ -12,8 +12,8 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 use vc_api::behavior::Owner;
 use vc_api::registry::{
-    BEHAVIOR_DELETE, BEHAVIOR_SAVE, BEHAVIOR_START, BEHAVIOR_STOP, RUN_START, RUN_STOP,
-    SYSTEM_SET_BEHAVIOR, SYSTEM_SET_MANUAL,
+    BEHAVIOR_ABORT, BEHAVIOR_DELETE, BEHAVIOR_HALT, BEHAVIOR_RETRY, BEHAVIOR_SAVE, BEHAVIOR_START,
+    RUN_ABORT, RUN_RETRY, RUN_START, SYSTEM_SET_BEHAVIOR, SYSTEM_SET_MANUAL,
 };
 use vc_api::{CommandId, DeviceId, IoDescription, Level, registry::Target};
 
@@ -214,6 +214,25 @@ impl Parser<'_> {
                 Some(verb) => Ok(Key::Verb(verb)),
                 None => self.err(at, format!("unknown verb `{verb}` in \"{text}\"")),
             };
+        }
+        // An id Goal 11 replaced stops startup with what replaced it, so
+        // that abort is never left at a level nobody chose (D123).
+        if let Some((_, new)) = vc_api::registry::RENAMED
+            .iter()
+            .find(|(old, _)| *old == text)
+        {
+            let new: Vec<String> = new.iter().map(|id| format!("\"{id}\"")).collect();
+            let new = match new.split_last() {
+                Some((last, [one])) => format!("{one} and {last}"),
+                Some((last, rest)) if !rest.is_empty() => {
+                    format!("{}, and {last}", rest.join(", "))
+                }
+                _ => new.join(""),
+            };
+            return self.err(
+                at,
+                format!("\"{text}\" is no longer a command (Goal 11): set {new} in its place"),
+            );
         }
         match vc_api::spec(text) {
             Some(spec) => Ok(Key::Exact(spec.id)),
@@ -501,7 +520,13 @@ fn resolve(
     const OF_A_BEHAVIOR: [CommandId; 4] =
         [BEHAVIOR_START, BEHAVIOR_SAVE, BEHAVIOR_DELETE, RUN_START];
     for (o, owner) in description.owners.iter().enumerate() {
-        let mut at_owner = vec![BEHAVIOR_STOP, RUN_STOP];
+        let mut at_owner = vec![
+            BEHAVIOR_ABORT,
+            BEHAVIOR_RETRY,
+            BEHAVIOR_HALT,
+            RUN_ABORT,
+            RUN_RETRY,
+        ];
         at_owner.extend(OF_A_BEHAVIOR);
         if let Owner::System(_) = owner.owner {
             at_owner.extend([SYSTEM_SET_MANUAL, SYSTEM_SET_BEHAVIOR]);
