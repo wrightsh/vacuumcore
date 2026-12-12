@@ -377,16 +377,17 @@ fn a_lost_bus_fails_every_condition() {
 }
 
 /// An MFC interlocked on its valve: a flow is blocked, zero never is.
+/// The demo's trip on the oxygen MFC (Goal 11 step 11.4) gives way to
+/// an interlock on its valve alone.
 #[test]
 fn a_flow_of_zero_is_never_interlocked() {
-    let end_of_mfc_o2 = "deviation_ms = 1000\non_fault = \"zero\"\n\n[[device]]\nname = \"tmp\"";
-    assert!(DEMO_DEVICES.contains(end_of_mfc_o2));
-    let text = DEMO_DEVICES.replacen(
-        end_of_mfc_o2,
-        "deviation_ms = 1000\non_fault = \"zero\"\n\n[[device.interlock]]\n\
-         commands = [\"mfc.set_flow\"]\nrequire = [{ device = \"v_o2\", state = \"open\" }]\n\n\
-         [[device]]\nname = \"tmp\"",
-        1,
+    let start = DEMO_DEVICES.find("# Oxygen flows only").unwrap();
+    let end = start + DEMO_DEVICES[start..].find("[[device]]").unwrap();
+    let text = format!(
+        "{}[[device.interlock]]\ncommands = [\"mfc.set_flow\"]\n\
+         require = [{{ device = \"v_o2\", state = \"open\" }}]\n\n{}",
+        &DEMO_DEVICES[..start],
+        &DEMO_DEVICES[end..]
     );
     let mut r = rig_with(&text);
     let mfc = "chamber.mfc_o2";
@@ -833,6 +834,117 @@ fn a_trip_and_a_hold_are_each_reported_once() {
     let trips = kinds.iter().filter(|k| matches!(k, EventKind::Trip { .. }));
     assert_eq!(trips.count(), 1, "{kinds:?}");
     assert_eq!(r.snap.events_lost, 0);
+}
+
+/// The demo's trips on RF and the gases (Goal 11 step 11.4): with both
+/// flows and RF on, a turbo fault sets both flows to zero and switches RF
+/// off, and neither comes back on when the turbo is reset.
+#[test]
+fn a_turbo_fault_switches_rf_and_the_gases_off() {
+    use vc_device::{MfcState, RfState, TurboState};
+    let mut r = rig();
+    for (signal, raw) in vc_config::DEMO_PUMPED {
+        r.force(signal, Some(raw));
+    }
+    r.steps(3);
+    let gases = ["chamber.mfc_ar", "chamber.mfc_o2"];
+    for name in gases.iter().chain(&["chamber.rf"]) {
+        assert_eq!(r.unmet(name), 0b1, "{name}: turbo stopped, gate closed");
+        assert_eq!(
+            r.snap.interlocks[r.id(name).index()].tripped,
+            0,
+            "{name}: at rest"
+        );
+    }
+    assert_eq!(r.one("chamber.rf", DeviceCommand::RfOn), INTERLOCKED);
+    assert_eq!(
+        r.one("chamber.mfc_ar", DeviceCommand::SetFlow(50.0)),
+        INTERLOCKED
+    );
+
+    assert_eq!(r.one("chamber.tmp", DeviceCommand::Start), Applied);
+    assert_eq!(r.one("chamber.v_gate", DeviceCommand::Open), Applied);
+    r.settle("chamber.v_gate", ValveState::Open);
+    let status = |r: &Rig, name: &str| r.snap.devices[r.id(name).index()];
+    assert!(
+        matches!(status(&r, "chamber.tmp"), DeviceStatus::TurboPump(p) if p.state == TurboState::AtSpeed)
+    );
+    for name in gases.iter().chain(&["chamber.rf"]) {
+        assert_eq!(r.unmet(name), 0, "{name}");
+    }
+    for valve in ["chamber.v_ar", "chamber.v_o2"] {
+        assert_eq!(r.one(valve, DeviceCommand::Open), Applied);
+        r.settle(valve, ValveState::Open);
+    }
+    let sent = r.send(&[
+        ("chamber.mfc_ar", DeviceCommand::SetFlow(100.0)),
+        ("chamber.mfc_o2", DeviceCommand::SetFlow(20.0)),
+        ("chamber.rf", DeviceCommand::SetPower(300.0)),
+    ]);
+    assert_eq!(sent, [Applied; 3]);
+    assert_eq!(r.one("chamber.rf", DeviceCommand::RfOn), Applied);
+    let controlling = |r: &Rig| {
+        gases.iter().all(|name| {
+            matches!(status(r, name), DeviceStatus::Mfc(m) if m.state == MfcState::Controlling)
+        })
+    };
+    for _ in 0..500 {
+        if controlling(&r) {
+            break;
+        }
+        r.steps(1);
+    }
+    for name in gases {
+        assert!(
+            matches!(status(&r, name), DeviceStatus::Mfc(m) if m.state == MfcState::Controlling),
+            "{name}: {:?}",
+            status(&r, name)
+        );
+    }
+    assert!(
+        matches!(status(&r, "chamber.rf"), DeviceStatus::RfGenerator(g) if g.state == RfState::On),
+        "{:?}",
+        status(&r, "chamber.rf")
+    );
+
+    // The turbo loses speed: it faults, and the trips follow.
+    r.force("di.ch7", Some(0));
+    r.steps(10);
+    assert!(status(&r, "chamber.tmp").is_fault());
+    for name in gases {
+        let DeviceStatus::Mfc(m) = status(&r, name) else {
+            panic!("not an MFC");
+        };
+        assert_eq!(
+            (m.state, m.setpoint, m.output),
+            (MfcState::Idle, 0.0, 0.0),
+            "{name}"
+        );
+        assert_eq!(r.snap.interlocks[r.id(name).index()].tripped, 1, "{name}");
+    }
+    assert!(
+        matches!(status(&r, "chamber.rf"), DeviceStatus::RfGenerator(g) if g.state == RfState::Off),
+        "{:?}",
+        status(&r, "chamber.rf")
+    );
+    assert_eq!(r.snap.interlocks[r.id("chamber.rf").index()].tripped, 1);
+    // Faults of their own would say the trip came too late.
+    for name in gases.iter().chain(&["chamber.rf"]) {
+        assert!(!status(&r, name).is_fault(), "{name}");
+    }
+
+    // Speed back and the turbo reset: nothing comes back on by itself.
+    r.force("di.ch7", Some(1));
+    assert_eq!(r.one("chamber.tmp", DeviceCommand::Reset), Applied);
+    assert_eq!(r.one("chamber.tmp", DeviceCommand::Start), Applied);
+    r.steps(20);
+    assert_eq!(r.unmet("chamber.rf"), 0);
+    assert!(
+        matches!(status(&r, "chamber.rf"), DeviceStatus::RfGenerator(g) if g.state == RfState::Off)
+    );
+    for name in gases {
+        assert!(matches!(status(&r, name), DeviceStatus::Mfc(m) if m.state == MfcState::Idle));
+    }
 }
 
 /// D95 and D68: whatever a file may have trip, a lost condition switches

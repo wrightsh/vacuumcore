@@ -1637,6 +1637,37 @@ mod tests {
         })
     }
 
+    /// The demo tool with its chamber pumped down: the simulator's inputs
+    /// held as [`vc_config::DEMO_PUMPED`] says.
+    fn demo_app_pumped() -> OperatorApp {
+        demo_app_forced(vc_config::DEMO_DEVICES, &vc_config::DEMO_PUMPED)
+    }
+
+    /// Start the turbo and open the gate valve, and wait for both, so the
+    /// trips on RF and the gases hold (Goal 11 step 11.4). The demo needs
+    /// [`vc_config::DEMO_PUMPED`]'s inputs held for this.
+    fn pump(h: &mut Harness<'static, OperatorApp>) {
+        let service = Session::login(vc_api::Level::Service);
+        let index = |h: &Harness<'static, OperatorApp>, name: &str| {
+            let devices = &h.state().gateway.description().devices;
+            devices.iter().position(|d| d.name == name).unwrap()
+        };
+        let (tmp, gate) = (index(h, "chamber.tmp"), index(h, "chamber.v_gate"));
+        for (n, command) in [(tmp, DeviceCommand::Start), (gate, DeviceCommand::Open)] {
+            let device = vc_api::DeviceId(u16::try_from(n).unwrap());
+            h.state_mut()
+                .gateway
+                .submit(&service, None, Command::Device { device, command })
+                .unwrap();
+        }
+        settle(h, |a| {
+            matches!(a.snapshot.devices[tmp], DeviceStatus::TurboPump(p)
+                if p.state == vc_device::TurboState::AtSpeed)
+                && matches!(a.snapshot.devices[gate], DeviceStatus::Valve(v)
+                    if v.state == ValveState::Open)
+        });
+    }
+
     /// The demo tool with `devices` as its device file.
     fn demo_app(devices: &str) -> OperatorApp {
         // The chamber held at 1 mTorr (3 V) and the foreline at 10 mTorr
@@ -1947,7 +1978,7 @@ mod tests {
     #[test]
     fn an_mfc_takes_a_setpoint_from_the_tray_and_settles() {
         for theme in ["dark", "light"] {
-            let mut a = demo_app(vc_config::DEMO_DEVICES);
+            let mut a = demo_app_pumped();
             a.select_theme(theme);
             let mut h = harness(a);
             let ar = h
@@ -1958,6 +1989,7 @@ mod tests {
                 .position(|d| d.name == "chamber.mfc_ar")
                 .unwrap();
             settle(&mut h, all_closed);
+            pump(&mut h);
             h.get_by_label("chamber.mfc_ar Idle").click();
             h.step();
             h.step();
@@ -2026,8 +2058,9 @@ mod tests {
 
     #[test]
     fn the_mfc_canvas_reading_is_a_setting_and_the_tray_keeps_both() {
-        let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
+        let mut h = harness(demo_app_pumped());
         settle(&mut h, all_closed);
+        pump(&mut h);
         assert_eq!(h.state().mfc_reading, MfcReading::FlowAndSetpoint);
         open_settings_at(&mut h, SettingsCategory::ManualCanvas);
         h.get_by_label("Flow only").click();
@@ -2091,10 +2124,11 @@ mod tests {
         use egui_kittest::kittest::NodeT;
         use vc_device::RfState;
         for theme in ["dark", "light"] {
-            let mut a = demo_app(vc_config::DEMO_DEVICES);
+            let mut a = demo_app_pumped();
             a.select_theme(theme);
             let mut h = harness(a);
             settle(&mut h, all_closed);
+            pump(&mut h);
             h.get_by_label("chamber.rf Off").click();
             h.step();
             h.step();
@@ -3777,17 +3811,13 @@ mod tests {
         recipes: &[(&str, &str)],
     ) -> Harness<'static, OperatorApp> {
         let chamber = process_chamber();
-        let mut a = demo_app_with(
-            devices,
-            &[("ai.ch1.value", 9830), ("ai.ch2.value", 13107)],
-            Some(&chamber),
-            recipes,
-        );
+        let mut a = demo_app_with(devices, &vc_config::DEMO_PUMPED, Some(&chamber), recipes);
         a.select_theme(theme);
         a.log_in(session);
         a.tab = Tab::Recipe;
         let mut h = harness(a);
         settle(&mut h, all_closed);
+        pump(&mut h);
         h
     }
 
@@ -4252,7 +4282,12 @@ mod tests {
     ) -> Harness<'static, OperatorApp> {
         let mut a = demo_app_with(
             vc_config::DEMO_DEVICES,
-            &[("ai.ch1.value", 3277), ("ai.ch2.value", 13107)],
+            &[
+                ("ai.ch1.value", 3277),
+                ("ai.ch2.value", 13107),
+                ("di.ch7", 1),
+                ("di.ch8", 0),
+            ],
             None,
             recipes,
         );
@@ -4260,6 +4295,7 @@ mod tests {
         a.log_in(session);
         let mut h = harness(a);
         settle(&mut h, all_closed);
+        pump(&mut h);
         open_behaviors(&mut h, "Chamber");
         h
     }

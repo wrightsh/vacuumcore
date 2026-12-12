@@ -2113,7 +2113,7 @@ mod tests {
         assert_eq!(devices.devices[o2].full_name(), "chamber.v_o2");
         settle(&mut h, |s| {
             matches!(s.devices[h2], vc_api::DeviceStatus::Valve(v) if v.state == vc_device::ValveState::Closed)
-                && s.interlocks.iter().all(|i| i.unmet == 0)
+                && s.interlocks[o2].unmet == 0
         });
         h.state_mut().panel.device_command(
             DeviceId(u16::try_from(h2).unwrap()),
@@ -2121,11 +2121,11 @@ mod tests {
         );
         settle(&mut h, |s| s.interlocks[o2].unmet == 1);
         h.get_by_label("not met: H2 valve must be closed");
-        // Eight devices can be overridden: the roughing and gate valves,
-        // oxygen third, hydrogen, the turbo, the foreline valve, and the
-        // load lock's vent and roughing valves.
+        // Eleven devices can be overridden: the roughing and gate valves,
+        // oxygen third, hydrogen, both MFCs, the turbo, RF, the foreline
+        // valve, and the load lock's vent and roughing valves.
         let overrides: Vec<_> = h.get_all_by_label("Override").collect();
-        assert_eq!(overrides.len(), 8);
+        assert_eq!(overrides.len(), 11);
         overrides[2].click();
         drop(overrides);
         h.step();

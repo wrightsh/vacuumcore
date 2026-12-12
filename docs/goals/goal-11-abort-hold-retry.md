@@ -1,6 +1,6 @@
 # Goal 11 — Abort, hold, and retry
 
-Status: current; steps 11.1 to 11.3 done. Written 2026-12-11 (D115 to D124) from
+Status: current; steps 11.1 to 11.4 done. Written 2026-12-11 (D115 to D124) from
 four use cases the user described, and from the roadmap's notes on what
 Stop leaves running (2026-12-02, 2026-12-05) and on what a step's time
 counts (2026-12-02). The design was gone through with the user the same
@@ -523,10 +523,27 @@ and pin-out sheet (clean-room rule).
   inputs are the MFC's. On the real bus: the bench check passed with no
   bus loss (250 mTorr read 249.5), and the user commanded the valve
   from the Manual tab (`docs/target-setup.md`).
-- [ ] **11.4 Trips for RF and the gases** in the demo tool's device
+- [x] **11.4 Trips for RF and the gases** in the demo tool's device
   file.
   *Check:* with RF and gas on in Manual, a turbo fault switches both
   off.
+  *Result (2026-12-11):* one interlock each on `rf` (`rf.on`, sends
+  `rf.off`) and on both MFCs (`mfc.set_flow`, sends it at zero),
+  requiring `tmp` `at_speed` and `v_gate` `open`. They block as well
+  as trip: RF and the gases can no longer be switched on in a chamber
+  that is not pumped. `a_turbo_fault_switches_rf_and_the_gases_off`
+  (`crates/vc-rt/tests/interlocks.rs`) is the check: with both flows
+  controlling and RF on, the turbo losing speed faults it, both flows
+  go to zero and RF off within ten cycles, none of the three faults,
+  and none comes back on when the turbo is reset and started again.
+  The tests that switched RF or a gas on in an unpumped demo chamber
+  now start the turbo and open the gate first, on simulator inputs
+  that stand the chamber pumped down (`vc_config::DEMO_PUMPED`: the
+  gauges low, the turbo reporting at speed). The tests that run the
+  demo's own `pump_down` keep the simulator's real pump-down. The user
+  checked it on the demo the same day: refused before pumping down,
+  tripped by stopping the turbo or closing the gate valve, and nothing
+  back on by itself.
 - [ ] **11.5 `vc-bt`:** `all`, `hold`, the counting `wait`.
   *Check:* the engine's tests, `no_alloc` included.
 - [ ] **11.6 Behavior files:** `on_abort`, the owner's default, `hold`,

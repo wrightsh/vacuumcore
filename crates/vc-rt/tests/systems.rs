@@ -223,6 +223,13 @@ fn demo() -> Rig {
     )
 }
 
+/// [`demo`], with the chamber pumped down (see [`Rig::pump`]).
+fn demo_pumped() -> Rig {
+    let mut r = demo();
+    r.pump();
+    r
+}
+
 /// The two-system fixture's own files: the tool's and both systems'.
 fn two_systems() -> Rig {
     rig_files(TWO_SYSTEM_BEHAVIORS[1].1, Some(TWO_SYSTEM_BEHAVIORS[0].1))
@@ -331,6 +338,24 @@ impl Rig {
             recipe: None,
         };
         self.command(command)
+    }
+
+    /// The demo chamber pumped down with the turbo at speed and the gate
+    /// valve open, from the inputs of [`vc_config::DEMO_PUMPED`] and in
+    /// Manual, so the trips on RF and the gases hold (Goal 11 step 11.4).
+    fn pump(&mut self) {
+        for (signal, raw) in vc_config::DEMO_PUMPED {
+            self.force(signal, Some(raw));
+        }
+        self.steps(3);
+        assert_eq!(self.device("chamber.tmp", DeviceCommand::Start), Applied);
+        assert_eq!(self.device("chamber.v_gate", DeviceCommand::Open), Applied);
+        self.settle("chamber.v_gate", ValveState::Open);
+        let DeviceStatus::TurboPump(turbo) = self.snap.devices[self.id("chamber.tmp").index()]
+        else {
+            panic!("a turbo pump");
+        };
+        assert_eq!(turbo.state, TurboState::AtSpeed);
     }
 
     /// Every system to Behavior.
@@ -617,7 +642,7 @@ fn a_behavior_sets_the_state_and_starting_one_does_not_change_it() {
 
 #[test]
 fn stop_leaves_devices_as_they_are_and_the_state_unknown() {
-    let mut r = demo();
+    let mut r = demo_pumped();
     r.behavior_mode();
     assert_eq!(r.start("chamber", "argon_oxygen"), Applied);
     // Until the valves are open and the flows are asked for.
@@ -718,7 +743,7 @@ fn with_no_until_a_command_node_succeeds_on_its_second_tick() {
 
 #[test]
 fn both_flows_are_set_in_one_cycle_and_both_must_be_controlling() {
-    let mut r = demo();
+    let mut r = demo_pumped();
     r.behavior_mode();
     assert_eq!(r.start("chamber", "argon_oxygen"), Applied);
     let setpoint = |r: &Rig, name: &str| match r.snap.devices[r.id(name).index()] {
@@ -2247,9 +2272,11 @@ const RECIPE_CHAMBER: &str = r#"{
   ]
 }"#;
 
-/// The demo tool with [`RECIPE_CHAMBER`], the chamber in Behavior.
+/// The demo tool with [`RECIPE_CHAMBER`], the chamber pumped down (see
+/// [`Rig::pump`]) and in Behavior.
 fn recipes() -> Rig {
     let mut r = rig_devices(DEMO_DEVICES, RECIPE_CHAMBER, &[DEMO_BEHAVIORS[2]], None);
+    r.pump();
     assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
     r
 }
@@ -2536,6 +2563,7 @@ fn tool_recipes() -> Rig {
         &[DEMO_BEHAVIORS[2]],
         Some(RECIPE_TOOL),
     );
+    r.pump();
     assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
     r
 }
@@ -2637,7 +2665,7 @@ fn stopping_the_tool_during_a_step_stops_the_recipe_run() {
 /// the snapshot; the demo has every kind that has readings.
 #[test]
 fn every_reading_of_the_demo_is_listed_and_read() {
-    let mut r = demo();
+    let mut r = demo_pumped();
     r.device(&r.full_name("mfc_ar"), DeviceCommand::SetFlow(50.0));
     // A throttle valve has a set point only once it is given one.
     r.device(&r.full_name("apc"), DeviceCommand::SetPressure(500.0));
