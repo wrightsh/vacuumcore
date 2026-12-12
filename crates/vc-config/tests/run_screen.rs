@@ -90,6 +90,8 @@ fn the_demo_screen_loads_with_no_marks() {
                 behavior: "tool.run_recipe".into(),
                 text: Some("Clean".into()),
                 confirm: false,
+                confirm_abort: false,
+                confirm_retry: false,
             },
             recipe: "descum".into(),
             asked: AskedPlace::Prompt,
@@ -112,6 +114,24 @@ fn a_screen_is_written_as_it_was_read() {
         b.confirm = true;
     }
     assert_eq!(parse_run_screen(&confirmed.to_json()).unwrap(), confirmed);
+    // Each of Start, Abort, and Retry asks first on its own flag
+    // (Goal 11, step 11.10).
+    if let ObjectKind::Button(b) = &mut confirmed.objects[1].kind {
+        b.confirm_abort = true;
+    }
+    if let ObjectKind::Button(b) = &mut confirmed.objects[2].kind {
+        b.confirm_retry = true;
+    }
+    let text = confirmed.to_json();
+    assert!(text.contains("\"confirm_abort\": true"), "{text}");
+    assert!(text.contains("\"confirm_retry\": true"), "{text}");
+    assert_eq!(parse_run_screen(&text).unwrap(), confirmed);
+    assert_eq!(
+        refused(&one(
+            r#"{ "type": "button", "at": [0, 0], "size": [3, 2], "behavior": "tool.prepare", "confirm_retry": "yes" }"#
+        )),
+        "object 1 (button): `confirm_retry` must be true or false"
+    );
     assert_eq!(
         parse_run_screen(&RunScreen::default().to_json()).unwrap(),
         RunScreen::default()
@@ -126,7 +146,7 @@ fn unknown_keys_are_refused() {
     );
     assert_eq!(
         refused(&one(
-            r#"{ "type": "button", "at": [0, 0], "size": [3, 1], "behavior": "tool.prepare", "recipe": "descum" }"#
+            r#"{ "type": "button", "at": [0, 0], "size": [3, 2], "behavior": "tool.prepare", "recipe": "descum" }"#
         )),
         "object 1 (button): `recipe`: unknown key for a button"
     );
@@ -159,28 +179,28 @@ fn wrong_shapes_are_refused() {
             "object 1: `type` \"lamp\" is not one of button, recipe_button, recipe_select, variables, status",
         ),
         (
-            &one(r#"{ "type": "button", "size": [3, 1], "behavior": "tool.prepare" }"#),
+            &one(r#"{ "type": "button", "size": [3, 2], "behavior": "tool.prepare" }"#),
             "object 1 (button): `at` is missing",
         ),
         (
             &one(
-                r#"{ "type": "button", "at": [0, -1], "size": [3, 1], "behavior": "tool.prepare" }"#,
+                r#"{ "type": "button", "at": [0, -1], "size": [3, 2], "behavior": "tool.prepare" }"#,
             ),
             "object 1 (button): `at` must be `[column, row]`",
         ),
         (
-            &one(r#"{ "type": "button", "at": [0, 0], "size": [3, 1], "behavior": "prepare" }"#),
+            &one(r#"{ "type": "button", "at": [0, 0], "size": [3, 2], "behavior": "prepare" }"#),
             "object 1 (button): `behavior` \"prepare\" must be `owner.behavior`, such as \"tool.prepare\"",
         ),
         (
             &one(
-                r#"{ "type": "button", "at": [0, 0], "size": [3, 1], "behavior": "tool.prepare", "text": " " }"#,
+                r#"{ "type": "button", "at": [0, 0], "size": [3, 2], "behavior": "tool.prepare", "text": " " }"#,
             ),
             "object 1 (button): `text` is empty",
         ),
         (
             &one(
-                r#"{ "type": "recipe_button", "at": [0, 0], "size": [3, 1], "behavior": "tool.run_recipe" }"#,
+                r#"{ "type": "recipe_button", "at": [0, 0], "size": [3, 2], "behavior": "tool.run_recipe" }"#,
             ),
             "object 1 (recipe_button): `recipe` is missing; name the recipe it starts",
         ),
@@ -220,19 +240,19 @@ fn wrong_shapes_are_refused() {
 fn an_object_outside_the_grid_is_refused() {
     assert_eq!(
         refused(&one(
-            r#"{ "type": "button", "at": [18, 0], "size": [3, 1], "behavior": "tool.prepare" }"#
+            r#"{ "type": "button", "at": [18, 0], "size": [3, 2], "behavior": "tool.prepare" }"#
         )),
         "object 1 (button): outside the grid of 20 × 10 cells"
     );
     assert_eq!(
         refused(&one(
-            r#"{ "type": "button", "at": [0, 10], "size": [3, 1], "behavior": "tool.prepare" }"#
+            r#"{ "type": "button", "at": [0, 10], "size": [3, 2], "behavior": "tool.prepare" }"#
         )),
         "object 1 (button): outside the grid of 20 × 10 cells"
     );
     // Touching the last cell is inside.
     parse_run_screen(&one(
-        r#"{ "type": "button", "at": [17, 9], "size": [3, 1], "behavior": "tool.prepare" }"#,
+        r#"{ "type": "button", "at": [17, 8], "size": [3, 2], "behavior": "tool.prepare" }"#,
     ))
     .unwrap();
 }
@@ -242,19 +262,19 @@ fn an_object_below_its_minimum_is_refused() {
     let cases = [
         (
             r#"{ "type": "button", "at": [0, 0], "size": [2, 1], "behavior": "tool.prepare" }"#,
-            "button's 3 × 1",
+            "button's 3 × 2",
         ),
         (
             r#"{ "type": "recipe_button", "at": [0, 0], "size": [3, 2], "behavior": "tool.run_recipe", "recipe": "descum", "asked": "table" }"#,
-            "recipe button's 8 × 3",
+            "recipe button's 8 × 4",
         ),
         (
             r#"{ "type": "recipe_select", "at": [0, 0], "size": [8, 1], "behavior": "tool.run_recipe" }"#,
-            "recipe selector's 5 × 2",
+            "recipe selector's 5 × 4",
         ),
         (
             r#"{ "type": "recipe_select", "at": [0, 0], "size": [15, 3], "behavior": "tool.run_recipe", "asked": "table" }"#,
-            "recipe selector's 16 × 3",
+            "recipe selector's 16 × 4",
         ),
         (
             r#"{ "type": "variables", "at": [0, 0], "size": [9, 2], "rows": [
@@ -280,8 +300,8 @@ fn an_object_below_its_minimum_is_refused() {
 fn objects_that_overlap_are_refused() {
     let text = r#"{ "grid": [20, 10], "objects": [
         { "type": "status", "at": [0, 0], "size": [8, 2], "owner": "tool" },
-        { "type": "button", "at": [4, 4], "size": [3, 1], "behavior": "tool.prepare" },
-        { "type": "button", "at": [7, 1], "size": [3, 1], "behavior": "tool.shut_down" } ] }"#;
+        { "type": "button", "at": [4, 4], "size": [3, 2], "behavior": "tool.prepare" },
+        { "type": "button", "at": [7, 1], "size": [3, 2], "behavior": "tool.shut_down" } ] }"#;
     assert_eq!(
         refused(text),
         "object 3 (button): overlaps object 1 (status line)"
@@ -308,7 +328,7 @@ fn a_place_is_checked_without_the_object_itself() {
     // A new object where Prepare is.
     let new = RunObject {
         at: [2, 2],
-        size: [3, 1],
+        size: [3, 2],
         kind: prepare.kind.clone(),
     };
     assert_eq!(
@@ -320,18 +340,18 @@ fn a_place_is_checked_without_the_object_itself() {
 #[test]
 fn an_object_whose_names_have_gone_is_marked() {
     assert_eq!(
-        marks(r#"{ "type": "button", "at": [0, 0], "size": [3, 1], "behavior": "tool.purge" }"#),
+        marks(r#"{ "type": "button", "at": [0, 0], "size": [3, 2], "behavior": "tool.purge" }"#),
         vec![("there is no behavior `tool.purge`".into(), false)]
     );
     assert_eq!(
         marks(
-            r#"{ "type": "recipe_button", "at": [0, 0], "size": [3, 1], "behavior": "tool.run_recipe", "recipe": "nitride" }"#
+            r#"{ "type": "recipe_button", "at": [0, 0], "size": [3, 2], "behavior": "tool.run_recipe", "recipe": "nitride" }"#
         ),
         vec![("there is no recipe `nitride`".into(), false)]
     );
     assert_eq!(
         marks(
-            r#"{ "type": "recipe_button", "at": [0, 0], "size": [3, 1], "behavior": "tool.run_recipe", "recipe": "broken" }"#
+            r#"{ "type": "recipe_button", "at": [0, 0], "size": [3, 2], "behavior": "tool.run_recipe", "recipe": "broken" }"#
         ),
         vec![("step 1 (Etch): time is missing".into(), false)]
     );
@@ -356,7 +376,7 @@ fn an_object_whose_names_have_gone_is_marked() {
 fn a_button_on_the_wrong_kind_of_behavior_refuses_a_save() {
     assert_eq!(
         marks(
-            r#"{ "type": "button", "at": [0, 0], "size": [3, 1], "behavior": "tool.run_recipe" }"#
+            r#"{ "type": "button", "at": [0, 0], "size": [3, 2], "behavior": "tool.run_recipe" }"#
         ),
         vec![(
             "`tool.run_recipe` runs a recipe; use a recipe button or a recipe selector".into(),
@@ -365,13 +385,13 @@ fn a_button_on_the_wrong_kind_of_behavior_refuses_a_save() {
     );
     assert_eq!(
         marks(
-            r#"{ "type": "recipe_select", "at": [0, 0], "size": [8, 2], "behavior": "tool.prepare" }"#
+            r#"{ "type": "recipe_select", "at": [0, 0], "size": [8, 4], "behavior": "tool.prepare" }"#
         ),
         vec![("`tool.prepare` takes no recipe".into(), true)]
     );
     assert_eq!(
         marks(
-            r#"{ "type": "recipe_button", "at": [0, 0], "size": [3, 1], "behavior": "chamber.vent", "recipe": "descum" }"#
+            r#"{ "type": "recipe_button", "at": [0, 0], "size": [3, 2], "behavior": "chamber.vent", "recipe": "descum" }"#
         ),
         vec![("`chamber.vent` takes no recipe".into(), true)]
     );

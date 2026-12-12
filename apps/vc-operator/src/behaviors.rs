@@ -128,6 +128,12 @@ impl From<Command> for Asked {
 }
 
 impl Behaviors {
+    /// The draft being edited, for the screen tests.
+    #[cfg(test)]
+    pub(crate) fn draft(&self) -> Option<&Draft> {
+        self.draft.as_ref()
+    }
+
     /// A draft is open.
     pub fn editing(&self) -> bool {
         self.draft.is_some()
@@ -189,6 +195,92 @@ impl Behaviors {
         });
         if let Some(confirmed) = self.confirm_window(ui.ctx(), theme) {
             asked = Some(confirmed);
+        }
+        asked
+    }
+
+    /// The Manual tab's panel while no device is selected: system `o`'s
+    /// title, its mode switch and state, Start, Abort, Retry, and Halt
+    /// of the behavior picked, what it runs, and the list of its
+    /// behaviors to pick
+    /// from. The pick is the Behaviors tab's, and a start on a recipe
+    /// opens the same picker.
+    pub fn system_panel(
+        &mut self,
+        ui: &mut Ui,
+        gateway: &Gateway,
+        session: &Session,
+        theme: &Theme,
+        o: usize,
+    ) -> Option<Asked> {
+        let description = gateway.description();
+        let snapshot = gateway.snapshot();
+        self.follow(description, snapshot);
+        let owner = description.owners.get(o)?;
+        let status = snapshot.owners.get(o).copied().unwrap_or_default();
+        let mut asked = None;
+        let mut pick = false;
+        let index = self.shown.get(o).map_or(0, |s| s.behavior);
+        let id = BehaviorId(u8::try_from(index).unwrap_or(u8::MAX));
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.heading(owner_title(description, owner));
+            if let Owner::System(system) = owner.owner {
+                asked = mode_switch(ui, gateway, session, system, status.mode).map(Asked::from);
+            }
+            let state = status
+                .state
+                .and_then(|s| owner.states.get(usize::from(s.0)))
+                .map_or("unknown", String::as_str);
+            ui.label(format!("State: {state}"));
+            ui.add_space(theme.space.m);
+            if let Some(behavior) = owner.behaviors.get(index) {
+                let target = recipe_target(description, owner, behavior).is_some();
+                ui.horizontal_wrapped(|ui| {
+                    let (a, p) = run_buttons(ui, gateway, session, owner.owner, id, target, false);
+                    asked = asked.take().or(a);
+                    pick = p;
+                });
+            }
+            // What it runs or ran last: the recipe and step, why it is
+            // held, aborting, or ended, in its run's colour.
+            run_line(ui, gateway, theme, o);
+            ui.add_space(theme.space.m);
+            ui.label(RichText::new("Behaviors").strong());
+            if owner.behaviors.is_empty() {
+                ui.label(
+                    RichText::new("None in its behavior file.").color(theme.color.text.secondary),
+                );
+            }
+            for (n, behavior) in owner.behaviors.iter().enumerate() {
+                let run = run_of(&status, n);
+                if list_row(ui, theme, &behavior.name, run, index == n)
+                    && index != n
+                    && let Some(shown) = self.shown.get_mut(o)
+                {
+                    shown.behavior = n;
+                    shown.node = None;
+                    shown.view.fit = true;
+                }
+            }
+        });
+        if pick {
+            self.picking = Some((o, index));
+        }
+        if self.picking == Some((o, index))
+            && let Some(behavior) = owner.behaviors.get(index)
+            && let Some(target) = recipe_target(description, owner, behavior)
+            && let Some(chosen) = self.recipe_picker(
+                ui.ctx(),
+                gateway,
+                session,
+                theme,
+                owner.owner,
+                id,
+                behavior,
+                &target,
+            )
+        {
+            asked = Some(chosen);
         }
         asked
     }
@@ -529,6 +621,11 @@ impl Behaviors {
                     text.push_str(&format!(" · {step}"));
                 }
             }
+            if live
+                && let Some(detail) = vc_gateway::log::run_detail(description, behavior, &status)
+            {
+                text.push_str(&format!(": {detail}"));
+            }
             ui.label(RichText::new(text).color(run_color(run, theme)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Fit").clicked() {
@@ -548,37 +645,18 @@ impl Behaviors {
                 {
                     edit = true;
                 }
-                for (label, action) in [
-                    ("Stop", BehaviorAction::Halt),
-                    ("Start", BehaviorAction::Start),
-                ] {
-                    // A start on a recipe is checked as if it had one; the
-                    // list then checks each recipe.
-                    let on_recipe = action == BehaviorAction::Start && recipe_target.is_some();
-                    let command = Command::Behavior {
-                        owner: owner.owner,
-                        behavior: id,
-                        action,
-                        recipe: None,
-                    };
-                    let check = if on_recipe {
-                        gateway.check_start_on_recipe(session, owner.owner, id)
-                    } else {
-                        gateway.check(session, Some(vc_gateway::Tab::Behaviors), &command)
-                    };
-                    let response = ui
-                        .add_enabled(check.is_ok(), Button::new(label))
-                        .on_disabled_hover_text(
-                            check.err().map(|d| d.to_string()).unwrap_or_default(),
-                        );
-                    if response.clicked() {
-                        if on_recipe {
-                            pick = true;
-                        } else {
-                            asked = Some(Asked::Command(command));
-                        }
-                    }
-                }
+                // Right to left: Start, Abort, Retry, Halt on screen.
+                let (a, p) = run_buttons(
+                    ui,
+                    gateway,
+                    session,
+                    owner.owner,
+                    id,
+                    recipe_target.is_some(),
+                    true,
+                );
+                asked = asked.take().or(a);
+                pick |= p;
             });
         });
         if edit {
@@ -737,24 +815,19 @@ impl Behaviors {
                     self.owner = n;
                 }
                 let run = snapshot.owners.get(n).map_or(RunStatus::Idle, |s| s.run);
-                let mark = match run {
-                    RunStatus::Running => Some((NodeStatus::Running, "running")),
-                    RunStatus::Failed => Some((NodeStatus::Failure, "failed")),
+                let word = match run {
+                    RunStatus::Running => Some("running"),
+                    RunStatus::Held => Some("held"),
+                    RunStatus::Aborting => Some("aborting"),
+                    RunStatus::Failed => Some("failed"),
                     _ => None,
                 };
-                if let Some((status, word)) = mark {
+                if let Some(word) = word {
                     let size = Vec2::splat(theme.font.small);
                     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
                     let label = format!("{title} {word}");
                     response.widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, &label));
-                    paint_mark(
-                        ui.painter(),
-                        rect.center(),
-                        rect.width() / 2.0,
-                        status,
-                        theme,
-                        1.0,
-                    );
+                    paint_run_mark(ui.painter(), rect.center(), rect.width() / 2.0, run, theme);
                 }
             }
         });
@@ -1017,6 +1090,12 @@ pub fn run_summary(gateway: &Gateway, o: usize) -> Option<RunSummary> {
             text.push_str(&format!(" · {progress}"));
         }
     }
+    // Why it is held and what is left, or why it aborts or ended
+    // (Goal 11).
+    let description = gateway.description();
+    if let Some(detail) = vc_gateway::log::run_detail(description, behavior, status) {
+        text.push_str(&format!(": {detail}"));
+    }
     Some(RunSummary {
         title: title.to_owned(),
         text,
@@ -1078,9 +1157,22 @@ fn draft_file(library: &vc_gateway::Library, draft: &Draft) -> FileDef {
 struct DrawNode {
     text: NodeText,
     children: Vec<usize>,
+    /// Where it goes beside the others (Goal 11).
+    place: Placed,
     status: NodeStatus,
     /// Why the draft cannot be saved, on the node it is about.
     problem: Option<String>,
+}
+
+/// Where a node goes, other than under its parent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Placed {
+    #[default]
+    UnderParent,
+    /// A `hold`'s `on_hold`: on its hold's row, to the right.
+    BesideHold,
+    /// The root of `on_abort`: under the whole root tree.
+    AbortRoot,
 }
 
 /// A saved behavior's boxes, with their statuses when they are live.
@@ -1089,14 +1181,22 @@ fn saved_nodes(
     behavior: &BehaviorDescription,
     statuses: Option<&OwnerStatus>,
 ) -> Vec<DrawNode> {
-    (0..behavior.tree.len())
+    let tree = &behavior.tree;
+    let on_holds: Vec<usize> = (0..tree.len())
+        .filter_map(|n| tree.hold_parts(node_id(n)).map(|(_, h)| h.index()))
+        .collect();
+    let on_abort = tree.on_abort().map(|n| n.index());
+    (0..tree.len())
         .map(|n| DrawNode {
             text: node_text(description, behavior, n),
-            children: behavior
-                .tree
-                .children(node_id(n))
-                .map(|c| c.index())
-                .collect(),
+            children: tree.children(node_id(n)).map(|c| c.index()).collect(),
+            place: if on_holds.contains(&n) {
+                Placed::BesideHold
+            } else if on_abort == Some(n) {
+                Placed::AbortRoot
+            } else {
+                Placed::UnderParent
+            },
             status: statuses.map_or(NodeStatus::Idle, |s| {
                 s.nodes.get(n).copied().unwrap_or_default()
             }),
@@ -1107,31 +1207,35 @@ fn saved_nodes(
 
 /// A draft's boxes, as written, with its problem on its node.
 fn draft_nodes(draft: &Draft, problem: Option<&DraftProblem>) -> Vec<DrawNode> {
-    let root = &draft.content().behavior.root;
-    let paths = editor::paths(root);
+    let behavior = &draft.content().behavior;
+    let paths = editor::paths(behavior);
     let on = problem.and_then(|p| {
         let at = p.at.as_ref()?;
         let ours = p.owner.as_deref() == Some(draft.owner_name.as_str())
-            && at.behavior.as_deref() == Some(draft.content().behavior.name.as_str());
+            && at.behavior.as_deref() == Some(behavior.name.as_str());
         let path = at.node.as_ref().filter(|_| ours)?;
-        let n = paths
-            .iter()
-            .position(|p| vc_config::NodePath::in_root(p) == *path)?;
+        let n = paths.iter().position(|p| p == path)?;
         Some((n, at.to_string()))
     });
     paths
         .iter()
         .enumerate()
         .filter_map(|(n, path)| {
-            let node = editor::node_at(root, path)?;
+            let node = editor::node_at(behavior, path)?;
             let (title, lines) = editor::written_text(node);
-            let children = (0..node.children.as_ref().map_or(0, Vec::len))
-                .filter_map(|c| {
+            let children = editor::parts(node)
+                .into_iter()
+                .filter_map(|(step, _)| {
                     let mut child = path.clone();
-                    child.push(c);
+                    child.steps.push(step);
                     paths.iter().position(|p| *p == child)
                 })
                 .collect();
+            let place = match path.steps.last() {
+                Some(vc_config::PathStep::OnHold) => Placed::BesideHold,
+                None if path.on_abort => Placed::AbortRoot,
+                _ => Placed::UnderParent,
+            };
             let kind = KINDS
                 .iter()
                 .find(|k| **k == node.kind)
@@ -1145,6 +1249,7 @@ fn draft_nodes(draft: &Draft, problem: Option<&DraftProblem>) -> Vec<DrawNode> {
                     lines,
                 },
                 children,
+                place,
                 status: NodeStatus::Idle,
                 problem: on
                     .as_ref()
@@ -1187,8 +1292,10 @@ fn draw_tree(
         .map(|n| n.text.height(theme) + n.problem.as_ref().map_or(0.0, |_| theme.font.small * LINE))
         .collect();
     let children: Vec<Vec<usize>> = nodes.iter().map(|n| n.children.clone()).collect();
-    let boxes = layout(
+    let places: Vec<Placed> = nodes.iter().map(|n| n.place).collect();
+    let boxes = arrange(
         &children,
+        &places,
         &heights,
         theme.size.behavior_node,
         theme.size.behavior_gap,
@@ -1224,15 +1331,48 @@ fn draw_tree(
     let to_screen =
         |r: Rect| Rect::from_min_size(rect.min + offset + r.min.to_vec2() * zoom, r.size() * zoom);
 
-    // Links first, under the boxes.
+    // Links first, under the boxes. An on_hold hangs from its hold's
+    // side on a dashed line; on_abort has a caption above it (Goal 11).
     let link = Stroke::new(theme.size.border_width, theme.color.behavior.link);
+    let caption = |at: Pos2, align: Align2, text: &str| {
+        painter.text(
+            at,
+            align,
+            text,
+            FontId::proportional(theme.font.small * zoom),
+            theme.color.viewport.label,
+        );
+    };
     for (parent, node) in boxes.iter().zip(nodes) {
         let parent = to_screen(*parent);
         for child in &node.children {
-            let Some(child) = boxes.get(*child) else {
+            let (Some(place), Some(drawn)) = (boxes.get(*child), nodes.get(*child)) else {
                 continue;
             };
-            let child = to_screen(*child);
+            let child = to_screen(*place);
+            if drawn.place == Placed::BesideHold {
+                let middle = (parent.right() + child.left()) / 2.0;
+                let points = [
+                    parent.right_center(),
+                    Pos2::new(middle, parent.center().y),
+                    Pos2::new(middle, child.center().y),
+                    child.left_center(),
+                ];
+                for pair in points.windows(2) {
+                    painter.extend(egui::Shape::dashed_line(
+                        pair,
+                        link,
+                        theme.space.s * zoom,
+                        theme.space.xs * zoom,
+                    ));
+                }
+                caption(
+                    Pos2::new(middle, parent.center().y - theme.space.xs * zoom),
+                    Align2::CENTER_BOTTOM,
+                    "on_hold",
+                );
+                continue;
+            }
             let middle = (parent.bottom() + child.top()) / 2.0;
             let points = vec![
                 parent.center_bottom(),
@@ -1241,6 +1381,12 @@ fn draw_tree(
                 child.center_top(),
             ];
             painter.add(egui::Shape::line(points, link));
+        }
+    }
+    for (place, node) in boxes.iter().zip(nodes) {
+        if node.place == Placed::AbortRoot {
+            let at = to_screen(*place).left_top() - Vec2::Y * theme.space.xs * zoom;
+            caption(at, Align2::LEFT_BOTTOM, "on_abort");
         }
     }
 
@@ -1304,6 +1450,58 @@ fn draw_tree(
         out.dropped = Some((from, to));
     }
     out
+}
+
+/// Start, Abort, Retry, and Halt of behavior `id` of `owner` (Goal 11),
+/// each enabled by the gateway's check at its own level, with its reason
+/// on hover; in that order on screen, so added the other way round in a
+/// right-to-left layout (`reversed`). A start on a recipe (`on_recipe`)
+/// is checked as if it had one, and its press is returned as `true`, for
+/// the recipe picker, rather than as a command.
+fn run_buttons(
+    ui: &mut Ui,
+    gateway: &Gateway,
+    session: &Session,
+    owner: Owner,
+    id: BehaviorId,
+    on_recipe: bool,
+    reversed: bool,
+) -> (Option<Asked>, bool) {
+    let mut buttons = [
+        ("Start", BehaviorAction::Start),
+        ("Abort", BehaviorAction::Abort),
+        ("Retry", BehaviorAction::Retry),
+        ("Halt", BehaviorAction::Halt),
+    ];
+    if reversed {
+        buttons.reverse();
+    }
+    let (mut asked, mut pick) = (None, false);
+    for (label, action) in buttons {
+        let recipe = action == BehaviorAction::Start && on_recipe;
+        let command = Command::Behavior {
+            owner,
+            behavior: id,
+            action,
+            recipe: None,
+        };
+        let check = if recipe {
+            gateway.check_start_on_recipe(session, owner, id)
+        } else {
+            gateway.check(session, Some(vc_gateway::Tab::Behaviors), &command)
+        };
+        let response = ui
+            .add_enabled(check.is_ok(), Button::new(label))
+            .on_disabled_hover_text(check.err().map(|d| d.to_string()).unwrap_or_default());
+        if response.clicked() {
+            if recipe {
+                pick = true;
+            } else {
+                asked = Some(Asked::Command(command));
+            }
+        }
+    }
+    (asked, pick)
 }
 
 /// The Manual / Behavior switch for system `system` (D75), each side
@@ -1380,12 +1578,14 @@ fn run_text(run: RunStatus) -> &'static str {
 pub fn run_color(run: RunStatus, theme: &Theme) -> egui::Color32 {
     let b = &theme.color.behavior;
     match run {
-        // Held, Aborting, and Aborted get colours of their own in step
-        // 11.10.
-        RunStatus::Idle | RunStatus::Halted | RunStatus::Aborted => b.idle,
-        RunStatus::Running | RunStatus::Held | RunStatus::Aborting => b.running,
+        RunStatus::Idle => b.idle,
+        RunStatus::Running => b.running,
+        RunStatus::Held => b.held,
+        RunStatus::Aborting => b.aborting,
         RunStatus::Succeeded => b.succeeded,
         RunStatus::Failed => b.failed,
+        RunStatus::Aborted => b.aborted,
+        RunStatus::Halted => b.halted,
     }
 }
 
@@ -1442,16 +1642,10 @@ fn list_row(ui: &mut Ui, theme: &Theme, name: &str, run: RunStatus, selected: bo
         FontId::proportional(theme.font.small),
         run_color(run, theme),
     );
-    let mark = match run {
-        RunStatus::Running | RunStatus::Held | RunStatus::Aborting => Some(NodeStatus::Running),
-        RunStatus::Succeeded => Some(NodeStatus::Success),
-        RunStatus::Failed => Some(NodeStatus::Failure),
-        RunStatus::Idle | RunStatus::Halted | RunStatus::Aborted => None,
-    };
-    if let Some(mark) = mark {
+    if run != RunStatus::Idle {
         let radius = theme.font.small * MARK / 2.0;
         let at = word.left_center() - Vec2::X * (radius + theme.space.s);
-        paint_mark(painter, at, radius, mark, theme, 1.0);
+        paint_run_mark(painter, at, radius, run, theme);
     }
     response.clicked()
 }
@@ -1719,30 +1913,65 @@ fn condition_holds(
 /// tallest box. Each leaf has a column of its own and each parent is
 /// centred over its children, so no two boxes overlap. Rect `n` is node
 /// `n`'s. Nothing about positions is saved.
-pub fn layout(children: &[Vec<usize>], heights: &[f32], width: f32, gap: f32) -> Vec<Rect> {
+///
+/// With the places of Goal 11 (`places`, empty for none): an `on_hold` on its hold's
+/// row, its columns after the hold's child's, and the hold centred over
+/// its child alone; `on_abort` in rows of its own under the rest, from
+/// the first column again.
+pub fn arrange(
+    children: &[Vec<usize>],
+    places: &[Placed],
+    heights: &[f32],
+    width: f32,
+    gap: f32,
+) -> Vec<Rect> {
     let n = children.len();
+    let place = |id: usize| places.get(id).copied().unwrap_or_default();
     let mut depth = vec![0usize; n];
     let mut x = vec![0.0f32; n];
     let mut next = 0.0f32;
+    // The children it is centred over: not an on_hold.
+    let under: Vec<Vec<usize>> = children
+        .iter()
+        .map(|c| {
+            c.iter()
+                .copied()
+                .filter(|&c| place(c) != Placed::BesideHold)
+                .collect()
+        })
+        .collect();
     // Nodes are in depth-first order, a parent before its children, so one
     // pass sets depths and a pass backwards sets each parent from its
     // children; leaves take columns in order on the way.
     for id in 0..n {
-        let below = depth[id] + 1;
         for child in &children[id] {
-            if let Some(d) = depth.get_mut(*child) {
-                *d = below;
+            let d = match place(*child) {
+                Placed::BesideHold => depth[id],
+                _ => depth[id] + 1,
+            };
+            if let Some(slot) = depth.get_mut(*child) {
+                *slot = d;
             }
         }
     }
+    let abort = (0..n).find(|&id| place(id) == Placed::AbortRoot);
+    if let Some(a) = abort {
+        let below = depth[..a].iter().max().map_or(0, |d| d + 1);
+        for d in &mut depth[a..] {
+            *d += below;
+        }
+    }
     for (id, x) in x.iter_mut().enumerate() {
-        if children[id].is_empty() {
+        if Some(id) == abort {
+            next = 0.0;
+        }
+        if under[id].is_empty() {
             *x = next;
             next += width + gap;
         }
     }
     for id in (0..n).rev() {
-        if let (Some(first), Some(last)) = (children[id].first(), children[id].last()) {
+        if let (Some(first), Some(last)) = (under[id].first(), under[id].last()) {
             x[id] = (x[*first] + x[*last]) / 2.0;
         }
     }
@@ -1763,6 +1992,48 @@ pub fn layout(children: &[Vec<usize>], heights: &[f32], width: f32, gap: f32) ->
         })
         .collect()
 }
+
+/// A run status by shape as well as colour (Goal 11): a dot for
+/// running, two bars for held, a filled square for aborting, an open one
+/// for aborted, a bar for halted, a tick for succeeded, a cross for
+/// failed; nothing for idle.
+fn paint_run_mark(painter: &egui::Painter, at: Pos2, radius: f32, run: RunStatus, theme: &Theme) {
+    let color = run_color(run, theme);
+    let stroke = Stroke::new(theme.size.focus_width, color);
+    let d = radius * SQUARE;
+    let square = Rect::from_center_size(at, Vec2::splat(2.0 * d));
+    match run {
+        RunStatus::Idle => {}
+        RunStatus::Running => paint_mark(painter, at, radius, NodeStatus::Running, theme, 1.0),
+        RunStatus::Succeeded => paint_mark(painter, at, radius, NodeStatus::Success, theme, 1.0),
+        RunStatus::Failed => paint_mark(painter, at, radius, NodeStatus::Failure, theme, 1.0),
+        RunStatus::Held => {
+            for side in [-1.0, 1.0] {
+                let x = at.x + side * d * BAR_APART;
+                let bar = Rect::from_min_max(
+                    Pos2::new(x - d * BAR_WIDTH, at.y - d),
+                    Pos2::new(x + d * BAR_WIDTH, at.y + d),
+                );
+                painter.rect_filled(bar, 0.0, color);
+            }
+        }
+        RunStatus::Aborting => {
+            painter.rect_filled(square, 0.0, color);
+        }
+        RunStatus::Aborted => {
+            painter.rect_stroke(square, 0.0, stroke, egui::StrokeKind::Inside);
+        }
+        RunStatus::Halted => {
+            painter.line_segment([at - Vec2::X * d, at + Vec2::X * d], stroke);
+        }
+    }
+}
+
+/// Shares of a run mark's radius: the half-side of its squares and bars,
+/// and how far apart and how wide the two bars of Held are.
+const SQUARE: f32 = 0.75;
+const BAR_APART: f32 = 0.55;
+const BAR_WIDTH: f32 = 0.25;
 
 /// A status by shape as well as colour: a ring for idle, a dot for
 /// running, a tick for success, a cross for failure.
@@ -1983,13 +2254,6 @@ fn node_panel(
         let why = vc_gateway::log::failure_text(description, failure.reason);
         ui.label(RichText::new(format!("Failed: {why}")).color(theme.color.behavior.failed));
     }
-    if live
-        && status.run == RunStatus::Halted
-        && n == 0
-        && let Some(cause) = status.halted_by
-    {
-        ui.label(format!("Halted: {}", cause.text()));
-    }
 }
 
 #[cfg(test)]
@@ -2018,7 +2282,7 @@ mod tests {
         ]))
         .unwrap();
         let heights = vec![40.0; tree.len()];
-        let boxes = layout(&children(&tree), &heights, 100.0, 20.0);
+        let boxes = arrange(&children(&tree), &[], &heights, 100.0, 20.0);
         assert_eq!(boxes.len(), tree.len());
         // The root is above everything, and centred over its children.
         let root = boxes[0];
@@ -2041,17 +2305,64 @@ mod tests {
         }
     }
 
+    /// Goal 11: an `on_hold` on its hold's row to the right, the hold over
+    /// its child alone; `on_abort` under the whole root tree.
+    #[test]
+    fn an_on_hold_goes_beside_its_hold_and_on_abort_under_the_root() {
+        let tree = Tree::build_with(
+            Spec::Sequence(vec![
+                leaf(),
+                Spec::Hold {
+                    max_retries: 1,
+                    child: Box::new(Spec::Sequence(vec![leaf(), leaf()])),
+                    on_hold: Box::new(Spec::Sequence(vec![leaf()])),
+                },
+                leaf(),
+            ]),
+            Some(Spec::Sequence(vec![leaf(), leaf()])),
+        )
+        .unwrap();
+        let hold = tree.children(NodeId(0)).nth(1).unwrap();
+        let (child, on_hold) = tree.hold_parts(hold).unwrap();
+        let abort = tree.on_abort().unwrap();
+        let mut places = vec![Placed::UnderParent; tree.len()];
+        places[on_hold.index()] = Placed::BesideHold;
+        places[abort.index()] = Placed::AbortRoot;
+        let boxes = arrange(
+            &children(&tree),
+            &places,
+            &vec![40.0; tree.len()],
+            100.0,
+            20.0,
+        );
+        let [h, c, o, a] = [hold, child, on_hold, abort].map(|n| boxes[n.index()]);
+        assert_eq!(o.top(), h.top(), "on its hold's row");
+        assert!(o.left() > h.right(), "to its right");
+        assert!(c.top() > h.bottom());
+        assert!((h.center().x - c.center().x).abs() < 0.01, "over its child");
+        let root_tree = boxes[..abort.index()]
+            .iter()
+            .fold(Rect::NOTHING, |b, r| b.union(*r));
+        assert!(a.top() > root_tree.bottom(), "under the root tree");
+        assert!(boxes[abort.index()..].iter().all(|b| b.top() >= a.top()));
+        for (n, ra) in boxes.iter().enumerate() {
+            for rb in &boxes[n + 1..] {
+                assert!(!ra.intersects(*rb), "{ra:?} {rb:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_row_is_as_tall_as_its_tallest_box() {
         let tree = Tree::build(Spec::Sequence(vec![leaf(), leaf()])).unwrap();
-        let boxes = layout(&children(&tree), &[30.0, 50.0, 80.0], 100.0, 10.0);
+        let boxes = arrange(&children(&tree), &[], &[30.0, 50.0, 80.0], 100.0, 10.0);
         assert_eq!(boxes[1].top(), boxes[2].top());
         assert_eq!(boxes[1].top(), 40.0);
         assert_eq!(boxes[2].height(), 80.0);
         // One node alone is at the origin.
         let one = Tree::build(leaf()).unwrap();
         assert_eq!(
-            layout(&children(&one), &[30.0], 100.0, 10.0)[0].min,
+            arrange(&children(&one), &[], &[30.0], 100.0, 10.0)[0].min,
             Pos2::ZERO
         );
     }

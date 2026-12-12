@@ -83,8 +83,18 @@ struct OwnerAccess {
     mode: [Option<String>; 2],
     /// Start, per behavior.
     start: Vec<Option<String>>,
-    stop: Option<String>,
+    /// Abort, Retry, and Halt of the behavior running or last run
+    /// (Goal 11).
+    act: [Option<String>; 3],
 }
+
+/// The three buttons that act on a running behavior, in the order
+/// [`OwnerAccess::act`] keeps their reasons.
+const ACTS: [(BehaviorAction, &str); 3] = [
+    (BehaviorAction::Abort, "Abort behavior"),
+    (BehaviorAction::Retry, "Retry behavior"),
+    (BehaviorAction::Halt, "Halt behavior"),
+];
 
 impl Access {
     fn device(&self, device: usize, command: usize) -> Option<&str> {
@@ -138,6 +148,7 @@ impl Panel {
         let signal = |n: usize| SignalId(u16::try_from(n).unwrap_or(u16::MAX));
         let device = |n: usize| DeviceId(u16::try_from(n).unwrap_or(u16::MAX));
         let d = &self.description;
+        let snapshot = &self.snapshot;
         self.access = Access {
             devices: d
                 .devices
@@ -208,7 +219,8 @@ impl Panel {
             owners: d
                 .owners
                 .iter()
-                .map(|o| {
+                .enumerate()
+                .map(|(n, o)| {
                     let behavior = |b: usize, action| Command::Behavior {
                         owner: o.owner,
                         behavior: BehaviorId(u8::try_from(b).unwrap_or(u8::MAX)),
@@ -223,7 +235,16 @@ impl Panel {
                         start: (0..o.behaviors.len())
                             .map(|b| check(&behavior(b, BehaviorAction::Start)))
                             .collect(),
-                        stop: check(&behavior(0, BehaviorAction::Halt)),
+                        act: ACTS.map(|(action, _)| {
+                            // The one running, which the gateway checks
+                            // against its own snapshot.
+                            let b = snapshot
+                                .owners
+                                .get(n)
+                                .and_then(|s| s.behavior)
+                                .map_or(0, |b| usize::from(b.0));
+                            check(&behavior(b, action))
+                        }),
                     }
                 })
                 .collect(),
@@ -491,9 +512,9 @@ impl Panel {
 impl Panel {
     /// One row per owner with behaviors (Goal 7): its mode with the
     /// switch, its state, the behavior running or last run and how it
-    /// stands, a picker, Start behavior, and Stop behavior (the device
-    /// rows have Start and Stop of their own). No canvas: that is the operator
-    /// application's Behaviors tab.
+    /// stands, a picker, Start behavior, and Abort, Retry, and Halt
+    /// behavior (Goal 11). No canvas: that is the operator application's
+    /// Behaviors tab.
     fn systems_section(&mut self, ui: &mut Ui) {
         let d = &self.description;
         let shown: Vec<usize> = (0..d.owners.len())
@@ -584,7 +605,9 @@ impl Panel {
                         let behavior = BehaviorId(u8::try_from(*picked).unwrap_or(u8::MAX));
                         let start_reason = match mine {
                             Some(a) => a.start.get(*picked).cloned().flatten(),
-                            None => (status.run == RunStatus::Running)
+                            None => status
+                                .run
+                                .is_active()
                                 .then(|| "a behavior is running".to_owned()),
                         };
                         let start_reason = start_reason.or_else(|| {
@@ -607,24 +630,25 @@ impl Panel {
                                 recipe: None,
                             });
                         }
-                        let stop_reason = match mine {
-                            Some(a) => a.stop.clone(),
-                            None => (status.run != RunStatus::Running)
-                                .then(|| "no behavior is running".to_owned()),
-                        };
-                        let response =
-                            ui.add_enabled(stop_reason.is_none(), Button::new("Stop behavior"));
-                        let response = match &stop_reason {
-                            Some(r) => response.on_disabled_hover_text(r),
-                            None => response,
-                        };
-                        if response.clicked() {
-                            asked.push(Command::Behavior {
-                                owner: owner.owner,
-                                behavior: status.behavior.unwrap_or(behavior),
-                                action: BehaviorAction::Halt,
-                                recipe: None,
-                            });
+                        for (k, (action, text)) in ACTS.into_iter().enumerate() {
+                            let reason = match mine {
+                                Some(a) => a.act[k].clone(),
+                                None => (!status.run.is_active())
+                                    .then(|| "no behavior is running".to_owned()),
+                            };
+                            let response = ui.add_enabled(reason.is_none(), Button::new(text));
+                            let response = match &reason {
+                                Some(r) => response.on_disabled_hover_text(r),
+                                None => response,
+                            };
+                            if response.clicked() {
+                                asked.push(Command::Behavior {
+                                    owner: owner.owner,
+                                    behavior: status.behavior.unwrap_or(behavior),
+                                    action,
+                                    recipe: None,
+                                });
+                            }
                         }
                     });
                     ui.end_row();
@@ -686,15 +710,19 @@ fn run_text(description: &IoDescription, n: usize, status: &OwnerStatus) -> Stri
     match status.run {
         RunStatus::Idle => "—".to_owned(),
         RunStatus::Running => format!("{name}: Running"),
-        // Plain until step 11.10 draws them.
-        RunStatus::Held => format!("{name}: Held"),
-        RunStatus::Aborting => format!("{name}: Aborting"),
-        RunStatus::Aborted => format!("{name}: Aborted"),
         RunStatus::Succeeded => format!("{name}: Succeeded"),
-        RunStatus::Halted => match status.halted_by {
-            Some(cause) => format!("{name}: Halted ({})", cause.text()),
-            None => format!("{name}: Halted"),
-        },
+        RunStatus::Held | RunStatus::Aborting | RunStatus::Aborted | RunStatus::Halted => {
+            let word = match status.run {
+                RunStatus::Held => "Held",
+                RunStatus::Aborting => "Aborting",
+                RunStatus::Aborted => "Aborted",
+                _ => "Halted",
+            };
+            match vc_gateway::log::run_detail(description, behavior, status) {
+                Some(detail) => format!("{name}: {word} ({detail})"),
+                None => format!("{name}: {word}"),
+            }
+        }
         RunStatus::Failed => match status.failure {
             Some(failure) => {
                 let why = vc_gateway::log::failure_text(description, failure.reason);
@@ -2040,7 +2068,9 @@ mod tests {
         assert!(h.query_by_label("Tool").is_none());
         // In Manual the system runs nothing.
         assert!(button(&h, "Start behavior").accesskit_node().is_disabled());
-        assert!(button(&h, "Stop behavior").accesskit_node().is_disabled());
+        for act in ["Abort behavior", "Retry behavior", "Halt behavior"] {
+            assert!(button(&h, act).accesskit_node().is_disabled(), "{act}");
+        }
         assert!(
             h.get_all_by_label("Open")
                 .all(|b| !b.accesskit_node().is_disabled())
@@ -2060,7 +2090,10 @@ mod tests {
         button(&h, "Start behavior").click();
         settle(&mut h, |s| bench_status(s).run == RunStatus::Running);
         h.get_by_label("exercise: Running");
-        assert!(!button(&h, "Stop behavior").accesskit_node().is_disabled());
+        assert!(!button(&h, "Abort behavior").accesskit_node().is_disabled());
+        assert!(!button(&h, "Halt behavior").accesskit_node().is_disabled());
+        // Nothing is held.
+        assert!(button(&h, "Retry behavior").accesskit_node().is_disabled());
         settle(&mut h, |s| bench_status(s).run == RunStatus::Succeeded);
         h.get_by_label("exercise: Succeeded");
         state_label(&h, "stopped");
@@ -2077,9 +2110,16 @@ mod tests {
         button(&h, "Start behavior").click();
         settle(&mut h, |s| bench_status(s).run == RunStatus::Running);
         state_label(&h, "cycling");
-        button(&h, "Stop behavior").click();
+        button(&h, "Halt behavior").click();
         settle(&mut h, |s| bench_status(s).run == RunStatus::Halted);
         h.get_by_label("cycle: Halted (halt)");
+
+        // Again, and abort it: it has no on_abort, so it ends at once.
+        button(&h, "Start behavior").click();
+        settle(&mut h, |s| bench_status(s).run == RunStatus::Running);
+        button(&h, "Abort behavior").click();
+        settle(&mut h, |s| !bench_status(s).run.is_active());
+        h.get_by_label("cycle: Halted (abort with no on_abort)");
 
         h.get_by_label("Manual mode").click();
         settle(&mut h, |s| bench_status(s).mode == Mode::Manual);

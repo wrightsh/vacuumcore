@@ -114,6 +114,7 @@ split for behaviors).
 | `recipe` | `recipe_button` only | A recipe's name. It must be for that behavior (or the one a tool behavior passes it to) |
 | `text` | the three buttons, optional | The button's text. Absent: the behavior's title, or its name if it has none, so a later retitle is followed |
 | `confirm` | the three buttons, optional | `true`: the start asks "Start …?" first |
+| `confirm_abort`, `confirm_retry` | the three buttons, optional | `true`: an abort asks "Abort …?", a retry "Retry …?" first (Goal 11, D126) |
 | `asked` | the two recipe types, optional | Where asked values are given: `"prompt"`, a window at the start (the default), or `"table"`, a table on the object |
 | `list` | `recipe_select` with `"asked": "table"`, optional | The width in cells of the list and button's column, at least 5; the asked values have the rest, at least 8. Absent: half each. Set in the panel or by dragging the divider (step 10.8) |
 | `rows` | `variables` only | Each a `name` and an optional `setpoint` and `readback`, at least one of the two. Each is `system.device.reading` |
@@ -146,11 +147,12 @@ split for behaviors).
 - Text does not scale with the canvas; it is the theme's. So a cell has
   a smallest size (one line of body text). Below it the canvas scrolls
   instead of shrinking, and the edit panel says so.
-- Minimums, in cells: a button 3 × 1; a recipe selector 5 × 2; a
+- Minimums, in cells: a button 3 × 2 (3 × 1 until Goal 11, D126, so
+  that Retry stacks above Abort); a recipe selector 5 × 4 (was 5 × 2); a
   variable table 9 wide and one row of cells per row of the table, plus
   the heading; a status line 8 × 1. A recipe button with `"asked":
   "table"` is at least 8 wide and two cells taller, for one row of the
-  table and its heading; a recipe selector with it is at least 16 × 3.
+  table and its heading; a recipe selector with it is at least 16 × 4.
 - Text that does not fit its object is cut with "…" and given in full on
   hover. The panel marks it in edit mode.
 

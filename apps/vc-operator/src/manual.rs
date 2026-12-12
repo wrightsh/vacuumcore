@@ -50,6 +50,11 @@ impl Manual {
         self.selected.get(self.system).copied().flatten()
     }
 
+    /// The system showing, by its place in the description's systems.
+    pub fn system(&self) -> usize {
+        self.system
+    }
+
     /// Show `device`'s system and select it.
     pub fn select(&mut self, description: &IoDescription, device: DeviceId) {
         if let Some(n) = description

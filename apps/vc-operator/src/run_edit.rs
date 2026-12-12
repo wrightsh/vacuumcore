@@ -152,6 +152,8 @@ pub fn new_kind(t: ObjectType, choices: &Choices, gateway: &Gateway) -> Result<O
         behavior: b.name.clone(),
         text: None,
         confirm: false,
+        confirm_abort: false,
+        confirm_retry: false,
     };
     match t {
         ObjectType::Button => choices

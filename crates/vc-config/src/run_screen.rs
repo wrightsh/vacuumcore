@@ -26,6 +26,10 @@ pub const LIST_MIN: u16 = 5;
 /// The asked values beside a selector's list: at least this many cells.
 pub const VALUES_MIN: u16 = 8;
 
+/// A recipe selector's rows: its list, and under it a button that
+/// holds Retry above Abort (Goal 11).
+pub const SELECT_ROWS: u16 = 4;
+
 /// The grid of a new screen (D107).
 pub const DEFAULT_GRID: Cell = [48, 27];
 
@@ -142,14 +146,40 @@ impl ObjectType {
     /// and `size`.
     fn keys(self) -> &'static [&'static str] {
         match self {
-            ObjectType::Button => &["behavior", "text", "confirm"],
-            ObjectType::RecipeButton => &["behavior", "recipe", "text", "confirm", "asked"],
-            ObjectType::RecipeSelect => &["behavior", "text", "confirm", "asked", "list"],
+            ObjectType::Button => &BUTTON_KEYS,
+            ObjectType::RecipeButton => &RECIPE_BUTTON_KEYS,
+            ObjectType::RecipeSelect => &RECIPE_SELECT_KEYS,
             ObjectType::Variables => &["rows"],
             ObjectType::Status => &["owner"],
         }
     }
 }
+
+const BUTTON_KEYS: [&str; 5] = [
+    "behavior",
+    "text",
+    "confirm",
+    "confirm_abort",
+    "confirm_retry",
+];
+const RECIPE_BUTTON_KEYS: [&str; 7] = [
+    "behavior",
+    "recipe",
+    "text",
+    "confirm",
+    "confirm_abort",
+    "confirm_retry",
+    "asked",
+];
+const RECIPE_SELECT_KEYS: [&str; 7] = [
+    "behavior",
+    "text",
+    "confirm",
+    "confirm_abort",
+    "confirm_retry",
+    "asked",
+    "list",
+];
 
 /// What the three buttons share.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,6 +190,10 @@ pub struct ButtonDef {
     pub text: Option<String>,
     /// The start asks "Start …?" first (D108).
     pub confirm: bool,
+    /// An abort asks "Abort …?" first (Goal 11).
+    pub confirm_abort: bool,
+    /// A retry asks "Retry …?" first (Goal 11).
+    pub confirm_retry: bool,
 }
 
 /// Where a recipe's asked values are given (D111).
@@ -213,16 +247,18 @@ impl ObjectKind {
     }
 
     /// The smallest size, in cells (goal 10, "The canvas and its grid"):
-    /// a button 3 × 1, a status line 8 × 1, a selector 5 × 2 (its list
-    /// above its button, settled on screen in step 10.8), a table 9
-    /// wide and a row of cells per row plus the heading. Asked values on
-    /// a recipe button need 8 wide and two more rows under it, for a row
-    /// of the table and its heading; on a selector they are beside the
-    /// list and the button, as wide as the list, so 16 × 3 (D111).
+    /// a button 3 × 2, so Retry and Abort stack in it while its behavior
+    /// is held (Goal 11, step 11.10; was 3 × 1), a status line 8 × 1, a
+    /// selector 5 × 4 (its list above its button, which stacks the same
+    /// way; was 5 × 2), a table 9 wide and a row of cells per row plus the
+    /// heading. Asked values on a recipe button need 8 wide and two more
+    /// rows under it, for a row of the table and its heading; on a
+    /// selector they are beside the list and the button, as wide as the
+    /// list, so 16 × 4 (D111).
     pub fn minimum(&self) -> Cell {
         let base = match self {
-            ObjectKind::Button(_) | ObjectKind::RecipeButton { .. } => [3, 1],
-            ObjectKind::RecipeSelect { .. } => [LIST_MIN, 2],
+            ObjectKind::Button(_) | ObjectKind::RecipeButton { .. } => [3, 2],
+            ObjectKind::RecipeSelect { .. } => [LIST_MIN, SELECT_ROWS],
             ObjectKind::Status { .. } => [8, 1],
             ObjectKind::Variables { rows } => [
                 9,
@@ -235,7 +271,7 @@ impl ObjectKind {
             (ObjectKind::RecipeSelect { list, .. }, Some(AskedPlace::Table)) => [
                 list.map_or(2 * VALUES_MIN, |l| l.saturating_add(VALUES_MIN))
                     .max(2 * VALUES_MIN),
-                3,
+                SELECT_ROWS,
             ],
             (_, Some(AskedPlace::Table)) => [base[0].max(8), base[1] + 2],
             _ => base,
@@ -376,8 +412,14 @@ impl RunScreen {
                 if let Some(t) = &b.text {
                     fields.push_str(&format!(", \"text\": {}", text(t)));
                 }
-                if b.confirm {
-                    fields.push_str(", \"confirm\": true");
+                for (on, key) in [
+                    (b.confirm, "confirm"),
+                    (b.confirm_abort, "confirm_abort"),
+                    (b.confirm_retry, "confirm_retry"),
+                ] {
+                    if on {
+                        fields.push_str(&format!(", \"{key}\": true"));
+                    }
                 }
             }
             if o.kind.asked() == Some(AskedPlace::Table) {
@@ -543,15 +585,17 @@ fn object_of(n: usize, item: &Value) -> Result<RunObject, RunProblem> {
             2,
             "`owner.behavior`, such as \"tool.prepare\"",
         )?;
-        let confirm = match map.get("confirm") {
-            None => false,
-            Some(Value::Bool(b)) => *b,
-            Some(_) => return Err(at_object("`confirm` must be true or false".into())),
+        let flag = |key: &str| match map.get(key) {
+            None => Ok(false),
+            Some(Value::Bool(b)) => Ok(*b),
+            Some(_) => Err(at_object(format!("`{key}` must be true or false"))),
         };
         Ok(ButtonDef {
             behavior,
             text: text_key("text")?,
-            confirm,
+            confirm: flag("confirm")?,
+            confirm_abort: flag("confirm_abort")?,
+            confirm_retry: flag("confirm_retry")?,
         })
     };
     let asked = || match map.get("asked") {

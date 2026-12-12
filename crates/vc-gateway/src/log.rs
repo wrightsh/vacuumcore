@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDate};
 use serde_json::{Map, Value, json};
-use vc_api::behavior::FailReason;
+use vc_api::behavior::{
+    AbortCause, BehaviorDescription, FailReason, Failure, OwnerStatus, RunStatus,
+};
 use vc_api::{CommandId, CommandResult, DeviceId, IoDescription, Level, RejectReason};
 
 use crate::{Denial, Lowering, RecipeRun, RecordResult, Tab};
@@ -212,6 +214,57 @@ pub fn failure_text(description: &IoDescription, reason: FailReason) -> String {
         FailReason::Child { system } => {
             format!("{}'s behavior failed or was stopped", system_name(system))
         }
+    }
+}
+
+/// What a behavior that is Held, Aborting, Aborted, or Halted is waiting
+/// on or ended by, in words, as the screens say it after its status
+/// (Goal 11): `Open gate: timed out · 2 of 3 retries left · 23.4 s
+/// counted`, `failure at Open gate: timed out`, `abort`. `None` for the
+/// other statuses.
+pub fn run_detail(
+    description: &IoDescription,
+    behavior: &BehaviorDescription,
+    status: &OwnerStatus,
+) -> Option<String> {
+    let at = |failure: Failure| {
+        let why = failure_text(description, failure.reason);
+        match behavior.nodes.get(usize::from(failure.node)) {
+            Some(node) => format!("{node}: {why}"),
+            None => why,
+        }
+    };
+    match status.run {
+        RunStatus::Held => {
+            let held = status.held?;
+            let mut text = at(held.failure);
+            text.push_str(&format!(
+                " · {} of {} retries left · {:.1} s counted",
+                held.retries_left,
+                held.max_retries,
+                held.counted.as_secs_f32()
+            ));
+            if !held.waiting {
+                text.push_str(" · bringing to rest");
+            } else if let Some((device, interlock)) = status.retry_blocked {
+                let tripped = FailReason::Tripped { device, interlock };
+                text.push_str(&format!(
+                    " · Retry waits: {}",
+                    failure_text(description, tripped)
+                ));
+            }
+            Some(text)
+        }
+        RunStatus::Aborting | RunStatus::Aborted => {
+            let cause = status.aborted_by?;
+            let mut text = cause.text().to_owned();
+            if let (AbortCause::Failure, Some(failure)) = (cause, status.failure) {
+                text.push_str(&format!(" at {}", at(failure)));
+            }
+            Some(text)
+        }
+        RunStatus::Halted => Some(status.halted_by?.text().to_owned()),
+        _ => None,
     }
 }
 
