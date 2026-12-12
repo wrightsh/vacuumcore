@@ -12,7 +12,7 @@ use eframe::egui::{
     UiBuilder, Vec2, WidgetInfo,
 };
 use vc_api::IoDescription;
-use vc_api::behavior::{BehaviorDescription, BehaviorId, Mode, Owner, RunStatus};
+use vc_api::behavior::{BehaviorAction, BehaviorDescription, BehaviorId, Mode, Owner, RunStatus};
 use vc_config::{
     Asked, AskedPlace, ButtonDef, Cell, ObjectKind, ObjectType, RunObject, RunScreen, VariableRow,
 };
@@ -36,9 +36,11 @@ pub enum RunAsk {
         /// The asked values a person typed (D111).
         given: Vec<Asked>,
     },
-    Stop {
+    /// Abort or Retry the behavior running or held (Goal 11).
+    Act {
         owner: Owner,
         behavior: BehaviorId,
+        action: BehaviorAction,
     },
     /// Save the draft as the run screen (D113).
     Save(RunScreen),
@@ -946,10 +948,10 @@ impl Run {
         }
     }
 
-    /// What follows a press: a stop as it is; a start through its
-    /// window, when its asked values are given in one and it has any;
-    /// otherwise with the values of its table, through "Start …?" if the
-    /// button has one.
+    /// What follows a press: an abort or a retry through "Abort …?" or
+    /// "Retry …?" if the button has one; a start through its window, when
+    /// its asked values are given in one and it has any; otherwise with
+    /// the values of its table, through "Start …?" if the button has one.
     fn pressed(
         &mut self,
         gateway: &Gateway,
@@ -958,6 +960,18 @@ impl Run {
         values: Option<&AskedValues>,
         (mut ask, text): (RunAsk, String),
     ) -> Option<RunAsk> {
+        if let RunAsk::Act { action, .. } = &ask {
+            let asks = match action {
+                BehaviorAction::Abort => def.confirm_abort,
+                BehaviorAction::Retry => def.confirm_retry,
+                _ => false,
+            };
+            if asks {
+                self.confirming = Some((ask, text));
+                return None;
+            }
+            return Some(ask);
+        }
         let RunAsk::Start { recipe, given, .. } = &mut ask else {
             return Some(ask);
         };
@@ -983,19 +997,32 @@ impl Run {
         Some(ask)
     }
 
-    /// The "Start …?" window of a button with `confirm` (D108).
+    /// The "Start …?" window of a button with `confirm` (D108), or
+    /// "Abort …?" and "Retry …?" with `confirm_abort` and
+    /// `confirm_retry` (Goal 11).
     fn confirm(&mut self, ctx: &egui::Context) -> Option<RunAsk> {
-        let (_, text) = self.confirming.as_ref()?;
-        let question = format!("Start {text}?");
+        let (ask, text) = self.confirming.as_ref()?;
+        let verb = match ask {
+            RunAsk::Act {
+                action: BehaviorAction::Abort,
+                ..
+            } => "Abort",
+            RunAsk::Act {
+                action: BehaviorAction::Retry,
+                ..
+            } => "Retry",
+            _ => "Start",
+        };
+        let question = format!("{verb} {text}?");
         let mut answer = None;
-        egui::Window::new("Start")
+        egui::Window::new(verb)
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.label(question);
                 ui.horizontal(|ui| {
-                    if ui.button("Start").clicked() {
+                    if ui.button(verb).clicked() {
                         answer = Some(true);
                     }
                     if ui.button("Cancel").clicked() {
@@ -1153,7 +1180,7 @@ impl Run {
         // Locked on what the run was started with, while it runs.
         let ran = find(gateway.description(), &def.behavior).and_then(|f| {
             let s = gateway.snapshot().owners.get(f.o)?;
-            let running = s.run == RunStatus::Running && s.behavior == Some(f.id);
+            let running = s.run.is_active() && s.behavior == Some(f.id);
             let run = gateway.running_recipe(f.o).filter(|_| running)?;
             (run.name == values.recipe).then_some(run.asked.as_slice())
         });
@@ -1167,7 +1194,10 @@ impl Run {
     }
 
     /// One of the three buttons. While its behavior runs it is that
-    /// behavior's Stop (D110); otherwise its start, greyed with why not.
+    /// behavior's Abort (D110, Goal 11), greyed with why for one that
+    /// cannot be interrupted; while it is held, Retry above Abort; while
+    /// its `on_abort` runs, a greyed Aborting. Otherwise its start, greyed
+    /// with why not.
     fn button(
         &mut self,
         ui: &mut Ui,
@@ -1187,43 +1217,61 @@ impl Run {
         let status = found
             .as_ref()
             .and_then(|f| gateway.snapshot().owners.get(f.o).copied());
-        let running = match (&found, status) {
-            (Some(f), Some(s)) => s.run == RunStatus::Running && s.behavior == Some(f.id),
-            _ => false,
+        // Its own behavior's run, while it is running, held, or aborting.
+        let own = match (&found, status) {
+            (Some(f), Some(s)) if s.run.is_active() && s.behavior == Some(f.id) => Some(s.run),
+            _ => None,
         };
         let recipe = match &face {
             Face::Plain => None,
             Face::Recipe(name, _) | Face::Chosen(Some((name, _))) => Some(*name),
             Face::Chosen(None) => None,
         };
-        let (label, ask, why) = match &found {
-            None => (text.clone(), None, ctx.mark.map(str::to_owned)),
-            Some(f) if running => {
-                let abort = vc_api::behavior::BehaviorAction::Abort;
-                let check = gateway.check_run_act(ctx.session, f.owner, f.id, abort);
-                let ask = RunAsk::Stop {
-                    owner: f.owner,
-                    behavior: f.id,
-                };
-                (
-                    format!("Stop {text}"),
-                    Some(ask),
-                    check.err().map(|d| d.to_string()),
-                )
-            }
-            Some(f) => {
-                let busy = status
-                    .filter(|s| s.run == RunStatus::Running)
-                    .and_then(|s| {
-                        let other = description.owners[f.o]
-                            .behaviors
-                            .get(usize::from(s.behavior?.0))?;
-                        Some(format!(
-                            "{} is running {}",
-                            owner_title(description, f.o),
-                            behavior_title(other)
-                        ))
-                    });
+        let theme = ctx.theme;
+        let act = |action: BehaviorAction, verb: &str| {
+            let f = found.as_ref()?;
+            let check = gateway.check_run_act(ctx.session, f.owner, f.id, action);
+            let ask = RunAsk::Act {
+                owner: f.owner,
+                behavior: f.id,
+                action,
+            };
+            Some(Part {
+                label: format!("{verb} {text}"),
+                ask: Some(ask),
+                why: check.err().map(|d| d.to_string()),
+            })
+        };
+        let faces: Vec<Part> = match (&found, own) {
+            (None, _) => vec![Part {
+                label: text.clone(),
+                ask: None,
+                why: ctx.mark.map(str::to_owned),
+            }],
+            (Some(_), Some(RunStatus::Held)) => [
+                act(BehaviorAction::Retry, "Retry"),
+                act(BehaviorAction::Abort, "Abort"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            (Some(_), Some(RunStatus::Aborting)) => vec![Part {
+                label: format!("Aborting {text}"),
+                ask: None,
+                why: Some("its on_abort is bringing it to rest".to_owned()),
+            }],
+            (Some(_), Some(_)) => act(BehaviorAction::Abort, "Abort").into_iter().collect(),
+            (Some(f), None) => {
+                let busy = status.filter(|s| s.run.is_active()).and_then(|s| {
+                    let other = description.owners[f.o]
+                        .behaviors
+                        .get(usize::from(s.behavior?.0))?;
+                    Some(format!(
+                        "{} is running {}",
+                        owner_title(description, f.o),
+                        behavior_title(other)
+                    ))
+                });
                 let why = match (ctx.mark, &face, busy) {
                     (Some(mark), _, _) => Some(mark.to_owned()),
                     (_, Face::Chosen(None), _) => Some("choose a recipe".to_owned()),
@@ -1241,27 +1289,58 @@ impl Run {
                     recipe: recipe.map(str::to_owned),
                     given: Vec::new(),
                 };
-                (text.clone(), Some(ask), why)
+                vec![Part {
+                    label: text.clone(),
+                    ask: Some(ask),
+                    why,
+                }]
             }
         };
-        let theme = ctx.theme;
-        let sub = match &face {
-            Face::Plain => None,
-            Face::Recipe(_, title) | Face::Chosen(Some((_, title))) => Some(title.as_str()),
-            Face::Chosen(None) => Some("choose a recipe"),
+        // While held: why, the retries left, and the time counted, on
+        // hover (Goal 11); the status line says it too.
+        let held = (own == Some(RunStatus::Held))
+            .then(|| {
+                let f = found.as_ref()?;
+                vc_gateway::log::run_detail(description, f.behavior, status.as_ref()?)
+            })
+            .flatten();
+        let sub = match (&face, faces.len()) {
+            (_, 2..) => None,
+            (Face::Plain, _) => None,
+            (Face::Recipe(_, title) | Face::Chosen(Some((_, title))), _) => Some(title.as_str()),
+            (Face::Chosen(None), _) => Some("choose a recipe"),
         };
-        let button = Button::new(RichText::new(&label).size(theme.font.heading))
-            .min_size(rect.size())
-            .truncate();
-        let mut clicked = false;
-        // Centred: a button lines its text up by the layout around it.
-        let centred = egui::Layout::centered_and_justified(egui::Direction::TopDown);
-        ui.scope_builder(UiBuilder::new().max_rect(rect).layout(centred), |ui| {
-            let response = ui
-                .add_enabled(why.is_none(), button)
-                .on_disabled_hover_text(why.clone().unwrap_or_default());
-            clicked = response.clicked();
-        });
+        // Stacked, each its share of the height (Goal 11: a button is
+        // at least two cells tall).
+        let share = rect.height() / faces.len().max(1) as f32;
+        let gap = if faces.len() > 1 { theme.space.xs } else { 0.0 };
+        let mut pressed = None;
+        for (k, f) in faces.into_iter().enumerate() {
+            let mut part = rect;
+            part.set_top(rect.top() + share * k as f32);
+            part.set_height(share - gap);
+            let font = if k > 0 || gap > 0.0 {
+                theme.font.body
+            } else {
+                theme.font.heading
+            };
+            let button = Button::new(RichText::new(&f.label).size(font))
+                .min_size(part.size())
+                .truncate();
+            // Centred: a button lines its text up by the layout around it.
+            let centred = egui::Layout::centered_and_justified(egui::Direction::TopDown);
+            ui.scope_builder(UiBuilder::new().max_rect(part).layout(centred), |ui| {
+                let mut response = ui
+                    .add_enabled(f.why.is_none(), button)
+                    .on_disabled_hover_text(f.why.clone().unwrap_or_default());
+                if let Some(held) = &held {
+                    response = response.on_hover_text(held);
+                }
+                if response.clicked() {
+                    pressed = f.ask.clone();
+                }
+            });
+        }
         if let Some(sub) = sub {
             let at = rect.center_bottom() - Vec2::Y * theme.space.xs;
             ui.painter().text(
@@ -1272,7 +1351,7 @@ impl Run {
                 theme.color.text.secondary,
             );
         }
-        ask.filter(|_| clicked).map(|a| (a, text))
+        pressed.map(|a| (a, text))
     }
 
     /// A recipe selector: its button on the left, the list of its
@@ -1293,7 +1372,7 @@ impl Run {
         let found = find(description, &def.behavior);
         let running = found.as_ref().and_then(|f| {
             let s = gateway.snapshot().owners.get(f.o)?;
-            (s.run == RunStatus::Running && s.behavior == Some(f.id))
+            (s.run.is_active() && s.behavior == Some(f.id))
                 .then(|| gateway.running_recipe(f.o).map(|r| r.name.clone()))
                 .flatten()
         });
@@ -1464,6 +1543,13 @@ impl Layout {
             },
         }
     }
+}
+
+/// One button of an object: its words, what it asks, and why it cannot.
+struct Part {
+    label: String,
+    ask: Option<RunAsk>,
+    why: Option<String>,
 }
 
 /// A recipe's title, or its name.

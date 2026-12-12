@@ -459,19 +459,20 @@ mod tests {
     fn a_size_below_the_minimum_is_refused() {
         let mut d = draft();
         assert_eq!(
-            d.place(0, [2, 2], [2, 1]),
-            Err("smaller than a button's 3 × 1 cells".into())
+            d.place(0, [2, 2], [2, 2]),
+            Err("smaller than a button's 3 × 2 cells".into())
         );
-        assert_eq!(d.grow(0, -1, -1), Ok(()), "4 × 2 to 3 × 1 is the minimum");
+        // Two cells tall, for Retry above Abort (Goal 11).
+        assert_eq!(d.grow(0, -1, 0), Ok(()), "4 × 2 to 3 × 2 is the minimum");
         assert_eq!(
             d.grow(0, -1, 0),
-            Err("smaller than a button's 3 × 1 cells".into())
+            Err("smaller than a button's 3 × 2 cells".into())
         );
         assert_eq!(
             d.grow(0, 0, -1),
-            Err("smaller than a button's 3 × 1 cells".into())
+            Err("smaller than a button's 3 × 2 cells".into())
         );
-        assert_eq!(place(&d, 0), ([2, 2], [3, 1]));
+        assert_eq!(place(&d, 0), ([2, 2], [3, 2]));
         // Growing into B.
         assert_eq!(d.grow(0, 6, 0), Err("overlaps object 2 (button)".into()));
     }
@@ -536,6 +537,8 @@ mod tests {
                     behavior: "tool.a".into(),
                     text: None,
                     confirm: false,
+                    confirm_abort: false,
+                    confirm_retry: false,
                 }),
             }],
         });

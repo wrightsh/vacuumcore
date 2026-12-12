@@ -1,6 +1,6 @@
 # Goal 11 — Abort, hold, and retry
 
-Status: current; steps 11.1 to 11.9 done. Written 2026-12-11 (D115 to D124) from
+Status: current; steps 11.1 to 11.10 done. Written 2026-12-11 (D115 to D124) from
 four use cases the user described, and from the roadmap's notes on what
 Stop leaves running (2026-12-02, 2026-12-05) and on what a step's time
 counts (2026-12-02). The design was gone through with the user the same
@@ -317,12 +317,16 @@ any command.
 - **Run tab.** A behavior button is Start; Abort while its behavior
   runs, disabled with the reason for one that cannot be interrupted;
   Retry and Abort while Held, with the reason, the retries left, and the
-  step's time done; "Aborting" while `on_abort` runs. A button's
-  minimum size in cells must fit Retry and Abort; step 11.10 settles
-  whether the minimum grows or the two stack.
+  step's time done; "Aborting" while `on_abort` runs. Retry stacks
+  above Abort, so a button is at least 3 × 2 cells and a recipe
+  selector 5 × 4 (the user, step 11.10, D126). Start, Abort, and Retry
+  each ask first on a flag of their own: `confirm`, `confirm_abort`,
+  `confirm_retry`.
 - **Status line and Manual tab.** Held, Aborting, Aborted, and Halted
   beside the state, in colours of their own. New theme tokens follow
-  the rule in AGENTS.md.
+  the rule in AGENTS.md. With no device selected, the Manual tab's right
+  side is the system's: its mode, state, Start, Abort, Retry, and Halt,
+  what it runs, and its behaviors (the user, step 11.10, D126).
 - **Behaviors tab.** `on_abort` is drawn under the root tree, and each
   `on_hold` beside its node, edited like any tree. Abort, Retry, and
   Halt at their levels. The properties of a behavior gain "can be
@@ -633,9 +637,25 @@ and pin-out sheet (clean-room rule).
   a failed `on_abort` in the log in `tests/behaviors.rs`; `run.retry`,
   `run.abort`, and the refusals in `tests/run_screen.rs`; the snapshot's
   `retry_blocked` in the cyclic task's trip test.
-- [ ] **11.10 The screens:** Run, Behaviors, Manual, status line,
+- [x] **11.10 The screens:** Run, Behaviors, Manual, status line,
   `vc-bench`; theme tokens.
   *Check:* the screen tests; the user looks at each.
+  *Result (2026-12-12):* the user looked at each screen. Settled with the user:
+  Retry stacks above Abort, the minimums grow to 3 × 2 and 5 × 4, and
+  each of Start, Abort, and Retry has its own confirm flag (D126). Four
+  colour tokens, `behavior.held`, `aborting`, `aborted`, `halted`, and a
+  mark per run status. One text of why it is held, aborting, or ended
+  (`vc_gateway::log::run_detail`) on the status line, the Manual tab,
+  the Behaviors tab, and `vc-bench`. The Behaviors tab draws each
+  `on_hold` beside its hold and `on_abort` under the root, and edits
+  them, `hold`, `all`, a counting `wait`, and "Can be interrupted"
+  (the editor's paths are `NodePath`s now). `vc-bench`'s Stop is Abort,
+  Retry, and Halt. Tests: `a_held_behavior_is_retried_or_aborted_from_its_button`
+  and `on_abort_and_on_hold_are_drawn_and_edited_like_any_tree` under
+  both themes, the editor's and the layout's unit tests, the run file's
+  flags and minimums, and the `vc-bench` row's Abort and Halt. At the
+  user's asking, the Manual tab's system panel with no device selected,
+  tested by `with_no_device_selected_the_manual_tab_shows_the_systems_behaviors`.
 - [ ] **11.11 The demo tool and its recipes.**
   *Check:* the four use cases on the simulator.
 - [ ] **11.12 Documents:** architecture, AGENTS.md (behaviors), the

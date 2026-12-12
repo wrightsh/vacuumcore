@@ -121,6 +121,14 @@ pub struct Behavior {
     pub running: Color32,
     pub succeeded: Color32,
     pub failed: Color32,
+    /// Held by a `hold` node, waiting for Retry or Abort (Goal 11).
+    pub held: Color32,
+    /// Running its `on_abort` (Goal 11).
+    pub aborting: Color32,
+    /// Ended by an abort, brought to rest (Goal 11).
+    pub aborted: Color32,
+    /// Ended by a halt: stopped where it was (Goal 11).
+    pub halted: Color32,
     /// The lines from a node to its children.
     pub link: Color32,
 }
@@ -321,6 +329,10 @@ colors! {
     "behavior.running" => behavior.running,
     "behavior.succeeded" => behavior.succeeded,
     "behavior.failed" => behavior.failed,
+    "behavior.held" => behavior.held,
+    "behavior.aborting" => behavior.aborting,
+    "behavior.aborted" => behavior.aborted,
+    "behavior.halted" => behavior.halted,
     "behavior.link" => behavior.link,
     "recipe.marked" => recipe.marked,
     "recipe.ask" => recipe.ask,
@@ -444,6 +456,10 @@ impl Theme {
             check("behavior.running", c.behavior.running, bg_name, bg);
             check("behavior.succeeded", c.behavior.succeeded, bg_name, bg);
             check("behavior.failed", c.behavior.failed, bg_name, bg);
+            check("behavior.held", c.behavior.held, bg_name, bg);
+            check("behavior.aborting", c.behavior.aborting, bg_name, bg);
+            check("behavior.aborted", c.behavior.aborted, bg_name, bg);
+            check("behavior.halted", c.behavior.halted, bg_name, bg);
             check("recipe.marked", c.recipe.marked, bg_name, bg);
             check("recipe.ask", c.recipe.ask, bg_name, bg);
         }

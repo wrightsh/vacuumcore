@@ -1929,6 +1929,52 @@ multiplication per size; the glyph cache fills once per size while a
 window is resized. Nothing of it reaches the cyclic task. The Run tab's
 grid, which scrolls below its smallest cell (D111), is unchanged.
 
+**D126 (2026-12-12) — Abort, hold, and retry on the screens (Goal 11,
+step 11.10).** Settled with the user: while its behavior is held a Run
+tab button is Retry above Abort, each half its height, so a button's
+smallest size grows from 3 × 1 cells to 3 × 2, and a recipe selector's
+from 5 × 2 to 5 × 4 (16 × 4 with its asked values beside it), its
+button under its list holding the two the same way. A saved screen with
+a smaller object is refused with the new minimum, as any too-small
+object is (D107); every shipped screen fits. Each of Start, Abort, and
+Retry asks first on a flag of its own, `confirm` (as before),
+`confirm_abort`, and `confirm_retry`, each a tick box in the edit
+panel. Chosen here: while its behavior runs a button is "Abort …",
+greyed with the gateway's reason for one that cannot be interrupted;
+while `on_abort` runs it is a greyed "Aborting …"; while held, why it
+is held, the retries left, and the time counted are on hover and on the
+status line. One text says it everywhere (`vc_gateway::log::run_detail`):
+the status line, the Manual tab, the Behaviors tab's header, and
+`vc-bench`'s rows. Four colour tokens, `behavior.held`,
+`behavior.aborting`, `behavior.aborted`, and `behavior.halted`, each
+checked for 4.5:1 on every panel; held is `warning.text` in the dark
+theme and a darker amber in the light one, where `warning.text` misses
+on `panel.sunken`. A run status has a mark of its own beside its word
+(two bars held, a filled square aborting, an open square aborted, a bar
+halted), so it does not rest on colour. On the Behaviors tab an
+`on_hold` is drawn on its hold's row, to the right, on a dashed line
+captioned `on_hold`, the hold centred over its child alone; `on_abort`
+is drawn in rows of its own under the root tree, captioned. The editor
+addresses nodes by `vc_config::NodePath`, so a hold's `child` and
+`on_hold` and the behavior's `on_abort` are edited like any tree: a
+hold added from the palette has one retry and an `on_hold` that
+succeeds, and the first node added to it is its child; wrapping a node
+in a hold makes it the child; neither `hold` nor `steps` is offered in
+an `on_abort` or an `on_hold` (D118); Add and Remove `on_abort`, and
+"Can be interrupted", are in the behavior's properties; a `wait` gains
+"Count only while" with its conditions and a grace. The header has
+Start, Abort, Retry, and Halt, each at its level; `vc-bench` has Abort,
+Retry, and Halt on a system's row in place of Stop. Asked for by the
+user on seeing it: with no device selected, the Manual tab's right side,
+where a device's tray goes, is the system's: its title, the Manual and
+Behavior buttons, its state, Start, Abort, Retry, and Halt of the
+behavior picked, what it runs (as the line above the canvas said), and
+the list of its behaviors to pick from, as on the Behaviors tab and
+sharing its pick. A start on a recipe opens the Behaviors tab's recipe
+picker. The line above the canvas with the mode and state is shown only
+while a device is selected, so they are on screen once (the user's
+choices).
+
 ## Open
 
 - **Q4 — API transport for Goal 13.** Unix socket with a compact binary

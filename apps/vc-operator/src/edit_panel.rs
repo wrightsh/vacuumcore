@@ -6,12 +6,15 @@
 
 use eframe::egui::{self, Checkbox, ComboBox, DragValue, RichText, TextEdit, Ui};
 use vc_api::{DeviceCommand, DeviceKind, Direction, IoDescription, SignalKind};
-use vc_config::{BehaviorDef, CommandDef, ConditionDef, DefaultDef, NodeDef, Number};
+use vc_config::{
+    BehaviorDef, CommandDef, ConditionDef, DefaultDef, NodeDef, NodePath, Number, PathStep,
+};
 use vc_theme::Theme;
 
 use crate::editor::{
-    self, Content, Draft, WRAPPERS, add_child, has_room, kind_label, kinds_for, move_to, new_node,
-    node_at, node_at_mut, remove, shift, state_users, wrap,
+    self, Content, Draft, WRAPPERS, add_child, has_room, in_handler, kind_label, kinds_for,
+    move_to, new_node, new_on_abort, node_at, node_at_mut, parent, remove, shift, state_users,
+    wrap,
 };
 
 /// What can be picked, for one owner.
@@ -278,7 +281,37 @@ fn behavior_fields(ui: &mut Ui, draft: &mut Draft, choices: &Choices) {
                 c.behavior.on_device_fault = ignore.then(|| "ignore".to_owned());
             }
         }
+        // Written only when it cannot be (Goal 11, D122).
+        let mut can = c.behavior.interruptible != Some(false);
+        if ui
+            .add(Checkbox::new(&mut can, "Can be interrupted"))
+            .on_hover_text("Off: nobody can abort it, and the tool's abort waits for it to end")
+            .changed()
+        {
+            c.behavior.interruptible = (!can).then_some(false);
+        }
     });
+    // Its own `on_abort`, drawn under the root tree (Goal 11).
+    let has = draft.content().behavior.on_abort.is_some();
+    let label = if has {
+        "Remove on_abort"
+    } else {
+        "Add on_abort"
+    };
+    if ui
+        .button(label)
+        .on_hover_text("What it does to come to rest when it is aborted or fails")
+        .clicked()
+    {
+        draft.edit(|c| {
+            c.behavior.on_abort = if has { None } else { Some(new_on_abort()) };
+        });
+        if has {
+            draft.selected = None;
+        } else {
+            draft.select_path(&vc_config::NodePath::on_abort());
+        }
+    }
     shape(ui, &draft.content().behavior);
 }
 
@@ -356,10 +389,10 @@ fn structure(
     theme: &Theme,
     draft: &mut Draft,
     choices: &Choices,
-    path: &[usize],
+    path: &NodePath,
     clipboard: &mut Clipboard,
 ) {
-    let Some(node) = node_at(&draft.content().behavior.root, path).cloned() else {
+    let Some(node) = node_at(&draft.content().behavior, path).cloned() else {
         return;
     };
     let states = draft.content().states.clone();
@@ -371,15 +404,23 @@ fn structure(
         .as_ref()
         .is_some_and(|s| !s.step.is_empty());
     let room = has_room(&node);
-    let root = path.is_empty();
-    ui.label(RichText::new("Add as its last child").strong());
+    // The root tree's root stays; the on_abort's root can go.
+    let root = path.steps.is_empty() && !path.on_abort;
+    let top = path.steps.is_empty();
+    let handler = in_handler(path);
+    let heading = match (node.kind.as_str(), node.child.is_none()) {
+        ("hold", true) => "Add as its child",
+        ("hold", false) => "Add as its on_hold",
+        _ => "Add as its last child",
+    };
+    ui.label(RichText::new(heading).strong());
     ui.horizontal_wrapped(|ui| {
-        for kind in kinds_for(choices.tool, steps) {
+        for kind in kinds_for(choices.tool, steps, handler) {
             let label = format!("Add {}", kind_label(kind));
             if ui.add_enabled(room, egui::Button::new(label)).clicked() {
                 let mut child = new_node(kind, &states);
                 fill_defaults(&mut child, choices);
-                if let Ok(at) = draft.edit(|c| add_child(&mut c.behavior.root, path, child)) {
+                if let Ok(at) = draft.edit(|c| add_child(&mut c.behavior, path, child)) {
                     draft.select_path(&at);
                 }
             }
@@ -387,42 +428,55 @@ fn structure(
     });
     ui.label(RichText::new("Wrap it in").strong());
     ui.horizontal_wrapped(|ui| {
-        for kind in WRAPPERS.into_iter().filter(|k| *k != "steps" || steps) {
+        let wrappers = WRAPPERS
+            .into_iter()
+            .filter(|k| (*k != "steps" || steps) && !(handler && ["steps", "hold"].contains(k)));
+        for kind in wrappers {
             let label = format!("Wrap in {}", kind_label(kind));
             if ui.button(label).clicked() {
-                let _ = draft.edit(|c| wrap(&mut c.behavior.root, path, kind, &states));
+                let _ = draft.edit(|c| wrap(&mut c.behavior, path, kind, &states));
                 draft.select_path(path);
             }
         }
     });
     ui.horizontal_wrapped(|ui| {
-        let first = path.last() == Some(&0);
-        let siblings = path
-            .split_last()
-            .and_then(|(_, parent)| node_at(&draft.content().behavior.root, parent))
+        // Only among `children`: a hold's child and on_hold keep their
+        // places.
+        let place = match path.steps.last() {
+            Some(PathStep::Child(n)) => Some(*n),
+            _ => None,
+        };
+        let first = place.is_none_or(|n| n == 0);
+        let siblings = parent(path)
+            .and_then(|up| node_at(&draft.content().behavior, &up))
             .and_then(|p| p.children.as_ref())
             .map_or(0, Vec::len);
-        let last = path.last().is_some_and(|n| n + 1 >= siblings);
+        let last = place.is_none_or(|n| n + 1 >= siblings);
         for (label, by, enabled) in [
             ("Move left", -1, !root && !first),
             ("Move right", 1, !root && !last),
         ] {
             if ui.add_enabled(enabled, egui::Button::new(label)).clicked()
-                && let Ok(at) = draft.edit(|c| shift(&mut c.behavior.root, path, by))
+                && let Ok(at) = draft.edit(|c| shift(&mut c.behavior, path, by))
             {
                 draft.select_path(&at);
             }
         }
+        let label = if top && path.on_abort {
+            "Delete on_abort"
+        } else {
+            "Delete node"
+        };
         let delete = ui
-            .add_enabled(!root, egui::Button::new("Delete node"))
+            .add_enabled(!root, egui::Button::new(label))
             .on_disabled_hover_text("A behavior keeps its root; wrap or replace its children");
-        if delete.clicked() && draft.edit(|c| remove(&mut c.behavior.root, path)).is_ok() {
+        if delete.clicked() && draft.edit(|c| remove(&mut c.behavior, path)).is_ok() {
             draft.selected = None;
         }
     });
     ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(!root, egui::Button::new("Cut")).clicked()
-            && let Ok(cut) = draft.edit(|c| remove(&mut c.behavior.root, path))
+        if ui.add_enabled(!top, egui::Button::new("Cut")).clicked()
+            && let Ok(cut) = draft.edit(|c| remove(&mut c.behavior, path))
         {
             *clipboard = Some((draft.owner_name.clone(), cut));
             draft.selected = None;
@@ -441,7 +495,7 @@ fn structure(
             );
         if paste.clicked()
             && let Some(n) = pasteable
-            && let Ok(at) = draft.edit(|c| add_child(&mut c.behavior.root, path, n))
+            && let Ok(at) = draft.edit(|c| add_child(&mut c.behavior, path, n))
         {
             draft.select_path(&at);
         }
@@ -494,12 +548,12 @@ fn first_condition(choices: &Choices) -> Option<ConditionDef> {
 }
 
 /// The selected node's fields, by its kind.
-fn node_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices, path: &[usize]) {
+fn node_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices, path: &NodePath) {
     let states = draft.content().states.clone();
     let params = params_of(&draft.content().behavior);
     let times = of_kind(&params, "time");
     draft.edit(|c: &mut Content| {
-        let Some(node) = node_at_mut(&mut c.behavior.root, path) else {
+        let Some(node) = node_at_mut(&mut c.behavior, path) else {
             return;
         };
         ui.label(RichText::new(format!("{} node", kind_label(&node.kind))).strong());
@@ -527,6 +581,15 @@ fn node_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices,
                     })
                     .labelled_by(label.id);
                 });
+                counting(ui, theme, node, choices, &params);
+            }
+            "hold" => {
+                let max = node.max_retries.get_or_insert(1);
+                ui.horizontal(|ui| {
+                    let label = ui.label("Retries");
+                    number_field(ui, max, |d| d.range(0..=u64::from(vc_bt::MAX_RETRIES)))
+                        .labelled_by(label.id);
+                });
             }
             "set_state" => {
                 ComboBox::from_label("State")
@@ -538,7 +601,8 @@ fn node_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices,
                     });
             }
             "check" | "wait_until" => {
-                conditions(ui, theme, node, choices, &params);
+                let list = node.conditions.get_or_insert_with(Vec::new);
+                conditions(ui, theme, "Conditions", list, choices, &params);
                 if node.kind == "wait_until" {
                     timeout(ui, node, &times);
                 }
@@ -635,9 +699,43 @@ fn timeout(ui: &mut Ui, node: &mut NodeDef, times: &[Param]) {
     }
 }
 
-fn conditions(ui: &mut Ui, theme: &Theme, node: &mut NodeDef, choices: &Choices, params: &[Param]) {
-    ui.label(RichText::new("Conditions").strong());
-    let list = node.conditions.get_or_insert_with(Vec::new);
+/// A `wait` that counts only while its conditions hold, and how long it
+/// rides out their loss (Goal 11, D119).
+fn counting(ui: &mut Ui, theme: &Theme, node: &mut NodeDef, choices: &Choices, params: &[Param]) {
+    let mut on = node.while_.is_some();
+    if ui
+        .add(Checkbox::new(&mut on, "Count only while"))
+        .on_hover_text("The time counts only while these hold; it fails if they stay lost")
+        .changed()
+    {
+        node.while_ = on.then(|| first_condition(choices).into_iter().collect());
+        node.grace_ms = None;
+    }
+    let Some(list) = node.while_.as_mut() else {
+        return;
+    };
+    conditions(ui, theme, "While", list, choices, params);
+    let mut grace = node.grace_ms.is_some();
+    if ui.add(Checkbox::new(&mut grace, "Grace")).changed() {
+        node.grace_ms = grace.then_some(1000);
+    }
+    if let Some(ms) = node.grace_ms.as_mut() {
+        ui.horizontal(|ui| {
+            let label = ui.label("Grace ms");
+            number_field(ui, ms, |d| d.range(0..=u32::MAX as u64)).labelled_by(label.id);
+        });
+    }
+}
+
+fn conditions(
+    ui: &mut Ui,
+    theme: &Theme,
+    heading: &str,
+    list: &mut Vec<ConditionDef>,
+    choices: &Choices,
+    params: &[Param],
+) {
+    ui.label(RichText::new(heading).strong());
     let mut drop = None;
     for (n, c) in list.iter_mut().enumerate() {
         ui.push_id(("condition", n), |ui| {
@@ -958,11 +1056,11 @@ fn run(ui: &mut Ui, node: &mut NodeDef, choices: &Choices) {
 /// Move node `from` onto node `to` of the draft, by their places in
 /// [`editor::paths`]; `true` if it moved.
 pub fn drop_onto(draft: &mut Draft, from: usize, to: usize) -> bool {
-    let paths = editor::paths(&draft.content().behavior.root);
+    let paths = editor::paths(&draft.content().behavior);
     let (Some(from), Some(to)) = (paths.get(from).cloned(), paths.get(to).cloned()) else {
         return false;
     };
-    match draft.edit(|c| move_to(&mut c.behavior.root, &from, &to)) {
+    match draft.edit(|c| move_to(&mut c.behavior, &from, &to)) {
         Ok(at) => {
             draft.select_path(&at);
             true

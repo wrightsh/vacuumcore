@@ -589,6 +589,31 @@ impl OperatorApp {
                     }
                 });
         }
+        // With no device selected, the system's behaviors in the tray's
+        // place: its mode, state, Start, Abort, Retry, Halt, and list.
+        let tray_open = self.manual.selected().is_some();
+        if self.tab == Tab::Manual
+            && !tray_open
+            && let Ok(system) = u16::try_from(self.manual.system())
+            && let Some((o, _)) = gateway
+                .description()
+                .owner(vc_api::behavior::Owner::System(system))
+        {
+            egui::Panel::right("system panel")
+                .resizable(false)
+                .exact_size(theme.size.behavior_panel_width)
+                .show(ui, |ui| {
+                    match self.behaviors.system_panel(ui, gateway, session, &theme, o) {
+                        Some(Asked::Command(c)) => command = Some(c),
+                        Some(Asked::StartRecipe {
+                            owner,
+                            behavior,
+                            recipe,
+                        }) => start = Some((owner, behavior, recipe)),
+                        Some(Asked::Edit { .. }) | None => {}
+                    }
+                });
+        }
         if self.tab == Tab::Behaviors {
             egui::Panel::right("behaviors panel")
                 .resizable(false)
@@ -638,7 +663,11 @@ impl OperatorApp {
             Tab::Manual => {
                 // A system that can run behaviors shows its mode, with the
                 // same switch as the Behaviors tab (D75).
+                // With no device selected the system panel has these.
                 let switch = |ui: &mut Ui, n: usize| {
+                    if !tray_open {
+                        return None;
+                    }
                     let system = u16::try_from(n).ok()?;
                     let owner = vc_api::behavior::Owner::System(system);
                     let (o, described) = gateway.description().owner(owner)?;
@@ -799,14 +828,20 @@ impl OperatorApp {
                 let result = self.gateway.save_run_screen(&self.session, tab, screen);
                 self.run.saved(result);
             }
-            // The button says Stop until step 11.10; it aborts (D123).
-            Some(crate::run::RunAsk::Stop { owner, behavior }) => {
-                let action = vc_api::behavior::BehaviorAction::Abort;
+            Some(crate::run::RunAsk::Act {
+                owner,
+                behavior,
+                action,
+            }) => {
                 let sent = self
                     .gateway
                     .run_act(&self.session, tab, owner, behavior, action);
                 if let Err(denial) = sent {
-                    self.notice = Some(format!("not aborted: {denial}"));
+                    let what = match action {
+                        vc_api::behavior::BehaviorAction::Retry => "retried",
+                        _ => "aborted",
+                    };
+                    self.notice = Some(format!("not {what}: {denial}"));
                 }
             }
             None => {}
@@ -3338,7 +3373,7 @@ mod tests {
             owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
         });
         assert!(!is_disabled(&button(&h, "Start")));
-        assert!(is_disabled(&button(&h, "Stop")));
+        assert!(is_disabled(&button(&h, "Halt")));
         button(&h, "Start").click();
         // The turbo pump's node is index 7: the root, set_state, the
         // three valves closed, roughing open, the wait, roughing closed,
@@ -3351,7 +3386,10 @@ mod tests {
         h.get_by_label("pump_down Running");
         h.get_by_label("Chamber running");
         h.get_by_label("State: pumping_down");
-        assert!(!is_disabled(&button(&h, "Stop")));
+        assert!(!is_disabled(&button(&h, "Halt")));
+        // Abort at Service, as Halt; nothing is held to retry (Goal 11).
+        assert!(!is_disabled(&button(&h, "Abort")));
+        assert!(is_disabled(&button(&h, "Retry")));
         // The nodes before it have succeeded; it runs; the last waits.
         h.get_by_label("Open roughing valve command success");
         h.get_by_label("Wait for 0.05 Torr wait_until success");
@@ -3414,7 +3452,7 @@ mod tests {
     }
 
     #[test]
-    fn stop_ends_a_behavior_where_it_is() {
+    fn halt_ends_a_behavior_where_it_is() {
         let mut h = demo_as(Session::login(vc_api::Level::Service), "light");
         // Pumping down waits on the turbo pump, which takes seconds.
         open_behaviors(&mut h, "Chamber");
@@ -3426,7 +3464,7 @@ mod tests {
         settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Running
         });
-        button(&h, "Stop").click();
+        button(&h, "Halt").click();
         settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Halted
         });
@@ -4305,6 +4343,61 @@ mod tests {
         h
     }
 
+    /// With no device selected, the Manual tab's right side is the
+    /// system's: its mode, state, Start, Abort, Retry, Halt, what it runs,
+    /// and its behaviors. A device's tray takes its place, and the mode
+    /// and state go back above the canvas.
+    #[test]
+    fn with_no_device_selected_the_manual_tab_shows_the_systems_behaviors() {
+        for theme in ["dark", "light"] {
+            let mut h = demo_recipes_as(
+                Session::login(vc_api::Level::Service),
+                theme,
+                &[("quick_etch", QUICK_ETCH)],
+            );
+            button(&h, "Manual").click();
+            steps(&mut h, 2);
+            button(&h, "Chamber").click();
+            steps(&mut h, 3);
+            // Once each: in the panel, not above the canvas too.
+            assert_eq!(h.query_all_by_label("Behavior mode").count(), 1);
+            assert_eq!(h.query_all_by_label_contains("State: ").count(), 1);
+            h.get_by_label("pump_down Idle");
+            for b in ["Abort", "Retry", "Halt"] {
+                assert!(is_disabled(&button(&h, b)), "{b}: nothing runs");
+            }
+            button(&h, "Behavior mode").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
+            });
+            // A start on a recipe opens the picker.
+            h.get_by_label("process Idle").click();
+            steps(&mut h, 3);
+            button(&h, "Start").click();
+            steps(&mut h, 3);
+            h.get_by_label("Start Run process");
+            button(&h, "quick_etch").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Running
+            });
+            steps(&mut h, 3);
+            h.get_by_label("process Running");
+            h.get_by_label("Run process");
+            assert!(!is_disabled(&button(&h, "Abort")));
+            assert!(!is_disabled(&button(&h, "Halt")));
+            button(&h, "Abort").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                !owner_status(a, "chamber").run.is_active()
+            });
+            // A device's tray in its place; the mode and state above.
+            h.get_by_label("chamber.v_rough Closed").click();
+            steps(&mut h, 3);
+            assert!(h.query_by_label("pump_down Idle").is_none());
+            assert_eq!(h.query_all_by_label("Behavior mode").count(), 1);
+            assert_eq!(h.query_all_by_label_contains("State: ").count(), 1);
+        }
+    }
+
     #[test]
     fn start_on_process_lists_its_recipes_and_runs_the_one_chosen_step_by_step() {
         let bad = QUICK_ETCH.replace(r#""rf_power": 300"#, r#""rf_power": 800"#);
@@ -4475,10 +4568,21 @@ mod tests {
 
     /// [`run_tab_as`] in a window `width` points wide.
     fn run_tab_sized(session: Session, theme: &str, width: f32) -> Harness<'static, OperatorApp> {
+        run_tab_with(session, theme, width, None)
+    }
+
+    /// [`run_tab_sized`], with `chamber` in place of the demo chamber's
+    /// behavior file.
+    fn run_tab_with(
+        session: Session,
+        theme: &str,
+        width: f32,
+        chamber: Option<&str>,
+    ) -> Harness<'static, OperatorApp> {
         let mut a = demo_app_with(
             vc_config::DEMO_DEVICES,
             &[("ai.ch1.value", 3277), ("ai.ch2.value", 13107)],
-            None,
+            chamber,
             &vc_config::DEMO_RECIPES,
         );
         a.select_theme(theme);
@@ -4520,7 +4624,7 @@ mod tests {
     }
 
     #[test]
-    fn as_operator_a_button_starts_its_behavior_and_is_its_stop() {
+    fn as_operator_a_button_starts_its_behavior_and_is_its_abort() {
         for theme in ["dark", "light"] {
             let mut h = run_tab_as(Session::login(vc_api::Level::Operator), theme);
             h.get_by_label("Run canvas");
@@ -4532,7 +4636,7 @@ mod tests {
             let record = h.state().gateway.records().back().unwrap().clone();
             assert_eq!(record.command, Some(vc_api::registry::RUN_START));
             assert_eq!(record.tab, Some(vc_gateway::Tab::Run));
-            // The button is now the behavior's Stop, and the status line
+            // The button is now the behavior's Abort, and the status line
             // shows the run.
             h.get_by_label_contains("Status tool");
             h.get_by_label_contains("Prepare: Running");
@@ -4540,7 +4644,7 @@ mod tests {
             disabled_reason(&mut h, "Shut down", "Tool is running Prepare");
             // It aborts (Goal 11): the tool waits for the chamber, which
             // has no on_abort and is halted, then ends Aborted.
-            button(&h, "Stop Prepare").click();
+            button(&h, "Abort Prepare").click();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
                 owner_status(a, "tool").run == vc_api::behavior::RunStatus::Aborted
             });
@@ -4597,7 +4701,7 @@ mod tests {
         let record = h.state().gateway.records().back().unwrap().clone();
         assert_eq!(record.command, Some(vc_api::registry::RUN_START));
         assert_eq!(record.recipe.as_ref().unwrap().name, "descum");
-        button(&h, "Stop Clean");
+        button(&h, "Abort Clean");
     }
 
     #[test]
@@ -4731,7 +4835,7 @@ mod tests {
             );
             h.get_by_label("45 s");
             // Kept for the next run (D111). The button aborts (Goal 11).
-            button(&h, "Stop Run a recipe").click();
+            button(&h, "Abort Run a recipe").click();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
                 owner_status(a, "tool").run == vc_api::behavior::RunStatus::Aborted
             });
@@ -4740,6 +4844,225 @@ mod tests {
                     .value()
                     .is_some_and(|v| v == "45")
             );
+        }
+    }
+
+    /// A chamber behavior that holds at once, with one retry, and whose
+    /// `on_abort` takes a while (Goal 11).
+    const HOLDING: &str = r#"{
+      "name": "holding", "title": "Holding",
+      "root": { "kind": "hold", "title": "Hold", "max_retries": 1,
+        "child": { "kind": "failure", "title": "Fails" },
+        "on_hold": { "kind": "success", "title": "Ready" } },
+      "on_abort": { "kind": "wait", "title": "Come to rest", "ms": 400 } }"#;
+
+    /// The demo chamber's file with [`HOLDING`] added.
+    fn holding_chamber() -> String {
+        let chamber = vc_config::DEMO_BEHAVIORS
+            .iter()
+            .find(|(owner, _)| *owner == "chamber")
+            .unwrap()
+            .1;
+        let mut file: serde_json::Value = serde_json::from_str(chamber).unwrap();
+        let holding: serde_json::Value = serde_json::from_str(HOLDING).unwrap();
+        file["behaviors"].as_array_mut().unwrap().push(holding);
+        file.to_string()
+    }
+
+    /// Goal 11: while its behavior is held, a button is Retry above
+    /// Abort, the status line says why and what is left, and Abort asks
+    /// first on `confirm_abort`; while `on_abort` runs it is a greyed
+    /// Aborting.
+    #[test]
+    fn a_held_behavior_is_retried_or_aborted_from_its_button() {
+        for theme in ["dark", "light"] {
+            let chamber = holding_chamber();
+            let session = Session::login(vc_api::Level::Operator);
+            let mut h = run_tab_with(session, theme, 1200.0, Some(&chamber));
+            let admin = Session::login(vc_api::Level::Admin);
+            let gateway = &mut h.state_mut().gateway;
+            let mut screen = gateway.run_screen().unwrap().screen().unwrap().clone();
+            screen.objects.push(vc_config::RunObject {
+                at: [2, 20],
+                size: [8, 3],
+                kind: vc_config::ObjectKind::Button(vc_config::ButtonDef {
+                    behavior: "chamber.holding".into(),
+                    text: None,
+                    confirm: false,
+                    confirm_abort: true,
+                    confirm_retry: false,
+                }),
+            });
+            gateway.save_run_screen(&admin, None, screen).unwrap();
+            steps(&mut h, 3);
+
+            button(&h, "Holding").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Held
+            });
+            steps(&mut h, 3);
+            h.get_by_label_contains("Holding: Held: Fails: the node failed · 1 of 1 retries left");
+            assert!(!is_disabled(&button(&h, "Retry Holding")));
+            assert!(!is_disabled(&button(&h, "Abort Holding")));
+            // The two are stacked in the button's place.
+            let (retry, abort) = (
+                button(&h, "Retry Holding").rect(),
+                button(&h, "Abort Holding").rect(),
+            );
+            assert!(retry.bottom() <= abort.top(), "{retry:?} {abort:?}");
+
+            // Retry, which no button asks first: it holds again, none left.
+            button(&h, "Retry Holding").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber")
+                    .held
+                    .is_some_and(|held| held.retries_left == 0 && held.waiting)
+            });
+            let record = h.state().gateway.records().back().unwrap().clone();
+            assert_eq!(record.command, Some(vc_api::registry::RUN_RETRY));
+            steps(&mut h, 3);
+            disabled_reason(&mut h, "Retry Holding", "no retries left");
+
+            // Abort asks first; Cancel aborts nothing.
+            button(&h, "Abort Holding").click();
+            steps(&mut h, 3);
+            h.get_by_label("Abort Holding?");
+            button(&h, "Cancel").click();
+            steps(&mut h, 3);
+            assert_eq!(
+                owner_status(h.state(), "chamber").run,
+                vc_api::behavior::RunStatus::Held
+            );
+            button(&h, "Abort Holding").click();
+            steps(&mut h, 3);
+            button(&h, "Abort").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Aborting
+            });
+            steps(&mut h, 2);
+            assert!(is_disabled(&button(&h, "Aborting Holding")));
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Aborted
+            });
+            let record = h.state().gateway.records().back().unwrap().clone();
+            assert_eq!(record.command, Some(vc_api::registry::RUN_ABORT));
+            steps(&mut h, 3);
+            h.get_by_label_contains("Holding: Aborted: abort");
+            assert!(!is_disabled(&button(&h, "Holding")));
+        }
+    }
+
+    /// Goal 11 on the Behaviors tab: a saved behavior's `on_hold` and
+    /// `on_abort` are drawn and live; a draft adds and removes an
+    /// `on_abort`, wraps a node in a hold, and says it cannot be
+    /// interrupted.
+    #[test]
+    fn on_abort_and_on_hold_are_drawn_and_edited_like_any_tree() {
+        for theme in ["dark", "light"] {
+            let chamber = holding_chamber();
+            let mut a = demo_app_with(
+                vc_config::DEMO_DEVICES,
+                &[],
+                Some(&chamber),
+                &vc_config::DEMO_RECIPES,
+            );
+            a.select_theme(theme);
+            a.log_in(Session::login(vc_api::Level::Admin));
+            let mut h = harness(a);
+            settle(&mut h, all_closed);
+            open_behaviors(&mut h, "Chamber");
+            h.get_by_label("holding Idle").click();
+            steps(&mut h, 3);
+            h.get_by_label("holding tree");
+            h.get_by_label("Hold hold idle");
+            h.get_by_label("Fails failure idle");
+            h.get_by_label("Ready success idle");
+            h.get_by_label("Come to rest wait idle");
+            // Each node goes where Goal 11 puts it.
+            let rect = |label: &str| h.get_by_label(label).rect();
+            let (hold, on_hold, abort) = (
+                rect("Hold hold idle"),
+                rect("Ready success idle"),
+                rect("Come to rest wait idle"),
+            );
+            assert!((on_hold.top() - hold.top()).abs() < 0.5, "beside its hold");
+            assert!(on_hold.left() > hold.right());
+            assert!(abort.top() > rect("Fails failure idle").bottom(), "under");
+
+            // Held, then aborted from here: the header says so.
+            button(&h, "Behavior mode").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
+            });
+            button(&h, "Start").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Held
+            });
+            steps(&mut h, 3);
+            h.get_by_label("holding Held");
+            h.get_by_label("Fails failure failure");
+            assert!(!is_disabled(&button(&h, "Retry")));
+            button(&h, "Abort").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Aborted
+            });
+            steps(&mut h, 3);
+            h.get_by_label("Come to rest wait success");
+            h.get_by_label("Aborted: abort");
+            button(&h, "Manual mode").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber").mode == vc_api::behavior::Mode::Manual
+            });
+
+            button(&h, "Edit").click();
+            steps(&mut h, 3);
+            h.get_by_label("Editing holding");
+            let draft = |h: &Harness<'static, OperatorApp>| {
+                h.state()
+                    .behaviors
+                    .draft()
+                    .unwrap()
+                    .content()
+                    .behavior
+                    .clone()
+            };
+            // Not interruptible: written only then.
+            h.get_by_label("Can be interrupted").click();
+            steps(&mut h, 3);
+            assert_eq!(draft(&h).interruptible, Some(false));
+            // The on_abort goes, and comes back as a sequence that
+            // succeeds, selected.
+            button(&h, "Remove on_abort").click();
+            steps(&mut h, 3);
+            assert!(h.query_by_label("Come to rest wait idle").is_none());
+            button(&h, "Add on_abort").click();
+            steps(&mut h, 3);
+            assert_eq!(draft(&h).on_abort.unwrap().kind, "sequence");
+            button(&h, "Delete on_abort");
+            // Neither a hold nor steps inside it.
+            assert!(h.query_by_label("Add Hold").is_none());
+            // The hold's on_hold is a node like another: put a wait in its
+            // place.
+            h.get_by_label("Ready success idle").click();
+            steps(&mut h, 3);
+            h.get_by_label("Add as its last child");
+            button(&h, "Wrap in Sequence").click();
+            steps(&mut h, 3);
+            // With the new on_abort's, two sequences now.
+            assert_eq!(h.query_all_by_label("Sequence sequence idle").count(), 2);
+            let on_hold = draft(&h).root.on_hold.unwrap();
+            assert_eq!(on_hold.kind, "sequence");
+            // The child can be wrapped in a further hold, from the
+            // palette.
+            h.get_by_label("Fails failure idle").click();
+            steps(&mut h, 3);
+            button(&h, "Wrap in Hold").click();
+            steps(&mut h, 3);
+            assert_eq!(draft(&h).root.child.unwrap().kind, "hold");
+            button(&h, "Discard").click();
+            steps(&mut h, 3);
+            button(&h, "Discard changes").click();
+            steps(&mut h, 3);
         }
     }
 
@@ -4947,7 +5270,7 @@ mod tests {
         let from = h.get_by_label("BottomRight anchor").rect().center();
         drag(&mut h, from, from - egui::vec2(8.0, 0.0) * cell);
         assert_eq!(drafted(&h, 0), ([1, 1], [10, 4]));
-        h.get_by_label("not resized: smaller than a button's 3 × 1 cells");
+        h.get_by_label("not resized: smaller than a button's 3 × 2 cells");
     }
 
     #[test]

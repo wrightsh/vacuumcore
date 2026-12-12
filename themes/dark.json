@@ -85,6 +85,10 @@
       "running": "{accent.300}",
       "succeeded": "{success.text}",
       "failed": "{error.text}",
+      "held": "{warning.text}",
+      "aborting": "#ff9e6b",
+      "aborted": "#d7a6ff",
+      "halted": "#9fc6de",
       "link": "{viewport.line}"
     },
     "recipe": {

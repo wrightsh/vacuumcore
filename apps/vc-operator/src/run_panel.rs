@@ -493,15 +493,25 @@ fn button_content(
     }
     let kind = changed.clone().unwrap_or(kind);
     let def = kind.button()?.clone();
-    let mut confirm = def.confirm;
-    if ui
-        .checkbox(&mut confirm, "Ask \"Start …?\" first")
-        .changed()
-    {
+    // Each of Start, Abort, and Retry asks first on its own (Goal 11).
+    let mut flags = [def.confirm, def.confirm_abort, def.confirm_retry];
+    let labels = [
+        "Ask \"Start …?\" first",
+        "Ask \"Abort …?\" first",
+        "Ask \"Retry …?\" first",
+    ];
+    let mut flipped = false;
+    for (flag, label) in flags.iter_mut().zip(labels) {
+        flipped |= ui.checkbox(flag, label).changed();
+    }
+    if flipped {
+        let [confirm, confirm_abort, confirm_retry] = flags;
         changed = Some(with_button(
             &kind,
             ButtonDef {
                 confirm,
+                confirm_abort,
+                confirm_retry,
                 ..def.clone()
             },
         ));
