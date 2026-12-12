@@ -1497,6 +1497,82 @@ its table, status line and Stop button.
 - The log lost behavior entries in both runs while the screen was
   blank: see the open issue below. The cyclic task was not affected.
 
+### Throttle valve (Goal 11 step 11.3)
+
+There is no MKS 153E on the bench (2026-12-11); the bench wires play
+one, and the bench is as it is now, without the EL3314.
+`configs/bench-apc.toml` and `configs/bench-apc-devices.toml`:
+
+| Part of the 153E | Bench wire |
+|---|---|
+| Pressure set point (J1 pin 9) | `ao.ch1`, 0-10 V for 0-1000 mTorr, meter on it |
+| Pressure output (pin 4) | `ai.ch1`, on the loopback from `ao.ch1`: a valve that holds its set point at once |
+| Position output (pin 6) | `ai.ch2`, played through the loopback from `ao.ch2` (`ao.position_play`) |
+| Manual open line (pin 19) | `relay.ch1` |
+| Manual close line (pin 18) | `relay.ch2` |
+| Open limit switch (pin 22) | `di.ch2`, played through the extra wire from `do.ch2` |
+| Closed limit switch (pin 23) | `di.ch3`, played through the extra wire from `do.ch3` |
+
+The bench check:
+
+```
+cargo test --release -p vc-bench --features igh --test bench_throttle_valve \
+    -- --ignored --test-threads 1 --nocapture
+```
+
+It opens and closes the valve, playing each limit switch about 0.3 s
+after the command; lets a travel timeout and both limit switches fault
+it; holds 250 mTorr (2.50 V on the meter) with the position played at
+40 %; opens it with a set point of 0; and ends with All off. Each step
+prints the bus losses since the bus settled. Listen for relay 1 on open
+and on a set point of 0, relay 2 on close, and neither in a fault or
+after All off.
+
+In the operator, the bench file's interlock uncommented (`apc.open`
+needs `di.ch8`, played by `relay.ch4`):
+
+```
+vc-operator --backend igh --rt --rt-cpu 5 --config configs/bench-apc.toml \
+    --devices <a copy of configs/bench-apc-devices.toml, interlock uncommented>
+```
+
+Results, 2026-12-11, branch `goal-11/throttle-valve-bench` on main at
+`12bc2d7`, the bench check above: passed in 8.9 s. Every step reported
+0 bus losses since the bus settled. Open in 0.320 s (the switch played
+29 cycles after the command, as in 3.7). Travel timeout and both limit
+switches each faulted it with both relays released. 250 mTorr read back
+as 249.5 mTorr and settled in 0.030 s, the position played at 40 % read
+39.9 %, and it held for 4 s with no deviation. A set point of 0 ended
+in Controlling with relay 1 closed. All off left it Idle with every
+output off. No command refused.
+
+The same evening, the operator on the real bus with the bench files
+(`vc-operator --backend igh --rt --rt-cpu 5 --config
+configs/bench-apc.toml --devices configs/bench-apc-devices.toml`, a
+build with `--features igh`): the throttle valve opened, closed, and
+took a set pressure from the Manual tab's tray; checked and passed by
+the operator. "EtherCAT: 6 slaves match the bus file"; the session
+printed 14 260 cycles, period 9873 / 10000 / 10115 µs, max latency
+153 µs, 0 overruns (not a timing run).
+
+### Owed: the throttle valve on a real MKS 153E
+
+When a 153E is on the bench, before anything is driven (D124, Goal 11
+step 11.3), check from MKS's manual and at the valve, and record here:
+
+1. The polarity of the manual open and close lines (J1 pins 19 and 18):
+   whether a relay contact to ground drives them, as the bench file
+   assumes, or they need a level.
+2. What the valve does with every output off: 0 V set point and both
+   lines released. The simulator assumes it opens under its own
+   control; VacuumCore calls that Idle and only watches.
+3. Which line wins if both are driven. The simulator holds the valve
+   still; VacuumCore never drives both.
+
+Then run the bench check above on the real valve, with its own
+transducer or its pressure input played from `ao.ch2`, and settle the
+travel, settle, and deviation times for the device file.
+
 ### Fixed: the log lost behavior entries while the window was not drawn
 
 Found in step 10.10's timing runs (2026-12-06). The cyclic task hands

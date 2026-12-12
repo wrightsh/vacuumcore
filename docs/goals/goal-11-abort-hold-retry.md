@@ -1,6 +1,6 @@
 # Goal 11 — Abort, hold, and retry
 
-Status: current; steps 11.1 and 11.2 done. Written 2026-12-11 (D115 to D124) from
+Status: current; steps 11.1 to 11.3 done. Written 2026-12-11 (D115 to D124) from
 four use cases the user described, and from the roadmap's notes on what
 Stop leaves running (2026-12-02, 2026-12-05) and on what a step's time
 counts (2026-12-02). The design was gone through with the user the same
@@ -504,11 +504,25 @@ and pin-out sheet (clean-room rule).
   at 100 sccm in under 6 s and holds within 1 mTorr for 10 s, then
   50 mTorr; every fault; All off; a lost bus. The user looked at it on
   the demo, with the icon and the scaled canvas, the same day.
-- [ ] **11.3 The throttle valve: interlock and behavior tables,
+- [x] **11.3 The throttle valve: interlock and behavior tables,
   readings, icon and tray, bench.** The rest of the skill, and the
   wiring questions above.
   *Check:* commanded from the Manual tab; on the bench as far as the
   hardware there allows.
+  *Result (2026-12-11):* there is no 153E on the bench (the user), so
+  the bench wires play one (`configs/bench-apc.toml`, without the
+  EL3314, as the bench is now) and the three wiring checks are owed
+  until there is one (`docs/target-setup.md`, "Owed: the throttle valve
+  on a real MKS 153E"). Added: the interlock tests in `vc-config` (every
+  command, each state named, `apc.reset` and the state `idle` refused,
+  no trip: the message now says the device has none to send, where it
+  ended in a bare "use "); the bench interlock in the cyclic task and
+  in `no_alloc`; a tray test under both themes (open, close, a set
+  point in mTorr); `apps/vc-bench/tests/bench_throttle_valve.rs`; the
+  Goal 6 and Goal 8 tables. Not added to the bench tool: its two analog
+  inputs are the MFC's. On the real bus: the bench check passed with no
+  bus loss (250 mTorr read 249.5), and the user commanded the valve
+  from the Manual tab (`docs/target-setup.md`).
 - [ ] **11.4 Trips for RF and the gases** in the demo tool's device
   file.
   *Check:* with RF and gas on in Manual, a turbo fault switches both

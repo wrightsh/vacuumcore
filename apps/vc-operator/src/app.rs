@@ -2138,6 +2138,63 @@ mod tests {
         }
     }
 
+    fn apc(app: &OperatorApp) -> Option<vc_device::ThrottleValveStatus> {
+        let n = app
+            .description
+            .devices
+            .iter()
+            .position(|d| d.name == "chamber.apc")?;
+        match app.snapshot.devices.get(n) {
+            Some(vc_api::DeviceStatus::ThrottleValve(s)) => Some(*s),
+            _ => None,
+        }
+    }
+
+    /// Goal 11 step 11.3 (D124): open, close, and a set point in mTorr,
+    /// from the tray.
+    #[test]
+    fn a_throttle_valve_opens_closes_and_takes_a_pressure_from_the_tray() {
+        use vc_device::ThrottleValveState as S;
+        for theme in ["dark", "light"] {
+            let mut a = demo_app(vc_config::DEMO_DEVICES);
+            a.select_theme(theme);
+            let mut h = harness(a);
+            settle(&mut h, all_closed);
+            h.get_by_label("chamber.apc Idle").click();
+            steps(&mut h, 2);
+            h.get_by_label("Throttle valve");
+            h.get_by_label_contains("% open");
+            // Reset is not offered until there is a fault.
+            assert!(
+                h.query_by_role_and_label(egui::Role::Button, "Reset")
+                    .is_none()
+            );
+
+            button(&h, "Open").click();
+            settle(&mut h, |a| apc(a).is_some_and(|s| s.state == S::Open));
+            h.get_by_label("chamber.apc Open");
+            h.get_by_label_contains("100 % open");
+            h.get_by_label_contains("travel");
+            button(&h, "Close").click();
+            settle(&mut h, |a| apc(a).is_some_and(|s| s.state == S::Closed));
+            h.get_by_label("chamber.apc Closed");
+
+            // The set point in the device's unit, mTorr on the demo.
+            h.get_by_role_and_label(egui::Role::SpinButton, "Setpoint")
+                .focus();
+            h.step();
+            h.get_by_role_and_label(egui::Role::SpinButton, "Setpoint")
+                .type_text("500");
+            h.step();
+            button(&h, "Set pressure").click();
+            settle(&mut h, |a| {
+                apc(a).is_some_and(|s| s.setpoint == Some(500.0))
+            });
+            assert_eq!(apc(h.state()).unwrap().state, S::Settling);
+            h.get_by_label_contains("/ 500 mTorr");
+        }
+    }
+
     #[test]
     fn a_gauge_shows_its_value_on_the_icon_and_in_a_tray_with_no_commands() {
         for theme in ["dark", "light"] {

@@ -195,6 +195,7 @@ nothing, so it is never interlocked.
 | MFC | `mfc.set_flow` with a value above zero | `mfc.set_flow` with zero, `mfc.reset` |
 | Turbo pump | `turbo.start` | `turbo.stop`, `turbo.reset` |
 | RF generator | `rf.on` | `rf.off`, `rf.set_power` (only stores a setpoint), `rf.regulate_forward` and `rf.regulate_load` (only while off), `rf.reset` |
+| Throttle valve (Goal 11, D124) | `apc.open`, `apc.close`, `apc.set_pressure` (any value: zero opens it) | `apc.reset` |
 | Gauge | (no commands) | |
 
 The states a condition can name:
@@ -206,6 +207,7 @@ The states a condition can name:
 | MFC | `idle` (flow off), `controlling` (at setpoint) |
 | Turbo pump | `stopped`, `at_speed` |
 | RF generator | `off`, `on` |
+| Throttle valve (Goal 11, D124) | `open`, `closed`, `controlling`; never `idle` (every output off, the valve left to itself) |
 | Gauge | none; use `below` / `above` |
 
 Moving states (`opening`, `accelerating`, …) and `fault` cannot be named:

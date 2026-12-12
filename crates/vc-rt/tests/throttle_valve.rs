@@ -5,6 +5,8 @@
 
 #![allow(clippy::unwrap_used)] // test helpers
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -324,4 +326,18 @@ fn a_lost_bus_faults_it_with_every_output_off() {
         )
     );
     assert_eq!(r.wire(), (0, false, false));
+}
+
+/// The bench file's interlock (Goal 6, the add-device skill, section 6):
+/// apc.open is refused while di.ch8 is off; close is not.
+#[test]
+fn the_bench_interlock_blocks_open_and_releases() {
+    use vc_config::{BENCH_APC_CONFIG, BENCH_APC_DEVICES};
+    common::interlock_blocks_and_releases(
+        BENCH_APC_CONFIG,
+        &common::with_bench_interlock(BENCH_APC_DEVICES),
+        "di.ch8",
+        DeviceCommand::Open,
+        DeviceCommand::Close,
+    );
 }
