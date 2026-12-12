@@ -852,6 +852,7 @@ impl System {
         status.aborted_by = self.aborted_by;
         status.abort_failure = self.abort_failure;
         status.held = self.held;
+        status.counted = self.run.counted();
         status.retry_blocked = self.retry_blocked;
         status.from_tool = self.from_tool;
         status.recipe = self.run_recipe;

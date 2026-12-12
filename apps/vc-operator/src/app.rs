@@ -3387,8 +3387,9 @@ mod tests {
         h.get_by_label("Chamber running");
         h.get_by_label("State: pumping_down");
         assert!(!is_disabled(&button(&h, "Halt")));
-        // Abort at Service, as Halt; nothing is held to retry (Goal 11).
-        assert!(!is_disabled(&button(&h, "Abort")));
+        // The demo's pump down cannot be interrupted (Goal 11): no
+        // Abort, and nothing is held to retry.
+        disabled_reason(&mut h, "Abort", "cannot be interrupted");
         assert!(is_disabled(&button(&h, "Retry")));
         // The nodes before it have succeeded; it runs; the last waits.
         h.get_by_label("Open roughing valve command success");
@@ -3663,7 +3664,7 @@ mod tests {
         steps(&mut h, 3);
         h.get_by_label(
             "vented, pumping_down, high_vacuum, venting, gas_starting, gas_flowing, \
-             gas_stopping, gas_off, processing, baking",
+             gas_stopping, gas_off, processing, process_aborted, baking",
         );
         button(&h, "Save").click();
         steps(&mut h, 4);
@@ -4310,14 +4311,19 @@ mod tests {
     const QUICK_ETCH: &str = r#"{ "for": "chamber.process", "title": "Quick etch",
       "run": { "base_pressure": 5e-5, "settle": 1, "rf_mode": "load" },
       "steps": [
-        { "name": "Strike", "time": 1, "ar_flow": 100, "o2_flow": 5, "rf_power": 50,
-          "plasma": "on" },
-        { "name": "Etch", "time": 1, "ar_flow": 100, "o2_flow": 20, "rf_power": 300,
-          "plasma": "on" } ] }"#;
+        { "name": "Strike", "time": 1, "ar_flow": 100, "o2_flow": 5, "pressure": 20,
+          "rf_power": 50, "plasma": "on" },
+        { "name": "Etch", "time": 1, "ar_flow": 100, "o2_flow": 20, "pressure": 20,
+          "rf_power": 300, "plasma": "on" } ] }"#;
+
+    /// 20 mTorr on the throttle valve's 0 to 1000 mTorr transducer, raw.
+    const APC_20_MTORR: i32 = 655;
 
     /// The demo tool, its own behaviors and `recipes`, the chamber held at
-    /// 1e-5 Torr (1 V), below the base pressure, on the Behaviors tab's
-    /// chamber.
+    /// 1e-5 Torr (1 V), below the base pressure, and the throttle valve's
+    /// transducer at 20 mTorr, the process pressure of these tests' recipes
+    /// (the simulator's chamber is still at atmosphere), on the Behaviors
+    /// tab's chamber.
     fn demo_recipes_as(
         session: Session,
         theme: &str,
@@ -4330,6 +4336,7 @@ mod tests {
                 ("ai.ch2.value", 13107),
                 ("di.ch7", 1),
                 ("di.ch8", 0),
+                ("ai_apc.pressure", APC_20_MTORR),
             ],
             None,
             recipes,
@@ -4522,6 +4529,9 @@ mod tests {
     #[test]
     fn a_value_field_takes_a_parameter_and_the_shape_is_shown() {
         let mut h = demo_recipes_as(Session::login(vc_api::Level::Admin), "dark", &[]);
+        // Tall enough for the wait's fields and their list under the
+        // recipe shape and the palette.
+        h.set_size(egui::Vec2::new(1200.0, 2000.0));
         h.get_by_label("process Idle").click();
         steps(&mut h, 3);
         button(&h, "Edit").click();
@@ -4642,16 +4652,42 @@ mod tests {
             h.get_by_label_contains("Prepare: Running");
             // Shut down is the tool's too: busy.
             disabled_reason(&mut h, "Shut down", "Tool is running Prepare");
-            // It aborts (Goal 11): the tool waits for the chamber, which
-            // has no on_abort and is halted, then ends Aborted.
-            button(&h, "Abort Prepare").click();
+            // It pumps down first, which cannot be interrupted (Goal 11).
+            disabled_reason(&mut h, "Abort Prepare", "cannot be interrupted");
+            halt_tool(&mut h);
+            assert!(!is_disabled(&button(&h, "Prepare")));
+            // Shut down aborts: the tool waits for the chamber's vent to
+            // close its vent valve, then ends Aborted.
+            button(&h, "Shut down").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Running
+            });
+            steps(&mut h, 3);
+            button(&h, "Abort Shut down").click();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
                 owner_status(a, "tool").run == vc_api::behavior::RunStatus::Aborted
             });
             let record = h.state().gateway.records().back().unwrap().clone();
             assert_eq!(record.command, Some(vc_api::registry::RUN_ABORT));
-            assert!(!is_disabled(&button(&h, "Prepare")));
+            assert!(!is_disabled(&button(&h, "Shut down")));
         }
+    }
+
+    /// Halt the tool's behavior from the Behaviors tab's level, as a
+    /// person at Service would, and wait for it to end.
+    fn halt_tool(h: &mut Harness<'static, OperatorApp>) {
+        let behavior = owner_status(h.state(), "tool").behavior.unwrap();
+        let halt = Command::Behavior {
+            owner: vc_api::behavior::Owner::Tool,
+            behavior,
+            action: vc_api::behavior::BehaviorAction::Halt,
+            recipe: None,
+        };
+        let service = Session::login(vc_api::Level::Service);
+        h.state_mut().gateway.submit(&service, None, halt).unwrap();
+        settle_within(h, BEHAVIOR_WAIT, |a| {
+            !owner_status(a, "tool").run.is_active()
+        });
     }
 
     #[test]
@@ -4834,11 +4870,10 @@ mod tests {
                     .is_none()
             );
             h.get_by_label("45 s");
-            // Kept for the next run (D111). The button aborts (Goal 11).
-            button(&h, "Abort Run a recipe").click();
-            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Aborted
-            });
+            // Kept for the next run (D111). The tool pumps down first,
+            // which cannot be interrupted (Goal 11): halted here.
+            disabled_reason(&mut h, "Abort Run a recipe", "cannot be interrupted");
+            halt_tool(&mut h);
             assert!(
                 spin(&h, "Step time, step 2")
                     .value()

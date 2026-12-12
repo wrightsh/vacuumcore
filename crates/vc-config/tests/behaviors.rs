@@ -154,7 +154,8 @@ fn the_demo_files_load() {
             "gas_flowing",
             "gas_stopping",
             "gas_off",
-            "processing"
+            "processing",
+            "process_aborted"
         ]
     );
 

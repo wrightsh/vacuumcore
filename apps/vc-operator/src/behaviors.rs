@@ -988,7 +988,8 @@ pub fn recipe_progress(
     behavior: &BehaviorDescription,
     status: &OwnerStatus,
 ) -> Option<String> {
-    if status.run != RunStatus::Running {
+    // Held too: the step's time done is what the hold waits on.
+    if !matches!(status.run, RunStatus::Running | RunStatus::Held) {
         return None;
     }
     let run = gateway
@@ -1016,7 +1017,18 @@ pub fn recipe_progress(
         text.push_str(&match timed {
             // Started in this step: its subtree is reset to Idle each step.
             Some((wait, time)) if status.nodes[wait.index()] != NodeStatus::Idle => {
-                let counted = since(wait).min(time as f32);
+                // A counting wait's own count, kept across a retry (Goal
+                // 11); a plain one's time since it started.
+                let counting = matches!(
+                    tree.node(wait).map(|x| x.kind),
+                    Some(Kind::WaitWhile { .. })
+                );
+                let counted = if counting {
+                    status.counted.as_secs_f32()
+                } else {
+                    since(wait)
+                }
+                .min(time as f32);
                 match status.nodes[wait.index()] {
                     NodeStatus::Running => format!(" ({counted:.1} / {time} s)"),
                     _ => format!(" ({time} / {time} s)"),
@@ -1041,7 +1053,14 @@ fn timed_wait(
 ) -> Option<(NodeId, f64)> {
     let mut stack = vec![node];
     while let Some(n) = stack.pop() {
-        if let Some(Kind::Wait(Time::Param(p))) = tree.node(n).map(|x| x.kind) {
+        if let Some(
+            Kind::Wait(Time::Param(p))
+            | Kind::WaitWhile {
+                time: Time::Param(p),
+                ..
+            },
+        ) = tree.node(n).map(|x| x.kind)
+        {
             let name = &params.get(usize::from(p.0))?.name;
             let values = run.values.as_ref()?;
             let time = values["steps"][step][name.as_str()].as_f64()?;

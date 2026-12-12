@@ -1,9 +1,9 @@
 { "for": "chamber.process",
   "title": "Descum",
-  "note": "Purge without plasma, then a short oxygen descum in forward regulation.",
+  "note": "Purge without plasma, then an oxygen descum at 10 mTorr and 500 W in forward regulation.",
   "run": { "base_pressure": 5e-5, "settle": 2, "rf_mode": "forward" },
   "steps": [
-    { "name": "Purge", "time": 5, "ar_flow": 50, "o2_flow": 5, "rf_power": 10,
-      "plasma": "off" },
-    { "name": "Descum", "time": 20, "ar_flow": 20, "o2_flow": 40, "rf_power": 150,
-      "plasma": "on" } ] }
+    { "name": "Purge", "time": 5, "ar_flow": 50, "o2_flow": 5, "pressure": 10,
+      "rf_power": 10, "plasma": "off" },
+    { "name": "Descum", "time": 60, "ar_flow": 5, "o2_flow": 50, "pressure": 10,
+      "rf_power": 500, "plasma": "on" } ] }

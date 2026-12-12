@@ -2813,6 +2813,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "vc-api",
+ "vc-bt",
  "vc-config",
  "vc-device",
  "vc-io",

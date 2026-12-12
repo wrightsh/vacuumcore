@@ -270,6 +270,12 @@ impl Run {
         self.waited.get(node.index()).copied().unwrap_or_default()
     }
 
+    /// What the run's counting waits have counted: the one in the step
+    /// running, as the others are cleared when they succeed (D119).
+    pub fn counted(&self) -> BusDuration {
+        self.waited.iter().copied().max().unwrap_or_default()
+    }
+
     /// The running `hold` node, if any: one at most, as a `hold` is never
     /// inside a `parallel` or another `hold`.
     fn running_hold<L: Copy, C>(&self, tree: &Tree<L, C>) -> Option<(usize, u8)> {
