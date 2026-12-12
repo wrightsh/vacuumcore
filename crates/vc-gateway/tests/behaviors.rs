@@ -880,7 +880,7 @@ fn a_draft_is_checked_against_every_owner_with_the_node_named() {
     assert_eq!(problem.owner.as_deref(), Some("gasbox"));
     let at = problem.at.unwrap();
     assert_eq!(at.behavior.as_deref(), Some("argon_only"));
-    assert_eq!(at.node, Some(vec![1]));
+    assert_eq!(at.node, Some(vc_config::NodePath::in_root(&[1])));
     assert_eq!(at.key.as_deref(), Some("commands[0].device"));
     assert!(problem.text.contains("v_argon"), "{}", problem.text);
 

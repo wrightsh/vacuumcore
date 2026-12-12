@@ -48,6 +48,7 @@ fn system() -> System {
         .map(|tree| Behavior {
             tree,
             ignore_device_faults: false,
+            interruptible: true,
             recipe: None,
             passes: None,
         })
@@ -81,6 +82,7 @@ impl Rig {
             .map(|spec| Behavior {
                 tree: tree(spec),
                 ignore_device_faults: false,
+                interruptible: true,
                 recipe: None,
                 passes: None,
             })

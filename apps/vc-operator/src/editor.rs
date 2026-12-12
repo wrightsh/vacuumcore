@@ -109,8 +109,10 @@ pub fn new_behavior(name: &str) -> BehaviorDef {
         name: name.to_owned(),
         title: None,
         on_device_fault: None,
+        interruptible: None,
         recipe: None,
         root,
+        on_abort: None,
     }
 }
 

@@ -461,6 +461,7 @@ fn a_cycle_with_behaviors_does_not_allocate() {
                 behavior: Some(Box::new(vc_api::behavior::Behavior {
                     tree: gas_off.tree.clone(),
                     ignore_device_faults: false,
+                    interruptible: true,
                     recipe: None,
                     passes: None,
                 })),

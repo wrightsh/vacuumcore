@@ -148,6 +148,8 @@ pub struct Behavior {
     /// A device of the system going to Fault does not fail it (D76).
     /// Nothing to a tool behavior.
     pub ignore_device_faults: bool,
+    /// `false`: nobody can abort it while it runs (Goal 11, D122).
+    pub interruptible: bool,
     /// What recipe it needs to start (Goal 9); `None` for a behavior that
     /// takes none.
     pub recipe: Option<RecipeShape>,

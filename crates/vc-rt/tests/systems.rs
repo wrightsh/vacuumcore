@@ -1642,6 +1642,7 @@ fn sets(state: u8) -> Option<Box<Behavior>> {
     Some(Box::new(Behavior {
         tree,
         ignore_device_faults: false,
+        interruptible: true,
         recipe: None,
         passes: None,
     }))

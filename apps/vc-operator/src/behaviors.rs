@@ -1114,7 +1114,9 @@ fn draft_nodes(draft: &Draft, problem: Option<&DraftProblem>) -> Vec<DrawNode> {
         let ours = p.owner.as_deref() == Some(draft.owner_name.as_str())
             && at.behavior.as_deref() == Some(draft.content().behavior.name.as_str());
         let path = at.node.as_ref().filter(|_| ours)?;
-        let n = paths.iter().position(|p| p == path)?;
+        let n = paths
+            .iter()
+            .position(|p| vc_config::NodePath::in_root(p) == *path)?;
         Some((n, at.to_string()))
     });
     paths
