@@ -36,7 +36,14 @@
         "children": [
           { "kind": "set_state", "state": "running_recipe" },
           { "kind": "run", "system": "chamber", "behavior": "pump_down" },
-          { "kind": "run", "system": "chamber", "behavior": "process" },
+          { "kind": "selector", "title": "Process, or aborted",
+            "children": [
+              { "kind": "run", "system": "chamber", "behavior": "process" },
+              { "kind": "check", "title": "Process aborted",
+                "conditions": [ { "system": "chamber", "state": "process_aborted" } ] }
+            ] },
+          { "kind": "run", "title": "Unload (gases off)", "system": "chamber",
+            "behavior": "gas_off" },
           { "kind": "set_state", "state": "recipe_done" }
         ]
       }

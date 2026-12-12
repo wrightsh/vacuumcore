@@ -1,6 +1,6 @@
 # Goal 11 — Abort, hold, and retry
 
-Status: current; steps 11.1 to 11.10 done. Written 2026-12-11 (D115 to D124) from
+Status: current; steps 11.1 to 11.11 done. Written 2026-12-11 (D115 to D124) from
 four use cases the user described, and from the roadmap's notes on what
 Stop leaves running (2026-12-02, 2026-12-05) and on what a step's time
 counts (2026-12-02). The design was gone through with the user the same
@@ -656,8 +656,23 @@ and pin-out sheet (clean-room rule).
   flags and minimums, and the `vc-bench` row's Abort and Halt. At the
   user's asking, the Manual tab's system panel with no device selected,
   tested by `with_no_device_selected_the_manual_tab_shows_the_systems_behaviors`.
-- [ ] **11.11 The demo tool and its recipes.**
+- [x] **11.11 The demo tool and its recipes.**
   *Check:* the four use cases on the simulator.
+  *Result (2026-12-12):* the demo's files as the design has them, with
+  a `pressure` step parameter, a counting step wait, and the choices in
+  D127; `OwnerStatus::counted` so the screens show a step's time done
+  across a retry. `crates/vc-gateway/tests/demo_abort.rs` runs the four
+  use cases on the simulator with the demo's own files and recipes:
+  Abort of the vent closes the vent valve, logged with who asked; Abort
+  of the process with RF on, and a turbo fault while it settles, bring
+  it to rest through `on_abort` (Failed with the turbo named for the
+  fault); the O2 flow out of tolerance 23 s into the descum step holds
+  it with 3 retries left and the time kept, a minute unanswered changes
+  nothing, and Retry runs the step for the time that was left; after
+  three retries only Abort is left; and `tool.run_recipe` goes on to
+  its unload when its process is aborted. Abort is refused while
+  `pump_down` runs (`tests/run_screen.rs`), and a failed vent now ends
+  with its vent valve closed (`crates/vc-rt/tests/systems.rs`).
 - [ ] **11.12 Documents:** architecture, AGENTS.md (behaviors), the
   add-device skill (a kind's part in `on_abort` and `hold`), code
   comments that name the old Goals 11 and 12.

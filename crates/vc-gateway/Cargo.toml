@@ -21,6 +21,7 @@ toml.workspace = true
 [dev-dependencies]
 chrono.workspace = true
 serde_json.workspace = true
+vc-bt.workspace = true
 vc-device.workspace = true
 vc-io.workspace = true
 vc-rt.workspace = true

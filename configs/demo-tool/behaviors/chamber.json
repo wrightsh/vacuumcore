@@ -1,11 +1,12 @@
 {
   "states": ["vented", "pumping_down", "high_vacuum", "venting",
              "gas_starting", "gas_flowing", "gas_stopping", "gas_off",
-             "processing"],
+             "processing", "process_aborted"],
   "behaviors": [
     {
       "name": "pump_down",
       "title": "Pump down",
+      "interruptible": false,
       "root": {
         "kind": "sequence",
         "children": [
@@ -73,7 +74,11 @@
             "timeout_ms": 120000 },
           { "kind": "set_state", "state": "vented" }
         ]
-      }
+      },
+      "on_abort": { "kind": "command", "title": "Close vent valve",
+        "commands": [
+          { "device": "v_vent", "command": "valve.close", "until": "closed" }
+        ] }
     },
     {
       "name": "argon_oxygen",
@@ -152,7 +157,9 @@
           { "name": "ar_flow", "title": "Ar flow", "type": "float",
             "unit": "sccm", "min": 5, "max": 150, "default": 50 },
           { "name": "o2_flow", "title": "O2 flow", "type": "float",
-            "unit": "sccm", "min": 1, "max": 40, "default": 5 },
+            "unit": "sccm", "min": 1, "max": 50, "default": 5 },
+          { "name": "pressure", "title": "Pressure", "type": "float",
+            "unit": "mTorr", "min": 5, "max": 500, "default": 20 },
           { "name": "rf_power", "title": "RF power", "type": "float",
             "unit": "W", "min": 10, "max": 600, "default": 100 },
           { "name": "plasma", "title": "Plasma", "type": "choice",
@@ -193,6 +200,8 @@
             ] },
           { "kind": "steps", "title": "Recipe steps",
             "children": [
+              { "kind": "hold", "title": "Hold the step", "max_retries": 3,
+                "child":
               { "kind": "sequence", "title": "One step",
                 "children": [
                   { "kind": "command", "title": "Set flows",
@@ -203,6 +212,12 @@
                         "value": { "param": "o2_flow" }, "until": "controlling" }
                     ],
                     "timeout_ms": 10000 },
+                  { "kind": "command", "title": "Set pressure",
+                    "commands": [
+                      { "device": "apc", "command": "apc.set_pressure",
+                        "value": { "param": "pressure" }, "until": "controlling" }
+                    ],
+                    "timeout_ms": 15000 },
                   { "kind": "command", "title": "Set power",
                     "commands": [
                       { "device": "rf", "command": "rf.set_power",
@@ -227,8 +242,30 @@
                             "timeout_ms": 5000 }
                         ] }
                     ] },
-                  { "kind": "wait", "title": "Step time", "ms": { "param": "time" } }
-                ] }
+                  { "kind": "wait", "title": "Step time", "ms": { "param": "time" },
+                    "while": [
+                      { "device": "mfc_ar", "state": "controlling" },
+                      { "device": "mfc_o2", "state": "controlling" },
+                      { "device": "apc", "state": "controlling" }
+                    ],
+                    "grace_ms": 2000 }
+                ] },
+                "on_hold":
+              { "kind": "all", "title": "Bring to rest",
+                "children": [
+                  { "kind": "command", "title": "RF off",
+                    "commands": [ { "device": "rf", "command": "rf.off", "until": "off" } ],
+                    "timeout_ms": 5000 },
+                  { "kind": "command", "title": "Flows to zero",
+                    "commands": [
+                      { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0.0, "until": "idle" },
+                      { "device": "mfc_o2", "command": "mfc.set_flow", "value": 0.0, "until": "idle" }
+                    ],
+                    "timeout_ms": 10000 },
+                  { "kind": "command", "title": "Open throttle valve",
+                    "commands": [ { "device": "apc", "command": "apc.open", "until": "open" } ],
+                    "timeout_ms": 5000 }
+                ] } }
             ] },
           { "kind": "command", "title": "RF off",
             "commands": [ { "device": "rf", "command": "rf.off", "until": "off" } ],
@@ -244,7 +281,39 @@
               { "device": "v_ar", "command": "valve.close", "until": "closed" },
               { "device": "v_o2", "command": "valve.close", "until": "closed" }
             ] },
+          { "kind": "command", "title": "Open throttle valve",
+            "commands": [ { "device": "apc", "command": "apc.open", "until": "open" } ],
+            "timeout_ms": 5000 },
           { "kind": "set_state", "state": "high_vacuum" }
+        ]
+      },
+      "on_abort": {
+        "kind": "sequence", "title": "Bring to rest",
+        "children": [
+          { "kind": "all", "title": "Each on its own",
+            "children": [
+              { "kind": "command", "title": "RF off",
+                "commands": [ { "device": "rf", "command": "rf.off", "until": "off" } ],
+                "timeout_ms": 5000 },
+              { "kind": "sequence", "title": "Gases off",
+                "children": [
+                  { "kind": "command", "title": "Flows to zero",
+                    "commands": [
+                      { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0.0, "until": "idle" },
+                      { "device": "mfc_o2", "command": "mfc.set_flow", "value": 0.0, "until": "idle" }
+                    ],
+                    "timeout_ms": 10000 },
+                  { "kind": "command", "title": "Close gas valves",
+                    "commands": [
+                      { "device": "v_ar", "command": "valve.close", "until": "closed" },
+                      { "device": "v_o2", "command": "valve.close", "until": "closed" }
+                    ] }
+                ] },
+              { "kind": "command", "title": "Open throttle valve",
+                "commands": [ { "device": "apc", "command": "apc.open", "until": "open" } ],
+                "timeout_ms": 5000 }
+            ] },
+          { "kind": "set_state", "state": "process_aborted" }
         ]
       }
     }

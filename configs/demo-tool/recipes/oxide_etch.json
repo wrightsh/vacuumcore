@@ -3,7 +3,7 @@
   "note": "Strike in argon, then etch with oxygen at 300 W, in load regulation.",
   "run": { "base_pressure": 5e-5, "settle": 5, "rf_mode": "load" },
   "steps": [
-    { "name": "Strike", "time": 5, "ar_flow": 100, "o2_flow": 5, "rf_power": 50,
+    { "name": "Strike", "time": 5, "ar_flow": 100, "o2_flow": 5, "pressure": 20, "rf_power": 50,
       "plasma": "on" },
-    { "name": "Etch", "time": { "ask": true, "default": 60 }, "ar_flow": 100, "o2_flow": 20,
+    { "name": "Etch", "time": { "ask": true, "default": 60 }, "ar_flow": 100, "o2_flow": 20, "pressure": 20,
       "rf_power": 300, "plasma": "on" } ] }

@@ -371,13 +371,40 @@ fn run_abort_aborts_the_running_behavior_on_the_screen() {
         r.stop(Level::Viewer, "tool.prepare"),
         Err(Denial::Level(Level::Operator))
     );
-    r.stop(Level::Operator, "tool.prepare").unwrap();
-    r.cycles(2);
-    // The tool waited for the chamber's pump down, which has no on_abort
-    // and is halted (Goal 11).
-    assert_eq!(r.run("tool"), RunStatus::Aborted);
+    // The demo's pump down cannot be interrupted (Goal 11, step 11.11),
+    // so neither can the tool while it runs it.
     assert_eq!(
         r.stop(Level::Operator, "tool.prepare"),
+        Err(Denial::Refused(NOT_INTERRUPTIBLE))
+    );
+    let (owner, behavior) = r.behavior("tool.prepare");
+    let halt = Command::Behavior {
+        owner,
+        behavior,
+        action: BehaviorAction::Halt,
+        recipe: None,
+    };
+    r.gateway
+        .submit(&as_level(Level::Service), None, halt)
+        .unwrap();
+    r.cycles(2);
+    assert_eq!(r.run("tool"), RunStatus::Halted);
+    // Shut down can be aborted: the tool waits for the chamber's
+    // behavior, then ends Aborted.
+    r.start(Level::Operator, "tool.shut_down", None, &[])
+        .unwrap();
+    r.cycles(2);
+    assert_eq!(r.run("tool"), RunStatus::Running);
+    r.stop(Level::Operator, "tool.shut_down").unwrap();
+    for _ in 0..50 {
+        if r.run("tool") == RunStatus::Aborted {
+            break;
+        }
+        r.cycles(1);
+    }
+    assert_eq!(r.run("tool"), RunStatus::Aborted);
+    assert_eq!(
+        r.stop(Level::Operator, "tool.shut_down"),
         Err(Denial::Refused(NOT_RUNNING))
     );
     let log = r.log();

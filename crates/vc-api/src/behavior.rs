@@ -611,6 +611,9 @@ pub struct OwnerStatus {
     pub abort_failure: Option<Failure>,
     /// For [`RunStatus::Held`] (Goal 11).
     pub held: Option<HeldStatus>,
+    /// What the run's counting `wait` has counted, across retries (Goal
+    /// 11, D119): a step's time done.
+    pub counted: BusDuration,
     /// While Held: the device and interlock of a trip of the run whose
     /// conditions are still lost, which refuses a Retry (D117).
     pub retry_blocked: Option<(DeviceId, u8)>,
@@ -650,6 +653,7 @@ impl Default for OwnerStatus {
             aborted_by: None,
             abort_failure: None,
             held: None,
+            counted: BusDuration::ZERO,
             retry_blocked: None,
             from_tool: false,
             recipe: None,

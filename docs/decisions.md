@@ -1975,6 +1975,29 @@ picker. The line above the canvas with the mode and state is shown only
 while a device is selected, so they are on screen once (the user's
 choices).
 
+**D127 (2026-12-12) — The demo tool's abort, hold, and retry (Goal 11,
+step 11.11).** As the design has it: `chamber.vent`'s `on_abort` closes
+the vent valve; `chamber.pump_down` cannot be interrupted, so neither
+can `tool.prepare` and `tool.run_recipe` while they run it; and
+`chamber.process` holds each step (`max_retries` 3) and has an
+`on_abort` that ends in `process_aborted`. Chosen here: the step sets
+the flows, then the pressure (a new step parameter, `pressure`, 5 to
+500 mTorr, default 20), then the power and RF, and counts its time only
+while both flows and the throttle valve are `controlling`, riding out
+2 s of their loss; an RF fault is caught by the hold as a fault. The
+`on_hold` and the `on_abort` are `all` nodes, so RF off, the flows, and
+the throttle valve are each tried whatever the others do; in `on_abort`
+the gas valves close after the flows in one branch of it, and
+`process_aborted` is set only when all of it succeeded. A normal end now
+opens the throttle valve too. The O2 flow's limit is 50 sccm, the MFC's
+full scale. `tool.run_recipe` reads `process_aborted` in a selector and
+then runs `chamber.gas_off` in place of an unload. The descum recipe is
+a 5 s purge and 60 s of 50 sccm O2 at 10 mTorr and 500 W; oxide etch
+runs at 20 mTorr. To show a step's time done across a retry, the
+snapshot gains `OwnerStatus::counted`, what the run's counting wait has
+counted (`Run::counted`), which the screens read in place of the time
+since the wait started.
+
 ## Open
 
 - **Q4 — API transport for Goal 13.** Unix socket with a compact binary

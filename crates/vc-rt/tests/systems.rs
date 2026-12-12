@@ -1976,8 +1976,9 @@ fn a_vent_that_cannot_reach_atmosphere_times_out_and_the_tool_fails_with_it() {
     );
     assert_eq!(r.state("chamber"), None);
     assert_eq!(r.state("tool"), None);
-    // Failure leaves devices as they are: the vent valve stays open.
-    assert_eq!(r.valve("chamber.v_vent"), ValveState::Open);
+    // A failure runs the vent's on_abort (Goal 11), which closes the
+    // vent valve again.
+    assert_eq!(r.valve("chamber.v_vent"), ValveState::Closed);
 }
 
 // Trips (Goal 8 step 8.4, D94): the gate valve closes by itself above
