@@ -3,7 +3,10 @@
 
 use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use vc_api::{DeviceDescription, DeviceKind, DeviceStatus, InterlockStatus};
-use vc_device::{GaugeState, MfcState, RfState, TurboState, TwoPositionState, ValveState};
+use vc_device::{
+    GaugeState, MfcState, RfState, ThrottleValveState, ThrottleValveStatus, TurboState,
+    TwoPositionState, ValveState,
+};
 use vc_theme::Theme;
 
 /// How a two-position device looks.
@@ -23,14 +26,15 @@ pub enum Look {
 
 /// The look of a device in `status`.
 ///
-/// A gauge, an MFC, and a turbo pump have their own icons and never reach
-/// this.
+/// A gauge, an MFC, a turbo pump, an RF generator, and a throttle valve
+/// have their own icons and never reach this.
 pub fn look(status: &DeviceStatus) -> Look {
     match status {
         DeviceStatus::Gauge(_)
         | DeviceStatus::Mfc(_)
         | DeviceStatus::TurboPump(_)
-        | DeviceStatus::RfGenerator(_) => Look::Inactive,
+        | DeviceStatus::RfGenerator(_)
+        | DeviceStatus::ThrottleValve(_) => Look::Inactive,
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -54,9 +58,11 @@ pub fn position_assumed(info: &DeviceDescription) -> bool {
     match info.kind {
         DeviceKind::Valve => !(has("open_input") && has("closed_input")),
         DeviceKind::TwoPosition => !(has("rest_input") && has("actuated_input")),
-        DeviceKind::Gauge | DeviceKind::Mfc | DeviceKind::TurboPump | DeviceKind::RfGenerator => {
-            false
-        }
+        DeviceKind::Gauge
+        | DeviceKind::Mfc
+        | DeviceKind::TurboPump
+        | DeviceKind::RfGenerator
+        | DeviceKind::ThrottleValve => false,
     }
 }
 
@@ -214,6 +220,70 @@ pub fn paint_turbo(
     }
 }
 
+/// A throttle valve's body: half its side as a share of half the icon;
+/// its vane's half length; and the pivot's radius.
+const BODY_SQUARE: f32 = 0.8;
+const VANE: f32 = 0.65;
+const PIVOT: f32 = 0.14;
+
+/// Where a throttle valve's vane points, in the icon's own frame with the
+/// flow along x, as a unit vector: across the flow (0, 1) when shut,
+/// along it (1, 0) when open, and turned by the share it is open in
+/// between. With no position reading it follows the state: open when
+/// Open, shut otherwise.
+pub fn vane(status: &ThrottleValveStatus) -> Vec2 {
+    let open = match (status.position, status.state) {
+        (Some(p), _) if p.is_finite() => p.clamp(0.0, 100.0) / 100.0,
+        (_, ThrottleValveState::Open) => 1.0,
+        _ => 0.0,
+    };
+    let angle = open * std::f32::consts::FRAC_PI_2;
+    Vec2::new(angle.sin(), angle.cos())
+}
+
+/// Paint a throttle valve (D124): a square with a vane through its
+/// centre that turns with the position, across the flow when shut and
+/// along it when open. Idle and shut have the inactive fill; open and
+/// controlling the active fill; moving and settling the outline in the
+/// moving colour; fault a cross. While it controls (VacuumCore holding a
+/// pressure) the pivot is filled; otherwise it is hollow.
+pub fn paint_throttle_valve(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    status: &ThrottleValveStatus,
+    theme: &Theme,
+) {
+    use ThrottleValveState as S;
+    let device = &theme.color.viewport.device;
+    let h = size / 2.0;
+    let at = |v: Vec2| center + turn(v * h, rotate);
+    let (outline, fill) = match status.state {
+        S::Idle | S::Closed => (device.outline, device.inactive),
+        S::Opening | S::Closing | S::Settling => (device.moving, device.inactive),
+        S::Open | S::Controlling => (device.outline, device.active),
+        S::Fault => (device.fault, device.inactive),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    let body = Rect::from_center_size(center, Vec2::splat(size * BODY_SQUARE));
+    painter.rect(body, theme.radius.s, fill, stroke, StrokeKind::Middle);
+    let vane = vane(status) * VANE;
+    painter.line_segment([at(-vane), at(vane)], stroke);
+    let pivot = if status.state == S::Controlling {
+        outline
+    } else {
+        fill
+    };
+    painter.circle(center, h * PIVOT, pivot, stroke);
+    if status.state == S::Fault {
+        let cross = Vec2::splat(CROSS * BODY_SQUARE);
+        let mirror = Vec2::new(-cross.x, cross.y);
+        painter.line_segment([at(-cross), at(cross)], stroke);
+        painter.line_segment([at(-mirror), at(mirror)], stroke);
+    }
+}
+
 /// An RF generator's sine: how far it reaches from the centre across and
 /// up, as shares of the radius, and how many segments draw it.
 const WAVE_WIDTH: f32 = 0.6;
@@ -348,6 +418,49 @@ mod tests {
         assert_eq!(turn(v, 180), Vec2::new(-1.0, 0.0));
         assert_eq!(turn(v, 270), Vec2::new(0.0, -1.0));
     }
+
+    #[test]
+    fn the_vane_turns_with_the_position() {
+        let DeviceStatus::ThrottleValve(idle) =
+            DeviceStatus::initial(vc_api::DeviceKind::ThrottleValve)
+        else {
+            unreachable!()
+        };
+        let at = |position: Option<f32>, state| {
+            vane(&ThrottleValveStatus {
+                position,
+                state,
+                ..idle
+            })
+        };
+        let near = |a: Vec2, b: Vec2| (a - b).length() < 1e-6;
+        let s = ThrottleValveState::Controlling;
+        assert!(near(at(Some(0.0), s), Vec2::new(0.0, 1.0)), "shut: across");
+        assert!(near(at(Some(100.0), s), Vec2::new(1.0, 0.0)), "open: along");
+        let half = at(Some(50.0), s);
+        assert!((half.x - half.y).abs() < 1e-6 && half.x > 0.0, "{half:?}");
+        assert!(near(at(Some(150.0), s), Vec2::new(1.0, 0.0)), "clamped");
+        // A third open is 30 degrees from shut.
+        let third = at(Some(100.0 / 3.0), s);
+        assert!((third.x - 0.5).abs() < 1e-6, "{third:?}");
+        // No reading: the state says.
+        assert!(near(
+            at(None, ThrottleValveState::Open),
+            Vec2::new(1.0, 0.0)
+        ));
+        assert!(near(
+            at(None, ThrottleValveState::Idle),
+            Vec2::new(0.0, 1.0)
+        ));
+        assert!(near(
+            at(Some(f32::NAN), ThrottleValveState::Closed),
+            Vec2::new(0.0, 1.0)
+        ));
+        // Turned a quarter, as in the demo's vertical line: shut is
+        // horizontal on screen, open vertical.
+        assert!(near(turn(at(Some(0.0), s), 90), Vec2::new(-1.0, 0.0)));
+        assert!(near(turn(at(Some(100.0), s), 90), Vec2::new(0.0, 1.0)));
+    }
 }
 
 /// The interlock mark on a device's icon (Goal 6).
@@ -388,11 +501,10 @@ pub fn interlock_badge(status: Option<InterlockStatus>) -> Option<Badge> {
     }
 }
 
-/// Paint `badge` on the top-left corner of the icon in `hit`, opposite the
-/// "assumed" marker. Shape as well as colour: a square for blocked, a
-/// triangle for tripped, a disc for overridden.
-pub fn paint_interlock_badge(painter: &Painter, hit: Rect, badge: Badge, theme: &Theme) {
-    let size = theme.size.interlock_badge;
+/// Paint `badge`, `size` points across, on the top-left corner of the
+/// icon in `hit`, opposite the "assumed" marker. Shape as well as colour:
+/// a square for blocked, a triangle for tripped, a disc for overridden.
+pub fn paint_interlock_badge(painter: &Painter, hit: Rect, badge: Badge, size: f32, theme: &Theme) {
     let center = hit.left_top();
     let stroke_width = theme.size.focus_width;
     match badge {

@@ -45,7 +45,7 @@ fn the_demo_tool_files_on_disk_resolve() {
         vc_config::resolve_layout("layout.toml", &read("layout.toml"), &devices).expect("layout");
     let titles: Vec<_> = devices.systems.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(titles, ["Chamber", "Load lock"], "D102, D104");
-    assert_eq!(devices.devices.len(), 16);
+    assert_eq!(devices.devices.len(), 17, "the throttle valve: 17 (D124)");
     assert!(layout.warnings.is_empty());
     let interlocks = |name: &str| {
         let d = devices.devices.iter().find(|d| d.full_name() == name);

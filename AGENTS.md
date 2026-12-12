@@ -13,7 +13,10 @@ Read this before changing anything. Then read the current goal document in
   recipe layer is Goal 9 and the Run tab Goal 10 (D71, D91). In Goal 9
   a recipe never names a device, and no device kind is added (D96, D102).
   In Goal 10 the run screen sets no device value, has one page, and
-  changes nothing about what Stop does (D107, D110).
+  changes nothing about what Stop does (D107, D110). Goal 11 is abort,
+  hold, and retry, with one basic device kind, the throttle valve
+  (D115, D124); whole-tool configuration, alarms, and process data are
+  Goal 12, and the service split Goal 13.
 - When a decision changes, update `docs/decisions.md` in the same change.
 
 ## Clean-room rule
@@ -63,6 +66,11 @@ These apply to everything that runs inside the cyclic task.
   behavior's commands go through the interlocks as a person's do. All off
   and a lost bus stop every behavior and put every system in Manual; after
   a restart no behavior is running and every system is in Manual (D75).
+- Abort, hold, and retry (Goal 11) are sequencing. An `on_abort` or
+  `on_hold` tree brings devices to rest for the equipment and the
+  process; it is not a safety function and is never documented as one.
+  Halt and All off are never refused, whatever a behavior says about
+  being interrupted (D122).
 - Recipe limits are process correctness, not a safety function, and are
   never documented as one. A value inside its limits still goes through
   the device and its interlocks like any command.

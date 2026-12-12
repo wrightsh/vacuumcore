@@ -53,7 +53,10 @@ name = "o2_flow"
 scale = { raw = [0, 32767], eng = [0.0, 50.0], unit = "sccm" }
 
 # The chamber's RF generator: setpoint, forward and reflected power at
-# 0-10 V for 0-1250 W, and its status contacts.
+# 0-10 V for 0-1250 W, and its status contacts. The second output is the
+# throttle valve's pressure set point (Goal 11, D124): 0-10 V for
+# 0-1000 mTorr, its transducer's full scale. Scaled in mTorr, so the set
+# point is given in mTorr.
 [[slave]]
 position = 6
 type = "EL4002"
@@ -62,6 +65,10 @@ name = "ao_rf"
 [slave.signal."ch1.value"]
 name = "setpoint"
 scale = { raw = [0, 32767], eng = [0.0, 1250.0], unit = "W" }
+
+[slave.signal."ch2.value"]
+name = "apc_setpoint"
+scale = { raw = [0, 32767], eng = [0.0, 1000.0], unit = "mTorr" }
 
 [[slave]]
 position = 7
@@ -85,6 +92,13 @@ name = "di_rf"
 [slave.signal."ch5"]
 name = "arm_home"
 
+# The throttle valve's limit switches (D124).
+[slave.signal."ch6"]
+name = "apc_open"
+
+[slave.signal."ch7"]
+name = "apc_closed"
+
 # The hydrogen valve's output (ch1), the vent valve's (ch2), and the
 # foreline valve's (ch3), on a
 # terminal of their own at the end of the bus, so do.ch8 stays free for
@@ -95,12 +109,34 @@ position = 9
 type = "EL2008"
 name = "do_h2"
 
+# The throttle valve's manual open and close lines (D124).
+[slave.signal."ch6"]
+name = "apc_open"
+
+[slave.signal."ch7"]
+name = "apc_close"
+
 # The load lock's gauge (ch1), as the chamber's: 6 V at 1 Torr, 1 V per
 # decade (D104).
 [[slave]]
 position = 10
 type = "EL3062"
 name = "ai_ll"
+
+# The throttle valve's pressure and position outputs (D124): 0-10 V for
+# 0-1000 mTorr and for 0-100 % open.
+[[slave]]
+position = 11
+type = "EL3062"
+name = "ai_apc"
+
+[slave.signal."ch1.value"]
+name = "pressure"
+scale = { raw = [0, 32767], eng = [0.0, 1000.0], unit = "mTorr" }
+
+[slave.signal."ch2.value"]
+name = "position"
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
 
 # Simulator only: the chamber and its foreline (D89), both starting at
 # atmosphere. The roughing pump always runs and pumps the foreline; the
@@ -141,6 +177,25 @@ fore = "do_h2.ch3"
 speed = 250.0
 max_foreline = 1.0
 max_throughput = 2.0
+
+# Simulator only: the throttle valve (D124) between the gate and the
+# turbo. Shut, it lets 2 % of the turbo's speed through, open all of it;
+# it takes 1.5 s end to end. With neither line on it moves itself to hold
+# the chamber at its set point, and with a set point of 0 it opens. Its
+# transducer reads the chamber at 1 Torr full scale. Hold a reading with
+# --sim-force ai_apc.pressure=<raw>, or keep it from reaching open with
+# --sim-force di_rf.apc_open=0.
+[sim.chamber.throttle]
+setpoint = "ao_rf.apc_setpoint"
+open = "do_h2.apc_open"
+close = "do_h2.apc_close"
+pressure = "ai_apc.pressure"
+position = "ai_apc.position"
+open_input = "di_rf.apc_open"
+closed_input = "di_rf.apc_closed"
+full_scale = 1.0
+travel_ms = 1500
+closed_pct = 2.0
 
 [[sim.chamber.gas]]
 flow = "ai_mfc.ar_flow"

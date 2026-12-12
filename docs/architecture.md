@@ -19,7 +19,7 @@ VacuumCore must keep the tool in a defined state whether or not any client is
 connected. A client crash never affects control.
 
 Both programs are in this repository and both are Rust; the operator
-application uses egui (D28). Until the service split (Goal 12) the operator
+application uses egui (D28). Until the service split (Goal 13) the operator
 application hosts the cyclic task in its own process, as `vc-bench` does,
 and uses only the `vc-api` types to reach it, so the split moves that
 boundary onto a socket without changing either side.
@@ -30,7 +30,7 @@ boundary onto a socket without changing either side.
             non-real-time                     │        real-time
                                               │
   API server ── gateway ── command queue ────>│  cyclic task (fixed period)
-   (Goal 12)    │   ^ <──── outcomes ─────────│
+   (Goal 13)    │   ^ <──── outcomes ─────────│
                 │   │ <──── behavior events ──│   1. receive process data
                 │   └─> command log           │   2. take the bus time
   behavior      ├──── loads ─────────────────>│   3. apply requests
@@ -83,7 +83,7 @@ boundary onto a socket without changing either side.
 | I/O point | one process-image signal, scaling, units | nothing | Goal 1 (digital), Goal 2 (analog) |
 | Device | a set of I/O points | a state machine over its I/O | Goal 3 |
 | System | a set of devices, a state, a mode (Manual or Behavior) | behavior trees over its devices | Goal 4 (grouping), Goal 7 (trees) |
-| Tool | a set of systems, a state, global config | behavior trees over its systems | Goal 7 (trees), Goal 11 (config) |
+| Tool | a set of systems, a state, global config | behavior trees over its systems | Goal 7 (trees), Goal 12 (config) |
 
 Rules that keep the tree honest:
 
@@ -181,6 +181,16 @@ Where it lives:
   `DeviceKind::condition_states`); the add-device skill says how a new kind
   is checked.
 
+Planned for Goal 11 (D115 to D124), not built yet: a behavior carries
+an `on_abort` tree, run by a person's Abort, a failure, a device fault,
+or a trip, with the old Stop kept as Halt; a `hold` node catches a
+fault under it, runs `on_hold`, and waits for Retry or Abort, with a
+limit of retries per run; a `wait` can count only while conditions
+hold; a state set by `on_abort` stands, and the system stays in
+Behavior; and a behavior marked `"interruptible": false` cannot be
+aborted. The paragraph above on Stop and failure holds until then. See
+`docs/goals/goal-11-abort-hold-retry.md`.
+
 Trees are ticked from the cyclic task, so tree nodes obey the real-time
 rules: no allocation, no blocking, bounded work per tick. Long actions
 (waiting for a pressure, a pump-down) are `Running` across ticks and
@@ -267,7 +277,7 @@ from (D107 to D113).
 apps/
   vc-bench/        egui bench and diagnostic panel            (Goal 1)
   vc-operator/     the operator application, egui             (Goal 4)
-  vacuumcored/     the headless service                       (Goal 12, planned)
+  vacuumcored/     the headless service                       (Goal 13, planned)
 crates/
   vc-igh-sys/      raw FFI to libethercat (ecrt.h)            (Goal 1)
   vc-ethercat/     safe wrapper, terminal definitions, domain (Goal 1)
@@ -307,7 +317,7 @@ edits one as a table of run parameters and a table of steps (D105). The
 Run tab (Goal 10) is a canvas of buttons, tables, and status lines that
 an Admin lays out in an edit mode and an Operator runs the tool from
 (D107 to D113); `vc-bench` has no run screen. It is drawn entirely from a theme (D30): code names
-semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 12 and
-both use only the command queue and snapshot types from `vc-api`. In Goal 12
+semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 13 and
+both use only the command queue and snapshot types from `vc-api`. In Goal 13
 that boundary moves onto a socket, the cyclic task moves into
 `vacuumcored`, and both become clients with no change to their panels.

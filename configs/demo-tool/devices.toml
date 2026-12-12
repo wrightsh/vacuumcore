@@ -228,6 +228,30 @@ min = 1e-4
 max = 1000.0
 unit = "Torr"
 
+# The throttle valve (Goal 11, D124), an MKS 153E between the gate valve
+# and the turbo, on its analog interface: it holds the chamber at a set
+# point from its own 1 Torr transducer, in mTorr as its signals are
+# scaled. No trips: open and close both
+# drive a line on (D95).
+[[device]]
+name = "apc"
+system = "chamber"
+type = "throttle_valve"
+setpoint = "ao_rf.apc_setpoint"
+pressure = "ai_apc.pressure"
+position = "ai_apc.position"
+open_output = "do_h2.apc_open"
+close_output = "do_h2.apc_close"
+open_input = "di_rf.apc_open"
+closed_input = "di_rf.apc_closed"
+full_scale = 1000.0
+tolerance_pct = 5.0
+min_tolerance = 1.0
+settle_ms = 500
+settle_timeout_ms = 10000
+deviation_ms = 2000
+travel_timeout_ms = 3000
+
 # The load lock (D104): its gauge, a vent valve, and a roughing valve to a
 # pump of its own. Both valves have no position switches. It is never
 # roughed while venting, nor vented while roughed.

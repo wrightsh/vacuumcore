@@ -1,6 +1,6 @@
 use vc_api::{
-    DeviceCommand, DeviceDescription, DeviceId, DeviceKind, Direction, InterlockDescription,
-    IoDescription, SignalDescription, SignalId, SignalKind, SlaveDescription, SystemDescription,
+    DeviceCommand, DeviceDescription, DeviceId, Direction, InterlockDescription, IoDescription,
+    SignalDescription, SignalId, SignalKind, SlaveDescription, SystemDescription,
 };
 use vc_config::{DeviceSpec, ResolvedBehaviors, ResolvedBus, ResolvedDevices};
 
@@ -43,14 +43,7 @@ pub fn describe_tool(
             .devices
             .iter()
             .map(|d| {
-                let kind = match d.spec {
-                    DeviceSpec::TwoPosition { .. } => DeviceKind::TwoPosition,
-                    DeviceSpec::Valve { .. } => DeviceKind::Valve,
-                    DeviceSpec::Gauge { .. } => DeviceKind::Gauge,
-                    DeviceSpec::Mfc { .. } => DeviceKind::Mfc,
-                    DeviceSpec::TurboPump { .. } => DeviceKind::TurboPump,
-                    DeviceSpec::RfGenerator { .. } => DeviceKind::RfGenerator,
-                };
+                let kind = d.kind();
                 let unit = d.unit().unwrap_or_default().to_owned();
                 // The range of its value command, as a recipe sees it (D96).
                 let range = kind.value_places().iter().find_map(|p| match p {

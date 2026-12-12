@@ -1115,6 +1115,7 @@ fn kind_index(kind: vc_api::DeviceKind) -> usize {
         K::Mfc => 3,
         K::TurboPump => 4,
         K::RfGenerator => 5,
+        K::ThrottleValve => 6,
     }
 }
 
@@ -1128,15 +1129,23 @@ fn kind_index(kind: vc_api::DeviceKind) -> usize {
 fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
     let bus = resolve("bus.toml", DEMO_BUS, &catalogue).expect("demo bus");
-    // The demo tool has no two-position device: one on a spare output,
-    // with travel times so it needs no inputs.
+    // The two-system tool has no two-position device: one on a spare
+    // output, with travel times so it needs no inputs. Nor a throttle
+    // valve: one on the demo bus's signals for it.
     let text = format!(
         "{TWO_SYSTEM_DEVICES}\n[[device]]\nname = \"lift\"\nsystem = \"chamber\"\n\
          type = \"two_position\"\noutput = \"do.ch8\"\nactuated_travel_ms = 100\n\
-         rest_travel_ms = 100\non_fault = \"off\"\n"
+         rest_travel_ms = 100\non_fault = \"off\"\n\
+         [[device]]\nname = \"apc\"\nsystem = \"chamber\"\ntype = \"throttle_valve\"\n\
+         setpoint = \"ao_rf.apc_setpoint\"\npressure = \"ai_apc.pressure\"\n\
+         position = \"ai_apc.position\"\nopen_output = \"do_h2.apc_open\"\n\
+         close_output = \"do_h2.apc_close\"\nopen_input = \"di_rf.apc_open\"\n\
+         closed_input = \"di_rf.apc_closed\"\nfull_scale = 1000.0\ntolerance_pct = 5.0\n\
+         min_tolerance = 1.0\nsettle_ms = 500\nsettle_timeout_ms = 10000\n\
+         deviation_ms = 2000\ntravel_timeout_ms = 3000\n"
     );
     let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
-    let mut seen = [false; 6];
+    let mut seen = [false; 7];
     // Per system: the nodes, and what each command node must compile to.
     let mut nodes: Vec<(String, Vec<String>, Vec<vc_api::behavior::NodeCommand>)> = Vec::new();
     for (n, d) in devices.devices.iter().enumerate() {
@@ -1261,7 +1270,7 @@ fn every_value_of_every_kind_reaches_a_recipe_with_its_devices_range() {
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
     let bus = resolve("bus.toml", DEMO_BUS, &catalogue).expect("demo bus");
     let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).expect("demo devices");
-    let mut seen = [false; 6];
+    let mut seen = [false; 7];
     for d in &devices.devices {
         let kind = d.kind();
         let places = kind.value_places();
@@ -1345,6 +1354,7 @@ fn every_value_of_every_kind_reaches_a_recipe_with_its_devices_range() {
         (vc_api::DeviceKind::Gauge, 2),
         (vc_api::DeviceKind::Mfc, 3),
         (vc_api::DeviceKind::RfGenerator, 5),
+        (vc_api::DeviceKind::ThrottleValve, 6),
     ] {
         assert!(seen[n], "{kind:?} has a value place but no demo device");
         assert_eq!(kind_index(kind), n);

@@ -1658,9 +1658,180 @@ Not chosen: dating alone, which leaves the loss; a larger ring, which
 only moves it; asking eframe to keep drawing, which depends on the
 window system and costs drawing while nobody looks.
 
+**D115 (2026-12-11) — Abort, hold, and retry become Goal 11; later goals
+move down one.** The user described four cases: aborting a vent should
+close the vent valve; a turbo fault with RF and gas on should switch
+them off; a descum step out of tolerance should pause and offer a retry
+for the time left; and a tool that loads, processes, and unloads should
+still unload after an aborted process. They take up the roadmap's notes
+on what Stop leaves running and on what a step's time counts (D76, D110,
+step 9.8). It comes before whole-tool configuration because it changes
+what a behavior is, and alarms and process data will be built on it.
+Whole-tool configuration, alarms, and process data become Goal 12, and
+the service split and agents Goal 13. ROADMAP.md, AGENTS.md,
+`docs/architecture.md`, and `docs/target-setup.md` follow the new
+numbers. The goal documents of Goals 7 to 10 and D1 to D114 keep the
+numbers they were written with: in them, Goals 11 and 12 mean the new
+12 and 13.
+
+**D116 (2026-12-11) — Abort runs `on_abort`; the old Stop is Halt (Goal
+11).** Revises D76 and D110. A behavior can carry a second tree,
+`on_abort`, and an owner's file a default for behaviors without one. A
+person's stop becomes Abort and runs it; the run status is Aborting
+until it ends. Halt is the Stop of D76, kept at Service for a tree or
+an `on_abort` that hangs; switching to Manual halts; All off and a lost
+bus halt, since outputs are off. Alternatives considered: naming
+another behavior to run (`"on_abort": "gas_off"`), rejected because it
+cannot read the aborted behavior's recipe and needs rules against
+chains; a scope node whose cleanup runs however its body ends, rejected
+for now because a halt becomes a walk over many ticks in `vc-bt`, the
+largest engine change of the three; a list of safe commands per system
+only, kept as the owner's default but not enough alone, since one list
+does not suit every behavior.
+
+**D117 (2026-12-11) — A failure, a device fault, and a trip abort, or
+hold (Goal 11).** Revises D76 and D94. Each of them ran no action
+before; now each runs `on_abort`, and the behavior ends Failed after
+it, unless a `hold` node is running, which catches it (D118). The
+device files already make flow, pressure, and RF power out of tolerance
+a device fault, so no new condition is needed. A trip holds as a fault
+does, chosen by the user over always aborting: "RF on needs the
+pressure in a window, else RF off" is a trip, and it is the descum
+case. Because a trip follows the level of its conditions (D92), Retry
+is refused while the conditions are still lost, and that refusal does
+not count as a retry. `"on_device_fault": "ignore"` is unchanged.
+
+**D118 (2026-12-11) — The `hold` node, a retry limit, and the `all`
+node (Goal 11).** Revises D73, which had no retry. `hold` has a child,
+an `on_hold` tree, and `max_retries`. On a failure, fault, or trip
+under it, it halts its child, runs `on_hold`, and the owner is Held
+until a person answers Retry or Abort; there is no timeout. Retry sends
+Reset to the system's faulted devices and runs the child again. The
+user asked for the limit to be in the behavior, having seen operators
+break hardware with dozens of retries: it is required, and counted for
+the node over the whole run, not per step, so a 20-step recipe does not
+allow 20 times as many. A `hold` cannot be inside a `parallel` or
+another `hold`. `on_abort` and `on_hold` must go on when part of them
+fails, so `all` runs every child and fails at the end if one did, and
+a `command` node in them passes over a device that is in Fault, whose
+own `on_fault` has acted. Alternatives considered: hold built into the
+`steps` node, rejected because a pump-down that times out wants it too;
+a full Holding, Held, Unholding state model with handlers per behavior,
+rejected as more than the cases need.
+
+**D119 (2026-12-11) — A `wait` can count only while conditions hold
+(Goal 11).** Settles the roadmap's note of 2026-12-02. With `while` a
+`wait` counts the cycles in which its conditions hold and fails when
+they have been lost for `grace_ms`. Its count survives a retry of the
+`hold` node around it, which is how a retried step runs for the time
+that was left. A step's time on the screens and in the log is this
+count, replacing the rule of step 9.8. A `timed` node was the other
+option on the roadmap; one key on `wait` is less.
+
+**D120 (2026-12-11) — After an abort the system stays in Behavior, and
+a state set by `on_abort` stands (Goal 11).** Chosen by the user.
+Revises D74, where a failure or a stop left `unknown`. The state still
+goes to `unknown` when the failure, fault, trip, or halt happens; a
+`set_state` in `on_abort` or `on_hold` after it stands when the
+behavior has ended, and a failed `on_abort` ends `unknown`. The tool
+reads system states only (D74), so this is how its tree knows a process
+was aborted and brought to rest. D75 is unchanged: All off and a lost
+bus still put every system in Manual.
+
+**D121 (2026-12-11) — Abort run and abort process (Goal 11).** The user
+wants both. An abort of the tool's behavior aborts the system behavior
+it started, waits for that `on_abort`, then runs its own. An abort of
+the system's behavior alone fails the tool's `run` node once the
+system's `on_abort` has ended, and the tool's tree goes on or not:
+selector(run process, check the chamber is `process_aborted`), then the
+unload. Which of the two an operator has is the run screen's (D109): a
+button for the tool's behavior, and a button for the system's if the
+Admin put one there.
+
+**D122 (2026-12-11) — `"interruptible": false` (Goal 11).** The user
+asked for a flag per behavior for one that must not be interrupted at
+all, such as a transfer. Abort is refused for everyone while it runs,
+and for the tool's behavior while it runs such a child. A fault, a
+trip, and a failure still end it through `on_abort`, and Abort is
+accepted while it is Held. Halt and switching to Manual, at Service,
+and All off still work, confirmed by the user: they are the way out of
+a tree that hangs. A level per behavior in `access.toml` was the other
+reading ("who may abort"); the user meant this one. An abort that waits
+for the behavior to end was left out as more state to show and test.
+
+**D123 (2026-12-11) — Commands and levels for abort, retry, and halt
+(Goal 11).** Revises D77 and D109. `behavior.abort`, `behavior.retry`,
+and `behavior.halt` (the old `behavior.stop`) at Service. `run.abort`
+and `run.retry` at Operator replace `run.stop`, with the check of D109
+that the behavior is on the saved run screen. There is no `run.halt`.
+In `access.toml` they are set for a system or in `[commands]`, as stop
+was; a file that still names `behavior.stop` or `run.stop` stops
+startup and names the new ids, so that abort is never left at a level
+nobody chose.
+
+**D124 (2026-12-11) — A basic throttle valve, on the MKS 153E's analog
+interface (Goal 11).** The descum case needs pressure control, and the
+user asked for a basic device in this goal to test with, built on the
+153E. Kind `throttle_valve`: the valve closes its own loop; VacuumCore
+writes a pressure set point (0 to 10 V, a share of the transducer's
+full scale), reads pressure and position, drives the manual open and
+close lines, and reads the two limit switches. The interface has no
+alarm output, so travel timeout, settle timeout, and pressure deviation
+are VacuumCore's own faults, with the MFC's tolerance keys. Position
+control and everything that needs RS-232 are left out. It has no trip
+command: open and close both drive an output on (D95). From MKS's
+public manual and pin-out sheet; the polarity of the command lines,
+what the valve does with every output off, and which line wins are
+checked at the bench in step 11.3.
+
+Settled with the user in step 11.2: a state **Idle**, every output off
+and the valve left to itself, where it starts and where Reset and All
+off leave it (All off leaves a fault for Reset); the tolerance a share
+of the set point with a floor (`tolerance_pct`, `min_tolerance`), as
+the RF generator's, since a share of full
+scale is as large as a low set point; `apc.open`, `apc.close`, and
+`apc.set_pressure` all interlockable, with `open`, `closed`, and
+`controlling` its condition states; and a **set point of 0 accepted
+and opening the valve**, for processes below what the valve and
+transducer can regulate, the transducer perhaps reading slightly
+negative. My choices: at 0 the open line is driven as well as 0 V, so
+the valve opens whatever its own loop does, and Settling ends at the
+open limit switch (within the travel timeout), so a recipe step at 0
+still reaches `controlling`, which has no deviation there; both limit
+switches made past `input_filter_ms` is a fault; open or close asked
+again on the way does not restart the travel time; position is a
+reading in % (`Reading::unit`), the one reading not in its device's
+unit. The device's unit is the pressure unit its set point and
+pressure are scaled in, Torr unscaled, as an MFC's comes from its
+scale: the user asked for the set point in mTorr, as the pressure is
+shown, and the demo scales both in mTorr. The simulator models the 153E
+in volts, closing its own loop on
+the chamber's pressure; with both lines on it holds, a guess until the
+bench says which line wins. No icon in the user's set; the user asked
+for a square with a vane through it, across the flow shut and along it
+open, turned by the share open in between: it follows the position
+reading (one sine and cosine a frame), and the state when there is
+none.
+
+**D125 (2026-12-11) — The Manual canvas scales as a whole.** Until now a
+device icon was its theme size (48 pt, a gauge 32) and shrank only below
+2.5 cells, while positions followed the cell, so a smaller window drew
+the icons closer together rather than smaller; the user, looking at the
+throttle valve's place in the pumping stack, asked for the drawing to
+scale as one. Every size on the canvas is now its token times
+`cell × 1.75 / size.device_icon`: a device icon is 1.75 cells wide at
+any window size, and gauges, interlock badges, the spaces beside an
+icon, and the names, readings, and shape labels follow. Text is rounded
+to whole points, so a resize renders only a few font sizes into egui's
+glyph cache, and is never smaller than `font.small`. Line widths keep
+their tokens, so lines stay visible when small. The cost is that one
+multiplication per size; the glyph cache fills once per size while a
+window is resized. Nothing of it reaches the cyclic task. The Run tab's
+grid, which scrolls below its smallest cell (D111), is unchanged.
+
 ## Open
 
-- **Q4 — API transport for Goal 12.** Unix socket with a compact binary
+- **Q4 — API transport for Goal 13.** Unix socket with a compact binary
   protocol, gRPC, or something else. The operator application is Rust
   (D28), so it can share the `vc-api` types; whether it runs on the same
   machine is still open.

@@ -15,6 +15,7 @@ mod gauge;
 mod mfc;
 mod pressure;
 mod rf;
+mod throttle_valve;
 mod time;
 mod turbo;
 mod two_position;
@@ -28,6 +29,10 @@ pub use pressure::PressureUnit;
 pub use rf::{
     Regulation, RfCommand, RfConfig, RfFault, RfGenerator, RfInputs, RfMode, RfState, RfStatus,
     RfStep,
+};
+pub use throttle_valve::{
+    ThrottleValve, ThrottleValveCommand, ThrottleValveConfig, ThrottleValveFault,
+    ThrottleValveInputs, ThrottleValveState, ThrottleValveStatus, ThrottleValveStep,
 };
 pub use time::{BusDuration, BusTime};
 pub use turbo::{

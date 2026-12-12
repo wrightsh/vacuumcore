@@ -1170,6 +1170,7 @@ fn kind_text(kind: vc_api::DeviceKind) -> &'static str {
         vc_api::DeviceKind::Mfc => "MFC",
         vc_api::DeviceKind::TurboPump => "turbo pump",
         vc_api::DeviceKind::RfGenerator => "RF generator",
+        vc_api::DeviceKind::ThrottleValve => "throttle valve",
     }
 }
 

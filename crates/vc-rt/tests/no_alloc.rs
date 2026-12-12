@@ -804,3 +804,79 @@ fn a_cycle_running_a_recipe_does_not_allocate() {
     assert_eq!(runs, 2, "both runs went through all their steps");
     assert_eq!(steps, 6, "three steps a run, each reported once");
 }
+
+/// A throttle valve in the cycle (Goal 11, D124), on the demo chamber:
+/// open, close, a set point and zero, a deviation, a travel timeout, both
+/// limit switches, Reset, and All off.
+#[test]
+fn a_cycle_with_a_throttle_valve_does_not_allocate() {
+    use vc_api::{DeviceCommand, DeviceId};
+    use vc_config::{DEMO_BUS, DEMO_DEVICES, resolve_devices};
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).unwrap();
+    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
+    let apc = devices
+        .devices
+        .iter()
+        .position(|d| d.full_name() == "chamber.apc")
+        .unwrap();
+    let device = DeviceId(apc as u16);
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let pressure = bus.signal("ai_apc.pressure").unwrap();
+    let open = bus.signal("di_rf.apc_open").unwrap();
+    let closed = bus.signal("di_rf.apc_closed").unwrap();
+
+    let before = violation_count();
+    for cycle in 0..2400u32 {
+        let command = match cycle {
+            0 => Some(DeviceCommand::Open),
+            200 => Some(DeviceCommand::Close),
+            400 => Some(DeviceCommand::SetPressure(500.0)),
+            // A deviation: the transducer held far from it.
+            700 => {
+                task.backend_mut().force_input(pressure, Some(0));
+                None
+            }
+            1000 => {
+                task.backend_mut().force_input(pressure, None);
+                Some(DeviceCommand::Reset)
+            }
+            // A travel timeout: the open switch never comes.
+            1010 => {
+                task.backend_mut().force_input(open, Some(0));
+                Some(DeviceCommand::SetPressure(0.0))
+            }
+            1400 => {
+                task.backend_mut().force_input(open, None);
+                Some(DeviceCommand::Reset)
+            }
+            // Both switches at once.
+            1410 => {
+                task.backend_mut().force_input(closed, Some(1));
+                Some(DeviceCommand::Open)
+            }
+            1600 => {
+                task.backend_mut().force_input(closed, None);
+                Some(DeviceCommand::Reset)
+            }
+            1700 => Some(DeviceCommand::SetPressure(f32::NAN)),
+            1800 => Some(DeviceCommand::Close),
+            _ => None,
+        };
+        if let Some(command) = command {
+            client.send(Command::Device { device, command }).unwrap();
+        }
+        if cycle == 1900 {
+            client.send(Command::AllOff).unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        });
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+}

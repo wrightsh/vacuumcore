@@ -96,6 +96,15 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
                 None => "settled in —".to_owned(),
             },
         ),
+        DeviceStatus::ThrottleValve(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| format!("{f:?}")),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.open_output || s.close_output || s.output != 0.0,
+            last(("travel", s.last_travel), ("settle", s.last_settle)),
+        ),
     };
     let timing = match (elapsed, timeout, faulted) {
         (Some(e), _, true) => format!("timed out after {} s", secs(e)),
@@ -212,6 +221,19 @@ pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -
         );
         return Some(text);
     }
+    if let DeviceStatus::ThrottleValve(s) = status {
+        let pressure = |p: Option<f32>| match (p, PressureUnit::parse(unit)) {
+            (None, _) => "—".to_owned(),
+            (Some(p), Some(unit)) => display.format(p, unit),
+            (Some(p), None) => format!("{p:.2e} {unit}").trim_end().to_owned(),
+        };
+        let position = s.position.map_or("—".to_owned(), |p| format!("{p:.0}"));
+        return Some(format!(
+            "{} / {}, {position} % open",
+            pressure(s.pressure),
+            pressure(s.setpoint)
+        ));
+    }
     if let DeviceStatus::Mfc(s) = status {
         let text = format!("{} / {:.1} {unit}", flow_number(s.flow), s.setpoint);
         return Some(text.trim_end().to_owned());
@@ -235,21 +257,24 @@ pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -
 }
 
 /// One reading of a device with its unit (Goal 10, D112), as the run
-/// screen's variable table shows it: a pressure as `display` says and as
-/// a gauge's value is drawn, any other number to three figures, and `—`
-/// with no value.
+/// screen's variable table shows it: a gauge's pressure as its value is
+/// drawn, any other number in a pressure unit as `display` says, any
+/// other number to three figures in its own unit or the device's, and
+/// `—` with no value.
 pub fn reading_text(
     status: &DeviceStatus,
     reading: vc_api::Reading,
     unit: &str,
     display: PressureDisplay,
 ) -> String {
-    if reading == vc_api::Reading::Pressure {
+    if let DeviceStatus::Gauge(_) = status {
         return value_text(status, unit, display).unwrap_or_else(|| "—".to_owned());
     }
-    match status.reading(reading) {
-        Some(v) => format!("{} {unit}", three_figures(v)).trim_end().to_owned(),
-        None => "—".to_owned(),
+    let unit = reading.unit().unwrap_or(unit);
+    match (status.reading(reading), PressureUnit::parse(unit)) {
+        (None, _) => "—".to_owned(),
+        (Some(v), Some(pressure)) => display.format(v, pressure),
+        (Some(v), None) => format!("{} {unit}", three_figures(v)).trim_end().to_owned(),
     }
 }
 
