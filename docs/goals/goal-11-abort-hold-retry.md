@@ -1,6 +1,6 @@
 # Goal 11 — Abort, hold, and retry
 
-Status: current; steps 11.1 to 11.7 done. Written 2026-12-11 (D115 to D124) from
+Status: current; steps 11.1 to 11.8 done. Written 2026-12-11 (D115 to D124) from
 four use cases the user described, and from the roadmap's notes on what
 Stop leaves running (2026-12-02, 2026-12-05) and on what a step's time
 counts (2026-12-02). The design was gone through with the user the same
@@ -598,8 +598,23 @@ and pin-out sheet (clean-room rule).
   tests in `crates/vc-rt/tests/systems.rs` on the two-system fixture,
   the gate valve's trip among them, and a `no_alloc` case that aborts,
   holds, and retries.
-- [ ] **11.8 The tool:** abort run and abort process.
+- [x] **11.8 The tool:** abort run and abort process.
   *Check:* the tool tests on `test-two-systems`.
+  *Result (2026-12-12):* settled with the user: a tool with no
+  `on_abort` waits for its systems and ends Aborted, and a system
+  behavior that cannot be interrupted runs on when the tool's tree
+  halts its node. `Tool::abort` and `Tool::retry`; the tool holds,
+  waits, and runs `on_abort` as a system does (D121, D122). Found on
+  the way and fixed in the system too: a state set by an `on_hold` that
+  starts in the tick its child fails was wiped by the hold.
+  `crates/vc-system/tests/tool_abort.rs` (9 tests): abort run, the
+  wait, Halt during it, not interruptible both ways, abort process with
+  and without a selector, a held system aborted with the tool, and the
+  tool's own hold and retry. On the two-system fixture in
+  `crates/vc-rt/tests/systems.rs`: the tool's abort closing the roughing
+  valve through the chamber's `on_abort` before its own, the process
+  aborted alone and the tool going on, and the tool's Retry through
+  the task; `no_alloc` covers the tool's abort.
 - [ ] **11.9 The gateway:** the registry ids, access, `run.abort` and
   `run.retry`, the log entries.
   *Check:* the gateway tests; an old `access.toml` with `behavior.stop`

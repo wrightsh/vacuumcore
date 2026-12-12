@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use vc_api::CommandResult::{Applied, Rejected};
 use vc_api::behavior::{
-    Behavior, BehaviorAction, BehaviorId, EventKind, FailReason, Failure, HaltCause, Leaf, Load,
-    LoadEntry, Mode, Owner, OwnerStatus, RecipeEntry, RecipeKey, RecipeTable, RunStatus, StateId,
-    Tree,
+    AbortCause, Behavior, BehaviorAction, BehaviorId, EventKind, FailReason, Failure, HaltCause,
+    Leaf, Load, LoadEntry, Mode, Owner, OwnerStatus, RecipeEntry, RecipeKey, RecipeTable,
+    RunStatus, StateId, Tree,
 };
 use vc_api::{
     BusState, Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceStatus,
@@ -1314,9 +1314,10 @@ fn two_run_nodes_on_one_system_at_once() {
             },
         }
     );
-    // The parallel node halted the first, and with it its behavior.
+    // The parallel node halted the first, which aborts its behavior; with
+    // no `on_abort` that halts it (Goal 11, D121).
     assert_eq!(r.owner("chamber").run, RunStatus::Halted);
-    assert_eq!(r.owner("chamber").halted_by, Some(HaltCause::Parent));
+    assert_eq!(r.owner("chamber").halted_by, Some(HaltCause::Abort));
 }
 
 #[test]
@@ -1502,8 +1503,9 @@ fn a_parallel_node_that_fails_stops_the_other_run() {
             },
         }
     );
+    // Aborted, and with no `on_abort` halted (Goal 11, D121).
     assert_eq!(r.owner("chamber").run, RunStatus::Halted);
-    assert_eq!(r.owner("chamber").halted_by, Some(HaltCause::Parent));
+    assert_eq!(r.owner("chamber").halted_by, Some(HaltCause::Abort));
 }
 
 #[test]
@@ -2918,4 +2920,88 @@ fn all_off_halts_a_held_behavior_and_runs_no_on_abort() {
     assert_eq!(r.owner("chamber").run, RunStatus::Halted);
     assert_eq!(r.owner("chamber").halted_by, Some(HaltCause::AllOff));
     assert_eq!(r.owner("chamber").mode, Mode::Manual);
+}
+
+// The tool's abort run and abort process (Goal 11 step 11.8, D121).
+
+/// Tool behaviors over [`ABORTING`]'s chamber.
+const ABORTING_TOOL: &str = r#"{
+  "states": ["idle", "done", "aborted"],
+  "behaviors": [
+    { "name": "process",
+      "root": { "kind": "sequence", "children": [
+        { "kind": "run", "title": "Process", "system": "chamber", "behavior": "open_and_wait" },
+        { "kind": "set_state", "state": "done" } ] },
+      "on_abort": { "kind": "set_state", "title": "Tool aborted", "state": "aborted" } },
+    { "name": "process_or_go_on",
+      "root": { "kind": "sequence", "children": [
+        { "kind": "selector", "children": [
+          { "kind": "run", "title": "Process", "system": "chamber", "behavior": "open_and_wait" },
+          { "kind": "check", "title": "Process aborted",
+            "conditions": [ { "system": "chamber", "state": "aborted" } ] } ] },
+        { "kind": "set_state", "state": "done" } ] } },
+    { "name": "held_process",
+      "root": { "kind": "hold", "max_retries": 1,
+        "child": { "kind": "run", "title": "Process", "system": "chamber", "behavior": "open_and_wait" },
+        "on_hold": { "kind": "set_state", "state": "idle" } } }
+  ]
+}"#;
+
+/// [`ABORTING`] and [`ABORTING_TOOL`] on the two-system fixture, in
+/// Behavior.
+fn aborting_tool() -> Rig {
+    let mut r = rig_devices(
+        TWO_SYSTEM_DEVICES,
+        ABORTING,
+        &[("gasbox", TWO_SYSTEM_BEHAVIORS[2].1)],
+        Some(ABORTING_TOOL),
+    );
+    r.behavior_mode();
+    r
+}
+
+#[test]
+fn an_abort_of_the_tool_closes_the_valve_through_the_chambers_on_abort_first() {
+    let mut r = aborting_tool();
+    assert_eq!(r.start("tool", "process"), Applied);
+    r.settle("chamber.v_rough", ValveState::Open);
+    assert_eq!(r.act("tool", BehaviorAction::Abort), Applied);
+    assert_eq!(r.owner("tool").run, RunStatus::Aborting);
+    assert_eq!(r.owner("chamber").run, RunStatus::Aborting);
+    assert_eq!(r.owner("chamber").aborted_by, Some(AbortCause::Tool));
+    // The tool's on_abort waits for the chamber's.
+    r.until_run("chamber", RunStatus::Aborted, 500);
+    assert_eq!(r.valve("chamber.v_rough"), ValveState::Closed);
+    assert_eq!(r.node("tool", "Tool aborted"), NodeStatus::Idle);
+    r.until_run("tool", RunStatus::Aborted, 5);
+    assert_eq!(r.state("tool"), Some("aborted"));
+    assert_eq!(r.state("chamber"), Some("aborted"));
+}
+
+#[test]
+fn an_abort_of_the_process_alone_lets_the_tool_go_on() {
+    let mut r = aborting_tool();
+    assert_eq!(r.start("tool", "process_or_go_on"), Applied);
+    r.settle("chamber.v_rough", ValveState::Open);
+    assert_eq!(r.act("chamber", BehaviorAction::Abort), Applied);
+    assert_eq!(r.owner("chamber").aborted_by, Some(AbortCause::Person));
+    assert_eq!(r.owner("tool").run, RunStatus::Running);
+    r.until_run("tool", RunStatus::Succeeded, 500);
+    assert_eq!(r.owner("chamber").run, RunStatus::Aborted);
+    assert_eq!(r.state("tool"), Some("done"));
+}
+
+#[test]
+fn the_tools_hold_is_answered_with_retry_through_the_task() {
+    let mut r = aborting_tool();
+    assert_eq!(r.start("tool", "held_process"), Applied);
+    r.settle("chamber.v_rough", ValveState::Open);
+    assert_eq!(r.act("chamber", BehaviorAction::Abort), Applied);
+    r.until_run("tool", RunStatus::Held, 500);
+    assert_eq!(r.owner("chamber").run, RunStatus::Aborted);
+    assert_eq!(r.act("tool", BehaviorAction::Retry), Applied);
+    r.steps(1);
+    assert_eq!(r.owner("tool").run, RunStatus::Running);
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+    r.settle("chamber.v_rough", ValveState::Open);
 }

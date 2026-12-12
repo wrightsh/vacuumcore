@@ -703,6 +703,15 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
             file: "gasbox.json",
             text: TWO_SYSTEM_BEHAVIORS[2].1,
         },
+        // The tool's abort (step 11.8): the chamber's on_abort, then its
+        // own.
+        BehaviorSource {
+            owner: "tool",
+            file: "tool.json",
+            text: r#"{ "states": ["aborted"], "behaviors": [ { "name": "process",
+              "root": { "kind": "run", "system": "chamber", "behavior": "open_and_wait" },
+              "on_abort": { "kind": "set_state", "state": "aborted" } } ] }"#,
+        },
     ];
     let behaviors = vc_config::resolve_behaviors(&sources, &devices, &bus).unwrap();
     let (mut client, mut core) = local::link(describe_tool(&bus, &devices, &behaviors), 64);
@@ -730,7 +739,8 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
     let mut seen = [0u32; 3];
     let mut last = RunStatus::Idle;
     let mut refused = 0;
-    for cycle in 0..2400u32 {
+    let mut tool_aborted = false;
+    for cycle in 0..2900u32 {
         // Inputs are forced outside the measured step.
         match cycle {
             100 | 400 => task.backend_mut().force_input(closed_switch, Some(0)),
@@ -776,6 +786,18 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
             1600 => &[act(0, Retry)],
             1710 => &[act(0, Retry)],
             2300 => &[act(0, Halt)],
+            2310 => &[Command::Behavior {
+                owner: Owner::Tool,
+                behavior: BehaviorId(0),
+                action: Start,
+                recipe: None,
+            }],
+            2500 => &[Command::Behavior {
+                owner: Owner::Tool,
+                behavior: BehaviorId(0),
+                action: Abort,
+                recipe: None,
+            }],
             _ => &[],
         };
         for command in commands {
@@ -793,6 +815,7 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
             .count();
         let snapshot = client.latest();
         assert_eq!(snapshot.events_lost, 0);
+        tool_aborted |= snapshot.owners[0].run == RunStatus::Aborted;
         let now = snapshot.owners[1].run;
         if now != last {
             match now {
@@ -805,7 +828,12 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
         }
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
-    assert_eq!(seen, [4, 2, 2], "held four times, aborted twice");
+    assert_eq!(
+        seen,
+        [4, 3, 3],
+        "held four times, aborted twice and once with the tool"
+    );
+    assert!(tool_aborted, "the tool aborted after the chamber");
     assert_eq!(
         refused, 3,
         "a retry with none left, an abort, and a retry on a lost trip"
