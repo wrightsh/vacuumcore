@@ -1,6 +1,6 @@
 # Goal 11 — Abort, hold, and retry
 
-Status: current; steps 11.1 to 11.11 done. Written 2026-12-11 (D115 to D124) from
+Status: current; steps 11.1 to 11.12 done. Written 2026-12-11 (D115 to D124) from
 four use cases the user described, and from the roadmap's notes on what
 Stop leaves running (2026-12-02, 2026-12-05) and on what a step's time
 counts (2026-12-02). The design was gone through with the user the same
@@ -673,9 +673,22 @@ and pin-out sheet (clean-room rule).
   its unload when its process is aborted. Abort is refused while
   `pump_down` runs (`tests/run_screen.rs`), and a failed vent now ends
   with its vent valve closed (`crates/vc-rt/tests/systems.rs`).
-- [ ] **11.12 Documents:** architecture, AGENTS.md (behaviors), the
+- [x] **11.12 Documents:** architecture, AGENTS.md (behaviors), the
   add-device skill (a kind's part in `on_abort` and `hold`), code
   comments that name the old Goals 11 and 12.
+  *Result (2026-12-12):* `docs/architecture.md` describes what was built
+  in a section "Abort, hold, and retry", in place of the plan, and its
+  events, interlock trips, run screen commands, workspace, and
+  `vc-bench` buttons follow. AGENTS.md's behaviors section has the
+  rules: `on_abort` and `on_hold` written with `all` and passing over a
+  faulted device, a refusal in the task and the gateway alike, a step's
+  time from its counting wait, and no kind named. The add-device skill
+  asks in step 0 what brings a kind to rest, and step 7 says what Retry's
+  Reset, a faulted device in `on_abort`, a counting wait, and a trip
+  during a hold ask of a kind. Six code comments with the old numbers
+  now say Goal 12 (process data, alarm history) or Goal 13 (the
+  service). The goal documents of Goals 7 to 10 and D1 to D114 keep
+  their numbers (D115).
 - [ ] **11.13 On the target.**
   *Check:* the acceptance criteria below.
 

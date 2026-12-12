@@ -63,7 +63,8 @@ boundary onto a socket without changing either side.
 - **Behavior rings (Goal 7).** Three more bounded wait-free rings: loads
   of compiled behaviors in, the trees they replace back out to be freed,
   and behavior events (a mode switched, a behavior started, succeeded,
-  failed, or stopped, a state set, each command a tree sent) and
+  failed, held, retried, aborting, aborted, or halted, a state set, each
+  command a tree sent) and
   interlock trips (Goal 8) out to the command log. Loads are applied between two cycles; an event
   that does not fit is counted in the snapshot, never waited for.
 - **Ring drain (D114).** The gateway empties the outcome and event rings
@@ -133,7 +134,9 @@ lost, the command it undoes is blocked. Nothing moves back when they
 return. The override suspends a trip, and releasing it can therefore move
 a device. A trip never switches an output on, so it cannot undo All off
 (D95). A trip is reported on the event ring, logged, and shown on the
-device and in Alarms.
+device and in Alarms. A trip of a device whose system runs a behavior
+runs that behavior's `on_abort`, or is caught by its `hold` (Goal 11,
+D117).
 
 ## Behavior trees
 
@@ -152,10 +155,9 @@ named tree that belongs to one system or to the tool, its **owner**.
   trusted (D74). A system also has a mode: Manual, where people command
   its devices, or Behavior, where it runs behaviors and refuses device
   commands from people (D75). Every system starts in Manual. All off and a
-  lost bus put every system in Manual and stop every behavior.
-- An owner runs one behavior at a time. Stop and a failure leave the
-  devices as they are; a device of the system going to Fault fails its
-  behavior (D76), and so does an interlock moving one (D94).
+  lost bus put every system in Manual and halt every behavior.
+- An owner runs one behavior at a time. How a behavior ends, and what it
+  leaves, is Goal 11's: see "Abort, hold, and retry" below.
 
 Where it lives:
 
@@ -181,21 +183,60 @@ Where it lives:
   `DeviceKind::condition_states`); the add-device skill says how a new kind
   is checked.
 
-Planned for Goal 11 (D115 to D124), not built yet: a behavior carries
-an `on_abort` tree, run by a person's Abort, a failure, a device fault,
-or a trip, with the old Stop kept as Halt; a `hold` node catches a
-fault under it, runs `on_hold`, and waits for Retry or Abort, with a
-limit of retries per run; a `wait` can count only while conditions
-hold; a state set by `on_abort` stands, and the system stays in
-Behavior; and a behavior marked `"interruptible": false` cannot be
-aborted. The paragraph above on Stop and failure holds until then. See
-`docs/goals/goal-11-abort-hold-retry.md`.
-
 Trees are ticked from the cyclic task, so tree nodes obey the real-time
 rules: no allocation, no blocking, bounded work per tick. Long actions
 (waiting for a pressure, a pump-down) are `Running` across ticks and
 measure time in bus time, like devices. Every running tree is ticked every
 cycle.
+
+### Abort, hold, and retry (Goal 11)
+
+A behavior that ends early brings its owner to rest on its own terms
+(D115 to D123). This is sequencing and equipment protection, not a
+safety function.
+
+- **`on_abort`** is a second tree of a behavior, or the default of its
+  file. A person's Abort runs it (the run is Aborting), and so do a
+  failure, a fault of one of the system's devices, and an interlock
+  trip; the behavior then ends Aborted, or Failed for the last three
+  (D116, D117). With no `on_abort`, an Abort halts and the others fail
+  as before.
+- **Halt** is the old Stop: it ends the behavior where it is and leaves
+  every device as it was. It is at Service, for a tree or an
+  `on_abort` that hangs; switching to Manual, All off, and a lost bus
+  halt too.
+- **`hold`** wraps a part of the tree, a recipe step or a pump-down.
+  A failure, fault, or trip under it halts its child, runs `on_hold`,
+  and the run is Held until a person answers Retry or Abort; there is
+  no timeout. Retry resets the system's faulted devices and runs the
+  child again, up to `max_retries` over the whole run (D118). Retry is
+  refused while a trip's conditions are still lost.
+- **`all`** runs every child and fails at the end if one did, so
+  `on_abort` and `on_hold` go on when part of them fails. In them, a
+  `command` node passes over a device in Fault.
+- **A counting `wait`** (`while`, `grace_ms`) counts only the cycles in
+  which its conditions hold, and keeps its count across a retry, so a
+  retried step runs for the time that was left; that count is a step's
+  time on the screens and in the log (D119).
+- **States.** The state goes `unknown` when the behavior is aborted,
+  fails, or is caught by a hold; a `set_state` in `on_abort` or
+  `on_hold` after that stands, and the system stays in Behavior (D120).
+  That is how the tool's tree knows a process was aborted and goes on
+  to unload.
+- **The tool.** An abort of the tool's behavior aborts the system
+  behaviors it started, waits for their `on_abort`, then runs its own;
+  an abort of a system's behavior alone fails the tool's `run` node,
+  which its tree can allow for (D121).
+- **`"interruptible": false`** refuses Abort to everyone while the
+  behavior runs (a transfer). A fault, a trip, and a failure still run
+  its `on_abort`; Halt and All off still work (D122).
+- **Where it lives.** `vc-bt` has `all`, `hold`, and the counting wait,
+  and compiles `on_abort` into the same flat array after the root
+  (`Tree::build_with`). `vc-system` routes a fault or a trip to the
+  running `hold` or to `on_abort`, and keeps the trips that block a
+  retry. The gateway checks an abort or a retry from the snapshot
+  before queuing it, and logs `held`, `retried`, `aborting`, `aborted`,
+  `abort_failed`, and `halted` (D123).
 
 ## Recipes (Goal 9)
 
@@ -250,11 +291,13 @@ from (D107 to D113).
   table of device readings, and a status line for the tool or a system.
   Each is laid out from its own size only.
 - **The gateway** keeps the screen (`RunScreenFile`) and saves it at
-  Admin (`run_screen.save`). `run.start` and `run.stop`, at Operator and
-  set per behavior in `access.toml`, are decided as `behavior.start` and
-  `behavior.stop`, then refused for anything the saved screen does not
-  have; a stop only for the behavior running (D109, D110). From there a
-  start is the start of Goals 7 and 9.
+  Admin (`run_screen.save`). `run.start`, `run.abort`, and `run.retry`,
+  at Operator and set per behavior in `access.toml`, are decided as
+  `behavior.start`, `behavior.abort`, and `behavior.retry`, then refused
+  for anything the saved screen does not have; an abort or a retry only
+  for the behavior running or held (D109, D123). A Halt from the Run tab
+  is `behavior.halt`, at Service. From there a start is the start of
+  Goals 7 and 9.
 - **Asked values** of a recipe (D100, D111) come with the start, from a
   table on the object or a window, and are checked in the gateway
   (`vc_config::with_asked` puts them in the asked cells, and the recipe
@@ -290,7 +333,8 @@ crates/
                    + the command registry                     (Goal 5)
   vc-gateway/      sessions, access levels, command log       (Goal 5)
                    + the behavior and recipe libraries        (Goals 7, 9)
-                   + the run screen, run.start and run.stop   (Goal 10)
+                   + the run screen, run.start                (Goal 10)
+                   + run.abort and run.retry                  (Goal 11)
   vc-device/       device state machines, no I/O              (Goal 3)
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)
@@ -307,7 +351,8 @@ xtask/             cargo xtask ci
 
 `vc-bench` is a bench and diagnostic tool: it shows raw I/O and, from Goal
 3, a plain list of devices; from Goal 7, a row per system with its mode,
-state, and behavior, and Start and Stop, but no tree canvas; from Goal 9,
+state, and behavior, and Start and Stop (Abort, Retry, and Halt from
+Goal 11), but no tree canvas; from Goal 9,
 the recipe and step a system runs, though it starts no recipe. `vc-operator` (Goal 4) is the operator
 application: Run, Manual, Behaviors (Goal 7), Recipe, Alarms, Datalog, and
 Maintenance tabs, with the Manual tab a graphic of the tool and the

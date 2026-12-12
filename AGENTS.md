@@ -64,7 +64,7 @@ These apply to everything that runs inside the cyclic task.
 - Bench hardware in early goals drives indicator loads only.
 - Behaviors are sequencing, like interlocks, not a safety function. A
   behavior's commands go through the interlocks as a person's do. All off
-  and a lost bus stop every behavior and put every system in Manual; after
+  and a lost bus halt every behavior and put every system in Manual; after
   a restart no behavior is running and every system is in Manual (D75).
 - Abort, hold, and retry (Goal 11) are sequencing. An `on_abort` or
   `on_hold` tree brings devices to rest for the equipment and the
@@ -125,8 +125,9 @@ the token tables and the theme file format are in
 
 ## Behaviors
 
-Decisions D72 to D86 hold the reasons; the design is in
-`docs/goals/goal-07-behavior-trees.md`.
+Decisions D72 to D86 hold the reasons, and D115 to D123 those of abort,
+hold, and retry; the design is in `docs/goals/goal-07-behavior-trees.md`
+and `docs/goals/goal-11-abort-hold-retry.md`.
 
 - A system's tree commands only its own system's devices; the tool's tree
   runs system behaviors and reads system states, and never names a device
@@ -141,6 +142,23 @@ Decisions D72 to D86 hold the reasons; the design is in
 - Behavior files are JSON, one per owner (`tool.json`, `<system>.json`).
   An unknown key is an error, naming the owner, the behavior, the node,
   and the key. Node positions on the canvas are never saved (D78).
+- `on_abort` and `on_hold` bring things to rest and run once: no `hold`
+  and no `steps` in them, and the file's `on_abort` reads no recipe
+  parameter. Write them with `all`, so one part failing does not stop
+  the rest; a `command` node in them passes over a device in Fault, whose
+  own `on_fault` has acted. Keep both rules in the file's check and in
+  `vc-bt`.
+- What a behavior is allowed to do next (abort, retry) is decided by the
+  task and checked first by the gateway from the snapshot (D123). A new
+  refusal goes in both, with the same `RejectReason`; the screens grey a
+  button from the gateway's check, never from a rule of their own.
+- A step's time is the count of its counting `wait` (`OwnerStatus::counted`,
+  D119), kept across a retry. Screens and the log show that count; never
+  time a step from when it started or from a UI clock.
+- Nothing in abort, hold, or retry names a device kind. A kind takes part
+  through its faults (`DeviceStatus::is_fault`), its Reset (sent on
+  Retry), its trips, and its settled states (a counting wait's `while`);
+  see the add-device skill, step 7.
 
 ## Recipes
 

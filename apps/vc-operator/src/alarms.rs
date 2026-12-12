@@ -1,6 +1,6 @@
 //! The Alarms tab: the devices that need attention right now, which is
 //! those in fault, gauges with no valid reading, and devices an interlock
-//! has moved or is kept from moving (Goal 8). A live view of the snapshot; history and acknowledgement are Goal 11.
+//! has moved or is kept from moving (Goal 8). A live view of the snapshot; history and acknowledgement are Goal 12.
 
 use chrono::{DateTime, Local};
 use eframe::egui::{Button, Grid, RichText, Ui};

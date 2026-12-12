@@ -1442,7 +1442,7 @@ impl OperatorApp {
             ui.separator();
             ui.label(format!("Theme: {}", self.themes.current_label()));
             ui.separator();
-            // The cyclic task stops with this window until Goal 12 (D28).
+            // The cyclic task stops with this window until Goal 13 (D28).
             ui.weak(format!(
                 "{}; control runs in this process",
                 self.backend_label
