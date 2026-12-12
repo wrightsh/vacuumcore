@@ -1,15 +1,32 @@
 //! The tool at run time: its state, its behaviors, and the one it is
 //! running. Its trees run system behaviors and read system states (D72).
+//!
+//! An abort of the tool's behavior (Goal 11, D121) aborts the system
+//! behaviors its `run` nodes started, waits for them to come to rest,
+//! and then runs its own `on_abort`. A `hold` node in a tool tree catches
+//! a `run` node failing, as when a person aborts the process alone.
 
 use vc_api::RejectReason;
 use vc_api::behavior::{
-    BehaviorId, Condition, EventKind, FailReason, Failure, HaltCause, Leaf, Mode, OwnerStatus,
-    RecipeKey, RunStatus, StateId,
+    AbortCause, BehaviorId, Condition, EventKind, FailReason, Failure, HaltCause, HeldStatus, Leaf,
+    Mode, OwnerStatus, RecipeKey, RunStatus, StateId,
 };
-use vc_bt::{LeafTick, Leaves, NodeId, Run, Status};
+use vc_bt::{Kind, LeafTick, Leaves, NodeId, RetryRefused, Run, Status};
 use vc_device::BusTime;
 
-use crate::{Behavior, Events, Slots, System, failure_of, set_state};
+use crate::{
+    Behavior, Events, Slots, System, failure_at, failure_of, held_status, set_in_on_hold, set_state,
+};
+
+/// What a halted `run` node does to the system behavior it started.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChildEnd {
+    /// The tool was halted: so is the system's behavior.
+    Halt,
+    /// The tool was aborted, or its tree halted the node: the system's
+    /// behavior is aborted, unless it cannot be interrupted (D121, D122).
+    Abort,
+}
 
 /// The tool as an owner. It has no mode and no devices: it can always be
 /// started, and a `run` node fails on a system that is in Manual.
@@ -29,7 +46,17 @@ pub struct Tool {
     behavior: Option<BehaviorId>,
     started: BusTime,
     halted_by: Option<HaltCause>,
+    /// Why it failed: before its `on_abort`, for one that runs it.
     failure: Option<Failure>,
+    /// Why its `on_abort` runs or ran (Goal 11).
+    aborted_by: Option<AbortCause>,
+    /// Where its `on_abort` failed.
+    abort_failure: Option<Failure>,
+    /// The `hold` node that caught something, while Held.
+    held: Option<HeldStatus>,
+    /// Aborting, and waiting for the system behaviors it started to come
+    /// to rest before its own `on_abort`.
+    waiting: bool,
     /// The recipe the running or last behavior was started with, for the
     /// system behavior its `run` node passes it to (Goal 9).
     recipe: Option<RecipeKey>,
@@ -54,6 +81,10 @@ impl Tool {
             started: BusTime(0),
             halted_by: None,
             failure: None,
+            aborted_by: None,
+            abort_failure: None,
+            held: None,
+            waiting: false,
             recipe: None,
             run: Box::new(Run::new()),
             events: Events::new(),
@@ -126,6 +157,10 @@ impl Tool {
         self.started = now;
         self.halted_by = None;
         self.failure = None;
+        self.aborted_by = None;
+        self.abort_failure = None;
+        self.held = None;
+        self.waiting = false;
         self.events.push(EventKind::Started {
             behavior,
             by_tool: false,
@@ -136,7 +171,6 @@ impl Tool {
     /// Halt the running behavior where it is (D76). The system behaviors
     /// its `run` nodes started are halted with it, devices stay as they
     /// are, and the state becomes `unknown`. Refused when nothing runs.
-    /// Until step 11.8 an Abort of the tool's behavior is this too.
     pub fn halt(&mut self, cause: HaltCause, systems: &mut [System]) -> Result<(), RejectReason> {
         if !self.is_running() {
             return Err(RejectReason::NotRunning);
@@ -157,27 +191,159 @@ impl Tool {
         if !self.is_running() {
             return;
         }
-        if let Some(tree) = self
-            .behavior
-            .and_then(|b| self.behaviors.get(b))
-            .map(|b| &b.tree)
-        {
-            let mut leaves = ToolLeaves {
-                systems,
-                slots: &self.slots,
-                states: self.states,
-                state: &mut self.state,
-                events: &mut self.events,
-                recipe: self.recipe,
-                failure: None,
-            };
-            self.run.halt(tree, &mut leaves);
+        self.halt_run(ChildEnd::Halt, systems);
+        // While it waits for them to come to rest, its run nodes are
+        // halted already: halt the system behaviors it started directly.
+        for system in systems.iter_mut() {
+            system.halt_from_tool();
         }
         set_state(&mut self.state, None, &mut self.events);
+        self.held = None;
+        self.waiting = false;
         self.status = RunStatus::Halted;
         self.halted_by = Some(cause);
         if let Some(behavior) = self.behavior {
             self.events.push(EventKind::Halted { behavior, cause });
+        }
+    }
+
+    /// Halt the run where it is; each `run` node halted ends the system
+    /// behavior it started as `end` says.
+    fn halt_run(&mut self, end: ChildEnd, systems: &mut [System]) {
+        let Some(tree) = self
+            .behavior
+            .and_then(|b| self.behaviors.get(b))
+            .map(|b| &b.tree)
+        else {
+            return;
+        };
+        let mut leaves = ToolLeaves {
+            systems,
+            slots: &self.slots,
+            states: self.states,
+            state: &mut self.state,
+            events: &mut self.events,
+            recipe: self.recipe,
+            failure: None,
+            last_set: None,
+            end,
+        };
+        self.run.halt(tree, &mut leaves);
+    }
+
+    /// Abort the tool's behavior (D121): abort the system behaviors its
+    /// `run` nodes started, wait for them to come to rest, then run its
+    /// `on_abort`. Refused when nothing runs, while it already aborts, and
+    /// while it, or a system behavior it started, cannot be interrupted and
+    /// is not Held (D122).
+    pub fn abort(&mut self, cause: AbortCause, systems: &mut [System]) -> Result<(), RejectReason> {
+        let fixed = self
+            .behavior
+            .and_then(|b| self.behaviors.get(b))
+            .is_some_and(|b| !b.interruptible)
+            || systems.iter().any(System::tool_cannot_be_interrupted);
+        match self.status {
+            RunStatus::Aborting => return Err(RejectReason::AlreadyAborting),
+            RunStatus::Running if fixed => return Err(RejectReason::NotInterruptible),
+            RunStatus::Running | RunStatus::Held => {}
+            _ => return Err(RejectReason::NotRunning),
+        }
+        self.begin_abort(cause, None, systems);
+        Ok(())
+    }
+
+    /// Answer the tool's hold with Retry: its child runs again from its
+    /// start. The tool has no devices to reset.
+    pub fn retry(&mut self) -> Result<(), RejectReason> {
+        if self.status != RunStatus::Held {
+            return Err(RejectReason::NotHeld);
+        }
+        let tree = self
+            .behavior
+            .and_then(|b| self.behaviors.get(b))
+            .map(|b| &b.tree)
+            .ok_or(RejectReason::NotHeld)?;
+        let held = self.run.held(tree);
+        let max_retries = held
+            .and_then(|h| tree.node(h.node))
+            .map_or(0, |n| match n.kind {
+                Kind::Hold { max_retries } => max_retries,
+                _ => 0,
+            });
+        self.run.retry(tree).map_err(|refused| match refused {
+            RetryRefused::NotHeld => RejectReason::NotHeld,
+            RetryRefused::StillHolding => RejectReason::StillHolding,
+            RetryRefused::NoRetriesLeft => RejectReason::NoRetriesLeft,
+        })?;
+        self.held = None;
+        self.status = RunStatus::Running;
+        if let (Some(behavior), Some(held)) = (self.behavior, held) {
+            self.events.push(EventKind::Retried {
+                behavior,
+                node: held.node.0,
+                retry: max_retries.saturating_sub(held.retries_left) + 1,
+                max_retries,
+            });
+        }
+        Ok(())
+    }
+
+    /// Halt the run, aborting the system behaviors it started, and wait
+    /// for them before `on_abort`. A failure with no `on_abort` fails at
+    /// once, as before Goal 11.
+    fn begin_abort(&mut self, cause: AbortCause, failure: Option<Failure>, systems: &mut [System]) {
+        let Some(on_abort) = self
+            .behavior
+            .and_then(|b| self.behaviors.get(b))
+            .map(|b| b.tree.on_abort())
+        else {
+            return;
+        };
+        self.halt_run(ChildEnd::Abort, systems);
+        set_state(&mut self.state, None, &mut self.events);
+        self.held = None;
+        self.failure = failure;
+        let Some(behavior) = self.behavior else {
+            return;
+        };
+        if on_abort.is_none() && !cause.is_asked() {
+            let failure = failure.unwrap_or(Failure {
+                node: 0,
+                reason: FailReason::Node,
+            });
+            self.status = RunStatus::Failed;
+            self.events.push(EventKind::Failed { behavior, failure });
+            return;
+        }
+        self.aborted_by = Some(cause);
+        self.waiting = true;
+        self.status = RunStatus::Aborting;
+        self.events.push(EventKind::Aborting {
+            behavior,
+            cause,
+            failure,
+        });
+    }
+
+    /// `on_abort` succeeded, or there was none: Aborted after an abort,
+    /// Failed otherwise.
+    fn end_abort(&mut self) {
+        let Some(behavior) = self.behavior else {
+            return;
+        };
+        match (self.aborted_by, self.failure) {
+            (Some(cause), _) if cause.is_asked() => {
+                self.status = RunStatus::Aborted;
+                self.events.push(EventKind::Aborted { behavior });
+            }
+            (_, failure) => {
+                let failure = failure.unwrap_or(Failure {
+                    node: 0,
+                    reason: FailReason::Node,
+                });
+                self.status = RunStatus::Failed;
+                self.events.push(EventKind::Failed { behavior, failure });
+            }
         }
     }
 
@@ -187,6 +353,33 @@ impl Tool {
     pub fn tick(&mut self, now: BusTime, systems: &mut [System]) {
         if !self.is_running() {
             return;
+        }
+        // Aborting: the system behaviors it started come to rest first,
+        // through their own `on_abort` (D121).
+        if self.waiting {
+            if systems.iter().any(System::is_tool_running) {
+                return;
+            }
+            self.waiting = false;
+            let on_abort = self
+                .behavior
+                .and_then(|b| self.behaviors.get(b))
+                .and_then(|b| b.tree.on_abort());
+            match on_abort {
+                Some(root) => {
+                    if let Some(tree) = self
+                        .behavior
+                        .and_then(|b| self.behaviors.get(b))
+                        .map(|b| &b.tree)
+                    {
+                        self.run.start_at(tree, root);
+                    }
+                }
+                None => {
+                    self.end_abort();
+                    return;
+                }
+            }
         }
         let Some(tree) = self
             .behavior
@@ -203,24 +396,56 @@ impl Tool {
             events: &mut self.events,
             recipe: self.recipe,
             failure: None,
+            last_set: None,
+            end: ChildEnd::Abort,
         };
         let status = self.run.tick(tree, &mut leaves, now);
-        let reported = leaves.failure;
+        let (reported, last_set) = (leaves.failure, leaves.last_set);
         let Some(behavior) = self.behavior else {
             return;
         };
-        match status {
-            Status::Running => {}
-            Status::Success => {
+        match (self.status, status) {
+            (_, Status::Running) => {
+                let Some(now_held) = self.run.held(tree) else {
+                    return;
+                };
+                if self.status == RunStatus::Running {
+                    // A `run` node failed, and the `hold` node caught it.
+                    let failure = failure_at(now_held.failed_at, tree, reported);
+                    let held = held_status(&self.run, tree, now_held.node, failure);
+                    // `on_hold` started in this tick: a state it set stands.
+                    if !set_in_on_hold(tree, now_held.node, last_set) {
+                        set_state(&mut self.state, None, &mut self.events);
+                    }
+                    self.held = Some(held);
+                    self.status = RunStatus::Held;
+                    self.events.push(EventKind::Held {
+                        behavior,
+                        held,
+                        step: None,
+                    });
+                } else if let Some(held) = &mut self.held {
+                    held.waiting = now_held.waiting;
+                }
+            }
+            (RunStatus::Aborting, Status::Success) => self.end_abort(),
+            (RunStatus::Aborting, Status::Failure) => {
+                // `on_abort` failed: the state it set does not stand.
+                let failure = failure_of(&self.run, tree, reported);
+                set_state(&mut self.state, None, &mut self.events);
+                self.abort_failure = Some(failure);
+                self.status = RunStatus::Failed;
+                self.events
+                    .push(EventKind::AbortFailed { behavior, failure });
+            }
+            (_, Status::Success) => {
                 self.status = RunStatus::Succeeded;
                 self.events.push(EventKind::Succeeded { behavior });
             }
-            Status::Failure => {
+            // The root failed, or an `on_hold` did.
+            (_, Status::Failure) => {
                 let failure = failure_of(&self.run, tree, reported);
-                set_state(&mut self.state, None, &mut self.events);
-                self.status = RunStatus::Failed;
-                self.failure = Some(failure);
-                self.events.push(EventKind::Failed { behavior, failure });
+                self.begin_abort(AbortCause::Failure, Some(failure), systems);
             }
         }
     }
@@ -234,6 +459,9 @@ impl Tool {
         status.started = self.started;
         status.halted_by = self.halted_by;
         status.failure = self.failure;
+        status.aborted_by = self.aborted_by;
+        status.abort_failure = self.abort_failure;
+        status.held = self.held;
         status.recipe = self.recipe;
         status.version = self.run_version;
         status.nodes = *self.run.statuses();
@@ -282,6 +510,10 @@ struct ToolLeaves<'a> {
     recipe: Option<RecipeKey>,
     /// Why a leaf failed in this tick, with its node.
     failure: Option<Failure>,
+    /// The last `set_state` node ticked in this tick.
+    last_set: Option<NodeId>,
+    /// What a halted `run` node does to its system's behavior.
+    end: ChildEnd,
 }
 
 impl ToolLeaves<'_> {
@@ -323,6 +555,7 @@ impl Leaves<Leaf, Condition> for ToolLeaves<'_> {
                     return self.fail(node, FailReason::Node);
                 }
                 set_state(self.state, Some(state), self.events);
+                self.last_set = Some(node);
                 Status::Success
             }
             Leaf::Run { system, behavior } => {
@@ -357,10 +590,14 @@ impl Leaves<Leaf, Condition> for ToolLeaves<'_> {
     }
 
     fn halt(&mut self, _: NodeId, leaf: &Leaf) {
+        let end = self.end;
         if let Leaf::Run { system, .. } = *leaf
             && let Some(target) = self.system(system)
         {
-            target.halt_from_tool();
+            match end {
+                ChildEnd::Halt => target.halt_from_tool(),
+                ChildEnd::Abort => target.abort_from_tool(),
+            }
         }
     }
 }

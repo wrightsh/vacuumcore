@@ -1812,6 +1812,21 @@ selector(run process, check the chamber is `process_aborted`), then the
 unload. Which of the two an operator has is the run screen's (D109): a
 button for the tool's behavior, and a button for the system's if the
 Admin put one there.
+In the tool (step 11.8): an abort of the tool halts its run, which
+aborts each system behavior a `run` node started (cause `tool`), and
+waits until none of them is running, held, or aborting before its own
+`on_abort`. With no `on_abort` it still waits, then ends Aborted, so it
+is not started again while a chamber is still coming to rest (the
+user's choice). Its tree halting a `run` node by itself, as a
+`parallel` does when a sibling fails, aborts that system behavior too.
+A Halt of the tool halts the system behaviors it started, during that
+wait as well. A failure of the tool's root runs its `on_abort` the same
+way, after the wait; with none it fails at once, as before. The tool's
+`hold` catches a `run` node that fails, as after an abort of the
+process alone, and its Retry starts the child again; it has no devices
+to reset. In a system and in the tool, a state `on_hold` sets in the
+tick the child fails in stands: the state is made `unknown` before
+`on_hold`, not after it.
 
 **D122 (2026-12-11) — `"interruptible": false` (Goal 11).** The user
 asked for a flag per behavior for one that must not be interrupted at
@@ -1828,6 +1843,9 @@ left out, in tool and system files alike; it reaches the cyclic task
 as `Behavior::interruptible`.
 In the system (step 11.7): an abort by the tool is refused like a
 person's.
+In the tool (step 11.8): when the tool's tree halts a `run` node whose
+system behavior cannot be interrupted, that behavior runs on to its
+end, and an aborting tool waits for it (the user's choice).
 
 **D123 (2026-12-11) — Commands and levels for abort, retry, and halt
 (Goal 11).** Revises D77 and D109. `behavior.abort`, `behavior.retry`,

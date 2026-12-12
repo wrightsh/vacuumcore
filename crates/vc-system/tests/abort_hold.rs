@@ -625,3 +625,21 @@ fn a_hold_reports_the_time_its_counting_wait_had_counted() {
         Some(BusDuration::from_millis(30))
     );
 }
+
+#[test]
+fn a_state_on_hold_sets_in_the_tick_the_child_fails_stands() {
+    // The child fails at once and on_hold starts in the same tick.
+    let root = hold(1, Spec::Sequence(vec![set(0), Spec::Failure]), set(1));
+    let (mut system, mut bench) = started(with(root, None));
+    let s = cycle(&mut system, &mut bench, 0);
+    assert_eq!(s.run, RunStatus::Held);
+    assert_eq!(s.state, Some(StateId(1)));
+    // The child's own state, set before it failed, does not stand.
+    let root = hold(
+        1,
+        Spec::Sequence(vec![set(0), Spec::Failure]),
+        Spec::Success,
+    );
+    let (mut system, mut bench) = started(with(root, None));
+    assert_eq!(cycle(&mut system, &mut bench, 0).state, None);
+}

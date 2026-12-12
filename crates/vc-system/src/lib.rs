@@ -382,12 +382,35 @@ impl System {
         self.tool_run
     }
 
-    /// The tool's `run` node was halted: halt the behavior it started, if
+    /// The tool was halted: halt the behavior its `run` node started, if
     /// that is still the one running.
     pub fn halt_from_tool(&mut self) {
         if self.from_tool {
             self.halt_now(HaltCause::Parent);
         }
+    }
+
+    /// The tool was aborted, or its tree halted the `run` node: abort the
+    /// behavior that node started, if it is still running (D121). One that
+    /// cannot be interrupted runs on to its end, and the tool waits for it
+    /// (D122); one already aborting goes on.
+    pub fn abort_from_tool(&mut self) {
+        if self.from_tool {
+            let _ = self.abort(AbortCause::Tool);
+        }
+    }
+
+    /// A behavior the tool started is running, held, or aborting.
+    pub fn is_tool_running(&self) -> bool {
+        self.from_tool && self.is_running()
+    }
+
+    /// A behavior the tool started is running and cannot be interrupted:
+    /// an abort of the tool is refused (D122).
+    pub fn tool_cannot_be_interrupted(&self) -> bool {
+        self.from_tool
+            && self.status == RunStatus::Running
+            && self.current().is_some_and(|b| !b.interruptible)
     }
 
     fn begin(
@@ -688,7 +711,7 @@ impl System {
                             reason,
                         },
                     );
-                    self.hold(held);
+                    self.hold(held, false);
                 }
                 Caught::AlreadyHeld(_) | Caught::NoHold => {
                     let cause = match reason {
@@ -719,12 +742,13 @@ impl System {
             events: &mut self.events,
             behavior: self.behavior.unwrap_or(BehaviorId(0)),
             failure: None,
+            last_set: None,
             // Only a run started on the table reads it.
             recipe: self.recipe.as_deref().filter(|_| self.run_recipe.is_some()),
             step: &mut self.step,
         };
         let status = self.run.tick(&behavior.tree, &mut leaves, now);
-        let reported = leaves.failure;
+        let (reported, last_set) = (leaves.failure, leaves.last_set);
         match (self.status, status) {
             (_, Status::Running) => {
                 let Some(now_held) = self.run.held(&behavior.tree) else {
@@ -734,7 +758,8 @@ impl System {
                     // The child failed, and the `hold` node caught it.
                     let failure = failure_at(now_held.failed_at, &behavior.tree, reported);
                     let held = held_status(&self.run, &behavior.tree, now_held.node, failure);
-                    self.hold(held);
+                    let set_by_on_hold = set_in_on_hold(&behavior.tree, now_held.node, last_set);
+                    self.hold(held, set_by_on_hold);
                 } else if let Some(held) = &mut self.held {
                     held.waiting = now_held.waiting;
                 }
@@ -766,9 +791,12 @@ impl System {
     }
 
     /// A `hold` node caught something: the state becomes `unknown`, as for
-    /// any failure, and the system is Held.
-    fn hold(&mut self, held: HeldStatus) {
-        set_state(&mut self.state, None, &mut self.events);
+    /// any failure, and the system is Held. `on_hold` starts in the tick
+    /// a child fails in, and a state it has set already stands.
+    fn hold(&mut self, held: HeldStatus, set_by_on_hold: bool) {
+        if !set_by_on_hold {
+            set_state(&mut self.state, None, &mut self.events);
+        }
         self.held = Some(held);
         self.set_status(RunStatus::Held);
         if let Some(behavior) = self.behavior {
@@ -842,12 +870,12 @@ impl System {
 /// Where and why a tree failed in the tick just made. Where is the
 /// engine's to say; why is the leaf's, if the failure came from one of
 /// ours.
-fn failure_of(run: &Run, tree: &Tree, reported: Option<Failure>) -> Failure {
+pub(crate) fn failure_of(run: &Run, tree: &Tree, reported: Option<Failure>) -> Failure {
     failure_at(run.failed_at(), tree, reported)
 }
 
 /// Where and why, for a failure the engine places at `at`.
-fn failure_at(at: Option<NodeId>, tree: &Tree, reported: Option<Failure>) -> Failure {
+pub(crate) fn failure_at(at: Option<NodeId>, tree: &Tree, reported: Option<Failure>) -> Failure {
     let node = at.map_or(0, |n| n.0);
     let timed_out = matches!(
         tree.node(NodeId(node)).map(|n| n.kind),
@@ -862,7 +890,7 @@ fn failure_at(at: Option<NodeId>, tree: &Tree, reported: Option<Failure>) -> Fai
 }
 
 /// How `hold` node `node` stands, having caught `failure`.
-fn held_status(run: &Run, tree: &Tree, node: NodeId, failure: Failure) -> HeldStatus {
+pub(crate) fn held_status(run: &Run, tree: &Tree, node: NodeId, failure: Failure) -> HeldStatus {
     let max_retries = match tree.node(node).map(|n| n.kind) {
         Some(Kind::Hold { max_retries }) => max_retries,
         _ => 0,
@@ -888,6 +916,15 @@ fn held_status(run: &Run, tree: &Tree, node: NodeId, failure: Failure) -> HeldSt
         retries_left: held.map_or(max_retries, |h| h.retries_left),
         max_retries,
         counted,
+    }
+}
+
+/// Whether the `set_state` node `last_set`, the last one ticked, is in the
+/// `on_hold` of `hold` node `hold`.
+pub(crate) fn set_in_on_hold(tree: &Tree, hold: NodeId, last_set: Option<NodeId>) -> bool {
+    match (tree.hold_parts(hold), last_set) {
+        (Some((_, on_hold)), Some(node)) => tree.contains(on_hold, node),
+        _ => false,
     }
 }
 
@@ -931,6 +968,8 @@ struct SystemLeaves<'a, D> {
     behavior: BehaviorId,
     /// Why a leaf failed in this tick, with its node.
     failure: Option<Failure>,
+    /// The last `set_state` node ticked in this tick.
+    last_set: Option<NodeId>,
     /// The recipe the behavior runs with; `None` for one that takes none.
     recipe: Option<&'a RecipeTable>,
     /// The step being run.
@@ -1042,6 +1081,7 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                     return self.fail(node, FailReason::Node);
                 }
                 set_state(self.state, Some(*state), self.events);
+                self.last_set = Some(node);
                 Status::Success
             }
             Leaf::Command { timeout, .. } => {

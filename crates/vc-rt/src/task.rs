@@ -1289,14 +1289,14 @@ impl<B: IoBackend> CyclicTask<B> {
     }
 
     /// Run the behavior's `on_abort` from this cycle's tick (D116). The
-    /// tool's abort is step 11.8's; until then it halts.
+    /// tool's aborts the system behaviors it started first (D121).
     fn abort_behavior(&mut self, owner: Owner) -> Result<(), RejectReason> {
         match owner {
             Owner::Tool => self
                 .tool
                 .as_mut()
                 .ok_or(RejectReason::UnknownTarget)?
-                .halt(HaltCause::Abort, &mut self.systems),
+                .abort(AbortCause::Person, &mut self.systems),
             Owner::System(system) => self.system_mut(system)?.abort(AbortCause::Person),
         }
     }
@@ -1305,7 +1305,11 @@ impl<B: IoBackend> CyclicTask<B> {
     /// a Reset in this cycle.
     fn retry_behavior(&mut self, owner: Owner, now: BusTime) -> Result<(), RejectReason> {
         let Owner::System(system) = owner else {
-            return Err(RejectReason::NotHeld);
+            return self
+                .tool
+                .as_mut()
+                .ok_or(RejectReason::UnknownTarget)?
+                .retry();
         };
         let slot = self
             .system_slots
