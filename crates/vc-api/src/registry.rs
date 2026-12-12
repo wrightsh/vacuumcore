@@ -165,6 +165,7 @@ impl CommandSpec {
             DeviceKind::Mfc => Some("mfc"),
             DeviceKind::TurboPump => Some("turbo"),
             DeviceKind::RfGenerator => Some("rf"),
+            DeviceKind::ThrottleValve => Some("apc"),
         }
     }
 }
@@ -238,6 +239,16 @@ static SPECS: &[CommandSpec] = &[
     entry("valve.open", "Open", D(K::Valve), None, L::Service),
     entry("valve.close", "Close", D(K::Valve), None, L::Service),
     entry("valve.reset", "Reset", D(K::Valve), None, L::Service),
+    entry("apc.open", "Open", D(K::ThrottleValve), None, L::Service),
+    entry("apc.close", "Close", D(K::ThrottleValve), None, L::Service),
+    entry(
+        "apc.set_pressure",
+        "Set pressure",
+        D(K::ThrottleValve),
+        NUM,
+        L::Service,
+    ),
+    entry("apc.reset", "Reset", D(K::ThrottleValve), None, L::Service),
     entry("mfc.set_flow", "Set flow", D(K::Mfc), NUM, L::Service),
     entry("mfc.reset", "Reset", D(K::Mfc), None, L::Service),
     entry("turbo.start", "Start", D(K::TurboPump), None, L::Service),
@@ -390,8 +401,16 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
     let id = match command {
         C::Actuate => only(K::TwoPosition, "two_position.actuate"),
         C::Return => only(K::TwoPosition, "two_position.return"),
-        C::Open => only(K::Valve, "valve.open"),
-        C::Close => only(K::Valve, "valve.close"),
+        C::Open => match kind {
+            K::Valve => Some("valve.open"),
+            K::ThrottleValve => Some("apc.open"),
+            _ => None,
+        },
+        C::Close => match kind {
+            K::Valve => Some("valve.close"),
+            K::ThrottleValve => Some("apc.close"),
+            _ => None,
+        },
         C::Reset => match kind {
             K::TwoPosition => Some("two_position.reset"),
             K::Valve => Some("valve.reset"),
@@ -399,11 +418,13 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
             K::Mfc => Some("mfc.reset"),
             K::TurboPump => Some("turbo.reset"),
             K::RfGenerator => Some("rf.reset"),
+            K::ThrottleValve => Some("apc.reset"),
         },
         C::SetFlow(_) => only(K::Mfc, "mfc.set_flow"),
         C::Start => only(K::TurboPump, "turbo.start"),
         C::Stop => only(K::TurboPump, "turbo.stop"),
         C::SetPower(_) => only(K::RfGenerator, "rf.set_power"),
+        C::SetPressure(_) => only(K::ThrottleValve, "apc.set_pressure"),
         C::RfOn => only(K::RfGenerator, "rf.on"),
         C::RfOff => only(K::RfGenerator, "rf.off"),
         C::SetMode(RfMode::Forward) => only(K::RfGenerator, "rf.regulate_forward"),
@@ -471,13 +492,14 @@ mod tests {
     use super::*;
     use crate::{DeviceDescription, DeviceId, SignalId};
 
-    const KINDS: [DeviceKind; 6] = [
+    const KINDS: [DeviceKind; 7] = [
         K::TwoPosition,
         K::Valve,
         K::Gauge,
         K::Mfc,
         K::TurboPump,
         K::RfGenerator,
+        K::ThrottleValve,
     ];
 
     #[test]

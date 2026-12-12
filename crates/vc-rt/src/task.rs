@@ -14,8 +14,9 @@ use vc_config::{
 };
 use vc_device::{
     BusDuration, BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator,
-    RfInputs, Turbo, TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs,
-    Valve, ValveCommand, ValveInputs,
+    RfInputs, ThrottleValve, ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand,
+    TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand,
+    ValveInputs,
 };
 use vc_io::IoBackend;
 use vc_system::{Devices, System, Taken, Tool};
@@ -28,6 +29,7 @@ enum Machine {
     Mfc(Mfc),
     Turbo(Turbo),
     Rf(RfGenerator),
+    ThrottleValve(ThrottleValve),
 }
 
 /// What a device does at its next step.
@@ -51,7 +53,8 @@ struct Device {
     machine: Machine,
     kind: DeviceKind,
     /// Image slots of the outputs, `None` for one the device lacks. An RF
-    /// generator has RF on, its setpoint, then its regulation mode; others
+    /// generator has RF on, its setpoint, then its regulation mode; a
+    /// throttle valve its set point, then the open and close lines; others
     /// have one at most.
     outputs: [Option<usize>; OUTPUTS],
     output_scales: [OutputScale; OUTPUTS],
@@ -61,7 +64,8 @@ struct Device {
     /// actuated for a two-position device; open then closed for a valve;
     /// the analog input for a gauge or an MFC; at speed then accelerating
     /// for a turbo pump; forward, reflected, then the four status inputs
-    /// for an RF generator.
+    /// for an RF generator; pressure, position, then the open and closed
+    /// limit switches for a throttle valve.
     inputs: [Option<usize>; INPUTS],
     /// How each analog input's raw value becomes engineering units.
     scales: [Option<Scale>; INPUTS],
@@ -218,6 +222,34 @@ impl Device {
                 d.raw[1] = d.to_raw(1, 0.0);
                 d
             }
+            DeviceSpec::ThrottleValve {
+                config,
+                setpoint,
+                pressure,
+                position,
+                open_output,
+                close_output,
+                open_input,
+                closed_input,
+                ..
+            } => {
+                let mut d = Self::with(
+                    Machine::ThrottleValve(ThrottleValve::new(*config)),
+                    DeviceKind::ThrottleValve,
+                );
+                d.outputs = [Some(*setpoint), Some(*open_output), Some(*close_output)];
+                d.output_scales[0] = output_scale(bus, *setpoint);
+                d.inputs[..4].copy_from_slice(&[
+                    Some(*pressure),
+                    Some(*position),
+                    Some(*open_input),
+                    Some(*closed_input),
+                ]);
+                d.scales[0] = scale_of(bus, *pressure);
+                d.scales[1] = scale_of(bus, *position);
+                d.raw[0] = d.to_raw(0, 0.0);
+                d
+            }
         }
     }
 
@@ -243,9 +275,10 @@ impl Device {
             Machine::Mfc(m) => m.clear_output(),
             Machine::Turbo(m) => m.clear_output(),
             Machine::Rf(m) => m.clear_output(),
+            Machine::ThrottleValve(m) => m.clear_output(),
         }
         self.raw = [0; OUTPUTS];
-        if let Machine::Mfc(_) = self.machine {
+        if let Machine::Mfc(_) | Machine::ThrottleValve(_) = self.machine {
             self.raw[0] = self.to_raw(0, 0.0);
         }
         if let Machine::Rf(_) = self.machine {
@@ -269,6 +302,7 @@ impl Device {
             Machine::Mfc(m) => DeviceStatus::Mfc(m.status(now)),
             Machine::Turbo(m) => DeviceStatus::TurboPump(m.status(now)),
             Machine::Rf(m) => DeviceStatus::RfGenerator(m.status(now)),
+            Machine::ThrottleValve(m) => DeviceStatus::ThrottleValve(m.status(now)),
         }
     }
 
@@ -390,6 +424,38 @@ impl Device {
                         i32::from(r.rf_on),
                         self.to_raw(1, r.setpoint),
                         i32::from(mode),
+                    ],
+                    r.command_rejected,
+                )
+            }
+            Machine::ThrottleValve(m) => {
+                let command = match pending {
+                    Pending::AllOff => {
+                        m.rest();
+                        None
+                    }
+                    Pending::Command(DeviceCommand::Open) => Some(ThrottleValveCommand::Open),
+                    Pending::Command(DeviceCommand::Close) => Some(ThrottleValveCommand::Close),
+                    Pending::Command(DeviceCommand::SetPressure(v)) => {
+                        Some(ThrottleValveCommand::SetPressure(v))
+                    }
+                    Pending::Command(DeviceCommand::Reset) => Some(ThrottleValveCommand::Reset),
+                    Pending::Nothing | Pending::Command(_) => None,
+                };
+                let inputs = ThrottleValveInputs {
+                    pressure: analog(0),
+                    position: analog(1),
+                    open: on(2),
+                    closed: on(3),
+                    valid,
+                    bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                (
+                    [
+                        self.to_raw(0, r.setpoint),
+                        i32::from(r.open),
+                        i32::from(r.close),
                     ],
                     r.command_rejected,
                 )

@@ -4,8 +4,8 @@
 use serde::Deserialize;
 use vc_device::{
     BusDuration, GaugeConfig, GaugeConversion, MfcConfig, MfcOnFault, Normally, OnFault,
-    PressureUnit, Regulation, RfConfig, RfMode, TurboConfig, TurboOnFault, TwoPositionConfig,
-    ValveConfig,
+    PressureUnit, Regulation, RfConfig, RfMode, ThrottleValveConfig, TurboConfig, TurboOnFault,
+    TwoPositionConfig, ValveConfig,
 };
 
 use crate::interlocks::{self, RawInterlock, ResolvedInterlock};
@@ -69,6 +69,25 @@ pub enum DeviceSpec {
         /// The power unit, normally `W`.
         unit: String,
     },
+    /// The MKS 153E on its analog and TTL interface (D124). Pressures in
+    /// `unit`, position in % open, through their scales.
+    ThrottleValve {
+        config: ThrottleValveConfig,
+        /// Analog output: the pressure set point.
+        setpoint: usize,
+        /// Analog inputs.
+        pressure: usize,
+        position: usize,
+        /// Digital outputs: the manual open and close lines.
+        open_output: usize,
+        close_output: usize,
+        /// Digital inputs: the limit switches.
+        open_input: usize,
+        closed_input: usize,
+        /// The unit of its set point and pressure: the one their scales
+        /// give, or Torr unscaled. Full scale and tolerance are in it.
+        unit: PressureUnit,
+    },
 }
 
 /// The RF generator's optional status inputs, in the order of
@@ -109,6 +128,9 @@ impl ResolvedDevice {
                 Some((0.0, config.max_power))
             }
             (DeviceSpec::Gauge { config, .. }, P::Threshold) => Some((config.min, config.max)),
+            (DeviceSpec::ThrottleValve { config, .. }, P::Command(C::SetPressure(_))) => {
+                Some((0.0, config.full_scale))
+            }
             _ => None,
         }
     }
@@ -119,6 +141,7 @@ impl ResolvedDevice {
         match &self.spec {
             DeviceSpec::Gauge { unit, .. } => Some(unit.name()),
             DeviceSpec::Mfc { unit, .. } | DeviceSpec::RfGenerator { unit, .. } => Some(unit),
+            DeviceSpec::ThrottleValve { unit, .. } => Some(unit.name()),
             _ => None,
         }
     }
@@ -188,6 +211,24 @@ impl ResolvedDevice {
                 for (role, s) in RF_STATUS_INPUTS.iter().zip(status) {
                     v.extend(s.map(|s| (*role, s)));
                 }
+            }
+            DeviceSpec::ThrottleValve {
+                setpoint,
+                pressure,
+                position,
+                open_output,
+                close_output,
+                open_input,
+                closed_input,
+                ..
+            } => {
+                v.push(("setpoint", *setpoint));
+                v.push(("pressure", *pressure));
+                v.push(("position", *position));
+                v.push(("open_output", *open_output));
+                v.push(("close_output", *close_output));
+                v.push(("open_input", *open_input));
+                v.push(("closed_input", *closed_input));
             }
         }
         v
@@ -304,6 +345,13 @@ struct RawDevice {
     regulation: Option<String>,
     regulation_output: Option<String>,
     regulation_load_level: Option<String>,
+    // throttle_valve
+    pressure: Option<String>,
+    position: Option<String>,
+    open_output: Option<String>,
+    close_output: Option<String>,
+    min_tolerance: Option<f32>,
+    travel_timeout_ms: Option<u64>,
     // every type with commands
     #[serde(default)]
     interlock: Vec<RawInterlock>,
@@ -311,7 +359,7 @@ struct RawDevice {
 
 impl RawDevice {
     /// Every optional key, and whether the file gave it.
-    fn given(&self) -> [(&'static str, bool); 51] {
+    fn given(&self) -> [(&'static str, bool); 57] {
         [
             ("output", self.output.is_some()),
             ("on_fault", self.on_fault.is_some()),
@@ -367,6 +415,12 @@ impl RawDevice {
                 "regulation_load_level",
                 self.regulation_load_level.is_some(),
             ),
+            ("pressure", self.pressure.is_some()),
+            ("position", self.position.is_some()),
+            ("open_output", self.open_output.is_some()),
+            ("close_output", self.close_output.is_some()),
+            ("min_tolerance", self.min_tolerance.is_some()),
+            ("travel_timeout_ms", self.travel_timeout_ms.is_some()),
         ]
     }
 
@@ -732,6 +786,225 @@ fn mfc_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
         },
         setpoint,
         flow,
+        unit,
+    })
+}
+
+/// A throttle valve on the MKS 153E's analog and TTL interface (D124):
+/// a pressure set point out, pressure and position in, the open and close
+/// lines out, and the two limit switches in, all required.
+fn throttle_valve_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
+    d.only(
+        cx,
+        &[
+            "setpoint",
+            "pressure",
+            "position",
+            "open_output",
+            "close_output",
+            "open_input",
+            "closed_input",
+            "full_scale",
+            "tolerance_pct",
+            "min_tolerance",
+            "settle_ms",
+            "settle_timeout_ms",
+            "deviation_ms",
+            "travel_timeout_ms",
+            "input_filter_ms",
+            "on_fault",
+        ],
+    )?;
+    let analog = |cx: &mut Ctx<'_>, key: &'static str, v: &Option<String>, dir, why: &str| {
+        let name = cx.required(key, v.as_deref(), why)?;
+        cx.signal_of(key, name, dir, SignalKind::Analog)
+    };
+    let digital = |cx: &mut Ctx<'_>, key: &'static str, v: &Option<String>, dir, why: &str| {
+        let name = cx.required(key, v.as_deref(), why)?;
+        cx.signal(key, name, dir)
+    };
+    let setpoint = analog(
+        cx,
+        "setpoint",
+        &d.setpoint,
+        Direction::Output,
+        "the pressure set point, an analog output",
+    )?;
+    let pressure = analog(
+        cx,
+        "pressure",
+        &d.pressure,
+        Direction::Input,
+        "the valve's pressure output, an analog input",
+    )?;
+    let position = analog(
+        cx,
+        "position",
+        &d.position,
+        Direction::Input,
+        "the valve's position output, an analog input",
+    )?;
+    let open_output = digital(
+        cx,
+        "open_output",
+        &d.open_output,
+        Direction::Output,
+        "the manual open line",
+    )?;
+    let close_output = digital(
+        cx,
+        "close_output",
+        &d.close_output,
+        Direction::Output,
+        "the manual close line",
+    )?;
+    let open_input = digital(
+        cx,
+        "open_input",
+        &d.open_input,
+        Direction::Input,
+        "the open limit switch",
+    )?;
+    let closed_input = digital(
+        cx,
+        "closed_input",
+        &d.closed_input,
+        Direction::Input,
+        "the closed limit switch",
+    )?;
+    let unit_of = |signal: usize| {
+        cx.bus.signals[signal]
+            .scale
+            .as_ref()
+            .map(|s| s.unit.clone())
+            .unwrap_or_default()
+    };
+    // Set point and pressure in one pressure unit, Torr when unscaled.
+    let pressure_unit = |key: &str, signal: usize| {
+        let text = unit_of(signal);
+        if text.is_empty() {
+            return Ok(PressureUnit::Torr);
+        }
+        PressureUnit::parse(&text).ok_or_else(|| {
+            cx.key(
+                key,
+                format!(
+                    "scaled in {text}, which is not a pressure unit; \
+                     use Torr, mTorr, mbar, or Pa"
+                ),
+            )
+        })
+    };
+    let unit = pressure_unit("setpoint", setpoint)?;
+    let read_in = pressure_unit("pressure", pressure)?;
+    if unit != read_in {
+        return Err(cx.key(
+            "pressure",
+            format!(
+                "scaled in {}, but the set point is scaled in {}",
+                read_in.name(),
+                unit.name()
+            ),
+        ));
+    }
+    let position_unit = unit_of(position);
+    if !position_unit.is_empty() && position_unit != "%" {
+        return Err(cx.key(
+            "position",
+            format!("scaled in {position_unit}; a position is in %"),
+        ));
+    }
+
+    let positive = |cx: &Ctx<'_>, key: &str, v: Option<f32>, why: &str| {
+        let v = cx.required(key, v, why)?;
+        if v.is_finite() && v > 0.0 {
+            Ok(v)
+        } else {
+            Err(cx.key(key, "must be a number above zero"))
+        }
+    };
+    let full_scale = positive(
+        cx,
+        "full_scale",
+        d.full_scale,
+        "the transducer's full scale, in the set point's unit",
+    )?;
+    let tolerance_pct = positive(
+        cx,
+        "tolerance_pct",
+        d.tolerance_pct,
+        "how far the pressure may be from the set point, in % of it",
+    )?;
+    if tolerance_pct > 100.0 {
+        return Err(cx.key("tolerance_pct", "must be above 0 and at most 100"));
+    }
+    let min_tolerance = positive(
+        cx,
+        "min_tolerance",
+        d.min_tolerance,
+        "the tightest tolerance, in the set point's unit",
+    )?;
+    let ms = |cx: &Ctx<'_>, key: &str, v: Option<u64>, why: &str| {
+        cx.required(key, v, why).and_then(|ms| cx.duration(key, ms))
+    };
+    let settle = ms(
+        cx,
+        "settle_ms",
+        d.settle_ms,
+        "how long the pressure must stay within tolerance",
+    )?;
+    let settle_timeout = ms(
+        cx,
+        "settle_timeout_ms",
+        d.settle_timeout_ms,
+        "how long settling may take",
+    )?;
+    if settle_timeout <= settle {
+        return Err(cx.key("settle_timeout_ms", "must be longer than `settle_ms`"));
+    }
+    let deviation = ms(
+        cx,
+        "deviation_ms",
+        d.deviation_ms,
+        "how long the pressure may be out of tolerance once settled",
+    )?;
+    let travel_timeout = ms(
+        cx,
+        "travel_timeout_ms",
+        d.travel_timeout_ms,
+        "how long the valve may take to reach a limit switch",
+    )?;
+    let input_filter = match d.input_filter_ms {
+        None => BusDuration::from_millis(50),
+        Some(ms) => cx.duration("input_filter_ms", ms)?,
+    };
+    match d.on_fault.as_deref() {
+        None | Some("off") => {}
+        Some(other) => {
+            return Err(cx.key(
+                "on_fault",
+                format!("`{other}` is not \"off\": a throttle valve's outputs go off in a fault"),
+            ));
+        }
+    }
+    Ok(DeviceSpec::ThrottleValve {
+        config: ThrottleValveConfig {
+            full_scale,
+            tolerance_pct,
+            min_tolerance,
+            settle,
+            settle_timeout,
+            deviation,
+            travel_timeout,
+            input_filter,
+        },
+        setpoint,
+        pressure,
+        position,
+        open_output,
+        close_output,
+        open_input,
+        closed_input,
         unit,
     })
 }
@@ -1109,6 +1382,8 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             turbo_spec(&mut cx, &d)?
         } else if d.ty == "rf_generator" {
             rf_spec(&mut cx, &d)?
+        } else if d.ty == "throttle_valve" {
+            throttle_valve_spec(&mut cx, &d)?
         } else {
             // The keys from `input` on belong to the other types.
             for (k, given) in d.given().into_iter().skip(16) {
@@ -1254,7 +1529,7 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
                         "type",
                         format!(
                             "`{other}` is not \"valve\", \"two_position\", \"gauge\", \"mfc\", \
-                             \"turbo_pump\", or \"rf_generator\""
+                             \"turbo_pump\", \"rf_generator\", or \"throttle_valve\""
                         ),
                     ));
                 }
@@ -2191,5 +2466,243 @@ mod tests {
             panic!("an RF generator");
         };
         assert_eq!(unit, "V", "all three in V is one unit");
+    }
+
+    /// The demo tool's throttle valve alone, on the demo bus (D124).
+    const APC: &str = r#"
+[[device]]
+name = "apc"
+system = "chamber"
+type = "throttle_valve"
+setpoint = "ao_rf.apc_setpoint"
+pressure = "ai_apc.pressure"
+position = "ai_apc.position"
+open_output = "do_h2.apc_open"
+close_output = "do_h2.apc_close"
+open_input = "di_rf.apc_open"
+closed_input = "di_rf.apc_closed"
+full_scale = 1000.0
+tolerance_pct = 5.0
+min_tolerance = 1.0
+settle_ms = 500
+settle_timeout_ms = 10000
+deviation_ms = 2000
+travel_timeout_ms = 3000
+"#;
+
+    fn demo_bus() -> ResolvedBus {
+        resolve("bus.toml", crate::DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap()
+    }
+
+    fn apc_problem(text: &str) -> String {
+        match resolve_devices("devices.toml", text, &demo_bus()) {
+            Err(Error::Devices { problem, .. }) => problem,
+            other => panic!("expected a device error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_throttle_valve_resolves() {
+        let bus = demo_bus();
+        let d = resolve_devices("devices.toml", APC, &bus).unwrap();
+        let apc = &d.devices[0];
+        let DeviceSpec::ThrottleValve {
+            config,
+            setpoint,
+            open_output,
+            closed_input,
+            ..
+        } = &apc.spec
+        else {
+            panic!("a throttle valve: {:?}", apc.spec);
+        };
+        assert_eq!(
+            *config,
+            ThrottleValveConfig {
+                full_scale: 1000.0,
+                tolerance_pct: 5.0,
+                min_tolerance: 1.0,
+                settle: BusDuration::from_millis(500),
+                settle_timeout: BusDuration::from_millis(10000),
+                deviation: BusDuration::from_millis(2000),
+                travel_timeout: BusDuration::from_millis(3000),
+                input_filter: BusDuration::from_millis(50),
+            }
+        );
+        assert_eq!(bus.signals[*setpoint].name, "ao_rf.apc_setpoint");
+        assert_eq!(bus.signals[*open_output].name, "do_h2.apc_open");
+        assert_eq!(bus.signals[*closed_input].name, "di_rf.apc_closed");
+        let roles: Vec<_> = apc.signals().iter().map(|(r, _)| *r).collect();
+        assert_eq!(
+            roles,
+            [
+                "setpoint",
+                "pressure",
+                "position",
+                "open_output",
+                "close_output",
+                "open_input",
+                "closed_input"
+            ]
+        );
+        assert_eq!(apc.unit(), Some("mTorr"));
+        let place = vc_api::ValuePlace::Command(vc_api::DeviceCommand::SetPressure(0.0));
+        assert_eq!(apc.value_range(place), Some((0.0, 1000.0)));
+        assert_eq!(apc.kind(), vc_api::DeviceKind::ThrottleValve);
+    }
+
+    #[test]
+    fn bad_throttle_valves_say_what_is_wrong() {
+        for (from, to, key) in [
+            ("setpoint = \"ao_rf.apc_setpoint\"\n", "", "key `setpoint`"),
+            ("pressure = \"ai_apc.pressure\"\n", "", "key `pressure`"),
+            ("position = \"ai_apc.position\"\n", "", "key `position`"),
+            (
+                "open_output = \"do_h2.apc_open\"\n",
+                "",
+                "key `open_output`",
+            ),
+            (
+                "close_output = \"do_h2.apc_close\"\n",
+                "",
+                "key `close_output`",
+            ),
+            ("open_input = \"di_rf.apc_open\"\n", "", "key `open_input`"),
+            (
+                "closed_input = \"di_rf.apc_closed\"\n",
+                "",
+                "key `closed_input`",
+            ),
+            (
+                "\"ai_apc.pressure\"",
+                "\"di_rf.apc_open\"",
+                "key `pressure`",
+            ),
+            (
+                "\"do_h2.apc_close\"",
+                "\"do_h2.apc_open\"",
+                "key `close_output`",
+            ),
+            (
+                "\"ai_apc.position\"",
+                "\"ai_apc.pressure\"",
+                "key `position`",
+            ),
+            // Scaled in another unit.
+            (
+                "\"ai_apc.pressure\"",
+                "\"ai_mfc.ar_flow\"",
+                "key `pressure`",
+            ),
+            (
+                "\"ai_apc.position\"",
+                "\"ai_apc.pressure\"",
+                "key `position`",
+            ),
+            ("full_scale = 1000.0\n", "", "key `full_scale`"),
+            (
+                "full_scale = 1000.0",
+                "full_scale = -1.0",
+                "key `full_scale`",
+            ),
+            ("tolerance_pct = 5.0\n", "", "key `tolerance_pct`"),
+            (
+                "tolerance_pct = 5.0",
+                "tolerance_pct = 120.0",
+                "key `tolerance_pct`",
+            ),
+            ("min_tolerance = 1.0\n", "", "key `min_tolerance`"),
+            ("settle_ms = 500\n", "", "key `settle_ms`"),
+            (
+                "settle_timeout_ms = 10000",
+                "settle_timeout_ms = 400",
+                "key `settle_timeout_ms`",
+            ),
+            ("deviation_ms = 2000\n", "", "key `deviation_ms`"),
+            ("travel_timeout_ms = 3000\n", "", "key `travel_timeout_ms`"),
+            (
+                "travel_timeout_ms = 3000",
+                "travel_timeout_ms = 5",
+                "key `travel_timeout_ms`",
+            ),
+            (
+                "full_scale",
+                "on_fault = \"hold\"\nfull_scale",
+                "key `on_fault`",
+            ),
+            (
+                "full_scale",
+                "flow = \"ai_mfc.ar_flow\"\nfull_scale",
+                "key `flow`",
+            ),
+            (
+                "full_scale",
+                "rundown_ms = 100\nfull_scale",
+                "key `rundown_ms`",
+            ),
+        ] {
+            assert!(APC.contains(from), "{from}");
+            let p = apc_problem(&APC.replace(from, to));
+            assert!(
+                p.contains("device `chamber.apc`") && p.contains(key),
+                "{from} -> {to}: {p}"
+            );
+        }
+        // Set point and pressure in one unit.
+        let torr = crate::DEMO_BUS.replace(
+            "name = \"pressure\"\nscale = { raw = [0, 32767], eng = [0.0, 1000.0], unit = \"mTorr\" }",
+            "name = \"pressure\"\nscale = { raw = [0, 32767], eng = [0.0, 1.0], unit = \"Torr\" }",
+        );
+        assert_ne!(torr, crate::DEMO_BUS);
+        let bus = resolve("bus.toml", &torr, &Catalogue::builtin().unwrap()).unwrap();
+        match resolve_devices("devices.toml", APC, &bus) {
+            Err(Error::Devices { problem, .. }) => assert!(
+                problem.contains("key `pressure`")
+                    && problem.contains("scaled in Torr, but the set point is scaled in mTorr"),
+                "{problem}"
+            ),
+            other => panic!("expected a device error, got {other:?}"),
+        }
+        // Unscaled, both are Torr.
+        let raw = crate::DEMO_BUS
+            .replace(", unit = \"mTorr\" }", ", unit = \"\" }")
+            .replace(
+                "eng = [0.0, 1000.0], unit = \"\"",
+                "eng = [0.0, 10.0], unit = \"\"",
+            );
+        let bus = resolve("bus.toml", &raw, &Catalogue::builtin().unwrap()).unwrap();
+        let d = resolve_devices("devices.toml", APC, &bus).unwrap();
+        assert_eq!(d.devices[0].unit(), Some("Torr"));
+        // `on_fault = "off"` is the one choice, and may be given.
+        let off = APC.replace("full_scale", "on_fault = \"off\"\nfull_scale");
+        assert!(resolve_devices("devices.toml", &off, &demo_bus()).is_ok());
+    }
+
+    #[test]
+    fn a_throttle_valves_keys_are_refused_on_another_type() {
+        let mfc = "[[device]]\nname = \"m\"\ntype = \"mfc\"\nsetpoint = \"ao.ar_setpoint\"\n\
+                   flow = \"ai_mfc.ar_flow\"\nfull_scale = 200.0\ntolerance_pct = 2.0\n\
+                   settle_ms = 300\nsettle_timeout_ms = 5000\ndeviation_ms = 1000\n";
+        assert!(resolve_devices("devices.toml", mfc, &demo_bus()).is_ok());
+        for key in [
+            "pressure = \"ai_apc.pressure\"",
+            "position = \"ai_apc.position\"",
+            "open_output = \"do_h2.apc_open\"",
+            "close_output = \"do_h2.apc_close\"",
+            "min_tolerance = 1.0",
+            "travel_timeout_ms = 3000",
+        ] {
+            let p = apc_problem(&format!("{mfc}{key}\n"));
+            let name = key.split(' ').next().unwrap();
+            assert!(
+                p.contains(&format!("key `{name}`")) && p.contains("does not apply"),
+                "{key}: {p}"
+            );
+        }
+        // On a valve, whose keys before `input` it shares.
+        let valve = "[[device]]\nname = \"v\"\ntype = \"valve\"\nnormally = \"closed\"\n\
+                     output = \"do.ch8\"\nopen_travel_ms = 100\nclose_travel_ms = 100\n\
+                     on_fault = \"off\"\ntravel_timeout_ms = 3000\n";
+        assert!(apc_problem(valve).contains("key `travel_timeout_ms`"));
     }
 }

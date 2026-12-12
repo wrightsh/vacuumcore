@@ -6,7 +6,8 @@ grid = [32, 31]
 # The chamber in the middle. Into its top: the gas lines (argon, oxygen,
 # and hydrogen to one line) and the vent. Off its sides: the RF generator
 # on the left and its gauge on the right. Off its bottom, the pumping
-# (D89): the gate valve, the turbo pump, the foreline valve, the foreline
+# (D89): the gate valve, the throttle valve (D124), the turbo pump, the
+# foreline valve, the foreline
 # with its gauge, and the roughing pump; the roughing valve is on a line
 # from the chamber's bottom down to the foreline.
 [[system.chamber.shape]]
@@ -109,8 +110,13 @@ at = [19, 18]
 rotate = 90
 
 [[system.chamber.device]]
+name = "apc"
+at = [19, 20]
+rotate = 90
+
+[[system.chamber.device]]
 name = "tmp"
-at = [19, 21]
+at = [19, 22]
 
 [[system.chamber.device]]
 name = "v_fore"

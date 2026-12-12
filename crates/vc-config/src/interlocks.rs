@@ -102,6 +102,7 @@ pub(crate) fn kind_of(spec: &DeviceSpec) -> DeviceKind {
         DeviceSpec::Mfc { .. } => DeviceKind::Mfc,
         DeviceSpec::TurboPump { .. } => DeviceKind::TurboPump,
         DeviceSpec::RfGenerator { .. } => DeviceKind::RfGenerator,
+        DeviceSpec::ThrottleValve { .. } => DeviceKind::ThrottleValve,
     }
 }
 
@@ -316,6 +317,8 @@ fn switches_on(spec: &DeviceSpec, command: DeviceCommand) -> bool {
         DeviceSpec::TwoPosition { .. } => command == C::Actuate,
         DeviceSpec::TurboPump { .. } => command == C::Start,
         DeviceSpec::RfGenerator { .. } => command == C::RfOn,
+        // Each drives its own line on (D124).
+        DeviceSpec::ThrottleValve { .. } => matches!(command, C::Open | C::Close),
         // A flow is sent as zero.
         DeviceSpec::Mfc { .. } | DeviceSpec::Gauge { .. } => false,
     }

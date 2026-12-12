@@ -66,6 +66,7 @@ pub fn show(
         DeviceKind::Mfc => "Mass flow controller",
         DeviceKind::TurboPump => "Turbo pump",
         DeviceKind::RfGenerator => "RF generator",
+        DeviceKind::ThrottleValve => "Throttle valve",
     });
     if let Some(system) = system {
         ui.weak(format!("System: {}", system.title));

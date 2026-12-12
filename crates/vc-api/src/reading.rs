@@ -25,15 +25,19 @@ pub enum Reading {
     Forward,
     /// A generator's reflected power.
     Reflected,
+    /// A throttle valve's position, in % open: the one reading not in its
+    /// device's unit ([`Reading::unit`]).
+    Position,
 }
 
 impl Reading {
-    pub const ALL: [Reading; 5] = [
+    pub const ALL: [Reading; 6] = [
         Reading::Pressure,
         Reading::Setpoint,
         Reading::Flow,
         Reading::Forward,
         Reading::Reflected,
+        Reading::Position,
     ];
 
     /// The name in a variable's name.
@@ -44,6 +48,7 @@ impl Reading {
             Reading::Flow => "flow",
             Reading::Forward => "forward",
             Reading::Reflected => "reflected",
+            Reading::Position => "position",
         }
     }
 
@@ -55,6 +60,16 @@ impl Reading {
             Reading::Flow => "Flow",
             Reading::Forward => "Forward power",
             Reading::Reflected => "Reflected power",
+            Reading::Position => "Position",
+        }
+    }
+
+    /// The reading's own unit, for one not in its device's: a valve's
+    /// position in %. `None` for every other reading.
+    pub fn unit(self) -> Option<&'static str> {
+        match self {
+            Reading::Position => Some("%"),
+            _ => None,
         }
     }
 
@@ -76,6 +91,7 @@ impl DeviceKind {
             DeviceKind::Gauge => &[Reading::Pressure],
             DeviceKind::Mfc => &[Reading::Setpoint, Reading::Flow],
             DeviceKind::RfGenerator => &[Reading::Setpoint, Reading::Forward, Reading::Reflected],
+            DeviceKind::ThrottleValve => &[Reading::Setpoint, Reading::Pressure, Reading::Position],
             DeviceKind::TwoPosition | DeviceKind::Valve | DeviceKind::TurboPump => &[],
         }
     }
@@ -93,6 +109,9 @@ impl DeviceStatus {
             (DeviceStatus::RfGenerator(s), Reading::Setpoint) => Some(s.setpoint),
             (DeviceStatus::RfGenerator(s), Reading::Forward) => s.forward,
             (DeviceStatus::RfGenerator(s), Reading::Reflected) => s.reflected,
+            (DeviceStatus::ThrottleValve(s), Reading::Setpoint) => s.setpoint,
+            (DeviceStatus::ThrottleValve(s), Reading::Pressure) => s.pressure,
+            (DeviceStatus::ThrottleValve(s), Reading::Position) => s.position,
             _ => None,
         }
     }
@@ -143,13 +162,14 @@ impl IoDescription {
 mod tests {
     use super::*;
 
-    const KINDS: [DeviceKind; 6] = [
+    const KINDS: [DeviceKind; 7] = [
         DeviceKind::TwoPosition,
         DeviceKind::Valve,
         DeviceKind::Gauge,
         DeviceKind::Mfc,
         DeviceKind::TurboPump,
         DeviceKind::RfGenerator,
+        DeviceKind::ThrottleValve,
     ];
 
     #[test]
@@ -185,6 +205,11 @@ mod tests {
         assert_eq!(
             names(DeviceKind::RfGenerator),
             ["setpoint", "forward", "reflected"]
+        );
+        // Goal 11 (D124).
+        assert_eq!(
+            names(DeviceKind::ThrottleValve),
+            ["setpoint", "pressure", "position"]
         );
         for k in [
             DeviceKind::TwoPosition,

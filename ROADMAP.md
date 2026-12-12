@@ -146,6 +146,24 @@ behavior trees; devices run state machines.
   object or in a window at the start (D111).
   Plan: [docs/goals/goal-10-run-screen.md](docs/goals/goal-10-run-screen.md)
 
+- **Goal 11 — Abort, hold, and retry.** Current; step 11.1 (the design)
+  done.
+  A behavior carries a second tree, `on_abort`, and a person's stop
+  becomes Abort, which runs it: aborting a vent closes the vent valve.
+  A failure, a device fault, and an interlock trip run it too. A `hold`
+  node around a recipe step catches a fault inside it, switches things
+  off, and waits for Retry or Abort; a retry runs the step for the time
+  that was left, with a limit of retries per run set in the behavior. A
+  `wait` can count only while a condition holds (RF on), which is what
+  a step's time now means. `on_abort` can set a state, so a tool that
+  loads, processes, and unloads still unloads after an aborted process;
+  an operator can abort the run or the process alone. A behavior
+  marked `"interruptible": false` cannot be aborted by anyone. The old
+  Stop stays as Halt, at Service. A basic throttle valve, modelled on
+  the MKS 153E, is added to run the descum case. Sequencing and
+  equipment protection, not a safety function (D115 to D124).
+  Plan: [docs/goals/goal-11-abort-hold-retry.md](docs/goals/goal-11-abort-hold-retry.md)
+
 ## Later (sketch, order negotiable)
 
 - **To place in a goal: timing with the screen black.** The station's screen
@@ -154,36 +172,19 @@ behavior trees; devices run state machines.
   keep today. See "Wanted" and the open EL3314 issue in
   `docs/target-setup.md`.
 
-- **To place in a goal: what Stop leaves running.** Stop halts a behavior
-  where it is and leaves every device as it was (D76), so a process
-  stopped mid-step keeps its RF and gases on until someone switches them
-  off: by hand, with another behavior, or with All off, which also stops
-  the pumping. Review how stopping works: for example, a part of a
-  behavior that runs when it is stopped, to bring its devices to a safe
-  state. Raised by the user on 2026-12-02 while trying `oxide_etch`.
-  Raised again on 2026-12-05 with the Run tab, where an operator's Stop
-  is the same Stop (D110): look at how a running behavior is stopped or
-  aborted. A behavior to run when another is stopped (D76), or when an
-  interlock trips (D94), belongs here too; neither is in Goal 10.
+- **Placed in Goal 11:** what Stop leaves running (raised 2026-12-02 and
+  2026-12-05), and what a step's time counts (raised 2026-12-02).
+  Recording each step's real duration and RF-on time as process data
+  stays with Goal 12.
 
-- **To place in a goal: what a step's time counts.** Step 9.8 counts a
-  recipe step's time from the wait that reads its time parameter, so the
-  flows settling and RF coming on are shown as setting up, not counted.
-  The user cares about the time RF is on, and other tools will count
-  other things. Options to revisit: a wait that counts only while a
-  condition holds (`rf` is `on`), pausing or failing when it stops
-  holding; a `timed` node whose own start and end are the step's time;
-  and recording each step's real duration and RF-on time as process
-  data (Goal 11). Raised by the user on 2026-12-02.
-
-- **Goal 11 — Whole-tool configuration, alarms, process data.** A tool
+- **Goal 12 — Whole-tool configuration, alarms, process data.** A tool
   defined entirely in config: systems, devices, I/O mapping. Alarm
   handling and history fill the Alarms tab, a failed behavior among them.
   Data logging starts here, as more subtabs of Datalog (process data,
   trends), with retention for the command log. Process data includes each
   recipe parameter's setpoint and readback against time, per step; Goal 9
   leaves the bindings and the step in the snapshot for it (D101).
-- **Goal 12 — Split into service and client, and agents.** VacuumCore
+- **Goal 13 — Split into service and client, and agents.** VacuumCore
   becomes a headless daemon under systemd. The operator application and
   the bench panel become clients over the API they already use in-process,
   each with its own session through the Goal 5 gateway.

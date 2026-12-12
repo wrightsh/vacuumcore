@@ -171,6 +171,31 @@ pub struct SimGas {
     pub valve: usize,
 }
 
+/// A throttle valve between the chamber and its turbo (Goal 11, D124), on
+/// the MKS 153E's analog interface: it reads the chamber's pressure on a
+/// transducer of `full_scale` Torr and moves to hold its set point, or
+/// open or shut while a manual line is on. Its position scales the
+/// turbo's speed. Values cross the terminals as volts, 0 to 10 V for 0 to
+/// full scale and for 0 to 100 % open, as the valve puts them out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimThrottle {
+    /// Indices into [`ResolvedBus::signals`]: an analog output, two
+    /// digital outputs, two analog inputs, and two digital inputs.
+    pub setpoint: usize,
+    pub open: usize,
+    pub close: usize,
+    pub pressure: usize,
+    pub position: usize,
+    pub open_input: usize,
+    pub closed_input: usize,
+    /// The transducer's full scale, in Torr.
+    pub full_scale: f32,
+    /// From shut to open, end to end.
+    pub travel_ms: u32,
+    /// The share of the turbo's speed left with the valve shut, in %.
+    pub closed_pct: f32,
+}
+
 /// Simulator model of a vacuum chamber (Goal 7 step 7.13, D89): the
 /// chamber and its foreline, two volumes whose pressures follow the
 /// pumps, the valves, the vent, a leak, and the gas lines. Pressures are
@@ -193,6 +218,8 @@ pub struct SimChamber {
     /// None for a chamber pumped only by its roughing pump, such as a
     /// load lock.
     pub turbo: Option<SimTurbo>,
+    /// Only with a turbo: it throttles it.
+    pub throttle: Option<SimThrottle>,
     pub gas: Vec<SimGas>,
 }
 
@@ -236,7 +263,11 @@ impl ResolvedBus {
                 g.forward == signal || g.reflected == Some(signal) || g.rf_status == Some(signal)
             })
             || self.sim_chambers.iter().any(|c| {
-                c.gauge.input == signal || c.foreline.gauge.is_some_and(|g| g.input == signal)
+                c.gauge.input == signal
+                    || c.foreline.gauge.is_some_and(|g| g.input == signal)
+                    || c.throttle.is_some_and(|t| {
+                        [t.pressure, t.position, t.open_input, t.closed_input].contains(&signal)
+                    })
             })
     }
 
@@ -313,8 +344,24 @@ struct RawChamber {
     rough: RawLine,
     foreline: RawForeline,
     turbo: Option<RawTurbo>,
+    throttle: Option<RawThrottle>,
     #[serde(default)]
     gas: Vec<RawGas>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawThrottle {
+    setpoint: String,
+    open: String,
+    close: String,
+    pressure: String,
+    position: String,
+    open_input: String,
+    closed_input: String,
+    full_scale: f32,
+    travel_ms: u32,
+    closed_pct: f32,
 }
 
 #[derive(Deserialize)]
@@ -783,9 +830,11 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
             .ok_or_else(|| format!("{at}: `{key}`: there is no signal `{name}`"))?;
         let sig = &bus.signals[idx];
         if sig.kind() != kind || sig.direction != dir {
-            let want = match kind {
-                SignalKind::Digital => "a digital output",
-                SignalKind::Analog => "an analog input",
+            let want = match (kind, dir) {
+                (SignalKind::Digital, Direction::Output) => "a digital output",
+                (SignalKind::Digital, Direction::Input) => "a digital input",
+                (SignalKind::Analog, Direction::Output) => "an analog output",
+                (SignalKind::Analog, Direction::Input) => "an analog input",
             };
             return Err(format!("{at}: `{key}`: `{name}` must be {want}"));
         }
@@ -874,13 +923,79 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
     };
     let vent = line("vent", &c.vent)?;
     let rough = line("rough", &c.rough)?;
+    let throttle = match (&c.throttle, &turbo) {
+        (None, _) => None,
+        (Some(_), None) => {
+            return Err(format!(
+                "{at}: `throttle` needs a `turbo` for it to throttle"
+            ));
+        }
+        (Some(t), Some(_)) => {
+            let input = |key: &str, name: &str, kind: SignalKind| {
+                let idx = find(key, name, Direction::Input, kind)?;
+                if bus.driven(idx) {
+                    return Err(format!("{at}: `{key}`: `{name}` already has a source"));
+                }
+                Ok(idx)
+            };
+            let throttle = SimThrottle {
+                setpoint: find(
+                    "throttle.setpoint",
+                    &t.setpoint,
+                    Direction::Output,
+                    SignalKind::Analog,
+                )?,
+                open: output("throttle.open", &t.open)?,
+                close: output("throttle.close", &t.close)?,
+                pressure: input("throttle.pressure", &t.pressure, SignalKind::Analog)?,
+                position: input("throttle.position", &t.position, SignalKind::Analog)?,
+                open_input: input("throttle.open_input", &t.open_input, SignalKind::Digital)?,
+                closed_input: input(
+                    "throttle.closed_input",
+                    &t.closed_input,
+                    SignalKind::Digital,
+                )?,
+                full_scale: positive("throttle.full_scale", t.full_scale)?,
+                travel_ms: t.travel_ms,
+                closed_pct: t.closed_pct,
+            };
+            if t.travel_ms == 0 {
+                return Err(format!("{at}: `throttle.travel_ms` must be more than 0"));
+            }
+            if !(t.closed_pct.is_finite() && (0.0..100.0).contains(&t.closed_pct)) {
+                return Err(format!(
+                    "{at}: `throttle.closed_pct` must be at least 0 and below 100"
+                ));
+            }
+            let inputs = [
+                throttle.pressure,
+                throttle.position,
+                throttle.open_input,
+                throttle.closed_input,
+            ];
+            if (1..inputs.len()).any(|i| inputs[..i].contains(&inputs[i])) {
+                return Err(format!("{at}: the throttle's four inputs must differ"));
+            }
+            if [throttle.pressure, throttle.position].contains(&chamber_gauge.input)
+                || fore_gauge
+                    .is_some_and(|g| [throttle.pressure, throttle.position].contains(&g.input))
+            {
+                return Err(format!("{at}: the throttle's inputs must not be a gauge's"));
+            }
+            Some(throttle)
+        }
+    };
     let mut valves = vec![vent.valve, rough.valve];
     if let Some(t) = &turbo {
         valves.extend([t.gate, t.fore]);
     }
+    if let Some(t) = &throttle {
+        valves.extend([t.open, t.close]);
+    }
     if (1..valves.len()).any(|i| valves[..i].contains(&valves[i])) {
         return Err(format!(
-            "{at}: `vent.valve`, `rough.valve`, `turbo.gate`, and `turbo.fore` must differ"
+            "{at}: `vent.valve`, `rough.valve`, `turbo.gate`, `turbo.fore`, `throttle.open`, \
+             and `throttle.close` must differ"
         ));
     }
     let mut gas = Vec::with_capacity(c.gas.len());
@@ -907,6 +1022,7 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
         rough,
         foreline,
         turbo,
+        throttle,
         gas,
     })
 }
@@ -1108,7 +1224,7 @@ mod tests {
             (
                 "fore = \"do_h2.ch3\"",
                 "fore = \"do.ch1\"",
-                "`vent.valve`, `rough.valve`, `turbo.gate`, and `turbo.fore` must differ",
+                "`turbo.fore`, `throttle.open`, and `throttle.close` must differ",
             ),
             (
                 "pump = \"do.ch5\"",
@@ -1150,6 +1266,41 @@ mod tests {
                 "[[sim.chamber]]",
                 "[[sim.input]]\nsignal = \"ai.ch2.value\"\nraw = 1\n\n[[sim.chamber]]",
                 "sim input `ai.ch2.value`: the signal already has a source",
+            ),
+            (
+                "closed_pct = 2.0",
+                "closed_pct = 100.0",
+                "`throttle.closed_pct` must be at least 0 and below 100",
+            ),
+            (
+                "travel_ms = 1500",
+                "travel_ms = 0",
+                "`throttle.travel_ms` must be more than 0",
+            ),
+            (
+                "full_scale = 1.0\ntravel_ms",
+                "full_scale = 0.0\ntravel_ms",
+                "`throttle.full_scale` must be more than 0",
+            ),
+            (
+                "position = \"ai_apc.position\"\nopen_input",
+                "position = \"ai_apc.pressure\"\nopen_input",
+                "the throttle's four inputs must differ",
+            ),
+            (
+                "open_input = \"di_rf.apc_open\"\nclosed",
+                "open_input = \"do_h2.apc_open\"\nclosed",
+                "`throttle.open_input`: `do_h2.apc_open` must be a digital input",
+            ),
+            (
+                "close = \"do_h2.apc_close\"",
+                "close = \"do_h2.ch3\"",
+                "`throttle.close` must differ",
+            ),
+            (
+                "pressure = \"ai_apc.pressure\"\nposition",
+                "pressure = \"ai.ch1.value\"\nposition",
+                "the throttle's inputs must not be a gauge's",
             ),
         ];
         for (from, to, want) in cases {

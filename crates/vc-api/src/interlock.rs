@@ -7,7 +7,8 @@
 //! three (the add-device skill says how).
 
 use vc_device::{
-    GaugeState, GaugeStatus, MfcState, RfState, TurboState, TwoPositionState, ValveState,
+    GaugeState, GaugeStatus, MfcState, RfState, ThrottleValveState, TurboState, TwoPositionState,
+    ValveState,
 };
 
 use crate::{DeviceCommand, DeviceKind, DeviceStatus};
@@ -90,9 +91,9 @@ impl ValuePlace {
 /// Moving states (opening, accelerating, …) and faults cannot be named.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConditionState {
-    /// Valve.
+    /// Valve, throttle valve.
     Open,
-    /// Valve.
+    /// Valve, throttle valve.
     Closed,
     /// Two-position device.
     Actuated,
@@ -100,7 +101,7 @@ pub enum ConditionState {
     Rest,
     /// MFC with its flow off.
     Idle,
-    /// MFC at its setpoint.
+    /// MFC at its setpoint; throttle valve at its pressure set point.
     Controlling,
     /// Turbo pump.
     Stopped,
@@ -162,6 +163,11 @@ impl ConditionState {
             (S::AtSpeed, DeviceStatus::TurboPump(s)) => s.state == TurboState::AtSpeed,
             (S::Off, DeviceStatus::RfGenerator(s)) => s.state == RfState::Off,
             (S::On, DeviceStatus::RfGenerator(s)) => s.state == RfState::On,
+            (S::Open, DeviceStatus::ThrottleValve(s)) => s.state == ThrottleValveState::Open,
+            (S::Closed, DeviceStatus::ThrottleValve(s)) => s.state == ThrottleValveState::Closed,
+            (S::Controlling, DeviceStatus::ThrottleValve(s)) => {
+                s.state == ThrottleValveState::Controlling
+            }
             _ => false,
         }
     }
@@ -221,6 +227,8 @@ impl DeviceKind {
             // Set power only stores a setpoint, and the regulation mode
             // changes only while RF is off: RF on is the gate.
             DeviceKind::RfGenerator => matches!(command, C::RfOn),
+            // Two-way, and a set point moves it too (D124).
+            DeviceKind::ThrottleValve => matches!(command, C::Open | C::Close | C::SetPressure(_)),
             DeviceKind::Gauge => false,
         }
     }
@@ -250,7 +258,8 @@ impl DeviceKind {
             DeviceKind::Mfc => &MFC,
             DeviceKind::TurboPump => &TURBO,
             DeviceKind::RfGenerator => &RF,
-            DeviceKind::Gauge => &[],
+            // Open and close both drive an output on (D95, D124).
+            DeviceKind::ThrottleValve | DeviceKind::Gauge => &[],
         }
     }
 
@@ -273,6 +282,7 @@ impl DeviceKind {
             DeviceKind::Mfc => &[S::Idle, S::Controlling],
             DeviceKind::TurboPump => &[S::Stopped, S::AtSpeed],
             DeviceKind::RfGenerator => &[S::Off, S::On],
+            DeviceKind::ThrottleValve => &[S::Open, S::Closed, S::Controlling],
             DeviceKind::Gauge => &[],
         }
     }
@@ -294,6 +304,7 @@ impl DeviceKind {
         match self {
             DeviceKind::Mfc => &[ValuePlace::Command(C::SetFlow(0.0))],
             DeviceKind::RfGenerator => &[ValuePlace::Command(C::SetPower(0.0))],
+            DeviceKind::ThrottleValve => &[ValuePlace::Command(C::SetPressure(0.0))],
             DeviceKind::Gauge => &[ValuePlace::Threshold],
             DeviceKind::Valve | DeviceKind::TwoPosition | DeviceKind::TurboPump => &[],
         }
@@ -315,13 +326,14 @@ mod tests {
     use super::*;
     use crate::registry::device_command_id;
 
-    const KINDS: [DeviceKind; 6] = [
+    const KINDS: [DeviceKind; 7] = [
         DeviceKind::TwoPosition,
         DeviceKind::Valve,
         DeviceKind::Gauge,
         DeviceKind::Mfc,
         DeviceKind::TurboPump,
         DeviceKind::RfGenerator,
+        DeviceKind::ThrottleValve,
     ];
 
     fn interlockable_ids(kind: DeviceKind) -> Vec<&'static str> {
@@ -346,6 +358,10 @@ mod tests {
         assert_eq!(interlockable_ids(DeviceKind::Mfc), ["mfc.set_flow"]);
         assert_eq!(interlockable_ids(DeviceKind::TurboPump), ["turbo.start"]);
         assert_eq!(interlockable_ids(DeviceKind::RfGenerator), ["rf.on"]);
+        assert_eq!(
+            interlockable_ids(DeviceKind::ThrottleValve),
+            ["apc.open", "apc.close", "apc.set_pressure"]
+        );
         assert!(interlockable_ids(DeviceKind::Gauge).is_empty());
     }
 
@@ -410,6 +426,7 @@ mod tests {
         assert_eq!(ids(DeviceKind::Mfc), [("mfc.set_flow", "mfc.set_flow")]);
         assert_eq!(ids(DeviceKind::TurboPump), [("turbo.stop", "turbo.start")]);
         assert_eq!(ids(DeviceKind::RfGenerator), [("rf.off", "rf.on")]);
+        assert!(ids(DeviceKind::ThrottleValve).is_empty());
         assert!(ids(DeviceKind::Gauge).is_empty());
     }
 
@@ -478,6 +495,10 @@ mod tests {
         assert_eq!(names(DeviceKind::Mfc), ["idle", "controlling"]);
         assert_eq!(names(DeviceKind::TurboPump), ["stopped", "at_speed"]);
         assert_eq!(names(DeviceKind::RfGenerator), ["off", "on"]);
+        assert_eq!(
+            names(DeviceKind::ThrottleValve),
+            ["open", "closed", "controlling"]
+        );
         assert!(names(DeviceKind::Gauge).is_empty());
         assert_eq!(
             DeviceKind::Valve.condition_state("closed"),
@@ -525,7 +546,10 @@ mod tests {
                 .iter()
                 .filter(|s| s.holds(&initial))
                 .collect();
-            if resting.is_some() {
+            if kind == DeviceKind::ThrottleValve {
+                // Idle, left to itself, is no state a condition names.
+                assert!(held.is_empty());
+            } else if resting.is_some() {
                 assert_eq!(held.len(), 1, "{kind:?}");
                 assert!(at_rest.contains(held[0]), "{kind:?}");
             }

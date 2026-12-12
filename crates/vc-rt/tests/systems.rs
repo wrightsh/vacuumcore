@@ -2639,6 +2639,8 @@ fn stopping_the_tool_during_a_step_stops_the_recipe_run() {
 fn every_reading_of_the_demo_is_listed_and_read() {
     let mut r = demo();
     r.device(&r.full_name("mfc_ar"), DeviceCommand::SetFlow(50.0));
+    // A throttle valve has a set point only once it is given one.
+    r.device(&r.full_name("apc"), DeviceCommand::SetPressure(500.0));
     r.steps(50);
     let variables = r.description.variables();
     for kind in r.description.devices.iter().map(|d| d.kind) {
@@ -2654,6 +2656,7 @@ fn every_reading_of_the_demo_is_listed_and_read() {
         vc_api::DeviceKind::Gauge,
         vc_api::DeviceKind::Mfc,
         vc_api::DeviceKind::RfGenerator,
+        vc_api::DeviceKind::ThrottleValve,
     ] {
         assert!(
             r.description.devices.iter().any(|d| d.kind == kind),
@@ -2677,6 +2680,9 @@ fn every_reading_of_the_demo_is_listed_and_read() {
         "chamber.mfc_ar.setpoint",
         "chamber.mfc_ar.flow",
         "chamber.rf.forward",
+        "chamber.apc.setpoint",
+        "chamber.apc.pressure",
+        "chamber.apc.position",
         "loadlock.g_lock.pressure",
     ] {
         assert!(names.contains(&name), "{name} in {names:?}");

@@ -110,11 +110,91 @@ struct Chamber {
     pump_speed: f64,
     pump_base: f64,
     turbo: Option<Turbo>,
+    throttle: Option<Throttle>,
     /// Each gas line: the flow input, its scale to sccm, and the valve.
     gas: Box<[(usize, Option<Scale>, usize)]>,
     dt: f64,
     pressure: f64,
     fore_pressure: f64,
+}
+
+/// A throttle valve on a chamber's turbo, as [`vc_config::SimThrottle`].
+/// Volts cross the terminals through their electrical scales; with none,
+/// the volts are the raw value.
+#[derive(Clone, Debug)]
+struct Throttle {
+    setpoint: (usize, Option<Scale>),
+    open: usize,
+    close: usize,
+    pressure: (usize, Option<Scale>),
+    position: (usize, Option<Scale>),
+    open_input: usize,
+    closed_input: usize,
+    full_scale: f64,
+    /// % a cycle at full travel speed.
+    step: f64,
+    closed_share: f64,
+    /// % open.
+    at: f64,
+}
+
+/// How fast the simulated valve's own loop moves it, in % a second for a
+/// pressure e times its set point. Quick enough to settle in about a
+/// second on the demo chamber, slow enough not to ring.
+const THROTTLE_GAIN: f64 = 100.0;
+
+impl Throttle {
+    /// One cycle of the valve, with the chamber at `pressure` Torr and the
+    /// outputs as sent: a manual line moves it at full speed (both lines
+    /// on hold it where it is), otherwise its own loop moves it towards
+    /// its set point. A set point of 0 opens it.
+    fn step(&mut self, on_bus: &[i32], pressure: f64, dt: f64) {
+        let volts = |(signal, scale): &(usize, Option<Scale>)| {
+            let raw = on_bus[*signal];
+            f64::from(scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw)))
+        };
+        let (open, close) = (on_bus[self.open] != 0, on_bus[self.close] != 0);
+        let delta = match (open, close) {
+            (true, true) => 0.0,
+            (true, false) => self.step,
+            (false, true) => -self.step,
+            (false, false) => {
+                let setpoint = volts(&self.setpoint).clamp(0.0, 10.0) / 10.0 * self.full_scale;
+                if setpoint <= 0.0 {
+                    self.step
+                } else {
+                    let error = (pressure.max(1e-12) / setpoint).ln();
+                    (THROTTLE_GAIN * error * dt).clamp(-self.step, self.step)
+                }
+            }
+        };
+        self.at = (self.at + delta).clamp(0.0, 100.0);
+    }
+
+    /// The share of the turbo's speed that gets through.
+    fn share(&self) -> f64 {
+        let open = self.at / 100.0;
+        self.closed_share + (1.0 - self.closed_share) * open * open
+    }
+
+    /// Write its four inputs for the chamber at `pressure` Torr.
+    fn write(&self, inputs: &mut [i32], range: &[(i32, i32)], pressure: f64) {
+        let mut put = |(signal, scale): &(usize, Option<Scale>), volts: f64| {
+            let raw = match scale {
+                Some(s) => s.to_raw(volts as f32),
+                None => volts.round() as i32,
+            };
+            let (lo, hi) = range[*signal];
+            inputs[*signal] = raw.clamp(lo, hi);
+        };
+        put(
+            &self.pressure,
+            (pressure / self.full_scale * 10.0).clamp(0.0, 10.0),
+        );
+        put(&self.position, self.at / 10.0);
+        inputs[self.open_input] = i32::from(self.at >= 100.0);
+        inputs[self.closed_input] = i32::from(self.at <= 0.0);
+    }
 }
 
 /// A chamber's turbo pump, as [`vc_config::SimTurbo`].
@@ -286,6 +366,23 @@ impl SimBackend {
                         scale: electrical(g.input).cloned(),
                     };
                     let start = f64::from(c.start);
+                    let dt = f64::from(bus.cycle_ms.max(1)) / 1000.0;
+                    let throttle = c.throttle.map(|t| {
+                        let with_scale = |s: usize| (s, electrical(s).cloned());
+                        Throttle {
+                            setpoint: with_scale(t.setpoint),
+                            open: t.open,
+                            close: t.close,
+                            pressure: with_scale(t.pressure),
+                            position: with_scale(t.position),
+                            open_input: t.open_input,
+                            closed_input: t.closed_input,
+                            full_scale: f64::from(t.full_scale),
+                            step: 100.0 * dt * 1000.0 / f64::from(t.travel_ms.max(1)),
+                            closed_share: f64::from(t.closed_pct) / 100.0,
+                            at: 0.0,
+                        }
+                    });
                     Chamber {
                         gauge: gauge(&c.gauge),
                         fore_gauge: c.foreline.gauge.as_ref().map(gauge),
@@ -305,6 +402,7 @@ impl SimBackend {
                             max_foreline: f64::from(t.max_foreline),
                             max_throughput: f64::from(t.max_throughput),
                         }),
+                        throttle,
                         gas: c
                             .gas
                             .iter()
@@ -409,6 +507,15 @@ impl IoBackend for SimBackend {
             let conductance = |(valve, c): (usize, f64)| if on(valve) { c } else { 0.0 };
             let vent = conductance(c.vent);
             let rough = conductance(c.rough);
+            // The throttle moves on last cycle's pressure, then sets how
+            // much of the turbo's speed reaches the chamber.
+            let share = match &mut c.throttle {
+                Some(t) => {
+                    t.step(&self.on_bus, c.pressure, c.dt);
+                    t.share()
+                }
+                None => 1.0,
+            };
             // Its speed, held to its throughput at last cycle's pressure.
             let turbo = match c.turbo {
                 Some(t) if on(t.gate) && on(t.fore) && c.fore_pressure < t.max_foreline => {
@@ -416,7 +523,7 @@ impl IoBackend for SimBackend {
                         .pumps
                         .get(t.pump)
                         .map_or(0.0, |p| p.speed_us as f64 / p.full_us.max(1) as f64);
-                    (t.speed * spin).min(t.max_throughput / c.pressure.max(1e-15))
+                    (t.speed * spin * share).min(t.max_throughput / c.pressure.max(1e-15))
                 }
                 _ => 0.0,
             };
@@ -442,6 +549,9 @@ impl IoBackend for SimBackend {
             for (gauge, torr) in std::iter::once((&c.gauge, c.pressure)).chain(fore) {
                 let (lo, hi) = self.range[gauge.input];
                 self.inputs[gauge.input] = gauge.raw(torr).clamp(lo, hi);
+            }
+            if let Some(t) = &c.throttle {
+                t.write(&mut self.inputs, &self.range, c.pressure);
             }
         }
         for link in &mut self.links {

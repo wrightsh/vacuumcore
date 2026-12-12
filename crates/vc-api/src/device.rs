@@ -1,6 +1,7 @@
 use vc_device::{
-    GaugeState, GaugeStatus, MfcCommand, MfcStatus, RfCommand, RfMode, RfStatus, TurboCommand,
-    TurboStatus, TwoPositionCommand, TwoPositionStatus, ValveCommand, ValveStatus,
+    GaugeState, GaugeStatus, MfcCommand, MfcStatus, RfCommand, RfMode, RfStatus,
+    ThrottleValveCommand, ThrottleValveStatus, TurboCommand, TurboStatus, TwoPositionCommand,
+    TwoPositionStatus, ValveCommand, ValveStatus,
 };
 
 use crate::SignalId;
@@ -24,6 +25,7 @@ pub enum DeviceKind {
     Mfc,
     TurboPump,
     RfGenerator,
+    ThrottleValve,
 }
 
 /// What a client may ask of a device. Each kind accepts some of these; see
@@ -48,13 +50,19 @@ pub enum DeviceCommand {
     /// Forward or load regulation, for an RF generator whose mode is
     /// selectable; only while RF is off.
     SetMode(RfMode),
+    /// A throttle valve's pressure set point, in its pressure unit. Zero opens
+    /// the valve. Clamped to the device's range; not a finite number is
+    /// rejected.
+    SetPressure(f32),
 }
 
 impl DeviceCommand {
     /// The value of a command that takes one.
     pub fn value(self) -> Option<f32> {
         match self {
-            DeviceCommand::SetFlow(v) | DeviceCommand::SetPower(v) => Some(v),
+            DeviceCommand::SetFlow(v)
+            | DeviceCommand::SetPower(v)
+            | DeviceCommand::SetPressure(v) => Some(v),
             _ => None,
         }
     }
@@ -64,6 +72,7 @@ impl DeviceCommand {
         match self {
             DeviceCommand::SetFlow(_) => DeviceCommand::SetFlow(value),
             DeviceCommand::SetPower(_) => DeviceCommand::SetPower(value),
+            DeviceCommand::SetPressure(_) => DeviceCommand::SetPressure(value),
             other => other,
         }
     }
@@ -97,6 +106,12 @@ impl DeviceKind {
                 DeviceCommand::RfOff,
                 DeviceCommand::SetMode(RfMode::Forward),
                 DeviceCommand::SetMode(RfMode::Load),
+                DeviceCommand::Reset,
+            ],
+            DeviceKind::ThrottleValve => &[
+                DeviceCommand::Open,
+                DeviceCommand::Close,
+                DeviceCommand::SetPressure(0.0),
                 DeviceCommand::Reset,
             ],
         }
@@ -237,6 +252,7 @@ pub enum DeviceStatus {
     Mfc(MfcStatus),
     TurboPump(TurboStatus),
     RfGenerator(RfStatus),
+    ThrottleValve(ThrottleValveStatus),
 }
 
 impl DeviceStatus {
@@ -250,6 +266,7 @@ impl DeviceStatus {
             DeviceStatus::Mfc(s) => s.fault.is_some(),
             DeviceStatus::TurboPump(s) => s.fault.is_some(),
             DeviceStatus::RfGenerator(s) => s.fault.is_some(),
+            DeviceStatus::ThrottleValve(s) => s.fault.is_some(),
         }
     }
 
@@ -315,6 +332,16 @@ impl DeviceStatus {
                 };
                 s.state.refusal(command, s.selectable)
             }
+            DeviceStatus::ThrottleValve(s) => {
+                let command = match command {
+                    DeviceCommand::Open => ThrottleValveCommand::Open,
+                    DeviceCommand::Close => ThrottleValveCommand::Close,
+                    DeviceCommand::SetPressure(v) => ThrottleValveCommand::SetPressure(v),
+                    DeviceCommand::Reset => ThrottleValveCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.state.refusal(command)
+            }
         }
     }
 
@@ -324,6 +351,7 @@ impl DeviceStatus {
         match self {
             DeviceStatus::Mfc(s) => Some(s.setpoint),
             DeviceStatus::RfGenerator(s) => Some(s.setpoint),
+            DeviceStatus::ThrottleValve(s) => s.setpoint,
             _ => None,
         }
     }
@@ -390,6 +418,20 @@ impl DeviceStatus {
                 elapsed: None,
                 timeout: None,
                 last_ramp: None,
+            }),
+            DeviceKind::ThrottleValve => DeviceStatus::ThrottleValve(ThrottleValveStatus {
+                state: vc_device::ThrottleValveState::Idle,
+                fault: None,
+                setpoint: None,
+                output: 0.0,
+                open_output: false,
+                close_output: false,
+                pressure: None,
+                position: None,
+                elapsed: None,
+                timeout: None,
+                last_travel: None,
+                last_settle: None,
             }),
         }
     }
