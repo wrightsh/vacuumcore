@@ -1,121 +1,17 @@
 //! A system with no bus and no cyclic task: its devices are a few
 //! variables.
 
+mod common;
+
+use common::{Bench, behavior, cycle, ms, open};
 use vc_api::behavior::{
-    BehaviorId, Condition, FailReason, Leaf, MAX_COMMANDS, Mode, NodeCommand, OwnerStatus, ParamId,
-    RunStatus, StateId, StopCause, Time, Tree, Value,
+    BehaviorId, Condition, FailReason, HaltCause, Leaf, MAX_COMMANDS, Mode, NodeCommand, ParamId,
+    RunStatus, StateId, Time, Value,
 };
-use vc_api::{ConditionState, DeviceCommand, DeviceId, DeviceStatus, RejectReason, SignalId};
+use vc_api::{DeviceCommand, DeviceId, RejectReason, SignalId};
 use vc_bt::Spec;
-use vc_device::{BusDuration, BusTime, ValveState};
-use vc_system::{Behavior, Devices, System, Taken};
-
-/// Two valves that open the cycle after they are told to, unless a test
-/// says otherwise.
-#[derive(Default)]
-struct Bench {
-    open: [bool; 2],
-    fault: [bool; 2],
-    /// What each takes this cycle.
-    pending: [Option<DeviceCommand>; 2],
-    taken: [Option<Taken>; 2],
-    /// Refuse the next command to valve 1 with this.
-    refuse: Option<RejectReason>,
-    input: Option<bool>,
-    /// Each valve's tripped bits (Goal 8).
-    tripped: [u16; 2],
-}
-
-impl Bench {
-    /// The device loop: every valve takes its command.
-    fn step(&mut self) {
-        for n in 0..2 {
-            let Some(command) = self.pending[n].take() else {
-                continue;
-            };
-            if n == 1
-                && let Some(reason) = self.refuse.take()
-            {
-                self.taken[n] = Some(Taken::Rejected {
-                    reason,
-                    interlock: Some(0),
-                });
-                continue;
-            }
-            self.open[n] = command == DeviceCommand::Open;
-            self.taken[n] = Some(Taken::Applied);
-        }
-    }
-}
-
-impl Devices for Bench {
-    fn status(&self, device: DeviceId) -> Option<DeviceStatus> {
-        let n = device.index();
-        let mut status = match DeviceStatus::initial(vc_api::DeviceKind::Valve) {
-            DeviceStatus::Valve(v) => v,
-            _ => return None,
-        };
-        let fault = *self.fault.get(n)?;
-        status.fault = fault.then_some(vc_device::ValveFault::PositionLost);
-        status.state = match (fault, self.open[n]) {
-            (true, _) => ValveState::Fault,
-            (false, true) => ValveState::Open,
-            (false, false) => ValveState::Closed,
-        };
-        Some(DeviceStatus::Valve(status))
-    }
-
-    fn input(&self, _: SignalId) -> Option<bool> {
-        self.input
-    }
-
-    fn command(&mut self, device: DeviceId, command: DeviceCommand) -> Result<(), RejectReason> {
-        let slot = self
-            .pending
-            .get_mut(device.index())
-            .ok_or(RejectReason::UnknownTarget)?;
-        if slot.is_some() {
-            return Err(RejectReason::AlreadyPending);
-        }
-        *slot = Some(command);
-        self.taken[device.index()] = None;
-        Ok(())
-    }
-
-    fn taken(&self, device: DeviceId) -> Option<Taken> {
-        self.taken.get(device.index()).copied().flatten()
-    }
-
-    fn tripped(&self, device: DeviceId) -> u16 {
-        self.tripped.get(device.index()).copied().unwrap_or(0)
-    }
-}
-
-fn open(devices: &[u16], timeout_ms: Option<u64>) -> Spec<Leaf, Condition> {
-    let mut commands = [None; MAX_COMMANDS];
-    for (slot, device) in commands.iter_mut().zip(devices) {
-        *slot = Some(NodeCommand {
-            device: DeviceId(*device),
-            command: DeviceCommand::Open,
-            param: None,
-            until: Some(ConditionState::Open),
-        });
-    }
-    Spec::Leaf(Leaf::Command {
-        commands,
-        timeout: timeout_ms.map(|ms| BusDuration::from_millis(ms).into()),
-    })
-}
-
-fn behavior(spec: Spec<Leaf, Condition>, ignore_device_faults: bool) -> Behavior {
-    Behavior {
-        tree: Tree::build(spec).expect("the tree builds"),
-        ignore_device_faults,
-        interruptible: true,
-        recipe: None,
-        passes: None,
-    }
-}
+use vc_device::BusDuration;
+use vc_system::System;
 
 /// Behavior 0 opens both valves and sets state 1; behavior 1 waits for the
 /// input and ignores device faults.
@@ -137,19 +33,6 @@ fn system() -> System {
         2,
         vec![behavior(open_both, false), behavior(wait, true)],
     )
-}
-
-fn ms(n: u64) -> BusTime {
-    BusTime(BusDuration::from_millis(n).as_nanos())
-}
-
-/// One cycle at `t` ms: the system ticks, then the devices step.
-fn cycle(system: &mut System, bench: &mut Bench, t: u64) -> OwnerStatus {
-    system.tick(ms(t), bench);
-    bench.step();
-    let mut status = OwnerStatus::default();
-    system.fill(&mut status);
-    status
 }
 
 const NO_OVERRIDE: fn(DeviceId) -> bool = |_| false;
@@ -208,27 +91,30 @@ fn stop_and_manual_and_release_make_the_state_unknown() {
     for case in 0..3 {
         let (mut system, mut bench) = (system(), Bench::default());
         system.set_mode(Mode::Behavior, NO_OVERRIDE).unwrap();
-        assert_eq!(system.stop(StopCause::Stop), Err(RejectReason::NotRunning));
+        assert_eq!(
+            system.halt(HaltCause::Person),
+            Err(RejectReason::NotRunning)
+        );
         system.start(BehaviorId(0), ms(0)).unwrap();
         cycle(&mut system, &mut bench, 0);
         assert_eq!(system.state(), Some(StateId(0)));
         let (cause, mode) = match case {
             0 => {
-                system.stop(StopCause::Stop).unwrap();
-                (StopCause::Stop, Mode::Behavior)
+                system.halt(HaltCause::Person).unwrap();
+                (HaltCause::Person, Mode::Behavior)
             }
             1 => {
                 system.set_mode(Mode::Manual, NO_OVERRIDE).unwrap();
-                (StopCause::Manual, Mode::Manual)
+                (HaltCause::Manual, Mode::Manual)
             }
             _ => {
-                system.release(StopCause::AllOff);
-                (StopCause::AllOff, Mode::Manual)
+                system.release(HaltCause::AllOff);
+                (HaltCause::AllOff, Mode::Manual)
             }
         };
         let status = cycle(&mut system, &mut bench, 10);
-        assert_eq!(status.run, RunStatus::Stopped, "case {case}");
-        assert_eq!(status.stopped_by, Some(cause));
+        assert_eq!(status.run, RunStatus::Halted, "case {case}");
+        assert_eq!(status.halted_by, Some(cause));
         assert_eq!((status.mode, status.state), (mode, None));
         // A stopped behavior hands over nothing more.
         assert_eq!(bench.pending, [None, None]);

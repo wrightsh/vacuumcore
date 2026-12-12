@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use vc_api::CommandResult::{Applied, Rejected};
 use vc_api::behavior::{
-    Behavior, BehaviorAction, BehaviorId, EventKind, FailReason, Failure, Leaf, Load, LoadEntry,
-    Mode, Owner, OwnerStatus, RecipeEntry, RecipeKey, RecipeTable, RunStatus, StateId, StopCause,
+    Behavior, BehaviorAction, BehaviorId, EventKind, FailReason, Failure, HaltCause, Leaf, Load,
+    LoadEntry, Mode, Owner, OwnerStatus, RecipeEntry, RecipeKey, RecipeTable, RunStatus, StateId,
     Tree,
 };
 use vc_api::{
@@ -334,7 +334,7 @@ impl Rig {
         let command = Command::Behavior {
             owner: self.owner_id(owner),
             behavior: BehaviorId(0),
-            action: BehaviorAction::Stop,
+            action: BehaviorAction::Halt,
             recipe: None,
         };
         self.command(command)
@@ -655,8 +655,8 @@ fn stop_leaves_devices_as_they_are_and_the_state_unknown() {
     assert_eq!(r.state("chamber"), Some("gas_starting"));
     assert_eq!(r.stop("chamber"), Applied);
     let owner = *r.owner("chamber");
-    assert_eq!(owner.run, RunStatus::Stopped);
-    assert_eq!(owner.stopped_by, Some(StopCause::Stop));
+    assert_eq!(owner.run, RunStatus::Halted);
+    assert_eq!(owner.halted_by, Some(HaltCause::Person));
     assert_eq!(owner.mode, Mode::Behavior, "still in Behavior");
     assert_eq!(r.state("chamber"), None);
     // The halted node is idle again; what finished keeps its status.
@@ -684,8 +684,8 @@ fn to_manual_stops_the_behavior() {
     assert_eq!(r.mode("chamber", Mode::Manual), Applied);
     let owner = *r.owner("chamber");
     assert_eq!(owner.mode, Mode::Manual);
-    assert_eq!(owner.run, RunStatus::Stopped);
-    assert_eq!(owner.stopped_by, Some(StopCause::Manual));
+    assert_eq!(owner.run, RunStatus::Halted);
+    assert_eq!(owner.halted_by, Some(HaltCause::Manual));
     assert_eq!(r.state("chamber"), None);
     // Idle in Behavior with a state: to Manual still makes it unknown.
     assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
@@ -1107,8 +1107,8 @@ fn all_off_stops_every_behavior_and_leaves_every_system_in_manual() {
     for name in ["chamber", "gasbox"] {
         let owner = *r.owner(name);
         assert_eq!(owner.mode, Mode::Manual, "{name}");
-        assert_eq!(owner.run, RunStatus::Stopped, "{name}");
-        assert_eq!(owner.stopped_by, Some(StopCause::AllOff), "{name}");
+        assert_eq!(owner.run, RunStatus::Halted, "{name}");
+        assert_eq!(owner.halted_by, Some(HaltCause::AllOff), "{name}");
         assert_eq!(owner.state, None, "{name}");
     }
     // Then it does what it does today: every output off.
@@ -1118,7 +1118,7 @@ fn all_off_stops_every_behavior_and_leaves_every_system_in_manual() {
     }
     assert_eq!(
         r.owner("chamber").run,
-        RunStatus::Stopped,
+        RunStatus::Halted,
         "nothing restarts"
     );
     // All off in Behavior mode with nothing running: Manual all the same.
@@ -1143,8 +1143,8 @@ fn a_lost_bus_stops_every_behavior_and_nothing_restarts() {
         assert_eq!(owner.state, None, "{name}");
     }
     let chamber = *r.owner("chamber");
-    assert_eq!(chamber.run, RunStatus::Stopped);
-    assert_eq!(chamber.stopped_by, Some(StopCause::BusLost));
+    assert_eq!(chamber.run, RunStatus::Halted);
+    assert_eq!(chamber.halted_by, Some(HaltCause::BusLost));
     assert_eq!(r.owner("gasbox").run, RunStatus::Idle, "it ran nothing");
 
     // Without process data a start is refused, but to Manual and Stop
@@ -1159,7 +1159,7 @@ fn a_lost_bus_stops_every_behavior_and_nothing_restarts() {
     r.steps(200);
     let chamber = *r.owner("chamber");
     assert_eq!(chamber.mode, Mode::Manual);
-    assert_eq!(chamber.run, RunStatus::Stopped, "nothing restarts");
+    assert_eq!(chamber.run, RunStatus::Halted, "nothing restarts");
     assert_eq!(chamber.state, None);
     assert_eq!(r.snap.bus_losses, 1);
 }
@@ -1315,8 +1315,8 @@ fn two_run_nodes_on_one_system_at_once() {
         }
     );
     // The parallel node halted the first, and with it its behavior.
-    assert_eq!(r.owner("chamber").run, RunStatus::Stopped);
-    assert_eq!(r.owner("chamber").stopped_by, Some(StopCause::Parent));
+    assert_eq!(r.owner("chamber").run, RunStatus::Halted);
+    assert_eq!(r.owner("chamber").halted_by, Some(HaltCause::Parent));
 }
 
 #[test]
@@ -1402,8 +1402,8 @@ fn a_person_stopping_the_systems_behavior_fails_the_run_node() {
     r.steps(5);
     assert_eq!(r.owner("tool").run, RunStatus::Running);
     assert_eq!(r.stop("chamber"), Applied);
-    assert_eq!(r.owner("chamber").run, RunStatus::Stopped);
-    assert_eq!(r.owner("chamber").stopped_by, Some(StopCause::Stop));
+    assert_eq!(r.owner("chamber").run, RunStatus::Halted);
+    assert_eq!(r.owner("chamber").halted_by, Some(HaltCause::Person));
     // The tool ticks after the request is applied, in the same cycle.
     assert_eq!(r.owner("tool").run, RunStatus::Failed);
     assert_eq!(
@@ -1421,7 +1421,7 @@ fn switching_the_system_to_manual_fails_the_run_node() {
     assert_eq!(r.start("tool", "hold_chamber"), Applied);
     r.steps(5);
     assert_eq!(r.mode("chamber", Mode::Manual), Applied);
-    assert_eq!(r.owner("chamber").stopped_by, Some(StopCause::Manual));
+    assert_eq!(r.owner("chamber").halted_by, Some(HaltCause::Manual));
     assert_eq!(r.owner("tool").run, RunStatus::Failed);
     assert_eq!(r.node("tool", "Hold"), NodeStatus::Failure);
 }
@@ -1439,7 +1439,7 @@ fn a_behavior_a_person_starts_next_is_not_the_run_nodes() {
         Command::Behavior {
             owner: chamber,
             behavior,
-            action: BehaviorAction::Stop,
+            action: BehaviorAction::Halt,
             recipe: None,
         },
         Command::Behavior {
@@ -1463,13 +1463,13 @@ fn stopping_the_tool_stops_what_its_run_node_started() {
     assert_eq!(r.state("tool"), Some("busy"));
     assert_eq!(r.stop("tool"), Applied);
     let tool = *r.owner("tool");
-    assert_eq!(tool.run, RunStatus::Stopped);
-    assert_eq!(tool.stopped_by, Some(StopCause::Stop));
+    assert_eq!(tool.run, RunStatus::Halted);
+    assert_eq!(tool.halted_by, Some(HaltCause::Person));
     assert_eq!(tool.state, None);
     assert_eq!(r.node("tool", "Hold"), NodeStatus::Idle, "halted");
     let chamber = *r.owner("chamber");
-    assert_eq!(chamber.run, RunStatus::Stopped);
-    assert_eq!(chamber.stopped_by, Some(StopCause::Parent));
+    assert_eq!(chamber.run, RunStatus::Halted);
+    assert_eq!(chamber.halted_by, Some(HaltCause::Parent));
     assert_eq!(chamber.state, None);
     assert_eq!(chamber.mode, Mode::Behavior, "the mode is not touched");
     // Nothing is running now.
@@ -1482,7 +1482,7 @@ fn stopping_the_tool_leaves_a_behavior_it_did_not_start() {
     assert_eq!(r.start("gasbox", "argon_oxygen"), Applied);
     assert_eq!(r.start("tool", "hold_chamber"), Applied);
     assert_eq!(r.stop("tool"), Applied);
-    assert_eq!(r.owner("chamber").run, RunStatus::Stopped);
+    assert_eq!(r.owner("chamber").run, RunStatus::Halted);
     assert_eq!(r.owner("gasbox").run, RunStatus::Running);
 }
 
@@ -1502,8 +1502,8 @@ fn a_parallel_node_that_fails_stops_the_other_run() {
             },
         }
     );
-    assert_eq!(r.owner("chamber").run, RunStatus::Stopped);
-    assert_eq!(r.owner("chamber").stopped_by, Some(StopCause::Parent));
+    assert_eq!(r.owner("chamber").run, RunStatus::Halted);
+    assert_eq!(r.owner("chamber").halted_by, Some(HaltCause::Parent));
 }
 
 #[test]
@@ -1582,15 +1582,15 @@ fn all_off_stops_the_tool_and_each_system_says_all_off() {
     r.steps(5);
     assert_eq!(r.command(Command::AllOff), Applied);
     let tool = *r.owner("tool");
-    assert_eq!(tool.run, RunStatus::Stopped);
-    assert_eq!(tool.stopped_by, Some(StopCause::AllOff));
+    assert_eq!(tool.run, RunStatus::Halted);
+    assert_eq!(tool.halted_by, Some(HaltCause::AllOff));
     assert_eq!(tool.state, None);
     let chamber = *r.owner("chamber");
-    assert_eq!(chamber.run, RunStatus::Stopped);
-    assert_eq!(chamber.stopped_by, Some(StopCause::AllOff), "not `parent`");
+    assert_eq!(chamber.run, RunStatus::Halted);
+    assert_eq!(chamber.halted_by, Some(HaltCause::AllOff), "not `parent`");
     assert_eq!(chamber.mode, Mode::Manual);
     r.steps(50);
-    assert_eq!(r.owner("tool").run, RunStatus::Stopped, "nothing restarts");
+    assert_eq!(r.owner("tool").run, RunStatus::Halted, "nothing restarts");
 }
 
 #[test]
@@ -1615,10 +1615,10 @@ fn a_lost_bus_stops_the_tool_and_nothing_restarts() {
     assert_eq!(r.owner("tool").run, RunStatus::Running);
     r.step(&[]);
     let tool = *r.owner("tool");
-    assert_eq!(tool.run, RunStatus::Stopped);
-    assert_eq!(tool.stopped_by, Some(StopCause::BusLost));
+    assert_eq!(tool.run, RunStatus::Halted);
+    assert_eq!(tool.halted_by, Some(HaltCause::BusLost));
     assert_eq!(tool.state, None);
-    assert_eq!(r.owner("chamber").stopped_by, Some(StopCause::BusLost));
+    assert_eq!(r.owner("chamber").halted_by, Some(HaltCause::BusLost));
 
     // Without process data a start is refused; Stop never is, though
     // here nothing runs.
@@ -1630,7 +1630,7 @@ fn a_lost_bus_stops_the_tool_and_nothing_restarts() {
 
     r.plugged.store(true, Ordering::Relaxed);
     r.steps(200);
-    assert_eq!(r.owner("tool").run, RunStatus::Stopped, "nothing restarts");
+    assert_eq!(r.owner("tool").run, RunStatus::Halted, "nothing restarts");
     assert_eq!(r.owner("chamber").mode, Mode::Manual);
 }
 
@@ -2497,8 +2497,8 @@ fn all_off_during_a_step_stops_the_run_and_switches_everything_off() {
     assert!(r.rf().rf_on, "RF came on in step 0");
     assert_eq!(r.command(Command::AllOff), Applied);
     let owner = *r.owner("chamber");
-    assert_eq!(owner.run, RunStatus::Stopped);
-    assert_eq!(owner.stopped_by, Some(StopCause::AllOff));
+    assert_eq!(owner.run, RunStatus::Halted);
+    assert_eq!(owner.halted_by, Some(HaltCause::AllOff));
     assert_eq!(owner.mode, Mode::Manual);
     r.steps(100);
     assert!(!r.rf().rf_on);
@@ -2506,7 +2506,7 @@ fn all_off_during_a_step_stops_the_run_and_switches_everything_off() {
     assert_eq!(r.valve("chamber.v_ar"), ValveState::Closed);
     // The table stays in the slot, and nothing restarts.
     r.steps(100);
-    assert_eq!(r.owner("chamber").run, RunStatus::Stopped);
+    assert_eq!(r.owner("chamber").run, RunStatus::Halted);
     assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
     assert_eq!(r.start_recipe("process", Some(1)), Applied);
 }
@@ -2526,14 +2526,14 @@ fn a_lost_bus_during_a_step_stops_the_run() {
     r.plugged.store(false, Ordering::Relaxed);
     r.steps(BUS_LOSS_CYCLES);
     let owner = *r.owner("chamber");
-    assert_eq!(owner.run, RunStatus::Stopped);
-    assert_eq!(owner.stopped_by, Some(StopCause::BusLost));
+    assert_eq!(owner.run, RunStatus::Halted);
+    assert_eq!(owner.halted_by, Some(HaltCause::BusLost));
     assert_eq!(owner.mode, Mode::Manual);
     r.plugged.store(true, Ordering::Relaxed);
     r.steps(200);
     assert_eq!(
         r.owner("chamber").run,
-        RunStatus::Stopped,
+        RunStatus::Halted,
         "nothing restarts"
     );
 }
@@ -2656,8 +2656,8 @@ fn stopping_the_tool_during_a_step_stops_the_recipe_run() {
     assert_eq!(r.owner("chamber").step, Some(0));
     assert_eq!(r.stop("tool"), Applied);
     r.step(&[]);
-    assert_eq!(r.owner("chamber").run, RunStatus::Stopped);
-    assert_eq!(r.owner("tool").run, RunStatus::Stopped);
+    assert_eq!(r.owner("chamber").run, RunStatus::Halted);
+    assert_eq!(r.owner("tool").run, RunStatus::Halted);
     assert_eq!(r.load_recipe(Some(table(2, 0, 0.0))).result, Some(Ok(())));
 }
 
@@ -2720,4 +2720,202 @@ fn every_reading_of_the_demo_is_listed_and_read() {
     assert_eq!(r.snap.devices[ar.0.index()].reading(ar.1), Some(50.0));
     assert_eq!(r.description.variable("chamber.tmp.speed"), None);
     assert_eq!(r.description.variable("chamber.g_chamber.flow"), None);
+}
+
+// Abort, hold, and retry (Goal 11 step 11.7, D116 to D122).
+
+/// Chamber behaviors with an `on_abort`, the file's `on_abort`, a `hold`
+/// node, and one that cannot be interrupted, on the two-system fixture.
+const ABORTING: &str = r#"{
+  "states": ["vented", "holding", "aborted"],
+  "on_abort": { "kind": "command", "title": "Close rough (file)",
+    "commands": [ { "device": "v_rough", "command": "valve.close", "until": "closed" } ] },
+  "behaviors": [
+    { "name": "open_and_wait",
+      "root": { "kind": "sequence", "children": [
+        { "kind": "command", "title": "Open rough",
+          "commands": [ { "device": "v_rough", "command": "valve.open", "until": "open" } ] },
+        { "kind": "set_state", "state": "holding" },
+        { "kind": "wait", "ms": 600000 } ] },
+      "on_abort": { "kind": "sequence", "children": [
+        { "kind": "command", "title": "Close rough",
+          "commands": [ { "device": "v_rough", "command": "valve.close", "until": "closed" } ] },
+        { "kind": "set_state", "state": "aborted" } ] } },
+    { "name": "held_wait",
+      "root": { "kind": "hold", "title": "Hold", "max_retries": 1,
+        "child": { "kind": "wait", "title": "Wait", "ms": 600000 },
+        "on_hold": { "kind": "sequence", "children": [
+          { "kind": "command", "title": "Close rough on hold",
+            "commands": [ { "device": "v_rough", "command": "valve.close", "until": "closed" } ] },
+          { "kind": "set_state", "state": "holding" } ] } } },
+    { "name": "held_gate",
+      "root": { "kind": "hold", "title": "Hold", "max_retries": 3,
+        "child": { "kind": "sequence", "children": [
+          { "kind": "command", "title": "Open gate",
+            "commands": [ { "device": "v_gate", "command": "valve.open", "until": "open" } ] },
+          { "kind": "wait", "ms": 600000 } ] },
+        "on_hold": { "kind": "set_state", "state": "holding" } } },
+    { "name": "fixed", "interruptible": false, "root": { "kind": "wait", "ms": 600000 } }
+  ]
+}"#;
+
+impl Rig {
+    fn act(&mut self, owner: &str, action: BehaviorAction) -> CommandResult {
+        let command = Command::Behavior {
+            owner: self.owner_id(owner),
+            behavior: BehaviorId(0),
+            action,
+            recipe: None,
+        };
+        self.command(command)
+    }
+
+    /// Step until the owner's run is `run`, at most `max` cycles.
+    fn until_run(&mut self, owner: &str, run: RunStatus, max: u32) {
+        for _ in 0..max {
+            if self.owner(owner).run == run {
+                return;
+            }
+            self.step(&[]);
+        }
+        panic!("{owner} is {:?}, not {run:?}", self.owner(owner).run);
+    }
+}
+
+/// [`ABORTING`], in Behavior.
+fn aborting() -> Rig {
+    let mut r = rig_with(ABORTING);
+    r.behavior_mode();
+    r
+}
+
+#[test]
+fn an_abort_closes_the_valve_through_on_abort() {
+    let mut r = aborting();
+    assert_eq!(r.start("chamber", "open_and_wait"), Applied);
+    r.settle("chamber.v_rough", ValveState::Open);
+    r.steps(2);
+    assert_eq!(r.state("chamber"), Some("holding"));
+
+    assert_eq!(r.act("chamber", BehaviorAction::Abort), Applied);
+    assert_eq!(r.owner("chamber").run, RunStatus::Aborting);
+    assert_eq!(r.state("chamber"), None);
+    assert_eq!(
+        r.act("chamber", BehaviorAction::Abort),
+        Rejected(RejectReason::AlreadyAborting)
+    );
+    r.until_run("chamber", RunStatus::Aborted, 500);
+    assert_eq!(r.valve("chamber.v_rough"), ValveState::Closed);
+    assert_eq!(r.state("chamber"), Some("aborted"));
+    assert_eq!(r.owner("chamber").mode, Mode::Behavior, "D120");
+}
+
+#[test]
+fn a_fault_is_held_and_a_retry_resets_the_device() {
+    let mut r = aborting();
+    assert_eq!(r.start("chamber", "held_wait"), Applied);
+    r.steps(3);
+    assert_eq!(
+        r.act("chamber", BehaviorAction::Retry),
+        Rejected(RejectReason::NotHeld)
+    );
+    r.fault_rough();
+    r.until_run("chamber", RunStatus::Held, 5);
+    let held = r.owner("chamber").held.expect("held");
+    assert_eq!(
+        held.failure.reason,
+        FailReason::DeviceFault {
+            device: r.id("chamber.v_rough")
+        }
+    );
+    // on_hold passes over the faulted valve and sets its state.
+    r.steps(3);
+    assert!(r.owner("chamber").held.is_some_and(|h| h.waiting));
+    assert_eq!(r.state("chamber"), Some("holding"));
+
+    // The switch is back; Retry resets the valve and runs the wait again.
+    r.force("di.ch2", None);
+    assert_eq!(r.act("chamber", BehaviorAction::Retry), Applied);
+    r.steps(3);
+    assert!(!r.is_fault("chamber.v_rough"));
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+    assert_eq!(r.node("chamber", "Wait"), NodeStatus::Running);
+
+    // It faults again: held, with no retry left.
+    r.fault_rough();
+    r.until_run("chamber", RunStatus::Held, 5);
+    r.steps(3);
+    assert_eq!(r.owner("chamber").held.map(|h| h.retries_left), Some(0));
+    assert_eq!(
+        r.act("chamber", BehaviorAction::Retry),
+        Rejected(RejectReason::NoRetriesLeft)
+    );
+    // Abort runs the file's on_abort, which passes over the valve too.
+    assert_eq!(r.act("chamber", BehaviorAction::Abort), Applied);
+    r.until_run("chamber", RunStatus::Aborted, 10);
+    assert_eq!(r.state("chamber"), None);
+}
+
+#[test]
+fn a_trip_is_held_and_retry_waits_for_its_conditions() {
+    let mut r = rig_with(ABORTING);
+    r.force(GAUGE, Some(gauge_raw(3.0)));
+    r.steps(2);
+    r.behavior_mode();
+    assert_eq!(r.start("chamber", "held_gate"), Applied);
+    r.settle(GATE, ValveState::Open);
+
+    // 10 Torr: the gate valve's trip closes it, and the hold catches it.
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.until_run("chamber", RunStatus::Held, 10);
+    assert_eq!(
+        r.owner("chamber").held.map(|h| h.failure.reason),
+        Some(FailReason::Tripped {
+            device: r.id(GATE),
+            interlock: 0
+        })
+    );
+    r.settle(GATE, ValveState::Closed);
+    assert_eq!(
+        r.act("chamber", BehaviorAction::Retry),
+        Rejected(RejectReason::TripLost)
+    );
+
+    // The pressure is back: the retry is taken, the first of three.
+    r.force(GAUGE, Some(gauge_raw(3.0)));
+    r.steps(2);
+    assert_eq!(r.act("chamber", BehaviorAction::Retry), Applied);
+    r.settle(GATE, ValveState::Open);
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.until_run("chamber", RunStatus::Held, 10);
+    assert_eq!(r.owner("chamber").held.map(|h| h.retries_left), Some(2));
+}
+
+#[test]
+fn a_behavior_that_cannot_be_interrupted_is_halted_and_not_aborted() {
+    let mut r = aborting();
+    assert_eq!(r.start("chamber", "fixed"), Applied);
+    r.steps(2);
+    assert_eq!(
+        r.act("chamber", BehaviorAction::Abort),
+        Rejected(RejectReason::NotInterruptible)
+    );
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+    assert_eq!(r.act("chamber", BehaviorAction::Halt), Applied);
+    assert_eq!(r.owner("chamber").run, RunStatus::Halted);
+    assert_eq!(r.owner("chamber").halted_by, Some(HaltCause::Person));
+}
+
+#[test]
+fn all_off_halts_a_held_behavior_and_runs_no_on_abort() {
+    let mut r = aborting();
+    assert_eq!(r.start("chamber", "held_wait"), Applied);
+    r.steps(3);
+    r.fault_rough();
+    r.until_run("chamber", RunStatus::Held, 5);
+    r.step(&[Command::AllOff]);
+    assert_eq!(r.owner("chamber").run, RunStatus::Halted);
+    assert_eq!(r.owner("chamber").halted_by, Some(HaltCause::AllOff));
+    assert_eq!(r.owner("chamber").mode, Mode::Manual);
 }

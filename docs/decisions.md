@@ -1698,6 +1698,17 @@ user's choice: they run once to bring things to rest. A tool's
 `on_abort` or `on_hold` cannot run a behavior that takes a recipe. A
 problem names its node from `root` or `on_abort`, through a hold's
 `child` and `on_hold` (`root.children[1].on_hold.children[0]`).
+In the system (step 11.7): the run statuses are Idle, Running, Held,
+Aborting, Succeeded, Failed, Aborted, and Halted; the old Stopped and
+`StopCause` became Halted and `HaltCause`. An abort halts the root, or
+the held `hold` node with its `on_hold`, makes the state `unknown`, and
+runs `on_abort` from the next tick (`Run::start_at`). The snapshot keeps
+why it failed (`failure`) apart from where `on_abort` failed
+(`abort_failure`). An abort of a behavior with no `on_abort` halts it,
+with the cause `abort`; a failure, a fault, or a trip with none fails
+it as before. Halt ends a behavior that is Running, Held, or Aborting.
+Until step 11.8 an Abort of the tool's behavior halts it, and until
+step 11.9 Abort and Retry share Halt's registry id.
 
 **D117 (2026-12-11) — A failure, a device fault, and a trip abort, or
 hold (Goal 11).** Revises D76 and D94. Each of them ran no action
@@ -1710,6 +1721,14 @@ pressure in a window, else RF off" is a trip, and it is the descum
 case. Because a trip follows the level of its conditions (D92), Retry
 is refused while the conditions are still lost, and that refusal does
 not count as a retry. `"on_device_fault": "ignore"` is unchanged.
+In the system (step 11.7): only a Running root reacts to a fault or a
+trip; while Held or Aborting they change nothing but the state. A
+Retry is refused while an interlock that tripped during the run has its
+conditions lost. The system keeps those trips itself, since a device's
+own tripped bits are cleared by the next command it takes, which may
+be `on_hold`'s; an interlock that has lost its conditions without
+tripping, such as a gate valve already shut in a vented chamber,
+refuses nothing.
 
 **D118 (2026-12-11) — The `hold` node, a retry limit, and the `all`
 node (Goal 11).** Revises D73, which had no retry. `hold` has a child,
@@ -1739,6 +1758,16 @@ round). Retry is also refused while `on_hold` is still running, and
 that refusal, like the others, does not count. `max_retries` is at
 most 100 (`MAX_RETRIES`), checked when the tree is built, as are a
 `hold` in a `parallel` and in another `hold`.
+In the system (step 11.7): the run is Held from the moment the node
+catches something, while `on_hold` runs too; the snapshot's `held` says
+whether `on_hold` has ended (Retry possible), what was caught, the
+retries left, and the time the child's counting wait had counted. The
+state becomes `unknown` when it is caught, and a `set_state` in
+`on_hold` stands. Retry sends Reset to each device of the system that
+is in Fault and has a Reset, and the child starts again on the tick
+after, once the devices have taken it. In `on_abort` and `on_hold` a
+`command` node sends nothing to a device in Fault and does not wait for
+its `until`.
 In the behavior file (step 11.6): `"kind": "hold"` with `max_retries`
 (required), `child`, and `on_hold`, each one node; the file's check
 refuses a `hold` in a `parallel`, in another `hold`, and in `on_abort`
@@ -1797,6 +1826,8 @@ for the behavior to end was left out as more state to show and test.
 In the behavior file (step 11.6): a key of the behavior, `true` when
 left out, in tool and system files alike; it reaches the cyclic task
 as `Behavior::interruptible`.
+In the system (step 11.7): an abort by the tool is refused like a
+person's.
 
 **D123 (2026-12-11) — Commands and levels for abort, retry, and halt
 (Goal 11).** Revises D77 and D109. `behavior.abort`, `behavior.retry`,

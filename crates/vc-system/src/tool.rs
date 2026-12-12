@@ -3,8 +3,8 @@
 
 use vc_api::RejectReason;
 use vc_api::behavior::{
-    BehaviorId, Condition, EventKind, FailReason, Failure, Leaf, Mode, OwnerStatus, RecipeKey,
-    RunStatus, StateId, StopCause,
+    BehaviorId, Condition, EventKind, FailReason, Failure, HaltCause, Leaf, Mode, OwnerStatus,
+    RecipeKey, RunStatus, StateId,
 };
 use vc_bt::{LeafTick, Leaves, NodeId, Run, Status};
 use vc_device::BusTime;
@@ -28,7 +28,7 @@ pub struct Tool {
     /// The behavior that is running, or that ran last.
     behavior: Option<BehaviorId>,
     started: BusTime,
-    stopped_by: Option<StopCause>,
+    halted_by: Option<HaltCause>,
     failure: Option<Failure>,
     /// The recipe the running or last behavior was started with, for the
     /// system behavior its `run` node passes it to (Goal 9).
@@ -52,7 +52,7 @@ impl Tool {
             status: RunStatus::Idle,
             behavior: None,
             started: BusTime(0),
-            stopped_by: None,
+            halted_by: None,
             failure: None,
             recipe: None,
             run: Box::new(Run::new()),
@@ -76,7 +76,7 @@ impl Tool {
     }
 
     pub fn is_running(&self) -> bool {
-        self.status == RunStatus::Running
+        self.status.is_active()
     }
 
     /// Start `behavior`. Refused while another is running, and for a
@@ -124,7 +124,7 @@ impl Tool {
         self.status = RunStatus::Running;
         self.behavior = Some(behavior);
         self.started = now;
-        self.stopped_by = None;
+        self.halted_by = None;
         self.failure = None;
         self.events.push(EventKind::Started {
             behavior,
@@ -133,26 +133,27 @@ impl Tool {
         Ok(())
     }
 
-    /// Stop the running behavior where it is (D76). The system behaviors
-    /// its `run` nodes started are stopped with it, devices stay as they
+    /// Halt the running behavior where it is (D76). The system behaviors
+    /// its `run` nodes started are halted with it, devices stay as they
     /// are, and the state becomes `unknown`. Refused when nothing runs.
-    pub fn stop(&mut self, cause: StopCause, systems: &mut [System]) -> Result<(), RejectReason> {
+    /// Until step 11.8 an Abort of the tool's behavior is this too.
+    pub fn halt(&mut self, cause: HaltCause, systems: &mut [System]) -> Result<(), RejectReason> {
         if !self.is_running() {
             return Err(RejectReason::NotRunning);
         }
-        self.halt(cause, systems);
+        self.halt_now(cause, systems);
         Ok(())
     }
 
-    /// All off, or a lost bus: any behavior stops and the state becomes
-    /// `unknown`. Nothing restarts. Release the systems first, so each
-    /// records that cause and not the tool's stopping.
-    pub fn release(&mut self, cause: StopCause, systems: &mut [System]) {
-        self.halt(cause, systems);
+    /// All off, or a lost bus: any behavior is halted and the state
+    /// becomes `unknown`. Nothing restarts. Release the systems first, so
+    /// each records that cause and not the tool's halt.
+    pub fn release(&mut self, cause: HaltCause, systems: &mut [System]) {
+        self.halt_now(cause, systems);
         set_state(&mut self.state, None, &mut self.events);
     }
 
-    fn halt(&mut self, cause: StopCause, systems: &mut [System]) {
+    fn halt_now(&mut self, cause: HaltCause, systems: &mut [System]) {
         if !self.is_running() {
             return;
         }
@@ -173,10 +174,10 @@ impl Tool {
             self.run.halt(tree, &mut leaves);
         }
         set_state(&mut self.state, None, &mut self.events);
-        self.status = RunStatus::Stopped;
-        self.stopped_by = Some(cause);
+        self.status = RunStatus::Halted;
+        self.halted_by = Some(cause);
         if let Some(behavior) = self.behavior {
-            self.events.push(EventKind::Stopped { behavior, cause });
+            self.events.push(EventKind::Halted { behavior, cause });
         }
     }
 
@@ -231,7 +232,7 @@ impl Tool {
         status.run = self.status;
         status.behavior = self.behavior;
         status.started = self.started;
-        status.stopped_by = self.stopped_by;
+        status.halted_by = self.halted_by;
         status.failure = self.failure;
         status.recipe = self.recipe;
         status.version = self.run_version;
@@ -341,9 +342,11 @@ impl Leaves<Leaf, Condition> for ToolLeaves<'_> {
                     };
                 }
                 // The node's result is the behavior's. One a person
-                // stopped, or switching the system to Manual, fails it.
+                // halted or aborted, or switching the system to Manual,
+                // fails it. A held one, or one running its `on_abort`, has
+                // not ended (Goal 11).
                 match target.tool_run() {
-                    RunStatus::Running => Status::Running,
+                    RunStatus::Running | RunStatus::Held | RunStatus::Aborting => Status::Running,
                     RunStatus::Succeeded => Status::Success,
                     _ => self.fail(node, FailReason::Child { system }),
                 }
@@ -357,7 +360,7 @@ impl Leaves<Leaf, Condition> for ToolLeaves<'_> {
         if let Leaf::Run { system, .. } = *leaf
             && let Some(target) = self.system(system)
         {
-            target.stop_from_tool();
+            target.halt_from_tool();
         }
     }
 }

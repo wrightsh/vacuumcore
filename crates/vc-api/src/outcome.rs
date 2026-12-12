@@ -79,7 +79,8 @@ pub enum RejectReason {
     /// A system was switched to Behavior while one of its devices has an
     /// interlock override on.
     OverrideOn,
-    /// A Stop for an owner that is running nothing.
+    /// An Abort, a Retry, or a Halt for an owner that is running
+    /// nothing.
     NotRunning,
     /// A load would change a behavior that is running, or the states of
     /// an owner that is running one, or the recipe of a system running a
@@ -90,6 +91,20 @@ pub enum RejectReason {
     /// The recipe a start names is not the table in the system's slot, or
     /// does not fit the behavior (Goal 9).
     RecipeNotLoaded,
+    /// An Abort of a behavior marked `"interruptible": false` while it
+    /// runs (Goal 11, D122).
+    NotInterruptible,
+    /// A second Abort while `on_abort` runs (Goal 11).
+    AlreadyAborting,
+    /// A Retry when no `hold` node holds (Goal 11).
+    NotHeld,
+    /// A Retry while `on_hold` is still running (Goal 11).
+    StillHolding,
+    /// A Retry when the `hold` node's `max_retries` are used up (Goal 11).
+    NoRetriesLeft,
+    /// A Retry while a trip of the system's devices still has its
+    /// conditions lost (Goal 11, D117).
+    TripLost,
 }
 
 impl RejectReason {
@@ -114,6 +129,12 @@ impl RejectReason {
             RejectReason::BehaviorRunning => "the behavior is running",
             RejectReason::NeedsRecipe => "needs a recipe",
             RejectReason::RecipeNotLoaded => "the recipe is not loaded",
+            RejectReason::NotInterruptible => "cannot be interrupted",
+            RejectReason::AlreadyAborting => "already aborting",
+            RejectReason::NotHeld => "not held",
+            RejectReason::StillHolding => "still bringing to rest",
+            RejectReason::NoRetriesLeft => "no retries left",
+            RejectReason::TripLost => "a trip's conditions are still lost",
         }
     }
 }
