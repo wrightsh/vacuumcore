@@ -10,10 +10,12 @@ use serde_json::Value;
 use vc_api::behavior::{BehaviorAction, BehaviorId, FailReason, Mode, Owner, RunStatus};
 use vc_api::local::{self, CoreEnd};
 use vc_api::registry::{BEHAVIOR_START, RECIPE_DELETE, RECIPE_SAVE};
-use vc_api::{Command, CommandResult, CycleStats, DeviceStatus, Level, RejectReason};
+use vc_api::{
+    Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceStatus, Level, RejectReason,
+};
 use vc_config::{
-    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, FileDef, RecipeDef,
-    parse_behavior_file, parse_recipe, resolve, resolve_behaviors, resolve_devices,
+    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, DEMO_PUMPED, FileDef,
+    RecipeDef, parse_behavior_file, parse_recipe, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_gateway::{
     Denial, Edit, EditError, Gateway, Library, NO_OUTCOME_CYCLES, Policy, RECIPE_BY_NAME,
@@ -112,13 +114,11 @@ fn rig_access(name: &str, before: &[(&str, &str)], tool: Option<&str>, access: &
     let description = describe_tool(&bus, &devices, &behaviors);
     let policy = Policy::from_toml("access.toml", access, &description).unwrap();
     let (client, mut core) = local::link(description, 64);
-    let mut task = CyclicTask::with_behaviors(
-        SimBackend::new(&bus, true),
-        &bus,
-        &devices,
-        &behaviors,
-        100.0,
-    );
+    let mut sim = SimBackend::new(&bus, true);
+    for (name, raw) in DEMO_PUMPED {
+        sim.force_input(bus.signal(name).unwrap(), Some(raw));
+    }
+    let mut task = CyclicTask::with_behaviors(sim, &bus, &devices, &behaviors, 100.0);
     task.set_events(core.take_events().unwrap());
     let dir = std::env::temp_dir().join(format!("vc-recipes-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -141,6 +141,24 @@ fn rig_access(name: &str, before: &[(&str, &str)], tool: Option<&str>, access: &
         dir,
     };
     r.cycles(60);
+    // The turbo at speed and the gate valve open, so the trips on the
+    // gases and RF hold (Goal 11 step 11.4).
+    for (name, command) in [
+        ("chamber.tmp", DeviceCommand::Start),
+        ("chamber.v_gate", DeviceCommand::Open),
+    ] {
+        let devices = &r.gateway.description().devices;
+        let n = devices.iter().position(|d| d.name == name).unwrap();
+        let device = DeviceId(u16::try_from(n).unwrap());
+        r.gateway
+            .submit(
+                &as_level(Level::Service),
+                None,
+                Command::Device { device, command },
+            )
+            .unwrap();
+    }
+    r.cycles(200);
     let to_behavior = Command::System {
         system: r.system(),
         mode: Mode::Behavior,

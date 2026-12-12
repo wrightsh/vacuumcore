@@ -706,15 +706,37 @@ fn a_cycle_running_a_recipe_does_not_allocate() {
         .iter()
         .position(|s| s.name == "chamber")
         .unwrap() as u16;
+    let device = |name: &str| {
+        let n = description.devices.iter().position(|d| d.name == name);
+        vc_api::DeviceId(u16::try_from(n.unwrap()).unwrap())
+    };
+    // The turbo at speed and the gate valve open before the runs, so the
+    // trips on the gases hold (Goal 11 step 11.4).
+    let pump = [
+        (device("chamber.tmp"), vc_api::DeviceCommand::Start),
+        (device("chamber.v_gate"), vc_api::DeviceCommand::Open),
+    ];
     let (mut client, mut core) = local::link(description, 64);
-    let mut task = CyclicTask::with_behaviors(
-        SimBackend::new(&bus, true),
-        &bus,
-        &devices,
-        &behaviors,
-        100.0,
-    );
+    let mut sim = SimBackend::new(&bus, true);
+    for (name, raw) in vc_config::DEMO_PUMPED {
+        sim.force_input(bus.signal(name).unwrap(), Some(raw));
+    }
+    let mut task = CyclicTask::with_behaviors(sim, &bus, &devices, &behaviors, 100.0);
     task.set_events(core.take_events().unwrap());
+    for cycle in 0..200 {
+        // After the first readings, which the gate valve's interlock needs.
+        if cycle == 10 {
+            for (device, command) in pump {
+                client.send(Command::Device { device, command }).unwrap();
+            }
+        }
+        core.exchange(|requests, snapshot, mut outcomes| {
+            task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+        });
+    }
+    for outcome in client.outcomes() {
+        assert_eq!(outcome.result, vc_api::CommandResult::Applied);
+    }
     // Tables and loads are made here and freed here, outside the cycle.
     let load = |key: u32| {
         let table = RecipeTable::new(

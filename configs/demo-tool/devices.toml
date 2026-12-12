@@ -133,6 +133,15 @@ settle_timeout_ms = 5000
 deviation_ms = 1000
 on_fault = "zero"
 
+# Argon flows only while the turbo pumps the chamber: when it leaves
+# at_speed or the gate valve leaves open, the trip sets the flow to zero
+# (Goal 11 step 11.4). Equipment protection, not a safety function.
+[[device.interlock]]
+commands = ["mfc.set_flow"]
+require = [{ device = "tmp", state = "at_speed" }, { device = "v_gate", state = "open" }]
+reason = "turbo at speed and gate valve open"
+on_lost = "mfc.set_flow"
+
 [[device]]
 name = "mfc_o2"
 system = "chamber"
@@ -145,6 +154,15 @@ settle_ms = 300
 settle_timeout_ms = 5000
 deviation_ms = 1000
 on_fault = "zero"
+
+# Oxygen flows only while the turbo pumps the chamber: when it leaves
+# at_speed or the gate valve leaves open, the trip sets the flow to zero
+# (Goal 11 step 11.4). Equipment protection, not a safety function.
+[[device.interlock]]
+commands = ["mfc.set_flow"]
+require = [{ device = "tmp", state = "at_speed" }, { device = "v_gate", state = "open" }]
+reason = "turbo at speed and gate valve open"
+on_lost = "mfc.set_flow"
 
 [[device]]
 name = "tmp"
@@ -185,6 +203,15 @@ ramp_timeout_ms = 3000
 deviation_ms = 1000
 reflected_limit_w = 100.0
 reflected_ms = 500
+
+# RF is on only while the turbo pumps the chamber: when it leaves
+# at_speed or the gate valve leaves open, the trip switches it off
+# (Goal 11 step 11.4). Equipment protection, not a safety function.
+[[device.interlock]]
+commands = ["rf.on"]
+require = [{ device = "tmp", state = "at_speed" }, { device = "v_gate", state = "open" }]
+reason = "turbo at speed and gate valve open"
+on_lost = "rf.off"
 
 # The vent valve (Goal 7), on the second output terminal. No position
 # switches: its position is assumed from the travel time.

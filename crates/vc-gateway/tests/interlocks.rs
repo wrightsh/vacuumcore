@@ -361,6 +361,21 @@ fn the_log_has_the_cause_and_what_cannot_be_overridden() {
                 "interlock.override",
                 "needs engineer"
             ),
+            (
+                "device.\"chamber.mfc_ar\"",
+                "interlock 1 on_lost",
+                "turbo at speed and gate valve open: sends mfc.set_flow when lost; can be overridden"
+            ),
+            (
+                "device.\"chamber.mfc_o2\"",
+                "interlock 1 on_lost",
+                "turbo at speed and gate valve open: sends mfc.set_flow when lost; can be overridden"
+            ),
+            (
+                "device.\"chamber.rf\"",
+                "interlock 1 on_lost",
+                "turbo at speed and gate valve open: sends rf.off when lost; can be overridden"
+            ),
         ]
     );
     assert!(notes.iter().all(|n| n["kind"] == "policy"));

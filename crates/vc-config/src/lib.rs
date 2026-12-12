@@ -140,6 +140,19 @@ pub const DEMO_RECIPES: [(&str, &str); 2] = [
 /// The demo tool's run screen (Goal 10): used until a `run.json` exists.
 pub const DEMO_RUN_SCREEN: &str = include_str!("../../../configs/demo-tool/run.json");
 
+/// Simulator inputs, as `(signal, raw)`, that stand the demo chamber
+/// pumped down: the chamber at 1 mTorr (3 V), the foreline at 10 mTorr
+/// (4 V), and the turbo reporting at speed and not accelerating. With
+/// them the turbo is at speed as soon as it starts, and the gate valve
+/// may open, so the trips on RF and the gases hold (Goal 11 step 11.4)
+/// without pumping down first. For tests; `--sim-force` takes the same.
+pub const DEMO_PUMPED: [(&str, i32); 4] = [
+    ("ai.ch1.value", 9830),
+    ("ai.ch2.value", 13107),
+    ("di.ch7", 1),
+    ("di.ch8", 0),
+];
+
 /// A test fixture, not a demo: the demo tool as it was before Goal 9, with
 /// its gases in a second system, `gasbox` (D102). For tests about two
 /// systems; it runs on [`DEMO_BUS`]. The applications never load it.
