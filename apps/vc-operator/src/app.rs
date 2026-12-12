@@ -3423,7 +3423,7 @@ mod tests {
         });
         button(&h, "Stop").click();
         settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-            owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Stopped
+            owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Halted
         });
         h.get_by_label("pump_down Stopped");
         h.get_by_label("Sequence sequence idle").click();
@@ -4045,7 +4045,7 @@ mod tests {
         let stop = |behavior| Command::Behavior {
             owner,
             behavior,
-            action: BehaviorAction::Stop,
+            action: BehaviorAction::Halt,
             recipe: None,
         };
         // On the recipe: marked running in the list.
@@ -4090,7 +4090,7 @@ mod tests {
         let stop = Command::Behavior {
             owner: Owner::Tool,
             behavior: prepare,
-            action: BehaviorAction::Stop,
+            action: BehaviorAction::Halt,
             recipe: None,
         };
         h.state_mut().gateway.submit(&service, None, stop).unwrap();
@@ -4535,7 +4535,7 @@ mod tests {
             disabled_reason(&mut h, "Shut down", "Tool is running Prepare");
             button(&h, "Stop Prepare").click();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Stopped
+                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Halted
             });
             let record = h.state().gateway.records().back().unwrap().clone();
             assert_eq!(record.command, Some(vc_api::registry::RUN_STOP));
@@ -4726,7 +4726,7 @@ mod tests {
             // Kept for the next run (D111).
             button(&h, "Stop Run a recipe").click();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Stopped
+                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Halted
             });
             assert!(
                 spin(&h, "Step time, step 2")

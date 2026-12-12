@@ -368,7 +368,7 @@ fn run_stop_stops_the_running_behavior_on_the_screen() {
     );
     r.stop(Level::Operator, "tool.prepare").unwrap();
     r.cycles(2);
-    assert_eq!(r.run("tool"), RunStatus::Stopped);
+    assert_eq!(r.run("tool"), RunStatus::Halted);
     let log = r.log();
     assert!(
         log.iter()

@@ -656,7 +656,7 @@ impl Gateway {
         let command = Command::Behavior {
             owner,
             behavior,
-            action: BehaviorAction::Stop,
+            action: BehaviorAction::Halt,
             recipe: None,
         };
         self.decide_as(session, &command, true, Some(None))
@@ -677,7 +677,7 @@ impl Gateway {
         let command = Command::Behavior {
             owner,
             behavior,
-            action: BehaviorAction::Stop,
+            action: BehaviorAction::Halt,
             recipe: None,
         };
         self.send_as(session, tab, command, None, Some(None))
@@ -735,7 +735,7 @@ impl Gateway {
             .objects
             .iter()
             .any(|o| match (&o.kind, action, recipe) {
-                (kind, BehaviorAction::Stop, _) => {
+                (kind, BehaviorAction::Halt, _) => {
                     kind.button().is_some_and(|b| b.behavior == name)
                 }
                 (ObjectKind::Button(b), BehaviorAction::Start, None) => b.behavior == name,
@@ -1811,7 +1811,7 @@ impl Gateway {
                     *node = node_title(b, at);
                     *detail = Some(crate::log::failure_text(description, reason));
                 }
-                EventKind::Stopped {
+                EventKind::Halted {
                     behavior: b,
                     cause: why,
                 } => {
@@ -1847,11 +1847,66 @@ impl Gateway {
                 }
                 // Logged above.
                 EventKind::Trip { .. } => {}
+                // Plain entries until step 11.9 settles their fields.
+                EventKind::Aborting {
+                    behavior: b,
+                    cause: why,
+                    failure,
+                } => {
+                    *event = "aborting";
+                    *behavior = Some(behavior_name(b));
+                    *cause = Some(why.text());
+                    if let Some(Failure { node: at, reason }) = failure {
+                        *node = node_title(b, at);
+                        *detail = Some(crate::log::failure_text(description, reason));
+                    }
+                }
+                EventKind::Aborted { behavior: b } => {
+                    *event = "aborted";
+                    *behavior = Some(behavior_name(b));
+                }
+                EventKind::AbortFailed {
+                    behavior: b,
+                    failure: Failure { node: at, reason },
+                } => {
+                    *event = "abort_failed";
+                    *behavior = Some(behavior_name(b));
+                    *node = node_title(b, at);
+                    *detail = Some(crate::log::failure_text(description, reason));
+                }
+                EventKind::Held {
+                    behavior: b, held, ..
+                } => {
+                    *event = "held";
+                    *behavior = Some(behavior_name(b));
+                    *node = node_title(b, held.failure.node);
+                    *detail = Some(format!(
+                        "{}; {} of {} retries left",
+                        crate::log::failure_text(description, held.failure.reason),
+                        held.retries_left,
+                        held.max_retries
+                    ));
+                }
+                EventKind::Retried {
+                    behavior: b,
+                    node: at,
+                    retry,
+                    max_retries,
+                } => {
+                    *event = "retried";
+                    *behavior = Some(behavior_name(b));
+                    *node = node_title(b, at);
+                    *detail = Some(format!("{retry} of {max_retries}"));
+                }
             }
         }
         if matches!(
             e.kind,
-            EventKind::Succeeded { .. } | EventKind::Failed { .. } | EventKind::Stopped { .. }
+            EventKind::Succeeded { .. }
+                | EventKind::Failed { .. }
+                | EventKind::Halted { .. }
+                | EventKind::Aborted { .. }
+                | EventKind::AbortFailed { .. }
         ) {
             self.started_by[o].1 = false;
         }
@@ -2033,7 +2088,7 @@ impl Gateway {
                 ..
             } => Some(RUN_START),
             Command::Behavior {
-                action: BehaviorAction::Stop,
+                action: BehaviorAction::Halt,
                 ..
             } => Some(RUN_STOP),
             _ => None,
@@ -2094,7 +2149,7 @@ impl Gateway {
             if !self.on_run_screen(*owner, *behavior, *action, recipe) {
                 return Err(Denial::Refused(NOT_ON_RUN_SCREEN));
             }
-            if *action == BehaviorAction::Stop {
+            if *action == BehaviorAction::Halt {
                 let running = description
                     .owner(*owner)
                     .and_then(|(n, _)| self.snapshot.owners.get(n))
@@ -2194,7 +2249,7 @@ impl Gateway {
             }
             Command::Behavior {
                 owner,
-                action: BehaviorAction::Stop,
+                action: BehaviorAction::Halt,
                 ..
             } => {
                 let running = description

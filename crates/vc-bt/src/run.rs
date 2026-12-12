@@ -165,6 +165,8 @@ pub struct Run {
     /// `None` before the first start and after a halt.
     result: Option<Status>,
     failed: Option<NodeId>,
+    /// The node the run ticks: 0, or the `on_abort` tree's root.
+    root: u16,
 }
 
 impl Default for Run {
@@ -187,6 +189,7 @@ impl Run {
             hold_failed: false,
             result: None,
             failed: None,
+            root: 0,
         }
     }
 
@@ -201,6 +204,30 @@ impl Run {
         self.hold_failed = false;
         self.result = Some(Status::Running);
         self.failed = None;
+        self.root = 0;
+    }
+
+    /// Begin a run of the sub-tree at `root`, such as the `on_abort` tree
+    /// ([`Tree::on_abort`]) once the run of the root has been halted
+    /// (Goal 11, D116). Only that sub-tree's nodes go back to Idle; the
+    /// others keep their statuses, so a screen still shows where the root
+    /// stopped. A `hold` is never in it.
+    pub fn start_at<L: Copy, C>(&mut self, tree: &Tree<L, C>, root: NodeId) {
+        let end = tree.end(root.index()).min(MAX_NODES);
+        for status in self.status.get_mut(root.index()..end).into_iter().flatten() {
+            *status = NodeStatus::Idle;
+        }
+        self.caught = None;
+        self.hold_failed = false;
+        self.result = Some(Status::Running);
+        self.failed = None;
+        self.root = root.0;
+    }
+
+    /// The node the run ticks: the root, or where [`start_at`](Self::start_at)
+    /// began it.
+    pub fn root(&self) -> NodeId {
+        NodeId(self.root)
     }
 
     /// The run has been started and its root has not finished.
@@ -329,7 +356,7 @@ impl Run {
         if self.result != Some(Status::Running) {
             return self.result.unwrap_or(Status::Failure);
         }
-        let mut status = self.node(tree, leaves, 0, now);
+        let mut status = self.node(tree, leaves, usize::from(self.root), now);
         if self.hold_failed {
             // Nothing above a `hold` runs alongside it, so nothing is left
             // running.
@@ -344,7 +371,7 @@ impl Run {
     /// nodes keep their status. Does nothing if the run is not running.
     pub fn halt<L: Copy, C>(&mut self, tree: &Tree<L, C>, leaves: &mut impl Leaves<L, C>) {
         if self.is_running() {
-            self.halt_node(tree, leaves, 0);
+            self.halt_node(tree, leaves, usize::from(self.root));
             self.result = None;
         }
     }

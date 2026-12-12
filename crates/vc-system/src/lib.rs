@@ -8,8 +8,16 @@
 //! allocate when they are made and never after: `tick` and every command
 //! obey the real-time rules.
 //!
-//! A behavior is sequencing for equipment protection and process
-//! correctness. It is not a safety function.
+//! A behavior ends in one of three ways besides succeeding (Goal 11,
+//! D116 to D118). An abort, a failure, a device fault, or a trip halts
+//! its root and runs its `on_abort` tree, which brings the system to rest.
+//! A `hold` node in the root catches a failure, a fault, or a trip
+//! instead: it runs its `on_hold` and waits for a person's Retry or
+//! Abort. A halt ends it where it is.
+//!
+//! A behavior, its `on_abort`, and its `on_hold` are sequencing for
+//! equipment protection and process correctness. None is a safety
+//! function.
 
 #![forbid(unsafe_code)]
 
@@ -18,13 +26,13 @@ mod tool;
 pub use tool::Tool;
 
 use vc_api::behavior::{
-    BehaviorId, Condition, EventKind, FailReason, Failure, Leaf, MAX_BEHAVIORS,
-    MAX_EVENTS_PER_CYCLE, Mode, NodeCommand, OwnerStatus, ParamId, RecipeKey, RecipeTable,
-    RunStatus, StateId, StopCause, Time, Tree, Value,
+    AbortCause, BehaviorId, Condition, EventKind, FailReason, Failure, HaltCause, HeldStatus, Leaf,
+    MAX_BEHAVIORS, MAX_EVENTS_PER_CYCLE, Mode, NodeCommand, OwnerStatus, ParamId, RecipeKey,
+    RecipeTable, RunStatus, StateId, Time, Tree, Value,
 };
 use vc_api::interlock::pressure_holds;
 use vc_api::{DeviceCommand, DeviceId, DeviceStatus, RejectReason, SignalId};
-use vc_bt::{Kind, LeafTick, Leaves, NodeId, Run, Status};
+use vc_bt::{Caught, Kind, LeafTick, Leaves, NodeId, RetryRefused, Run, Status};
 use vc_device::{BusDuration, BusTime};
 
 /// What became of a command a tree handed to a device, as the device loop
@@ -64,6 +72,11 @@ pub trait Devices {
     /// command (Goal 8), as
     /// [`InterlockStatus::tripped`](vc_api::InterlockStatus) has it.
     fn tripped(&self, device: DeviceId) -> u16;
+
+    /// A bit per interlock of the device with an `on_lost` command whose
+    /// conditions do not hold now (Goal 11). A Retry is refused while one
+    /// that tripped in the run is set.
+    fn trip_lost(&self, device: DeviceId) -> u16;
 }
 
 pub use vc_api::behavior::Behavior;
@@ -166,6 +179,10 @@ pub struct System {
     faulted: Box<[bool]>,
     /// Per device: its tripped bits at the last tick, to see one set.
     tripped: Box<[u16]>,
+    /// Per device: the interlocks that tripped during the run. A Retry
+    /// waits for their conditions (D117); a device's own tripped bits are
+    /// cleared by the next command it takes, such as `on_hold`'s.
+    run_trips: Box<[u16]>,
     /// How many states it declares.
     states: u8,
     behaviors: Slots,
@@ -177,8 +194,18 @@ pub struct System {
     /// The behavior that is running, or that ran last.
     behavior: Option<BehaviorId>,
     started: BusTime,
-    stopped_by: Option<StopCause>,
+    halted_by: Option<HaltCause>,
+    /// Why it failed: before its `on_abort`, for one that runs it.
     failure: Option<Failure>,
+    /// Why its `on_abort` runs or ran.
+    aborted_by: Option<AbortCause>,
+    /// Where its `on_abort` failed.
+    abort_failure: Option<Failure>,
+    /// The `hold` node that caught something, while Held.
+    held: Option<HeldStatus>,
+    /// A Retry was answered this cycle: the child starts again on the next
+    /// tick, after the devices have taken their Reset.
+    retrying: bool,
     /// A `run` node of the tool started the behavior that is running, or
     /// that ran last.
     from_tool: bool,
@@ -206,6 +233,7 @@ impl System {
             devices: devices.into(),
             faulted: vec![false; devices.len()].into(),
             tripped: vec![0; devices.len()].into(),
+            run_trips: vec![0; devices.len()].into(),
             states: u8::try_from(states).unwrap_or(u8::MAX),
             behaviors: Slots::new(behaviors),
             run_version: 0,
@@ -214,8 +242,12 @@ impl System {
             status: RunStatus::Idle,
             behavior: None,
             started: BusTime(0),
-            stopped_by: None,
+            halted_by: None,
             failure: None,
+            aborted_by: None,
+            abort_failure: None,
+            held: None,
+            retrying: false,
             from_tool: false,
             tool_run: RunStatus::Idle,
             run: Box::new(Run::new()),
@@ -240,11 +272,13 @@ impl System {
         self.status
     }
 
+    /// A behavior is running, held, or aborting
+    /// ([`RunStatus::is_active`]).
     pub fn is_running(&self) -> bool {
-        self.status == RunStatus::Running
+        self.status.is_active()
     }
 
-    /// Switch the mode (D75). To Manual is always accepted: it stops a
+    /// Switch the mode (D75). To Manual is always accepted: it halts a
     /// running behavior and the state becomes `unknown`. To Behavior is
     /// refused while one of the system's devices has an interlock override
     /// on. Switching moves no device.
@@ -255,7 +289,7 @@ impl System {
     ) -> Result<(), RejectReason> {
         match mode {
             Mode::Manual => {
-                self.halt(StopCause::Manual);
+                self.halt_now(HaltCause::Manual);
                 self.switch_mode(Mode::Manual);
                 set_state(&mut self.state, None, &mut self.events);
             }
@@ -282,7 +316,8 @@ impl System {
         self.events.drain(take)
     }
 
-    /// Start `behavior`. Refused in Manual, while another is running, and
+    /// Start `behavior`. Refused in Manual, while another is running, held,
+    /// or aborting, and
     /// for a behavior the system does not have. Its first tick is the next
     /// [`tick`](Self::tick). The state is not changed (D74). A behavior
     /// that needs a recipe is refused: see [`start_with`](Self::start_with).
@@ -347,11 +382,11 @@ impl System {
         self.tool_run
     }
 
-    /// The tool's `run` node was halted: stop the behavior it started, if
+    /// The tool's `run` node was halted: halt the behavior it started, if
     /// that is still the one running.
-    pub fn stop_from_tool(&mut self) {
+    pub fn halt_from_tool(&mut self) {
         if self.from_tool {
-            self.halt(StopCause::Parent);
+            self.halt_now(HaltCause::Parent);
         }
     }
 
@@ -395,8 +430,13 @@ impl System {
         self.set_status(RunStatus::Running);
         self.behavior = Some(behavior);
         self.started = now;
-        self.stopped_by = None;
+        self.halted_by = None;
         self.failure = None;
+        self.aborted_by = None;
+        self.abort_failure = None;
+        self.held = None;
+        self.retrying = false;
+        self.run_trips.iter_mut().for_each(|t| *t = 0);
         self.events.push(EventKind::Started {
             behavior,
             by_tool: from_tool,
@@ -404,26 +444,106 @@ impl System {
         Ok(())
     }
 
-    /// Stop the running behavior where it is (D76): devices stay as they
-    /// are, and the state becomes `unknown`. Refused when nothing runs.
-    pub fn stop(&mut self, cause: StopCause) -> Result<(), RejectReason> {
+    /// Halt the behavior where it is (D76): devices stay as they are, and
+    /// the state becomes `unknown`. It ends a running, held, or aborting
+    /// behavior alike: the way out of an `on_abort` that hangs. Refused
+    /// when nothing runs.
+    pub fn halt(&mut self, cause: HaltCause) -> Result<(), RejectReason> {
         if !self.is_running() {
             return Err(RejectReason::NotRunning);
         }
-        self.halt(cause);
+        self.halt_now(cause);
         Ok(())
     }
 
-    /// All off, or a lost bus: any behavior stops, the system goes to
-    /// Manual, and its state becomes `unknown`. Nothing restarts.
-    pub fn release(&mut self, cause: StopCause) {
-        self.halt(cause);
+    /// Abort the behavior (D116): halt it and run its `on_abort`, or halt
+    /// it if it has none. Refused when nothing runs, while `on_abort`
+    /// already runs, and while a behavior marked `"interruptible": false`
+    /// runs and is not Held (D122).
+    pub fn abort(&mut self, cause: AbortCause) -> Result<(), RejectReason> {
+        match self.status {
+            RunStatus::Aborting => return Err(RejectReason::AlreadyAborting),
+            RunStatus::Running if self.current().is_some_and(|b| !b.interruptible) => {
+                return Err(RejectReason::NotInterruptible);
+            }
+            RunStatus::Running | RunStatus::Held => {}
+            _ => return Err(RejectReason::NotRunning),
+        }
+        self.begin_abort(cause, None);
+        Ok(())
+    }
+
+    /// Answer a hold with Retry (D118): Reset each device of the system in
+    /// Fault, and run the held child again from the next tick. Refused
+    /// when nothing is held, while `on_hold` runs, with no retries left,
+    /// and while a trip of the system's devices has its conditions lost.
+    /// No refusal counts as a retry.
+    pub fn retry(&mut self, devices: &mut impl Devices) -> Result<(), RejectReason> {
+        if self.status != RunStatus::Held {
+            return Err(RejectReason::NotHeld);
+        }
+        let lost = self
+            .devices
+            .iter()
+            .zip(self.run_trips.iter())
+            .any(|(d, trips)| devices.trip_lost(*d) & trips != 0);
+        if lost {
+            return Err(RejectReason::TripLost);
+        }
+        let behavior = self
+            .behavior
+            .and_then(|b| self.behaviors.get(b))
+            .ok_or(RejectReason::NotHeld)?;
+        let held = self.run.held(&behavior.tree);
+        let max_retries = held
+            .and_then(|h| behavior.tree.node(h.node))
+            .map_or(0, |n| match n.kind {
+                Kind::Hold { max_retries } => max_retries,
+                _ => 0,
+            });
+        self.run
+            .retry(&behavior.tree)
+            .map_err(|refused| match refused {
+                RetryRefused::NotHeld => RejectReason::NotHeld,
+                RetryRefused::StillHolding => RejectReason::StillHolding,
+                RetryRefused::NoRetriesLeft => RejectReason::NoRetriesLeft,
+            })?;
+        for device in self.devices.iter() {
+            let status = devices.status(*device);
+            let reset =
+                status.is_some_and(|s| s.is_fault() && s.refusal(DeviceCommand::Reset).is_none());
+            if reset {
+                // One already commanded this cycle is left in Fault: the
+                // child's command to it then fails, and that holds again.
+                let _ = devices.command(*device, DeviceCommand::Reset);
+            }
+        }
+        self.retrying = true;
+        self.held = None;
+        self.set_status(RunStatus::Running);
+        if let (Some(behavior), Some(held)) = (self.behavior, held) {
+            // Accepted, so at least one was left.
+            self.events.push(EventKind::Retried {
+                behavior,
+                node: held.node.0,
+                retry: max_retries.saturating_sub(held.retries_left) + 1,
+                max_retries,
+            });
+        }
+        Ok(())
+    }
+
+    /// All off, or a lost bus: any behavior is halted, the system goes to
+    /// Manual, and its state becomes `unknown`. No `on_abort` runs: every
+    /// output is off already. Nothing restarts.
+    pub fn release(&mut self, cause: HaltCause) {
+        self.halt_now(cause);
         self.switch_mode(Mode::Manual);
         set_state(&mut self.state, None, &mut self.events);
     }
 
-    /// Halt the running behavior, if any, and forget what it claimed.
-    fn halt(&mut self, cause: StopCause) {
+    /// Halt the behavior, if one runs, and forget what it claimed.
+    fn halt_now(&mut self, cause: HaltCause) {
         if !self.is_running() {
             return;
         }
@@ -433,10 +553,66 @@ impl System {
             self.run.halt(&behavior.tree, &mut Halting);
         }
         set_state(&mut self.state, None, &mut self.events);
-        self.set_status(RunStatus::Stopped);
-        self.stopped_by = Some(cause);
+        self.held = None;
+        self.set_status(RunStatus::Halted);
+        self.halted_by = Some(cause);
         if let Some(behavior) = self.behavior {
-            self.events.push(EventKind::Stopped { behavior, cause });
+            self.events.push(EventKind::Halted { behavior, cause });
+        }
+    }
+
+    /// Halt the root, or the held `hold` node, and run `on_abort` from the
+    /// next tick. Without one, an abort halts and anything else fails.
+    fn begin_abort(&mut self, cause: AbortCause, failure: Option<Failure>) {
+        let Some(behavior) = self.behavior.and_then(|b| self.behaviors.get(b)) else {
+            return;
+        };
+        let on_abort = behavior.tree.on_abort();
+        if on_abort.is_none() && cause.is_asked() {
+            self.halt_now(HaltCause::Abort);
+            return;
+        }
+        self.run.halt(&behavior.tree, &mut Halting);
+        set_state(&mut self.state, None, &mut self.events);
+        self.held = None;
+        self.failure = failure;
+        let Some(root) = on_abort else {
+            self.fail(failure.unwrap_or(Failure {
+                node: 0,
+                reason: FailReason::Node,
+            }));
+            return;
+        };
+        self.run.start_at(&behavior.tree, root);
+        self.aborted_by = Some(cause);
+        self.set_status(RunStatus::Aborting);
+        if let Some(behavior) = self.behavior {
+            self.events.push(EventKind::Aborting {
+                behavior,
+                cause,
+                failure,
+            });
+        }
+    }
+
+    /// `on_abort` succeeded: Aborted after an abort, Failed otherwise.
+    fn end_abort(&mut self) {
+        let Some(behavior) = self.behavior else {
+            return;
+        };
+        match (self.aborted_by, self.failure) {
+            (Some(cause), _) if cause.is_asked() => {
+                self.set_status(RunStatus::Aborted);
+                self.events.push(EventKind::Aborted { behavior });
+            }
+            (_, failure) => {
+                let failure = failure.unwrap_or(Failure {
+                    node: 0,
+                    reason: FailReason::Node,
+                });
+                self.set_status(RunStatus::Failed);
+                self.events.push(EventKind::Failed { behavior, failure });
+            }
         }
     }
 
@@ -465,11 +641,20 @@ impl System {
         // no ignoring this one. A trip seen before the behavior started
         // fails nothing.
         let mut trip = None;
-        for (device, was) in self.devices.iter().zip(self.tripped.iter_mut()) {
+        let running = self.is_running();
+        for ((device, was), trips) in self
+            .devices
+            .iter()
+            .zip(self.tripped.iter_mut())
+            .zip(self.run_trips.iter_mut())
+        {
             let is = devices.tripped(*device);
             let new = is & !*was;
             if new != 0 {
                 trip = trip.or(Some((*device, new.trailing_zeros() as u8)));
+                if running {
+                    *trips |= new;
+                }
             }
             *was = is;
         }
@@ -477,22 +662,50 @@ impl System {
             set_state(&mut self.state, None, &mut self.events);
         }
         // Seen together, the fault is the reason given, unless the
-        // behavior ignores faults; the trip then still fails it.
+        // behavior ignores faults; the trip then still counts.
         let ignore = self.current().is_some_and(|b| b.ignore_device_faults);
         let fault = fault
             .filter(|_| !ignore)
             .map(|device| FailReason::DeviceFault { device });
         let trip = trip.map(|(device, interlock)| FailReason::Tripped { device, interlock });
-        if self.is_running()
+        // Only the root reacts. `on_hold` and `on_abort` run as `ignore`
+        // does, and a fault while Held changes nothing (D118). The running
+        // `hold` node catches it; with none, `on_abort` runs (D117).
+        if self.status == RunStatus::Running
             && let Some(reason) = fault.or(trip)
         {
-            if let Some(behavior) = self.behavior.and_then(|b| self.behaviors.get(b)) {
-                self.run.halt(&behavior.tree, &mut Halting);
+            let Some(behavior) = self.behavior.and_then(|b| self.behaviors.get(b)) else {
+                return;
+            };
+            match self.run.catch(&behavior.tree, &mut Halting) {
+                Caught::Holding(node) => {
+                    let held = held_status(
+                        &self.run,
+                        &behavior.tree,
+                        node,
+                        Failure {
+                            node: node.0,
+                            reason,
+                        },
+                    );
+                    self.hold(held);
+                }
+                Caught::AlreadyHeld(_) | Caught::NoHold => {
+                    let cause = match reason {
+                        FailReason::DeviceFault { .. } => AbortCause::DeviceFault,
+                        _ => AbortCause::Trip,
+                    };
+                    self.begin_abort(cause, Some(Failure { node: 0, reason }));
+                    return;
+                }
             }
-            self.fail(Failure { node: 0, reason });
-            return;
         }
         if !self.is_running() {
+            return;
+        }
+        // The devices take their Reset in this cycle; the child starts in
+        // the next.
+        if std::mem::take(&mut self.retrying) {
             return;
         }
         let Some(behavior) = self.behavior.and_then(|b| self.behaviors.get(b)) else {
@@ -500,6 +713,7 @@ impl System {
         };
         let mut leaves = SystemLeaves {
             devices,
+            tree: &behavior.tree,
             states: self.states,
             state: &mut self.state,
             events: &mut self.events,
@@ -511,18 +725,58 @@ impl System {
         };
         let status = self.run.tick(&behavior.tree, &mut leaves, now);
         let reported = leaves.failure;
-        match status {
-            Status::Running => {}
-            Status::Success => {
+        match (self.status, status) {
+            (_, Status::Running) => {
+                let Some(now_held) = self.run.held(&behavior.tree) else {
+                    return;
+                };
+                if self.status == RunStatus::Running {
+                    // The child failed, and the `hold` node caught it.
+                    let failure = failure_at(now_held.failed_at, &behavior.tree, reported);
+                    let held = held_status(&self.run, &behavior.tree, now_held.node, failure);
+                    self.hold(held);
+                } else if let Some(held) = &mut self.held {
+                    held.waiting = now_held.waiting;
+                }
+            }
+            (RunStatus::Aborting, Status::Success) => self.end_abort(),
+            (RunStatus::Aborting, Status::Failure) => {
+                // `on_abort` failed: the state it set does not stand.
+                let failure = failure_of(&self.run, &behavior.tree, reported);
+                set_state(&mut self.state, None, &mut self.events);
+                self.abort_failure = Some(failure);
+                self.set_status(RunStatus::Failed);
+                if let Some(behavior) = self.behavior {
+                    self.events
+                        .push(EventKind::AbortFailed { behavior, failure });
+                }
+            }
+            (_, Status::Success) => {
                 self.set_status(RunStatus::Succeeded);
                 if let Some(behavior) = self.behavior {
                     self.events.push(EventKind::Succeeded { behavior });
                 }
             }
-            Status::Failure => {
+            // The root failed, or an `on_hold` did.
+            (_, Status::Failure) => {
                 let failure = failure_of(&self.run, &behavior.tree, reported);
-                self.fail(failure);
+                self.begin_abort(AbortCause::Failure, Some(failure));
             }
+        }
+    }
+
+    /// A `hold` node caught something: the state becomes `unknown`, as for
+    /// any failure, and the system is Held.
+    fn hold(&mut self, held: HeldStatus) {
+        set_state(&mut self.state, None, &mut self.events);
+        self.held = Some(held);
+        self.set_status(RunStatus::Held);
+        if let Some(behavior) = self.behavior {
+            self.events.push(EventKind::Held {
+                behavior,
+                held,
+                step: self.step,
+            });
         }
     }
 
@@ -549,8 +803,11 @@ impl System {
         status.run = self.status;
         status.behavior = self.behavior;
         status.started = self.started;
-        status.stopped_by = self.stopped_by;
+        status.halted_by = self.halted_by;
         status.failure = self.failure;
+        status.aborted_by = self.aborted_by;
+        status.abort_failure = self.abort_failure;
+        status.held = self.held;
         status.recipe = self.run_recipe;
         status.step = self.step;
         status.steps = self.steps;
@@ -586,7 +843,12 @@ impl System {
 /// engine's to say; why is the leaf's, if the failure came from one of
 /// ours.
 fn failure_of(run: &Run, tree: &Tree, reported: Option<Failure>) -> Failure {
-    let node = run.failed_at().map_or(0, |n| n.0);
+    failure_at(run.failed_at(), tree, reported)
+}
+
+/// Where and why, for a failure the engine places at `at`.
+fn failure_at(at: Option<NodeId>, tree: &Tree, reported: Option<Failure>) -> Failure {
+    let node = at.map_or(0, |n| n.0);
     let timed_out = matches!(
         tree.node(NodeId(node)).map(|n| n.kind),
         Some(Kind::WaitUntil { .. })
@@ -597,6 +859,49 @@ fn failure_of(run: &Run, tree: &Tree, reported: Option<Failure>) -> Failure {
         _ => FailReason::Node,
     };
     Failure { node, reason }
+}
+
+/// How `hold` node `node` stands, having caught `failure`.
+fn held_status(run: &Run, tree: &Tree, node: NodeId, failure: Failure) -> HeldStatus {
+    let max_retries = match tree.node(node).map(|n| n.kind) {
+        Some(Kind::Hold { max_retries }) => max_retries,
+        _ => 0,
+    };
+    let held = run.held(tree);
+    // The step's time: what its child's counting waits have counted.
+    let counted = tree
+        .hold_parts(node)
+        .map(|(child, _)| {
+            (child.index()..tree.len())
+                .map(|n| NodeId(n as u16))
+                .take_while(|n| tree.contains(child, *n))
+                .filter(|n| matches!(tree.node(*n).map(|k| k.kind), Some(Kind::WaitWhile { .. })))
+                .map(|n| run.waited(n))
+                .max()
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    HeldStatus {
+        node: node.0,
+        failure,
+        waiting: held.is_some_and(|h| h.waiting),
+        retries_left: held.map_or(max_retries, |h| h.retries_left),
+        max_retries,
+        counted,
+    }
+}
+
+/// Whether `node` is in the `on_abort` tree or in an `on_hold`: a tree
+/// that brings things to rest, where a device in Fault is passed over
+/// (D118).
+fn in_rest(tree: &Tree, node: NodeId) -> bool {
+    if tree.on_abort().is_some_and(|root| node >= root) {
+        return true;
+    }
+    (0..tree.len()).any(|n| {
+        tree.hold_parts(NodeId(n as u16))
+            .is_some_and(|(_, on_hold)| tree.contains(on_hold, node))
+    })
 }
 
 /// The leaves of a halt: a halted node of ours does nothing.
@@ -617,6 +922,8 @@ impl Leaves<Leaf, Condition> for Halting {
 /// A system tree's leaves and conditions, for one tick.
 struct SystemLeaves<'a, D> {
     devices: &'a mut D,
+    /// The tree being ticked, to tell `on_abort` and `on_hold` apart.
+    tree: &'a Tree,
     states: u8,
     state: &'a mut Option<StateId>,
     events: &'a mut Events,
@@ -646,6 +953,12 @@ impl<D: Devices> SystemLeaves<'_, D> {
             command,
             rejected,
         });
+    }
+
+    /// A command of a node in `on_abort` or `on_hold` (`rest`) to a device
+    /// in Fault: not sent, and not waited for.
+    fn passed(&self, rest: bool, c: &NodeCommand) -> bool {
+        rest && self.devices.status(c.device).is_some_and(|s| s.is_fault())
     }
 
     fn fail(&mut self, node: NodeId, reason: FailReason) -> Status {
@@ -736,6 +1049,10 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                     Some(None) => return self.fail(node, FailReason::Node),
                     t => t.flatten(),
                 };
+                // In `on_abort` and `on_hold`, a device in Fault is passed
+                // over, its `until` with it: its own `on_fault` has acted
+                // (D118).
+                let rest = in_rest(self.tree, node);
                 if at.is_first() {
                     // A value that cannot be read: nothing is sent.
                     if leaf
@@ -749,6 +1066,9 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                     // taken and are not undone (D73).
                     let mut refused = None;
                     for c in leaf.commands() {
+                        if self.passed(rest, c) {
+                            continue;
+                        }
                         let command = self.command_of(c);
                         if let Err(reason) = self.devices.command(c.device, command) {
                             self.sent(node, c.device, command, Some((reason, None)));
@@ -773,6 +1093,9 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                     // the node.
                     let mut refused = None;
                     for c in leaf.commands() {
+                        if self.passed(rest, c) {
+                            continue;
+                        }
                         let command = self.command_of(c);
                         match self.devices.taken(c.device) {
                             Some(Taken::Applied) => self.sent(node, c.device, command, None),
@@ -793,6 +1116,9 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                 }
                 let mut settled = true;
                 for c in leaf.commands() {
+                    if self.passed(rest, c) {
+                        continue;
+                    }
                     let status = self.devices.status(c.device);
                     if status.is_some_and(|s| s.is_fault()) {
                         let reason = FailReason::DeviceFault { device: c.device };

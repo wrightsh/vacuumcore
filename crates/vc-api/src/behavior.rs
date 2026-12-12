@@ -9,7 +9,7 @@
 
 use vc_bt::{MAX_NODES, NodeStatus};
 pub use vc_bt::{ParamId, Time};
-use vc_device::BusTime;
+use vc_device::{BusDuration, BusTime};
 
 use crate::{ConditionState, DeviceCommand, DeviceId, RejectReason, SignalId};
 
@@ -322,13 +322,18 @@ pub enum Mode {
     Behavior,
 }
 
-/// What [`Command::Behavior`](crate::Command::Behavior) does.
+/// What [`Command::Behavior`](crate::Command::Behavior) does. All but
+/// Start act on whatever the owner is running; the command's behavior is
+/// not looked at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BehaviorAction {
     Start,
-    /// Stops whatever the owner is running; the command's behavior is
-    /// not looked at.
-    Stop,
+    /// Run its `on_abort` (Goal 11, D116); halt it if it has none.
+    Abort,
+    /// Run a held `hold` node's child again (Goal 11, D118).
+    Retry,
+    /// End it where it is, moving nothing (the Stop of D76).
+    Halt,
 }
 
 /// Whether an owner is running a behavior, or how the last one ended.
@@ -338,36 +343,110 @@ pub enum RunStatus {
     #[default]
     Idle,
     Running,
+    /// A `hold` node caught a failure, a fault, or a trip: `on_hold` runs
+    /// or has run, and it waits for Retry or Abort (Goal 11, D118).
+    Held,
+    /// `on_abort` is running (Goal 11, D116).
+    Aborting,
     Succeeded,
+    /// Failed; after its `on_abort`, if it has one.
     Failed,
-    Stopped,
+    /// Ended by an abort, after its `on_abort`.
+    Aborted,
+    /// Ended where it was (Goal 11; was Stopped).
+    Halted,
 }
 
-/// Why a behavior was stopped.
+impl RunStatus {
+    /// A behavior is running, held, or aborting: the owner starts
+    /// nothing else, and a load leaves it alone.
+    pub fn is_active(self) -> bool {
+        matches!(
+            self,
+            RunStatus::Running | RunStatus::Held | RunStatus::Aborting
+        )
+    }
+}
+
+/// Why a behavior was halted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StopCause {
-    /// Someone pressed Stop.
-    Stop,
+pub enum HaltCause {
+    /// Someone pressed Halt.
+    Person,
+    /// An abort of a behavior with no `on_abort` (Goal 11, D116).
+    Abort,
     /// The system was switched to Manual.
     Manual,
     AllOff,
     BusLost,
-    /// The tool's behavior that started it was stopped, or its `run` node
-    /// was halted.
+    /// The tool's behavior that started it was halted, or its `run` node
+    /// was.
     Parent,
 }
 
-impl StopCause {
+impl HaltCause {
     /// Short text for the command log and the screen.
     pub fn text(self) -> &'static str {
         match self {
-            StopCause::Stop => "stop",
-            StopCause::Manual => "manual",
-            StopCause::AllOff => "all off",
-            StopCause::BusLost => "bus lost",
-            StopCause::Parent => "parent",
+            // The screens and the log say Stop until steps 11.9 and 11.10.
+            HaltCause::Person => "stop",
+            HaltCause::Abort => "abort with no on_abort",
+            HaltCause::Manual => "manual",
+            HaltCause::AllOff => "all off",
+            HaltCause::BusLost => "bus lost",
+            HaltCause::Parent => "parent",
         }
     }
+}
+
+/// Why `on_abort` runs (Goal 11, D116 and D117).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbortCause {
+    /// Someone pressed Abort.
+    Person,
+    /// The tool's behavior that started it was aborted.
+    Tool,
+    /// The root failed, or an `on_hold` did.
+    Failure,
+    /// A device of the system went to Fault outside a `hold` node.
+    DeviceFault,
+    /// An interlock of a device of the system tripped outside a `hold`.
+    Trip,
+}
+
+impl AbortCause {
+    /// Short text for the command log and the screen.
+    pub fn text(self) -> &'static str {
+        match self {
+            AbortCause::Person => "abort",
+            AbortCause::Tool => "tool aborted",
+            AbortCause::Failure => "failure",
+            AbortCause::DeviceFault => "device fault",
+            AbortCause::Trip => "trip",
+        }
+    }
+
+    /// A person or the tool asked for it: the behavior ends Aborted, not
+    /// Failed.
+    pub fn is_asked(self) -> bool {
+        matches!(self, AbortCause::Person | AbortCause::Tool)
+    }
+}
+
+/// A `hold` node that has caught something (Goal 11, D118).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldStatus {
+    /// The `hold` node.
+    pub node: u16,
+    /// What it caught: where and why the child failed, or the device
+    /// fault or trip, at the `hold` node.
+    pub failure: Failure,
+    /// `on_hold` has ended, and Retry can be answered.
+    pub waiting: bool,
+    pub retries_left: u8,
+    pub max_retries: u8,
+    /// The time its child's counting `wait` had counted (D119).
+    pub counted: BusDuration,
 }
 
 /// Why a behavior failed.
@@ -442,9 +521,39 @@ pub enum EventKind {
         behavior: BehaviorId,
         failure: Failure,
     },
-    Stopped {
+    /// Ended where it was (Goal 11; was Stopped).
+    Halted {
         behavior: BehaviorId,
-        cause: StopCause,
+        cause: HaltCause,
+    },
+    /// `on_abort` began (Goal 11). For a failure, a fault, or a trip,
+    /// `failure` says what.
+    Aborting {
+        behavior: BehaviorId,
+        cause: AbortCause,
+        failure: Option<Failure>,
+    },
+    /// `on_abort` ended after an abort by a person or the tool.
+    Aborted {
+        behavior: BehaviorId,
+    },
+    /// `on_abort` failed, at this node; the behavior ended Failed.
+    AbortFailed {
+        behavior: BehaviorId,
+        failure: Failure,
+    },
+    /// A `hold` node caught something; `step` is the recipe step running.
+    Held {
+        behavior: BehaviorId,
+        held: HeldStatus,
+        step: Option<u8>,
+    },
+    /// A person answered Retry: the `retry`th of `max_retries`.
+    Retried {
+        behavior: BehaviorId,
+        node: u16,
+        retry: u8,
+        max_retries: u8,
     },
     /// The owner's state changed; `None` is `unknown`.
     State(Option<StateId>),
@@ -493,10 +602,16 @@ pub struct OwnerStatus {
     pub behavior: Option<BehaviorId>,
     /// When that behavior started, in bus time.
     pub started: BusTime,
-    /// For [`RunStatus::Stopped`].
-    pub stopped_by: Option<StopCause>,
-    /// For [`RunStatus::Failed`].
+    /// For [`RunStatus::Halted`].
+    pub halted_by: Option<HaltCause>,
+    /// For [`RunStatus::Failed`]: why it failed, before its `on_abort`.
     pub failure: Option<Failure>,
+    /// Why `on_abort` ran or runs (Goal 11).
+    pub aborted_by: Option<AbortCause>,
+    /// `on_abort` failed, here (Goal 11).
+    pub abort_failure: Option<Failure>,
+    /// For [`RunStatus::Held`] (Goal 11).
+    pub held: Option<HeldStatus>,
     /// The recipe table that behavior was started on (Goal 9); `None` for
     /// a behavior that takes no recipe.
     pub recipe: Option<RecipeKey>,
@@ -525,8 +640,11 @@ impl Default for OwnerStatus {
             run: RunStatus::Idle,
             behavior: None,
             started: BusTime(0),
-            stopped_by: None,
+            halted_by: None,
             failure: None,
+            aborted_by: None,
+            abort_failure: None,
+            held: None,
             recipe: None,
             step: None,
             steps: 0,

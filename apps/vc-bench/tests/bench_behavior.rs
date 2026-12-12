@@ -313,8 +313,8 @@ fn run_the_bench_behaviors<B: IoBackend>(rig: &mut Rig<B>) {
     });
     assert_eq!(rig.bench().run, RunStatus::Running);
     assert_eq!(rig.state(), "cycling");
-    rig.behavior("cycle", BehaviorAction::Stop);
-    assert_eq!(rig.bench().run, RunStatus::Stopped);
+    rig.behavior("cycle", BehaviorAction::Halt);
+    assert_eq!(rig.bench().run, RunStatus::Halted);
 
     // Rest: the flow off and v2 closed, from wherever cycle stopped.
     rig.behavior("rest", BehaviorAction::Start);
@@ -363,8 +363,8 @@ fn run_the_bench_behaviors<B: IoBackend>(rig: &mut Rig<B>) {
         ],
         "each step's flow and v2, and round again"
     );
-    rig.behavior("recipe", BehaviorAction::Stop);
-    assert_eq!(rig.bench().run, RunStatus::Stopped);
+    rig.behavior("recipe", BehaviorAction::Halt);
+    assert_eq!(rig.bench().run, RunStatus::Halted);
     rig.behavior("rest", BehaviorAction::Start);
     rig.wait_for(Duration::from_secs(10), "rest after the recipe", |r| {
         r.bench().run != RunStatus::Running

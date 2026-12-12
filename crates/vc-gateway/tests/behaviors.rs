@@ -136,7 +136,7 @@ impl Rig {
         Command::Behavior {
             owner: self.owner(owner).1,
             behavior: BehaviorId(0),
-            action: BehaviorAction::Stop,
+            action: BehaviorAction::Halt,
             recipe: None,
         }
     }

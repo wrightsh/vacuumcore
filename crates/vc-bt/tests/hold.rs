@@ -393,6 +393,46 @@ fn a_tree_carries_its_on_abort_after_its_root() {
 }
 
 #[test]
+fn a_run_can_start_at_the_on_abort_once_the_root_is_halted() {
+    let tree = Tree::build_with(
+        Spec::Sequence(vec![leaf('a'), leaf('b')]),
+        Some(Spec::All(vec![leaf('g'), leaf('h')])),
+    )
+    .expect("built");
+    let on_abort = tree.on_abort().expect("an on_abort");
+    let mut world = World::default();
+    world.script('b', 100, Success);
+    world.script('g', 1, Failure);
+    let mut run = started();
+    assert_eq!(run.root(), NodeId(0));
+    assert_eq!(run.tick(&tree, &mut world, ms(0)), Running);
+    run.halt(&tree, &mut world);
+    assert_eq!(world.halted('b'), 1);
+
+    run.start_at(&tree, on_abort);
+    assert_eq!(run.root(), on_abort);
+    assert!(run.is_running());
+    // The root's nodes keep what they were; the on_abort's start Idle.
+    assert_eq!(run.statuses()[..3], [NS::Idle, NS::Success, NS::Idle]);
+    assert_eq!(run.tick(&tree, &mut world, ms(1)), Running);
+    assert_eq!(run.tick(&tree, &mut world, ms(2)), Failure);
+    assert_eq!((world.ticked('g'), world.ticked('h')), (2, 1));
+    assert_eq!(run.failed_at(), Some(NodeId(4)));
+    assert_eq!(world.ticked('a'), 1, "the root is not ticked again");
+
+    // Halting it halts the on_abort, and a new start is from the root.
+    let mut run = started();
+    run.start_at(&tree, on_abort);
+    world.script('h', 100, Success);
+    world.script('g', 0, Success);
+    assert_eq!(run.tick(&tree, &mut world, ms(3)), Running);
+    run.halt(&tree, &mut world);
+    assert_eq!(world.halted('h'), 1);
+    run.start();
+    assert_eq!(run.root(), NodeId(0));
+}
+
+#[test]
 fn an_on_abort_is_checked_and_counted_with_its_root() {
     let error = Tree::build_with(
         leaf('a'),

@@ -549,7 +549,7 @@ impl Behaviors {
                     edit = true;
                 }
                 for (label, action) in [
-                    ("Stop", BehaviorAction::Stop),
+                    ("Stop", BehaviorAction::Halt),
                     ("Start", BehaviorAction::Start),
                 ] {
                     // A start on a recipe is checked as if it had one; the
@@ -1368,17 +1368,22 @@ fn run_text(run: RunStatus) -> &'static str {
     match run {
         RunStatus::Idle => "Idle",
         RunStatus::Running => "Running",
+        RunStatus::Held => "Held",
+        RunStatus::Aborting => "Aborting",
         RunStatus::Succeeded => "Succeeded",
         RunStatus::Failed => "Failed",
-        RunStatus::Stopped => "Stopped",
+        RunStatus::Aborted => "Aborted",
+        RunStatus::Halted => "Stopped",
     }
 }
 
 pub fn run_color(run: RunStatus, theme: &Theme) -> egui::Color32 {
     let b = &theme.color.behavior;
     match run {
-        RunStatus::Idle | RunStatus::Stopped => b.idle,
-        RunStatus::Running => b.running,
+        // Held, Aborting, and Aborted get colours of their own in step
+        // 11.10.
+        RunStatus::Idle | RunStatus::Halted | RunStatus::Aborted => b.idle,
+        RunStatus::Running | RunStatus::Held | RunStatus::Aborting => b.running,
         RunStatus::Succeeded => b.succeeded,
         RunStatus::Failed => b.failed,
     }
@@ -1438,10 +1443,10 @@ fn list_row(ui: &mut Ui, theme: &Theme, name: &str, run: RunStatus, selected: bo
         run_color(run, theme),
     );
     let mark = match run {
-        RunStatus::Running => Some(NodeStatus::Running),
+        RunStatus::Running | RunStatus::Held | RunStatus::Aborting => Some(NodeStatus::Running),
         RunStatus::Succeeded => Some(NodeStatus::Success),
         RunStatus::Failed => Some(NodeStatus::Failure),
-        RunStatus::Idle | RunStatus::Stopped => None,
+        RunStatus::Idle | RunStatus::Halted | RunStatus::Aborted => None,
     };
     if let Some(mark) = mark {
         let radius = theme.font.small * MARK / 2.0;
@@ -1979,9 +1984,9 @@ fn node_panel(
         ui.label(RichText::new(format!("Failed: {why}")).color(theme.color.behavior.failed));
     }
     if live
-        && status.run == RunStatus::Stopped
+        && status.run == RunStatus::Halted
         && n == 0
-        && let Some(cause) = status.stopped_by
+        && let Some(cause) = status.halted_by
     {
         ui.label(format!("Stopped: {}", cause.text()));
     }

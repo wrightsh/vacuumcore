@@ -478,8 +478,11 @@ pub fn id_of(command: &Command, description: &IoDescription) -> Option<CommandId
                     .behaviors
                     .get(usize::from(behavior.0))
                     .map(|_| BEHAVIOR_START),
-                // Stop does not look at the behavior.
-                BehaviorAction::Stop => Some(BEHAVIOR_STOP),
+                // These do not look at the behavior. Abort and Retry share
+                // Halt's id, at Service, until step 11.9 gives each its own.
+                BehaviorAction::Abort | BehaviorAction::Retry | BehaviorAction::Halt => {
+                    Some(BEHAVIOR_STOP)
+                }
             }
         }
     }
@@ -707,13 +710,13 @@ mod tests {
             action,
             recipe: None,
         };
-        use BehaviorAction::{Start, Stop};
+        use BehaviorAction::{Halt, Start};
         assert_eq!(id(run(Owner::Tool, 0, Start)), Some("behavior.start"));
         assert_eq!(id(run(Owner::Tool, 1, Start)), None, "no such behavior");
         assert_eq!(id(run(Owner::System(1), 1, Start)), Some("behavior.start"));
         assert_eq!(id(run(Owner::System(0), 0, Start)), None);
-        assert_eq!(id(run(Owner::System(1), 99, Stop)), Some("behavior.stop"));
-        assert_eq!(id(run(Owner::System(0), 0, Stop)), None);
+        assert_eq!(id(run(Owner::System(1), 99, Halt)), Some("behavior.stop"));
+        assert_eq!(id(run(Owner::System(0), 0, Halt)), None);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use vc_api::RejectReason;
 use vc_api::behavior::{
-    BehaviorId, Condition, FailReason, Leaf, Mode, OwnerStatus, RunStatus, StateId, StopCause, Tree,
+    BehaviorId, Condition, FailReason, HaltCause, Leaf, Mode, OwnerStatus, RunStatus, StateId, Tree,
 };
 use vc_api::{DeviceCommand, DeviceId, DeviceStatus, SignalId};
 use vc_bt::Spec;
@@ -27,6 +27,10 @@ impl Devices for Nothing {
         None
     }
     fn tripped(&self, _: DeviceId) -> u16 {
+        0
+    }
+
+    fn trip_lost(&self, _: DeviceId) -> u16 {
         0
     }
 }
@@ -178,7 +182,7 @@ fn a_persons_next_behavior_does_not_change_what_the_tool_started() {
     r.cycle();
     assert_eq!(r.tool.run_status(), RunStatus::Succeeded);
     // And stopping the tool's side does not stop the person's.
-    r.systems[0].stop_from_tool();
+    r.systems[0].halt_from_tool();
     assert_eq!(r.systems[0].run_status(), RunStatus::Running);
 }
 
@@ -196,16 +200,16 @@ fn a_stop_halts_every_run_node_and_release_forgets_the_state() {
         Err(RejectReason::Busy)
     );
     r.tool
-        .stop(StopCause::Stop, &mut r.systems)
+        .halt(HaltCause::Person, &mut r.systems)
         .expect("stopped");
-    assert_eq!(r.status().stopped_by, Some(StopCause::Stop));
+    assert_eq!(r.status().halted_by, Some(HaltCause::Person));
     for system in &r.systems {
-        assert_eq!(system.run_status(), RunStatus::Stopped);
+        assert_eq!(system.run_status(), RunStatus::Halted);
         assert_eq!(system.state(), None);
         assert_eq!(system.mode(), Mode::Behavior);
     }
     assert_eq!(
-        r.tool.stop(StopCause::Stop, &mut r.systems),
+        r.tool.halt(HaltCause::Person, &mut r.systems),
         Err(RejectReason::NotRunning)
     );
 
@@ -213,7 +217,7 @@ fn a_stop_halts_every_run_node_and_release_forgets_the_state() {
     r.start(1);
     r.cycle();
     assert_eq!(r.tool.state(), Some(StateId(1)));
-    r.tool.release(StopCause::AllOff, &mut r.systems);
+    r.tool.release(HaltCause::AllOff, &mut r.systems);
     assert_eq!(r.tool.state(), None);
     assert_eq!(r.tool.run_status(), RunStatus::Succeeded);
 }

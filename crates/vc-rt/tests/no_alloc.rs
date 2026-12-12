@@ -487,7 +487,7 @@ fn a_cycle_with_behaviors_does_not_allocate() {
         action,
         recipe: None,
     };
-    use BehaviorAction::{Start, Stop};
+    use BehaviorAction::{Halt, Start};
 
     let before = violation_count();
     let (mut succeeded, mut failed, mut stopped) = (0, 0, 0);
@@ -504,7 +504,7 @@ fn a_cycle_with_behaviors_does_not_allocate() {
             1365 => &[run(1, 1, Start)],
             // Stopped part way.
             1500 => &[run(1, 0, Start)],
-            1520 => &[run(1, 0, Stop)],
+            1520 => &[run(1, 0, Halt)],
             1600 => &[run(1, 1, Start)],
             // Hydrogen opened by hand, so the oxygen valve's interlock
             // fails the behavior.
@@ -524,7 +524,7 @@ fn a_cycle_with_behaviors_does_not_allocate() {
             // It shuts down as far as the vent, and is stopped there with
             // the chamber's behavior.
             5500 => &[tool(1, Start)],
-            6000 => &[tool(1, Stop)],
+            6000 => &[tool(1, Halt)],
             6400 => &[Command::AllOff],
             _ => &[],
         };
@@ -556,7 +556,7 @@ fn a_cycle_with_behaviors_does_not_allocate() {
                 match now {
                     RunStatus::Succeeded => succeeded += 1,
                     RunStatus::Failed => failed += 1,
-                    RunStatus::Stopped => stopped += 1,
+                    RunStatus::Halted => stopped += 1,
                     _ => {}
                 }
             }
@@ -640,6 +640,176 @@ fn a_cycle_with_a_trip_does_not_allocate() {
     assert_eq!(violation_count(), before, "the cyclic path allocated");
     assert_eq!(tripped, 8, "it tripped in every stretch");
     assert_eq!(client.events().count(), 8, "and reported each");
+}
+
+/// Abort, hold, and retry on the two-system fixture (Goal 11 step 11.7):
+/// a fault held, refused and taken retries with their Reset, a trip held
+/// and its retry refused until the pressure is back, `on_abort` run after
+/// an abort, the file's `on_abort` after a hold, a refused abort, and a
+/// halt; with the event ring attached.
+#[test]
+fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
+    use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, RunStatus};
+    use vc_config::{
+        BehaviorSource, DEMO_BUS, TWO_SYSTEM_BEHAVIORS, TWO_SYSTEM_DEVICES, resolve_devices,
+    };
+    use vc_io::describe_tool;
+
+    // Behaviors 0 to 3: open_and_wait, held_wait, held_gate, fixed.
+    const CHAMBER: &str = r#"{
+      "states": ["holding", "aborted"],
+      "on_abort": { "kind": "command",
+        "commands": [ { "device": "v_rough", "command": "valve.close", "until": "closed" } ] },
+      "behaviors": [
+        { "name": "open_and_wait",
+          "root": { "kind": "sequence", "children": [
+            { "kind": "command",
+              "commands": [ { "device": "v_rough", "command": "valve.open", "until": "open" } ] },
+            { "kind": "wait", "ms": 600000 } ] },
+          "on_abort": { "kind": "all", "children": [
+            { "kind": "command",
+              "commands": [ { "device": "v_rough", "command": "valve.close", "until": "closed" } ] },
+            { "kind": "set_state", "state": "aborted" } ] } },
+        { "name": "held_wait",
+          "root": { "kind": "hold", "max_retries": 1,
+            "child": { "kind": "wait", "ms": 600000, "grace_ms": 5000,
+              "while": [ { "device": "v_fore", "state": "closed" } ] },
+            "on_hold": { "kind": "all", "children": [
+              { "kind": "command",
+                "commands": [ { "device": "v_rough", "command": "valve.close", "until": "closed" } ] },
+              { "kind": "set_state", "state": "holding" } ] } } },
+        { "name": "held_gate",
+          "root": { "kind": "hold", "max_retries": 3,
+            "child": { "kind": "sequence", "children": [
+              { "kind": "command",
+                "commands": [ { "device": "v_gate", "command": "valve.open", "until": "open" } ] },
+              { "kind": "wait", "ms": 600000 } ] },
+            "on_hold": { "kind": "set_state", "state": "holding" } } },
+        { "name": "fixed", "interruptible": false, "root": { "kind": "wait", "ms": 600000 } }
+      ]
+    }"#;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).unwrap();
+    let devices = resolve_devices("devices.toml", TWO_SYSTEM_DEVICES, &bus).unwrap();
+    let sources = [
+        BehaviorSource {
+            owner: "chamber",
+            file: "chamber.json",
+            text: CHAMBER,
+        },
+        BehaviorSource {
+            owner: "gasbox",
+            file: "gasbox.json",
+            text: TWO_SYSTEM_BEHAVIORS[2].1,
+        },
+    ];
+    let behaviors = vc_config::resolve_behaviors(&sources, &devices, &bus).unwrap();
+    let (mut client, mut core) = local::link(describe_tool(&bus, &devices, &behaviors), 64);
+    let mut task = CyclicTask::with_behaviors(
+        SimBackend::new(&bus, true),
+        &bus,
+        &devices,
+        &behaviors,
+        100.0,
+    );
+    task.set_events(core.take_events().unwrap());
+    let closed_switch = bus.signal("di.ch2").unwrap();
+    let gauge = bus.signal("ai.ch1.value").unwrap();
+    // 1 mTorr and 10 Torr (1 V per decade, 6 V at 1 Torr).
+    let (low, high) = (Some(9830), Some(22937));
+    let act = |behavior, action| Command::Behavior {
+        owner: Owner::System(0),
+        behavior: BehaviorId(behavior),
+        action,
+        recipe: None,
+    };
+    use BehaviorAction::{Abort, Halt, Retry, Start};
+
+    let before = violation_count();
+    let mut seen = [0u32; 3];
+    let mut last = RunStatus::Idle;
+    let mut refused = 0;
+    for cycle in 0..2400u32 {
+        // Inputs are forced outside the measured step.
+        match cycle {
+            100 | 400 => task.backend_mut().force_input(closed_switch, Some(0)),
+            200 | 450 => task.backend_mut().force_input(closed_switch, None),
+            1300 | 1700 => task.backend_mut().force_input(gauge, low),
+            1500 | 2000 => task.backend_mut().force_input(gauge, high),
+            _ => {}
+        }
+        let commands: &[Command] = match cycle {
+            10 => &[Command::System {
+                system: 0,
+                mode: Mode::Behavior,
+            }],
+            // A fault held and retried; the valve faults again and no
+            // retry is left.
+            60 => &[act(1, Start)],
+            210 => &[act(0, Retry)],
+            500 => &[act(0, Retry)],
+            // The file's on_abort, after a hold.
+            510 => &[act(0, Abort)],
+            // The valve is still in Fault: reset by hand in Manual.
+            900 => &[Command::System {
+                system: 0,
+                mode: Mode::Manual,
+            }],
+            910 => &[Command::Device {
+                device: vc_api::DeviceId(0),
+                command: vc_api::DeviceCommand::Reset,
+            }],
+            950 => &[Command::System {
+                system: 0,
+                mode: Mode::Behavior,
+            }],
+            // Its own on_abort, after an abort.
+            1010 => &[act(0, Start)],
+            1100 => &[act(0, Abort)],
+            // Cannot be interrupted, then halted.
+            1200 => &[act(3, Start)],
+            1210 => &[act(0, Abort)],
+            1220 => &[act(0, Halt)],
+            // A trip held, its retry refused until the pressure is back.
+            1310 => &[act(2, Start)],
+            1600 => &[act(0, Retry)],
+            1710 => &[act(0, Retry)],
+            2300 => &[act(0, Halt)],
+            _ => &[],
+        };
+        for command in commands {
+            client.send(*command).unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        });
+        client.events().count();
+        refused += client
+            .outcomes()
+            .filter(|o| o.result != vc_api::CommandResult::Applied)
+            .count();
+        let snapshot = client.latest();
+        assert_eq!(snapshot.events_lost, 0);
+        let now = snapshot.owners[1].run;
+        if now != last {
+            match now {
+                RunStatus::Held => seen[0] += 1,
+                RunStatus::Aborting => seen[1] += 1,
+                RunStatus::Aborted => seen[2] += 1,
+                _ => {}
+            }
+            last = now;
+        }
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+    assert_eq!(seen, [4, 2, 2], "held four times, aborted twice");
+    assert_eq!(
+        refused, 3,
+        "a retry with none left, an abort, and a retry on a lost trip"
+    );
 }
 
 /// A recipe behavior on the demo chamber (Goal 9 step 9.4): its table

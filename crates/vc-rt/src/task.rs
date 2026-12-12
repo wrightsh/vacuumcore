@@ -1,5 +1,6 @@
 use vc_api::behavior::{
-    BehaviorAction, BehaviorEvent, BehaviorId, EventKind, Load, Mode, Owner, RecipeKey, StopCause,
+    AbortCause, BehaviorAction, BehaviorEvent, BehaviorId, EventKind, HaltCause, Load, Mode, Owner,
+    RecipeKey,
 };
 use vc_api::interlock::MAX_INTERLOCKS;
 use vc_api::local::EventSender;
@@ -756,7 +757,7 @@ impl<B: IoBackend> CyclicTask<B> {
                 });
                 // Every behavior stops and every system goes to Manual;
                 // nothing restarts when the bus returns (D75).
-                self.release(StopCause::BusLost);
+                self.release(HaltCause::BusLost);
                 self.bus_losses += 1;
             }
         }
@@ -1013,26 +1014,36 @@ impl<B: IoBackend> CyclicTask<B> {
                 self.devices.iter_mut().for_each(Device::all_off);
                 // Every behavior stops and every system goes to Manual
                 // (D75).
-                self.release(StopCause::AllOff);
+                self.release(HaltCause::AllOff);
                 Some(Ok(()))
             }
-            // To Manual and Stop are never refused for want of a bus.
+            // To Manual and Halt are never refused for want of a bus.
             Command::System {
                 system,
                 mode: Mode::Manual,
             } => Some(self.set_mode(system, Mode::Manual)),
             Command::Behavior {
                 owner,
-                action: BehaviorAction::Stop,
+                action: BehaviorAction::Halt,
                 ..
-            } => Some(self.stop_behavior(owner)),
+            } => Some(self.halt_behavior(owner)),
             _ if !exchanging => Some(Err(RejectReason::NotExchanging)),
             Command::System { system, mode } => Some(self.set_mode(system, mode)),
             Command::Behavior {
                 owner,
+                action: BehaviorAction::Abort,
+                ..
+            } => Some(self.abort_behavior(owner)),
+            Command::Behavior {
+                owner,
+                action: BehaviorAction::Retry,
+                ..
+            } => Some(self.retry_behavior(owner, now)),
+            Command::Behavior {
+                owner,
                 behavior,
                 recipe,
-                ..
+                action: BehaviorAction::Start,
             } => Some(self.start_behavior(owner, behavior, recipe, now)),
             Command::SetDigital { signal, mode } => Some(self.set_digital(signal, mode)),
             Command::SetAnalog { signal, value } => Some(self.set_analog(signal, value)),
@@ -1216,7 +1227,7 @@ impl<B: IoBackend> CyclicTask<B> {
     /// All off, or a lost bus: every behavior stops, every system goes to
     /// Manual, and every state becomes `unknown` (D75). The systems
     /// first, so each records `cause` and not the tool's stopping.
-    fn release(&mut self, cause: StopCause) {
+    fn release(&mut self, cause: HaltCause) {
         self.systems.iter_mut().for_each(|s| s.release(cause));
         if let Some(tool) = self.tool.as_mut() {
             tool.release(cause, &mut self.systems);
@@ -1265,16 +1276,53 @@ impl<B: IoBackend> CyclicTask<B> {
         }
     }
 
-    fn stop_behavior(&mut self, owner: Owner) -> Result<(), RejectReason> {
+    fn halt_behavior(&mut self, owner: Owner) -> Result<(), RejectReason> {
         match owner {
-            // The system behaviors its `run` nodes started stop with it.
+            // The system behaviors its `run` nodes started halt with it.
             Owner::Tool => self
                 .tool
                 .as_mut()
                 .ok_or(RejectReason::UnknownTarget)?
-                .stop(StopCause::Stop, &mut self.systems),
-            Owner::System(system) => self.system_mut(system)?.stop(StopCause::Stop),
+                .halt(HaltCause::Person, &mut self.systems),
+            Owner::System(system) => self.system_mut(system)?.halt(HaltCause::Person),
         }
+    }
+
+    /// Run the behavior's `on_abort` from this cycle's tick (D116). The
+    /// tool's abort is step 11.8's; until then it halts.
+    fn abort_behavior(&mut self, owner: Owner) -> Result<(), RejectReason> {
+        match owner {
+            Owner::Tool => self
+                .tool
+                .as_mut()
+                .ok_or(RejectReason::UnknownTarget)?
+                .halt(HaltCause::Abort, &mut self.systems),
+            Owner::System(system) => self.system_mut(system)?.abort(AbortCause::Person),
+        }
+    }
+
+    /// Answer a system's hold with Retry (D118): its faulted devices take
+    /// a Reset in this cycle.
+    fn retry_behavior(&mut self, owner: Owner, now: BusTime) -> Result<(), RejectReason> {
+        let Owner::System(system) = owner else {
+            return Err(RejectReason::NotHeld);
+        };
+        let slot = self
+            .system_slots
+            .get(usize::from(system))
+            .copied()
+            .flatten()
+            .ok_or(RejectReason::UnknownTarget)?;
+        let mut devices = TaskDevices {
+            devices: &mut self.devices,
+            signals: &self.signals,
+            image: &self.image,
+            now,
+        };
+        self.systems
+            .get_mut(slot)
+            .ok_or(RejectReason::UnknownTarget)?
+            .retry(&mut devices)
     }
 
     /// Set or clear device `device`'s override latch.
@@ -1446,6 +1494,16 @@ impl Devices for TaskDevices<'_> {
 
     fn tripped(&self, device: DeviceId) -> u16 {
         self.devices.get(device.index()).map_or(0, |d| d.tripped)
+    }
+
+    fn trip_lost(&self, device: DeviceId) -> u16 {
+        self.devices.get(device.index()).map_or(0, |d| {
+            d.lost_since
+                .iter()
+                .enumerate()
+                .filter(|(_, since)| since.is_some())
+                .fold(0u16, |bits, (k, _)| bits | (1 << k))
+        })
     }
 }
 

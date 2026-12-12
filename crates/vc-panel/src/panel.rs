@@ -223,7 +223,7 @@ impl Panel {
                         start: (0..o.behaviors.len())
                             .map(|b| check(&behavior(b, BehaviorAction::Start)))
                             .collect(),
-                        stop: check(&behavior(0, BehaviorAction::Stop)),
+                        stop: check(&behavior(0, BehaviorAction::Halt)),
                     }
                 })
                 .collect(),
@@ -622,7 +622,7 @@ impl Panel {
                             asked.push(Command::Behavior {
                                 owner: owner.owner,
                                 behavior: status.behavior.unwrap_or(behavior),
-                                action: BehaviorAction::Stop,
+                                action: BehaviorAction::Halt,
                                 recipe: None,
                             });
                         }
@@ -686,8 +686,12 @@ fn run_text(description: &IoDescription, n: usize, status: &OwnerStatus) -> Stri
     match status.run {
         RunStatus::Idle => "—".to_owned(),
         RunStatus::Running => format!("{name}: Running"),
+        // Plain until step 11.10 draws them.
+        RunStatus::Held => format!("{name}: Held"),
+        RunStatus::Aborting => format!("{name}: Aborting"),
+        RunStatus::Aborted => format!("{name}: Aborted"),
         RunStatus::Succeeded => format!("{name}: Succeeded"),
-        RunStatus::Stopped => match status.stopped_by {
+        RunStatus::Halted => match status.halted_by {
             Some(cause) => format!("{name}: Stopped ({})", cause.text()),
             None => format!("{name}: Stopped"),
         },
@@ -2074,7 +2078,7 @@ mod tests {
         settle(&mut h, |s| bench_status(s).run == RunStatus::Running);
         state_label(&h, "cycling");
         button(&h, "Stop behavior").click();
-        settle(&mut h, |s| bench_status(s).run == RunStatus::Stopped);
+        settle(&mut h, |s| bench_status(s).run == RunStatus::Halted);
         h.get_by_label("cycle: Stopped (stop)");
 
         h.get_by_label("Manual mode").click();

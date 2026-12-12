@@ -1,6 +1,6 @@
 # Goal 11 — Abort, hold, and retry
 
-Status: current; steps 11.1 to 11.6 done. Written 2026-12-11 (D115 to D124) from
+Status: current; steps 11.1 to 11.7 done. Written 2026-12-11 (D115 to D124) from
 four use cases the user described, and from the roadmap's notes on what
 Stop leaves running (2026-12-02, 2026-12-05) and on what a step's time
 counts (2026-12-02). The design was gone through with the user the same
@@ -576,9 +576,28 @@ and pin-out sheet (clean-room rule).
   above, with its node and key; the node limit counting `on_abort`.
   Every shipped file loads unchanged. Until step 11.10 the Behaviors
   tab draws an `on_abort` as a second tree beside the root.
-- [ ] **11.7 `vc-system` and the task:** abort, Held and Aborting, the
+- [x] **11.7 `vc-system` and the task:** abort, Held and Aborting, the
   routing of faults and trips, retry and its Reset, states, halt.
   *Check:* the system and cyclic-task tests.
+  *Result (2026-12-12):* `System::abort`, `retry`, and `halt`, and
+  `BehaviorAction::Abort`, `Retry`, and `Halt` in the cyclic task; the run
+  statuses, causes, refusals, and events of the design in `vc-api`
+  (Stopped renamed Halted). The choices left open are in D116, D117,
+  D118, and D122: Held from the catch, Retry refused only for trips of
+  the run (kept by the system, since `on_hold`'s command clears a
+  device's tripped bits), the child starting the tick after its Reset.
+  The tool only halts on an Abort until step 11.8; Abort and Retry share
+  Halt's registry id until 11.9; the log has plain entries for the new
+  events, and the screens plain words, until 11.9 and 11.10.
+  `crates/vc-system/tests/abort_hold.rs` (17 tests, on the valve bench,
+  now in `tests/common`): `on_abort` after an abort, a failure, a fault,
+  and a trip; one that fails going on past it; no `on_abort`; not
+  interruptible; a hold catching a failure, a fault, and a trip, waiting
+  with no timeout, retrying with Reset, refusing with none left, while
+  `on_hold` runs, and while a trip is lost; Halt, Manual. Five cyclic-task
+  tests in `crates/vc-rt/tests/systems.rs` on the two-system fixture,
+  the gate valve's trip among them, and a `no_alloc` case that aborts,
+  holds, and retries.
 - [ ] **11.8 The tool:** abort run and abort process.
   *Check:* the tool tests on `test-two-systems`.
 - [ ] **11.9 The gateway:** the registry ids, access, `run.abort` and
