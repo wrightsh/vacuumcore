@@ -799,9 +799,14 @@ impl OperatorApp {
                 let result = self.gateway.save_run_screen(&self.session, tab, screen);
                 self.run.saved(result);
             }
+            // The button says Stop until step 11.10; it aborts (D123).
             Some(crate::run::RunAsk::Stop { owner, behavior }) => {
-                if let Err(denial) = self.gateway.run_stop(&self.session, tab, owner, behavior) {
-                    self.notice = Some(format!("not stopped: {denial}"));
+                let action = vc_api::behavior::BehaviorAction::Abort;
+                let sent = self
+                    .gateway
+                    .run_act(&self.session, tab, owner, behavior, action);
+                if let Err(denial) = sent {
+                    self.notice = Some(format!("not aborted: {denial}"));
                 }
             }
             None => {}
@@ -3425,10 +3430,10 @@ mod tests {
         settle_within(&mut h, BEHAVIOR_WAIT, |a| {
             owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Halted
         });
-        h.get_by_label("pump_down Stopped");
+        h.get_by_label("pump_down Halted");
         h.get_by_label("Sequence sequence idle").click();
         steps(&mut h, 3);
-        h.get_by_label("Stopped: stop");
+        h.get_by_label("Halted: halt");
         // Manual mode stops nothing more and is always allowed.
         button(&h, "Manual mode").click();
         settle_within(&mut h, BEHAVIOR_WAIT, |a| {
@@ -4533,12 +4538,14 @@ mod tests {
             h.get_by_label_contains("Prepare: Running");
             // Shut down is the tool's too: busy.
             disabled_reason(&mut h, "Shut down", "Tool is running Prepare");
+            // It aborts (Goal 11): the tool waits for the chamber, which
+            // has no on_abort and is halted, then ends Aborted.
             button(&h, "Stop Prepare").click();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Halted
+                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Aborted
             });
             let record = h.state().gateway.records().back().unwrap().clone();
-            assert_eq!(record.command, Some(vc_api::registry::RUN_STOP));
+            assert_eq!(record.command, Some(vc_api::registry::RUN_ABORT));
             assert!(!is_disabled(&button(&h, "Prepare")));
         }
     }
@@ -4723,10 +4730,10 @@ mod tests {
                     .is_none()
             );
             h.get_by_label("45 s");
-            // Kept for the next run (D111).
+            // Kept for the next run (D111). The button aborts (Goal 11).
             button(&h, "Stop Run a recipe").click();
             settle_within(&mut h, BEHAVIOR_WAIT, |a| {
-                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Halted
+                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Aborted
             });
             assert!(
                 spin(&h, "Step time, step 2")

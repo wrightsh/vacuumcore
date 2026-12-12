@@ -14,12 +14,12 @@ use vc_api::local::{self, CoreEnd};
 use vc_api::{Command, CycleStats, Level};
 use vc_config::{
     Asked, BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, DEMO_RECIPES,
-    DEMO_RUN_SCREEN, ObjectKind, RecipeCell, RunScreen, parse_run_screen, resolve,
-    resolve_behaviors, resolve_devices,
+    DEMO_RUN_SCREEN, ObjectKind, RecipeCell, RunScreen, parse_behavior_file, parse_run_screen,
+    resolve, resolve_behaviors, resolve_devices,
 };
 use vc_gateway::{
-    Denial, EditError, Gateway, Library, NOT_ON_RUN_SCREEN, NOT_RUNNING, Policy, RecipeLibrary,
-    RecordResult, RunScreenFile, Session, Tab,
+    Denial, Edit, EditError, Gateway, Library, NOT_HELD, NOT_INTERRUPTIBLE, NOT_ON_RUN_SCREEN,
+    NOT_RUNNING, Policy, RecipeLibrary, RecordResult, RunScreenFile, Session, Tab,
 };
 use vc_io::{SimBackend, describe_tool};
 use vc_rt::CyclicTask;
@@ -188,16 +188,21 @@ impl Rig {
         started
     }
 
-    fn stop(&mut self, level: Level, name: &str) -> Result<u32, Denial> {
+    /// The Run tab's Abort or Retry of `name`.
+    fn act(&mut self, level: Level, name: &str, action: BehaviorAction) -> Result<u32, Denial> {
         let (owner, behavior) = self.behavior(name);
         let check = self
             .gateway
-            .check_run_stop(&as_level(level), owner, behavior);
-        let stopped = self
+            .check_run_act(&as_level(level), owner, behavior, action);
+        let sent = self
             .gateway
-            .run_stop(&as_level(level), Some(Tab::Run), owner, behavior);
-        assert_eq!(check, stopped.map(|_| ()), "check and stop agree");
-        stopped
+            .run_act(&as_level(level), Some(Tab::Run), owner, behavior, action);
+        assert_eq!(check, sent.map(|_| ()), "check and send agree");
+        sent
+    }
+
+    fn stop(&mut self, level: Level, name: &str) -> Result<u32, Denial> {
+        self.act(level, name, BehaviorAction::Abort)
     }
 
     fn run(&self, owner: &str) -> RunStatus {
@@ -348,7 +353,7 @@ fn a_system_behavior_needs_its_system_in_behavior() {
 }
 
 #[test]
-fn run_stop_stops_the_running_behavior_on_the_screen() {
+fn run_abort_aborts_the_running_behavior_on_the_screen() {
     let mut r = rig("stop", "");
     assert_eq!(
         r.stop(Level::Operator, "tool.prepare"),
@@ -357,7 +362,7 @@ fn run_stop_stops_the_running_behavior_on_the_screen() {
     r.start(Level::Operator, "tool.prepare", None, &[]).unwrap();
     r.cycles(2);
     assert_eq!(r.run("tool"), RunStatus::Running);
-    // Another behavior's button is no Stop for this one.
+    // Another behavior's button is no Abort for this one.
     assert_eq!(
         r.stop(Level::Operator, "tool.shut_down"),
         Err(Denial::Refused(NOT_RUNNING))
@@ -368,17 +373,23 @@ fn run_stop_stops_the_running_behavior_on_the_screen() {
     );
     r.stop(Level::Operator, "tool.prepare").unwrap();
     r.cycles(2);
-    assert_eq!(r.run("tool"), RunStatus::Halted);
+    // The tool waited for the chamber's pump down, which has no on_abort
+    // and is halted (Goal 11).
+    assert_eq!(r.run("tool"), RunStatus::Aborted);
+    assert_eq!(
+        r.stop(Level::Operator, "tool.prepare"),
+        Err(Denial::Refused(NOT_RUNNING))
+    );
     let log = r.log();
     assert!(
         log.iter()
-            .any(|l| l["command"] == "run.stop" && l["result"] == "applied"),
+            .any(|l| l["command"] == "run.abort" && l["result"] == "applied"),
         "{log:?}"
     );
 }
 
 #[test]
-fn a_stop_of_a_behavior_off_the_screen_is_refused() {
+fn an_abort_of_a_behavior_off_the_screen_is_refused() {
     let mut r = rig("stop-off", "");
     let (owner, behavior) = r.behavior("chamber.vent");
     r.gateway
@@ -702,4 +713,111 @@ fn the_bench_screen_matches_the_bench_tool() {
         Err(Denial::Mode(_))
     ));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Abort and retry on the Run tab (Goal 11 step 11.9, D123).
+
+impl Rig {
+    /// Replace the tool's behavior that the file's one behavior names.
+    fn save_tool(&mut self, file: &str) {
+        let behavior = parse_behavior_file(file).unwrap().behaviors.remove(0);
+        let states = self.gateway.description().owners[0].states.clone();
+        let edit = Edit::Save {
+            states,
+            behavior: Box::new(behavior),
+        };
+        self.gateway
+            .edit_behavior(&as_level(Level::Admin), None, "tool", edit)
+            .unwrap();
+        self.cycles(2);
+    }
+}
+
+#[test]
+fn run_retry_and_run_abort_answer_a_hold_on_the_screen() {
+    let mut r = rig("retry", "");
+    r.save_tool(
+        r#"{ "behaviors": [ { "name": "prepare", "title": "Prepare",
+          "root": { "kind": "hold", "max_retries": 1,
+            "child": { "kind": "failure" }, "on_hold": { "kind": "success" } },
+          "on_abort": { "kind": "success" } } ] }"#,
+    );
+    let retry = BehaviorAction::Retry;
+    assert_eq!(
+        r.act(Level::Operator, "tool.prepare", retry),
+        Err(Denial::Refused(NOT_RUNNING))
+    );
+    r.start(Level::Operator, "tool.prepare", None, &[]).unwrap();
+    r.cycles(3);
+    assert_eq!(r.run("tool"), RunStatus::Held);
+    assert_eq!(
+        r.act(Level::Viewer, "tool.prepare", retry),
+        Err(Denial::Level(Level::Operator))
+    );
+    r.act(Level::Operator, "tool.prepare", retry).unwrap();
+    r.cycles(3);
+    assert_eq!(r.run("tool"), RunStatus::Held);
+    assert_eq!(
+        r.act(Level::Operator, "tool.prepare", retry),
+        Err(Denial::Refused("no retries left"))
+    );
+    r.act(Level::Operator, "tool.prepare", BehaviorAction::Abort)
+        .unwrap();
+    r.cycles(3);
+    assert_eq!(r.run("tool"), RunStatus::Aborted);
+    assert_eq!(
+        r.act(Level::Operator, "tool.prepare", retry),
+        Err(Denial::Refused(NOT_RUNNING))
+    );
+    let log = r.log();
+    for id in ["run.retry", "run.abort"] {
+        assert!(
+            log.iter()
+                .any(|l| l["command"] == id && l["result"] == "applied"),
+            "{id}: {log:?}"
+        );
+    }
+}
+
+#[test]
+fn an_abort_of_a_behavior_that_cannot_be_interrupted_is_refused() {
+    let mut r = rig("fixed", "");
+    r.save_tool(
+        r#"{ "behaviors": [ { "name": "prepare", "title": "Prepare",
+          "interruptible": false, "root": { "kind": "wait", "ms": 600000 } } ] }"#,
+    );
+    r.start(Level::Operator, "tool.prepare", None, &[]).unwrap();
+    r.cycles(2);
+    assert_eq!(
+        r.act(Level::Operator, "tool.prepare", BehaviorAction::Abort),
+        Err(Denial::Refused(NOT_INTERRUPTIBLE))
+    );
+    // Nothing is held, so nothing is retried.
+    let (owner, behavior) = r.behavior("tool.prepare");
+    let retry = Command::Behavior {
+        owner,
+        behavior,
+        action: BehaviorAction::Retry,
+        recipe: None,
+    };
+    assert_eq!(
+        r.gateway.check(&as_level(Level::Admin), None, &retry),
+        Err(Denial::Refused(NOT_HELD))
+    );
+    // Halt is not refused, and is no Run tab command.
+    let halt = Command::Behavior {
+        owner,
+        behavior,
+        action: BehaviorAction::Halt,
+        recipe: None,
+    };
+    assert_eq!(
+        r.gateway.check(&as_level(Level::Operator), None, &halt),
+        Err(Denial::Level(Level::Service))
+    );
+    r.gateway
+        .submit(&as_level(Level::Service), None, halt)
+        .unwrap();
+    r.cycles(2);
+    assert_eq!(r.run("tool"), RunStatus::Halted);
 }

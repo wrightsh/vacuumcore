@@ -110,7 +110,8 @@ pub enum Body {
     },
     /// Something a behavior did, as the cyclic task reported it (Goal 7).
     Behavior {
-        /// `started`, `succeeded`, `failed`, `stopped`, `command`,
+        /// `started`, `succeeded`, `failed`, `halted`, `aborting`,
+        /// `aborted`, `abort_failed`, `held`, `retried`, `command`,
         /// `state`, or `mode`.
         event: &'static str,
         /// The owner; for `command`, the device.
@@ -127,9 +128,18 @@ pub enum Body {
         /// The state or the mode it went to, why it failed, or who
         /// started it when that was the tool.
         detail: Option<String>,
-        /// For `stopped`: `stop`, `manual`, `all off`, `bus lost`,
-        /// `parent`.
+        /// For `halted`: `halt`, `abort with no on_abort`, `manual`,
+        /// `all off`, `bus lost`, `parent`. For `aborting`: `abort`,
+        /// `tool aborted`, `failure`, `device fault`, `trip`.
         cause: Option<&'static str>,
+        /// For `held`: the recipe step running, from 1, and the time its
+        /// counting `wait` had counted (Goal 11).
+        step: Option<u16>,
+        counted_ms: Option<u64>,
+        /// For `held`: the retries left; for `retried`, this retry and
+        /// the most there can be.
+        retries_left: Option<u8>,
+        retry: Option<(u8, u8)>,
         /// The session that started the behavior; for one the tool
         /// started, the one that started the tool's.
         user: Option<String>,
@@ -389,6 +399,10 @@ impl Entry {
                 result,
                 detail,
                 cause,
+                step,
+                counted_ms,
+                retries_left,
+                retry,
                 user,
                 cycle,
             } => {
@@ -414,6 +428,19 @@ impl Entry {
                 }
                 if let Some(cause) = cause {
                     put("cause", json!(cause));
+                }
+                if let Some(step) = step {
+                    put("step", json!(step));
+                }
+                if let Some(ms) = counted_ms {
+                    put("counted_ms", json!(ms));
+                }
+                if let Some(left) = retries_left {
+                    put("retries_left", json!(left));
+                }
+                if let Some((n, of)) = retry {
+                    put("retry", json!(n));
+                    put("max_retries", json!(of));
                 }
                 if let Some(user) = user {
                     put("user", json!(user));

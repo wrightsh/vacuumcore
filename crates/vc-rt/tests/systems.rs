@@ -2878,6 +2878,8 @@ fn a_trip_is_held_and_retry_waits_for_its_conditions() {
         })
     );
     r.settle(GATE, ValveState::Closed);
+    // The snapshot names the trip, for the gateway and the screens.
+    assert_eq!(r.owner("chamber").retry_blocked, Some((r.id(GATE), 0)));
     assert_eq!(
         r.act("chamber", BehaviorAction::Retry),
         Rejected(RejectReason::TripLost)
@@ -2885,7 +2887,9 @@ fn a_trip_is_held_and_retry_waits_for_its_conditions() {
 
     // The pressure is back: the retry is taken, the first of three.
     r.force(GAUGE, Some(gauge_raw(3.0)));
-    r.steps(2);
+    // The snapshot's is from the tick, a cycle behind the device loop.
+    r.steps(3);
+    assert_eq!(r.owner("chamber").retry_blocked, None);
     assert_eq!(r.act("chamber", BehaviorAction::Retry), Applied);
     r.settle(GATE, ValveState::Open);
     assert_eq!(r.owner("chamber").run, RunStatus::Running);

@@ -206,6 +206,9 @@ pub struct System {
     /// A Retry was answered this cycle: the child starts again on the next
     /// tick, after the devices have taken their Reset.
     retrying: bool,
+    /// While Held, a trip of the run whose conditions are still lost, as
+    /// of the last tick: for the screens and the gateway.
+    retry_blocked: Option<(DeviceId, u8)>,
     /// A `run` node of the tool started the behavior that is running, or
     /// that ran last.
     from_tool: bool,
@@ -248,6 +251,7 @@ impl System {
             abort_failure: None,
             held: None,
             retrying: false,
+            retry_blocked: None,
             from_tool: false,
             tool_run: RunStatus::Idle,
             run: Box::new(Run::new()),
@@ -505,12 +509,7 @@ impl System {
         if self.status != RunStatus::Held {
             return Err(RejectReason::NotHeld);
         }
-        let lost = self
-            .devices
-            .iter()
-            .zip(self.run_trips.iter())
-            .any(|(d, trips)| devices.trip_lost(*d) & trips != 0);
-        if lost {
+        if self.lost_trip(devices).is_some() {
             return Err(RejectReason::TripLost);
         }
         let behavior = self
@@ -554,6 +553,19 @@ impl System {
             });
         }
         Ok(())
+    }
+
+    /// The first trip of the run whose conditions are lost now, as its
+    /// device and its place among the device's interlocks.
+    fn lost_trip(&self, devices: &impl Devices) -> Option<(DeviceId, u8)> {
+        self.devices
+            .iter()
+            .zip(self.run_trips.iter())
+            .find_map(|(d, trips)| {
+                let lost = devices.trip_lost(*d) & trips;
+                // At most 16 interlocks, so it fits.
+                (lost != 0).then(|| (*d, lost.trailing_zeros() as u8))
+            })
     }
 
     /// All off, or a lost bus: any behavior is halted, the system goes to
@@ -723,6 +735,10 @@ impl System {
                 }
             }
         }
+        self.retry_blocked = match self.status {
+            RunStatus::Held => self.lost_trip(devices),
+            _ => None,
+        };
         if !self.is_running() {
             return;
         }
@@ -836,6 +852,8 @@ impl System {
         status.aborted_by = self.aborted_by;
         status.abort_failure = self.abort_failure;
         status.held = self.held;
+        status.retry_blocked = self.retry_blocked;
+        status.from_tool = self.from_tool;
         status.recipe = self.run_recipe;
         status.step = self.step;
         status.steps = self.steps;

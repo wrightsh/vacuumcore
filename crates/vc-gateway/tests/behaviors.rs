@@ -484,22 +484,22 @@ fn what_the_tool_starts_is_logged_as_its_starters() {
     assert_eq!(started[1]["detail"], "by the tool");
     assert_eq!(started[1]["user"], "admin");
 
-    // Stopping the tool stops the chamber's with the cause `parent`.
+    // Halting the tool halts the chamber's with the cause `parent`.
     let stop = r.stop("tool");
     r.send(stop);
-    let stopped = r.events("stopped");
+    let stopped = r.events("halted");
     let cause = |behavior: &str| {
         let entry = stopped.iter().find(|l| l["behavior"] == behavior).unwrap();
         entry["cause"].as_str().unwrap().to_owned()
     };
-    assert_eq!(cause("tool.prepare"), "stop");
+    assert_eq!(cause("tool.prepare"), "halt");
     assert_eq!(cause("chamber.pump_down"), "parent");
 
     // All off: each system's mode change is the task's to report.
     let start = r.start("chamber", "pump_down");
     r.send(start);
     r.send(Command::AllOff);
-    let stopped = r.events("stopped");
+    let stopped = r.events("halted");
     assert_eq!(stopped.last().unwrap()["cause"], "all off");
     let modes = r.events("mode");
     let manual: Vec<&Value> = modes.iter().filter(|l| l["detail"] == "manual").collect();
@@ -893,4 +893,114 @@ fn a_draft_is_checked_against_every_owner_with_the_node_named() {
     // Nothing was written.
     assert!(!r.dir.join("gasbox.json").exists());
     assert!(library.check("nobody", &file).unwrap_err().owner.is_none());
+}
+
+// Abort, hold, and retry in the log (Goal 11 step 11.9).
+
+/// A gas box behavior that holds at once and closes the argon valve when
+/// it is aborted.
+const HOLDING: &str = r#"{ "behaviors": [ {
+  "name": "holding", "title": "Holding",
+  "root": { "kind": "hold", "title": "Hold", "max_retries": 2,
+    "child": { "kind": "failure", "title": "Fails" },
+    "on_hold": { "kind": "command", "title": "Close O2",
+      "commands": [ { "device": "v_o2", "command": "valve.close", "until": "closed" } ] } },
+  "on_abort": { "kind": "command", "title": "Close Ar",
+    "commands": [ { "device": "v_ar", "command": "valve.close", "until": "closed" } ] } } ] }"#;
+
+#[test]
+fn a_hold_a_retry_and_an_abort_are_logged_with_who_asked() {
+    let mut r = rig("hold-log", "");
+    r.gateway
+        .edit_behavior(&admin(), None, "gasbox", save(HOLDING))
+        .unwrap();
+    r.cycles(2);
+    r.behavior_mode();
+    let start = r.start("gasbox", "holding");
+    r.send(start);
+    r.cycles(5);
+    assert_eq!(r.run("gasbox"), RunStatus::Held);
+
+    let act = |r: &Rig, action| Command::Behavior {
+        owner: r.owner("gasbox").1,
+        behavior: BehaviorId(0),
+        action,
+        recipe: None,
+    };
+    let retry = act(&r, BehaviorAction::Retry);
+    r.gateway
+        .submit(&service(), Some(Tab::Behaviors), retry)
+        .unwrap();
+    r.cycles(5);
+    assert_eq!(r.run("gasbox"), RunStatus::Held);
+    let abort = act(&r, BehaviorAction::Abort);
+    r.gateway
+        .submit(&service(), Some(Tab::Behaviors), abort)
+        .unwrap();
+    for _ in 0..50 {
+        if r.run("gasbox") == RunStatus::Aborted {
+            break;
+        }
+        r.cycles(1);
+    }
+    assert_eq!(r.run("gasbox"), RunStatus::Aborted);
+
+    let held = r.events("held");
+    assert_eq!(held.len(), 2);
+    assert_eq!(held[0]["behavior"], "gasbox.holding");
+    assert_eq!(held[0]["node"], "Fails");
+    assert_eq!(held[0]["retries_left"], 2);
+    assert_eq!(held[1]["retries_left"], 1);
+    assert_eq!(held[0]["counted_ms"], 0);
+    assert!(held[0].get("step").is_none(), "no recipe");
+    let retried = r.events("retried");
+    assert_eq!(retried.len(), 1);
+    assert_eq!(
+        (&retried[0]["retry"], &retried[0]["max_retries"]),
+        (&1.into(), &2.into())
+    );
+    assert_eq!(retried[0]["node"], "Hold");
+    let aborting = r.events("aborting");
+    assert_eq!(aborting.len(), 1);
+    assert_eq!(aborting[0]["cause"], "abort");
+    assert_eq!(aborting[0]["user"], "service");
+    assert_eq!(r.events("aborted").len(), 1);
+
+    // The requests, under their own ids, with who sent them.
+    let log = r.log();
+    for id in ["behavior.retry", "behavior.abort"] {
+        let request = log
+            .iter()
+            .find(|l| l["command"] == id)
+            .unwrap_or_else(|| panic!("no {id} in {log:?}"));
+        assert_eq!(request["user"], "service");
+        assert_eq!(request["result"], "applied");
+    }
+}
+
+#[test]
+fn a_failed_on_abort_is_logged_with_where() {
+    // The root fails with no hold, so on_abort runs; its node times out
+    // long before the valve could open.
+    let text = r#"{ "behaviors": [ {
+      "name": "failing", "root": { "kind": "failure", "title": "Fails" },
+      "on_abort": { "kind": "command", "title": "Bad",
+        "commands": [ { "device": "v_ar", "command": "valve.open", "until": "open" } ],
+        "timeout_ms": 20 } } ] }"#;
+    let mut r = rig("abort-failed-log", "");
+    r.gateway
+        .edit_behavior(&admin(), None, "gasbox", save(text))
+        .unwrap();
+    r.cycles(2);
+    r.behavior_mode();
+    let start = r.start("gasbox", "failing");
+    r.send(start);
+    r.cycles(20);
+    assert_eq!(r.run("gasbox"), RunStatus::Failed);
+    let aborting = r.events("aborting");
+    assert_eq!(aborting[0]["cause"], "failure");
+    assert_eq!(aborting[0]["node"], "Fails");
+    let failed = r.events("abort_failed");
+    assert_eq!(failed.len(), 1, "{:?}", r.log());
+    assert_eq!(failed[0]["node"], "Bad");
 }

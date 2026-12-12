@@ -1373,7 +1373,7 @@ fn run_text(run: RunStatus) -> &'static str {
         RunStatus::Succeeded => "Succeeded",
         RunStatus::Failed => "Failed",
         RunStatus::Aborted => "Aborted",
-        RunStatus::Halted => "Stopped",
+        RunStatus::Halted => "Halted",
     }
 }
 
@@ -1988,7 +1988,7 @@ fn node_panel(
         && n == 0
         && let Some(cause) = status.halted_by
     {
-        ui.label(format!("Stopped: {}", cause.text()));
+        ui.label(format!("Halted: {}", cause.text()));
     }
 }
 

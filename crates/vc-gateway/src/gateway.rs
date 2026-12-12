@@ -8,7 +8,7 @@ use vc_api::behavior::{
 use vc_api::local::ClientEnd;
 use vc_api::registry::{
     BEHAVIOR_DELETE, BEHAVIOR_SAVE, BEHAVIOR_START, INTERLOCK_OVERRIDE, INTERLOCK_RELEASE,
-    RECIPE_DELETE, RECIPE_SAVE, RUN_SCREEN_SAVE, RUN_START, RUN_STOP,
+    RECIPE_DELETE, RECIPE_SAVE, RUN_ABORT, RUN_RETRY, RUN_SCREEN_SAVE, RUN_START,
 };
 use vc_api::{
     Command, CommandId, CommandResult, DeviceCommand, DeviceId, InterlockAction, IoDescription,
@@ -37,12 +37,20 @@ pub const NO_OUTCOME_CYCLES: u64 = 100;
 /// started by its name, through [`Gateway::start_recipe`].
 pub const RECIPE_BY_NAME: &str = "start a recipe by its name";
 
-/// Why `run.start` or `run.stop` is refused for what the Admin has not
-/// put on the run screen (D109).
+/// Why `run.start`, `run.abort`, or `run.retry` is refused for what the
+/// Admin has not put on the run screen (D109).
 pub const NOT_ON_RUN_SCREEN: &str = "not on the run screen";
 
-/// Why `run.stop` is refused for a behavior that is not the one running.
+/// Why `run.abort` is refused for a behavior that is not the one running
+/// or held.
 pub const NOT_RUNNING: &str = "not running";
+
+/// Why an abort is refused while a behavior marked `"interruptible":
+/// false` runs, or while the tool runs one (D122).
+pub const NOT_INTERRUPTIBLE: &str = "cannot be interrupted";
+
+/// Why a retry is refused when nothing is held.
+pub const NOT_HELD: &str = "not held";
 
 /// The refusal of a change to a behavior that is running.
 const BEHAVIOR_RUNNING: &str = "the behavior is running";
@@ -646,38 +654,41 @@ impl Gateway {
         }
     }
 
-    /// Whether [`Gateway::run_stop`] would stop `behavior` now.
-    pub fn check_run_stop(
+    /// Whether [`Gateway::run_act`] would abort or retry `behavior` now.
+    pub fn check_run_act(
         &self,
         session: &Session,
         owner: Owner,
         behavior: BehaviorId,
+        action: BehaviorAction,
     ) -> Result<(), Denial> {
         let command = Command::Behavior {
             owner,
             behavior,
-            action: BehaviorAction::Halt,
+            action,
             recipe: None,
         };
         self.decide_as(session, &command, true, Some(None))
             .map(|_| ())
     }
 
-    /// The Stop of a running behavior's button on the Run tab (D110):
-    /// Goal 7's Stop of its owner, for a behavior that is on the saved
-    /// run screen and is the one running. Recorded and logged as
-    /// `run.stop`.
-    pub fn run_stop(
+    /// The Abort or Retry of a behavior's button on the Run tab (D110,
+    /// D123): the owner's Abort or Retry, for a behavior that is on the
+    /// saved run screen and is the one running, or held. Recorded and
+    /// logged as `run.abort` or `run.retry`. There is no Halt here: Halt
+    /// is the Behaviors tab's, at Service.
+    pub fn run_act(
         &mut self,
         session: &Session,
         tab: Option<Tab>,
         owner: Owner,
         behavior: BehaviorId,
+        action: BehaviorAction,
     ) -> Result<u32, Denial> {
         let command = Command::Behavior {
             owner,
             behavior,
-            action: BehaviorAction::Halt,
+            action,
             recipe: None,
         };
         self.send_as(session, tab, command, None, Some(None))
@@ -715,9 +726,10 @@ impl Gateway {
         Some(format!("{}.{}", o.name, b.name))
     }
 
-    /// An object on the saved run screen opens this to `run.start` or
-    /// `run.stop` (D109): for a start, a behavior button, a recipe button
-    /// on `recipe`, or a recipe selector; for a stop, any of the three.
+    /// An object on the saved run screen opens this to `run.start`,
+    /// `run.abort`, or `run.retry` (D109): for a start, a behavior button,
+    /// a recipe button on `recipe`, or a recipe selector; for an abort or
+    /// a retry, any of the three.
     fn on_run_screen(
         &self,
         owner: Owner,
@@ -735,7 +747,7 @@ impl Gateway {
             .objects
             .iter()
             .any(|o| match (&o.kind, action, recipe) {
-                (kind, BehaviorAction::Halt, _) => {
+                (kind, BehaviorAction::Abort | BehaviorAction::Retry, _) => {
                     kind.button().is_some_and(|b| b.behavior == name)
                 }
                 (ObjectKind::Button(b), BehaviorAction::Start, None) => b.behavior == name,
@@ -1758,6 +1770,10 @@ impl Gateway {
             result: None,
             detail: None,
             cause: None,
+            step: None,
+            counted_ms: None,
+            retries_left: None,
+            retry: None,
             user,
             cycle: e.cycle,
         };
@@ -1771,6 +1787,10 @@ impl Gateway {
             result,
             detail,
             cause,
+            step,
+            counted_ms,
+            retries_left,
+            retry,
             user,
             ..
         } = &mut body
@@ -1815,7 +1835,7 @@ impl Gateway {
                     behavior: b,
                     cause: why,
                 } => {
-                    *event = "stopped";
+                    *event = "halted";
                     *behavior = Some(behavior_name(b));
                     *cause = Some(why.text());
                 }
@@ -1847,7 +1867,6 @@ impl Gateway {
                 }
                 // Logged above.
                 EventKind::Trip { .. } => {}
-                // Plain entries until step 11.9 settles their fields.
                 EventKind::Aborting {
                     behavior: b,
                     cause: why,
@@ -1856,6 +1875,7 @@ impl Gateway {
                     *event = "aborting";
                     *behavior = Some(behavior_name(b));
                     *cause = Some(why.text());
+                    // For a failure, a fault, or a trip: what, and where.
                     if let Some(Failure { node: at, reason }) = failure {
                         *node = node_title(b, at);
                         *detail = Some(crate::log::failure_text(description, reason));
@@ -1875,28 +1895,30 @@ impl Gateway {
                     *detail = Some(crate::log::failure_text(description, reason));
                 }
                 EventKind::Held {
-                    behavior: b, held, ..
+                    behavior: b,
+                    held,
+                    step: at_step,
                 } => {
+                    // Where the child failed, and why; a fault or a trip
+                    // is at the `hold` node.
                     *event = "held";
                     *behavior = Some(behavior_name(b));
                     *node = node_title(b, held.failure.node);
-                    *detail = Some(format!(
-                        "{}; {} of {} retries left",
-                        crate::log::failure_text(description, held.failure.reason),
-                        held.retries_left,
-                        held.max_retries
-                    ));
+                    *detail = Some(crate::log::failure_text(description, held.failure.reason));
+                    *step = at_step.map(|s| u16::from(s) + 1);
+                    *counted_ms = Some(held.counted.as_nanos() / 1_000_000);
+                    *retries_left = Some(held.retries_left);
                 }
                 EventKind::Retried {
                     behavior: b,
                     node: at,
-                    retry,
+                    retry: n,
                     max_retries,
                 } => {
                     *event = "retried";
                     *behavior = Some(behavior_name(b));
                     *node = node_title(b, at);
-                    *detail = Some(format!("{retry} of {max_retries}"));
+                    *retry = Some((n, max_retries));
                 }
             }
         }
@@ -2001,8 +2023,8 @@ impl Gateway {
         self.send_as(session, tab, command, cause, None)
     }
 
-    /// [`Gateway::send`]; with `screen`, as `run.start` or `run.stop`
-    /// (see [`Gateway::decide_as`]).
+    /// [`Gateway::send`]; with `screen`, as `run.start`, `run.abort`, or
+    /// `run.retry` (see [`Gateway::decide_as`]).
     fn send_as(
         &mut self,
         session: &Session,
@@ -2080,25 +2102,24 @@ impl Gateway {
         self.decide_as(session, command, level, None)
     }
 
-    /// `run.start` for a start and `run.stop` for a stop.
+    /// The Run tab's id of a behavior command; none for a Halt.
     fn run_id(command: &Command) -> Option<CommandId> {
         match command {
-            Command::Behavior {
-                action: BehaviorAction::Start,
-                ..
-            } => Some(RUN_START),
-            Command::Behavior {
-                action: BehaviorAction::Halt,
-                ..
-            } => Some(RUN_STOP),
+            Command::Behavior { action, .. } => match action {
+                BehaviorAction::Start => Some(RUN_START),
+                BehaviorAction::Abort => Some(RUN_ABORT),
+                BehaviorAction::Retry => Some(RUN_RETRY),
+                BehaviorAction::Halt => None,
+            },
             _ => None,
         }
     }
 
     /// [`Gateway::decide`]. With `screen`, a behavior command is decided
-    /// as `run.start` or `run.stop` (Goal 10, D109): at that command's
-    /// level, and only for what is on the saved run screen, a start with
-    /// the recipe `screen` names. A stop is only of the behavior running.
+    /// as `run.start`, `run.abort`, or `run.retry` (Goal 10, D109): at
+    /// that command's level, and only for what is on the saved run screen,
+    /// a start with the recipe `screen` names. An abort or a retry is only
+    /// of the behavior running or held.
     fn decide_as(
         &self,
         session: &Session,
@@ -2149,11 +2170,11 @@ impl Gateway {
             if !self.on_run_screen(*owner, *behavior, *action, recipe) {
                 return Err(Denial::Refused(NOT_ON_RUN_SCREEN));
             }
-            if *action == BehaviorAction::Halt {
+            if *action != BehaviorAction::Start {
                 let running = description
                     .owner(*owner)
                     .and_then(|(n, _)| self.snapshot.owners.get(n))
-                    .is_some_and(|s| s.run == RunStatus::Running && s.behavior == Some(*behavior));
+                    .is_some_and(|s| s.run.is_active() && s.behavior == Some(*behavior));
                 if !running {
                     return Err(Denial::Refused(NOT_RUNNING));
                 }
@@ -2252,15 +2273,95 @@ impl Gateway {
                 action: BehaviorAction::Halt,
                 ..
             } => {
-                let running = description
+                let active = description
                     .owner(owner)
                     .and_then(|(n, _)| self.snapshot.owners.get(n))
-                    .is_some_and(|s| s.run == RunStatus::Running);
-                if !running {
+                    .is_some_and(|s| s.run.is_active());
+                if !active {
                     return Err(Denial::Refused("no behavior is running"));
                 }
             }
+            Command::Behavior {
+                owner,
+                action: BehaviorAction::Abort,
+                ..
+            } => self.abort_allows(owner)?,
+            Command::Behavior {
+                owner,
+                action: BehaviorAction::Retry,
+                ..
+            } => self.retry_allows(owner)?,
             _ => {}
+        }
+        Ok(())
+    }
+
+    /// The status of `owner` and the description of the behavior it runs
+    /// or ran last.
+    fn running(
+        &self,
+        owner: Owner,
+    ) -> Option<(
+        &vc_api::behavior::OwnerStatus,
+        &vc_api::behavior::BehaviorDescription,
+    )> {
+        let (n, o) = self.description().owner(owner)?;
+        let status = self.snapshot.owners.get(n)?;
+        let behavior = o.behaviors.get(usize::from(status.behavior?.0))?;
+        Some((status, behavior))
+    }
+
+    /// An abort's checks, as the cyclic task makes them (D116, D122).
+    fn abort_allows(&self, owner: Owner) -> Result<(), Denial> {
+        let Some((status, behavior)) = self.running(owner) else {
+            return Err(Denial::Refused("no behavior is running"));
+        };
+        match status.run {
+            RunStatus::Aborting => Err(Denial::Refused("already aborting")),
+            RunStatus::Held => Ok(()),
+            RunStatus::Running => {
+                // The tool's abort is refused while a system behavior it
+                // started cannot be interrupted.
+                let child = |o: &vc_api::behavior::OwnerDescription| {
+                    o.owner != Owner::Tool
+                        && self.running(o.owner).is_some_and(|(s, b)| {
+                            s.from_tool && s.run == RunStatus::Running && !b.interruptible
+                        })
+                };
+                let fixed = !behavior.interruptible
+                    || (owner == Owner::Tool && self.description().owners.iter().any(child));
+                if fixed {
+                    Err(Denial::Refused(NOT_INTERRUPTIBLE))
+                } else {
+                    Ok(())
+                }
+            }
+            _ => Err(Denial::Refused("no behavior is running")),
+        }
+    }
+
+    /// A retry's checks, as the cyclic task makes them (D117, D118).
+    fn retry_allows(&self, owner: Owner) -> Result<(), Denial> {
+        let held = self
+            .running(owner)
+            .filter(|(s, _)| s.run == RunStatus::Held)
+            .and_then(|(s, _)| s.held.map(|h| (h, s.retry_blocked)));
+        let Some((held, blocked)) = held else {
+            return Err(Denial::Refused(NOT_HELD));
+        };
+        if !held.waiting {
+            return Err(Denial::Refused("still bringing to rest"));
+        }
+        if held.retries_left == 0 {
+            return Err(Denial::Refused("no retries left"));
+        }
+        if let Some((device, k)) = blocked {
+            let reason = self
+                .reasons
+                .get(device.index())
+                .and_then(|r| r.get(usize::from(k)).copied())
+                .unwrap_or("a trip's conditions are still lost");
+            return Err(Denial::Interlocked(reason));
         }
         Ok(())
     }

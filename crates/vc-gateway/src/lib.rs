@@ -25,8 +25,9 @@ mod users;
 
 pub use access::{AccessError, ownership_problem};
 pub use gateway::{
-    AskedRun, Denial, Edit, EditError, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, NOT_ON_RUN_SCREEN,
-    NOT_RUNNING, RECIPE_BY_NAME, RecipeEdit, RecipeRun, Record, RecordResult,
+    AskedRun, Denial, Edit, EditError, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, NOT_HELD,
+    NOT_INTERRUPTIBLE, NOT_ON_RUN_SCREEN, NOT_RUNNING, RECIPE_BY_NAME, RecipeEdit, RecipeRun,
+    Record, RecordResult,
 };
 pub use library::{DraftProblem, Library};
 pub use log::{CommandLog, SessionEvent};
