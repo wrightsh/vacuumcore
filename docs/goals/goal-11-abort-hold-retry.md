@@ -1,6 +1,6 @@
 # Goal 11 — Abort, hold, and retry
 
-Status: current; steps 11.1 to 11.4 done. Written 2026-12-11 (D115 to D124) from
+Status: current; steps 11.1 to 11.5 done. Written 2026-12-11 (D115 to D124) from
 four use cases the user described, and from the roadmap's notes on what
 Stop leaves running (2026-12-02, 2026-12-05) and on what a step's time
 counts (2026-12-02). The design was gone through with the user the same
@@ -544,8 +544,21 @@ and pin-out sheet (clean-room rule).
   checked it on the demo the same day: refused before pumping down,
   tripped by stopping the turbo or closing the gate valve, and nothing
   back on by itself.
-- [ ] **11.5 `vc-bt`:** `all`, `hold`, the counting `wait`.
+- [x] **11.5 `vc-bt`:** `all`, `hold`, the counting `wait`.
   *Check:* the engine's tests, `no_alloc` included.
+  *Result (2026-12-11):* `Spec::All`, `Spec::Hold`, and
+  `Spec::WaitWhile`, with `Run::catch` (a fault or trip handed to the
+  running `hold`), `Run::held`, `Run::retry`, and `Run::waited`; the
+  engine's choices are in D118 and D119. `crates/vc-bt/tests/hold.rs`
+  (21 tests): `all` going on past a failure; a `hold` catching a
+  failure and a fault, waiting with no timeout, retrying from the
+  child's start, counting retries over the run across the steps of a
+  recipe, refusing with none left or while `on_hold` runs, and failing
+  the whole run when `on_hold` fails; a counting wait counting only
+  while its conditions hold, failing after its grace, keeping its count
+  across a retry, and starting from zero each step. `no_alloc` covers
+  catching, holding, retrying, and the counting wait. The Behaviors tab
+  labels the new nodes plainly until step 11.10.
 - [ ] **11.6 Behavior files:** `on_abort`, the owner's default, `hold`,
   `while`, `grace_ms`, `interruptible`; checks; compiling.
   *Check:* the behavior-file tests; every shipped file still loads.

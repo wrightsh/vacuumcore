@@ -1503,12 +1503,20 @@ fn node_text(description: &IoDescription, behavior: &BehaviorDescription, n: usi
         Kind::Sequence => ("sequence", "Sequence", Vec::new()),
         Kind::Selector => ("selector", "Selector", Vec::new()),
         Kind::Parallel => ("parallel", "Parallel", Vec::new()),
+        Kind::All => ("all", "All", Vec::new()),
+        Kind::Hold { max_retries } => {
+            ("hold", "Hold", vec![format!("up to {max_retries} retries")])
+        }
         Kind::Repeat { .. } => ("repeat", "Repeat", Vec::new()),
         Kind::Invert => ("invert", "Invert", Vec::new()),
         Kind::Steps => ("steps", "Steps", Vec::new()),
         Kind::Success => ("success", "Success", Vec::new()),
         Kind::Failure => ("failure", "Failure", Vec::new()),
         Kind::Wait(_) => ("wait", "Wait", Vec::new()),
+        Kind::WaitWhile { .. } => {
+            let lines = conditions(tree).into_iter().map(|c| format!("while {c}"));
+            ("wait", "Wait", lines.collect())
+        }
         Kind::Check { .. } => ("check", "Check", conditions(tree)),
         Kind::WaitUntil { timeout, .. } => {
             let mut lines = conditions(tree);
@@ -1906,7 +1914,7 @@ fn node_panel(
 
     // Elapsed, against its timeout if it has one.
     let limit = match info.kind {
-        Kind::Wait(d) => Some(d),
+        Kind::Wait(d) | Kind::WaitWhile { time: d, .. } => Some(d),
         Kind::WaitUntil { timeout, .. } => timeout,
         Kind::Leaf(Leaf::Command { timeout, .. }) => timeout,
         _ => None,
