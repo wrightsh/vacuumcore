@@ -84,6 +84,47 @@ pub trait Leaves<L, C> {
     fn step(&mut self, _step: u8) {}
 }
 
+/// What [`Run::catch`] did with a fault the caller handed it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Caught {
+    /// A `hold` node's child was running: it is halted, and the node runs
+    /// its `on_hold` from the next tick.
+    Holding(NodeId),
+    /// A `hold` node is already running its `on_hold` or waiting: nothing
+    /// changes.
+    AlreadyHeld(NodeId),
+    /// No `hold` node is running; the fault is the caller's.
+    NoHold,
+}
+
+/// A `hold` node that has caught a failure or a fault (Goal 11, D118).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    pub node: NodeId,
+    /// False while its `on_hold` runs; true once it waits for a retry.
+    pub waiting: bool,
+    /// Retries it still allows in this run.
+    pub retries_left: u8,
+    /// Where its child failed; `None` when it caught a fault.
+    pub failed_at: Option<NodeId>,
+}
+
+/// Why [`Run::retry`] was refused. A refusal does not count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RetryRefused {
+    #[error("nothing is held")]
+    NotHeld,
+    #[error("the hold is still switching off")]
+    StillHolding,
+    #[error("no retries left")]
+    NoRetriesLeft,
+}
+
+/// A `hold` node's phase, kept in its `count`.
+const CHILD: u32 = 0;
+const ON_HOLD: u32 = 1;
+const WAITING: u32 = 2;
+
 /// `time` as a duration: fixed, or the caller's parameter.
 fn resolve<L, C>(time: Time, leaves: &mut impl Leaves<L, C>) -> Option<BusDuration> {
     match time {
@@ -109,6 +150,18 @@ pub struct Run {
     count: [u32; MAX_NODES],
     /// Per node: the bus time it was last entered.
     started: [BusTime; MAX_NODES],
+    /// Per counting `wait`: the time counted, kept across a retry, and the
+    /// bus time of its last tick and of the first tick its conditions did
+    /// not hold (Goal 11, D119).
+    waited: [BusDuration; MAX_NODES],
+    last: [BusTime; MAX_NODES],
+    lost: [Option<BusTime>; MAX_NODES],
+    /// Per `hold` node: the retries used in this run.
+    retries: [u8; MAX_NODES],
+    /// Where the held child failed: `None` for a fault.
+    caught: Option<NodeId>,
+    /// A `hold` node's `on_hold` failed: the run fails, whatever is above.
+    hold_failed: bool,
     /// `None` before the first start and after a halt.
     result: Option<Status>,
     failed: Option<NodeId>,
@@ -126,6 +179,12 @@ impl Run {
             status: [NodeStatus::Idle; MAX_NODES],
             count: [0; MAX_NODES],
             started: [BusTime(0); MAX_NODES],
+            waited: [BusDuration::ZERO; MAX_NODES],
+            last: [BusTime(0); MAX_NODES],
+            lost: [None; MAX_NODES],
+            retries: [0; MAX_NODES],
+            caught: None,
+            hold_failed: false,
             result: None,
             failed: None,
         }
@@ -136,6 +195,10 @@ impl Run {
     /// its leaves; [`halt`](Self::halt) it first.
     pub fn start(&mut self) {
         self.status = [NodeStatus::Idle; MAX_NODES];
+        self.waited = [BusDuration::ZERO; MAX_NODES];
+        self.retries = [0; MAX_NODES];
+        self.caught = None;
+        self.hold_failed = false;
         self.result = Some(Status::Running);
         self.failed = None;
     }
@@ -173,6 +236,85 @@ impl Run {
         self.started.get(node.index()).copied().unwrap_or_default()
     }
 
+    /// The time a counting `wait` has counted: kept across a retry, and
+    /// cleared when it succeeds, when its `steps` node moves on, and at
+    /// the next start. Zero for other nodes.
+    pub fn waited(&self, node: NodeId) -> BusDuration {
+        self.waited.get(node.index()).copied().unwrap_or_default()
+    }
+
+    /// The running `hold` node, if any: one at most, as a `hold` is never
+    /// inside a `parallel` or another `hold`.
+    fn running_hold<L: Copy, C>(&self, tree: &Tree<L, C>) -> Option<(usize, u8)> {
+        tree.nodes()
+            .iter()
+            .enumerate()
+            .take(MAX_NODES)
+            .find_map(|(n, node)| match node.kind {
+                Kind::Hold { max_retries } if self.status[n] == NodeStatus::Running => {
+                    Some((n, max_retries))
+                }
+                _ => None,
+            })
+    }
+
+    /// The `hold` node that has caught something and not been retried,
+    /// while the run is running.
+    pub fn held<L: Copy, C>(&self, tree: &Tree<L, C>) -> Option<Held> {
+        if !self.is_running() {
+            return None;
+        }
+        let (n, max) = self.running_hold(tree)?;
+        let phase = self.count[n];
+        (phase != CHILD).then(|| Held {
+            node: NodeId(n as u16),
+            waiting: phase == WAITING,
+            retries_left: max.saturating_sub(self.retries[n]),
+            failed_at: self.caught,
+        })
+    }
+
+    /// The caller's fault or trip (Goal 11, D117): the running `hold` node,
+    /// if its child is running, halts it and runs `on_hold` from the next
+    /// tick. See [`Caught`].
+    pub fn catch<L: Copy, C>(
+        &mut self,
+        tree: &Tree<L, C>,
+        leaves: &mut impl Leaves<L, C>,
+    ) -> Caught {
+        if !self.is_running() {
+            return Caught::NoHold;
+        }
+        let Some((n, _)) = self.running_hold(tree) else {
+            return Caught::NoHold;
+        };
+        if self.count[n] != CHILD {
+            return Caught::AlreadyHeld(NodeId(n as u16));
+        }
+        self.halt_node(tree, leaves, n + 1);
+        self.count[n] = ON_HOLD;
+        self.caught = None;
+        Caught::Holding(NodeId(n as u16))
+    }
+
+    /// Run the held child again from its start, from the next tick. Its
+    /// counting waits keep their count. Refused while nothing waits, and
+    /// when the node's `max_retries` are used up in this run.
+    pub fn retry<L: Copy, C>(&mut self, tree: &Tree<L, C>) -> Result<(), RetryRefused> {
+        let held = self.held(tree).ok_or(RetryRefused::NotHeld)?;
+        if !held.waiting {
+            return Err(RetryRefused::StillHolding);
+        }
+        if held.retries_left == 0 {
+            return Err(RetryRefused::NoRetriesLeft);
+        }
+        let n = held.node.index();
+        self.retries[n] = self.retries[n].saturating_add(1);
+        self.count[n] = CHILD;
+        self.caught = None;
+        Ok(())
+    }
+
     /// Tick the tree once. Visits only the path to the running nodes; a
     /// `repeat` starts at most one round per tick, so the work of a tick
     /// is bounded by the size of the tree. Once the root has finished,
@@ -187,7 +329,12 @@ impl Run {
         if self.result != Some(Status::Running) {
             return self.result.unwrap_or(Status::Failure);
         }
-        let status = self.node(tree, leaves, 0, now);
+        let mut status = self.node(tree, leaves, 0, now);
+        if self.hold_failed {
+            // Nothing above a `hold` runs alongside it, so nothing is left
+            // running.
+            status = Status::Failure;
+        }
         self.result = Some(status);
         status
     }
@@ -221,9 +368,14 @@ impl Run {
             self.status[n] = NodeStatus::Running;
             self.started[n] = now;
             self.count[n] = match node.kind {
-                Kind::Sequence | Kind::Selector => n as u32 + 1,
+                Kind::Sequence | Kind::Selector | Kind::All => n as u32 + 1,
                 _ => 0,
             };
+            if let Kind::WaitWhile { .. } = node.kind {
+                // Its count is kept: only the gaps start afresh.
+                self.last[n] = now;
+                self.lost[n] = None;
+            }
         }
         // Whether a failure starts at this node rather than below it.
         let mut origin = true;
@@ -240,7 +392,7 @@ impl Run {
                 let mut child = self.count[n] as usize;
                 loop {
                     let status = self.node(tree, leaves, child, now);
-                    if status == Status::Running || status == stop {
+                    if status == Status::Running || status == stop || self.hold_failed {
                         break status;
                     }
                     child = tree.end(child);
@@ -276,6 +428,58 @@ impl Run {
                 }
                 status
             }
+            Kind::All => {
+                origin = false;
+                let mut child = self.count[n] as usize;
+                loop {
+                    let status = self.node(tree, leaves, child, now);
+                    if status == Status::Running || self.hold_failed {
+                        break status;
+                    }
+                    child = tree.end(child);
+                    if child >= end {
+                        // Each child keeps its last status until the node
+                        // is entered again.
+                        let mut failed = false;
+                        let mut c = n + 1;
+                        while c < end {
+                            failed |= self.status[c] == NodeStatus::Failure;
+                            c = tree.end(c);
+                        }
+                        break if failed {
+                            Status::Failure
+                        } else {
+                            Status::Success
+                        };
+                    }
+                    self.count[n] = child as u32;
+                }
+            }
+            Kind::Hold { .. } => {
+                origin = false;
+                let (child, on_hold) = (n + 1, tree.end(n + 1));
+                let mut status = Status::Running;
+                if self.count[n] == CHILD {
+                    match self.node(tree, leaves, child, now) {
+                        Status::Failure => {
+                            self.caught = self.failed;
+                            self.count[n] = ON_HOLD;
+                        }
+                        other => status = other,
+                    }
+                }
+                if self.count[n] == ON_HOLD {
+                    match self.node(tree, leaves, on_hold, now) {
+                        Status::Success => self.count[n] = WAITING,
+                        Status::Failure => {
+                            self.hold_failed = true;
+                            status = Status::Failure;
+                        }
+                        Status::Running => {}
+                    }
+                }
+                status
+            }
             Kind::Repeat { times } => {
                 origin = false;
                 match self.node(tree, leaves, n + 1, now) {
@@ -303,6 +507,8 @@ impl Run {
                     }
                     match self.node(tree, leaves, n + 1, now) {
                         Status::Success => {
+                            // The next step's counting waits start at zero.
+                            self.waited[n + 1..end].fill(BusDuration::ZERO);
                             self.count[n] = self.count[n].saturating_add(1);
                             if self.count[n] >= u32::from(steps) {
                                 Status::Success
@@ -329,6 +535,32 @@ impl Run {
                 None => Status::Failure,
                 Some(duration) if now.since(self.started[n]) >= duration => Status::Success,
                 Some(_) => Status::Running,
+            },
+            Kind::WaitWhile {
+                time,
+                first,
+                len,
+                grace,
+            } => match resolve(time, leaves) {
+                None => Status::Failure,
+                Some(duration) => {
+                    if all_hold(tree, leaves, first, len) {
+                        let gap = now.since(self.last[n]);
+                        self.waited[n] = BusDuration(self.waited[n].0.saturating_add(gap.0));
+                        self.lost[n] = None;
+                    } else if self.lost[n].is_none() {
+                        self.lost[n] = Some(now);
+                    }
+                    self.last[n] = now;
+                    if self.waited[n] >= duration {
+                        self.waited[n] = BusDuration::ZERO;
+                        Status::Success
+                    } else if self.lost[n].is_some_and(|since| now.since(since) >= grace) {
+                        Status::Failure
+                    } else {
+                        Status::Running
+                    }
+                }
             },
             Kind::Check { first, len } => {
                 if all_hold(tree, leaves, first, len) {

@@ -1718,6 +1718,17 @@ own `on_fault` has acted. Alternatives considered: hold built into the
 `steps` node, rejected because a pump-down that times out wants it too;
 a full Holding, Held, Unholding state model with handlers per behavior,
 rejected as more than the cases need.
+In the engine (step 11.5): a `hold` node's child is the next node and
+its `on_hold` the child's next sibling. A failure of the child starts
+`on_hold` in the same tick; a fault or trip reaches the node through
+`Run::catch`, which halts the child and starts `on_hold` on the next
+tick, and changes nothing while `on_hold` runs or the node waits.
+`on_hold` failing fails the whole run, whatever is above the node (a
+selector does not try its next child, an invert does not turn it
+round). Retry is also refused while `on_hold` is still running, and
+that refusal, like the others, does not count. `max_retries` is at
+most 100 (`MAX_RETRIES`), checked when the tree is built, as are a
+`hold` in a `parallel` and in another `hold`.
 
 **D119 (2026-12-11) — A `wait` can count only while conditions hold
 (Goal 11).** Settles the roadmap's note of 2026-12-02. With `while` a
@@ -1727,6 +1738,14 @@ they have been lost for `grace_ms`. Its count survives a retry of the
 that was left. A step's time on the screens and in the log is this
 count, replacing the rule of step 9.8. A `timed` node was the other
 option on the roadmap; one key on `wait` is less.
+In the engine (step 11.5): a tick in which the conditions hold counts
+the time since the wait's last tick, so a gap counts when the tick
+that ends it finds the conditions held; the time a node waits Held is
+never ticked, so never counted. It fails on the tick its conditions
+have been lost for `grace_ms`, so with 0 on the first tick they are
+not held. Its count is cleared when it succeeds, when its `steps` node
+moves to the next step, and when the run starts again; `Run::waited`
+gives it to the screens.
 
 **D120 (2026-12-11) — After an abort the system stays in Behavior, and
 a state set by `on_abort` stands (Goal 11).** Chosen by the user.

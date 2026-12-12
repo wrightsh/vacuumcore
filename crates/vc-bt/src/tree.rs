@@ -2,7 +2,7 @@
 
 use vc_device::BusDuration;
 
-use crate::{MAX_CONDITIONS, MAX_DEPTH, MAX_NODES};
+use crate::{MAX_CONDITIONS, MAX_DEPTH, MAX_NODES, MAX_RETRIES};
 
 /// A node's place in its tree's array. The root is 0 and the nodes are in
 /// the order they are written (parent first, then its children in order),
@@ -47,6 +47,20 @@ pub enum Spec<L, C> {
     Selector(Vec<Spec<L, C>>),
     /// Runs its children together; fails when one fails.
     Parallel(Vec<Spec<L, C>>),
+    /// Runs its children in order, going on past one that fails; fails at
+    /// the end if any did (Goal 11, D118).
+    All(Vec<Spec<L, C>>),
+    /// Runs `child`. When it fails, or the caller hands the node a fault
+    /// through [`Run::catch`](crate::Run::catch), it halts the child, runs
+    /// `on_hold`, and waits, Running, for [`Run::retry`](crate::Run::retry)
+    /// to run the child again. At most `max_retries` retries in a run.
+    /// `on_hold` failing fails the whole run (Goal 11, D118). Never inside
+    /// a `parallel` or another `hold`.
+    Hold {
+        max_retries: u8,
+        child: Box<Spec<L, C>>,
+        on_hold: Box<Spec<L, C>>,
+    },
     /// Runs its child `times` times, or without end when `None`.
     Repeat {
         times: Option<u32>,
@@ -61,6 +75,14 @@ pub enum Spec<L, C> {
     Failure,
     /// Running for this long, then Success.
     Wait(Time),
+    /// A wait that counts only in ticks where every condition holds, and
+    /// fails once they have not held for `grace` (at once with zero). Its
+    /// count is kept when a `hold` above it retries (Goal 11, D119).
+    WaitWhile {
+        time: Time,
+        conditions: Vec<C>,
+        grace: BusDuration,
+    },
     /// Success if every condition holds now, otherwise Failure.
     Check(Vec<C>),
     /// Running until every condition holds; Failure after `timeout`.
@@ -78,6 +100,12 @@ pub enum Kind<L> {
     Sequence,
     Selector,
     Parallel,
+    All,
+    /// Its child is the next node and its `on_hold` the child's next
+    /// sibling.
+    Hold {
+        max_retries: u8,
+    },
     Repeat {
         /// `None`: without end.
         times: Option<u32>,
@@ -87,6 +115,13 @@ pub enum Kind<L> {
     Success,
     Failure,
     Wait(Time),
+    /// Conditions `first .. first + len` of [`Tree::conditions`].
+    WaitWhile {
+        time: Time,
+        first: u16,
+        len: u8,
+        grace: BusDuration,
+    },
     /// Conditions `first .. first + len` of [`Tree::conditions`].
     Check {
         first: u16,
@@ -127,6 +162,12 @@ pub enum Problem {
     NoConditions,
     #[error("more than {MAX_CONDITIONS} conditions")]
     TooManyConditions,
+    #[error("`max_retries` must be at most {MAX_RETRIES}")]
+    TooManyRetries,
+    #[error("a `hold` cannot be inside a `parallel`")]
+    HoldInParallel,
+    #[error("a `hold` cannot be inside another `hold`")]
+    HoldInHold,
 }
 
 /// A [`Problem`] and the node it is at: the child numbers from the root
@@ -161,6 +202,8 @@ impl<L: Copy, C> Tree<L, C> {
             nodes: Vec::new(),
             conditions: Vec::new(),
             path: Vec::new(),
+            parallels: 0,
+            holds: 0,
         };
         builder.add(spec)?;
         Ok(Tree {
@@ -203,9 +246,11 @@ impl<L: Copy, C> Tree<L, C> {
     /// The conditions of a `check` or `wait_until` node; empty for others.
     pub fn conditions(&self, id: NodeId) -> &[C] {
         match self.node(id).map(|n| n.kind) {
-            Some(Kind::Check { first, len } | Kind::WaitUntil { first, len, .. }) => {
-                self.condition_range(first, len)
-            }
+            Some(
+                Kind::Check { first, len }
+                | Kind::WaitUntil { first, len, .. }
+                | Kind::WaitWhile { first, len, .. },
+            ) => self.condition_range(first, len),
             _ => &[],
         }
     }
@@ -215,6 +260,23 @@ impl<L: Copy, C> Tree<L, C> {
         self.conditions
             .get(first..first + usize::from(len))
             .unwrap_or(&[])
+    }
+
+    /// The child and the `on_hold` of a `hold` node; `None` for others.
+    pub fn hold_parts(&self, id: NodeId) -> Option<(NodeId, NodeId)> {
+        match self.node(id)?.kind {
+            Kind::Hold { .. } => {
+                let child = id.index() + 1;
+                // Built with both, and at most MAX_NODES nodes.
+                Some((NodeId(child as u16), NodeId(self.end(child) as u16)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `node` is in the sub-tree of `root`, `root` included.
+    pub fn contains(&self, root: NodeId, node: NodeId) -> bool {
+        node >= root && node.index() < self.end(root.index())
     }
 
     /// One past node `n`'s sub-tree; `n` itself if there is no such node,
@@ -228,6 +290,9 @@ struct Builder<L, C> {
     nodes: Vec<Node<L>>,
     conditions: Vec<C>,
     path: Vec<usize>,
+    /// How many `parallel` and `hold` nodes are above the node being added.
+    parallels: usize,
+    holds: usize,
 }
 
 impl<L: Copy, C> Builder<L, C> {
@@ -249,12 +314,32 @@ impl<L: Copy, C> Builder<L, C> {
             Spec::Sequence(c) => (Kind::Sequence, c),
             Spec::Selector(c) => (Kind::Selector, c),
             Spec::Parallel(c) => (Kind::Parallel, c),
+            Spec::All(c) => (Kind::All, c),
+            Spec::Hold {
+                max_retries,
+                child,
+                on_hold,
+            } => (Kind::Hold { max_retries }, vec![*child, *on_hold]),
             Spec::Repeat { times, child } => (Kind::Repeat { times }, vec![*child]),
             Spec::Invert(child) => (Kind::Invert, vec![*child]),
             Spec::Steps(child) => (Kind::Steps, vec![*child]),
             Spec::Success => (Kind::Success, Vec::new()),
             Spec::Failure => (Kind::Failure, Vec::new()),
             Spec::Wait(duration) => (Kind::Wait(duration), Vec::new()),
+            Spec::WaitWhile {
+                time,
+                conditions,
+                grace,
+            } => {
+                let (first, len) = self.add_conditions(conditions)?;
+                let kind = Kind::WaitWhile {
+                    time,
+                    first,
+                    len,
+                    grace,
+                };
+                (kind, Vec::new())
+            }
             Spec::Check(conditions) => {
                 let (first, len) = self.add_conditions(conditions)?;
                 (Kind::Check { first, len }, Vec::new())
@@ -274,20 +359,33 @@ impl<L: Copy, C> Builder<L, C> {
             Spec::Leaf(leaf) => (Kind::Leaf(leaf), Vec::new()),
         };
         match kind {
-            Kind::Sequence | Kind::Selector if children.is_empty() => {
+            Kind::Sequence | Kind::Selector | Kind::All if children.is_empty() => {
                 return self.fail(Problem::NoChildren);
             }
             Kind::Parallel if children.len() < 2 => return self.fail(Problem::OneChild),
             Kind::Repeat { times: Some(0) } => return self.fail(Problem::ZeroTimes),
+            Kind::Hold { .. } if self.parallels > 0 => return self.fail(Problem::HoldInParallel),
+            Kind::Hold { .. } if self.holds > 0 => return self.fail(Problem::HoldInHold),
+            Kind::Hold { max_retries } if max_retries > MAX_RETRIES => {
+                return self.fail(Problem::TooManyRetries);
+            }
             _ => {}
         }
         let at = self.nodes.len();
         self.nodes.push(Node { kind, end: 0 });
+        let (parallel, hold) = (
+            matches!(kind, Kind::Parallel),
+            matches!(kind, Kind::Hold { .. }),
+        );
+        self.parallels += usize::from(parallel);
+        self.holds += usize::from(hold);
         for (n, child) in children.into_iter().enumerate() {
             self.path.push(n);
             self.add(child)?;
             self.path.pop();
         }
+        self.parallels -= usize::from(parallel);
+        self.holds -= usize::from(hold);
         // At most MAX_NODES, so it fits.
         self.nodes[at].end = self.nodes.len() as u16;
         Ok(())
