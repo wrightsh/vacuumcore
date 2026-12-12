@@ -1,0 +1,31 @@
+# A throttle valve on the bench (Goal 11 step 11.3, D124), for use with
+# configs/bench-apc.toml, which says which wire plays which part of the
+# MKS 153E. There is no 153E on the bench yet: the three checks on a real
+# valve (the polarity of the open and close lines, what it does with every
+# output off, and which line wins) wait for one; docs/target-setup.md.
+
+[[device]]
+name = "apc1"
+type = "throttle_valve"
+setpoint = "ao.setpoint"
+pressure = "ai.pressure"
+position = "ai.position"
+open_output = "relay.ch1"
+close_output = "relay.ch2"
+open_input = "di.ch2"
+closed_input = "di.ch3"
+full_scale = 1000.0
+tolerance_pct = 5.0
+min_tolerance = 2.0
+settle_ms = 200
+settle_timeout_ms = 3000
+deviation_ms = 1000
+travel_timeout_ms = 1000
+
+# An interlock to try on the bench (Goal 6): uncomment it, and apc.open
+# is refused until di.ch8 is on. Play di.ch8 from the Maintenance tab
+# with relay.ch4. The tests uncomment it to check it loads.
+# [[device.interlock]]
+# commands = ["apc.open"]
+# require = [{ signal = "di.ch8", on = true }]
+# reason = "di.ch8 must be on"

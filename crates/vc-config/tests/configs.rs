@@ -122,6 +122,7 @@ fn every_bench_file_sets_the_el4002_watchdog_to_zero_volts() {
         "bench-mfc.toml",
         "bench-rf.toml",
         "bench-tc-j.toml",
+        "bench-apc.toml",
     ] {
         let bus = load(name);
         let ao = bus

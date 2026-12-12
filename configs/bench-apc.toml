@@ -1,0 +1,108 @@
+# The VacuumCore bench for the throttle valve check (Goal 11 step 11.3,
+# D124), as the bench is now, without the EL3314. There is no MKS 153E:
+# the bench wires play one.
+#
+# - EL4002 channel 1 is the pressure set point, 0-10 V for 0-1000 mTorr.
+#   The loopback wire to EL3062 channel 1, the valve's pressure output,
+#   is a valve that holds any set point at once. 250 mTorr is 2.5 V on
+#   the meter. Pulling that wire is a pressure deviation.
+# - EL3062 channel 2 is the valve's position output, 0-10 V for 0-100 %
+#   open, played through the loopback wire from EL4002 channel 2, set by
+#   hand on the Maintenance tab or by the bench test.
+# - The valve's manual open and close lines are the EL2624's relays 1 and
+#   2: a 153E's TTL lines are pulled to ground by a contact.
+# - Its limit switches are EL1008 inputs 2 (open) and 3 (closed), played
+#   through the extra wires from EL2008 outputs 2 and 3, as for the bench
+#   valve (Goal 3).
+
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[slave]]
+position = 3
+type = "EL3062"
+name = "ai"
+
+[slave.signal."ch1.value"]
+name = "pressure"
+scale = { raw = [0, 32767], eng = [0.0, 1000.0], unit = "mTorr" }
+
+[slave.signal."ch2.value"]
+name = "position"
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+
+[[slave]]
+position = 4
+type = "EL4002"
+name = "ao"
+
+[slave.param]
+# Outputs to 0 V if process data stops (Goal 2 step 2.7).
+"ch1.watchdog" = "default_output"
+"ch2.watchdog" = "default_output"
+"ch1.default_output" = 0
+"ch2.default_output" = 0
+
+[slave.signal."ch1.value"]
+name = "setpoint"
+scale = { raw = [0, 32767], eng = [0.0, 1000.0], unit = "mTorr" }
+
+[slave.signal."ch2.value"]
+name = "position_play"
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+
+[[slave]]
+position = 5
+type = "EL2624"
+name = "relay"
+
+# Simulator only: the bench loopback wiring.
+[[sim.link]]
+from = "do.ch1"
+to = "di.ch1"
+
+[[sim.link]]
+from = "do.ch2"
+to = "di.ch2"
+
+[[sim.link]]
+from = "do.ch3"
+to = "di.ch3"
+
+[[sim.link]]
+from = "relay.ch1"
+to = "di.ch5"
+
+[[sim.link]]
+from = "relay.ch2"
+to = "di.ch6"
+
+[[sim.link]]
+from = "relay.ch3"
+to = "di.ch7"
+
+[[sim.link]]
+from = "relay.ch4"
+to = "di.ch8"
+
+[[sim.link]]
+from = "ao.setpoint"
+to = "ai.pressure"
+
+[[sim.link]]
+from = "ao.position_play"
+to = "ai.position"

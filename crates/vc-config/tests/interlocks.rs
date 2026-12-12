@@ -12,7 +12,7 @@ fn bus() -> ResolvedBus {
 
 /// One device of every kind with commands, and a gauge, as
 /// `(full name, block)`.
-const DEVICES: [(&str, &str); 8] = [
+const DEVICES: [(&str, &str); 9] = [
     (
         "chamber.v_gate",
         r#"
@@ -132,6 +132,29 @@ tolerance_pct = 2.0
 settle_ms = 300
 settle_timeout_ms = 5000
 deviation_ms = 1000
+"#,
+    ),
+    (
+        "chamber.apc",
+        r#"
+[[device]]
+name = "apc"
+system = "chamber"
+type = "throttle_valve"
+setpoint = "ao_rf.apc_setpoint"
+pressure = "ai_apc.pressure"
+position = "ai_apc.position"
+open_output = "do_h2.apc_open"
+close_output = "do_h2.apc_close"
+open_input = "di_rf.apc_open"
+closed_input = "di_rf.apc_closed"
+full_scale = 1000.0
+tolerance_pct = 5.0
+min_tolerance = 1.0
+settle_ms = 500
+settle_timeout_ms = 10000
+deviation_ms = 2000
+travel_timeout_ms = 3000
 "#,
     ),
 ];
@@ -302,6 +325,18 @@ require = [{ device = "v_o2", state = "open" }, { device = "chamber.rf", state =
             r#"commands = ["valve.close"]
 require = [{ device = "mfc_o2", state = "idle" }, { device = "chamber.tmp", state = "stopped" }, { device = "chamber.rf", state = "on" }, { device = "chamber.pins", state = "actuated" }]"#,
         ),
+        // Two-way, and a set point moves it too (D124); each of its
+        // settled states named by another device.
+        (
+            "chamber.apc",
+            r#"commands = ["apc.open", "apc.close", "apc.set_pressure"]
+require = [{ device = "tmp", state = "at_speed" }]"#,
+        ),
+        (
+            "chamber.v_gate",
+            r#"commands = ["valve.close"]
+require = [{ device = "apc", state = "open" }, { device = "apc", state = "closed" }, { device = "apc", state = "controlling" }]"#,
+        ),
     ]);
     let commands = |name: &str| d.devices[index(&d, name)].interlocks[0].commands.clone();
     assert_eq!(
@@ -315,6 +350,33 @@ require = [{ device = "mfc_o2", state = "idle" }, { device = "chamber.tmp", stat
         [DeviceCommand::SetFlow(_)]
     ));
     assert_eq!(commands("gasbox.v_o2"), [DeviceCommand::Close]);
+    assert!(matches!(
+        commands("chamber.apc")[..],
+        [
+            DeviceCommand::Open,
+            DeviceCommand::Close,
+            DeviceCommand::SetPressure(_)
+        ]
+    ));
+    let gate = &d.devices[index(&d, "chamber.v_gate")].interlocks[0];
+    let apc = index(&d, "chamber.apc");
+    assert_eq!(
+        gate.require,
+        [
+            Condition::State {
+                device: apc,
+                state: ConditionState::Open
+            },
+            Condition::State {
+                device: apc,
+                state: ConditionState::Closed
+            },
+            Condition::State {
+                device: apc,
+                state: ConditionState::Controlling
+            },
+        ]
+    );
 }
 
 /// The reason begins `device `<name>`, interlock <n>` and names the key.
@@ -370,6 +432,12 @@ fn bad_interlocks_say_what_is_wrong() {
             format!("commands = [\"valve.open\", \"valve.open\"]\n{h2_closed}"),
             "`valve.open` is named twice",
         ),
+        (
+            "chamber.apc",
+            "commands = [\"apc.reset\"]\nrequire = [{ device = \"v_gate\", state = \"open\" }]"
+                .into(),
+            "`apc.reset` cannot be interlocked",
+        ),
         // The conditions.
         (o2, open.into(), "key `require`: missing"),
         (o2, with(""), "key `require`: empty"),
@@ -417,6 +485,18 @@ fn bad_interlocks_say_what_is_wrong() {
             o2,
             with("{ device = \"chamber.tmp\", state = \"closed\" }"),
             "use \"stopped\" or \"at_speed\"",
+        ),
+        // Idle, the valve left to itself, and its moving states are not
+        // states a condition can name.
+        (
+            o2,
+            with("{ device = \"chamber.apc\", state = \"idle\" }"),
+            "`idle` is not a state of `chamber.apc`; use \"open\" or \"closed\" or \"controlling\"",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.apc\", state = \"settling\" }"),
+            "`settling` is not a state of `chamber.apc`",
         ),
         (
             o2,
@@ -786,4 +866,24 @@ fn another_interlock_may_block_what_a_trip_sends() {
     let interlocks = &d.devices[index(&d, "chamber.v_gate")].interlocks;
     assert_eq!(interlocks[0].on_lost, Some(DeviceCommand::Close));
     assert!(interlocks[1].blocks(DeviceCommand::Close) && !interlocks[1].overridable);
+}
+
+/// A throttle valve has no trip (D124): open and close both drive a line
+/// on (D95), and a set point is not a command towards rest.
+#[test]
+fn a_throttle_valve_has_no_trip() {
+    for sent in ["apc.open", "apc.close", "apc.set_pressure", "apc.reset"] {
+        let p = problem(&[(
+            "chamber.apc",
+            &format!("require = [{{ device = \"g_chamber\", below = 1.0 }}]\non_lost = \"{sent}\""),
+        )]);
+        assert!(
+            p.starts_with("device `chamber.apc`")
+                && p.contains(&format!(
+                    "key `on_lost`: `{sent}` cannot be sent by an interlock"
+                ))
+                && p.ends_with("; this device has no command an interlock can send"),
+            "{p}"
+        );
+    }
 }

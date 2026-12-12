@@ -324,7 +324,7 @@ fn switches_on(spec: &DeviceSpec, command: DeviceCommand) -> bool {
     }
 }
 
-/// "use "valve.close"".
+/// "use "valve.close"", or why there is nothing to use.
 fn trips_text(kind: DeviceKind, spec: &DeviceSpec) -> String {
     let names: Vec<String> = kind
         .trips()
@@ -333,6 +333,10 @@ fn trips_text(kind: DeviceKind, spec: &DeviceSpec) -> String {
         .filter_map(|t| vc_api::registry::device_command_id(kind, t.command))
         .map(|id| format!("\"{}\"", id.as_str()))
         .collect();
+    if names.is_empty() {
+        // A throttle valve (D124): nothing it does is towards rest.
+        return "this device has no command an interlock can send".to_owned();
+    }
     format!("use {}", names.join(" or "))
 }
 

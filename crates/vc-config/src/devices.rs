@@ -2705,4 +2705,38 @@ travel_timeout_ms = 3000
                      on_fault = \"off\"\ntravel_timeout_ms = 3000\n";
         assert!(apc_problem(valve).contains("key `travel_timeout_ms`"));
     }
+
+    #[test]
+    fn the_bench_throttle_valve_resolves_on_the_bench_wires() {
+        let bus = resolve(
+            "bench-apc.toml",
+            crate::BENCH_APC_CONFIG,
+            &Catalogue::builtin().unwrap(),
+        )
+        .unwrap();
+        let d = resolve_devices("bench-apc-devices.toml", crate::BENCH_APC_DEVICES, &bus).unwrap();
+        assert_eq!(d.devices.len(), 1);
+        let apc = &d.devices[0];
+        let names: Vec<(&str, &str)> = apc
+            .signals()
+            .into_iter()
+            .map(|(role, s)| (role, bus.signals[s].name.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("setpoint", "ao.setpoint"),
+                ("pressure", "ai.pressure"),
+                ("position", "ai.position"),
+                ("open_output", "relay.ch1"),
+                ("close_output", "relay.ch2"),
+                ("open_input", "di.ch2"),
+                ("closed_input", "di.ch3"),
+            ]
+        );
+        assert_eq!(apc.unit(), Some("mTorr"));
+        assert!(apc.interlocks.is_empty(), "commented out");
+        // No EL3314: the bench as it is now.
+        assert!(bus.slaves.iter().all(|s| s.terminal.name != "EL3314"));
+    }
 }

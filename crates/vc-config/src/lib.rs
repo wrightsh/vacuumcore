@@ -73,6 +73,11 @@ pub const BENCH_TURBO_DEVICES: &str = include_str!("../../../configs/bench-turbo
 pub const BENCH_RF_CONFIG: &str = include_str!("../../../configs/bench-rf.toml");
 /// An RF generator on the bench, played by the loopback wires and relays.
 pub const BENCH_RF_DEVICES: &str = include_str!("../../../configs/bench-rf-devices.toml");
+/// The bench for the throttle valve check (Goal 11 step 11.3, D124), as
+/// the bench is now, without the EL3314; its wires play an MKS 153E.
+pub const BENCH_APC_CONFIG: &str = include_str!("../../../configs/bench-apc.toml");
+/// A throttle valve on [`BENCH_APC_CONFIG`].
+pub const BENCH_APC_DEVICES: &str = include_str!("../../../configs/bench-apc-devices.toml");
 
 /// Software interlocks on the bench (Goal 6 step 6.8): two valves that
 /// block each other, and a gate valve on a played gauge and arm switch.

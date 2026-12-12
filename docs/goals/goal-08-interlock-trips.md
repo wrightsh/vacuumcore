@@ -148,6 +148,7 @@ cycle after All off.
 | MFC | `mfc.set_flow` (sent with zero) | `mfc.set_flow` above zero | idle |
 | Turbo pump | `turbo.stop` | `turbo.start` | stopped, decelerating |
 | RF generator | `rf.off` | `rf.on` | off |
+| Throttle valve (Goal 11, D124) | none: open and close both drive a line on | | |
 | Gauge | (no commands) | | |
 
 - Reset is never a trip command.

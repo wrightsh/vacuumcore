@@ -880,3 +880,57 @@ fn a_cycle_with_a_throttle_valve_does_not_allocate() {
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
 }
+
+/// The bench throttle valve with its bench interlock (Goal 6): apc.open
+/// blocked for a stretch, then let through.
+#[test]
+fn a_cycle_with_an_interlocked_throttle_valve_does_not_allocate() {
+    use vc_api::{DeviceCommand, DeviceId};
+    use vc_config::{BENCH_APC_CONFIG, BENCH_APC_DEVICES, resolve_devices};
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bench-apc.toml", BENCH_APC_CONFIG, &catalogue).unwrap();
+    let devices = resolve_devices(
+        "bench-apc-devices.toml",
+        &common::with_bench_interlock(BENCH_APC_DEVICES),
+        &bus,
+    )
+    .unwrap();
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let interlock_input = bus.signal("di.ch8").unwrap();
+    let open_switch = bus.signal("di.ch2").unwrap();
+
+    let before = violation_count();
+    for cycle in 0..400u32 {
+        let met = !(100..150).contains(&cycle);
+        task.backend_mut()
+            .force_input(interlock_input, Some(i32::from(met)));
+        task.backend_mut()
+            .force_input(open_switch, Some(i32::from(cycle % 100 > 60)));
+        let command = match cycle % 50 {
+            0 => Some(DeviceCommand::Open),
+            20 => Some(DeviceCommand::SetPressure(250.0)),
+            40 => Some(DeviceCommand::Close),
+            _ => None,
+        };
+        if let Some(command) = command {
+            client
+                .send(Command::Device {
+                    device: DeviceId(0),
+                    command,
+                })
+                .unwrap();
+        }
+        if cycle == 350 {
+            client.send(Command::AllOff).unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        });
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+}
