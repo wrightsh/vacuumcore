@@ -363,6 +363,65 @@ fn a_tree_knows_a_holds_child_and_on_hold() {
     assert!(tree.contains(NodeId(6), NodeId(6)));
 }
 
+// The `on_abort` tree (Goal 11 step 11.6).
+
+#[test]
+fn a_tree_carries_its_on_abort_after_its_root() {
+    let tree = Tree::build_with(
+        Spec::Sequence(vec![leaf('a'), leaf('b')]),
+        Some(Spec::All(vec![leaf('g'), leaf('h')])),
+    )
+    .expect("built");
+    assert_eq!(tree.len(), 6);
+    assert_eq!(tree.on_abort(), Some(NodeId(3)));
+    assert_eq!(
+        tree.children(NodeId(0)).count(),
+        2,
+        "the root ends before it"
+    );
+    assert_eq!(
+        tree.children(NodeId(3)).collect::<Vec<_>>(),
+        [NodeId(4), NodeId(5)]
+    );
+    assert_eq!(build(leaf('a')).on_abort(), None);
+
+    // Running the root never reaches it.
+    let mut world = World::default();
+    let mut run = started();
+    assert_eq!(run.tick(&tree, &mut world, ms(0)), Success);
+    assert_eq!((world.ticked('g'), world.ticked('h')), (0, 0));
+}
+
+#[test]
+fn an_on_abort_is_checked_and_counted_with_its_root() {
+    let error = Tree::build_with(
+        leaf('a'),
+        Some(Spec::Sequence(vec![
+            leaf('x'),
+            hold(1, leaf('y'), Spec::Success),
+        ])),
+    )
+    .expect_err("refused");
+    assert_eq!(
+        (error.problem, error.path.clone(), error.on_abort),
+        (Problem::HoldInAbort, vec![1], true)
+    );
+    assert_eq!(
+        error.to_string(),
+        "a `hold` cannot be inside `on_abort` (at on_abort.children[1])"
+    );
+
+    // The two together are held to the node limit.
+    let half = || -> common::S { Spec::Sequence(vec![Spec::Success; vc_bt::MAX_NODES / 2]) };
+    let error = Tree::build_with(half(), Some(half())).expect_err("too many");
+    assert_eq!(
+        (error.problem, error.on_abort),
+        (Problem::TooManyNodes, true)
+    );
+    let error = common::T::build_with(Spec::Sequence(vec![]), Some(leaf('x'))).expect_err("empty");
+    assert!(!error.on_abort, "a problem in the root is the root's");
+}
+
 // The `wait` that counts.
 
 #[test]

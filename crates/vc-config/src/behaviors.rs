@@ -16,6 +16,13 @@
 //! condition, and runs a `steps` node once per step (D98). Where a tree
 //! reads a parameter on a device, the device's range narrows what a
 //! recipe may give it (D96).
+//!
+//! From Goal 11 a behavior can carry a second tree, `on_abort`, that brings
+//! its system to rest when it is aborted or fails (D116); a file can give
+//! one for every behavior without its own. A `hold` node catches a failure
+//! and waits for a person (D118), and a `wait` with `while` counts only
+//! while its conditions hold (D119). `on_abort` and `on_hold` hold no
+//! `hold` and no `steps` node.
 
 use std::fmt;
 
@@ -26,7 +33,7 @@ use vc_api::behavior::{
     TOOL, Time, Tree, UNKNOWN, Value as TreeValue,
 };
 use vc_api::{DeviceId, DeviceKind, SignalId, ValuePlace};
-use vc_bt::{MAX_CONDITIONS, Spec};
+use vc_bt::{MAX_CONDITIONS, MAX_RETRIES, Spec};
 use vc_device::BusDuration;
 
 use crate::{Direction, Error, ResolvedBus, ResolvedDevices, SignalKind};
@@ -35,6 +42,10 @@ use crate::{Direction, Error, ResolvedBus, ResolvedDevices, SignalKind};
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct FileDef {
     pub states: Vec<String>,
+    /// The `on_abort` of every behavior that has none of its own (Goal 11,
+    /// D116). It reads no recipe parameter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_abort: Option<NodeDef>,
     pub behaviors: Vec<BehaviorDef>,
 }
 
@@ -58,10 +69,17 @@ pub struct BehaviorDef {
     /// `"fail"` (the default) or `"ignore"`; systems only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_device_fault: Option<String>,
+    /// `false`: nobody can abort it while it runs (Goal 11, D122).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interruptible: Option<bool>,
     /// The shape of its recipe (Goal 9, D97); systems only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recipe: Option<ShapeDef>,
     pub root: NodeDef,
+    /// What brings its owner to rest when it is aborted or fails (Goal 11,
+    /// D116); the file's, when this is left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_abort: Option<NodeDef>,
 }
 
 /// A number in a behavior file, or the recipe parameter that stands in
@@ -175,6 +193,11 @@ pub struct NodeDef {
     pub forever: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ms: Option<Number<u64>>,
+    /// A `wait` that counts only while these hold (Goal 11, D119).
+    #[serde(rename = "while", skip_serializing_if = "Option::is_none")]
+    pub while_: Option<Vec<ConditionDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grace_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<Number<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -189,6 +212,13 @@ pub struct NodeDef {
     pub behavior: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<NodeDef>>,
+    /// A `hold` node's (Goal 11, D118).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_retries: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<Box<NodeDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub child: Option<Box<NodeDef>>,
 }
 
 /// One condition as written.
@@ -232,8 +262,8 @@ pub struct CommandDef {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BehaviorProblem {
     pub behavior: Option<String>,
-    /// The node: child numbers from the root down, empty for the root.
-    pub node: Option<Vec<usize>>,
+    /// The node.
+    pub node: Option<NodePath>,
     /// The key, such as `commands[1].device`.
     pub key: Option<String>,
     pub text: String,
@@ -246,7 +276,7 @@ impl fmt::Display for BehaviorProblem {
             place.push(format!("behavior `{behavior}`"));
         }
         if let Some(node) = &self.node {
-            place.push(format!("node {}", path_text(node)));
+            place.push(format!("node {node}"));
         }
         if let Some(key) = &self.key {
             place.push(format!("key `{key}`"));
@@ -259,12 +289,88 @@ impl fmt::Display for BehaviorProblem {
     }
 }
 
-/// `root.children[1].children[0]`.
-pub fn path_text(path: &[usize]) -> String {
-    path.iter().fold(String::from("root"), |mut text, n| {
-        text.push_str(&format!(".children[{n}]"));
-        text
-    })
+/// One step down from a node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathStep {
+    /// `children[n]`.
+    Child(usize),
+    /// A `hold` node's `child`.
+    HoldChild,
+    /// A `hold` node's `on_hold`.
+    OnHold,
+}
+
+/// Where a node is in a behavior: in its root tree or its `on_abort`, and
+/// the way down from there. Shown as `root.children[1].on_hold`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NodePath {
+    /// In the `on_abort` tree, the behavior's or the file's.
+    pub on_abort: bool,
+    pub steps: Vec<PathStep>,
+}
+
+impl NodePath {
+    /// The `on_abort` tree's root.
+    pub fn on_abort() -> Self {
+        NodePath {
+            on_abort: true,
+            steps: Vec::new(),
+        }
+    }
+
+    /// A node of the root tree reached through `children` alone.
+    pub fn in_root(children: &[usize]) -> Self {
+        NodePath {
+            on_abort: false,
+            steps: children.iter().map(|&n| PathStep::Child(n)).collect(),
+        }
+    }
+
+    fn push(&mut self, step: PathStep) {
+        self.steps.push(step);
+    }
+
+    fn pop(&mut self) {
+        self.steps.pop();
+    }
+}
+
+impl fmt::Display for NodePath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.on_abort { "on_abort" } else { "root" })?;
+        for step in &self.steps {
+            match step {
+                PathStep::Child(n) => write!(f, ".children[{n}]")?,
+                PathStep::HoldChild => f.write_str(".child")?,
+                PathStep::OnHold => f.write_str(".on_hold")?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The path of the node the engine names by child numbers, where a `hold`
+/// node's child is 0 and its `on_hold` 1.
+fn engine_path(def: &NodeDef, on_abort: bool, numbers: &[usize]) -> NodePath {
+    let mut path = NodePath {
+        on_abort,
+        steps: Vec::new(),
+    };
+    let mut at = Some(def);
+    for &n in numbers {
+        let node = at.take();
+        let (step, next) = match (node.map(|d| d.kind.as_str()), n) {
+            (Some("hold"), 0) => (PathStep::HoldChild, node.and_then(|d| d.child.as_deref())),
+            (Some("hold"), _) => (PathStep::OnHold, node.and_then(|d| d.on_hold.as_deref())),
+            _ => (
+                PathStep::Child(n),
+                node.and_then(|d| d.children.as_ref()?.get(n)),
+            ),
+        };
+        path.push(step);
+        at = next;
+    }
+    path
 }
 
 /// One behavior, checked and compiled.
@@ -275,6 +381,10 @@ pub struct ResolvedBehavior {
     /// `"on_device_fault": "ignore"`: a device of the system going to
     /// Fault does not fail it (D76).
     pub ignore_device_faults: bool,
+    /// `"interruptible": false`: nobody can abort it (Goal 11, D122).
+    pub interruptible: bool,
+    /// The root tree, and after it the `on_abort` tree if it has one, its
+    /// own or the file's ([`Tree::on_abort`](vc_bt::Tree::on_abort)).
     pub tree: Tree,
     /// A title per node, indexed like the tree's nodes: the file's, or
     /// one made from what the node does.
@@ -296,6 +406,7 @@ impl ResolvedBehavior {
         vc_api::behavior::Behavior {
             tree: self.tree.clone(),
             ignore_device_faults: self.ignore_device_faults,
+            interruptible: self.interruptible,
             recipe: self.recipe.as_ref().map(ResolvedShape::needs),
             passes: self.passes,
         }
@@ -407,6 +518,8 @@ pub struct OwnerBehaviors {
     pub name: String,
     /// Declared states, in file order. `unknown` is not among them.
     pub states: Vec<String>,
+    /// The file's `on_abort`, as written.
+    pub on_abort: Option<NodeDef>,
     /// In file order; a [`BehaviorId`] is an index into it.
     pub behaviors: Vec<ResolvedBehavior>,
 }
@@ -417,6 +530,7 @@ impl OwnerBehaviors {
     pub fn file(&self) -> FileDef {
         FileDef {
             states: self.states.clone(),
+            on_abort: self.on_abort.clone(),
             behaviors: self.behaviors.iter().map(|b| b.def.clone()).collect(),
         }
     }
@@ -568,6 +682,7 @@ pub fn resolve_behaviors(
                 owner: *owner,
                 name: (*name).to_owned(),
                 states: Vec::new(),
+                on_abort: None,
                 behaviors: Vec::new(),
             },
             Some((source, file)) => scope.owner(*owner, name, file).map_err(|p| at(source, p))?,
@@ -712,7 +827,7 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
         key: None,
         ..problem("", format!("not valid JSON: {e}"))
     })?;
-    let file = Object::new(&value, "", &["states", "behaviors"])?;
+    let file = Object::new(&value, "", &["states", "on_abort", "behaviors"])?;
     let mut out = FileDef::default();
     for (n, state) in file.list("states")?.unwrap_or(&[]).iter().enumerate() {
         let Value::String(state) = state else {
@@ -720,12 +835,23 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
         };
         out.states.push(state.clone());
     }
+    if let Some(value) = file.map.get("on_abort") {
+        out.on_abort = Some(parse_node(value, &mut NodePath::on_abort())?);
+    }
     for (n, value) in file.list("behaviors")?.unwrap_or(&[]).iter().enumerate() {
         let prefix = format!("behaviors[{n}].");
         let behavior = Object::new(
             value,
             &prefix,
-            &["name", "title", "on_device_fault", "recipe", "root"],
+            &[
+                "name",
+                "title",
+                "on_device_fault",
+                "interruptible",
+                "recipe",
+                "root",
+                "on_abort",
+            ],
         )?;
         let name = behavior
             .string("name")?
@@ -742,12 +868,17 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
             None => None,
             Some(value) => Some(parse_shape(value).map_err(named)?),
         };
-        let mut path = Vec::new();
+        let on_abort = match behavior.map.get("on_abort") {
+            None => None,
+            Some(value) => Some(parse_node(value, &mut NodePath::on_abort()).map_err(named)?),
+        };
         out.behaviors.push(BehaviorDef {
             title: behavior.string("title").map_err(named)?,
             on_device_fault: behavior.string("on_device_fault").map_err(named)?,
+            interruptible: behavior.boolean("interruptible").map_err(named)?,
             recipe,
-            root: parse_node(root, &mut path).map_err(named)?,
+            root: parse_node(root, &mut NodePath::default()).map_err(named)?,
+            on_abort,
             name: name.clone(),
         });
     }
@@ -826,11 +957,38 @@ const NODE_KEYS: &[&str] = &[
     "state",
     "system",
     "behavior",
+    "while",
+    "grace_ms",
+    "max_retries",
+    "on_hold",
+    "child",
 ];
 
-fn parse_node(value: &Value, path: &mut Vec<usize>) -> Result<NodeDef, BehaviorProblem> {
-    let here = |p: BehaviorProblem, path: &[usize]| BehaviorProblem {
-        node: Some(path.to_vec()),
+/// One condition as written, its keys named from `prefix`.
+fn parse_condition(item: &Value, prefix: &str) -> Result<ConditionDef, BehaviorProblem> {
+    let c = Object::new(
+        item,
+        prefix,
+        &[
+            "device", "signal", "system", "state", "below", "above", "on", "param", "is",
+        ],
+    )?;
+    Ok(ConditionDef {
+        device: c.string("device")?,
+        signal: c.string("signal")?,
+        system: c.string("system")?,
+        state: c.string("state")?,
+        below: c.number_or_param("below")?,
+        above: c.number_or_param("above")?,
+        on: c.boolean("on")?,
+        param: c.string("param")?,
+        is: c.string("is")?,
+    })
+}
+
+fn parse_node(value: &Value, path: &mut NodePath) -> Result<NodeDef, BehaviorProblem> {
+    let here = |p: BehaviorProblem, path: &NodePath| BehaviorProblem {
+        node: Some(path.clone()),
         ..p
     };
     let node = Object::new(value, "", NODE_KEYS).map_err(|p| here(p, path))?;
@@ -847,32 +1005,22 @@ fn parse_node(value: &Value, path: &mut Vec<usize>) -> Result<NodeDef, BehaviorP
             state: node.string("state")?,
             system: node.string("system")?,
             behavior: node.string("behavior")?,
+            grace_ms: node.whole("grace_ms")?,
+            max_retries: node.whole("max_retries")?,
             ..NodeDef::default()
         };
-        if let Some(items) = node.list("conditions")? {
-            let mut conditions = Vec::new();
-            for (n, item) in items.iter().enumerate() {
-                let c = Object::new(
-                    item,
-                    &format!("conditions[{n}]."),
-                    &[
-                        "device", "signal", "system", "state", "below", "above", "on", "param",
-                        "is",
-                    ],
-                )?;
-                conditions.push(ConditionDef {
-                    device: c.string("device")?,
-                    signal: c.string("signal")?,
-                    system: c.string("system")?,
-                    state: c.string("state")?,
-                    below: c.number_or_param("below")?,
-                    above: c.number_or_param("above")?,
-                    on: c.boolean("on")?,
-                    param: c.string("param")?,
-                    is: c.string("is")?,
-                });
+        for list in ["conditions", "while"] {
+            if let Some(items) = node.list(list)? {
+                let conditions = items
+                    .iter()
+                    .enumerate()
+                    .map(|(n, item)| parse_condition(item, &format!("{list}[{n}].")))
+                    .collect::<Result<Vec<_>, _>>()?;
+                match list {
+                    "conditions" => def.conditions = Some(conditions),
+                    _ => def.while_ = Some(conditions),
+                }
             }
-            def.conditions = Some(conditions);
         }
         if let Some(items) = node.list("commands")? {
             let mut commands = Vec::new();
@@ -897,11 +1045,32 @@ fn parse_node(value: &Value, path: &mut Vec<usize>) -> Result<NodeDef, BehaviorP
     if let Some(items) = node.list("children").map_err(|p| here(p, path))? {
         let mut children = Vec::new();
         for (n, item) in items.iter().enumerate() {
-            path.push(n);
+            path.push(PathStep::Child(n));
             children.push(parse_node(item, path)?);
             path.pop();
         }
         def.children = Some(children);
+    }
+    for (key, step) in [
+        ("child", PathStep::HoldChild),
+        ("on_hold", PathStep::OnHold),
+    ] {
+        let Some(item) = node.map.get(key) else {
+            continue;
+        };
+        if !item.is_object() {
+            return Err(here(
+                node.bad(key, "must be one node, `{ \"kind\": … }`"),
+                path,
+            ));
+        }
+        path.push(step);
+        let parsed = Box::new(parse_node(item, path)?);
+        path.pop();
+        match step {
+            PathStep::HoldChild => def.child = Some(parsed),
+            _ => def.on_hold = Some(parsed),
+        }
     }
     Ok(def)
 }
@@ -1221,6 +1390,13 @@ impl Scope<'_> {
                 ),
             ));
         }
+        // The file's `on_abort` is checked once here, so its problems name
+        // no behavior; each behavior then compiles it into its own tree.
+        if let Some(on_abort) = &file.on_abort {
+            let mut check = self.check(owner, &file.states, None);
+            check.start_on_abort(true);
+            check.node(on_abort)?;
+        }
         let mut behaviors = Vec::new();
         for (n, def) in file.behaviors.iter().enumerate() {
             let named = |p: BehaviorProblem| BehaviorProblem {
@@ -1255,24 +1431,26 @@ impl Scope<'_> {
                 }
             };
             let shape = self.shape(owner, def.recipe.as_ref()).map_err(named)?;
-            let mut check = Check {
-                scope: self,
-                owner,
-                states: &file.states,
-                path: Vec::new(),
-                titles: Vec::new(),
-                reads: shape
-                    .as_ref()
-                    .map_or_else(Vec::new, |s| vec![0; s.params.len()]),
-                shape,
-                in_steps: false,
-                steps: 0,
-                passes: None,
-            };
+            let mut check = self.check(owner, &file.states, shape);
             let spec = check.node(&def.root).map_err(named)?;
-            let tree = Tree::build(spec).map_err(|e| {
+            let (on_abort, from_file) = match &def.on_abort {
+                Some(own) => (Some(own), false),
+                None => (file.on_abort.as_ref(), true),
+            };
+            let abort_spec = match on_abort {
+                Some(on_abort) => {
+                    check.start_on_abort(from_file);
+                    Some(check.node(on_abort).map_err(named)?)
+                }
+                None => None,
+            };
+            let tree = Tree::build_with(spec, abort_spec).map_err(|e| {
+                let def = match (e.on_abort, on_abort) {
+                    (true, Some(on_abort)) => on_abort,
+                    _ => &def.root,
+                };
                 named(BehaviorProblem {
-                    node: Some(e.path.clone()),
+                    node: Some(engine_path(def, e.on_abort, &e.path)),
                     key: None,
                     ..problem("", e.problem.to_string())
                 })
@@ -1282,6 +1460,7 @@ impl Scope<'_> {
                 name: def.name.clone(),
                 title: def.title.clone(),
                 ignore_device_faults,
+                interruptible: def.interruptible.unwrap_or(true),
                 tree,
                 titles: check.titles,
                 recipe,
@@ -1293,18 +1472,47 @@ impl Scope<'_> {
             owner,
             name: name.to_owned(),
             states: file.states.clone(),
+            on_abort: file.on_abort.clone(),
             behaviors,
         })
+    }
+
+    /// A check of one behavior's trees, from its root.
+    fn check<'b>(
+        &'b self,
+        owner: Owner,
+        states: &'b [String],
+        shape: Option<ResolvedShape>,
+    ) -> Check<'b> {
+        Check {
+            scope: self,
+            owner,
+            states,
+            path: NodePath::default(),
+            titles: Vec::new(),
+            reads: shape
+                .as_ref()
+                .map_or_else(Vec::new, |s| vec![0; s.params.len()]),
+            shape,
+            in_steps: false,
+            steps: 0,
+            passes: None,
+            rest: None,
+            file_on_abort: false,
+            parallels: 0,
+            in_hold: false,
+        }
     }
 }
 
 /// The keys each kind takes, besides `kind` and `title`.
 fn keys_of(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
-        "sequence" | "selector" | "parallel" | "invert" | "steps" => &["children"],
+        "sequence" | "selector" | "parallel" | "all" | "invert" | "steps" => &["children"],
+        "hold" => &["max_retries", "on_hold", "child"],
         "repeat" => &["children", "times", "forever"],
         "success" | "failure" => &[],
-        "wait" => &["ms"],
+        "wait" => &["ms", "while", "grace_ms"],
         "check" => &["conditions"],
         "wait_until" => &["conditions", "timeout_ms"],
         "set_state" => &["state"],
@@ -1314,8 +1522,8 @@ fn keys_of(kind: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-const KINDS: &str = "sequence, selector, parallel, repeat, invert, steps, success, failure, \
-                     wait, check, wait_until, set_state, command, run";
+const KINDS: &str = "sequence, selector, parallel, all, hold, repeat, invert, steps, success, \
+                     failure, wait, check, wait_until, set_state, command, run";
 
 type TreeSpec = Spec<Leaf, Condition>;
 
@@ -1323,7 +1531,7 @@ struct Check<'a> {
     scope: &'a Scope<'a>,
     owner: Owner,
     states: &'a [String],
-    path: Vec<usize>,
+    path: NodePath,
     titles: Vec<String>,
     /// The behavior's recipe shape; its parameters' bindings are added
     /// as the tree is checked.
@@ -1336,6 +1544,15 @@ struct Check<'a> {
     steps: usize,
     /// A tool tree: the recipe behavior its `run` nodes name, and how.
     passes: Option<(RecipeTarget, String)>,
+    /// Inside `on_abort` or an `on_hold`, by that name: a tree that brings
+    /// things to rest, with no `hold` and no `steps` (Goal 11).
+    rest: Option<&'static str>,
+    /// Checking the file's `on_abort`, which reads no parameter.
+    file_on_abort: bool,
+    /// `parallel` nodes above this one.
+    parallels: usize,
+    /// Inside a `hold` node.
+    in_hold: bool,
 }
 
 /// What a place in a tree needs a parameter to be.
@@ -1365,6 +1582,14 @@ impl Want {
 }
 
 impl Check<'_> {
+    /// Go on to the `on_abort` tree; `from_file` when it is the file's.
+    fn start_on_abort(&mut self, from_file: bool) {
+        self.path = NodePath::on_abort();
+        self.rest = Some("on_abort");
+        self.file_on_abort = from_file;
+        self.in_steps = false;
+    }
+
     fn bad(&self, key: impl Into<String>, text: impl Into<String>) -> BehaviorProblem {
         BehaviorProblem {
             node: Some(self.path.clone()),
@@ -1390,6 +1615,16 @@ impl Check<'_> {
     /// Parameter `name` read at `key` of this node, which needs it to be
     /// `want`. Counts the read.
     fn param(&mut self, key: &str, name: &str, want: Want) -> Result<ParamId, BehaviorProblem> {
+        if self.file_on_abort {
+            return Err(self.bad(
+                key,
+                format!(
+                    "`{name}`: the file's `on_abort` serves behaviors with different recipes \
+                     and reads no parameter; give a behavior that needs one an `on_abort` of \
+                     its own"
+                ),
+            ));
+        }
         let Some(shape) = &self.shape else {
             let text = match self.owner {
                 Owner::Tool => "a tool behavior has no recipe and reads no parameter".to_owned(),
@@ -1572,6 +1807,27 @@ impl Check<'_> {
         let Some(allowed) = keys_of(kind) else {
             return Err(self.bad("kind", format!("there is no kind `{kind}`; use {KINDS}")));
         };
+        let refused = match (kind, self.rest) {
+            ("hold", Some("on_abort")) => Some(
+                "a `hold` cannot be in `on_abort`: an abort brings things to rest and waits \
+                 for nobody",
+            ),
+            ("hold", Some(_)) => Some("a `hold` cannot be inside another `hold`"),
+            ("hold", None) if self.in_hold => Some("a `hold` cannot be inside another `hold`"),
+            ("hold", None) if self.parallels > 0 => {
+                Some("a `hold` cannot be inside a `parallel`: at most one `hold` runs at a time")
+            }
+            ("steps", Some("on_abort")) => {
+                Some("`on_abort` runs once to bring things to rest; it has no `steps` node")
+            }
+            ("steps", Some(_)) => {
+                Some("`on_hold` runs once to bring things to rest; it has no `steps` node")
+            }
+            _ => None,
+        };
+        if let Some(text) = refused {
+            return Err(self.bad("kind", text));
+        }
         match (kind, self.owner) {
             ("command", Owner::Tool) => {
                 return Err(self.bad(
@@ -1615,6 +1871,11 @@ impl Check<'_> {
             ("forever", def.forever.is_some()),
             ("ms", def.ms.is_some()),
             ("timeout_ms", def.timeout_ms.is_some()),
+            ("while", def.while_.is_some()),
+            ("grace_ms", def.grace_ms.is_some()),
+            ("max_retries", def.max_retries.is_some()),
+            ("on_hold", def.on_hold.is_some()),
+            ("child", def.child.is_some()),
             ("conditions", def.conditions.is_some()),
             ("commands", def.commands.is_some()),
             ("state", def.state.is_some()),
@@ -1636,7 +1897,7 @@ impl Check<'_> {
         self.titles.push(String::new());
 
         let (spec, made) = match kind {
-            "sequence" | "selector" | "parallel" | "repeat" | "invert" | "steps" => {
+            "sequence" | "selector" | "parallel" | "all" | "repeat" | "invert" | "steps" => {
                 let children = def.children.as_deref().unwrap_or(&[]);
                 let count = match kind {
                     "parallel" if children.len() < 2 => Some("needs at least two children"),
@@ -1658,12 +1919,15 @@ impl Check<'_> {
                     self.steps += 1;
                     self.in_steps = true;
                 }
+                let parallel = usize::from(kind == "parallel");
+                self.parallels += parallel;
                 let mut specs = Vec::with_capacity(children.len());
                 for (n, child) in children.iter().enumerate() {
-                    self.path.push(n);
+                    self.path.push(PathStep::Child(n));
                     specs.push(self.node(child)?);
                     self.path.pop();
                 }
+                self.parallels -= parallel;
                 if steps {
                     self.in_steps = false;
                 }
@@ -1672,6 +1936,7 @@ impl Check<'_> {
                     ("sequence", _) => (Spec::Sequence(specs), "Sequence".to_owned()),
                     ("selector", _) => (Spec::Selector(specs), "Selector".to_owned()),
                     ("parallel", _) => (Spec::Parallel(specs), "Parallel".to_owned()),
+                    ("all", _) => (Spec::All(specs), "All".to_owned()),
                     ("invert", _) => (Spec::Invert(only(specs)), "Invert".to_owned()),
                     ("steps", _) => (Spec::Steps(only(specs)), "Steps".to_owned()),
                     (_, times) => {
@@ -1686,6 +1951,7 @@ impl Check<'_> {
                     }
                 }
             }
+            "hold" => self.hold(def)?,
             "success" => (Spec::Success, "Success".to_owned()),
             "failure" => (Spec::Failure, "Failure".to_owned()),
             "wait" => {
@@ -1694,7 +1960,26 @@ impl Check<'_> {
                     Number::Value(ms) => format!("Wait {} s", *ms as f64 / 1000.0),
                     Number::Param { param } => format!("Wait {param}"),
                 };
-                (Spec::Wait(self.time("ms", ms)?), made)
+                let time = self.time("ms", ms)?;
+                match def.while_.as_deref() {
+                    None if def.grace_ms.is_some() => {
+                        return Err(self.bad("grace_ms", "applies only to a wait with `while`"));
+                    }
+                    None => (Spec::Wait(time), made),
+                    Some(defs) => {
+                        let conditions = self.condition_list("while", Some(defs))?;
+                        let grace = match def.grace_ms {
+                            None | Some(0) => BusDuration::ZERO,
+                            Some(ms) => self.duration("grace_ms", ms)?,
+                        };
+                        let spec = Spec::WaitWhile {
+                            time,
+                            conditions,
+                            grace,
+                        };
+                        (spec, made)
+                    }
+                }
             }
             "check" => (Spec::Check(self.conditions(def)?), "Check".to_owned()),
             "wait_until" => {
@@ -1722,6 +2007,51 @@ impl Check<'_> {
         };
         self.titles[slot] = def.title.clone().unwrap_or(made);
         Ok(spec)
+    }
+
+    /// A `hold` node: its child, then its `on_hold`, in the tree's order.
+    fn hold(&mut self, def: &NodeDef) -> Result<(TreeSpec, String), BehaviorProblem> {
+        let max = def.max_retries.ok_or_else(|| {
+            self.bad(
+                "max_retries",
+                format!("missing; give 0 to {MAX_RETRIES}, 0 for none"),
+            )
+        })?;
+        let max_retries = u8::try_from(max)
+            .ok()
+            .filter(|m| *m <= MAX_RETRIES)
+            .ok_or_else(|| self.bad("max_retries", format!("{max}; at most {MAX_RETRIES}")))?;
+        let child = def
+            .child
+            .as_deref()
+            .ok_or_else(|| self.bad("child", "missing; give the node it runs and holds"))?;
+        let on_hold = def.on_hold.as_deref().ok_or_else(|| {
+            self.bad(
+                "on_hold",
+                "missing; give what brings things to rest when it holds",
+            )
+        })?;
+        self.in_hold = true;
+        self.path.push(PathStep::HoldChild);
+        let child = self.node(child)?;
+        self.path.pop();
+        let outer = self.rest.replace("on_hold");
+        self.path.push(PathStep::OnHold);
+        let on_hold = self.node(on_hold)?;
+        self.path.pop();
+        self.rest = outer;
+        self.in_hold = false;
+        let made = match max_retries {
+            0 => "Hold, no retry".to_owned(),
+            1 => "Hold, 1 retry".to_owned(),
+            n => format!("Hold, {n} retries"),
+        };
+        let spec = Spec::Hold {
+            max_retries,
+            child: Box::new(child),
+            on_hold: Box::new(on_hold),
+        };
+        Ok((spec, made))
     }
 
     /// `times` or `forever` of a repeat: `Some(n)`, or `None` for forever.
@@ -1815,16 +2145,22 @@ impl Check<'_> {
     }
 
     fn conditions(&mut self, def: &NodeDef) -> Result<Vec<Condition>, BehaviorProblem> {
-        let defs = def
-            .conditions
-            .as_deref()
-            .ok_or_else(|| self.bad("conditions", "missing"))?;
+        self.condition_list("conditions", def.conditions.as_deref())
+    }
+
+    /// The conditions at key `list`, `conditions` or `while`.
+    fn condition_list(
+        &mut self,
+        list: &str,
+        defs: Option<&[ConditionDef]>,
+    ) -> Result<Vec<Condition>, BehaviorProblem> {
+        let defs = defs.ok_or_else(|| self.bad(list, "missing"))?;
         if defs.is_empty() {
-            return Err(self.bad("conditions", "empty; give at least one condition"));
+            return Err(self.bad(list, "empty; give at least one condition"));
         }
         if defs.len() > MAX_CONDITIONS {
             return Err(self.bad(
-                "conditions",
+                list,
                 format!(
                     "{} conditions; a node can have at most {MAX_CONDITIONS}",
                     defs.len()
@@ -1833,13 +2169,18 @@ impl Check<'_> {
         }
         let mut out = Vec::with_capacity(defs.len());
         for (n, c) in defs.iter().enumerate() {
-            out.push(self.condition(n, c)?);
+            out.push(self.condition(list, n, c)?);
         }
         Ok(out)
     }
 
-    fn condition(&mut self, n: usize, c: &ConditionDef) -> Result<Condition, BehaviorProblem> {
-        let key = |k: &str| format!("conditions[{n}].{k}");
+    fn condition(
+        &mut self,
+        list: &str,
+        n: usize,
+        c: &ConditionDef,
+    ) -> Result<Condition, BehaviorProblem> {
+        let key = |k: &str| format!("{list}[{n}].{k}");
         let subjects = [
             ("device", c.device.is_some()),
             ("signal", c.signal.is_some()),
@@ -2208,9 +2549,16 @@ impl Check<'_> {
             behavior: BehaviorId(n.min(usize::from(u8::MAX)) as u8),
         };
         let named = format!("{name}.{behavior}");
+        let recipe = known.recipes.get(n).copied().unwrap_or(false);
+        if let (true, Some(rest)) = (recipe, self.rest) {
+            return Err(self.bad(
+                "behavior",
+                format!("`{named}` takes a recipe; `{rest}` runs no behavior that takes one"),
+            ));
+        }
         // The recipe the tool behavior is started with goes to one recipe
         // behavior (Goal 9).
-        if known.recipes.get(n).copied().unwrap_or(false) {
+        if recipe {
             match &self.passes {
                 Some((other, other_name)) if *other != target => {
                     return Err(self.bad(

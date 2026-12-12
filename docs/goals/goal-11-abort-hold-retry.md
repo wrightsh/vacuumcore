@@ -1,6 +1,6 @@
 # Goal 11 — Abort, hold, and retry
 
-Status: current; steps 11.1 to 11.5 done. Written 2026-12-11 (D115 to D124) from
+Status: current; steps 11.1 to 11.6 done. Written 2026-12-11 (D115 to D124) from
 four use cases the user described, and from the roadmap's notes on what
 Stop leaves running (2026-12-02, 2026-12-05) and on what a step's time
 counts (2026-12-02). The design was gone through with the user the same
@@ -559,9 +559,23 @@ and pin-out sheet (clean-room rule).
   across a retry, and starting from zero each step. `no_alloc` covers
   catching, holding, retrying, and the counting wait. The Behaviors tab
   labels the new nodes plainly until step 11.10.
-- [ ] **11.6 Behavior files:** `on_abort`, the owner's default, `hold`,
+- [x] **11.6 Behavior files:** `on_abort`, the owner's default, `hold`,
   `while`, `grace_ms`, `interruptible`; checks; compiling.
   *Check:* the behavior-file tests; every shipped file still loads.
+  *Result (2026-12-12):* settled with the user: the file's `on_abort`
+  reads no recipe parameter, and neither `on_abort` nor `on_hold` holds
+  a `hold` or a `steps` node. `on_abort` is compiled after the root in
+  the same tree (`Tree::build_with`, `Tree::on_abort`); `interruptible`
+  reaches `Behavior`. A problem names its node through `on_abort`, a
+  hold's `child`, and its `on_hold` (`vc_config::NodePath`). A tool's
+  `on_abort` or `on_hold` runs no behavior that takes a recipe; recorded
+  in D116, D118, D119, and D122. `crates/vc-config/tests/abort_hold.rs`
+  (15 tests): the design's process with a held step, a counting wait,
+  and an `on_abort` compiles as written and is written back the same;
+  the file's `on_abort` serves the behaviors without one; each refusal
+  above, with its node and key; the node limit counting `on_abort`.
+  Every shipped file loads unchanged. Until step 11.10 the Behaviors
+  tab draws an `on_abort` as a second tree beside the root.
 - [ ] **11.7 `vc-system` and the task:** abort, Held and Aborting, the
   routing of faults and trips, retry and its Reset, states, halt.
   *Check:* the system and cyclic-task tests.

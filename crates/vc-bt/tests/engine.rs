@@ -442,7 +442,7 @@ fn children_and_conditions_can_be_read_back() {
 // The limits and the child counts.
 
 fn problem(spec: common::S) -> (Problem, Vec<usize>) {
-    let BuildError { problem, path } = Tree::build(spec).expect_err("the tree is refused");
+    let BuildError { problem, path, .. } = Tree::build(spec).expect_err("the tree is refused");
     (problem, path)
 }
 

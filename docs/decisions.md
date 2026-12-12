@@ -1688,6 +1688,16 @@ for now because a halt becomes a walk over many ticks in `vc-bt`, the
 largest engine change of the three; a list of safe commands per system
 only, kept as the owner's default but not enough alone, since one list
 does not suit every behavior.
+In the behavior file (step 11.6): `on_abort` is compiled into the
+behavior's tree, after the root's nodes in the same array, and counts
+towards the node limit with it. The file's `on_abort` reads no recipe
+parameter, since it serves behaviors with different recipes (chosen by
+the user); it is checked once, so its problems name no behavior. Neither
+`on_abort` nor `on_hold` may hold a `hold` or a `steps` node, also the
+user's choice: they run once to bring things to rest. A tool's
+`on_abort` or `on_hold` cannot run a behavior that takes a recipe. A
+problem names its node from `root` or `on_abort`, through a hold's
+`child` and `on_hold` (`root.children[1].on_hold.children[0]`).
 
 **D117 (2026-12-11) — A failure, a device fault, and a trip abort, or
 hold (Goal 11).** Revises D76 and D94. Each of them ran no action
@@ -1729,6 +1739,10 @@ round). Retry is also refused while `on_hold` is still running, and
 that refusal, like the others, does not count. `max_retries` is at
 most 100 (`MAX_RETRIES`), checked when the tree is built, as are a
 `hold` in a `parallel` and in another `hold`.
+In the behavior file (step 11.6): `"kind": "hold"` with `max_retries`
+(required), `child`, and `on_hold`, each one node; the file's check
+refuses a `hold` in a `parallel`, in another `hold`, and in `on_abort`
+before the engine would.
 
 **D119 (2026-12-11) — A `wait` can count only while conditions hold
 (Goal 11).** Settles the roadmap's note of 2026-12-02. With `while` a
@@ -1746,6 +1760,9 @@ have been lost for `grace_ms`, so with 0 on the first tick they are
 not held. Its count is cleared when it succeeds, when its `steps` node
 moves to the next step, and when the run starts again; `Run::waited`
 gives it to the screens.
+In the behavior file (step 11.6): `while` takes the same conditions as
+`check`; `grace_ms` is a number, not a parameter, 0 or at least one
+cycle, and applies only with `while`.
 
 **D120 (2026-12-11) — After an abort the system stays in Behavior, and
 a state set by `on_abort` stands (Goal 11).** Chosen by the user.
@@ -1777,6 +1794,9 @@ and All off still work, confirmed by the user: they are the way out of
 a tree that hangs. A level per behavior in `access.toml` was the other
 reading ("who may abort"); the user meant this one. An abort that waits
 for the behavior to end was left out as more state to show and test.
+In the behavior file (step 11.6): a key of the behavior, `true` when
+left out, in tool and system files alike; it reaches the cyclic task
+as `Behavior::interruptible`.
 
 **D123 (2026-12-11) — Commands and levels for abort, retry, and halt
 (Goal 11).** Revises D77 and D109. `behavior.abort`, `behavior.retry`,

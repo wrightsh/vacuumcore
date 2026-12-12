@@ -168,26 +168,34 @@ pub enum Problem {
     HoldInParallel,
     #[error("a `hold` cannot be inside another `hold`")]
     HoldInHold,
+    #[error("a `hold` cannot be inside `on_abort`")]
+    HoldInAbort,
 }
 
 /// A [`Problem`] and the node it is at: the child numbers from the root
-/// down, empty for the root.
+/// down, empty for the root. A `hold` node's child is its child 0 and its
+/// `on_hold` its child 1.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{problem} (at {})", path_text(path))]
+#[error("{problem} (at {})", path_text(*on_abort, path))]
 pub struct BuildError {
     pub problem: Problem,
     pub path: Vec<usize>,
+    /// The node is in the `on_abort` tree, and `path` is from its root.
+    pub on_abort: bool,
 }
 
-fn path_text(path: &[usize]) -> String {
-    path.iter().fold(String::from("root"), |mut text, n| {
+fn path_text(on_abort: bool, path: &[usize]) -> String {
+    let root = if on_abort { "on_abort" } else { "root" };
+    path.iter().fold(String::from(root), |mut text, n| {
         text.push_str(&format!(".children[{n}]"));
         text
     })
 }
 
 /// A compiled tree: every node in one array, never changed after it is
-/// built. It is handed to the cyclic task whole.
+/// built. It is handed to the cyclic task whole. It may carry a second
+/// root, the `on_abort` tree, in the same array after the first root's
+/// nodes (Goal 11, D116).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tree<L, C> {
     nodes: Box<[Node<L>]>,
@@ -198,14 +206,26 @@ impl<L: Copy, C> Tree<L, C> {
     /// Compile `spec`, checking the limits and the child counts. Allocates;
     /// call it outside the real-time thread.
     pub fn build(spec: Spec<L, C>) -> Result<Self, BuildError> {
+        Self::build_with(spec, None)
+    }
+
+    /// Compile `spec` and, after it in the same array, the `on_abort`
+    /// tree, which may hold no `hold` node. Both count towards
+    /// [`MAX_NODES`].
+    pub fn build_with(spec: Spec<L, C>, on_abort: Option<Spec<L, C>>) -> Result<Self, BuildError> {
         let mut builder = Builder {
             nodes: Vec::new(),
             conditions: Vec::new(),
             path: Vec::new(),
             parallels: 0,
             holds: 0,
+            on_abort: false,
         };
         builder.add(spec)?;
+        if let Some(on_abort) = on_abort {
+            builder.on_abort = true;
+            builder.add(on_abort)?;
+        }
         Ok(Tree {
             nodes: builder.nodes.into(),
             conditions: builder.conditions.into(),
@@ -215,6 +235,13 @@ impl<L: Copy, C> Tree<L, C> {
     /// The number of nodes; at least 1 and at most [`MAX_NODES`].
     pub fn len(&self) -> usize {
         self.nodes.len()
+    }
+
+    /// The root of the `on_abort` tree, if it was built with one.
+    pub fn on_abort(&self) -> Option<NodeId> {
+        let at = self.end(0);
+        // At most MAX_NODES nodes, so it fits.
+        (at < self.nodes.len()).then_some(NodeId(at as u16))
     }
 
     /// Never true: a tree has a root.
@@ -293,6 +320,8 @@ struct Builder<L, C> {
     /// How many `parallel` and `hold` nodes are above the node being added.
     parallels: usize,
     holds: usize,
+    /// Adding the `on_abort` tree.
+    on_abort: bool,
 }
 
 impl<L: Copy, C> Builder<L, C> {
@@ -300,6 +329,7 @@ impl<L: Copy, C> Builder<L, C> {
         Err(BuildError {
             problem,
             path: self.path.clone(),
+            on_abort: self.on_abort,
         })
     }
 
@@ -366,6 +396,7 @@ impl<L: Copy, C> Builder<L, C> {
             Kind::Repeat { times: Some(0) } => return self.fail(Problem::ZeroTimes),
             Kind::Hold { .. } if self.parallels > 0 => return self.fail(Problem::HoldInParallel),
             Kind::Hold { .. } if self.holds > 0 => return self.fail(Problem::HoldInHold),
+            Kind::Hold { .. } if self.on_abort => return self.fail(Problem::HoldInAbort),
             Kind::Hold { max_retries } if max_retries > MAX_RETRIES => {
                 return self.fail(Problem::TooManyRetries);
             }
