@@ -208,6 +208,16 @@ Do the development steps first, then:
 
 MIT. See [LICENSE](LICENSE).
 
+The licence covers the code. It does not cover the VacuumCore name or any
+logo: forks are welcome, but please give them a name of their own.
+
+VacuumCore is an independent project and is not affiliated with, sponsored
+by, or endorsed by Beckhoff Automation, IgH, MKS Instruments, or any other
+company named in this repository. EtherCAT® is a registered trademark and
+patented technology, licensed by Beckhoff Automation GmbH, Germany. Other
+product names are trademarks of their owners and are used only to describe
+the hardware VacuumCore works with.
+
 ## Not a safety system
 
 > **Warning.** VacuumCore controls equipment that can involve high
