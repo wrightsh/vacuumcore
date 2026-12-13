@@ -50,7 +50,16 @@ fn an_empty_file_is_the_defaults() {
     );
     assert_eq!(p.required(id("io.set_digital"), None), Level::Engineer);
     assert_eq!(p.idle_logout(), Duration::from_secs(15 * 60));
+    assert_eq!(p.runs_warn_free_bytes(), 5_000_000_000);
     assert!(p.lowerings().is_empty());
+}
+
+#[test]
+fn the_free_space_warning_is_a_station_setting() {
+    let p = load("[process_data]\nwarn_free_gb = 20\n").unwrap();
+    assert_eq!(p.runs_warn_free_bytes(), 20_000_000_000);
+    let p = load("[process_data]\nwarn_free_gb = 0\n").unwrap();
+    assert_eq!(p.runs_warn_free_bytes(), 0, "0 turns it off");
 }
 
 #[test]
@@ -284,6 +293,12 @@ fn bad_values_are_errors() {
     for (text, wanted) in [
         ("[session]\nidle_logout_min = 0\n", "from 1 to 1440"),
         ("[session]\nidle_logout_min = \"15\"\n", "from 1 to 1440"),
+        ("[process_data]\nwarn_free_gb = -1\n", "from 0 to 100000"),
+        ("[process_data]\nwarn_free_gb = 2.5\n", "from 0 to 100000"),
+        (
+            "[process_data]\nfree = 5\n",
+            "unknown key `free` in [process_data]",
+        ),
         ("[commands]\n\"rf.on\" = 3\n", "must be a string"),
         (
             "[commands]\n\"rf.on\" = { lower = \"x\" }\n",

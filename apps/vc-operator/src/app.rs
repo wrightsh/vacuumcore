@@ -2867,6 +2867,194 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A runs directory with an index of today's runs written by hand: 12
+    /// of descum (the newest on a changed file), one of oxide with a
+    /// retry that ended aborted, and one cut short.
+    fn runs_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("vc-operator-runs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let today = chrono::Local::now().date_naive();
+        let month = dir
+            .join("chamber")
+            .join(today.format("%Y").to_string())
+            .join(today.format("%m").to_string());
+        std::fs::create_dir_all(&month).unwrap();
+        let mut index = String::new();
+        let mut run = |n: u32, recipe: &str, hash: &str, end: Option<(&str, u32)>| {
+            let started = format!("{today}T08:{n:02}:00.000-05:00");
+            let id = format!("{}-08{n:02}00-chamber-process", today.format("%Y%m%d"));
+            index.push_str(
+                &serde_json::json!({
+                    "line": "start", "run": id, "system": "chamber", "behavior": "process",
+                    "behavior_title": "Run process",
+                    "started": {"local": started, "cycle": 1}, "user": "operator",
+                    "recipe": {"name": recipe, "hash": hash}, "format": 1,
+                })
+                .to_string(),
+            );
+            index.push('\n');
+            if let Some((outcome, retries)) = end {
+                index.push_str(
+                    &serde_json::json!({
+                        "line": "end", "run": id, "ended": started, "outcome": outcome,
+                        "retries": retries, "rows": 650, "lost_rows": 0, "duration_ms": 65_000,
+                    })
+                    .to_string(),
+                );
+                index.push('\n');
+            }
+        };
+        for n in 0..12 {
+            let hash = if n == 11 { "new" } else { "old" };
+            run(n, "descum", hash, Some(("succeeded", 0)));
+        }
+        run(20, "oxide", "x", Some(("aborted", 1)));
+        run(30, "oxide", "x", None);
+        std::fs::write(month.join("index.jsonl"), index).unwrap();
+        dir
+    }
+
+    /// The label of the run of today at 08:`n`.
+    fn run_box(n: u32, recipe: &str) -> String {
+        let today = chrono::Local::now().date_naive();
+        format!("{today} 08:{n:02}:00 Run process · {recipe}")
+    }
+
+    fn open_process_data(dir: &Path) -> Harness<'static, OperatorApp> {
+        let mut a = demo_app(vc_config::DEMO_DEVICES);
+        a.gateway
+            .set_recorder(vc_gateway::Recorder::start(dir).unwrap());
+        let mut h = harness(a);
+        settle(&mut h, all_closed);
+        button(&h, "Datalog").click();
+        steps(&mut h, 2);
+        button(&h, "Process data").click();
+        settle(&mut h, |a| a.datalog.process.runs().len() == 14);
+        h
+    }
+
+    #[test]
+    fn process_data_lists_the_runs_with_their_filters() {
+        let dir = runs_dir("list");
+        let mut h = open_process_data(&dir);
+        for label in ["System", "Dates", "From", "To", "Find", "Text to find"] {
+            h.get_by_label(label);
+        }
+        // A filter and a column each (and Recipe a tab).
+        for label in ["Behavior", "Recipe", "Ended"] {
+            assert!(h.query_all_by_label(label).count() >= 2, "{label}");
+        }
+        h.get_by_label("With retries");
+        button(&h, "Refresh");
+        for header in ["Started", "Duration", "Retries"] {
+            h.get_by_label(header);
+        }
+        h.get_by_label("14 of 14 runs · 0 of 12 selected");
+        h.get_by_role_and_label(egui::Role::CheckBox, &run_box(0, "descum"));
+        // Older runs of a recipe whose file changed since are marked; the
+        // newest is not.
+        assert_eq!(h.query_all_by_label("descum (changed since)").count(), 11);
+        h.get_by_label("Aborted");
+        h.get_by_label("Cut short");
+
+        // Each filter: a recipe, how it ended, with retries, text.
+        fn p<'a>(
+            h: &'a mut Harness<'static, OperatorApp>,
+        ) -> &'a mut crate::process_data::ProcessData {
+            &mut h.state_mut().datalog.process
+        }
+        p(&mut h).filter.recipe = Some("oxide".into());
+        steps(&mut h, 2);
+        h.get_by_label("2 of 14 runs · 0 of 12 selected");
+        assert!(h.query_by_label(&run_box(0, "descum")).is_none());
+        p(&mut h).filter.ended = Some(vc_api::process_data::RunEnd::CutShort);
+        steps(&mut h, 2);
+        h.get_by_role_and_label(egui::Role::CheckBox, &run_box(30, "oxide"));
+        assert!(h.query_by_label(&run_box(20, "oxide")).is_none());
+        p(&mut h).filter = vc_api::process_data::RunFilter {
+            with_retries: true,
+            ..Default::default()
+        };
+        steps(&mut h, 2);
+        h.get_by_label("1 of 14 runs · 0 of 12 selected");
+        p(&mut h).filter = vc_api::process_data::RunFilter {
+            text: "OXI".into(),
+            ..Default::default()
+        };
+        steps(&mut h, 2);
+        h.get_by_label("2 of 14 runs · 0 of 12 selected");
+
+        // Dates with nothing in them; then a date that is not one.
+        p(&mut h).filter = Default::default();
+        p(&mut h).from = "2001-01-01".into();
+        p(&mut h).to = "2001-01-31".into();
+        settle(&mut h, |a| a.datalog.process.runs().is_empty());
+        h.get_by_label("No runs.");
+        p(&mut h).to = "January".into();
+        steps(&mut h, 2);
+        h.get_by_label("To: write a date as YYYY-MM-DD");
+        drop(h);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn process_data_selects_up_to_twelve_runs() {
+        let dir = runs_dir("select");
+        let mut h = open_process_data(&dir);
+        h.get_by_label("Select runs in the list to chart them.");
+        for n in 0..12 {
+            h.get_by_role_and_label(egui::Role::CheckBox, &run_box(n, "descum"))
+                .click();
+            steps(&mut h, 2);
+        }
+        h.get_by_label("14 of 14 runs · 12 of 12 selected");
+        h.get_by_label("Selected runs");
+        // A thirteenth is refused, with the reason, and nothing dropped.
+        h.get_by_role_and_label(egui::Role::CheckBox, &run_box(20, "oxide"))
+            .click();
+        steps(&mut h, 2);
+        h.get_by_label(crate::process_data::LIMIT_REASON);
+        assert_eq!(h.state().datalog.process.selected().len(), 12);
+        assert!(!h.state().datalog.process.is_selected(&format!(
+            "{}-082000-chamber-process",
+            chrono::Local::now().date_naive().format("%Y%m%d")
+        )));
+        // Clearing one makes room.
+        button(&h, &format!("Clear {}", run_box(0, "descum"))).click();
+        steps(&mut h, 2);
+        assert!(
+            h.query_by_label(crate::process_data::LIMIT_REASON)
+                .is_none()
+        );
+        h.get_by_role_and_label(egui::Role::CheckBox, &run_box(20, "oxide"))
+            .click();
+        steps(&mut h, 2);
+        h.get_by_label("14 of 14 runs · 12 of 12 selected");
+        h.get_by_label_contains("chamber · Aborted · 1:05 · 1 retry · 650 rows · by operator");
+        // A selected run stays selected when a filter hides it.
+        h.state_mut().datalog.process.filter.recipe = Some("descum".into());
+        steps(&mut h, 2);
+        h.get_by_label("12 of 14 runs · 12 of 12 selected");
+        h.get_by_label_contains("Aborted · 1:05");
+        button(&h, "Clear all").click();
+        steps(&mut h, 2);
+        h.get_by_label("12 of 14 runs · 0 of 12 selected");
+        drop(h);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn process_data_says_when_nothing_is_recorded() {
+        let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
+        settle(&mut h, all_closed);
+        button(&h, "Datalog").click();
+        steps(&mut h, 2);
+        button(&h, "Process data").click();
+        steps(&mut h, 2);
+        h.get_by_label("Process data is not recorded by this application.");
+    }
+
     fn open_settings_at(h: &mut Harness<'static, OperatorApp>, category: SettingsCategory) {
         if !h.state().settings_open {
             button(h, "Settings").click();

@@ -49,6 +49,11 @@
 # logged out. Each level's own setting is made in Settings, as admin.
 idle_logout_min = 15
 
+[process_data]
+# Below this many GB free where the runs are kept, the status bar says so.
+# Nothing is ever deleted by VacuumCore. 0 turns the warning off.
+warn_free_gb = 5
+
 # [commands]
 # "rf.on" = "engineer"
 # "*.reset" = { level = "process", lower = "process engineers clear faults on this tool" }

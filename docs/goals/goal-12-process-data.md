@@ -326,7 +326,8 @@ workspace's egui, for the chart (D139).
   `lost_rows` in the footer has the count, and the chart draws a gap
   where the times jump. Commands, runs, and All off are not affected.
 - **Free space.** Below 5 GB free in the runs directory the status bar
-  says so; the amount is a station setting. Nothing is deleted.
+  says so; the amount is a station setting, `[process_data]
+  warn_free_gb` in `access.toml`. Nothing is deleted.
 - **At startup** the recorder adds an end line "cut short" to the
   index for each run that has none.
 
@@ -593,9 +594,29 @@ unchanged. `.vcrun` and `index.jsonl` are new. The release is 0.12.0.
   in `tests/recorder.rs` an export at Operator refused at Viewer and
   logged, and a running behavior's run listed as running and read to
   its last flush.
-- [ ] **12.7 The subtab and the run list.** Also the station setting
+- [x] **12.7 The subtab and the run list.** Also the station setting
   for the free-space warning (`RecorderLimits::min_free_bytes`).
   *Check:* the screen tests; the user looks at it.
+  *Result (2026-12-13):* Datalog has two subtabs, Commands and Process
+  data (`vc-operator/src/process_data.rs`). The run list is read through
+  `Gateway::runs` on a worker thread for the dates (the last 30 days at
+  first, typed as `YYYY-MM-DD`), again every 5 s while the subtab shows,
+  when a run ends, and on Refresh; the other filters (system, behavior,
+  recipe, how it ended, with retries, text) work on what was read, so
+  their choices are those of the runs in range. A row: a box, start,
+  behavior, recipe (marked "changed since"), duration, how it ended
+  (the cause on hover), retries; an unreadable run cannot be selected
+  and says why on hover. Up to 12 runs are selected, a thirteenth
+  refused with the reason; a selected run stays selected when a filter
+  hides it, and is listed beside the list, with how it ended, its time,
+  retries, rows, lost rows, and who started it, until the chart of step
+  12.8 takes that place. The free-space warning is
+  `[process_data] warn_free_gb` in `access.toml` (5 by default, 0 for
+  none), beside `[session] idle_logout_min`; D135 says why. Tests: in
+  `app.rs`, the list and each filter, selecting and the limit of 12,
+  clearing, and an application with no recorder; unit tests of the
+  dates, the limit, an unreadable run, and a selected run read again;
+  in `tests/access.rs`, the key and its refusals.
 - [ ] **12.8 The chart, one run:** `egui_plot` at the release for the
   workspace's egui, and that it keeps the theme rules; panes by unit,
   the axes, the tray, step edges, Held and retries, the reading under
