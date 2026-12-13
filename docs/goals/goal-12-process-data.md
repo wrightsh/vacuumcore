@@ -1,6 +1,6 @@
 # Goal 12 — Process data
 
-Status: current; steps 12.1 and 12.2 done. Written 2026-12-13 (D130 to D140) from
+Status: current; steps 12.1 to 12.3 done. Written 2026-12-13 (D130 to D140) from
 the user's description of the goal. The design was gone through with
 the user the same day, in conversation: one round of questions, then
 the proposals that came with this document, which the user accepted
@@ -504,8 +504,19 @@ unchanged. `.vcrun` and `index.jsonl` are new. The release is 0.12.0.
   `crates/vc-config/tests/logs.rs`; every shipped file loads. Turning
   `ResolvedLog` into the task's log spec is step 12.3's, with the type
   it makes.
-- [ ] **12.3 `vc-api`:** the log spec, the row, the row ring, lost
+- [x] **12.3 `vc-api`:** the log spec, the row, the row ring, lost
   rows in the snapshot.
+  *Result (2026-12-13):* `vc_api::process_data`: `LogSpec` (fixed
+  array of `LogEntry`, the two periods in cycles), `Row` (system,
+  behavior, the run's number since startup, the fixed columns, 64
+  `f32`, `NO_STEP`, `FLAG_ON_HOLD`), `RowStatus`, `ROW_CAPACITY` 1 024.
+  `Behavior.log`; `Snapshot.rows_lost`; in `local.rs` the row ring,
+  `RowSender` taken by the task (`CoreEnd::take_rows`), and
+  `Feed::rows` and `Feed::rows_lost` for the ring drain. A row carries
+  its behavior and run number so the recorder can match it to its
+  `started` event. `vc-config` builds the `LogSpec` in the check
+  (`ResolvedLog.spec`). Nothing pushes rows yet; the task does in
+  12.4.
 - [ ] **12.4 The cyclic task:** rows when due, at edges, and at the
   hold's period while Held.
   *Check:* the system and task tests, `no_alloc` included; the ring's

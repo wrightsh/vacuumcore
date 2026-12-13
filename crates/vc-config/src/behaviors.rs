@@ -39,6 +39,7 @@ use vc_api::behavior::{
     MAX_STEPS, NodeCommand, Owner, ParamId, RecipeTarget, StateId, TOOL, Time, Tree, UNKNOWN,
     Value as TreeValue,
 };
+use vc_api::process_data::{LogEntry, LogSpec};
 use vc_api::{DeviceId, DeviceKind, Reading, SignalId, ValuePlace};
 use vc_bt::{MAX_CONDITIONS, MAX_RETRIES, Spec};
 use vc_device::BusDuration;
@@ -446,6 +447,9 @@ pub struct ResolvedLog {
     /// At most [`MAX_LOG_ENTRIES`], in the file's order: the columns of a
     /// run file.
     pub entries: Vec<ResolvedLogEntry>,
+    /// What the cyclic task records by: the entries' devices and readings,
+    /// and the two periods in cycles.
+    pub spec: LogSpec,
 }
 
 /// One entry of a log shape: one column of a run file.
@@ -472,6 +476,7 @@ impl ResolvedBehavior {
             interruptible: self.interruptible,
             recipe: self.recipe.as_ref().map(ResolvedShape::needs),
             passes: self.passes,
+            log: self.log.as_ref().map(|l| l.spec),
         }
     }
 }
@@ -1412,7 +1417,18 @@ impl Scope<'_> {
                 name,
             });
         }
+        let compiled: Vec<LogEntry> = entries
+            .iter()
+            .map(|e| LogEntry {
+                device: e.device,
+                reading: e.reading,
+            })
+            .collect();
+        // The checks above are what `new` asks; this is only a backstop.
+        let spec = LogSpec::new(&compiled, period_cycles, held_period_cycles)
+            .ok_or_else(|| problem("log", "does not fit the cyclic task's log"))?;
         Ok(Some(ResolvedLog {
+            spec,
             period_ms,
             period_cycles,
             held_period_ms,

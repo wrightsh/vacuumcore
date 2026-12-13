@@ -14,6 +14,7 @@ pub mod interlock;
 mod io;
 pub mod local;
 mod outcome;
+pub mod process_data;
 mod reading;
 pub mod registry;
 pub mod toggle;

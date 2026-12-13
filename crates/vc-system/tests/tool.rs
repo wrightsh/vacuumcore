@@ -55,6 +55,7 @@ fn system() -> System {
             interruptible: true,
             recipe: None,
             passes: None,
+            log: None,
         })
         .collect();
     let mut system = System::new(&[], 2, behaviors);
@@ -89,6 +90,7 @@ impl Rig {
                 interruptible: true,
                 recipe: None,
                 passes: None,
+                log: None,
             })
             .collect();
         Rig {

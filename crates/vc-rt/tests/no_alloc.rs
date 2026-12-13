@@ -464,6 +464,7 @@ fn a_cycle_with_behaviors_does_not_allocate() {
                     interruptible: true,
                     recipe: None,
                     passes: None,
+                    log: None,
                 })),
             }],
             states: Vec::new(),
