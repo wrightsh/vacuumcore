@@ -179,6 +179,155 @@ impl Row {
     }
 }
 
+/// How a recorded run ended, as the list of runs says it (D137).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RunEnd {
+    /// Still being recorded.
+    Running,
+    Succeeded,
+    Failed,
+    Aborted,
+    Halted,
+    /// Its file has no footer: the application stopped first.
+    CutShort,
+}
+
+impl RunEnd {
+    pub const ALL: [RunEnd; 6] = [
+        RunEnd::Running,
+        RunEnd::Succeeded,
+        RunEnd::Failed,
+        RunEnd::Aborted,
+        RunEnd::Halted,
+        RunEnd::CutShort,
+    ];
+
+    /// The word in a footer and an index line.
+    pub fn name(self) -> &'static str {
+        match self {
+            RunEnd::Running => "running",
+            RunEnd::Succeeded => "succeeded",
+            RunEnd::Failed => "failed",
+            RunEnd::Aborted => "aborted",
+            RunEnd::Halted => "halted",
+            RunEnd::CutShort => "cut short",
+        }
+    }
+
+    pub fn of_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.name() == name)
+    }
+
+    /// For a list: `Succeeded`, `Cut short`.
+    pub fn label(self) -> &'static str {
+        match self {
+            RunEnd::Running => "Running",
+            RunEnd::Succeeded => "Succeeded",
+            RunEnd::Failed => "Failed",
+            RunEnd::Aborted => "Aborted",
+            RunEnd::Halted => "Halted",
+            RunEnd::CutShort => "Cut short",
+        }
+    }
+}
+
+/// One recorded run, as the list of runs shows it (D137): from a month's
+/// index, never from the rows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunSummary {
+    /// The file's name without its ending: `20261213-101455-chamber-process`.
+    pub id: String,
+    pub system: String,
+    pub behavior: String,
+    pub behavior_title: Option<String>,
+    /// Local time with its offset, RFC 3339.
+    pub started: String,
+    pub ended: Option<String>,
+    pub user: Option<String>,
+    pub recipe: Option<String>,
+    pub recipe_hash: Option<String>,
+    /// The recipe's file has changed since: its hash differs from the
+    /// newest run of that recipe in the same list.
+    pub recipe_changed: bool,
+    pub end: RunEnd,
+    /// The failure, or the abort's or halt's cause.
+    pub cause: Option<String>,
+    pub retries: u32,
+    pub rows: u64,
+    pub lost_rows: u64,
+    pub duration_ms: Option<u64>,
+    /// Why its file cannot be read by this release, such as a format it
+    /// does not know. It is listed all the same.
+    pub unreadable: Option<String>,
+}
+
+impl RunSummary {
+    /// The local date it started, `YYYY-MM-DD`.
+    pub fn date(&self) -> &str {
+        self.started.get(..10).unwrap_or(&self.started)
+    }
+}
+
+/// Which runs to list (D137). Every part left empty lets every run
+/// through.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RunFilter {
+    pub system: Option<String>,
+    pub behavior: Option<String>,
+    /// A recipe's name.
+    pub recipe: Option<String>,
+    /// Local dates, `YYYY-MM-DD`, both included.
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub ended: Option<RunEnd>,
+    pub with_retries: bool,
+    /// Kept when the run's id, system, behavior, its title, recipe, or
+    /// user contains it, case ignored.
+    pub text: String,
+}
+
+impl RunFilter {
+    /// Whether `run` passes every part of the filter.
+    pub fn keeps(&self, run: &RunSummary) -> bool {
+        let same = |want: &Option<String>, have: Option<&str>| {
+            want.as_deref().is_none_or(|w| Some(w) == have)
+        };
+        let date = run.date();
+        let text = self.text.trim().to_lowercase();
+        let names = [
+            Some(run.id.as_str()),
+            Some(run.system.as_str()),
+            Some(run.behavior.as_str()),
+            run.behavior_title.as_deref(),
+            run.recipe.as_deref(),
+            run.user.as_deref(),
+        ];
+        same(&self.system, Some(&run.system))
+            && same(&self.behavior, Some(&run.behavior))
+            && same(&self.recipe, run.recipe.as_deref())
+            && self.from.as_deref().is_none_or(|from| date >= from)
+            && self.to.as_deref().is_none_or(|to| date <= to)
+            && self.ended.is_none_or(|e| e == run.end)
+            && (!self.with_retries || run.retries > 0)
+            && (text.is_empty()
+                || names
+                    .into_iter()
+                    .flatten()
+                    .any(|n| n.to_lowercase().contains(&text)))
+    }
+
+    /// Whether a month, `YYYY-MM`, can hold a run the dates let through.
+    pub fn takes_month(&self, month: &str) -> bool {
+        self.from
+            .as_deref()
+            .is_none_or(|f| month >= f.get(..7).unwrap_or(f))
+            && self
+                .to
+                .as_deref()
+                .is_none_or(|t| month <= t.get(..7).unwrap_or(t))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +384,83 @@ mod tests {
 
     /// A row stays small enough that a ring of them is a fixed few
     /// hundred KB, allocated once.
+    fn summary() -> RunSummary {
+        RunSummary {
+            id: "20261213-101455-chamber-process".into(),
+            system: "chamber".into(),
+            behavior: "process".into(),
+            behavior_title: Some("Run process".into()),
+            started: "2026-12-13T10:14:55.000-05:00".into(),
+            ended: None,
+            user: Some("operator".into()),
+            recipe: Some("descum".into()),
+            recipe_hash: None,
+            recipe_changed: false,
+            end: RunEnd::Succeeded,
+            cause: None,
+            retries: 0,
+            rows: 10,
+            lost_rows: 0,
+            duration_ms: Some(1000),
+            unreadable: None,
+        }
+    }
+
+    #[test]
+    fn a_filter_keeps_what_each_part_lets_through() {
+        let run = summary();
+        let keeps = |f: RunFilter| f.keeps(&run);
+        assert!(keeps(RunFilter::default()));
+        assert!(keeps(RunFilter {
+            system: Some("chamber".into()),
+            behavior: Some("process".into()),
+            recipe: Some("descum".into()),
+            from: Some("2026-12-13".into()),
+            to: Some("2026-12-13".into()),
+            ended: Some(RunEnd::Succeeded),
+            text: "DESC".into(),
+            ..RunFilter::default()
+        }));
+        assert!(!keeps(RunFilter {
+            system: Some("loadlock".into()),
+            ..RunFilter::default()
+        }));
+        assert!(!keeps(RunFilter {
+            recipe: Some("oxide_etch".into()),
+            ..RunFilter::default()
+        }));
+        assert!(!keeps(RunFilter {
+            from: Some("2026-12-14".into()),
+            ..RunFilter::default()
+        }));
+        assert!(!keeps(RunFilter {
+            to: Some("2026-12-12".into()),
+            ..RunFilter::default()
+        }));
+        assert!(!keeps(RunFilter {
+            ended: Some(RunEnd::Aborted),
+            ..RunFilter::default()
+        }));
+        assert!(!keeps(RunFilter {
+            with_retries: true,
+            ..RunFilter::default()
+        }));
+        assert!(!keeps(RunFilter {
+            text: "etch".into(),
+            ..RunFilter::default()
+        }));
+        let f = RunFilter {
+            from: Some("2026-11-20".into()),
+            to: Some("2026-12-05".into()),
+            ..RunFilter::default()
+        };
+        assert!(f.takes_month("2026-11") && f.takes_month("2026-12"));
+        assert!(!f.takes_month("2026-10") && !f.takes_month("2027-01"));
+        for e in RunEnd::ALL {
+            assert_eq!(RunEnd::of_name(e.name()), Some(e));
+        }
+    }
+
     #[test]
     fn a_row_is_of_a_bounded_size() {
         assert!(std::mem::size_of::<Row>() <= 16 + 4 * MAX_LOG_ENTRIES + 8);

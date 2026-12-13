@@ -350,6 +350,9 @@ static SPECS: &[CommandSpec] = &[
     entry("run.abort", "Abort", Target::Behavior, None, L::Operator),
     entry("run.retry", "Retry", Target::Behavior, None, L::Operator),
     entry("run_screen.save", "Save", Target::Tool, None, L::Admin),
+    // Process data (Goal 12, D140): looking at runs is everyone's (D61);
+    // writing one out as CSV is Operator's.
+    entry("run_data.export", "Export", Target::Tool, None, L::Operator),
 ];
 
 /// `interlock.override` (D67).
@@ -407,6 +410,9 @@ pub const RENAMED: [(&str, &[&str]); 2] = [
 /// `run_screen.save`. It never reaches the command queue: the gateway
 /// checks the screen and writes `run.json`.
 pub const RUN_SCREEN_SAVE: CommandId = CommandId("run_screen.save");
+/// `run_data.export` (Goal 12, D140). It never reaches the command
+/// queue: the gateway writes a run's CSV and JSON files.
+pub const RUN_DATA_EXPORT: CommandId = CommandId("run_data.export");
 
 /// Every command, in a fixed order.
 pub fn specs() -> &'static [CommandSpec] {
@@ -555,8 +561,8 @@ mod tests {
             let kind = s.id.kind().expect("kind.verb");
             assert!(!s.id.verb().unwrap_or("").is_empty(), "{}", s.id);
             match s.target {
-                // Saving the run screen (Goal 10).
-                Target::Tool => assert_eq!(kind, "run_screen"),
+                // Saving the run screen (Goal 10), exporting a run (Goal 12).
+                Target::Tool => assert!(["run_screen", "run_data"].contains(&kind), "{}", s.id),
                 Target::Signal(_) => assert_eq!(kind, "io"),
                 Target::Device(k) => assert_eq!(Some(kind), CommandSpec::kind_name(k)),
                 Target::Interlock => assert_eq!(kind, "interlock"),
@@ -765,8 +771,10 @@ mod tests {
     fn device_commands_default_to_service_and_raw_io_to_engineer() {
         for s in specs() {
             let want = match s.target {
-                // All off is anyone's; the run screen is Admin's (D113).
+                // All off is anyone's; the run screen is Admin's (D113);
+                // exporting a run Operator's (D140).
                 Target::Tool if s.id == CommandId::ALL_OFF => Level::Viewer,
+                Target::Tool if s.id == RUN_DATA_EXPORT => Level::Operator,
                 Target::Tool => Level::Admin,
                 Target::Device(_) | Target::Interlock | Target::System => Level::Service,
                 Target::Signal(_) => Level::Engineer,

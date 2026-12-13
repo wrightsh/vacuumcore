@@ -2163,7 +2163,16 @@ from its folder. A run on a recipe whose file has changed since is
 marked, by its hash. A running behavior's run is listed and drawn up to
 its last flushed row, with Refresh; a chart that follows live is left
 out. Reading is through the gateway, off the UI thread, and open to
-everyone (D61).
+everyone (D61). Step 12.6: the gateway hands out a reader, `Runs`,
+cheap to clone and reading only files, with `list(filter)` and
+`read(id)`, so a screen calls it on a thread of its own; `RunSummary`,
+`RunFilter`, and `RunEnd` are in `vc-api`, and a run as read stays in
+`vc-gateway` (`run_file::RunFile`), since its recipe values are JSON.
+An index start line has `"format"`, so a run in a format this release
+cannot read is listed as unreadable without opening its file; a file
+that cannot be read when an index is written again gets a start line
+from its name. An index with a run still being recorded is not
+written again.
 
 **D138 (2026-12-13) — The chart: a pane per unit, up to 12 runs, lined
 up by step (Goal 12).** The user asked for a line chart with axes
@@ -2196,7 +2205,9 @@ it.
 unit, and `<run id>.json`, the header and footer. With more than one
 run selected, a table lists each recipe value that is not the same in
 all of them, from the headers alone: often the answer to what is
-different, before a line is looked at.
+different, before a line is looked at. Step 12.6: in the CSV a step is
+numbered from 1, as in the command log, and a cell outside the steps is
+empty; the export is logged with the folder it wrote to.
 
 ## Open
 

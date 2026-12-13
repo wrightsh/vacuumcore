@@ -164,7 +164,7 @@ behavior trees; devices run state machines.
   equipment protection, not a safety function (D115 to D124).
   Plan: [docs/goals/goal-11-abort-hold-retry.md](docs/goals/goal-11-abort-hold-retry.md)
 
-- **Goal 12 — Process data.** Current; steps 12.1 to 12.5 done.
+- **Goal 12 — Process data.** Current; steps 12.1 to 12.6 done.
   A system behavior can carry a log shape: a list of its system's
   readings (an MFC's setpoint and flow, a generator's powers), a sample
   period, 100 ms by default, and a period for while it is Held. While

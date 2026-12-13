@@ -546,3 +546,75 @@ fn without_a_recorder_nothing_is_written_and_the_run_goes_on() {
     r.close();
     assert!(!r.dir.join("runs").exists());
 }
+
+#[test]
+fn a_run_is_exported_at_operator_and_the_export_is_logged() {
+    let mut r = demo("export");
+    r.start_recipe("chamber", "process", "quick");
+    assert_eq!(r.finish("chamber"), RunStatus::Succeeded);
+    // Written within a flush of the end.
+    let runs = r.gateway.runs().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while r.gateway.runs_finished() == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let list = runs.list(&vc_api::process_data::RunFilter::default());
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].end, vc_api::process_data::RunEnd::Succeeded);
+    let id = list[0].id.clone();
+
+    let out = r.dir.join("export");
+    let viewer = Session::nobody();
+    assert!(r.gateway.check_export(&viewer).is_err());
+    assert!(r.gateway.export_run(&viewer, None, &id, &out).is_err());
+    assert!(!out.exists());
+    let operator = Session::login(Level::Operator);
+    assert_eq!(r.gateway.check_export(&operator), Ok(()));
+    let [csv, _json] = r.gateway.export_run(&operator, None, &id, &out).unwrap();
+    let rows = std::fs::read_to_string(csv).unwrap().lines().count() - 1;
+    assert_eq!(rows as u64, list[0].rows);
+    let logged: Vec<Value> = r
+        .gateway
+        .entries()
+        .iter()
+        .map(|e| serde_json::from_str::<Value>(&e.to_json()).unwrap())
+        .filter(|l| l["command"] == "run_data.export")
+        .collect();
+    assert_eq!(logged.len(), 2);
+    assert!(
+        logged[0]["result"].as_str().unwrap().starts_with("denied"),
+        "{}",
+        logged[0]
+    );
+    assert_eq!(logged[1]["target"], id.as_str());
+    assert!(
+        logged[1]["result"].as_str().unwrap().contains("export"),
+        "{}",
+        logged[1]
+    );
+    r.close();
+}
+
+#[test]
+fn a_running_behaviors_run_is_listed_as_running_and_read_to_its_last_flush() {
+    let mut r = demo("running");
+    r.act("chamber", "pump_down", BehaviorAction::Start);
+    r.cycles(30);
+    let runs = r.gateway.runs().unwrap();
+    // The file is made at the next flush, within a second.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut list = Vec::new();
+    while list.is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        r.cycles(1);
+        list = runs.list(&vc_api::process_data::RunFilter::default());
+    }
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].end, vc_api::process_data::RunEnd::Running);
+    let file = runs.read(&list[0].id).unwrap();
+    assert_eq!(file.footer, None);
+    assert!(!file.rows.is_empty());
+    r.act("chamber", "pump_down", BehaviorAction::Halt);
+    r.cycles(5);
+    r.close();
+}
