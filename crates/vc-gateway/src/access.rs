@@ -31,6 +31,8 @@ pub struct AccessError {
 
 /// Longest idle time accepted, a day.
 const MAX_IDLE_LOGOUT_MIN: u64 = 24 * 60;
+/// The most `[process_data] warn_free_gb` may be: 100 TB.
+const MAX_WARN_FREE_GB: u64 = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Key {
@@ -360,6 +362,35 @@ impl Policy {
                                     v.span().start,
                                     format!(
                                         "idle_logout_min must be a whole number of minutes from 1 to {MAX_IDLE_LOGOUT_MIN}"
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+                "process_data" => {
+                    for (k, v) in p.table(value, name)? {
+                        if k.get_ref().as_ref() != "warn_free_gb" {
+                            return p.err(
+                                k.span().start,
+                                format!("unknown key `{}` in [process_data]", k.get_ref()),
+                            );
+                        }
+                        let gb = match v.get_ref() {
+                            DeValue::Integer(i) if i.radix() == 10 => {
+                                i.as_str().parse::<u64>().ok()
+                            }
+                            _ => None,
+                        };
+                        match gb {
+                            Some(gb @ 0..=MAX_WARN_FREE_GB) => {
+                                policy.runs_warn_free_bytes = gb * 1_000_000_000;
+                            }
+                            _ => {
+                                return p.err(
+                                    v.span().start,
+                                    format!(
+                                        "warn_free_gb must be a whole number of GB from 0 to {MAX_WARN_FREE_GB}"
                                     ),
                                 );
                             }

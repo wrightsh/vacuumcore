@@ -102,6 +102,9 @@ pub enum Place<'a> {
 #[derive(Clone, Debug)]
 pub struct Policy {
     pub(crate) idle_logout: Duration,
+    /// Below this free space in the runs directory the status bar warns
+    /// (D135): `[process_data] warn_free_gb`, 5 GB by default.
+    pub(crate) runs_warn_free_bytes: u64,
     /// Levels that differ from the command's default, by device (`None`
     /// for a signal command).
     pub(crate) commands: HashMap<(Option<DeviceId>, CommandId), Level>,
@@ -130,6 +133,7 @@ impl Policy {
     pub fn defaults() -> Self {
         Self {
             idle_logout: Duration::from_secs(Self::DEFAULT_IDLE_LOGOUT_MIN * 60),
+            runs_warn_free_bytes: crate::recorder::DEFAULT_MIN_FREE_BYTES,
             commands: HashMap::new(),
             owners: HashMap::new(),
             behaviors: Vec::new(),
@@ -164,6 +168,12 @@ impl Policy {
 
     pub fn idle_logout(&self) -> Duration {
         self.idle_logout
+    }
+
+    /// Below this many free bytes in the runs directory the status bar
+    /// warns. 0: never.
+    pub fn runs_warn_free_bytes(&self) -> u64 {
+        self.runs_warn_free_bytes
     }
 
     /// Every entry of the access file that lowers a level, in file order.

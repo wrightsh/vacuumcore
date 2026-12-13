@@ -1,6 +1,6 @@
-//! The Datalog tab (D57). One subtab in Goal 5, Commands: the command log
-//! as a table, newest first, with filters. Goal 12 adds process data and
-//! trends as further subtabs.
+//! The Datalog tab (D57). Commands, from Goal 5: the command log as a
+//! table, newest first, with filters. Process data, from Goal 12: the
+//! recorded runs ([`crate::process_data`]).
 //!
 //! Today's entries come from the gateway's memory, so they appear as they
 //! happen and show even while the log file cannot be written. An earlier
@@ -302,9 +302,30 @@ impl Filters {
 
 type Loading = Receiver<Result<Vec<Row>, String>>;
 
+/// The Datalog tab's subtabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Subtab {
+    #[default]
+    Commands,
+    ProcessData,
+}
+
+impl Subtab {
+    const ALL: [Subtab; 2] = [Subtab::Commands, Subtab::ProcessData];
+
+    fn label(self) -> &'static str {
+        match self {
+            Subtab::Commands => "Commands",
+            Subtab::ProcessData => "Process data",
+        }
+    }
+}
+
 /// The Datalog tab's state.
 #[derive(Default)]
 pub struct Datalog {
+    pub subtab: Subtab,
+    pub process: crate::process_data::ProcessData,
     pub filters: Filters,
     /// Today's rows, oldest first, built from the gateway's entries as
     /// they arrive.
@@ -401,14 +422,24 @@ impl Datalog {
     ) {
         self.update(gateway);
         self.poll_loading();
-        let now = ui.input(|i| i.time);
-        self.list_days(gateway.log_dir(), now);
 
-        // The subtabs: Commands only, until Goal 12.
         ui.horizontal(|ui| {
-            let _ = ui.add(Button::selectable(true, "Commands"));
+            for subtab in Subtab::ALL {
+                if ui
+                    .add(Button::selectable(self.subtab == subtab, subtab.label()))
+                    .clicked()
+                {
+                    self.subtab = subtab;
+                }
+            }
         });
         ui.add_space(theme.space.s);
+        if self.subtab == Subtab::ProcessData {
+            self.process.show(ui, gateway, theme);
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        self.list_days(gateway.log_dir(), now);
         self.filter_bar(ui, gateway, description);
         ui.add_space(theme.space.s);
 

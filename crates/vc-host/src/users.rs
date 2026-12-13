@@ -73,10 +73,17 @@ pub fn runs_dir(args: &CommonArgs) -> Result<PathBuf> {
 }
 
 /// Start the process data recorder for `args`, and say where it writes.
-pub fn start_recorder(args: &CommonArgs) -> Result<vc_gateway::Recorder> {
+pub fn start_recorder(
+    args: &CommonArgs,
+    policy: &vc_gateway::Policy,
+) -> Result<vc_gateway::Recorder> {
     let dir = runs_dir(args)?;
     eprintln!("process data: {}", dir.display());
-    vc_gateway::Recorder::start(dir).context("starting the process data recorder")
+    let limits = vc_gateway::RecorderLimits {
+        min_free_bytes: policy.runs_warn_free_bytes(),
+        ..vc_gateway::RecorderLimits::default()
+    };
+    vc_gateway::Recorder::start_with(dir, limits).context("starting the process data recorder")
 }
 
 /// Start the command log for `args`, and say where it is.

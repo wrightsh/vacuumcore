@@ -2132,7 +2132,12 @@ puts it in the log's `started` entry. Each owner numbers its own starts
 (revising step 12.4's count over every system), and the `started` event
 and the run's rows carry the number, so rows are matched to their run
 exactly. A recorder that closes is sent a message to stop, since the
-drain still holds a way to it.
+drain still holds a way to it. Step 12.7: the free-space amount is `[process_data] warn_free_gb` in
+`access.toml`, whole GB, 0 for no warning. The access file is the one
+station-wide file a person sets with sudo and that is read at startup,
+and it already holds `[session] idle_logout_min`, which is not about
+levels either; the per-user settings file was not chosen, since the
+amount is the station's, not a person's.
 
 **D136 (2026-12-13) — The run file: a line of JSON, fixed-width rows, a
 footer (Goal 12).** `VCRUN 1`, then a one-line JSON header (the run,
@@ -2172,7 +2177,11 @@ An index start line has `"format"`, so a run in a format this release
 cannot read is listed as unreadable without opening its file; a file
 that cannot be read when an index is written again gets a start line
 from its name. An index with a run still being recorded is not
-written again.
+written again. Step 12.7: the subtab reads the list for its dates only, and
+filters the rest on screen, so the system, behavior, and recipe choices
+are those of the runs in range; it reads again every 5 s while shown,
+when a run ends, and on Refresh. A selected run stays selected when a
+filter hides it.
 
 **D138 (2026-12-13) — The chart: a pane per unit, up to 12 runs, lined
 up by step (Goal 12).** The user asked for a line chart with axes

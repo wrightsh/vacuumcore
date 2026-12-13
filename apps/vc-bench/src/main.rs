@@ -51,6 +51,7 @@ fn main() -> Result<()> {
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
     let description = vc_io::describe_tool(&tool.bus, &tool.devices, &behaviors);
     let policy = vc_host::load_policy(&args, &description)?;
+    let recorder = vc_host::start_recorder(&args, &policy)?;
     let (client, core) = local::link(description, COMMAND_CAPACITY);
     let runner =
         vc_rt::spawn_with_behaviors(backend, &tool.bus, &tool.devices, &behaviors, core, config)
@@ -62,7 +63,7 @@ fn main() -> Result<()> {
     let backend_label = format!("{backend_label}, {}", runner.rt_status());
     let mut gateway = Gateway::new(client, policy, "vc-bench", cycle_rate_hz);
     gateway.set_log(vc_host::start_log(&args)?);
-    gateway.set_recorder(vc_host::start_recorder(&args)?);
+    gateway.set_recorder(recorder);
     gateway.set_library(vc_host::library(&args, &tool, &behaviors)?);
     let users = Arc::new(vc_host::users(&args)?);
     let app = BenchApp::new(gateway, users, Some(runner), backend_label, cycle_rate_hz);
