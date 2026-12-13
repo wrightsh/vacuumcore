@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-version = "0.0.0"
+version.workspace = true
 description = "Developer and CI tasks: cargo xtask ci"
 license = "MIT"
 edition.workspace = true

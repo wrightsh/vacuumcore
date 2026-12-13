@@ -206,3 +206,8 @@ behavior trees; devices run state machines.
 
 Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
+
+Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
+between goals is `v0.N.1`. The current release is `v0.11.0`. Until 1.0, a
+new release may change the format of device, behavior, recipe, or access
+files; the goal document says what changed.

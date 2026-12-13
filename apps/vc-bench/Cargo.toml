@@ -1,6 +1,6 @@
 [package]
 name = "vc-bench"
-version = "0.0.0"
+version.workspace = true
 description = "VacuumCore bench and diagnostic panel"
 license = "MIT"
 edition.workspace = true

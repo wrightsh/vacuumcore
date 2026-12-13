@@ -1,6 +1,6 @@
 [package]
 name = "vc-gateway"
-version = "0.0.0"
+version.workspace = true
 description = "The only way a VacuumCore client reaches the cyclic task: sessions, access levels, and the record of every command"
 license = "MIT"
 edition.workspace = true

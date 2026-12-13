@@ -1,6 +1,6 @@
 [package]
 name = "vc-bt"
-version = "0.0.0"
+version.workspace = true
 description = "The behavior tree engine: node kinds, tick, halt, and node status, with no I/O"
 license = "MIT"
 edition.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "vc-device"
-version = "0.0.0"
+version.workspace = true
 description = "Device state machines: plain Rust with no bus, clock, or I/O"
 license = "MIT"
 edition.workspace = true

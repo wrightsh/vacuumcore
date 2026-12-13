@@ -1,6 +1,6 @@
 [package]
 name = "vc-system"
-version = "0.0.0"
+version.workspace = true
 description = "A system at run time: its mode, its state, and the behavior it is running"
 license = "MIT"
 edition.workspace = true
