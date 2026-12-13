@@ -1792,7 +1792,8 @@ fn the_task_reports_what_each_owner_did() {
         [
             EventKind::Started {
                 behavior: claim_chamber,
-                by_tool: false
+                by_tool: false,
+                run: 1
             },
             EventKind::State(Some(StateId(1))),
             EventKind::State(Some(StateId(2))),
@@ -1806,7 +1807,8 @@ fn the_task_reports_what_each_owner_did() {
         [
             EventKind::Started {
                 behavior: claim,
-                by_tool: true
+                by_tool: true,
+                run: 1
             },
             EventKind::State(Some(StateId(2))),
             EventKind::Succeeded { behavior: claim },
@@ -3130,7 +3132,7 @@ fn a_logged_run_sends_a_row_a_cycle_with_the_devices_values() {
 }
 
 #[test]
-fn two_systems_record_their_runs_with_their_own_numbers() {
+fn two_systems_number_their_own_runs() {
     let mut r = logged();
     let (mut client, mut core) = vc_api::local::link(r.description.clone(), 4);
     r.task.set_rows(core.take_rows().unwrap());
@@ -3149,8 +3151,20 @@ fn two_systems_record_their_runs_with_their_own_numbers() {
         runs.dedup();
         runs
     };
+    // Each system counts its own starts.
     assert_eq!(run_of(loadlock), [1]);
-    assert_eq!(run_of(chamber), [2]);
+    assert_eq!(run_of(chamber), [1]);
+    assert_eq!(r.start("loadlock", "logged"), Rejected(RejectReason::Busy));
+    r.steps(60);
+    assert_eq!(r.start("loadlock", "logged"), Applied);
+    r.step(&[]);
+    assert_eq!(
+        feed.rows()
+            .filter(|row| row.system == loadlock)
+            .last()
+            .map(|row| row.run),
+        Some(2)
+    );
     // The load lock's start cycle, the chamber's (both systems' rows), then
     // two a cycle.
     assert_eq!(rows.len(), 1 + 2 + 2 * 5);

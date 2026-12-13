@@ -1454,6 +1454,15 @@ impl OperatorApp {
                 format!("Command log not writing: {problem}"),
             );
         }
+        if let Some(problem) = self.gateway.recorder_problem() {
+            ui.colored_label(
+                theme.color.error.text,
+                format!("Process data not writing: {problem}"),
+            );
+        }
+        if let Some(space) = self.gateway.runs_low_space() {
+            ui.colored_label(theme.color.warning.text, format!("Process data: {space}"));
+        }
         if let Some(notice) = &self.notice {
             ui.colored_label(theme.color.error.text, notice);
         }

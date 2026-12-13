@@ -64,7 +64,6 @@ fn with(root: S, on_abort: Option<S>, log: Option<LogSpec>) -> Behavior {
 struct Rig {
     system: System,
     bench: Bench,
-    next_run: u32,
     rows: Vec<Row>,
     t: u64,
 }
@@ -78,7 +77,6 @@ impl Rig {
         Rig {
             system,
             bench: Bench::default(),
-            next_run: 1,
             rows: Vec::new(),
             t: 0,
         }
@@ -114,8 +112,7 @@ impl Rig {
             _ => bench.status(d),
         };
         let rows = &mut self.rows;
-        self.system
-            .rows(now, 3, &mut self.next_run, status, |r| rows.push(r));
+        self.system.rows(now, 3, status, |r| rows.push(r));
     }
 
     fn cycles(&mut self, n: usize) {

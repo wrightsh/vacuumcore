@@ -145,6 +145,9 @@ pub enum Body {
         /// The session that started the behavior; for one the tool
         /// started, the one that started the tool's.
         user: Option<String>,
+        /// For `started` of a behavior that records process data: the
+        /// run's id, its file's name (Goal 12).
+        run: Option<String>,
         cycle: u64,
     },
     /// An interlock lost its conditions and sent its `on_lost` command,
@@ -361,27 +364,7 @@ impl Entry {
                     put("hash", json!(recipe.hash));
                     if let Some(values) = &recipe.values {
                         put("values", values.clone());
-                        let asked: Vec<Value> = recipe
-                            .asked
-                            .iter()
-                            .map(|run| {
-                                let a = &run.asked;
-                                let value = match &a.value {
-                                    vc_config::RecipeCell::Number(v) => json!(v),
-                                    other => json!(other.to_string()),
-                                };
-                                let mut cell = Map::new();
-                                if let Some(step) = a.step {
-                                    cell.insert("step".into(), json!(step));
-                                }
-                                cell.insert("param".into(), json!(a.param));
-                                cell.insert("value".into(), value);
-                                let from = if run.typed { "operator" } else { "default" };
-                                cell.insert("from".into(), json!(from));
-                                Value::Object(cell)
-                            })
-                            .collect();
-                        put("asked", Value::Array(asked));
+                        put("asked", asked_json(recipe));
                     }
                 }
             }
@@ -457,6 +440,7 @@ impl Entry {
                 retries_left,
                 retry,
                 user,
+                run,
                 cycle,
             } => {
                 put("kind", json!("behavior"));
@@ -498,6 +482,9 @@ impl Entry {
                 if let Some(user) = user {
                     put("user", json!(user));
                 }
+                if let Some(run) = run {
+                    put("run", json!(run));
+                }
                 put("cycle", json!(cycle));
             }
             Body::Trip {
@@ -537,6 +524,33 @@ impl Entry {
         }
         Value::Object(line).to_string()
     }
+}
+
+/// The asked values a run used (D111), as the start entry and a run
+/// file's header give them: each cell, its value, and whether a person
+/// typed it (`"from": "operator"`) or it was the default.
+pub(crate) fn asked_json(recipe: &RecipeRun) -> Value {
+    let asked: Vec<Value> = recipe
+        .asked
+        .iter()
+        .map(|run| {
+            let a = &run.asked;
+            let value = match &a.value {
+                vc_config::RecipeCell::Number(v) => json!(v),
+                other => json!(other.to_string()),
+            };
+            let mut cell = Map::new();
+            if let Some(step) = a.step {
+                cell.insert("step".into(), json!(step));
+            }
+            cell.insert("param".into(), json!(a.param));
+            cell.insert("value".into(), value);
+            let from = if run.typed { "operator" } else { "default" };
+            cell.insert("from".into(), json!(from));
+            Value::Object(cell)
+        })
+        .collect();
+    Value::Array(asked)
 }
 
 /// The file for `day` in `dir`: `commands-2026-11-26.jsonl`.

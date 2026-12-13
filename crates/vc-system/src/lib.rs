@@ -238,6 +238,9 @@ pub struct System {
     retries: u8,
     /// A behavior started since the last [`rows`](Self::rows).
     log_started: bool,
+    /// Starts since the task started (Goal 12): the `run` of a `started`
+    /// event and of the run's rows.
+    runs: u32,
     /// The run being recorded (Goal 12).
     recording: Recording,
 }
@@ -276,6 +279,7 @@ impl System {
             steps: 0,
             retries: 0,
             log_started: false,
+            runs: 0,
             recording: Recording::default(),
         }
     }
@@ -489,10 +493,12 @@ impl System {
         self.retrying = false;
         self.retries = 0;
         self.log_started = true;
+        self.runs = self.runs.wrapping_add(1).max(1);
         self.run_trips.iter_mut().for_each(|t| *t = 0);
         self.events.push(EventKind::Started {
             behavior,
             by_tool: from_tool,
+            run: self.runs,
         });
         Ok(())
     }
@@ -870,14 +876,13 @@ impl System {
     /// Process data (Goal 12, D134): after the devices have stepped this
     /// cycle, hand `send` the rows of the run's log that are due, reading
     /// each entry through `status`. `system` is this system's place among
-    /// the device file's systems; `next_run` numbers the recorded runs of
-    /// every system, from 1. Call it once a cycle, running or not. Nothing
-    /// is sent for a behavior with no log. Never allocates.
+    /// the device file's systems. A row's `run` is the run's `started`
+    /// event's. Call it once a cycle, running or not. Nothing is sent for
+    /// a behavior with no log. Never allocates.
     pub fn rows(
         &mut self,
         now: BusTime,
         system: u16,
-        next_run: &mut u32,
         status: impl Fn(DeviceId) -> Option<DeviceStatus>,
         mut send: impl FnMut(Row),
     ) {
@@ -893,9 +898,8 @@ impl System {
             if let (Some(behavior), Some(spec)) =
                 (self.behavior, self.current().and_then(|b| b.log))
             {
-                let run = (*next_run).max(1);
-                *next_run = run.wrapping_add(1).max(1);
-                self.recording.begin(spec, behavior, run, self.started);
+                self.recording
+                    .begin(spec, behavior, self.runs, self.started);
             }
         }
         if !self.recording.is_recording() {

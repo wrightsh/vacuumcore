@@ -1,6 +1,6 @@
 # Goal 12 — Process data
 
-Status: current; steps 12.1 to 12.4 done. Written 2026-12-13 (D130 to D140) from
+Status: current; steps 12.1 to 12.5 done. Written 2026-12-13 (D130 to D140) from
 the user's description of the goal. The design was gone through with
 the user the same day, in conversation: one round of questions, then
 the proposals that came with this document, which the user accepted
@@ -138,7 +138,7 @@ footer length (u32), "VCEN"
 | Key | Holds |
 |---|---|
 | `run`, `system`, `behavior`, `behavior_title` | Which run of what |
-| `started` | Local time with its offset, and the bus time |
+| `started` | Local time with its offset, and the cycle of the `started` event |
 | `user`, `level` | Who started it; for a run the tool started, who started the tool's |
 | `tool_run` | The tool's behavior and its start, when a `run` node started this one |
 | `recipe` | Name, title, the hash of its file, every value of the run and of each step, and which were asked (as the start entry of D101) |
@@ -179,8 +179,9 @@ times that Goals 9 and 11 left for this goal.
 ### The index
 
 `index.jsonl` in each month's folder has one line when a run starts
-(the header without its columns and recipe values) and one when it
-ends (the footer without its steps). A run with a start and no end is
+(the header without its columns and recipe values, with `"line":
+"start"`) and one when it ends (the footer without its steps, with
+`"line": "end"` and the run's id). A run with a start and no end is
 cut short.
 
 - The index is only a faster way to list runs. The run files are the
@@ -543,15 +544,40 @@ unchanged. `.vcrun` and `index.jsonl` are new. The release is 0.12.0.
   (`vc-gateway/tests/ring_drain.rs`). Until 12.5 nothing empties the
   row ring in the applications: it fills and counts, and no shipped
   behavior has a log.
-- [ ] **12.5 The recorder:** the drain, the writer thread, the run
+- [x] **12.5 The recorder:** the drain, the writer thread, the run
   file, the index, a cut-short run at startup, a write that fails,
   free space; `--runs-dir`; the run id in the start entry.
   *Check:* the recorder tests; a run on the simulator leaves a file
   that `head -2` shows the header of.
+  *Result (2026-12-13):* `vc-gateway`: `run_file.rs` (the format:
+  write and read, a file cut anywhere in its last row or footer, an
+  unknown format refused by number, the steps from the rows);
+  `recorder.rs` (`Recorder`, the writer thread: a file per run, the
+  index, rows flushed and synced once a second, 64 MB held while it
+  cannot write and the rest counted in `lost_rows`, rows before their
+  start kept, the free-space warning, "cut short" at startup);
+  `process.rs` (the ring drain's side, D135 as revised at this step).
+  `Gateway::set_recorder`, `recorder_problem`, `runs_low_space`; the
+  status bars of both applications. `vc-host`: `--runs-dir`,
+  `/var/lib/vacuumcore/runs` on the target, `runs` in the data
+  directory with the simulator; both applications record. The log's
+  `started` entry has `run`. Each owner numbers its own runs, the
+  `started` event has the number (step 12.4 counted over every
+  system). A new dependency, `rustix` (`fs`, Unix only), already in
+  the lock file, for the free space without `unsafe`. Tests:
+  `crates/vc-gateway/tests/recorder.rs` on the demo with a log added
+  in the test (a recipe run, the tool's run, an abort, a run with no
+  recipe and one with no log, cut short, a read-only directory, no
+  recorder), and unit tests of the format and the recorder. `head -2`
+  of a run made by the test (`VC_KEEP_RUN=<file>`) shows `VCRUN 1`
+  and the header. The free-space threshold is a `RecorderLimits`
+  field, 5 GB; a key in the station's settings is left for step
+  12.7.
 - [ ] **12.6 Reading runs:** `Gateway::runs`, `Gateway::run`, the
   filters, the index written again, `run_data.export`.
   *Check:* the gateway tests.
-- [ ] **12.7 The subtab and the run list.**
+- [ ] **12.7 The subtab and the run list.** Also the station setting
+  for the free-space warning (`RecorderLimits::min_free_bytes`).
   *Check:* the screen tests; the user looks at it.
 - [ ] **12.8 The chart, one run:** `egui_plot` at the release for the
   workspace's egui, and that it keeps the theme rules; panes by unit,

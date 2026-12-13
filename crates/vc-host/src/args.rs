@@ -22,6 +22,9 @@ pub const COMMON_USAGE: &str = "\
                         on the real bus, else in your configuration directory)
   --log-dir <dir>       command log directory (default: /var/log/vacuumcore
                         on the real bus, else in your data directory)
+  --runs-dir <dir>      process data, one file per run (default:
+                        /var/lib/vacuumcore/runs on the real bus, else in
+                        your data directory)
   --set-password <level>
                         set the password of operator, process, service,
                         engineer, or admin from the terminal, and exit
@@ -61,6 +64,8 @@ pub struct CommonArgs {
     pub users: Option<PathBuf>,
     /// `--log-dir`: the command log's directory.
     pub log_dir: Option<PathBuf>,
+    /// `--runs-dir`: the process data's directory (Goal 12).
+    pub runs_dir: Option<PathBuf>,
     /// `--set-password`: the level whose password to set, then exit.
     pub set_password: Option<String>,
     pub backend: Backend,
@@ -95,6 +100,7 @@ impl CommonArgs {
             access: None,
             users: None,
             log_dir: None,
+            runs_dir: None,
             set_password: None,
             backend: Backend::Sim,
             loopback: true,
@@ -121,6 +127,7 @@ impl CommonArgs {
                 "--access" => parsed.access = Some(value()?.into()),
                 "--users" => parsed.users = Some(value()?.into()),
                 "--log-dir" => parsed.log_dir = Some(value()?.into()),
+                "--runs-dir" => parsed.runs_dir = Some(value()?.into()),
                 "--set-password" => parsed.set_password = Some(value()?),
                 "--backend" => {
                     parsed.backend = match value()?.as_str() {
@@ -215,6 +222,8 @@ mod tests {
             "etches",
             "--run-screen",
             "screen.json",
+            "--runs-dir",
+            "process",
             "--sim-force",
             "tc.ch3.error=1",
             "--sim-force",
@@ -226,6 +235,7 @@ mod tests {
         assert_eq!(a.devices, Some("d.toml".into()));
         assert_eq!(a.catalogs, [PathBuf::from("a"), PathBuf::from("b")]);
         assert_eq!(a.behaviors, Some("trees".into()));
+        assert_eq!(a.runs_dir, Some("process".into()));
         assert_eq!(a.recipes, Some("etches".into()));
         assert_eq!(a.run_screen, Some("screen.json".into()));
         assert_eq!(

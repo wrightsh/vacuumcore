@@ -585,8 +585,6 @@ pub struct CyclicTask<B: IoBackend> {
     rows: Option<RowSender>,
     /// Rows that found the ring full.
     rows_lost: u64,
-    /// The number the next recorded run gets, from 1, over every system.
-    next_run: u32,
 }
 
 impl<B: IoBackend> CyclicTask<B> {
@@ -714,7 +712,6 @@ impl<B: IoBackend> CyclicTask<B> {
             events_lost: 0,
             rows: None,
             rows_lost: 0,
-            next_run: 1,
         }
     }
 
@@ -925,7 +922,7 @@ impl<B: IoBackend> CyclicTask<B> {
         let status = |d: DeviceId| devices.get(usize::from(d.0)).map(|x| x.status(now));
         let (ring, rows_lost) = (&mut self.rows, &mut self.rows_lost);
         for (system, n) in self.systems.iter_mut().zip(self.system_numbers.iter()) {
-            system.rows(now, *n, &mut self.next_run, status, |row| {
+            system.rows(now, *n, status, |row| {
                 if let Some(ring) = ring.as_mut()
                     && !ring.push(row)
                 {
