@@ -146,8 +146,8 @@ behavior trees; devices run state machines.
   object or in a window at the start (D111).
   Plan: [docs/goals/goal-10-run-screen.md](docs/goals/goal-10-run-screen.md)
 
-- **Goal 11 — Abort, hold, and retry.** Current; steps 11.1 to 11.12
-  done, 11.13 (on the target) to come.
+- **Goal 11 — Abort, hold, and retry.** Done; steps 11.1 to 11.13,
+  checked on the target 2026-12-12.
   A behavior carries a second tree, `on_abort`, and a person's stop
   becomes Abort, which runs it: aborting a vent closes the vent valve.
   A failure, a device fault, and an interlock trip run it too. A `hold`

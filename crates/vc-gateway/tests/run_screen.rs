@@ -806,6 +806,143 @@ fn run_retry_and_run_abort_answer_a_hold_on_the_screen() {
     }
 }
 
+impl Rig {
+    /// Add or replace `owner`'s behavior that the file's one behavior
+    /// names.
+    fn save_on(&mut self, owner: &str, file: &str) {
+        let behavior = parse_behavior_file(file).unwrap().behaviors.remove(0);
+        let o = &self.gateway.description().owners;
+        let states = o.iter().find(|x| x.name == owner).unwrap().states.clone();
+        let edit = Edit::Save {
+            states,
+            behavior: Box::new(behavior),
+        };
+        self.gateway
+            .edit_behavior(&as_level(Level::Admin), None, owner, edit)
+            .unwrap();
+        self.cycles(2);
+    }
+}
+
+/// A system behavior that the tool's run started is held, and nothing on
+/// the screen is that behavior's own: the tool's button answers it, with
+/// Retry and with an Abort of it alone, and only while it is held (Goal
+/// 11 step 11.13).
+#[test]
+fn a_held_process_is_answered_from_its_tools_button() {
+    let mut r = rig("child", "");
+    r.save_on(
+        "chamber",
+        r#"{ "behaviors": [ { "name": "holding", "title": "Holding",
+          "root": { "kind": "hold", "max_retries": 1,
+            "child": { "kind": "failure" }, "on_hold": { "kind": "success" } },
+          "on_abort": { "kind": "success" } } ] }"#,
+    );
+    r.save_tool(
+        r#"{ "behaviors": [ { "name": "prepare", "title": "Prepare",
+          "root": { "kind": "selector", "children": [
+            { "kind": "run", "system": "chamber", "behavior": "holding" },
+            { "kind": "success" } ] } } ] }"#,
+    );
+    let retry = BehaviorAction::Retry;
+    // Not held yet: nothing to answer, and not on the screen.
+    assert_eq!(
+        r.act(Level::Operator, "chamber.holding", retry),
+        Err(Denial::Refused(NOT_ON_RUN_SCREEN))
+    );
+    r.start(Level::Operator, "tool.prepare", None, &[]).unwrap();
+    r.cycles(4);
+    assert_eq!(r.run("chamber"), RunStatus::Held);
+    assert_eq!(r.run("tool"), RunStatus::Running);
+    assert_eq!(
+        r.act(Level::Viewer, "chamber.holding", retry),
+        Err(Denial::Level(Level::Operator))
+    );
+    r.act(Level::Operator, "chamber.holding", retry).unwrap();
+    r.cycles(4);
+    assert_eq!(r.run("chamber"), RunStatus::Held);
+    assert_eq!(
+        r.act(Level::Operator, "chamber.holding", retry),
+        Err(Denial::Refused("no retries left"))
+    );
+    // Abort of the process alone: the tool's tree goes on and succeeds.
+    r.act(Level::Operator, "chamber.holding", BehaviorAction::Abort)
+        .unwrap();
+    r.cycles(6);
+    assert_eq!(r.run("chamber"), RunStatus::Aborted);
+    assert_eq!(r.run("tool"), RunStatus::Succeeded);
+    assert_eq!(
+        r.act(Level::Operator, "chamber.holding", BehaviorAction::Abort),
+        Err(Denial::Refused(NOT_ON_RUN_SCREEN))
+    );
+    let log = r.log();
+    for id in ["run.retry", "run.abort"] {
+        assert!(
+            log.iter().any(|l| l["command"] == id
+                && l["target"] == "chamber.holding"
+                && l["result"] == "applied"),
+            "{id}: {log:?}"
+        );
+    }
+}
+
+/// The Behaviors tab's Abort, Retry, and Halt of a behavior other than
+/// the one held are refused, so their buttons are greyed (Goal 11 step
+/// 11.13, found on the bench).
+#[test]
+fn an_abort_retry_or_halt_of_another_behavior_is_refused() {
+    let mut r = rig("other", "");
+    r.save_on(
+        "chamber",
+        r#"{ "behaviors": [ { "name": "holding", "title": "Holding",
+          "root": { "kind": "hold", "max_retries": 1,
+            "child": { "kind": "failure" }, "on_hold": { "kind": "success" } } } ] }"#,
+    );
+    let (owner, holding) = r.behavior("chamber.holding");
+    let start = Command::Behavior {
+        owner,
+        behavior: holding,
+        action: BehaviorAction::Start,
+        recipe: None,
+    };
+    r.gateway
+        .submit(&as_level(Level::Service), Some(Tab::Behaviors), start)
+        .unwrap();
+    r.cycles(4);
+    assert_eq!(r.run("chamber"), RunStatus::Held);
+    let (_, other) = r.behavior("chamber.vent");
+    for action in [
+        BehaviorAction::Retry,
+        BehaviorAction::Abort,
+        BehaviorAction::Halt,
+    ] {
+        let named = |behavior| Command::Behavior {
+            owner,
+            behavior,
+            action,
+            recipe: None,
+        };
+        assert_eq!(
+            r.gateway.check(
+                &as_level(Level::Service),
+                Some(Tab::Behaviors),
+                &named(other)
+            ),
+            Err(Denial::Refused(NOT_RUNNING)),
+            "{action:?}"
+        );
+        assert_eq!(
+            r.gateway.check(
+                &as_level(Level::Service),
+                Some(Tab::Behaviors),
+                &named(holding)
+            ),
+            Ok(()),
+            "{action:?}"
+        );
+    }
+}
+
 #[test]
 fn an_abort_of_a_behavior_that_cannot_be_interrupted_is_refused() {
     let mut r = rig("fixed", "");

@@ -295,7 +295,8 @@ from (D107 to D113).
   at Operator and set per behavior in `access.toml`, are decided as
   `behavior.start`, `behavior.abort`, and `behavior.retry`, then refused
   for anything the saved screen does not have; an abort or a retry only
-  for the behavior running or held (D109, D123). A Halt from the Run tab
+  for the behavior running or held (D109, D123), or for a system
+  behavior held under the tool's run, from the tool's button (D128). A Halt from the Run tab
   is `behavior.halt`, at Service. From there a start is the start of
   Goals 7 and 9.
 - **Asked values** of a recipe (D100, D111) come with the start, from a

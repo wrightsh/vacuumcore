@@ -252,7 +252,10 @@ fn the_bench_behaviors_resolve_against_the_bench_tool() {
         .find(|o| o.owner == vc_api::behavior::Owner::System(0))
         .expect("the bench system");
     let names: Vec<_> = bench.behaviors.iter().map(|b| b.name.as_str()).collect();
-    assert_eq!(names, ["exercise", "cycle", "rest", "spin", "recipe"]);
+    assert_eq!(
+        names,
+        ["exercise", "cycle", "rest", "spin", "recipe", "hold_cycle"]
+    );
     // The bench's recipe (Goal 9 step 9.10) is valid for it.
     for (name, text) in vc_config::BENCH_RECIPES {
         let def = vc_config::parse_recipe(text).expect("parses");

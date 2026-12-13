@@ -333,7 +333,9 @@ impl Rig {
     fn stop(&mut self, owner: &str) -> CommandResult {
         let command = Command::Behavior {
             owner: self.owner_id(owner),
-            behavior: BehaviorId(0),
+            // The behavior running, or the last one: an Abort, a Retry, or
+            // a Halt names it (Goal 11 step 11.13).
+            behavior: self.owner(owner).behavior.unwrap_or(BehaviorId(0)),
             action: BehaviorAction::Halt,
             recipe: None,
         };
@@ -2766,7 +2768,9 @@ impl Rig {
     fn act(&mut self, owner: &str, action: BehaviorAction) -> CommandResult {
         let command = Command::Behavior {
             owner: self.owner_id(owner),
-            behavior: BehaviorId(0),
+            // The behavior running, or the last one: an Abort, a Retry, or
+            // a Halt names it (Goal 11 step 11.13).
+            behavior: self.owner(owner).behavior.unwrap_or(BehaviorId(0)),
             action,
             recipe: None,
         };
@@ -2857,6 +2861,53 @@ fn a_fault_is_held_and_a_retry_resets_the_device() {
     assert_eq!(r.act("chamber", BehaviorAction::Abort), Applied);
     r.until_run("chamber", RunStatus::Aborted, 10);
     assert_eq!(r.state("chamber"), None);
+}
+
+/// An Abort, a Retry, or a Halt names the behavior it acts on: one that
+/// names another behavior of the owner is refused, and nothing is done
+/// (Goal 11 step 11.13, found on the bench).
+#[test]
+fn an_abort_retry_or_halt_of_another_behavior_is_refused() {
+    let mut r = aborting();
+    assert_eq!(r.start("chamber", "held_wait"), Applied);
+    r.steps(3);
+    r.fault_rough();
+    r.until_run("chamber", RunStatus::Held, 5);
+    r.steps(3);
+    let other = Command::Behavior {
+        owner: r.owner_id("chamber"),
+        behavior: r.behavior_id("chamber", "open_and_wait"),
+        action: BehaviorAction::Retry,
+        recipe: None,
+    };
+    for action in [
+        BehaviorAction::Retry,
+        BehaviorAction::Abort,
+        BehaviorAction::Halt,
+    ] {
+        let command = match other {
+            Command::Behavior {
+                owner, behavior, ..
+            } => Command::Behavior {
+                owner,
+                behavior,
+                action,
+                recipe: None,
+            },
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            r.command(command),
+            Rejected(RejectReason::NotRunning),
+            "{action:?}"
+        );
+        r.steps(2);
+        assert_eq!(r.owner("chamber").run, RunStatus::Held, "{action:?}");
+    }
+    assert_eq!(r.owner("chamber").held.map(|h| h.retries_left), Some(1));
+    // Named, the Retry is taken.
+    r.force("di.ch2", None);
+    assert_eq!(r.act("chamber", BehaviorAction::Retry), Applied);
 }
 
 #[test]

@@ -921,11 +921,16 @@ fn a_hold_a_retry_and_an_abort_are_logged_with_who_asked() {
     r.cycles(5);
     assert_eq!(r.run("gasbox"), RunStatus::Held);
 
-    let act = |r: &Rig, action| Command::Behavior {
-        owner: r.owner("gasbox").1,
-        behavior: BehaviorId(0),
-        action,
-        recipe: None,
+    let act = |r: &Rig, action| match r.start("gasbox", "holding") {
+        Command::Behavior {
+            owner, behavior, ..
+        } => Command::Behavior {
+            owner,
+            behavior,
+            action,
+            recipe: None,
+        },
+        _ => unreachable!(),
     };
     let retry = act(&r, BehaviorAction::Retry);
     r.gateway

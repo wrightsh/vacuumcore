@@ -282,6 +282,13 @@ impl System {
         self.status.is_active()
     }
 
+    /// Whether `behavior` is the one running, held, or aborting: an
+    /// Abort, a Retry, or a Halt names it, and is refused for any other
+    /// (Goal 11 step 11.13).
+    pub fn is_running_behavior(&self, behavior: BehaviorId) -> bool {
+        self.status.is_active() && self.behavior == Some(behavior)
+    }
+
     /// Switch the mode (D75). To Manual is always accepted: it halts a
     /// running behavior and the state becomes `unknown`. To Behavior is
     /// refused while one of the system's devices has an interlock override

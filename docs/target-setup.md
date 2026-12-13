@@ -1555,6 +1555,71 @@ the operator. "EtherCAT: 6 slaves match the bus file"; the session
 printed 14 260 cycles, period 9873 / 10000 / 10115 µs, max latency
 153 µs, 0 overruns (not a timing run).
 
+### Abort, hold, and retry on the target (Goal 11 step 11.13)
+
+2026-12-12, the same machine, branch `goal-11/target` on main at
+`3307920`. The cyclic task on the isolated core 5 (`--rt-cpu 5`), the
+bus file `target/bench-mfc-no-tc.toml` and the bench tool as in 10.10.
+New for this step: `bench.hold_cycle` ("Hold every 10 s") in
+`configs/bench-behaviors/bench.json`, with a button on
+`configs/bench-run.json`. It is a `hold` (100 retries) around a pass
+that opens v2 and flows 100 sccm through `mfc1` for 10 s counted while
+`mfc1` is controlling, then fails on purpose; `on_hold` and `on_abort`
+set the flow to zero and close v2. v1's closed switch must be played
+from `do.ch3`: with it off, v1 faults about 2 s after each Retry, since
+Retry resets every faulted device of the system (D118), and that fault
+holds the pass.
+
+Acceptance at the screen, demo tool on the simulator (`vc-operator
+--sim-force ai_rf.forward=6553`, so the RF generator faults as the
+Descum step turns it on), checked and passed by the operator:
+`tool.run_recipe` on `descum` from the Run tab holds the chamber with
+RF off, the flows at zero, and the throttle valve open, and the tool's
+status line says where and why; three Retries, then only Abort;
+Abort of the process alone, and the tool goes on to its unload; Abort
+of a load-lock behavior with no `on_abort` marks it Halted; Abort is
+greyed while `tool.prepare` runs `pump_down`. Found at the screen: the
+tool's button showed only an Abort of the whole run while the process
+it started was held, so nothing on the demo's screen could retry it.
+Fixed with the user's choice (D128): the tool's button shows the held
+process's Retry above an Abort of the process alone.
+
+On the real bus (`vc-operator --backend igh --rt --rt-cpu 5 --config
+target/bench-mfc-no-tc.toml --devices configs/bench-tool-devices.toml
+--behaviors configs/bench-behaviors --recipes configs/bench-recipes
+--run-screen configs/bench-run.json`, "EtherCAT: 6 slaves match the bus
+file"), checked and passed by the operator: `hold_cycle` started,
+held at "End of pass", retried, and aborted from the Run tab, the flow
+off and v2 closed after each hold and the abort. The `ao.ch1` to
+`ai.ch1` loopback pulled during a pass: "device fault: bench.mfc1" held
+it at 1.4 s counted; with the wire back, Retry finished the pass 8.9 s
+later, the 8.6 s left and the flow's settling. Found in the log: a
+Retry of the selected `bench.exercise` on the Behaviors tab retried the
+held `hold_cycle` and was logged as `exercise`'s. Fixed (D129): an
+Abort, a Retry, or a Halt naming another behavior is refused, in the
+task and the gateway.
+
+Timing (D82): two 30-minute runs on the same evening, the command line
+above, `stress-ng --cpu 5 --io 1 --vm 1 --timeout 1800` beside it, the
+Run tab showing. Run A is the Goal 10 files' run, `recipe` on
+`flow_steps`; run B is `hold_cycle`, retried every minute or two.
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| A: `flow_steps`, 2026-12-12 18:31 to 19:01 | 5, isolated | 181 032 | 9829 / 9999 / 10145 | 176 µs | 0 |
+| B: `hold_cycle` held and retried, 19:02 to 19:34 | 5, isolated | 187 637 | 9871 / 10000 / 10129 | 149 µs | 0 |
+
+- Both runs meet D82: no overrun, and the run with holds and retries
+  peaked lower than the one without (149 µs and 176 µs).
+- Run A: 2 445 commands, all `applied`, no `lost` entry, the recipe
+  running to the shutdown. Run B: 20 holds and 19 retries, all 101
+  commands `applied`. 16 of its holds were v1's fault (`do.ch3` was
+  off); the hold and retry path ran throughout either way.
+
+Shutdown, with `hold_cycle` flowing, checked by the operator: closing
+the application, `pkill -9 -x vc-operator`, and an EtherCAT cable pull
+each left every output off.
+
 ### Owed: the throttle valve on a real MKS 153E
 
 When a 153E is on the bench, before anything is driven (D124, Goal 11
