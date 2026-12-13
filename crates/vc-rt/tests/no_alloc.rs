@@ -663,6 +663,7 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
         "commands": [ { "device": "v_rough", "command": "valve.close", "until": "closed" } ] },
       "behaviors": [
         { "name": "open_and_wait",
+          "log": { "period_ms": 10, "held_period_ms": 20, "entries": [ { "variable": "g_chamber.pressure" }, { "variable": "rf.forward" } ] },
           "root": { "kind": "sequence", "children": [
             { "kind": "command",
               "commands": [ { "device": "v_rough", "command": "valve.open", "until": "open" } ] },
@@ -672,6 +673,7 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
               "commands": [ { "device": "v_rough", "command": "valve.close", "until": "closed" } ] },
             { "kind": "set_state", "state": "aborted" } ] } },
         { "name": "held_wait",
+          "log": { "period_ms": 10, "held_period_ms": 20, "entries": [ { "variable": "g_chamber.pressure" }, { "variable": "rf.forward" } ] },
           "root": { "kind": "hold", "max_retries": 1,
             "child": { "kind": "wait", "ms": 600000, "grace_ms": 5000,
               "while": [ { "device": "v_fore", "state": "closed" } ] },
@@ -680,13 +682,15 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
                 "commands": [ { "device": "v_rough", "command": "valve.close", "until": "closed" } ] },
               { "kind": "set_state", "state": "holding" } ] } } },
         { "name": "held_gate",
+          "log": { "period_ms": 10, "held_period_ms": 20, "entries": [ { "variable": "g_chamber.pressure" }, { "variable": "rf.forward" } ] },
           "root": { "kind": "hold", "max_retries": 3,
             "child": { "kind": "sequence", "children": [
               { "kind": "command",
                 "commands": [ { "device": "v_gate", "command": "valve.open", "until": "open" } ] },
               { "kind": "wait", "ms": 600000 } ] },
             "on_hold": { "kind": "set_state", "state": "holding" } } },
-        { "name": "fixed", "interruptible": false, "root": { "kind": "wait", "ms": 600000 } }
+        { "name": "fixed", "interruptible": false,
+          "log": { "period_ms": 10, "held_period_ms": 20, "entries": [ { "variable": "g_chamber.pressure" }, { "variable": "rf.forward" } ] }, "root": { "kind": "wait", "ms": 600000 } }
       ]
     }"#;
 
@@ -724,6 +728,7 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
         100.0,
     );
     task.set_events(core.take_events().unwrap());
+    task.set_rows(core.take_rows().unwrap());
     let closed_switch = bus.signal("di.ch2").unwrap();
     let gauge = bus.signal("ai.ch1.value").unwrap();
     // 1 mTorr and 10 Torr (1 V per decade, 6 V at 1 Torr).
@@ -736,6 +741,7 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
     };
     use BehaviorAction::{Abort, Halt, Retry, Start};
 
+    let mut row_seen = [false; 3];
     let before = violation_count();
     let mut seen = [0u32; 3];
     let mut last = RunStatus::Idle;
@@ -812,12 +818,16 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
             });
         });
         client.events().count();
+        for row in client.rows() {
+            row_seen[row.status.code() as usize] = true;
+        }
         refused += client
             .outcomes()
             .filter(|o| o.result != vc_api::CommandResult::Applied)
             .count();
         let snapshot = client.latest();
         assert_eq!(snapshot.events_lost, 0);
+        assert_eq!(snapshot.rows_lost, 0);
         tool_aborted |= snapshot.owners[0].run == RunStatus::Aborted;
         let now = snapshot.owners[1].run;
         if now != last {
@@ -831,6 +841,7 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
         }
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
+    assert_eq!(row_seen, [true; 3], "rows Running, Held, and Aborting");
     assert_eq!(
         seen,
         [4, 3, 3],
@@ -858,6 +869,13 @@ fn a_cycle_running_a_recipe_does_not_allocate() {
 
     const CHAMBER: &str = r#"{ "states": ["processing", "done"], "behaviors": [
       { "name": "process",
+        "log": { "period_ms": 10, "held_period_ms": 10, "entries": [
+          { "variable": "g_chamber.pressure" }, { "variable": "g_fore.pressure" },
+          { "variable": "mfc_ar.setpoint" }, { "variable": "mfc_ar.flow" },
+          { "variable": "mfc_o2.setpoint" }, { "variable": "mfc_o2.flow" },
+          { "variable": "rf.setpoint" }, { "variable": "rf.forward" },
+          { "variable": "rf.reflected" }, { "variable": "apc.setpoint" },
+          { "variable": "apc.pressure" }, { "variable": "apc.position" } ] },
         "recipe": {
           "run": [ { "name": "rf_mode", "type": "choice",
                      "options": [ { "name": "forward" }, { "name": "load" } ],
@@ -925,6 +943,8 @@ fn a_cycle_running_a_recipe_does_not_allocate() {
     }
     let mut task = CyclicTask::with_behaviors(sim, &bus, &devices, &behaviors, 100.0);
     task.set_events(core.take_events().unwrap());
+    // Process data: a row of 12 entries every cycle of each run (Goal 12).
+    task.set_rows(core.take_rows().unwrap());
     for cycle in 0..200 {
         // After the first readings, which the gate valve's interlock needs.
         if cycle == 10 {
@@ -971,7 +991,8 @@ fn a_cycle_running_a_recipe_does_not_allocate() {
     client.send_load(load(1)).unwrap();
 
     let before = violation_count();
-    let (mut taken, mut refused, mut steps, mut runs) = (0, 0, 0, 0);
+    let (mut taken, mut refused, mut steps, mut runs, mut rows) = (0, 0, 0, 0, 0);
+    let mut numbers = Vec::new();
     let mut last = RunStatus::Idle;
     for cycle in 0..1500u32 {
         let commands: &[Command] = match cycle {
@@ -1002,6 +1023,13 @@ fn a_cycle_running_a_recipe_does_not_allocate() {
                 _ => refused += 1,
             }
         }
+        for row in client.rows() {
+            assert_eq!(row.values().len(), 12);
+            rows += 1;
+            if numbers.last() != Some(&row.run) {
+                numbers.push(row.run);
+            }
+        }
         steps += client
             .events()
             .filter(|e| matches!(e.kind, vc_api::behavior::EventKind::Step { .. }))
@@ -1027,6 +1055,10 @@ fn a_cycle_running_a_recipe_does_not_allocate() {
     );
     assert_eq!(runs, 2, "both runs went through all their steps");
     assert_eq!(steps, 6, "three steps a run, each reported once");
+    assert_eq!(numbers, [1, 2], "both runs recorded");
+    // Each run lasts at least its three steps' 600 ms: 60 cycles.
+    assert!(rows > 2 * 60, "{rows} rows");
+    assert_eq!(client.latest().rows_lost, 0);
 }
 
 /// A throttle valve in the cycle (Goal 11, D124), on the demo chamber:

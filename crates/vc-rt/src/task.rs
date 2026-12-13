@@ -3,7 +3,7 @@ use vc_api::behavior::{
     RecipeKey,
 };
 use vc_api::interlock::MAX_INTERLOCKS;
-use vc_api::local::EventSender;
+use vc_api::local::{EventSender, RowSender};
 use vc_api::{
     Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceKind, DeviceStatus, Discard,
     InterlockAction, InterlockStatus, Outcome, OutcomeSink, OutputMode, RejectReason, Request,
@@ -580,6 +580,13 @@ pub struct CyclicTask<B: IoBackend> {
     /// Behavior events that found the ring full, or did not fit in an
     /// owner's room for one cycle.
     events_lost: u64,
+    /// Where process data rows go (Goal 12); without it they are dropped
+    /// uncounted.
+    rows: Option<RowSender>,
+    /// Rows that found the ring full.
+    rows_lost: u64,
+    /// The number the next recorded run gets, from 1, over every system.
+    next_run: u32,
 }
 
 impl<B: IoBackend> CyclicTask<B> {
@@ -705,6 +712,9 @@ impl<B: IoBackend> CyclicTask<B> {
             tool,
             events: None,
             events_lost: 0,
+            rows: None,
+            rows_lost: 0,
+            next_run: 1,
         }
     }
 
@@ -908,6 +918,22 @@ impl<B: IoBackend> CyclicTask<B> {
         self.backend.write_outputs(&self.image);
         self.backend.send();
 
+        // Process data (Goal 12): after the devices have stepped, so each
+        // row holds this cycle's values. A row that does not fit is
+        // counted and never waited for (D135).
+        let devices = &self.devices;
+        let status = |d: DeviceId| devices.get(usize::from(d.0)).map(|x| x.status(now));
+        let (ring, rows_lost) = (&mut self.rows, &mut self.rows_lost);
+        for (system, n) in self.systems.iter_mut().zip(self.system_numbers.iter()) {
+            system.rows(now, *n, &mut self.next_run, status, |row| {
+                if let Some(ring) = ring.as_mut()
+                    && !ring.push(row)
+                {
+                    *rows_lost += 1;
+                }
+            });
+        }
+
         snapshot.cycle = self.cycle;
         snapshot.now = now;
         snapshot.rejected_commands = self.rejected;
@@ -939,6 +965,7 @@ impl<B: IoBackend> CyclicTask<B> {
         }
         self.report_events();
         snapshot.events_lost = self.events_lost;
+        snapshot.rows_lost = self.rows_lost;
         // Owner 0 is the tool; then the systems.
         if let (Some(status), Some(tool)) = (snapshot.owners.first_mut(), self.tool.as_ref()) {
             tool.fill(status);
@@ -1205,6 +1232,12 @@ impl<B: IoBackend> CyclicTask<B> {
     /// before the first cycle.
     pub fn set_events(&mut self, events: EventSender) {
         self.events = Some(events);
+    }
+
+    /// Send process data rows on `rows` from now on (Goal 12). Call it
+    /// before the first cycle.
+    pub fn set_rows(&mut self, rows: RowSender) {
+        self.rows = Some(rows);
     }
 
     /// Hand what the owners did this cycle to the event ring: the tool's,

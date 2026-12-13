@@ -176,6 +176,12 @@ impl ClientEnd {
         self.feed.iter_mut().flat_map(Feed::events)
     }
 
+    /// The process data rows reported since the last call, oldest first;
+    /// none once the feed has been taken. Never blocks.
+    pub fn rows(&mut self) -> impl Iterator<Item = Row> + '_ {
+        self.feed.iter_mut().flat_map(Feed::rows)
+    }
+
     /// The outcome, event, and row rings, once, to be emptied elsewhere.
     pub fn take_feed(&mut self) -> Option<Feed> {
         self.feed.take()

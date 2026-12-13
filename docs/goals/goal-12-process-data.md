@@ -1,6 +1,6 @@
 # Goal 12 — Process data
 
-Status: current; steps 12.1 to 12.3 done. Written 2026-12-13 (D130 to D140) from
+Status: current; steps 12.1 to 12.4 done. Written 2026-12-13 (D130 to D140) from
 the user's description of the goal. The design was gone through with
 the user the same day, in conversation: one round of questions, then
 the proposals that came with this document, which the user accepted
@@ -517,10 +517,32 @@ unchanged. `.vcrun` and `index.jsonl` are new. The release is 0.12.0.
   `started` event. `vc-config` builds the `LogSpec` in the check
   (`ResolvedLog.spec`). Nothing pushes rows yet; the task does in
   12.4.
-- [ ] **12.4 The cyclic task:** rows when due, at edges, and at the
+- [x] **12.4 The cyclic task:** rows when due, at edges, and at the
   hold's period while Held.
   *Check:* the system and task tests, `no_alloc` included; the ring's
   size against four systems at one row a cycle.
+  *Result (2026-12-13):* `System::rows` (`vc-system/src/recording.rs`),
+  called by the task once a cycle after the devices step, so a row
+  holds that cycle's values; the task numbers runs from 1 over every
+  system, pushes rows on the row ring (`CyclicTask::set_rows`, taken by
+  the runner), and counts what does not fit in `rows_lost`. A row is
+  written in the cycle the run starts, every `period_ms`, at any change
+  of step, status, retries, or `on_hold` running (that last edge added
+  to D134), every `held_period_ms` once `on_hold` has ended, and in the
+  last cycle, with the fixed columns of the row before (a halt, All
+  off, a lost bus). A halt and a new start in one cycle give the old
+  run its last row first. The step column is the step only while the
+  `steps` node runs; the `steps` node begins a step one tick after the
+  last one's child ends, and the row follows it. Tests:
+  `crates/vc-system/tests/rows.rs`; in `vc-rt/tests/systems.rs` rows
+  with the devices' values, two systems, a full ring counted, no ring,
+  a lost bus; `no_alloc` with 12 entries every cycle through two recipe
+  runs and with rows Running, Held, and Aborting. The ring: four
+  systems at a row a cycle on a 1 ms bus write 40 rows between drains,
+  and 1 024 rows last 256 ms (2.5 s at 10 ms)
+  (`vc-gateway/tests/ring_drain.rs`). Until 12.5 nothing empties the
+  row ring in the applications: it fills and counts, and no shipped
+  behavior has a log.
 - [ ] **12.5 The recorder:** the drain, the writer thread, the run
   file, the index, a cut-short run at startup, a write that fails,
   free space; `--runs-dir`; the run id in the start entry.
