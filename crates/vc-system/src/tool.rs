@@ -37,6 +37,9 @@ pub struct Tool {
     behaviors: Slots,
     /// The load that filled the slot of the behavior running or last run.
     run_version: u32,
+    /// Starts since the task started (Goal 12): the `run` of a `started`
+    /// event.
+    runs: u32,
     /// For each system of the device file, its place among the systems
     /// handed to [`tick`](Self::tick), if it can run behaviors.
     slots: Box<[Option<usize>]>,
@@ -74,6 +77,7 @@ impl Tool {
             states: u8::try_from(states).unwrap_or(u8::MAX),
             behaviors: Slots::new(behaviors),
             run_version: 0,
+            runs: 0,
             slots: slots.into(),
             state: None,
             status: RunStatus::Idle,
@@ -168,9 +172,11 @@ impl Tool {
         self.abort_failure = None;
         self.held = None;
         self.waiting = false;
+        self.runs = self.runs.wrapping_add(1).max(1);
         self.events.push(EventKind::Started {
             behavior,
             by_tool: false,
+            run: self.runs,
         });
         Ok(())
     }

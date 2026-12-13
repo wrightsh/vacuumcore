@@ -19,6 +19,8 @@ use vc_api::Outcome;
 use vc_api::behavior::BehaviorEvent;
 use vc_api::local::Feed;
 
+use crate::process::Process;
+
 /// How often the thread empties the rings. The event ring holds 1024
 /// (`vc_api::local::EVENT_CAPACITY`); the owners report a few a cycle at
 /// most, so at 1 kHz it takes a quarter of a second or more to fill.
@@ -33,12 +35,14 @@ pub const MAX_WAITING_EVENTS: usize = 1 << 18;
 pub const MAX_WAITING_OUTCOMES: usize = 4096;
 
 /// One thing the cyclic task reported, in the order it reported them.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Taken {
     Event {
         event: BehaviorEvent,
         /// When its cycle ran.
         time: SystemTime,
+        /// For the start of a run that is recorded, its id (Goal 12).
+        run: Option<String>,
     },
     /// Events and outcomes the task dropped, or this queue had no room
     /// for, since the last report of the kind; noticed at `cycle`.
@@ -63,6 +67,9 @@ struct Waiting {
     /// The task's counts as last reported.
     events_lost: u64,
     outcomes_lost: u64,
+    /// Process data (Goal 12): what hands rows and runs to the recorder.
+    /// Without it, rows are taken and dropped.
+    process: Option<Process>,
 }
 
 impl Waiting {
@@ -70,6 +77,9 @@ impl Waiting {
         let mut events = 0u64;
         let mut outcomes = 0u64;
         while let Some(outcome) = self.feed.outcomes().next() {
+            if let Some(process) = &mut self.process {
+                process.outcome(&outcome);
+            }
             if self.outcomes.len() < MAX_WAITING_OUTCOMES {
                 self.outcomes.push_back(outcome);
             } else {
@@ -81,6 +91,14 @@ impl Waiting {
         let mut pending: Vec<BehaviorEvent> = Vec::new();
         pending.extend(self.feed.events());
         let (cycle, now) = (self.feed.cycle(), SystemTime::now());
+        // Rows after the events: a cycle's rows are sent before its
+        // events, so a run's last rows are taken no later than its end.
+        // The recorder has them before the end, and may have a run's
+        // first rows before its start, which it keeps.
+        let rows: Vec<_> = self.feed.rows().collect();
+        if let Some(process) = &mut self.process {
+            process.rows(rows, self.feed.rows_lost());
+        }
         for event in pending {
             if self.events < self.max_events {
                 let ago = cycle.saturating_sub(event.cycle) as f64 * self.period;
@@ -88,7 +106,8 @@ impl Waiting {
                     .ok()
                     .and_then(|ago| now.checked_sub(ago))
                     .unwrap_or(now);
-                self.taken.push_back(Taken::Event { event, time });
+                let run = self.process.as_mut().and_then(|p| p.event(&event, time));
+                self.taken.push_back(Taken::Event { event, time, run });
                 self.events += 1;
             } else {
                 events += 1;
@@ -151,7 +170,13 @@ impl RingDrain {
             max_events,
             events_lost: 0,
             outcomes_lost: 0,
+            process: None,
         })))
+    }
+
+    /// Hand rows and runs to the recorder from now on (Goal 12).
+    pub(crate) fn set_process(&self, process: Process) {
+        self.lock().process = Some(process);
     }
 
     fn lock(&self) -> MutexGuard<'_, Waiting> {
@@ -266,7 +291,7 @@ mod tests {
         drain.drain();
         let after = SystemTime::now();
         let (_, taken) = drain.take();
-        let [Taken::Event { event, time }] = taken.as_slices().0 else {
+        let [Taken::Event { event, time, .. }] = taken.as_slices().0 else {
             panic!("{taken:?}");
         };
         assert_eq!(event.cycle, 10);

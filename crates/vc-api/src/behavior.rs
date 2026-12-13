@@ -514,10 +514,13 @@ pub enum EventKind {
     /// The system's mode changed, by a command, All off, or a lost bus.
     Mode(Mode),
     /// A behavior started; `by_tool` when a `run` node of the tool
-    /// started it.
+    /// started it. `run` counts the owner's starts since the task
+    /// started, from 1: a system's process data rows of this run carry
+    /// the same number (Goal 12).
     Started {
         behavior: BehaviorId,
         by_tool: bool,
+        run: u32,
     },
     Succeeded {
         behavior: BehaviorId,

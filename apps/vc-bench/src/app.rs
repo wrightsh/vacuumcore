@@ -69,6 +69,11 @@ impl eframe::App for BenchApp {
         if let Some(problem) = self.gateway.log_problem() {
             self.panel
                 .set_notice(format!("Command log not writing: {problem}"));
+        } else if let Some(problem) = self.gateway.recorder_problem() {
+            self.panel
+                .set_notice(format!("Process data not writing: {problem}"));
+        } else if let Some(space) = self.gateway.runs_low_space() {
+            self.panel.set_notice(format!("Process data: {space}"));
         }
         let mut log_out = false;
         egui::Panel::top("session").show(ui, |ui| {

@@ -20,9 +20,10 @@ use vc_config::{
 };
 
 use crate::log::{Body, CommandLog, Entry, SessionEvent};
+use crate::process::{Process, SharedBook, StartInfo};
 use crate::recipes::check_recipe_name;
 use crate::ring_drain::{DrainThread, RingDrain, Taken};
-use crate::{Library, Place, Policy, RecipeLibrary, RunScreenFile, Session, Tab};
+use crate::{Library, Place, Policy, RecipeLibrary, Recorder, RunScreenFile, Session, Tab};
 
 /// Records kept in memory, oldest dropped first. The command log on disk
 /// (step 5.7) keeps everything.
@@ -319,6 +320,11 @@ pub struct Gateway {
     /// is running or ran last, and whether it is still running, as the
     /// events say. For the `user` of a behavior's log entries.
     started_by: Vec<(Option<String>, bool)>,
+    /// What the recorder needs to know of starts and log shapes, shared
+    /// with the ring drain (Goal 12).
+    book: SharedBook,
+    /// Writes the run files, when process data is recorded here.
+    recorder: Option<Recorder>,
 }
 
 impl Gateway {
@@ -393,6 +399,88 @@ impl Gateway {
             reasons,
             modes,
             started_by: Vec::new(),
+            book: SharedBook::default(),
+            recorder: None,
+        }
+    }
+
+    /// Record process data with `recorder` from now on (Goal 12): the
+    /// ring drain hands it the rows and the runs, drawn or not (D114).
+    pub fn set_recorder(&mut self, recorder: Recorder) {
+        if let (Some(drain), Some(link)) = (&self.drain, recorder.link()) {
+            drain.set_process(Process::new(
+                link,
+                self.book.clone(),
+                self.description.clone(),
+                self.cycle_rate_hz,
+            ));
+        }
+        self.recorder = Some(recorder);
+    }
+
+    /// The runs directory, or `None` without a recorder.
+    pub fn runs_dir(&self) -> Option<&std::path::Path> {
+        self.recorder.as_ref().map(Recorder::dir)
+    }
+
+    /// What stops process data being written, or `None` while it is or
+    /// there is no recorder.
+    pub fn recorder_problem(&self) -> Option<String> {
+        self.recorder.as_ref().and_then(Recorder::problem)
+    }
+
+    /// A warning that the runs directory is short of space (D135).
+    pub fn runs_low_space(&self) -> Option<String> {
+        self.recorder.as_ref().and_then(Recorder::low_space)
+    }
+
+    /// Run files written whole since the start.
+    pub fn runs_finished(&self) -> u64 {
+        self.recorder.as_ref().map_or(0, Recorder::finished)
+    }
+
+    /// The log shapes as saved, for the recorder's headers.
+    fn share_log_shapes(&self) {
+        if let Some(library) = &self.library {
+            self.book.lock().set_shapes(library.behaviors());
+        }
+    }
+
+    /// Request `seq`, `command`, was sent for `session`: tell the ring
+    /// drain who asked, and with which recipe, for a run's header.
+    fn note_sent(
+        &self,
+        seq: u32,
+        command: &Command,
+        user: &str,
+        level: Level,
+        recipe: Option<RecipeRun>,
+    ) {
+        let Command::Behavior {
+            owner,
+            behavior,
+            action,
+            ..
+        } = *command
+        else {
+            return;
+        };
+        let mut book = self.book.lock();
+        match action {
+            BehaviorAction::Start => book.start_sent(
+                seq,
+                owner,
+                StartInfo {
+                    behavior,
+                    user: user.to_owned(),
+                    level,
+                    recipe,
+                },
+            ),
+            BehaviorAction::Abort | BehaviorAction::Halt => {
+                book.stop_sent(seq, owner, user.to_owned());
+            }
+            BehaviorAction::Retry => {}
         }
     }
 
@@ -458,6 +546,7 @@ impl Gateway {
     /// Let behaviors be saved and deleted here, in `library`.
     pub fn set_library(&mut self, library: Library) {
         self.library = Some(library);
+        self.share_log_shapes();
     }
 
     /// The behaviors as saved, with their definitions for the editor.
@@ -1128,6 +1217,13 @@ impl Gateway {
                 }));
                 self.load_starts
                     .push_back(Some(PendingStart { seq, command }));
+                self.note_sent(
+                    seq,
+                    &command,
+                    session.user(),
+                    session.level(),
+                    logged.clone(),
+                );
                 Ok(())
             }
         };
@@ -1235,6 +1331,9 @@ impl Gateway {
             Edit::Rename { from, .. } => (from.clone(), BEHAVIOR_SAVE),
         };
         let result = self.try_edit(session, owner, &name, id, edit);
+        if result.is_ok() {
+            self.share_log_shapes();
+        }
         let record = Record {
             seq,
             time: SystemTime::now(),
@@ -1511,6 +1610,11 @@ impl Gateway {
         if let Some(log) = self.log.take() {
             log.close();
         }
+        // After the last drain: what it took of the runs is with the
+        // recorder, which writes it and syncs.
+        if let Some(recorder) = self.recorder.take() {
+            recorder.close();
+        }
     }
 
     fn write(&mut self, body: Body, time: chrono::DateTime<chrono::Local>) {
@@ -1633,7 +1737,7 @@ impl Gateway {
         self.exchange_loads();
         for taken in taken {
             match taken {
-                Taken::Event { event, time } => self.log_event(event, time.into()),
+                Taken::Event { event, time, run } => self.log_event(event, time.into(), run),
                 Taken::Lost {
                     events,
                     outcomes,
@@ -1720,7 +1824,12 @@ impl Gateway {
 
     /// Write one behavior event to the log, with names for its numbers,
     /// at `time`, when its cycle ran.
-    fn log_event(&mut self, e: BehaviorEvent, time: chrono::DateTime<chrono::Local>) {
+    fn log_event(
+        &mut self,
+        e: BehaviorEvent,
+        time: chrono::DateTime<chrono::Local>,
+        run: Option<String>,
+    ) {
         // A trip is a device's; whose the event is plays no part, and a
         // tool with no behaviors has no owner to find.
         if let EventKind::Trip {
@@ -1804,6 +1913,7 @@ impl Gateway {
             retries_left: None,
             retry: None,
             user,
+            run,
             cycle: e.cycle,
         };
         if let Body::Behavior {
@@ -1840,6 +1950,7 @@ impl Gateway {
                 EventKind::Started {
                     behavior: b,
                     by_tool,
+                    ..
                 } => {
                     *event = "started";
                     *behavior = Some(behavior_name(b));
@@ -2068,10 +2179,13 @@ impl Gateway {
             .and_then(|()| self.decide_as(session, &command, cause.is_none(), screen));
         let result = match decided {
             Err(denial) => Err(denial),
-            Ok(_) => self
-                .client
-                .send(Request::new(seq, command))
-                .map_err(|_| Denial::QueueFull),
+            Ok(_) => {
+                // Before it is on the queue, so the drain has it first.
+                self.note_sent(seq, &command, session.user(), session.level(), None);
+                self.client
+                    .send(Request::new(seq, command))
+                    .map_err(|_| Denial::QueueFull)
+            }
         };
         let record = Record {
             seq,

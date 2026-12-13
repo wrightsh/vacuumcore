@@ -51,6 +51,7 @@ rpassword = "7"
 pollster = "1"
 rfd = "0.18"
 rtrb = "0.4"
+rustix = { version = "1", features = ["fs"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 signal-hook = "0.4"

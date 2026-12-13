@@ -2120,7 +2120,19 @@ cannot write, rows wait in memory up to a bound and are then counted;
 the status bar says so, the footer has `lost_rows`, the chart shows the
 gap, and commands, runs, and All off go on. Nothing in control reads
 process data. Nothing is deleted in this goal: below 5 GB free, a
-station setting, the status bar says so.
+station setting, the status bar says so. Step 12.5 settled how: the
+ring drain also turns the rows and the `started` and ending events into
+the recorder's messages, on its own thread, so a run the tool starts
+while the screen is blank opens its file then (D114); `poll` is not
+waited for. What the task does not know of a start (who asked, the
+recipe and its values) the gateway hands the drain as it sends the
+start, and the drain keeps it once the task's outcome says the start
+was applied. The drain gives a run its id from its event's time and
+puts it in the log's `started` entry. Each owner numbers its own starts
+(revising step 12.4's count over every system), and the `started` event
+and the run's rows carry the number, so rows are matched to their run
+exactly. A recorder that closes is sent a message to stop, since the
+drain still holds a way to it.
 
 **D136 (2026-12-13) — The run file: a line of JSON, fixed-width rows, a
 footer (Goal 12).** `VCRUN 1`, then a one-line JSON header (the run,
@@ -2135,6 +2147,10 @@ that Goals 9 and 11 left open. A file with no footer was cut short and
 is read up to its last whole row. Each file carries its own columns, so
 runs recorded under an older shape are still read, and runs are matched
 by column name. `head -2` shows the header without any tool of ours.
+Step 12.5: the header's `started` has the local time and the cycle of
+the `started` event, which the drain has, in place of the bus time.
+Each index line has `"line": "start"` or `"end"`; a file that would
+take a name already on disk takes `-2`, and its index lines name it.
 
 **D137 (2026-12-13) — Runs are found through an index per month that
 the files can rebuild (Goal 12).** The user: runs are selected by

@@ -57,6 +57,28 @@ pub fn log_dir(args: &CommonArgs) -> Result<PathBuf> {
     })
 }
 
+/// Where process data lives on the target (Goal 12, D131).
+pub const TARGET_RUNS_DIR: &str = "/var/lib/vacuumcore/runs";
+
+/// The process data's directory: `--runs-dir`, or on the real bus
+/// [`TARGET_RUNS_DIR`], or `runs` in the per-user data directory.
+pub fn runs_dir(args: &CommonArgs) -> Result<PathBuf> {
+    Ok(match (&args.runs_dir, args.backend) {
+        (Some(dir), _) => dir.clone(),
+        (None, Backend::Igh) => TARGET_RUNS_DIR.into(),
+        (None, Backend::Sim) => data_dir()
+            .context("no home directory for process data; name one with --runs-dir")?
+            .join("runs"),
+    })
+}
+
+/// Start the process data recorder for `args`, and say where it writes.
+pub fn start_recorder(args: &CommonArgs) -> Result<vc_gateway::Recorder> {
+    let dir = runs_dir(args)?;
+    eprintln!("process data: {}", dir.display());
+    vc_gateway::Recorder::start(dir).context("starting the process data recorder")
+}
+
 /// Start the command log for `args`, and say where it is.
 pub fn start_log(args: &CommonArgs) -> Result<vc_gateway::CommandLog> {
     let dir = log_dir(args)?;
