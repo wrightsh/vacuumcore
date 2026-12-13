@@ -51,6 +51,16 @@ pub const MAX_STEPS: usize = 32;
 /// The most options of one `choice` parameter.
 pub const MAX_OPTIONS: usize = 8;
 
+/// The most entries in one log shape (Goal 12, D133), so a row has a
+/// fixed size.
+pub const MAX_LOG_ENTRIES: usize = 64;
+/// A log shape's sample period when it gives none, in ms (D134).
+pub const LOG_PERIOD_MS: u64 = 100;
+/// A log shape's period while Held when it gives none, in ms (D134).
+pub const LOG_HELD_PERIOD_MS: u64 = 1_000;
+/// The longest period of a log shape, in ms.
+pub const MAX_LOG_PERIOD_MS: u64 = 60_000;
+
 /// A number in a tree: written in the file, or a `float` parameter of the
 /// behavior's recipe (Goal 9, D98).
 #[derive(Clone, Copy, Debug, PartialEq)]

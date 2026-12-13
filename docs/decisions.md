@@ -2027,9 +2027,161 @@ in the gateway, so the Behaviors tab greys those buttons. All off,
 switching to Manual, and a lost bus halt through their own commands and
 are unchanged. The user asked for the fix.
 
+**D130 (2026-12-13) — Process data is Goal 12; future goals have no
+number until one is current.** Revises D115. The user: add process data
+logging next, a log of setpoints and readbacks for each run and a chart
+to compare a run with earlier ones, because finding what differs
+between a good run and a bad one is the first thing the tool is asked
+once it runs recipes. Whole-tool configuration, alarms, and the service
+split, which D115 numbered 12 and 13, are listed in ROADMAP.md as
+future goals without numbers, so that placing a goal before them no
+longer renumbers them; the user asked for that. AGENTS.md,
+`docs/architecture.md`, `docs/target-setup.md`, and Q4 say "the service
+split" and "a future goal" where they said Goal 12 or 13. The goal
+documents of Goals 1 to 10 and D1 to D129 keep what they were written
+with, as D115 ruled: in them, Goal 12 means process data where it says
+process data, and a future goal otherwise, and Goal 13 means the
+service split. The Goal 11 document's note on alarm history, its one
+forward reference that changed meaning, says "a future goal". Six code
+comments still name Goals 12 and 13; step 12.13 changes them.
+
+**D131 (2026-12-13) — A file per run, in VacuumCore's own format, a
+folder per system (Goal 12).** The user's first thought, and chosen by
+the user from five options. A chamber with about 30 logged values is
+132 bytes a row: at 10 rows a second for ten hours of every day, 48 MB
+a day and 17 GB a year, so size does not decide. A file per run is
+append-only, loses at most its last rows in a crash, is copied or
+deleted one run at a time, and needs no dependency. Against: it needs a
+reader of ours, which CSV export answers (D140). The others: CSV or
+JSON lines per run (2 to 3 times the size, slow to read ten of for a
+chart); SQLite (a C dependency, and one damaged file holds every run);
+Parquet (a large dependency, written when the run ends, so a crash
+loses the run); a time-series database (a second service on every
+tool). Files are `<runs dir>/<system>/<year>/<month>/<run id>.vcrun`;
+the runs directory is `/var/lib/vacuumcore/runs` on the target, under
+the data directory with the simulator, or `--runs-dir`. A run's id is
+its local start time, system, and behavior, and the command log's start
+entry carries it.
+
+**D132 (2026-12-13) — Run files are not compressed (Goal 12).** The
+user asked whether a delta compression would make sense. Not now: a
+decade at the default period fits a 256 GB disk as it is; an XOR delta
+makes a constant setpoint nearly free and does much less for a readback
+with noise; and recording only changes loses data and makes runs
+harder to line up, which is what the log is for. The header's
+`encoding` key is `"raw"`, so a later release can compress finished
+files and read old ones. Step 12.12 measures a general compressor on
+bench files for that later decision.
+
+**D133 (2026-12-13) — The log shape is a key of the behavior, and its
+entries are variables (Goal 12).** The user's first idea was a log
+shape on the `steps` node. Chosen by the user instead: `log` on the
+behavior, beside `recipe`, recorded from the behavior's start to its
+end. The wait for base pressure before the steps and the way down in
+`on_abort` after them are then in the run, and a behavior with no
+recipe can log (a pump-down's pressure against time); the step column
+is empty outside the steps. An entry is a variable, `device.reading`,
+as the run screen's table names them (D112), of the behavior's own
+system (D74); a tool behavior has no log. A setpoint entry is what the
+device was told, so a hold taking the flows to zero shows; what the
+recipe asked for is constant in a step and is in the file's header
+(D101). The shape is written by hand, with a helper that adds the
+readings of every device the recipe is bound to, since reflected
+power, a valve's position, and a gauge belong to no parameter. At most
+64 entries, so a row has a fixed size. Readings only: a device state as
+a trace is left for later. Saved with the behavior, at Admin.
+
+**D134 (2026-12-13) — When a row is written: two periods and the edges
+(Goal 12).** `period_ms`, 100 by default (the user: 10 a second is
+plenty for most applications), a whole number of cycles from one cycle
+to 60 s. A row is also written in any cycle where the step, the run
+status, or the retry count changes, and in the last cycle, so a step's
+edge is exact at any period. While Held with `on_hold` ended, the
+period is `held_period_ms`: a hold has no timeout (D118), and at 100 ms
+one left over a weekend writes a few hundred MB of a chamber at rest.
+Proposed as a fixed 1 s; the user made it a setting of the shape, 1 s
+by default, with the limits of `period_ms`. It may be shorter than the
+sample period, and nothing is changed silently. While `on_hold` still
+runs, rows keep the sample period. Every row has the bus time since the
+run started, so uneven spacing loses nothing.
+
+**D135 (2026-12-13) — Rows leave the cyclic task on a ring of their
+own, and a full disk never stops a run (Goal 12).** Snapshots reach a
+client latest-only, so a recorder that polled them would skip and
+repeat cycles. The task pushes a fixed-size `Copy` row on a bounded
+wait-free ring when one is due; a row that does not fit is counted in
+the snapshot, as an event is. The ring drain (D114) empties it whether
+or not the window is drawn, and a recorder thread in `vc-gateway`
+writes the files, as the command log's writer does (D57). When it
+cannot write, rows wait in memory up to a bound and are then counted;
+the status bar says so, the footer has `lost_rows`, the chart shows the
+gap, and commands, runs, and All off go on. Nothing in control reads
+process data. Nothing is deleted in this goal: below 5 GB free, a
+station setting, the status bar says so.
+
+**D136 (2026-12-13) — The run file: a line of JSON, fixed-width rows, a
+footer (Goal 12).** `VCRUN 1`, then a one-line JSON header (the run,
+who started it, the recipe with its hash and every value, the steps'
+names, the periods, and each column's name, title, unit, device, and
+reading), then little-endian rows of 12 bytes (time, counted time,
+step, status, retries, flags) and an `f32` per entry, NaN where the
+device has no valid value. When the run ends, a JSON footer: how it
+ended and why, retries, rows, lost rows, and each step's start,
+counted time, and retries, which is the record of a step's real times
+that Goals 9 and 11 left open. A file with no footer was cut short and
+is read up to its last whole row. Each file carries its own columns, so
+runs recorded under an older shape are still read, and runs are matched
+by column name. `head -2` shows the header without any tool of ours.
+
+**D137 (2026-12-13) — Runs are found through an index per month that
+the files can rebuild (Goal 12).** The user: runs are selected by
+filters such as the recipe's name. `index.jsonl` in each month's folder
+has a line when a run starts and one when it ends; the list reads the
+months in its date range and filters by system, behavior, recipe, date,
+how the run ended, and whether it had retries. The run files are the
+record: an index that is missing or does not parse is written again
+from its folder. A run on a recipe whose file has changed since is
+marked, by its hash. A running behavior's run is listed and drawn up to
+its last flushed row, with Refresh; a chart that follows live is left
+out. Reading is through the gateway, off the UI thread, and open to
+everyone (D61).
+
+**D138 (2026-12-13) — The chart: a pane per unit, up to 12 runs, lined
+up by step (Goal 12).** The user asked for a line chart with axes
+scaled automatically or by hand, a tray on the right to show or hide
+each entry of the log shape, and a way to pick the run. Chosen by the
+user: one pane per unit sharing an X axis, since 500 W and 10 mTorr on
+one axis flatten the smaller, to be tried first, with one pane and
+scaled lines as the other choice if it does not read well; runs lined
+up by step by default, each part of the run starting at the same X for
+every run, with a switch to time since the start, since settling takes
+a different time in every run; and several runs at once, not two (the
+pressure readback of ten runs to see how consistent the response is).
+Proposed and accepted: at most 12 runs, a thirteenth refused with the
+reason; a colour per entry with one run and per run with several, with
+a switch; setpoints dashed; each pane's Y axis linear or logarithmic;
+step edges drawn, and the time Held shaded. A line is drawn from the
+minimum and maximum of each pixel column.
+
+**D139 (2026-12-13) — The chart is drawn with `egui_plot` (Goal 12).**
+A new dependency, at the release that goes with the workspace's egui.
+It has the axes, zooming, and linked panes the chart needs, and
+writing them is not this project's work. Its colours and sizes are set
+from theme tokens (D30), twelve series colours among them; if it cannot
+keep the theme rules, step 12.8 says so before the chart is built on
+it.
+
+**D140 (2026-12-13) — CSV export, and the recipe values that differ
+(Goal 12).** The user wants CSV. `run_data.export`, at Operator, writes
+`<run id>.csv`, one row per sample with each column named with its
+unit, and `<run id>.json`, the header and footer. With more than one
+run selected, a table lists each recipe value that is not the same in
+all of them, from the headers alone: often the answer to what is
+different, before a line is looked at.
+
 ## Open
 
-- **Q4 — API transport for Goal 13.** Unix socket with a compact binary
+- **Q4 — API transport for the service split.** Unix socket with a compact binary
   protocol, gRPC, or something else. The operator application is Rust
   (D28), so it can share the `vc-api` types; whether it runs on the same
   machine is still open.

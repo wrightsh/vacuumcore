@@ -164,7 +164,26 @@ behavior trees; devices run state machines.
   equipment protection, not a safety function (D115 to D124).
   Plan: [docs/goals/goal-11-abort-hold-retry.md](docs/goals/goal-11-abort-hold-retry.md)
 
+- **Goal 12 — Process data.** Current; steps 12.1 (the design) and 12.2 (behavior files) done.
+  A system behavior can carry a log shape: a list of its system's
+  readings (an MFC's setpoint and flow, a generator's powers), a sample
+  period, 100 ms by default, and a period for while it is Held. While
+  the behavior runs, the cyclic task hands rows of those readings, with
+  the time, the step, the run status, and the retries, to a recorder
+  outside it, which writes one file per run in a folder per system. A
+  new subtab of Datalog, Process data, lists the runs, filtered by
+  system, behavior, recipe, date, and how they ended, and draws one as
+  lines against time, a pane per unit, with axes scaled automatically
+  or by hand and a tray to show and hide each entry. Up to 12 runs are
+  drawn over each other, lined up step by step, and the recipe values
+  that differ between them are listed. A run is exported as CSV. A
+  record only: nothing in control reads it, and a full disk never stops
+  a run (D130 to D140).
+  Plan: [docs/goals/goal-12-process-data.md](docs/goals/goal-12-process-data.md)
+
 ## Later (sketch, order negotiable)
+
+Future goals have no number until one becomes current (D130).
 
 - **To place in a goal: timing with the screen black.** The station's screen
   can blank, and wake, with no effect on the cyclic thread; and a log of
@@ -175,16 +194,17 @@ behavior trees; devices run state machines.
 - **Placed in Goal 11:** what Stop leaves running (raised 2026-12-02 and
   2026-12-05), and what a step's time counts (raised 2026-12-02).
   Recording each step's real duration and RF-on time as process data
-  stays with Goal 12.
+  is Goal 12's: each step's counted time in a run file's footer.
 
-- **Goal 12 — Whole-tool configuration, alarms, process data.** A tool
-  defined entirely in config: systems, devices, I/O mapping. Alarm
-  handling and history fill the Alarms tab, a failed behavior among them.
-  Data logging starts here, as more subtabs of Datalog (process data,
-  trends), with retention for the command log. Process data includes each
-  recipe parameter's setpoint and readback against time, per step; Goal 9
-  leaves the bindings and the step in the snapshot for it (D101).
-- **Goal 13 — Split into service and client, and agents.** VacuumCore
+- **Whole-tool configuration.** A tool defined entirely in config:
+  systems, devices, I/O mapping.
+- **Alarms.** Alarm handling and history fill the Alarms tab, a failed
+  behavior and the acknowledgement of a hold among them.
+- **Trends and retention.** Readings recorded all the time, outside a
+  run, as a further subtab of Datalog; deleting old runs; retention for
+  the command log; compressing run files, if step 12.12's measurement
+  says it is worth it. Left out of Goal 12.
+- **Split into service and client, and agents.** VacuumCore
   becomes a headless daemon under systemd. The operator application and
   the bench panel become clients over the API they already use in-process,
   each with its own session through the Goal 5 gateway.

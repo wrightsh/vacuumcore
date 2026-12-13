@@ -19,7 +19,7 @@ VacuumCore must keep the tool in a defined state whether or not any client is
 connected. A client crash never affects control.
 
 Both programs are in this repository and both are Rust; the operator
-application uses egui (D28). Until the service split (Goal 13) the operator
+application uses egui (D28). Until the service split (a future goal, D130) the operator
 application hosts the cyclic task in its own process, as `vc-bench` does,
 and uses only the `vc-api` types to reach it, so the split moves that
 boundary onto a socket without changing either side.
@@ -30,7 +30,7 @@ boundary onto a socket without changing either side.
             non-real-time                     │        real-time
                                               │
   API server ── gateway ── command queue ────>│  cyclic task (fixed period)
-   (Goal 13)    │   ^ <──── outcomes ─────────│
+   (planned)    │   ^ <──── outcomes ─────────│
                 │   │ <──── behavior events ──│   1. receive process data
                 │   └─> command log           │   2. take the bus time
   behavior      ├──── loads ─────────────────>│   3. apply requests
@@ -84,7 +84,7 @@ boundary onto a socket without changing either side.
 | I/O point | one process-image signal, scaling, units | nothing | Goal 1 (digital), Goal 2 (analog) |
 | Device | a set of I/O points | a state machine over its I/O | Goal 3 |
 | System | a set of devices, a state, a mode (Manual or Behavior) | behavior trees over its devices | Goal 4 (grouping), Goal 7 (trees) |
-| Tool | a set of systems, a state, global config | behavior trees over its systems | Goal 7 (trees), Goal 12 (config) |
+| Tool | a set of systems, a state, global config | behavior trees over its systems | Goal 7 (trees), a future goal (config) |
 
 Rules that keep the tree honest:
 
@@ -315,13 +315,36 @@ from (D107 to D113).
   the Manual tab in `canvas.rs`.
 - The cyclic task is not changed.
 
+## Process data (Goal 12, planned)
+
+A behavior records what its devices did while it ran (D130 to D140);
+the design is in `docs/goals/goal-12-process-data.md`.
+
+- **The log shape** is a `log` key of a system behavior, beside
+  `recipe`: up to 64 variables (`device.reading`, as the run screen
+  names them), a sample period, and a period for while it is Held.
+- **In the cyclic task** a row is a fixed-size `Copy` value: the time,
+  the step, the run status, the retries, the step's counted time, and
+  the entries' values. It is pushed on a bounded wait-free ring of its
+  own when one is due, and counted when it does not fit.
+- **The recorder** is the "data recorder" of the diagram above: the
+  ring drain empties the row ring, and a writer thread in `vc-gateway`
+  writes one file per run, `<runs dir>/<system>/<year>/<month>/<run
+  id>.vcrun`, a line of JSON, fixed-width rows, and a footer, with an
+  index per month. When it cannot write, rows are counted as lost and
+  the run goes on.
+- **Reading** is through the gateway (`Gateway::runs`, `Gateway::run`),
+  for the Process data subtab of Datalog: a list of runs with filters,
+  and a chart of up to 12 runs with a pane per unit.
+- A record only. Nothing in control reads it.
+
 ## Workspace
 
 ```
 apps/
   vc-bench/        egui bench and diagnostic panel            (Goal 1)
   vc-operator/     the operator application, egui             (Goal 4)
-  vacuumcored/     the headless service                       (Goal 13, planned)
+  vacuumcored/     the headless service                       (planned)
 crates/
   vc-igh-sys/      raw FFI to libethercat (ecrt.h)            (Goal 1)
   vc-ethercat/     safe wrapper, terminal definitions, domain (Goal 1)
@@ -363,7 +386,7 @@ edits one as a table of run parameters and a table of steps (D105). The
 Run tab (Goal 10) is a canvas of buttons, tables, and status lines that
 an Admin lays out in an edit mode and an Operator runs the tool from
 (D107 to D113); `vc-bench` has no run screen. It is drawn entirely from a theme (D30): code names
-semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until Goal 13 and
-both use only the command queue and snapshot types from `vc-api`. In Goal 13
+semantic tokens, and a JSON theme says what each token is. Both host the cyclic task in-process until the service split and
+both use only the command queue and snapshot types from `vc-api`. At the service split
 that boundary moves onto a socket, the cyclic task moves into
 `vacuumcored`, and both become clients with no change to their panels.

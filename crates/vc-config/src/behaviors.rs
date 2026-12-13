@@ -23,16 +23,23 @@
 //! and waits for a person (D118), and a `wait` with `while` counts only
 //! while its conditions hold (D119). `on_abort` and `on_hold` hold no
 //! `hold` and no `steps` node.
+//!
+//! From Goal 12 a system behavior can carry a `log` (D133): the readings
+//! of its system's devices to record while it runs, as variables
+//! (`mfc_ar.flow`), a sample period, and a period for while it is Held
+//! (D134). The check resolves each to a device and a reading and turns
+//! the periods into whole cycles.
 
 use std::fmt;
 
 use serde_json::{Map, Value};
 use vc_api::behavior::{
-    BehaviorId, Condition, Leaf, MAX_BEHAVIORS, MAX_COMMANDS, MAX_OPTIONS, MAX_RUN_PARAMS,
-    MAX_STATES, MAX_STEP_PARAMS, MAX_STEPS, NodeCommand, Owner, ParamId, RecipeTarget, StateId,
-    TOOL, Time, Tree, UNKNOWN, Value as TreeValue,
+    BehaviorId, Condition, LOG_HELD_PERIOD_MS, LOG_PERIOD_MS, Leaf, MAX_BEHAVIORS, MAX_COMMANDS,
+    MAX_LOG_ENTRIES, MAX_LOG_PERIOD_MS, MAX_OPTIONS, MAX_RUN_PARAMS, MAX_STATES, MAX_STEP_PARAMS,
+    MAX_STEPS, NodeCommand, Owner, ParamId, RecipeTarget, StateId, TOOL, Time, Tree, UNKNOWN,
+    Value as TreeValue,
 };
-use vc_api::{DeviceId, DeviceKind, SignalId, ValuePlace};
+use vc_api::{DeviceId, DeviceKind, Reading, SignalId, ValuePlace};
 use vc_bt::{MAX_CONDITIONS, MAX_RETRIES, Spec};
 use vc_device::BusDuration;
 
@@ -75,11 +82,35 @@ pub struct BehaviorDef {
     /// The shape of its recipe (Goal 9, D97); systems only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recipe: Option<ShapeDef>,
+    /// What it records while it runs (Goal 12, D133); systems only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log: Option<LogDef>,
     pub root: NodeDef,
     /// What brings its owner to rest when it is aborted or fails (Goal 11,
     /// D116); the file's, when this is left out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_abort: Option<NodeDef>,
+}
+
+/// A behavior's log shape as written (Goal 12, D133).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct LogDef {
+    /// The sample period; 100 ms when left out (D134).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period_ms: Option<u64>,
+    /// The period while Held with `on_hold` ended; 1 s when left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_period_ms: Option<u64>,
+    pub entries: Vec<LogEntryDef>,
+}
+
+/// One entry of a log shape as written.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct LogEntryDef {
+    /// `device.reading`, a device of the behavior's own system.
+    pub variable: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// A number in a behavior file, or the recipe parameter that stands in
@@ -395,8 +426,40 @@ pub struct ResolvedBehavior {
     /// A tool behavior with a `run` node on a recipe behavior: the one
     /// its recipe goes to (Goal 9, D97).
     pub passes: Option<RecipeTarget>,
+    /// Its log shape, checked (Goal 12); `None` for a behavior that
+    /// records nothing.
+    pub log: Option<ResolvedLog>,
     /// As written, for the editor.
     pub def: BehaviorDef,
+}
+
+/// A behavior's log shape, checked against its system's devices and the
+/// bus cycle (Goal 12, D133, D134).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedLog {
+    /// The sample period, in ms and in cycles.
+    pub period_ms: u64,
+    pub period_cycles: u32,
+    /// The period while Held with `on_hold` ended, in ms and in cycles.
+    pub held_period_ms: u64,
+    pub held_period_cycles: u32,
+    /// At most [`MAX_LOG_ENTRIES`], in the file's order: the columns of a
+    /// run file.
+    pub entries: Vec<ResolvedLogEntry>,
+}
+
+/// One entry of a log shape: one column of a run file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedLogEntry {
+    /// `device.reading`, the device by its name in its system, whether
+    /// the file named it so or by its full name. Runs are matched by it.
+    pub name: String,
+    /// The file's, or the device's name and the reading's title.
+    pub title: String,
+    /// The reading's unit ([`Reading::unit`]), else the device's.
+    pub unit: Option<String>,
+    pub device: DeviceId,
+    pub reading: Reading,
 }
 
 impl ResolvedBehavior {
@@ -851,6 +914,7 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
                 "on_device_fault",
                 "interruptible",
                 "recipe",
+                "log",
                 "root",
                 "on_abort",
             ],
@@ -870,6 +934,10 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
             None => None,
             Some(value) => Some(parse_shape(value).map_err(named)?),
         };
+        let log = match behavior.map.get("log") {
+            None => None,
+            Some(value) => Some(parse_log(value).map_err(named)?),
+        };
         let on_abort = match behavior.map.get("on_abort") {
             None => None,
             Some(value) => Some(parse_node(value, &mut NodePath::on_abort()).map_err(named)?),
@@ -879,9 +947,37 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
             on_device_fault: behavior.string("on_device_fault").map_err(named)?,
             interruptible: behavior.boolean("interruptible").map_err(named)?,
             recipe,
+            log,
             root: parse_node(root, &mut NodePath::default()).map_err(named)?,
             on_abort,
             name: name.clone(),
+        });
+    }
+    Ok(out)
+}
+
+/// A `log` as written. Keys are named from `log.`, such as
+/// `log.entries[2].variable`.
+fn parse_log(value: &Value) -> Result<LogDef, BehaviorProblem> {
+    let log = Object::new(value, "log.", &["period_ms", "held_period_ms", "entries"])?;
+    let mut out = LogDef {
+        period_ms: log.whole("period_ms")?,
+        held_period_ms: log.whole("held_period_ms")?,
+        entries: Vec::new(),
+    };
+    let entries = log
+        .list("entries")?
+        .ok_or_else(|| log.bad("entries", "missing; list the readings to record"))?;
+    for (n, item) in entries.iter().enumerate() {
+        let entry = Object::new(item, &format!("log.entries[{n}]."), &["variable", "title"])?;
+        out.entries.push(LogEntryDef {
+            variable: entry.string("variable")?.ok_or_else(|| {
+                entry.bad(
+                    "variable",
+                    "missing; name a reading of a device, `<device>.<reading>`",
+                )
+            })?,
+            title: entry.string("title")?,
         });
     }
     Ok(out)
@@ -1182,6 +1278,149 @@ impl Scope<'_> {
         }))
     }
 
+    /// A behavior's `log`, checked against its own system's devices and
+    /// the bus cycle (D133, D134).
+    fn log(
+        &self,
+        owner: Owner,
+        def: Option<&LogDef>,
+    ) -> Result<Option<ResolvedLog>, BehaviorProblem> {
+        let Some(def) = def else {
+            return Ok(None);
+        };
+        let system = match owner {
+            Owner::Tool => {
+                return Err(problem(
+                    "log",
+                    "a tool behavior has no log; it names no device. Give the log to the \
+                     system behavior it runs (D133)",
+                ));
+            }
+            Owner::System(n) => &self.devices.systems[usize::from(n)],
+        };
+        let cycle_ns = self.cycle.as_nanos().max(1);
+        let cycle_ms = cycle_ns / 1_000_000;
+        // A period in ms and in whole cycles, from one cycle to 60 s.
+        let period = |key: &str, ms: Option<u64>, default: u64| {
+            let ms = ms.unwrap_or(default);
+            let key = format!("log.{key}");
+            let ns = BusDuration::from_millis(ms).as_nanos();
+            if ns < cycle_ns || ms > MAX_LOG_PERIOD_MS {
+                return Err(problem(
+                    key,
+                    format!(
+                        "{ms} ms; a period is from one cycle ({cycle_ms} ms) to \
+                         {MAX_LOG_PERIOD_MS} ms"
+                    ),
+                ));
+            }
+            if ns % cycle_ns != 0 {
+                return Err(problem(
+                    key,
+                    format!("{ms} ms is not a whole number of cycles ({cycle_ms} ms)"),
+                ));
+            }
+            // 60 000 cycles of a 1 ms bus at most, so it fits.
+            Ok((ms, u32::try_from(ns / cycle_ns).unwrap_or(u32::MAX)))
+        };
+        let (period_ms, period_cycles) = period("period_ms", def.period_ms, LOG_PERIOD_MS)?;
+        let (held_period_ms, held_period_cycles) =
+            period("held_period_ms", def.held_period_ms, LOG_HELD_PERIOD_MS)?;
+        if def.entries.is_empty() {
+            return Err(problem(
+                "log.entries",
+                "empty; give at least one reading, or leave `log` out",
+            ));
+        }
+        if def.entries.len() > MAX_LOG_ENTRIES {
+            return Err(problem(
+                "log.entries",
+                format!(
+                    "{} entries; a log can have at most {MAX_LOG_ENTRIES}",
+                    def.entries.len()
+                ),
+            ));
+        }
+        let devices = &self.devices.devices;
+        let mut entries: Vec<ResolvedLogEntry> = Vec::with_capacity(def.entries.len());
+        for (n, e) in def.entries.iter().enumerate() {
+            let key = |k: &str| format!("log.entries[{n}].{k}");
+            let bad = |text: String| problem(key("variable"), format!("`{}`: {text}", e.variable));
+            let Some((device, reading)) = e.variable.rsplit_once('.') else {
+                return Err(bad(
+                    "name a reading of a device, `<device>.<reading>`".to_owned()
+                ));
+            };
+            let found = if device.contains('.') {
+                devices.iter().position(|d| d.full_name() == device)
+            } else {
+                system
+                    .devices
+                    .iter()
+                    .copied()
+                    .find(|&i| devices[i].name == device)
+            };
+            let Some(index) = found else {
+                let elsewhere = devices.iter().any(|d| d.name == device);
+                return Err(bad(if elsewhere {
+                    format!(
+                        "there is no device `{device}` in system `{}`; a log records its own \
+                         system's devices (D133)",
+                        system.name
+                    )
+                } else {
+                    format!("there is no device `{device}`")
+                }));
+            };
+            let d = &devices[index];
+            if d.system.as_deref() != Some(system.name.as_str()) {
+                return Err(bad(format!(
+                    "`{device}` is in another system; a log records its own system's devices \
+                     (D133)"
+                )));
+            }
+            let kind = d.kind();
+            let readings = kind.readings();
+            let Some(reading) = Reading::of_name(reading).filter(|r| readings.contains(r)) else {
+                let names: Vec<&str> = readings.iter().map(|r| r.name()).collect();
+                return Err(bad(if names.is_empty() {
+                    format!("`{}` has no readings", d.name)
+                } else {
+                    format!(
+                        "`{}` has no reading `{reading}`; it has {}",
+                        d.name,
+                        names.join(", ")
+                    )
+                }));
+            };
+            let name = format!("{}.{}", d.name, reading.name());
+            if entries.iter().any(|x| x.name == name) {
+                return Err(bad(format!("`{name}` is in the log twice")));
+            }
+            if e.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+                return Err(problem(key("title"), "empty; leave it out"));
+            }
+            entries.push(ResolvedLogEntry {
+                title: e
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| format!("{} {}", d.name, reading.title())),
+                unit: reading.unit().or(d.unit()).map(str::to_owned),
+                // At most 65 536 devices, so it fits.
+                device: DeviceId(index as u16),
+                reading,
+                name,
+            });
+        }
+        Ok(Some(ResolvedLog {
+            period_ms,
+            period_cycles,
+            held_period_ms,
+            held_period_cycles,
+            entries,
+        }))
+    }
+
     /// One parameter of a shape at `at` (`recipe.step[1]`), with the ones
     /// before it.
     fn param(
@@ -1433,6 +1672,7 @@ impl Scope<'_> {
                 }
             };
             let shape = self.shape(owner, def.recipe.as_ref()).map_err(named)?;
+            let log = self.log(owner, def.log.as_ref()).map_err(named)?;
             let mut check = self.check(owner, &file.states, shape);
             let spec = check.node(&def.root).map_err(named)?;
             let (on_abort, from_file) = match &def.on_abort {
@@ -1467,6 +1707,7 @@ impl Scope<'_> {
                 titles: check.titles,
                 recipe,
                 passes: check.passes.map(|(target, _)| target),
+                log,
                 def: def.clone(),
             });
         }

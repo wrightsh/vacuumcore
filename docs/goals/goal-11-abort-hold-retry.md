@@ -43,7 +43,7 @@ it to end: it is refused. Different `on_abort` trees for different
 causes: one tree, which can branch on device states with `check`. An
 `ignore` for trips (D94). A level per behavior for abort in
 `access.toml`: it is set per system or in `[commands]`, as stop is.
-Alarm history and acknowledgement of a hold (Goal 12). Recording each
+Alarm history and acknowledgement of a hold (a future goal, D130). Recording each
 step's real times as process data (Goal 12). Where a wafer is: a state
 stands in for it. For the throttle valve: position control, the valve's
 slipped status, and its lead and gain, which need RS-232.

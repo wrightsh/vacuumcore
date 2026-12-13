@@ -15,8 +15,11 @@ Read this before changing anything. Then read the current goal document in
   In Goal 10 the run screen sets no device value, has one page, and
   changes nothing about what Stop does (D107, D110). Goal 11 is abort,
   hold, and retry, with one basic device kind, the throttle valve
-  (D115, D124); whole-tool configuration, alarms, and process data are
-  Goal 12, and the service split Goal 13.
+  (D115, D124). Goal 12 is process data: a log shape on a behavior, a
+  file per run, and a chart of runs (D130 to D140). It records readings
+  only, during a run only; it deletes nothing; and nothing in control
+  reads what it writes. Whole-tool configuration, alarms, and the
+  service split are future goals with no number yet (D130).
 - When a decision changes, update `docs/decisions.md` in the same change.
 
 ## Clean-room rule
