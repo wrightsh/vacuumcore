@@ -1,6 +1,6 @@
 [package]
 name = "vc-ethercat"
-version = "0.0.0"
+version.workspace = true
 description = "The IgH EtherCAT master as an I/O backend, built from the bus file"
 license = "MIT"
 edition.workspace = true

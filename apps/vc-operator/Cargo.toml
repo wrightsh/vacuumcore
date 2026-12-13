@@ -1,6 +1,6 @@
 [package]
 name = "vc-operator"
-version = "0.0.0"
+version.workspace = true
 description = "VacuumCore operator application"
 license = "MIT"
 edition.workspace = true

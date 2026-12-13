@@ -1,6 +1,6 @@
 [package]
 name = "vc-theme"
-version = "0.0.0"
+version.workspace = true
 description = "Design tokens, theme files, and their mapping onto egui"
 license = "MIT"
 edition.workspace = true

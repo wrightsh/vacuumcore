@@ -86,6 +86,12 @@ These apply to everything that runs inside the cyclic task.
 - One CI entry point: `cargo xtask ci` (fmt, clippy, tests, feature matrix).
 - Errors: `thiserror` in libraries, `anyhow` in binaries. No `unwrap` outside
   tests and startup code.
+- One version for the whole workspace: `version` under `[workspace.package]`
+  in the root `Cargo.toml`; every crate has `version.workspace = true`.
+  A finished goal N is release `0.N.0`, and a fix between goals bumps the
+  patch. The last step of a goal sets the version and updates `Cargo.lock`;
+  the user tags `vX.Y.Z` on `main` after the merge. Below 1.0 a minor
+  release may change a file format; say so in the goal document.
 
 ## Themes and the operator screens
 

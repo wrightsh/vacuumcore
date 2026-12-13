@@ -1,6 +1,6 @@
 [package]
 name = "vc-config"
-version = "0.0.0"
+version.workspace = true
 description = "Terminal catalogue and bus configuration: parsing, validation, and the resolved bus"
 license = "MIT"
 edition.workspace = true

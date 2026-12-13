@@ -1,6 +1,6 @@
 [package]
 name = "vc-rt"
-version = "0.0.0"
+version.workspace = true
 description = "The cyclic task: per-cycle I/O logic, cyclic timer, and cycle statistics"
 license = "MIT"
 edition.workspace = true

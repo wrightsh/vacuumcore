@@ -1,6 +1,6 @@
 [package]
 name = "vc-api"
-version = "0.0.0"
+version.workspace = true
 description = "Command and snapshot types shared between the VacuumCore cyclic task and its clients"
 license = "MIT"
 edition.workspace = true

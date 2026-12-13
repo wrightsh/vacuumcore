@@ -1,6 +1,6 @@
 [package]
 name = "vc-panel"
-version = "0.0.0"
+version.workspace = true
 description = "The raw I/O and device panel, generated from the bus description"
 license = "MIT"
 edition.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "vc-host"
-version = "0.0.0"
+version.workspace = true
 description = "Startup shared by the VacuumCore applications: arguments, configuration, backend, signals"
 license = "MIT"
 edition.workspace = true
