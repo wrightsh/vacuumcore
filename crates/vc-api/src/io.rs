@@ -186,6 +186,9 @@ pub struct Snapshot {
     /// reported too many in one cycle, since the task started. The command
     /// log has a gap there.
     pub events_lost: u64,
+    /// Process data rows dropped because their ring was full, since the
+    /// task started (Goal 12, D135). The run file has a gap there.
+    pub rows_lost: u64,
     pub bus: BusState,
     /// One status per device, indexed like [`IoDescription::devices`].
     pub devices: Box<[DeviceStatus]>,

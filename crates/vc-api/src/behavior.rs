@@ -167,6 +167,9 @@ pub struct Behavior {
     /// its recipe goes to (Goal 9, D97). It is started with a recipe and
     /// reads no value from it (D74).
     pub passes: Option<RecipeTarget>,
+    /// What it records while it runs (Goal 12, D133); `None` for a
+    /// behavior that records nothing, and for every tool behavior.
+    pub log: Option<crate::process_data::LogSpec>,
 }
 
 /// The system behavior a tool behavior hands its recipe to (Goal 9).

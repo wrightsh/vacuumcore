@@ -3,10 +3,10 @@
 //! Requests travel to the task through a bounded SPSC ring buffer, and
 //! their outcomes back through another; snapshots through a triple buffer
 //! that always holds the latest one; behavior events through a ring of
-//! their own. All are wait-free on both sides and allocate only in
-//! [`link`].
+//! their own, and process data rows through another (Goal 12). All are
+//! wait-free on both sides and allocate only in [`link`].
 //!
-//! The outcome and event rings, with the number of the last published
+//! The outcome, event, and row rings, with the number of the last published
 //! cycle, can be taken from the client as a [`Feed`] and emptied on a
 //! thread of their own, so that a client that stops drawing does not let
 //! them fill (D114).
@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::behavior::{BehaviorEvent, Load};
+use crate::process_data::{ROW_CAPACITY, Row};
 use crate::{IoDescription, Outcome, OutcomeSink, Request, Snapshot};
 
 /// The command queue was full; the request was not sent.
@@ -45,6 +46,7 @@ pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, 
         rtrb::RingBuffer::new(command_capacity.saturating_mul(OUTCOMES_PER_COMMAND));
     let (snap_tx, snap_rx) = triple_buffer::triple_buffer(&Snapshot::for_description(&description));
     let (event_tx, event_rx) = rtrb::RingBuffer::new(EVENT_CAPACITY);
+    let (row_tx, row_rx) = rtrb::RingBuffer::new(ROW_CAPACITY);
     let (load_tx, load_rx) = rtrb::RingBuffer::new(LOAD_CAPACITY);
     let (back_tx, back_rx) = rtrb::RingBuffer::new(LOAD_CAPACITY);
     let counts = Arc::new(Counts::default());
@@ -56,6 +58,7 @@ pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, 
             feed: Some(Feed {
                 outcomes: out_rx,
                 events: event_rx,
+                rows: row_rx,
                 counts: Arc::clone(&counts),
             }),
             loads: load_tx,
@@ -66,6 +69,7 @@ pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, 
             outcomes: out_tx,
             snapshots: snap_tx,
             events: Some(EventSender(event_tx)),
+            rows: Some(RowSender(row_tx)),
             loads: load_rx,
             loaded: back_tx,
             counts,
@@ -84,13 +88,14 @@ pub struct ClientEnd {
     loaded: rtrb::Consumer<Box<Load>>,
 }
 
-/// What the cyclic task reports back besides snapshots: the outcome and
-/// event rings, the number of the last cycle it published, and how many
+/// What the cyclic task reports back besides snapshots: the outcome,
+/// event, and row rings, the number of the last cycle it published, and how many
 /// of each it has dropped. It can be moved to another thread
 /// ([`ClientEnd::take_feed`]).
 pub struct Feed {
     outcomes: rtrb::Consumer<Outcome>,
     events: rtrb::Consumer<BehaviorEvent>,
+    rows: rtrb::Consumer<Row>,
     counts: Arc<Counts>,
 }
 
@@ -101,6 +106,7 @@ struct Counts {
     cycle: AtomicU64,
     events_lost: AtomicU64,
     outcomes_lost: AtomicU64,
+    rows_lost: AtomicU64,
 }
 
 impl Feed {
@@ -114,6 +120,12 @@ impl Feed {
     /// Never blocks.
     pub fn events(&mut self) -> impl Iterator<Item = BehaviorEvent> + '_ {
         std::iter::from_fn(|| self.events.pop().ok())
+    }
+
+    /// The process data rows reported since the last call, oldest first
+    /// (Goal 12). Never blocks.
+    pub fn rows(&mut self) -> impl Iterator<Item = Row> + '_ {
+        std::iter::from_fn(|| self.rows.pop().ok())
     }
 
     /// The cycle of the snapshot published last: with the time it is
@@ -130,6 +142,11 @@ impl Feed {
     /// [`Snapshot::outcomes_lost`] as of [`Feed::cycle`].
     pub fn outcomes_lost(&self) -> u64 {
         self.counts.outcomes_lost.load(Ordering::Acquire)
+    }
+
+    /// [`Snapshot::rows_lost`] as of [`Feed::cycle`].
+    pub fn rows_lost(&self) -> u64 {
+        self.counts.rows_lost.load(Ordering::Acquire)
     }
 }
 
@@ -159,7 +176,7 @@ impl ClientEnd {
         self.feed.iter_mut().flat_map(Feed::events)
     }
 
-    /// The outcome and event rings, once, to be emptied elsewhere.
+    /// The outcome, event, and row rings, once, to be emptied elsewhere.
     pub fn take_feed(&mut self) -> Option<Feed> {
         self.feed.take()
     }
@@ -218,12 +235,25 @@ impl EventSender {
     }
 }
 
+/// The cyclic task's end of the process data row ring (Goal 12). The
+/// task keeps it for as long as it runs.
+pub struct RowSender(rtrb::Producer<Row>);
+
+impl RowSender {
+    /// Send `row`; `false` if the ring was full and it was dropped. Never
+    /// blocks or allocates.
+    pub fn push(&mut self, row: Row) -> bool {
+        self.0.push(row).is_ok()
+    }
+}
+
 /// The cyclic-task side.
 pub struct CoreEnd {
     commands: rtrb::Consumer<Request>,
     outcomes: rtrb::Producer<Outcome>,
     snapshots: triple_buffer::Input<Snapshot>,
     events: Option<EventSender>,
+    rows: Option<RowSender>,
     loads: rtrb::Consumer<Box<Load>>,
     loaded: rtrb::Producer<Box<Load>>,
     /// From the snapshot published last, for the [`Feed`].
@@ -253,11 +283,17 @@ impl CoreEnd {
         self.events.take()
     }
 
+    /// The sending end of the row ring, once: the cyclic task takes it
+    /// when it is made.
+    pub fn take_rows(&mut self) -> Option<RowSender> {
+        self.rows.take()
+    }
+
     /// One cycle's exchange: `cycle` drains the pending requests, reports
     /// their outcomes, and fills the snapshot in place, and the snapshot is
     /// then published, replacing any the client has not read. Never blocks
     /// or allocates. The snapshot's cycle number and loss counts are then
-    /// also stored for the [`Feed`]: three atomic stores.
+    /// also stored for the [`Feed`]: four atomic stores.
     ///
     /// The snapshot handed to `cycle` holds stale values from an earlier
     /// cycle; `cycle` must overwrite every field.
@@ -268,13 +304,18 @@ impl CoreEnd {
             snapshot,
             Outcomes(&mut self.outcomes),
         );
-        let (number, events_lost, outcomes_lost) =
-            (snapshot.cycle, snapshot.events_lost, snapshot.outcomes_lost);
+        let (number, events_lost, outcomes_lost, rows_lost) = (
+            snapshot.cycle,
+            snapshot.events_lost,
+            snapshot.outcomes_lost,
+            snapshot.rows_lost,
+        );
         self.snapshots.publish();
         // The counts first: a reader that sees the cycle sees its counts.
         let counts = &self.counts;
         counts.events_lost.store(events_lost, Ordering::Relaxed);
         counts.outcomes_lost.store(outcomes_lost, Ordering::Relaxed);
+        counts.rows_lost.store(rows_lost, Ordering::Relaxed);
         counts.cycle.store(number, Ordering::Release);
     }
 }
@@ -348,6 +389,33 @@ mod tests {
         assert_eq!(latest.cycle, 3);
         assert!(latest.is_on(SignalId(2)));
         assert!(!latest.is_on(SignalId(99)));
+    }
+
+    #[test]
+    fn rows_are_bounded_ordered_and_their_loss_reaches_the_feed() {
+        use crate::behavior::BehaviorId;
+        let (mut client, mut core) = link(description(1), 1);
+        let mut sender = core.take_rows().expect("rows");
+        assert!(core.take_rows().is_none(), "taken once");
+        let row = |t_ms| {
+            let mut row = Row::new(1, BehaviorId(0), 1);
+            row.t_ms = t_ms;
+            row
+        };
+        let pushed: Vec<bool> = (0..=ROW_CAPACITY as u32)
+            .map(|t| sender.push(row(t)))
+            .collect();
+        assert_eq!(pushed.iter().filter(|ok| **ok).count(), ROW_CAPACITY);
+        assert!(!pushed[ROW_CAPACITY], "the one past capacity is dropped");
+        core.exchange(|_, snapshot, _| {
+            snapshot.cycle = 1;
+            snapshot.rows_lost = 1;
+        });
+        let mut feed = client.take_feed().expect("feed");
+        assert_eq!(feed.rows_lost(), 1);
+        let got: Vec<u32> = feed.rows().map(|r| r.t_ms).collect();
+        assert_eq!(got, (0..ROW_CAPACITY as u32).collect::<Vec<_>>());
+        assert_eq!(feed.rows().next(), None);
     }
 
     #[test]

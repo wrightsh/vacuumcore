@@ -265,3 +265,37 @@ fn a_log_is_written_back_as_it_was_read() {
     assert_eq!((log.period_ms, log.held_period_ms), (None, Some(5000)));
     assert_eq!(log.entries[0].title.as_deref(), Some("Forward"));
 }
+
+#[test]
+fn the_behavior_the_task_runs_carries_the_log_in_cycles() {
+    let tool = load(
+        &chamber(
+            r#"{ "period_ms": 20, "held_period_ms": 5000,
+                 "entries": [ { "variable": "mfc_o2.flow" }, { "variable": "rf.reflected" } ] }"#,
+        ),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let process = &tool.owner("chamber").expect("chamber").behaviors[0];
+    let spec = process.behavior().log.expect("a log spec");
+    let entries: Vec<(DeviceId, Reading)> = spec
+        .entries()
+        .iter()
+        .map(|e| (e.device, e.reading))
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            (device("chamber.mfc_o2"), Reading::Flow),
+            (device("chamber.rf"), Reading::Reflected)
+        ]
+    );
+    assert_eq!((spec.period(), spec.held_period()), (2, 500));
+    // The demo's own behaviors record nothing yet (step 12.12).
+    let demo = load(DEMO_BEHAVIORS[1].1, None).unwrap_or_else(|e| panic!("{e}"));
+    for owner in &demo.owners {
+        for b in &owner.behaviors {
+            assert_eq!(b.behavior().log, None, "{}.{}", owner.name, b.name);
+        }
+    }
+}

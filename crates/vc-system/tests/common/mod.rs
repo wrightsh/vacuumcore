@@ -126,6 +126,7 @@ pub fn behavior(spec: Spec<Leaf, Condition>, ignore_device_faults: bool) -> Beha
         interruptible: true,
         recipe: None,
         passes: None,
+        log: None,
     }
 }
 

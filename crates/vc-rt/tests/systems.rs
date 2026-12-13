@@ -1649,6 +1649,7 @@ fn sets(state: u8) -> Option<Box<Behavior>> {
         interruptible: true,
         recipe: None,
         passes: None,
+        log: None,
     }))
 }
 

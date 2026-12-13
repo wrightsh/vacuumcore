@@ -55,6 +55,7 @@ fn behavior(root: S, on_abort: Option<S>, interruptible: bool) -> Behavior {
         interruptible,
         recipe: None,
         passes: None,
+        log: None,
     }
 }
 

@@ -76,6 +76,7 @@ fn with(root: S, on_abort: Option<S>) -> Behavior {
         interruptible: true,
         recipe: None,
         passes: None,
+        log: None,
     }
 }
 
