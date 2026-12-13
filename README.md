@@ -207,3 +207,16 @@ Do the development steps first, then:
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+## Not a safety system
+
+> **Warning.** VacuumCore controls equipment that can involve high
+> voltage, RF, hazardous gases, and vacuum. Its interlocks, behaviors, and
+> abort handling protect the equipment and the process only, and they act
+> only while the software and the fieldbus are running. Personnel safety
+> must come from hardwired interlocks and safety relays that work without
+> VacuumCore.
+>
+> VacuumCore is experimental software, provided as is, without warranty of
+> any kind (see [LICENSE](LICENSE)). You use it at your own risk and are
+> responsible for the safety of any tool you connect it to.
