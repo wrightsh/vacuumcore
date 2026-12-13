@@ -124,6 +124,7 @@ pub fn new_behavior(name: &str) -> BehaviorDef {
         on_device_fault: None,
         interruptible: None,
         recipe: None,
+        log: None,
         root,
         on_abort: None,
     }

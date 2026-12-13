@@ -23,9 +23,9 @@ mod scale;
 
 pub use behaviors::{
     BehaviorDef, BehaviorProblem, BehaviorSource, Binding, CommandDef, ConditionDef, DefaultDef,
-    FileDef, NodeDef, NodePath, Number, OptionDef, OwnerBehaviors, ParamKind, ParamScope, PathStep,
-    ResolvedBehavior, ResolvedBehaviors, ResolvedParam, ResolvedShape, ShapeDef, ShapeParamDef,
-    parse_behavior_file, resolve_behaviors,
+    FileDef, LogDef, LogEntryDef, NodeDef, NodePath, Number, OptionDef, OwnerBehaviors, ParamKind,
+    ParamScope, PathStep, ResolvedBehavior, ResolvedBehaviors, ResolvedLog, ResolvedLogEntry,
+    ResolvedParam, ResolvedShape, ShapeDef, ShapeParamDef, parse_behavior_file, resolve_behaviors,
 };
 pub use bus::{
     ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimChamber, SimForeline, SimGas,
