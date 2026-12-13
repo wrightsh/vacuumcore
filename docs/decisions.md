@@ -2103,7 +2103,10 @@ Proposed as a fixed 1 s; the user made it a setting of the shape, 1 s
 by default, with the limits of `period_ms`. It may be shorter than the
 sample period, and nothing is changed silently. While `on_hold` still
 runs, rows keep the sample period. Every row has the bus time since the
-run started, so uneven spacing loses nothing.
+run started, so uneven spacing loses nothing. Step 12.4 added one edge: the
+cycle `on_hold` ends is a row too (the row's `flags` change), so the
+change to the held period is exact. Periods count cycles; a row's time
+is the bus time.
 
 **D135 (2026-12-13) — Rows leave the cyclic task on a ring of their
 own, and a full disk never stops a run (Goal 12).** Snapshots reach a

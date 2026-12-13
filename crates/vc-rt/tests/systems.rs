@@ -3062,3 +3062,150 @@ fn the_tools_hold_is_answered_with_retry_through_the_task() {
     assert_eq!(r.owner("chamber").run, RunStatus::Running);
     r.settle("chamber.v_rough", ValveState::Open);
 }
+
+// Process data rows (Goal 12 step 12.4, D134, D135).
+
+/// The demo chamber with one behavior, `logged`: Ar to 20 sccm, then a
+/// wait of 200 ms, recording the gauge and the Ar MFC every cycle.
+const LOGGED_CHAMBER: &str = r#"{ "behaviors": [ { "name": "logged",
+  "log": { "period_ms": 10, "entries": [
+    { "variable": "g_chamber.pressure" },
+    { "variable": "mfc_ar.setpoint" },
+    { "variable": "mfc_ar.flow" },
+    { "variable": "rf.forward" } ] },
+  "root": { "kind": "sequence", "children": [
+    { "kind": "command", "commands": [
+      { "device": "mfc_ar", "command": "mfc.set_flow", "value": 20 } ] },
+    { "kind": "wait", "ms": 200 },
+    { "kind": "command", "commands": [
+      { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0 } ] } ] } } ] }"#;
+
+/// The load lock's gauge, every cycle, while it waits for 500 ms.
+const LOGGED_LOADLOCK: &str = r#"{ "behaviors": [ { "name": "logged",
+  "log": { "period_ms": 10, "entries": [ { "variable": "g_lock.pressure" } ] },
+  "root": { "kind": "wait", "ms": 500 } } ] }"#;
+
+fn logged() -> Rig {
+    let mut r = rig_devices(
+        DEMO_DEVICES,
+        LOGGED_CHAMBER,
+        &[("loadlock", LOGGED_LOADLOCK)],
+        None,
+    );
+    r.pump();
+    r.behavior_mode();
+    r
+}
+
+#[test]
+fn a_logged_run_sends_a_row_a_cycle_with_the_devices_values() {
+    let mut r = logged();
+    let (mut client, mut core) = vc_api::local::link(r.description.clone(), 4);
+    r.task.set_rows(core.take_rows().unwrap());
+    let mut feed = client.take_feed().unwrap();
+    assert_eq!(r.start("chamber", "logged"), Applied);
+    assert_eq!(r.finish("chamber", 100), RunStatus::Succeeded);
+    let rows: Vec<_> = feed.rows().collect();
+    let chamber = r.system("chamber");
+    assert!(rows.iter().all(|row| row.system == chamber && row.run == 1));
+    // From the cycle it started to the one it ended, a row in each: 10 ms
+    // apart.
+    assert_eq!(rows.first().map(|row| row.t_ms), Some(0));
+    assert!(rows.windows(2).all(|w| w[1].t_ms == w[0].t_ms + 10));
+    assert!(rows.len() >= 21, "{} rows", rows.len());
+    let last = rows.last().unwrap();
+    // The setpoint is what the MFC was told: 20, then 0 at the end.
+    assert!(rows.iter().any(|row| row.values()[1] == 20.0));
+    assert_eq!(last.values()[1], 0.0);
+    // The pumped chamber's gauge reads a pressure; the simulated flow
+    // rises toward the setpoint.
+    assert!(rows.iter().all(|row| row.values()[0].is_finite()));
+    let flows: Vec<f32> = rows.iter().map(|row| row.values()[2]).collect();
+    assert!(
+        flows[0] < 1.0 && flows.iter().any(|f| *f > 8.0),
+        "{flows:?}"
+    );
+    assert_eq!(r.snap.rows_lost, 0);
+    assert_eq!(feed.rows_lost(), 0, "not published through the link here");
+}
+
+#[test]
+fn two_systems_record_their_runs_with_their_own_numbers() {
+    let mut r = logged();
+    let (mut client, mut core) = vc_api::local::link(r.description.clone(), 4);
+    r.task.set_rows(core.take_rows().unwrap());
+    let mut feed = client.take_feed().unwrap();
+    assert_eq!(r.start("loadlock", "logged"), Applied);
+    assert_eq!(r.start("chamber", "logged"), Applied);
+    r.steps(5);
+    let rows: Vec<_> = feed.rows().collect();
+    let (chamber, loadlock) = (r.system("chamber"), r.system("loadlock"));
+    let run_of = |system| {
+        let mut runs: Vec<u32> = rows
+            .iter()
+            .filter(|row| row.system == system)
+            .map(|row| row.run)
+            .collect();
+        runs.dedup();
+        runs
+    };
+    assert_eq!(run_of(loadlock), [1]);
+    assert_eq!(run_of(chamber), [2]);
+    // The load lock's start cycle, the chamber's (both systems' rows), then
+    // two a cycle.
+    assert_eq!(rows.len(), 1 + 2 + 2 * 5);
+    // One entry each in the load lock's rows, four in the chamber's.
+    assert!(
+        rows.iter()
+            .all(|row| row.values().len() == if row.system == chamber { 4 } else { 1 })
+    );
+}
+
+#[test]
+fn a_full_row_ring_drops_and_counts_and_the_run_goes_on() {
+    let mut r = logged();
+    let (_client, mut core) = vc_api::local::link(r.description.clone(), 4);
+    r.task.set_rows(core.take_rows().unwrap());
+    // Nobody reads. The load lock waits 500 ms: 51 rows.
+    let capacity = vc_api::process_data::ROW_CAPACITY;
+    let runs = capacity / 51 + 1;
+    for _ in 0..runs {
+        assert_eq!(r.start("loadlock", "logged"), Applied);
+        assert_eq!(r.finish("loadlock", 100), RunStatus::Succeeded);
+    }
+    let sent = u64::try_from(runs * 51).unwrap();
+    assert_eq!(r.snap.rows_lost, sent - u64::try_from(capacity).unwrap());
+}
+
+#[test]
+fn without_a_row_ring_a_logged_run_runs_and_nothing_is_counted() {
+    let mut r = logged();
+    assert_eq!(r.start("loadlock", "logged"), Applied);
+    assert_eq!(r.finish("loadlock", 100), RunStatus::Succeeded);
+    assert_eq!(r.snap.rows_lost, 0);
+}
+
+#[test]
+fn a_lost_bus_ends_the_run_with_a_last_row() {
+    let mut r = logged();
+    let (mut client, mut core) = vc_api::local::link(r.description.clone(), 4);
+    r.task.set_rows(core.take_rows().unwrap());
+    let mut feed = client.take_feed().unwrap();
+    assert_eq!(r.start("loadlock", "logged"), Applied);
+    r.steps(3);
+    r.plugged.store(false, Ordering::Relaxed);
+    r.steps(BUS_LOSS_CYCLES + 5);
+    assert_eq!(r.owner("loadlock").run, RunStatus::Halted);
+    let rows: Vec<_> = feed.rows().collect();
+    let last = rows.last().unwrap();
+    // A row each cycle while process data was missing, then the last one
+    // in the cycle the bus was declared lost; the gauge reads nothing.
+    assert_eq!(
+        last.t_ms,
+        10 * (3 + BUS_LOSS_CYCLES),
+        "{:?}",
+        rows.iter().map(|row| row.t_ms).collect::<Vec<_>>()
+    );
+    assert!(last.values()[0].is_nan());
+    r.plugged.store(true, Ordering::Relaxed);
+}

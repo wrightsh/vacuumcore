@@ -15,12 +15,17 @@
 //! instead: it runs its `on_hold` and waits for a person's Retry or
 //! Abort. A halt ends it where it is.
 //!
+//! A system behavior with a log shape is recorded while it runs (Goal 12,
+//! D134): [`System::rows`] hands the task a row when one is due, after
+//! the devices have stepped.
+//!
 //! A behavior, its `on_abort`, and its `on_hold` are sequencing for
 //! equipment protection and process correctness. None is a safety
 //! function.
 
 #![forbid(unsafe_code)]
 
+mod recording;
 mod tool;
 
 pub use tool::Tool;
@@ -31,8 +36,11 @@ use vc_api::behavior::{
     RecipeTable, RunStatus, StateId, Time, Tree, Value,
 };
 use vc_api::interlock::pressure_holds;
+use vc_api::process_data::{FLAG_ON_HOLD, NO_STEP, Row};
 use vc_api::{DeviceCommand, DeviceId, DeviceStatus, RejectReason, SignalId};
-use vc_bt::{Caught, Kind, LeafTick, Leaves, NodeId, RetryRefused, Run, Status};
+use vc_bt::{Caught, Kind, LeafTick, Leaves, NodeId, NodeStatus, RetryRefused, Run, Status};
+
+use recording::{Now, Recording, Where, row_status};
 use vc_device::{BusDuration, BusTime};
 
 /// What became of a command a tree handed to a device, as the device loop
@@ -226,6 +234,12 @@ pub struct System {
     /// The step running or run last, and how many there are.
     step: Option<u8>,
     steps: u8,
+    /// Retries answered in the run (Goal 12): a row's `retries`.
+    retries: u8,
+    /// A behavior started since the last [`rows`](Self::rows).
+    log_started: bool,
+    /// The run being recorded (Goal 12).
+    recording: Recording,
 }
 
 impl System {
@@ -260,6 +274,9 @@ impl System {
             run_recipe: None,
             step: None,
             steps: 0,
+            retries: 0,
+            log_started: false,
+            recording: Recording::default(),
         }
     }
 
@@ -470,6 +487,8 @@ impl System {
         self.abort_failure = None;
         self.held = None;
         self.retrying = false;
+        self.retries = 0;
+        self.log_started = true;
         self.run_trips.iter_mut().for_each(|t| *t = 0);
         self.events.push(EventKind::Started {
             behavior,
@@ -548,6 +567,7 @@ impl System {
             }
         }
         self.retrying = true;
+        self.retries = self.retries.saturating_add(1);
         self.held = None;
         self.set_status(RunStatus::Running);
         if let (Some(behavior), Some(held)) = (self.behavior, held) {
@@ -844,6 +864,78 @@ impl System {
         self.failure = Some(failure);
         if let Some(behavior) = self.behavior {
             self.events.push(EventKind::Failed { behavior, failure });
+        }
+    }
+
+    /// Process data (Goal 12, D134): after the devices have stepped this
+    /// cycle, hand `send` the rows of the run's log that are due, reading
+    /// each entry through `status`. `system` is this system's place among
+    /// the device file's systems; `next_run` numbers the recorded runs of
+    /// every system, from 1. Call it once a cycle, running or not. Nothing
+    /// is sent for a behavior with no log. Never allocates.
+    pub fn rows(
+        &mut self,
+        now: BusTime,
+        system: u16,
+        next_run: &mut u32,
+        status: impl Fn(DeviceId) -> Option<DeviceStatus>,
+        mut send: impl FnMut(Row),
+    ) {
+        if std::mem::take(&mut self.log_started) {
+            // A run still recorded was halted in this cycle before this
+            // one started: its last row first.
+            let ended = Now {
+                now,
+                at: None,
+                counted_ms: 0,
+            };
+            self.recording.cycle(system, ended, &status, &mut send);
+            if let (Some(behavior), Some(spec)) =
+                (self.behavior, self.current().and_then(|b| b.log))
+            {
+                let run = (*next_run).max(1);
+                *next_run = run.wrapping_add(1).max(1);
+                self.recording.begin(spec, behavior, run, self.started);
+            }
+        }
+        if !self.recording.is_recording() {
+            return;
+        }
+        let held_in_on_hold =
+            self.status == RunStatus::Held && self.held.is_some_and(|h| !h.waiting);
+        let at = row_status(self.status).map(|status| Where {
+            step: self.log_step(),
+            status,
+            retries: self.retries,
+            flags: if held_in_on_hold { FLAG_ON_HOLD } else { 0 },
+        });
+        let counted = self.run.counted().as_nanos() / 1_000_000;
+        let now = Now {
+            now,
+            at,
+            counted_ms: u32::try_from(counted).unwrap_or(u32::MAX),
+        };
+        self.recording.cycle(system, now, &status, &mut send);
+    }
+
+    /// The step a row records: the running one while the `steps` node
+    /// runs, and [`NO_STEP`] before, after, and in `on_abort`.
+    fn log_step(&self) -> u8 {
+        let Some(behavior) = self.current() else {
+            return NO_STEP;
+        };
+        let statuses = self.run.statuses();
+        let in_steps = behavior
+            .tree
+            .nodes()
+            .iter()
+            .zip(statuses.iter())
+            .any(|(node, status)| {
+                matches!(node.kind, Kind::Steps) && *status == NodeStatus::Running
+            });
+        match (in_steps, self.step) {
+            (true, Some(step)) => step,
+            _ => NO_STEP,
         }
     }
 

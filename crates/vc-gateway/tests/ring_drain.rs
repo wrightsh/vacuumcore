@@ -165,3 +165,24 @@ fn what_the_task_dropped_is_logged_as_lost() {
     r.gateway.poll();
     assert_eq!(r.lines(before).len(), 2);
 }
+
+/// The row ring's size against the drain (Goal 12 step 12.4, D135): four
+/// systems, each writing a row every cycle on the fastest bus a bus file
+/// allows (1 ms), fill 40 rows between two drains. The ring holds what
+/// they write in a quarter of a second, so a drain thread that is late
+/// by up to 200 ms loses nothing; on the 10 ms bench, by 2.5 s.
+#[test]
+fn the_row_ring_holds_four_systems_at_a_row_a_cycle_for_a_late_drain() {
+    let capacity = u32::try_from(vc_api::process_data::ROW_CAPACITY).unwrap();
+    let (systems, fastest_cycle) = (4u32, Duration::from_millis(1));
+    let cycles_per_drain = DRAIN_PERIOD.as_micros() / fastest_cycle.as_micros();
+    let per_drain = u128::from(systems) * cycles_per_drain;
+    assert_eq!(per_drain, 40);
+    let lasts = fastest_cycle * (capacity / systems);
+    assert!(
+        lasts >= Duration::from_millis(200) + DRAIN_PERIOD,
+        "{lasts:?}"
+    );
+    let bench_cycle = Duration::from_millis(10);
+    assert!(bench_cycle * (capacity / systems) >= Duration::from_millis(2500));
+}

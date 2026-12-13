@@ -191,6 +191,9 @@ where
     if let Some(events) = link.take_events() {
         task.set_events(events);
     }
+    if let Some(rows) = link.take_rows() {
+        task.set_rows(rows);
+    }
     let cycle = move |shutdown: bool, timing: CycleStats| {
         // A saved behavior is swapped in between two cycles (D79).
         if !shutdown {
