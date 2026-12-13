@@ -765,6 +765,35 @@ impl Gateway {
             })
     }
 
+    /// A system behavior that the tool's running behavior started, that is
+    /// Held, and whose tool behavior has a button on the saved run screen:
+    /// that button answers its hold with Retry, or aborts it alone so the
+    /// tool's tree goes on (Goal 11 step 11.13, D121).
+    fn held_under_screen_tool(
+        &self,
+        owner: Owner,
+        behavior: BehaviorId,
+        action: BehaviorAction,
+    ) -> bool {
+        if !matches!(action, BehaviorAction::Abort | BehaviorAction::Retry) || owner == Owner::Tool
+        {
+            return false;
+        }
+        let description = self.description();
+        let status = |o: Owner| {
+            description
+                .owner(o)
+                .and_then(|(n, _)| self.snapshot.owners.get(n))
+        };
+        let held = status(owner).is_some_and(|s| {
+            s.from_tool && s.run == RunStatus::Held && s.behavior == Some(behavior)
+        });
+        let tool = status(Owner::Tool)
+            .filter(|t| t.run.is_active())
+            .and_then(|t| t.behavior);
+        held && tool.is_some_and(|t| self.on_run_screen(Owner::Tool, t, action, None))
+    }
+
     /// Whether [`Gateway::edit_recipe`] would be let through the level
     /// now, for a button: `id` is `recipe.save` or `recipe.delete`. The
     /// recipe itself is checked only by the edit.
@@ -2167,7 +2196,9 @@ impl Gateway {
             },
         ) = (screen, command)
         {
-            if !self.on_run_screen(*owner, *behavior, *action, recipe) {
+            if !self.on_run_screen(*owner, *behavior, *action, recipe)
+                && !self.held_under_screen_tool(*owner, *behavior, *action)
+            {
                 return Err(Denial::Refused(NOT_ON_RUN_SCREEN));
             }
             if *action != BehaviorAction::Start {
@@ -2267,6 +2298,20 @@ impl Gateway {
                 if running {
                     return Err(Denial::Refused("a behavior is running"));
                 }
+            }
+            // An Abort, a Retry, or a Halt names the behavior running,
+            // held, or aborting, as the task requires (Goal 11 step
+            // 11.13): a button of another behavior is greyed.
+            Command::Behavior {
+                owner,
+                behavior,
+                action: BehaviorAction::Halt | BehaviorAction::Abort | BehaviorAction::Retry,
+                ..
+            } if self
+                .running(owner)
+                .is_some_and(|(s, _)| s.run.is_active() && s.behavior != Some(behavior)) =>
+            {
+                return Err(Denial::Refused(NOT_RUNNING));
             }
             Command::Behavior {
                 owner,

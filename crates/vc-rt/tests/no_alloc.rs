@@ -754,13 +754,15 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
                 system: 0,
                 mode: Mode::Behavior,
             }],
+            // Each Abort, Retry, and Halt names the behavior it acts on
+            // (Goal 11 step 11.13).
             // A fault held and retried; the valve faults again and no
             // retry is left.
             60 => &[act(1, Start)],
-            210 => &[act(0, Retry)],
-            500 => &[act(0, Retry)],
+            210 => &[act(1, Retry)],
+            500 => &[act(1, Retry)],
             // The file's on_abort, after a hold.
-            510 => &[act(0, Abort)],
+            510 => &[act(1, Abort)],
             // The valve is still in Fault: reset by hand in Manual.
             900 => &[Command::System {
                 system: 0,
@@ -779,13 +781,13 @@ fn a_cycle_that_aborts_holds_and_retries_does_not_allocate() {
             1100 => &[act(0, Abort)],
             // Cannot be interrupted, then halted.
             1200 => &[act(3, Start)],
-            1210 => &[act(0, Abort)],
-            1220 => &[act(0, Halt)],
+            1210 => &[act(3, Abort)],
+            1220 => &[act(3, Halt)],
             // A trip held, its retry refused until the pressure is back.
             1310 => &[act(2, Start)],
-            1600 => &[act(0, Retry)],
-            1710 => &[act(0, Retry)],
-            2300 => &[act(0, Halt)],
+            1600 => &[act(2, Retry)],
+            1710 => &[act(2, Retry)],
+            2300 => &[act(2, Halt)],
             2310 => &[Command::Behavior {
                 owner: Owner::Tool,
                 behavior: BehaviorId(0),

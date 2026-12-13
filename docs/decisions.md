@@ -1998,6 +1998,35 @@ snapshot gains `OwnerStatus::counted`, what the run's counting wait has
 counted (`Run::counted`), which the screens read in place of the time
 since the wait started.
 
+**D128 (2026-12-12) — A tool's button answers the hold of the process
+it started (Goal 11, step 11.13).** Revises D110 and D123. Found at the
+screen: the demo's run screen has buttons for the tool's behaviors
+only, and while `tool.run_recipe` ran a held `chamber.process` its
+button offered only an Abort of the whole run, so an Operator could not
+retry the step from the Run tab. Chosen by the user: while a system
+behavior that the tool's running behavior started is Held, the tool's
+button shows that behavior's Retry above its Abort, and that Abort
+aborts the process alone, so the tool's tree goes on to unload (D121).
+The gateway lets `run.retry` and `run.abort` of such a behavior through
+as if it were on the screen, only while it is held and only while the
+tool behavior running is; the level is still that of the system's
+`run.retry` and `run.abort`, and the log names the system behavior. The
+other choices were an Abort of the whole run under the Retry, which on
+the demo would not unload, and leaving it to the Admin to add a recipe
+button for `chamber.process`.
+
+**D129 (2026-12-12) — An Abort, a Retry, or a Halt names the behavior
+it acts on (Goal 11, step 11.13).** Found on the bench: the cyclic task
+and the gateway acted on the owner's running behavior whatever behavior
+the command named, so while `bench.hold_cycle` was held, the Behaviors
+tab's Retry of the selected `bench.exercise` was enabled, retried
+`hold_cycle`, and was logged as a retry of `exercise`. Now both refuse
+one that names any other behavior than the one running, held, or
+aborting, with `RejectReason::NotRunning` in the task and "not running"
+in the gateway, so the Behaviors tab greys those buttons. All off,
+switching to Manual, and a lost bus halt through their own commands and
+are unchanged. The user asked for the fix.
+
 ## Open
 
 - **Q4 — API transport for Goal 13.** Unix socket with a compact binary

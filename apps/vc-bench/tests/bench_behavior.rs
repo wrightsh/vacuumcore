@@ -1,7 +1,8 @@
 //! A behavior on the bench (Goal 7 step 7.10): the bench as a small tool
 //! (`configs/bench-tool-devices.toml` on `configs/bench-mfc.toml`) runs the
 //! behaviors of `configs/bench-behaviors/bench.json`, and from Goal 9 step
-//! 9.10 its recipe behavior on `configs/bench-recipes/flow_steps.json`.
+//! 9.10 its recipe behavior on `configs/bench-recipes/flow_steps.json`,
+//! and from Goal 11 step 11.13 `hold_cycle`, held and retried.
 //!
 //! On the simulator it runs with every `cargo test`. On the real bus it is
 //! ignored by default; run it on the target with the bench wiring of Goal 4
@@ -265,9 +266,9 @@ impl<B: IoBackend> Drop for Rig<B> {
     }
 }
 
-/// Exercise once, then cycle and stop it, then rest, then spin the
-/// turbo: what each does to the outputs, the system's state, and how each
-/// ends.
+/// Exercise once, then cycle and stop it, then rest, then a recipe, then
+/// spin the turbo, then hold, retry, and abort: what each does to the
+/// outputs, the system's state, and how each ends.
 fn run_the_bench_behaviors<B: IoBackend>(rig: &mut Rig<B>) {
     let v2_out = rig.id("do.ch5");
     let start = rig.snap.rejected_commands;
@@ -390,6 +391,43 @@ fn run_the_bench_behaviors<B: IoBackend>(rig: &mut Rig<B>) {
     assert_eq!(rig.bench().run, RunStatus::Succeeded, "{:?}", rig.bench());
     assert_eq!(rig.turbo(), TurboState::Stopped);
     assert_eq!(rig.state(), "stopped");
+
+    // Hold every 10 s (Goal 11 step 11.13): a pass flows 100 sccm through
+    // v2 for 10 s counted, then fails, so it holds with the flow off and
+    // v2 closed. Retry runs a whole pass again, and Abort ends it at rest.
+    rig.behavior("hold_cycle", BehaviorAction::Start);
+    assert_eq!(rig.state(), "hold_cycling");
+    let mut flowed = false;
+    rig.wait_for(Duration::from_secs(20), "the first hold", |r| {
+        flowed |= r.mfc().state == MfcState::Controlling && r.snap.is_on(v2_out);
+        r.bench().held.is_some_and(|h| h.waiting)
+    });
+    assert!(flowed, "the pass flowed with v2 open");
+    assert_eq!(rig.bench().run, RunStatus::Held);
+    assert_eq!(rig.bench().held.map(|h| h.retries_left), Some(100));
+    assert_eq!(rig.mfc().state, MfcState::Idle);
+    assert!(!rig.snap.is_on(v2_out));
+    rig.behavior("hold_cycle", BehaviorAction::Retry);
+    rig.run(2);
+    assert_eq!(rig.bench().run, RunStatus::Running, "{:?}", rig.bench());
+    // A whole pass again: its counted wait began from nothing.
+    rig.wait_for(Duration::from_secs(5), "flowing again", |r| {
+        r.mfc().state == MfcState::Controlling
+    });
+    rig.run(500);
+    assert_eq!(rig.bench().run, RunStatus::Running, "{:?}", rig.bench());
+    rig.wait_for(Duration::from_secs(20), "the second hold", |r| {
+        r.bench().held.is_some_and(|h| h.waiting)
+    });
+    assert_eq!(rig.bench().held.map(|h| h.retries_left), Some(99));
+    rig.behavior("hold_cycle", BehaviorAction::Abort);
+    rig.wait_for(Duration::from_secs(10), "aborted", |r| {
+        !r.bench().run.is_active()
+    });
+    assert_eq!(rig.bench().run, RunStatus::Aborted, "{:?}", rig.bench());
+    assert_eq!(rig.state(), "stopped");
+    assert_eq!(rig.mfc().state, MfcState::Idle);
+    assert_eq!(rig.valve(1), ValveState::Closed);
 
     rig.step(&[Command::System {
         system: 0,

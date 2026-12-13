@@ -1222,6 +1222,13 @@ impl Run {
             (Some(f), Some(s)) if s.run.is_active() && s.behavior == Some(f.id) => Some(s.run),
             _ => None,
         };
+        // A tool button whose run has a system behavior it started held:
+        // the button answers that hold, Retry above an Abort of that
+        // behavior alone, so the tool's tree goes on (Goal 11 step 11.13).
+        let child = match (&found, own) {
+            (Some(f), Some(RunStatus::Running)) if f.owner == Owner::Tool => held_child(gateway),
+            _ => None,
+        };
         let recipe = match &face {
             Face::Plain => None,
             Face::Recipe(name, _) | Face::Chosen(Some((name, _))) => Some(*name),
@@ -1243,6 +1250,24 @@ impl Run {
             })
         };
         let faces: Vec<Part> = match (&found, own) {
+            _ if child.is_some() => {
+                let c = child.as_ref()?;
+                [BehaviorAction::Retry, BehaviorAction::Abort]
+                    .into_iter()
+                    .map(|action| Part {
+                        label: format!("{} {}", verb(action), c.title),
+                        ask: Some(RunAsk::Act {
+                            owner: c.owner,
+                            behavior: c.behavior,
+                            action,
+                        }),
+                        why: gateway
+                            .check_run_act(ctx.session, c.owner, c.behavior, action)
+                            .err()
+                            .map(|d| d.to_string()),
+                    })
+                    .collect()
+            }
             (None, _) => vec![Part {
                 label: text.clone(),
                 ask: None,
@@ -1298,12 +1323,15 @@ impl Run {
         };
         // While held: why, the retries left, and the time counted, on
         // hover (Goal 11); the status line says it too.
-        let held = (own == Some(RunStatus::Held))
-            .then(|| {
-                let f = found.as_ref()?;
-                vc_gateway::log::run_detail(description, f.behavior, status.as_ref()?)
-            })
-            .flatten();
+        let held = match &child {
+            Some(c) => c.detail.clone(),
+            None => (own == Some(RunStatus::Held))
+                .then(|| {
+                    let f = found.as_ref()?;
+                    vc_gateway::log::run_detail(description, f.behavior, status.as_ref()?)
+                })
+                .flatten(),
+        };
         let sub = match (&face, faces.len()) {
             (_, 2..) => None,
             (Face::Plain, _) => None,
@@ -1351,7 +1379,9 @@ impl Run {
                 theme.color.text.secondary,
             );
         }
-        pressed.map(|a| (a, text))
+        // A held system behavior's Abort or Retry asks about that one.
+        let subject = child.map_or(text, |c| c.title);
+        pressed.map(|a| (a, subject))
     }
 
     /// A recipe selector: its button on the left, the list of its
@@ -1550,6 +1580,43 @@ struct Part {
     label: String,
     ask: Option<RunAsk>,
     why: Option<String>,
+}
+
+/// A system behavior that a `run` node of the tool started and that is
+/// Held, which the tool's button answers (Goal 11 step 11.13).
+struct HeldChild {
+    owner: Owner,
+    behavior: BehaviorId,
+    title: String,
+    /// Why it is held, the retries left, and the time counted.
+    detail: Option<String>,
+}
+
+fn held_child(gateway: &Gateway) -> Option<HeldChild> {
+    let description = gateway.description();
+    description.owners.iter().enumerate().find_map(|(n, o)| {
+        let s = gateway.snapshot().owners.get(n)?;
+        if o.owner == Owner::Tool || !s.from_tool || s.run != RunStatus::Held {
+            return None;
+        }
+        let behavior = s.behavior?;
+        let b = o.behaviors.get(usize::from(behavior.0))?;
+        Some(HeldChild {
+            owner: o.owner,
+            behavior,
+            title: behavior_title(b).to_owned(),
+            detail: vc_gateway::log::run_detail(description, b, s),
+        })
+    })
+}
+
+fn verb(action: BehaviorAction) -> &'static str {
+    match action {
+        BehaviorAction::Retry => "Retry",
+        BehaviorAction::Abort => "Abort",
+        BehaviorAction::Halt => "Halt",
+        _ => "Start",
+    }
 }
 
 /// A recipe's title, or its name.

@@ -4987,6 +4987,72 @@ mod tests {
         }
     }
 
+    /// Goal 11 step 11.13: a tool button whose run has the chamber's
+    /// behavior held shows that behavior's Retry above its Abort, which
+    /// aborts it alone, so the tool's tree goes on.
+    #[test]
+    fn a_tool_button_answers_the_hold_of_the_process_it_started() {
+        for theme in ["dark", "light"] {
+            let chamber = holding_chamber();
+            let session = Session::login(vc_api::Level::Operator);
+            let mut h = run_tab_with(session, theme, 1200.0, Some(&chamber));
+            let admin = Session::login(vc_api::Level::Admin);
+            let tool = r#"{ "behaviors": [ { "name": "prepare", "title": "Prepare",
+              "root": { "kind": "selector", "children": [
+                { "kind": "run", "system": "chamber", "behavior": "holding" },
+                { "kind": "success" } ] } } ] }"#;
+            let behavior = vc_config::parse_behavior_file(tool)
+                .unwrap()
+                .behaviors
+                .remove(0);
+            let gateway = &mut h.state_mut().gateway;
+            let states = gateway.description().owners[0].states.clone();
+            let edit = vc_gateway::Edit::Save {
+                states,
+                behavior: Box::new(behavior),
+            };
+            gateway.edit_behavior(&admin, None, "tool", edit).unwrap();
+            steps(&mut h, 3);
+
+            button(&h, "Prepare").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber")
+                    .held
+                    .is_some_and(|held| held.waiting)
+            });
+            steps(&mut h, 3);
+            assert_eq!(
+                owner_status(h.state(), "tool").run,
+                vc_api::behavior::RunStatus::Running
+            );
+            let (retry, abort) = (
+                button(&h, "Retry Holding").rect(),
+                button(&h, "Abort Holding").rect(),
+            );
+            assert!(retry.bottom() <= abort.top(), "{retry:?} {abort:?}");
+            button(&h, "Retry Holding").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "chamber")
+                    .held
+                    .is_some_and(|held| held.retries_left == 0 && held.waiting)
+            });
+            steps(&mut h, 3);
+            disabled_reason(&mut h, "Retry Holding", "no retries left");
+            button(&h, "Abort Holding").click();
+            settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+                owner_status(a, "tool").run == vc_api::behavior::RunStatus::Succeeded
+            });
+            assert_eq!(
+                owner_status(h.state(), "chamber").run,
+                vc_api::behavior::RunStatus::Aborted
+            );
+            let record = h.state().gateway.records().back().unwrap().clone();
+            assert_eq!(record.command, Some(vc_api::registry::RUN_ABORT));
+            steps(&mut h, 3);
+            assert!(!is_disabled(&button(&h, "Prepare")));
+        }
+    }
+
     /// Goal 11 on the Behaviors tab: a saved behavior's `on_hold` and
     /// `on_abort` are drawn and live; a draft adds and removes an
     /// `on_abort`, wraps a node in a hold, and says it cannot be

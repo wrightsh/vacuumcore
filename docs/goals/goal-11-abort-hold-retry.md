@@ -1,6 +1,6 @@
 # Goal 11 — Abort, hold, and retry
 
-Status: current; steps 11.1 to 11.12 done. Written 2026-12-11 (D115 to D124) from
+Status: done; steps 11.1 to 11.13 done. Written 2026-12-11 (D115 to D124) from
 four use cases the user described, and from the roadmap's notes on what
 Stop leaves running (2026-12-02, 2026-12-05) and on what a step's time
 counts (2026-12-02). The design was gone through with the user the same
@@ -689,8 +689,25 @@ and pin-out sheet (clean-room rule).
   now say Goal 12 (process data, alarm history) or Goal 13 (the
   service). The goal documents of Goals 7 to 10 and D1 to D114 keep
   their numbers (D115).
-- [ ] **11.13 On the target.**
+- [x] **11.13 On the target.**
   *Check:* the acceptance criteria below.
+  *Result (2026-12-12):* the criteria not covered by tests passed at
+  the screen on the demo (a hold made with `--sim-force
+  ai_rf.forward=6553`) and on the bench's real bus, with a new bench
+  behavior `bench.hold_cycle` and its Run tab button: a pass held by
+  pulling the MFC's loopback, and Retry running the time that was left.
+  Tests added for the rest: a pressure and an RF power deviation held
+  and retried, Halt during the process, and a hold unanswered for 10
+  minutes (`crates/vc-gateway/tests/demo_abort.rs`); `hold_cycle` in
+  `apps/vc-bench/tests/bench_behavior.rs`. Timing (D82): `flow_steps`
+  176 µs, `hold_cycle` held and retried 149 µs, 0 overruns in both.
+  Closing, `kill -9`, and a cable pull left every output off. Found and
+  fixed: a tool's button now answers the hold of the process it started
+  (D128, the user's choice), and an Abort, Retry, or Halt that names
+  another behavior than the one running is refused (D129). The demo's
+  tool has no `on_abort`, so "then runs the tool's `on_abort`" is
+  covered by `crates/vc-system/tests/tool_abort.rs`. Details in
+  `docs/target-setup.md`.
 
 ## Acceptance criteria
 

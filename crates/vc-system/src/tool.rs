@@ -110,6 +110,13 @@ impl Tool {
         self.status.is_active()
     }
 
+    /// Whether `behavior` is the one running, held, or aborting: an
+    /// Abort, a Retry, or a Halt names it, and is refused for any other
+    /// (Goal 11 step 11.13).
+    pub fn is_running_behavior(&self, behavior: BehaviorId) -> bool {
+        self.status.is_active() && self.behavior == Some(behavior)
+    }
+
     /// Start `behavior`. Refused while another is running, and for a
     /// behavior the tool does not have. Its first tick is the next
     /// [`tick`](Self::tick). The state is not changed (D74).

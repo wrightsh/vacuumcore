@@ -1022,6 +1022,14 @@ impl<B: IoBackend> CyclicTask<B> {
                 system,
                 mode: Mode::Manual,
             } => Some(self.set_mode(system, Mode::Manual)),
+            // An Abort, a Retry, or a Halt acts on the behavior running,
+            // and only when the command names it (Goal 11 step 11.13).
+            Command::Behavior {
+                owner,
+                behavior,
+                action: BehaviorAction::Halt | BehaviorAction::Abort | BehaviorAction::Retry,
+                ..
+            } if !self.is_running_behavior(owner, behavior) => Some(Err(RejectReason::NotRunning)),
             Command::Behavior {
                 owner,
                 action: BehaviorAction::Halt,
@@ -1273,6 +1281,22 @@ impl<B: IoBackend> CyclicTask<B> {
                 .ok_or(RejectReason::UnknownTarget)?
                 .start(behavior, recipe, now, &self.systems),
             Owner::System(system) => self.system_mut(system)?.start_with(behavior, recipe, now),
+        }
+    }
+
+    fn is_running_behavior(&self, owner: Owner, behavior: BehaviorId) -> bool {
+        match owner {
+            Owner::Tool => self
+                .tool
+                .as_ref()
+                .is_some_and(|t| t.is_running_behavior(behavior)),
+            Owner::System(system) => self
+                .system_slots
+                .get(usize::from(system))
+                .copied()
+                .flatten()
+                .and_then(|slot| self.systems.get(slot))
+                .is_some_and(|s| s.is_running_behavior(behavior)),
         }
     }
 

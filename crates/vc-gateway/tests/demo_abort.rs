@@ -29,6 +29,13 @@ const HZ: u32 = 100;
 /// [`DEMO_PUMPED`], not pumped down, so the transducer is held too.
 const APC_10_MTORR: i32 = 328;
 
+/// 50 mTorr on the same transducer: out of the descum step's tolerance.
+const APC_50_MTORR: i32 = 1638;
+
+/// 250 W of forward power on the RF generator's 0 to 1250 W input, raw:
+/// half the descum step's 500 W.
+const RF_250_W: i32 = 6553;
+
 /// The chamber's gauge at 1e-5 Torr (1 V), raw.
 const GAUGE_1E5_TORR: i32 = 3277;
 
@@ -377,8 +384,8 @@ fn a_flow_deviation_holds_the_step_and_retry_runs_what_was_left() {
     assert_eq!(logged[0]["retries_left"], 3);
     assert_eq!(logged[0]["step"], 2);
 
-    // Nobody answering changes nothing.
-    r.cycles(60 * HZ);
+    // Nobody answering for 10 minutes changes nothing.
+    r.cycles(600 * HZ);
     assert_eq!(r.run("chamber"), RunStatus::Held);
     assert_eq!(r.rf(), RfState::Off);
 
@@ -410,6 +417,99 @@ fn a_flow_deviation_holds_the_step_and_retry_runs_what_was_left() {
         (&1.into(), &3.into())
     );
     assert!(r.until(30 * HZ, |r| r.run("chamber") == RunStatus::Succeeded));
+}
+
+/// Use case 3 for the pressure and the RF power: each out of tolerance
+/// during the descum step holds it as the O2 flow does, the device named,
+/// and Retry resets the faulted device and runs the time that was left.
+#[test]
+fn a_pressure_or_power_deviation_holds_the_step_and_retry_runs_what_was_left() {
+    for (name, signal, away, back, device) in [
+        (
+            "pressure",
+            "ai_apc.pressure",
+            APC_50_MTORR,
+            Some(APC_10_MTORR),
+            "chamber.apc",
+        ),
+        ("power", "ai_rf.forward", RF_250_W, None, "chamber.rf"),
+    ] {
+        let mut r = demo(name);
+        r.start_recipe("chamber", "process", "descum");
+        r.in_descum();
+        r.cycles(23 * HZ);
+        r.force(signal, Some(away));
+        assert!(
+            r.until(10 * HZ, |r| {
+                r.status("chamber").held.is_some_and(|h| h.waiting)
+            }),
+            "{name}: {:?}",
+            r.status("chamber")
+        );
+        let held = r.status("chamber").held.unwrap();
+        assert_eq!(held.retries_left, 3, "{name}");
+        assert!(
+            matches!(held.failure.reason, FailReason::DeviceFault { device: d }
+                if d == r.device(device)),
+            "{name}: {held:?}"
+        );
+        let counted = held.counted.as_secs_f32();
+        assert!((23.0..26.0).contains(&counted), "{name}: {counted} s");
+        // RF off: by `on_hold`, or by its own fault when it is the one
+        // that faulted, which `on_hold` passes over.
+        assert!(
+            matches!(r.rf(), RfState::Off | RfState::Fault),
+            "{name}: {:?}",
+            r.rf()
+        );
+        assert_eq!(r.mfc("chamber.mfc_ar").1, 0.0, "{name}");
+        assert_eq!(r.mfc("chamber.mfc_o2").1, 0.0, "{name}");
+
+        r.force(signal, back);
+        r.act("chamber", "process", BehaviorAction::Retry);
+        let wait = r.node("chamber", "process", "Step time");
+        assert!(
+            r.until(20 * HZ, |r| r.status("chamber").nodes[wait]
+                == vc_bt::NodeStatus::Running),
+            "{name}: {:?}",
+            r.status("chamber")
+        );
+        assert_eq!(r.rf(), RfState::On, "{name}");
+        let mut cycles = 0;
+        while r.status("chamber").step == Some(1)
+            && r.status("chamber").nodes[wait] == vc_bt::NodeStatus::Running
+        {
+            r.cycles(1);
+            cycles += 1;
+            assert!(cycles < 60 * HZ, "{name}: the step never ended");
+        }
+        let left = cycles as f32 / HZ as f32;
+        assert!(
+            (60.0 - counted - 1.0..60.0 - counted + 1.0).contains(&left),
+            "{name}: {left} s more after {counted} s"
+        );
+        assert_eq!(r.events("retried").len(), 1, "{name}");
+        assert!(r.until(30 * HZ, |r| r.run("chamber") == RunStatus::Succeeded));
+    }
+}
+
+/// Halt during the descum step leaves every device as it was, and the
+/// state `unknown`.
+#[test]
+fn a_halt_of_the_process_leaves_every_device_as_it_was() {
+    let mut r = demo("halt");
+    r.start_recipe("chamber", "process", "descum");
+    r.in_descum();
+    r.act("chamber", "process", BehaviorAction::Halt);
+    r.cycles(2);
+    assert_eq!(r.run("chamber"), RunStatus::Halted);
+    r.cycles(5 * HZ);
+    assert_eq!(r.rf(), RfState::On);
+    assert_eq!(r.mfc("chamber.mfc_o2"), (MfcState::Controlling, 50.0));
+    assert_eq!(r.valve("chamber.v_o2"), ValveState::Open);
+    assert_eq!(r.apc(), ThrottleValveState::Controlling);
+    assert_eq!(r.state("chamber"), None, "unknown");
+    assert!(r.events("aborting").is_empty());
 }
 
 /// Use case 3, the last retry: after three, a fourth hold offers only
