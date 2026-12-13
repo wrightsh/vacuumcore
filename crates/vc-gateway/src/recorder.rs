@@ -500,6 +500,17 @@ impl Writer {
 
     fn flush(&mut self) {
         let mut problem = None;
+        // Files are made, and named as open, before any start line reaches
+        // an index: a reader that sees a start line with no end and no open
+        // file takes the run as cut short.
+        for run in &mut self.runs {
+            if run.file.is_none()
+                && let Err(e) = run.create()
+            {
+                problem = Some(format!("{}: {e}", run.folder.display()));
+            }
+        }
+        self.publish_open();
         for run in &mut self.runs {
             if let Err(e) = run.write() {
                 let at = run.path.as_ref().map_or(&run.folder, |p| p);
@@ -510,15 +521,20 @@ impl Writer {
         }
         let before = self.runs.len();
         self.runs.retain(|r| !r.done());
+        self.publish_open();
+        let finished = u64::try_from(before - self.runs.len()).unwrap_or(0);
+        self.shared.finished.fetch_add(finished, Ordering::AcqRel);
+        *lock(&self.shared.problem) = problem;
+    }
+
+    /// Name the runs whose files exist as the ones being written.
+    fn publish_open(&self) {
         *lock(&self.shared.open) = self
             .runs
             .iter()
             .filter(|r| r.file.is_some())
             .map(|r| r.header.run.clone())
             .collect();
-        let finished = u64::try_from(before - self.runs.len()).unwrap_or(0);
-        self.shared.finished.fetch_add(finished, Ordering::AcqRel);
-        *lock(&self.shared.problem) = problem;
     }
 
     fn check_space(&mut self) {
