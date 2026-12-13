@@ -228,6 +228,60 @@ pub fn footer_bytes(footer: &Footer) -> Vec<u8> {
     out
 }
 
+/// A month's index line for a run that started (D137): the header
+/// without its columns and recipe values, the format, and `"line":
+/// "start"`.
+pub fn index_start(header: &Header) -> String {
+    let mut line = serde_json::to_value(header).unwrap_or_else(|_| serde_json::json!({}));
+    if let serde_json::Value::Object(map) = &mut line {
+        map.remove("columns");
+        if let Some(serde_json::Value::Object(recipe)) = map.get_mut("recipe") {
+            recipe.remove("values");
+            recipe.remove("asked");
+        }
+        map.insert("line".into(), serde_json::json!("start"));
+        map.insert("format".into(), serde_json::json!(FORMAT));
+    }
+    line.to_string()
+}
+
+/// A month's index line for run `run` that ended: the footer without its
+/// steps, and `"line": "end"`.
+pub fn index_end(footer: &Footer, run: &str) -> String {
+    let mut line = serde_json::to_value(footer).unwrap_or_else(|_| serde_json::json!({}));
+    if let serde_json::Value::Object(map) = &mut line {
+        map.remove("steps");
+        map.insert("line".into(), serde_json::json!("end"));
+        map.insert("run".into(), serde_json::json!(run));
+    }
+    line.to_string()
+}
+
+/// A run file's header and footer, without reading its rows: for an
+/// index written again from its folder.
+pub fn read_ends(path: &Path) -> Result<(Header, Option<Footer>), ReadError> {
+    use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+    let io = |e: std::io::Error| ReadError::Io(format!("{}: {e}", path.display()));
+    let file = std::fs::File::open(path).map_err(io)?;
+    let len = file.metadata().map_err(io)?.len();
+    let mut reader = BufReader::new(file);
+    let mut first = Vec::new();
+    reader.read_until(b'\n', &mut first).map_err(io)?;
+    let mut second = Vec::new();
+    reader.read_until(b'\n', &mut second).map_err(io)?;
+    let mut start = first;
+    let head_len = start.len() + second.len();
+    start.extend(second);
+    let header = parse(&start)?.header;
+    // A footer is a few KB; the last 64 KB after the header hold it.
+    let tail_len = (len.saturating_sub(head_len as u64)).min(64 << 10);
+    let mut tail = Vec::new();
+    let mut file = reader.into_inner();
+    file.seek(SeekFrom::End(-(tail_len as i64))).map_err(io)?;
+    file.take(tail_len).read_to_end(&mut tail).map_err(io)?;
+    Ok((header, footer_of(&tail).map(|(f, _)| f)))
+}
+
 /// Read a run file whole.
 pub fn read(path: &Path) -> Result<RunFile, ReadError> {
     let bytes =

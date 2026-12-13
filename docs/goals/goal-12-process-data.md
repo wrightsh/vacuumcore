@@ -1,6 +1,6 @@
 # Goal 12 — Process data
 
-Status: current; steps 12.1 to 12.5 done. Written 2026-12-13 (D130 to D140) from
+Status: current; steps 12.1 to 12.6 done. Written 2026-12-13 (D130 to D140) from
 the user's description of the goal. The design was gone through with
 the user the same day, in conversation: one round of questions, then
 the proposals that came with this document, which the user accepted
@@ -332,10 +332,12 @@ workspace's egui, for the chart (D139).
 
 ### The gateway
 
-- `Gateway::runs(filter)` lists `RunSummary` values from the indexes;
-  `Gateway::run(id)` reads one run's header, rows, and footer. Both
-  run off the UI thread. The screens reach run files only through
-  these, so they move onto the socket of the service split unchanged.
+- `Gateway::runs()` hands out a reader, `Runs`: `list(filter)` gives
+  `RunSummary` values from the indexes, newest first; `read(id)` one
+  run's header, rows, and footer. It reads only files and is cheap to
+  clone, so the screens call it off the UI thread. The screens reach
+  run files only through it, so it moves onto the socket of the
+  service split unchanged.
 - Looking at runs is open to everyone, as every tab is (D61).
 - **`run_data.export`**, default level Operator: writes
   `<run id>.csv` and `<run id>.json` (the header and footer) into a
@@ -573,9 +575,24 @@ unchanged. `.vcrun` and `index.jsonl` are new. The release is 0.12.0.
   and the header. The free-space threshold is a `RecorderLimits`
   field, 5 GB; a key in the station's settings is left for step
   12.7.
-- [ ] **12.6 Reading runs:** `Gateway::runs`, `Gateway::run`, the
+- [x] **12.6 Reading runs:** `Gateway::runs`, `Gateway::run`, the
   filters, the index written again, `run_data.export`.
   *Check:* the gateway tests.
+  *Result (2026-12-13):* `vc-api`: `RunSummary`, `RunFilter` (system,
+  behavior, recipe, dates, how it ended, with retries, text),
+  `RunEnd`; the registry id `run_data.export`, Operator, set in
+  `[commands]`. `vc-gateway/src/runs.rs`: `Runs` (`list`, `read`,
+  `path`), the index written again from the files when missing or
+  broken (not while a run in it is being recorded), a run on a recipe
+  changed since marked, an unreadable file listed by name; the CSV and
+  JSON. `Gateway::runs`, `check_export`, `export_run` (recorded and
+  logged with the folder). D137 and D140 have what this step settled.
+  Tests: `crates/vc-gateway/tests/runs.rs` (14 runs over two months:
+  each filter, a recipe changed, an index deleted and one with a line
+  cut in half, an unknown format, cut short, read by id, the CSV), and
+  in `tests/recorder.rs` an export at Operator refused at Viewer and
+  logged, and a running behavior's run listed as running and read to
+  its last flush.
 - [ ] **12.7 The subtab and the run list.** Also the station setting
   for the free-space warning (`RecorderLimits::min_free_bytes`).
   *Check:* the screen tests; the user looks at it.

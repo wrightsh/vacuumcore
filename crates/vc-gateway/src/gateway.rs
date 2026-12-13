@@ -8,7 +8,7 @@ use vc_api::behavior::{
 use vc_api::local::ClientEnd;
 use vc_api::registry::{
     BEHAVIOR_DELETE, BEHAVIOR_SAVE, BEHAVIOR_START, INTERLOCK_OVERRIDE, INTERLOCK_RELEASE,
-    RECIPE_DELETE, RECIPE_SAVE, RUN_ABORT, RUN_RETRY, RUN_SCREEN_SAVE, RUN_START,
+    RECIPE_DELETE, RECIPE_SAVE, RUN_ABORT, RUN_DATA_EXPORT, RUN_RETRY, RUN_SCREEN_SAVE, RUN_START,
 };
 use vc_api::{
     Command, CommandId, CommandResult, DeviceCommand, DeviceId, InterlockAction, IoDescription,
@@ -23,6 +23,7 @@ use crate::log::{Body, CommandLog, Entry, SessionEvent};
 use crate::process::{Process, SharedBook, StartInfo};
 use crate::recipes::check_recipe_name;
 use crate::ring_drain::{DrainThread, RingDrain, Taken};
+use crate::runs::Runs;
 use crate::{Library, Place, Policy, RecipeLibrary, Recorder, RunScreenFile, Session, Tab};
 
 /// Records kept in memory, oldest dropped first. The command log on disk
@@ -432,6 +433,86 @@ impl Gateway {
     /// A warning that the runs directory is short of space (D135).
     pub fn runs_low_space(&self) -> Option<String> {
         self.recorder.as_ref().and_then(Recorder::low_space)
+    }
+
+    /// What reads the recorded runs (D137), to be called off the UI
+    /// thread; `None` without a recorder. Looking at runs is open to
+    /// everyone (D61).
+    pub fn runs(&self) -> Option<Runs> {
+        self.recorder.as_ref().map(Recorder::runs)
+    }
+
+    /// Whether [`Gateway::export_run`] is allowed for `session`: the level
+    /// of `run_data.export`, and a recorder to read from.
+    pub fn check_export(&self, session: &Session) -> Result<(), Denial> {
+        if self.recorder.is_none() {
+            return Err(Denial::Unknown);
+        }
+        let needs = self.policy.required_at(RUN_DATA_EXPORT, Place::None);
+        if session.level() < needs {
+            return Err(Denial::Level(needs));
+        }
+        Ok(())
+    }
+
+    /// Write run `id` as `<id>.csv` and `<id>.json` into `folder` (D140).
+    /// Recorded and logged as `run_data.export`, with the folder. The
+    /// paths written.
+    pub fn export_run(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        id: &str,
+        folder: &std::path::Path,
+    ) -> Result<[std::path::PathBuf; 2], EditError> {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        let result = self
+            .check_export(session)
+            .map_err(EditError::Denied)
+            .and_then(|()| {
+                let runs = self.runs().ok_or(EditError::Denied(Denial::Unknown))?;
+                let file = runs
+                    .read(id)
+                    .map_err(|e| EditError::Problem(e.to_string()))?;
+                crate::runs::export(&file, folder)
+                    .map_err(|e| EditError::File(format!("{}: {e}", folder.display())))
+            });
+        let record = Record {
+            seq,
+            time: SystemTime::now(),
+            user: session.user().to_owned(),
+            level: session.level(),
+            source: self.source,
+            tab,
+            target: id.to_owned(),
+            command: Some(RUN_DATA_EXPORT),
+            value: None,
+            result: match &result {
+                Ok(_) => RecordResult::Done(Outcome {
+                    seq,
+                    cycle: self.snapshot.cycle,
+                    result: CommandResult::Applied,
+                }),
+                Err(EditError::Denied(denial)) => RecordResult::Denied(*denial),
+                Err(EditError::Problem(_)) => {
+                    RecordResult::Denied(Denial::Refused("the run could not be read"))
+                }
+                Err(EditError::File(_)) => {
+                    RecordResult::Denied(Denial::Refused("the files could not be written"))
+                }
+            },
+            cause: None,
+            recipe: None,
+            detail: match &result {
+                Ok(_) => Some(format!("to {}", folder.display())),
+                Err(EditError::Problem(text) | EditError::File(text)) => Some(text.clone()),
+                Err(EditError::Denied(_)) => None,
+            },
+        };
+        self.push(record);
+        self.write_record(self.records.len() - 1);
+        result
     }
 
     /// Run files written whole since the start.

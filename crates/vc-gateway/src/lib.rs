@@ -23,6 +23,7 @@ mod recorder;
 mod ring_drain;
 pub mod run_file;
 mod run_screen;
+pub mod runs;
 mod session;
 mod users;
 

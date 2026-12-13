@@ -109,6 +109,8 @@ struct Shared {
     channel_lost: AtomicU64,
     /// Files whose footer has been written, for tests and the screens.
     finished: AtomicU64,
+    /// The runs whose file is being written: listed as running.
+    open: Arc<Mutex<Vec<String>>>,
 }
 
 /// The writer thread and the way to it. Dropping it, or
@@ -196,6 +198,11 @@ impl Recorder {
         lock(&self.shared.low_space).clone()
     }
 
+    /// What reads the runs this recorder writes (Goal 12, D137).
+    pub fn runs(&self) -> crate::runs::Runs {
+        crate::runs::Runs::new(self.dir.clone(), Arc::clone(&self.shared.open))
+    }
+
     /// Run files finished since the start: footer and index end written.
     pub fn finished(&self) -> u64 {
         self.shared.finished.load(Ordering::Acquire)
@@ -261,19 +268,6 @@ impl RunState {
         self.ended && self.file.is_some() && self.pending.is_empty() && self.index.is_empty()
     }
 
-    fn start_line(&self) -> String {
-        let mut line = serde_json::to_value(&self.header).unwrap_or_else(|_| json!({}));
-        if let Value::Object(map) = &mut line {
-            map.remove("columns");
-            if let Some(Value::Object(recipe)) = map.get_mut("recipe") {
-                recipe.remove("values");
-                recipe.remove("asked");
-            }
-            map.insert("line".into(), json!("start"));
-        }
-        line.to_string()
-    }
-
     /// Create the file, `<id>.vcrun`, or `<id>-2.vcrun` if that is taken,
     /// and write the header and the index's start line.
     fn create(&mut self) -> std::io::Result<()> {
@@ -307,7 +301,7 @@ impl RunState {
         file.write_all(&run_file::header_bytes(&self.header))?;
         self.file = Some(file);
         self.path = Some(path);
-        self.index.insert(0, self.start_line());
+        self.index.insert(0, run_file::index_start(&self.header));
         self.unsynced = true;
         Ok(())
     }
@@ -496,14 +490,9 @@ impl Writer {
             steps,
         };
         run.pending.extend(run_file::footer_bytes(&footer));
-        let mut line = serde_json::to_value(&footer).unwrap_or_else(|_| json!({}));
-        if let Value::Object(map) = &mut line {
-            map.remove("steps");
-            map.insert("line".into(), json!("end"));
-            map.insert("run".into(), json!(run.header.run));
-        }
         // Named again if the file, made later, takes another name.
-        run.index.push(line.to_string());
+        run.index
+            .push(run_file::index_end(&footer, &run.header.run));
         run.ended = true;
         // Written at once, so a run that ends is on disk within a flush.
         self.next_flush = Instant::now();
@@ -511,6 +500,17 @@ impl Writer {
 
     fn flush(&mut self) {
         let mut problem = None;
+        // Files are made, and named as open, before any start line reaches
+        // an index: a reader that sees a start line with no end and no open
+        // file takes the run as cut short.
+        for run in &mut self.runs {
+            if run.file.is_none()
+                && let Err(e) = run.create()
+            {
+                problem = Some(format!("{}: {e}", run.folder.display()));
+            }
+        }
+        self.publish_open();
         for run in &mut self.runs {
             if let Err(e) = run.write() {
                 let at = run.path.as_ref().map_or(&run.folder, |p| p);
@@ -521,9 +521,20 @@ impl Writer {
         }
         let before = self.runs.len();
         self.runs.retain(|r| !r.done());
+        self.publish_open();
         let finished = u64::try_from(before - self.runs.len()).unwrap_or(0);
         self.shared.finished.fetch_add(finished, Ordering::AcqRel);
         *lock(&self.shared.problem) = problem;
+    }
+
+    /// Name the runs whose files exist as the ones being written.
+    fn publish_open(&self) {
+        *lock(&self.shared.open) = self
+            .runs
+            .iter()
+            .filter(|r| r.file.is_some())
+            .map(|r| r.header.run.clone())
+            .collect();
     }
 
     fn check_space(&mut self) {
