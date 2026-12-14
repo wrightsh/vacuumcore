@@ -8,7 +8,12 @@
 //! then puts it on the queue. The cyclic task's [`Outcome`](vc_api::Outcome)
 //! completes the record. Users and levels never reach the cyclic task.
 //!
-//! No egui here, so the service in Goal 13 can use it as it is.
+//! It also keeps the process data (Goal 12, D135 to D137): the ring drain
+//! hands the task's rows to the recorder, a thread that writes a file per
+//! run ([`run_file`]), and [`runs`] lists and reads them back.
+//!
+//! No egui here, so the service of the service split, a future goal
+//! (D130), can use it as it is.
 
 #![forbid(unsafe_code)]
 
