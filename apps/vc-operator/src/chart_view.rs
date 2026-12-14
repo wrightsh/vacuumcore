@@ -8,12 +8,15 @@
 //! runs, and is not saved.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-use eframe::egui::{self, Checkbox, PointerButton, RichText, TextEdit, Ui, Vec2, WidgetInfo};
+use eframe::egui::{
+    self, Checkbox, PointerButton, RichText, ScrollArea, TextEdit, Ui, Vec2, WidgetInfo,
+};
 use egui_plot::{GridInput, GridMark, Line, LineStyle, Plot, PlotPoints, Span, VLine};
 use vc_theme::Theme;
 
-use crate::chart::{ChartData, Series, decimate};
+use crate::chart::{ChartData, LineUp, Series, decimate, lined_up, x_of};
 
 /// How much one point of scrolling zooms the time axis.
 const SCROLL_ZOOM: f32 = 0.002;
@@ -68,36 +71,159 @@ impl PaneSetting {
     }
 }
 
+/// How runs are lined up on the X axis (D138).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineUpBy {
+    /// Each part of the runs at the same X: the default.
+    #[default]
+    Step,
+    /// Seconds since each run started.
+    Time,
+}
+
+/// How the lines of several runs are coloured (D138). With one run drawn,
+/// a colour per entry whatever this says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColourBy {
+    #[default]
+    Run,
+    Entry,
+}
+
+/// A selected run, read, to draw.
+#[derive(Clone, Debug)]
+pub struct ChartRun {
+    pub id: String,
+    /// Its place among the selected runs, from 0: its colour, and the
+    /// number it goes by in the tray.
+    pub number: usize,
+    pub data: Arc<ChartData>,
+}
+
+/// An entry of the runs drawn: what its lines have in common.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub name: String,
+    pub title: String,
+    pub unit: Option<String>,
+    pub device: String,
+    pub setpoint: bool,
+    /// Its place among the entries, from 0: its colour by entry.
+    pub index: usize,
+    /// For each run drawn, which of its series it is, if the run has it.
+    pub series: Vec<Option<usize>>,
+}
+
+/// The runs drawn, lined up: made again only when the runs or the line-up
+/// change, as lining up a long run touches every point.
+#[derive(Clone, Debug, PartialEq)]
+struct Prepared {
+    /// The runs drawn, and which read of each (a run read again is a new
+    /// allocation).
+    key: Vec<(String, usize)>,
+    by: LineUpBy,
+    line_up: Option<LineUp>,
+    /// Each run's lines on the X axis.
+    lines: Vec<Vec<Series>>,
+    entries: Vec<Entry>,
+}
+
+impl Prepared {
+    fn new(runs: &[&ChartRun], by: LineUpBy) -> Self {
+        let line_up =
+            (by == LineUpBy::Step).then(|| LineUp::by_step(runs.iter().map(|r| &*r.data)));
+        let lines = runs
+            .iter()
+            .map(|r| lined_up(&r.data, line_up.as_ref()))
+            .collect();
+        let mut entries: Vec<Entry> = Vec::new();
+        for (r, run) in runs.iter().enumerate() {
+            for (k, s) in run.data.series.iter().enumerate() {
+                let i = match entries.iter().position(|e| e.name == s.name) {
+                    Some(i) => i,
+                    None => {
+                        entries.push(Entry {
+                            name: s.name.clone(),
+                            title: s.title.clone(),
+                            unit: s.unit.clone(),
+                            device: s.device.clone(),
+                            setpoint: s.setpoint,
+                            index: entries.len(),
+                            series: vec![None; runs.len()],
+                        });
+                        entries.len() - 1
+                    }
+                };
+                entries[i].series[r] = Some(k);
+            }
+        }
+        Self {
+            key: key(runs),
+            by,
+            line_up,
+            lines,
+            entries,
+        }
+    }
+
+    /// The units of the entries `shown`, in the order of their first entry:
+    /// a pane each.
+    fn units(&self, shown: impl Fn(&Entry) -> bool) -> Vec<Option<String>> {
+        let mut out: Vec<Option<String>> = Vec::new();
+        for e in self.entries.iter().filter(|e| shown(e)) {
+            if !out.contains(&e.unit) {
+                out.push(e.unit.clone());
+            }
+        }
+        out
+    }
+}
+
+fn key(runs: &[&ChartRun]) -> Vec<(String, usize)> {
+    runs.iter()
+        .map(|r| (r.id.clone(), Arc::as_ptr(&r.data) as usize))
+        .collect()
+}
+
 /// What the chart shows and how its axes are set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartView {
     /// Entries hidden, by name; every other entry is shown.
     pub hidden: HashSet<String>,
+    /// Selected runs hidden, by id, without unselecting them.
+    pub hidden_runs: HashSet<String>,
+    pub line_up: LineUpBy,
+    pub colour: ColourBy,
     pub x: AxisSetting,
     /// By unit (`None` for values with no unit).
     pub panes: HashMap<Option<String>, PaneSetting>,
-    /// The time under the pointer, in seconds since the start.
+    /// Where the pointer is on the X axis.
     pub pointer: Option<f64>,
     /// The rows the labels above the chart took when last drawn, so the
     /// strip is as tall as they need.
     label_rows: usize,
+    prepared: Option<Arc<Prepared>>,
 }
 
 impl Default for ChartView {
     fn default() -> Self {
         Self {
             hidden: HashSet::new(),
+            hidden_runs: HashSet::new(),
+            line_up: LineUpBy::default(),
+            colour: ColourBy::default(),
             x: AxisSetting::automatic(),
             panes: HashMap::new(),
             pointer: None,
             label_rows: 1,
+            prepared: None,
         }
     }
 }
 
 impl ChartView {
-    pub fn shown(&self, series: &Series) -> bool {
-        !self.hidden.contains(&series.name)
+    pub fn shown(&self, entry: &Entry) -> bool {
+        !self.hidden.contains(&entry.name)
     }
 
     pub fn pane(&mut self, unit: &Option<String>) -> &mut PaneSetting {
@@ -106,18 +232,84 @@ impl ChartView {
             .or_insert_with(|| PaneSetting::for_unit(unit.as_deref()))
     }
 
-    /// Draw the panes of `data` in the space left in `ui`.
-    pub fn chart(&mut self, ui: &mut Ui, data: &ChartData, theme: &Theme) {
-        let units = data.units(|s| self.shown(s));
+    /// The runs of `runs` drawn: those not hidden.
+    fn drawn<'a>(&self, runs: &'a [ChartRun]) -> Vec<&'a ChartRun> {
+        runs.iter()
+            .filter(|r| !self.hidden_runs.contains(&r.id))
+            .collect()
+    }
+
+    fn prepare(&mut self, drawn: &[&ChartRun]) -> Arc<Prepared> {
+        match &self.prepared {
+            Some(p) if p.by == self.line_up && p.key == key(drawn) => p.clone(),
+            _ => {
+                let p = Arc::new(Prepared::new(drawn, self.line_up));
+                self.prepared = Some(p.clone());
+                p
+            }
+        }
+    }
+
+    /// The line-up last drawn, if by step: for the tests.
+    #[cfg(test)]
+    pub fn line_up_drawn(&self) -> Option<&LineUp> {
+        self.prepared.as_ref()?.line_up.as_ref()
+    }
+
+    /// The entries of the runs drawn, with their lines: for the tests.
+    #[cfg(test)]
+    pub fn entries(&mut self, runs: &[ChartRun]) -> Vec<Entry> {
+        let drawn = self.drawn(runs);
+        self.prepare(&drawn).entries.clone()
+    }
+
+    /// Draw the panes of `runs` in the space left in `ui`.
+    pub fn chart(&mut self, ui: &mut Ui, runs: &[ChartRun], theme: &Theme) {
+        let drawn = self.drawn(runs);
+        if drawn.is_empty() {
+            ui.label("No runs are shown: tick one in the tray.");
+            self.pointer = None;
+            return;
+        }
+        let prepared = self.prepare(&drawn);
+        let units = prepared.units(|e| self.shown(e));
         if units.is_empty() {
             ui.label("No entries are shown: tick one in the tray.");
+            self.pointer = None;
             return;
         }
         let colors = theme.color.chart.series();
+        let one = (drawn.len() == 1).then(|| &*drawn[0].data);
+        let by_entry = one.is_some() || self.colour == ColourBy::Entry;
+        let line_up = prepared.line_up.as_ref();
         let gap = theme.space.s;
-        // The step names, Held and the retries, in a strip above the
-        // panes where they crowd no line.
-        let marks = marks(data, theme);
+        // The steps' edges; with one run, the time Held and the retries.
+        let edges: Vec<f64> = match (line_up, one) {
+            (Some(l), _) => l.slots.iter().map(|s| s.start).collect(),
+            (None, Some(run)) => run.parts.iter().map(|p| p.start).collect(),
+            (None, None) => Vec::new(),
+        }
+        .into_iter()
+        .filter(|x| *x > 0.0)
+        .collect();
+        let held: Vec<(f64, f64)> = one
+            .map(|run| {
+                run.held
+                    .iter()
+                    .map(|(a, b)| (x_of(run, line_up, *a), x_of(run, line_up, *b)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let retries: Vec<f64> = one
+            .map(|run| {
+                run.retries
+                    .iter()
+                    .map(|(t, _)| x_of(run, line_up, *t))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Their names, in a strip above the panes where they crowd no line.
+        let marks = marks(line_up, one, theme);
         let row = ui.text_style_height(&egui::TextStyle::Body);
         let strip = (!marks.is_empty()).then(|| {
             let size = Vec2::new(
@@ -126,211 +318,313 @@ impl ChartView {
             );
             ui.allocate_exact_size(size, egui::Sense::hover()).0
         });
-        let height = ((ui.available_height() - gap * (units.len() as f32 - 1.0))
-            / units.len() as f32)
+        // The panes stay in the space left, less a gap so the edge of a
+        // panel below can still be dragged; when they need more, as each
+        // is at least `chart_pane` tall, they scroll rather than spill.
+        let space = (ui.available_height() - gap).max(theme.size.chart_pane);
+        let height = ((space - gap * (units.len() as f32 - 1.0)) / units.len() as f32)
             .max(theme.size.chart_pane);
         let group = ui.make_persistent_id("process data chart");
         let x_range = self.x.range();
         let mut pointer = None;
-        for (i, unit) in units.iter().enumerate() {
-            let first = i == 0;
-            let last = i + 1 == units.len();
-            let setting = self.pane(unit).clone();
-            let log = setting.log;
-            let y_range = setting
-                .y
-                .range()
-                .map(|(a, b)| if log { (a.log10(), b.log10()) } else { (a, b) })
-                .filter(|(a, b)| a.is_finite() && b.is_finite());
-            let series: Vec<(usize, &Series)> = data
-                .series
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| self.shown(s) && &s.unit == unit)
-                .collect();
-            let unit_text = unit.clone().unwrap_or_else(|| "no unit".into());
-            let label = format!(
-                "Chart of {unit_text}: {}",
-                series
-                    .iter()
-                    .map(|(_, s)| s.title.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
-            let mut plot = Plot::new(("process data pane", unit_text.as_str()))
-                .id(pane_id(unit))
-                .height(height)
-                .link_axis(group, [true, false])
-                .link_cursor(group, [true, false])
-                .allow_drag(false)
-                .allow_scroll(false)
-                .allow_zoom(false)
-                .allow_boxed_zoom(true)
-                .boxed_zoom_pointer_button(PointerButton::Primary)
-                .allow_double_click_reset(true)
-                .show_axes([last, true])
-                .y_axis_label(unit_text.clone())
-                .y_axis_min_width(theme.size.chart_axis)
-                .cursor_color(theme.color.text.secondary)
-                // The tray reads the values under the pointer out.
-                .label_formatter(|_| None)
-                .grid_color(theme.color.border.default);
-            if last {
-                plot = plot.x_axis_label("s since the start");
-            }
-            if log {
-                plot = plot
-                    .y_grid_spacer(log_grid)
-                    .y_axis_formatter(|mark, _| log_label(mark));
-            }
-            let response = plot.show(ui, |p| {
-                if let Some((a, b)) = x_range {
-                    p.set_plot_bounds_x(a..=b);
-                }
-                if let Some((a, b)) = y_range {
-                    p.set_plot_bounds_y(a..=b);
-                }
-                // Scroll zooms time about the pointer, unless time is set
-                // by hand.
-                if x_range.is_none() && p.response().hovered() {
-                    let scroll = p.ctx().input(|i| i.smooth_scroll_delta.y);
-                    if scroll != 0.0 {
-                        p.zoom_bounds_around_hovered(Vec2::new((scroll * SCROLL_ZOOM).exp(), 1.0));
+        let mut first_pane = None;
+        ScrollArea::vertical()
+            .id_salt("process data panes")
+            .max_height(space)
+            // The wheel zooms time; only the bar scrolls.
+            .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for (i, unit) in units.iter().enumerate() {
+                    let first = i == 0;
+                    let last = i + 1 == units.len();
+                    let setting = self.pane(unit).clone();
+                    let log = setting.log;
+                    let y_range = setting
+                        .y
+                        .range()
+                        .map(|(a, b)| if log { (a.log10(), b.log10()) } else { (a, b) })
+                        .filter(|(a, b)| a.is_finite() && b.is_finite());
+                    let entries: Vec<&Entry> = prepared
+                        .entries
+                        .iter()
+                        .filter(|e| self.shown(e) && &e.unit == unit)
+                        .collect();
+                    let unit_text = unit.clone().unwrap_or_else(|| "no unit".into());
+                    let label = format!(
+                        "Chart of {unit_text}: {}",
+                        entries
+                            .iter()
+                            .map(|e| e.title.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    let mut plot = Plot::new(("process data pane", unit_text.as_str()))
+                        .id(pane_id(unit))
+                        .height(height)
+                        .link_axis(group, [true, false])
+                        .link_cursor(group, [true, false])
+                        .allow_drag(false)
+                        .allow_scroll(false)
+                        .allow_zoom(false)
+                        .allow_boxed_zoom(true)
+                        .boxed_zoom_pointer_button(PointerButton::Primary)
+                        .allow_double_click_reset(true)
+                        .show_axes([last, true])
+                        .y_axis_label(unit_text.clone())
+                        .y_axis_min_width(theme.size.chart_axis)
+                        .cursor_color(theme.color.text.secondary)
+                        // The tray reads the values under the pointer out.
+                        .label_formatter(|_| None)
+                        .grid_color(theme.color.border.default);
+                    if last {
+                        // One run lined up by step is on its own time.
+                        plot = plot.x_axis_label(match (line_up, one) {
+                            (Some(_), None) => "s, the runs lined up by step",
+                            _ => "s since the start",
+                        });
                     }
-                }
-                let bounds = p.plot_bounds();
-                let (x0, x1) = (bounds.min()[0], bounds.max()[0]);
-                let columns = p.transform().frame().width().max(1.0) as usize;
+                    if log {
+                        plot = plot
+                            .y_grid_spacer(log_grid)
+                            .y_axis_formatter(|mark, _| log_label(mark));
+                    }
+                    let response = plot.show(ui, |p| {
+                        if let Some((a, b)) = x_range {
+                            p.set_plot_bounds_x(a..=b);
+                        }
+                        if let Some((a, b)) = y_range {
+                            p.set_plot_bounds_y(a..=b);
+                        }
+                        // Scroll zooms time about the pointer, unless time is set
+                        // by hand.
+                        if x_range.is_none() && p.response().hovered() {
+                            let scroll = p.ctx().input(|i| i.smooth_scroll_delta.y);
+                            if scroll != 0.0 {
+                                p.zoom_bounds_around_hovered(Vec2::new(
+                                    (scroll * SCROLL_ZOOM).exp(),
+                                    1.0,
+                                ));
+                            }
+                        }
+                        let bounds = p.plot_bounds();
+                        let (x0, x1) = (bounds.min()[0], bounds.max()[0]);
+                        let columns = p.transform().frame().width().max(1.0) as usize;
 
-                let held_fill = theme.color.chart.held;
-                for (a, b) in &data.held {
-                    p.span(Span::new("", *a..=*b).fill(held_fill).border_width(0.0));
-                }
-                let edge = theme.color.viewport.line;
-                for part in data.parts.iter().skip(1) {
-                    p.vline(
-                        VLine::new("", part.start)
-                            .color(edge)
-                            .width(theme.size.border_width),
-                    );
-                }
-                let retry = theme.color.warning.text;
-                for (t, _) in &data.retries {
-                    p.vline(
-                        VLine::new("", *t)
-                            .color(retry)
-                            .width(theme.size.chart_line)
-                            .style(LineStyle::dashed_dense()),
-                    );
-                }
-                for (c, s) in &series {
-                    let color = colors[c % colors.len()];
-                    for (k, seg) in s.segments.iter().enumerate() {
-                        let points = plotted(seg, log, x0, x1, columns);
-                        if points.is_empty() {
-                            continue;
+                        for (a, b) in &held {
+                            p.span(
+                                Span::new("", *a..=*b)
+                                    .fill(theme.color.chart.held)
+                                    .border_width(0.0),
+                            );
                         }
-                        let mut line = Line::new(s.title.clone(), PlotPoints::from(points))
-                            .id((s.name.as_str(), k))
-                            .color(color)
-                            .width(theme.size.chart_line)
-                            .allow_hover(false);
-                        if s.setpoint {
-                            line = line.style(LineStyle::dashed_loose());
+                        for x in &edges {
+                            p.vline(
+                                VLine::new("", *x)
+                                    .color(theme.color.viewport.line)
+                                    .width(theme.size.border_width),
+                            );
                         }
-                        p.line(line);
+                        for x in &retries {
+                            p.vline(
+                                VLine::new("", *x)
+                                    .color(theme.color.warning.text)
+                                    .width(theme.size.chart_line)
+                                    .style(LineStyle::dashed_dense()),
+                            );
+                        }
+                        for (r, run) in drawn.iter().enumerate() {
+                            for e in &entries {
+                                let Some(s) = e.series[r].and_then(|k| prepared.lines[r].get(k))
+                                else {
+                                    continue;
+                                };
+                                let color = if by_entry {
+                                    colors[e.index % colors.len()]
+                                } else {
+                                    colors[run.number % colors.len()]
+                                };
+                                for (k, seg) in s.segments.iter().enumerate() {
+                                    let points = plotted(seg, log, x0, x1, columns);
+                                    if points.is_empty() {
+                                        continue;
+                                    }
+                                    let mut line =
+                                        Line::new(e.title.clone(), PlotPoints::from(points))
+                                            .id((run.id.as_str(), e.name.as_str(), k))
+                                            .color(color)
+                                            .width(theme.size.chart_line)
+                                            .allow_hover(false);
+                                    if e.setpoint {
+                                        line = line.style(LineStyle::dashed_loose());
+                                    }
+                                    p.line(line);
+                                }
+                            }
+                        }
+                        p.pointer_coordinate()
+                            .filter(|_| p.response().hovered())
+                            .map(|c| c.x)
+                    });
+                    if first {
+                        first_pane = Some(response.transform);
+                    }
+                    response
+                        .response
+                        .widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, &label));
+                    if let Some(t) = response.inner {
+                        pointer = Some(t);
+                    }
+                    if !last {
+                        ui.add_space(gap);
                     }
                 }
-                p.pointer_coordinate()
-                    .filter(|_| p.response().hovered())
-                    .map(|c| c.x)
             });
-            if first && let Some(strip) = strip {
-                let frame = *response.transform.frame();
-                let painter = ui.painter_at(egui::Rect::from_x_y_ranges(
-                    frame.x_range(),
-                    strip.y_range(),
-                ));
-                let font = egui::TextStyle::Body.resolve(ui.style());
-                let placed: Vec<_> = marks
-                    .iter()
-                    .map(|(t, text, color)| {
-                        let x = response.transform.position_from_point_x(*t) + theme.space.xs;
-                        (
-                            x,
-                            painter.layout_no_wrap(text.clone(), font.clone(), *color),
-                        )
-                    })
-                    .collect();
-                let spans: Vec<(f32, f32)> = placed.iter().map(|(x, g)| (*x, g.size().x)).collect();
-                let rows = label_rows(&spans, theme.space.s);
-                for ((x, galley), r) in placed.into_iter().zip(&rows) {
-                    let pos = egui::pos2(x, strip.top() + row * *r as f32);
-                    painter.galley(pos, galley, theme.color.text.secondary);
-                }
-                let needed = rows.iter().max().map_or(1, |r| r + 1);
-                if needed != self.label_rows {
-                    self.label_rows = needed;
-                    ui.ctx().request_repaint();
-                }
-            }
-            response
-                .response
-                .widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, &label));
-            if let Some(t) = response.inner {
-                pointer = Some(t);
-            }
-            if !last {
-                ui.add_space(gap);
-            }
+        // The names are painted here, outside the panes' scroll area,
+        // which clips what lies above it.
+        if let (Some(strip), Some(transform)) = (strip, first_pane) {
+            self.paint_marks(ui, &transform, strip, &marks, row, theme);
         }
         self.pointer = pointer;
     }
 
-    /// The tray's part for the chart: the entries by device, each with its
-    /// box, colour, and the value under the pointer; then the axes.
-    pub fn tray(&mut self, ui: &mut Ui, data: &ChartData, theme: &Theme) {
+    /// The names above the chart, painted over it rather than added to
+    /// it: a plot item counts towards the automatic Y axis. A label that
+    /// would overlap the one before it goes to a row below.
+    fn paint_marks(
+        &mut self,
+        ui: &Ui,
+        transform: &egui_plot::PlotTransform,
+        strip: egui::Rect,
+        marks: &[(f64, String, egui::Color32)],
+        row: f32,
+        theme: &Theme,
+    ) {
+        let frame = *transform.frame();
+        let painter = ui.painter_at(egui::Rect::from_x_y_ranges(
+            frame.x_range(),
+            strip.y_range(),
+        ));
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let placed: Vec<_> = marks
+            .iter()
+            .map(|(t, text, color)| {
+                let x = transform.position_from_point_x(*t) + theme.space.xs;
+                (
+                    x,
+                    painter.layout_no_wrap(text.clone(), font.clone(), *color),
+                )
+            })
+            .collect();
+        let spans: Vec<(f32, f32)> = placed.iter().map(|(x, g)| (*x, g.size().x)).collect();
+        let rows = label_rows(&spans, theme.space.s);
+        for ((x, galley), r) in placed.into_iter().zip(&rows) {
+            let pos = egui::pos2(x, strip.top() + row * *r as f32);
+            painter.galley(pos, galley, theme.color.text.secondary);
+        }
+        let needed = rows.iter().max().map_or(1, |r| r + 1);
+        if needed != self.label_rows {
+            self.label_rows = needed;
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The tray's part for the chart: how several runs are lined up and
+    /// coloured; the entries by device, each with its box, colour, and the
+    /// value of each run under the pointer; then the axes.
+    pub fn tray(&mut self, ui: &mut Ui, runs: &[ChartRun], theme: &Theme) {
         let colors = theme.color.chart.series();
+        let drawn = self.drawn(runs);
+        let prepared = self.prepare(&drawn);
+        if runs.len() > 1 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Line up");
+                ui.radio_value(&mut self.line_up, LineUpBy::Step, "By step");
+                ui.radio_value(&mut self.line_up, LineUpBy::Time, "By time");
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Colour");
+                ui.radio_value(&mut self.colour, ColourBy::Run, "By run");
+                ui.radio_value(&mut self.colour, ColourBy::Entry, "By entry");
+            });
+            ui.add_space(theme.space.s);
+        }
+        let by_entry = drawn.len() == 1 || self.colour == ColourBy::Entry;
         match self.pointer {
-            Some(t) => ui.label(format!("At {t:.2} s")),
+            Some(x) if prepared.line_up.is_some() && drawn.len() > 1 => {
+                ui.label(format!("At {x:.2} s on the line-up"))
+            }
+            Some(x) => ui.label(format!("At {x:.2} s")),
             None => ui.weak("Point at the chart to read its values."),
         };
         ui.add_space(theme.space.s);
+        let swatch = |ui: &mut Ui, color: egui::Color32| {
+            let (rect, _) = ui.allocate_exact_size(
+                Vec2::new(theme.size.icon, theme.size.chart_line * 2.0),
+                egui::Sense::hover(),
+            );
+            ui.painter().rect_filled(rect, theme.radius.none, color);
+        };
+        let reading = |r: usize, e: &Entry, x: f64| {
+            let s = e.series[r].and_then(|k| prepared.lines[r].get(k))?;
+            let unit = e.unit.as_deref().unwrap_or("");
+            let text = match s.value_at(x) {
+                Some(v) => format!("{} {unit}", number(v)).trim_end().to_owned(),
+                None if s.in_gap(x) => "no rows".to_owned(),
+                None => "—".to_owned(),
+            };
+            Some(text)
+        };
         let mut devices: Vec<&str> = Vec::new();
-        for s in &data.series {
-            if !devices.contains(&s.device.as_str()) {
-                devices.push(&s.device);
+        for e in &prepared.entries {
+            if !devices.contains(&e.device.as_str()) {
+                devices.push(&e.device);
             }
         }
         for device in devices {
             ui.label(RichText::new(device).strong());
-            for (c, s) in data
-                .series
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| s.device == device)
-            {
+            for e in prepared.entries.iter().filter(|e| e.device == device) {
                 ui.horizontal_wrapped(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(
-                        Vec2::new(theme.size.icon, theme.size.chart_line * 2.0),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter()
-                        .rect_filled(rect, theme.radius.none, colors[c % colors.len()]);
-                    let mut on = self.shown(s);
-                    if ui.add(Checkbox::new(&mut on, &s.title)).changed() {
+                    if by_entry {
+                        swatch(ui, colors[e.index % colors.len()]);
+                    }
+                    let mut on = self.shown(e);
+                    if ui.add(Checkbox::new(&mut on, &e.title)).changed() {
                         if on {
-                            self.hidden.remove(&s.name);
+                            self.hidden.remove(&e.name);
                         } else {
-                            self.hidden.insert(s.name.clone());
+                            self.hidden.insert(e.name.clone());
                         }
                     }
-                    if let Some(t) = self.pointer {
-                        let value = s.value_at(t).map_or("—".into(), number);
-                        let unit = s.unit.as_deref().unwrap_or("");
-                        ui.label(format!("{value} {unit}").trim_end().to_owned());
+                    if drawn.len() == 1
+                        && let Some(x) = self.pointer
+                        && let Some(text) = reading(0, e, x)
+                    {
+                        ui.label(text);
                     }
                 });
+                if drawn.len() > 1 {
+                    let has: Vec<usize> = (0..drawn.len())
+                        .filter(|r| e.series[*r].is_some())
+                        .collect();
+                    if has.len() < drawn.len() {
+                        let numbers: Vec<String> = has
+                            .iter()
+                            .map(|r| (drawn[*r].number + 1).to_string())
+                            .collect();
+                        ui.weak(format!("Only in run {}", numbers.join(", ")));
+                    }
+                    if let Some(x) = self.pointer {
+                        ui.horizontal_wrapped(|ui| {
+                            for r in has {
+                                if let Some(text) = reading(r, e, x) {
+                                    swatch(ui, colors[drawn[r].number % colors.len()]);
+                                    ui.label(text);
+                                }
+                            }
+                        });
+                    }
+                }
             }
         }
         ui.add_space(theme.space.m);
@@ -351,7 +645,7 @@ impl ChartView {
             field(ui, &mut self.x.min, "Time minimum", manual);
             field(ui, &mut self.x.max, "Time maximum", manual);
         });
-        for unit in data.units(|s| self.shown(s)) {
+        for unit in prepared.units(|e| self.shown(e)) {
             let name = unit.clone().unwrap_or_else(|| "no unit".into());
             let pane = self.pane(&unit);
             ui.add_space(theme.space.s);
@@ -398,26 +692,43 @@ impl ChartView {
     }
 }
 
-/// What is named above the chart, in time order: each named step from
-/// the second on, the start of each time Held, and each retry; with the
-/// colour of its text.
-fn marks(data: &ChartData, theme: &Theme) -> Vec<(f64, String, egui::Color32)> {
-    let mut marks: Vec<(f64, String, egui::Color32)> = data
-        .parts
-        .iter()
-        .skip(1)
-        .filter_map(|p| Some((p.start, p.name.clone()?, theme.color.text.secondary)))
-        .chain(
-            data.held
+/// What is named above the chart, in X order, with the colour of its
+/// text: lined up, each named part of the line-up; else, with one run,
+/// its named steps; with one run, the start of each time Held and each
+/// retry.
+fn marks(
+    line_up: Option<&LineUp>,
+    one: Option<&ChartData>,
+    theme: &Theme,
+) -> Vec<(f64, String, egui::Color32)> {
+    let text = theme.color.text.secondary;
+    let mut marks: Vec<(f64, String, egui::Color32)> = match (line_up, one) {
+        (Some(l), _) => l
+            .slots
+            .iter()
+            .filter_map(|s| Some((s.start, s.name.clone()?, text)))
+            .collect(),
+        (None, Some(run)) => run
+            .parts
+            .iter()
+            .filter_map(|p| Some((p.start, p.name.clone()?, text)))
+            .collect(),
+        (None, None) => Vec::new(),
+    };
+    if let Some(run) = one {
+        marks.extend(
+            run.held
                 .iter()
-                .map(|(a, _)| (*a, "Held".to_owned(), theme.color.text.secondary)),
-        )
-        .chain(
-            data.retries
-                .iter()
-                .map(|(t, n)| (*t, format!("Retry {n}"), theme.color.warning.text)),
-        )
-        .collect();
+                .map(|(a, _)| (x_of(run, line_up, *a), "Held".to_owned(), text)),
+        );
+        marks.extend(run.retries.iter().map(|(t, n)| {
+            (
+                x_of(run, line_up, *t),
+                format!("Retry {n}"),
+                theme.color.warning.text,
+            )
+        }));
+    }
     marks.sort_by(|a, b| a.0.total_cmp(&b.0));
     marks
 }
@@ -520,6 +831,73 @@ pub fn number(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn series(name: &str, unit: &str) -> Series {
+        Series {
+            name: name.into(),
+            title: name.into(),
+            unit: Some(unit.into()),
+            device: name.split('.').next().unwrap_or_default().into(),
+            setpoint: false,
+            segments: vec![vec![[0.0, 1.0], [1.0, 2.0]]],
+        }
+    }
+
+    fn run(id: &str, number: usize, series: Vec<Series>) -> ChartRun {
+        ChartRun {
+            id: id.into(),
+            number,
+            data: Arc::new(ChartData {
+                series,
+                parts: Vec::new(),
+                held: Vec::new(),
+                retries: Vec::new(),
+                end: 1.0,
+                gaps: 0,
+                recipe: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn the_entries_of_several_runs_and_which_runs_have_each() {
+        let runs = [
+            run(
+                "a",
+                0,
+                vec![series("mfc.flow", "sccm"), series("g.p", "Torr")],
+            ),
+            run("b", 1, vec![series("g.p", "Torr"), series("rf.fwd", "W")]),
+        ];
+        let mut view = ChartView::default();
+        let entries = view.entries(&runs);
+        let got: Vec<(&str, usize, Vec<Option<usize>>)> = entries
+            .iter()
+            .map(|e| (e.name.as_str(), e.index, e.series.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("mfc.flow", 0, vec![Some(0), None]),
+                ("g.p", 1, vec![Some(1), Some(0)]),
+                ("rf.fwd", 2, vec![None, Some(1)]),
+            ]
+        );
+        let drawn = view.drawn(&runs);
+        let p = view.prepare(&drawn);
+        assert_eq!(
+            p.units(|_| true),
+            ["sccm", "Torr", "W"].map(|u| Some(u.to_owned()))
+        );
+        assert_eq!(p.units(|e| e.unit.as_deref() != Some("sccm")).len(), 2);
+        // The same runs and line-up: the same lines, not made again.
+        assert!(Arc::ptr_eq(&p, &view.prepare(&drawn)));
+        // A run hidden is not drawn, and its entries go with it.
+        view.hidden_runs.insert("a".into());
+        let entries = view.entries(&runs);
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|e| e.series == [Some(e.index)]));
+    }
 
     #[test]
     fn labels_that_would_overlap_go_to_another_row() {

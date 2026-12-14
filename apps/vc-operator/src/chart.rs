@@ -2,10 +2,14 @@
 //! (Goal 12, D138): each entry's line, broken where rows are missing or a
 //! value is not valid; the steps; the time Held; the retries; and a line
 //! cut down to the minimum and maximum of each pixel column, so an hour
-//! of rows at 10 ms draws as fast as a minute.
+//! of rows at 10 ms draws as fast as a minute. With several runs: lining
+//! them up by step, and the recipe values that are not the same in all.
 
+use std::collections::BTreeMap;
+
+use serde_json::Value;
 use vc_api::process_data::{FLAG_ON_HOLD, NO_STEP, RowStatus};
-use vc_gateway::run_file::RunFile;
+use vc_gateway::run_file::{RecipeHeader, RunFile};
 
 /// One entry of the log shape as lines to draw.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +38,17 @@ impl Series {
             seg.get(n.checked_sub(1)?).map(|p| p[1])
         })
     }
+
+    /// Whether `t` falls between two of the line's segments: rows are
+    /// missing there, or have no valid value.
+    pub fn in_gap(&self, t: f64) -> bool {
+        let first = self.segments.first().and_then(|s| s.first());
+        let last = self.segments.last().and_then(|s| s.last());
+        match (first, last) {
+            (Some(a), Some(b)) => t >= a[0] && t <= b[0] && self.value_at(t).is_none(),
+            _ => false,
+        }
+    }
 }
 
 /// A part of the run with one step: before the steps, a step, or after.
@@ -60,6 +75,8 @@ pub struct ChartData {
     pub end: f64,
     /// Rows missing in the file: lost, or a gap longer than the period.
     pub gaps: usize,
+    /// The recipe the run started on, with every value it used.
+    pub recipe: Option<RecipeHeader>,
 }
 
 impl ChartData {
@@ -162,20 +179,254 @@ impl ChartData {
             retries,
             end,
             gaps: gap.iter().filter(|g| **g).count(),
+            recipe: h.recipe.clone(),
         }
     }
+}
 
-    /// The units of `shown` series, in the order of their first entry:
-    /// a pane each. `None` is a pane of values with no unit.
-    pub fn units(&self, shown: impl Fn(&Series) -> bool) -> Vec<Option<String>> {
-        let mut out: Vec<Option<String>> = Vec::new();
-        for s in self.series.iter().filter(|s| shown(s)) {
-            if !out.contains(&s.unit) {
-                out.push(s.unit.clone());
+/// Which part of a run a part is, to line runs up by: the part before
+/// the steps, step `n` (and which time the run entered it, should it come
+/// back to a step), or the part after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PartKey {
+    Before,
+    Step(u8, u16),
+    After(u16),
+}
+
+impl ChartData {
+    /// The key of each of [`ChartData::parts`].
+    pub fn part_keys(&self) -> Vec<PartKey> {
+        let mut seen: BTreeMap<PartKey, u16> = BTreeMap::new();
+        let mut stepped = false;
+        self.parts
+            .iter()
+            .map(|p| {
+                let base = match p.step {
+                    None if !stepped => return PartKey::Before,
+                    None => PartKey::After(0),
+                    Some(n) => {
+                        stepped = true;
+                        PartKey::Step(n, 0)
+                    }
+                };
+                let k = seen.entry(base).or_insert(0);
+                let key = match base {
+                    PartKey::Step(n, _) => PartKey::Step(n, *k),
+                    _ => PartKey::After(*k),
+                };
+                *k += 1;
+                key
+            })
+            .collect()
+    }
+}
+
+/// One part of the line-up: where it starts on the X axis and how wide
+/// it is, the widest of the runs' parts with its key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slot {
+    pub key: PartKey,
+    pub start: f64,
+    pub width: f64,
+    /// The step's name, from the first run with the step.
+    pub name: Option<String>,
+}
+
+/// Runs lined up by step (D138): each part starts at the same X in every
+/// run, and is as wide as the longest of them; step `n` of one run is
+/// over step `n` of another, whatever the recipe.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LineUp {
+    pub slots: Vec<Slot>,
+}
+
+impl LineUp {
+    pub fn by_step<'a>(runs: impl IntoIterator<Item = &'a ChartData>) -> Self {
+        let mut widest: BTreeMap<PartKey, (f64, Option<String>)> = BTreeMap::new();
+        for run in runs {
+            for (part, key) in run.parts.iter().zip(run.part_keys()) {
+                let slot = widest.entry(key).or_insert((0.0, None));
+                slot.0 = slot.0.max(part.end - part.start);
+                if slot.1.is_none() {
+                    slot.1.clone_from(&part.name);
+                }
             }
         }
-        out
+        let mut start = 0.0;
+        let slots = widest
+            .into_iter()
+            .map(|(key, (width, name))| {
+                let slot = Slot {
+                    key,
+                    start,
+                    width,
+                    name,
+                };
+                start += width;
+                slot
+            })
+            .collect();
+        Self { slots }
     }
+
+    fn start(&self, key: PartKey) -> f64 {
+        self.slots
+            .iter()
+            .find(|s| s.key == key)
+            .map_or(0.0, |s| s.start)
+    }
+
+    /// How much to add to the times of each of `run`'s parts.
+    fn shifts(&self, run: &ChartData) -> Vec<f64> {
+        run.parts
+            .iter()
+            .zip(run.part_keys())
+            .map(|(part, key)| self.start(key) - part.start)
+            .collect()
+    }
+}
+
+/// `run`'s lines on the X axis of `line_up`, or on its own time with
+/// none. Lined up, a line also breaks where a part ends, as the next part
+/// may start later than it ended.
+pub fn lined_up(run: &ChartData, line_up: Option<&LineUp>) -> Vec<Series> {
+    let Some(line_up) = line_up else {
+        return run.series.clone();
+    };
+    let shifts = line_up.shifts(run);
+    let starts: Vec<f64> = run.parts.iter().map(|p| p.start).collect();
+    // The part a time is in: the last that starts at or before it.
+    let part_of = |t: f64| starts.partition_point(|s| *s <= t).saturating_sub(1);
+    run.series
+        .iter()
+        .map(|s| {
+            let mut segments = Vec::new();
+            for seg in &s.segments {
+                let mut current: Vec<[f64; 2]> = Vec::new();
+                let mut part = None;
+                for p in seg {
+                    let k = part_of(p[0]);
+                    if part.is_some_and(|q| q != k) && !current.is_empty() {
+                        segments.push(std::mem::take(&mut current));
+                    }
+                    part = Some(k);
+                    let shift = shifts.get(k).copied().unwrap_or(0.0);
+                    current.push([p[0] + shift, p[1]]);
+                }
+                if !current.is_empty() {
+                    segments.push(current);
+                }
+            }
+            Series {
+                segments,
+                ..s.clone()
+            }
+        })
+        .collect()
+}
+
+/// `t` seconds into `run` on the X axis of `line_up`.
+pub fn x_of(run: &ChartData, line_up: Option<&LineUp>, t: f64) -> f64 {
+    let Some(line_up) = line_up else {
+        return t;
+    };
+    let k = run
+        .parts
+        .partition_point(|p| p.start <= t)
+        .saturating_sub(1);
+    t + line_up.shifts(run).get(k).copied().unwrap_or(0.0)
+}
+
+/// A recipe value that is not the same in every run (D140).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Difference {
+    /// `Recipe`, `Run`, or the step: `Step 2 · Descum`.
+    pub place: String,
+    pub param: String,
+    /// One per run, as written; `—` where the run has none.
+    pub values: Vec<String>,
+}
+
+/// The recipe values not the same in all of `runs`, each run's recipe
+/// from its header, an asked value as the run used it: by the recipe's
+/// name, the run values, then each step by number. Empty when they are
+/// the same throughout. Steps are matched by number, as on the chart.
+pub fn differences(runs: &[Option<&RecipeHeader>]) -> Vec<Difference> {
+    // Every value of each run, by (place order, place, param).
+    type Key = (usize, String, String);
+    let values: Vec<BTreeMap<Key, String>> = runs.iter().map(|r| recipe_values(*r)).collect();
+    let mut keys: Vec<&Key> = values.iter().flat_map(BTreeMap::keys).collect();
+    keys.sort();
+    keys.dedup();
+    keys.into_iter()
+        .filter_map(|key| {
+            let row: Vec<String> = values
+                .iter()
+                .map(|v| v.get(key).cloned().unwrap_or_else(|| "—".into()))
+                .collect();
+            row.iter().any(|v| *v != row[0]).then(|| Difference {
+                place: key.1.clone(),
+                param: key.2.clone(),
+                values: row,
+            })
+        })
+        .collect()
+}
+
+fn recipe_values(recipe: Option<&RecipeHeader>) -> BTreeMap<(usize, String, String), String> {
+    let mut out = BTreeMap::new();
+    let Some(r) = recipe else {
+        return out;
+    };
+    // A whole number as a recipe has it, `300`, not as a float, `300.0`.
+    let text = |v: &Value| match v {
+        Value::Null => "—".to_owned(),
+        Value::String(s) => s.clone(),
+        Value::Number(n) => match n.as_f64() {
+            Some(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", f as i64),
+            _ => n.to_string(),
+        },
+        other => other.to_string(),
+    };
+    out.insert((0, "Recipe".into(), "name".into()), r.name.clone());
+    if let Some(run) = r.values.get("run").and_then(Value::as_object) {
+        for (param, v) in run {
+            out.insert((1, "Run".into(), param.clone()), text(v));
+        }
+    }
+    let steps = r.values.get("steps").and_then(Value::as_array);
+    let step_place = |i: usize| {
+        let name = steps
+            .and_then(|s| s.get(i))
+            .and_then(|s| s.get("name"))
+            .and_then(Value::as_str);
+        match name {
+            Some(n) => format!("Step {} · {n}", i + 1),
+            None => format!("Step {}", i + 1),
+        }
+    };
+    for (i, step) in steps.into_iter().flatten().enumerate() {
+        for (param, v) in step.as_object().into_iter().flatten() {
+            if param != "name" {
+                out.insert((2 + i, step_place(i), param.clone()), text(v));
+            }
+        }
+    }
+    // An asked cell has its default, or null, in the values; the run used
+    // the value asked.
+    for a in r.asked.as_array().into_iter().flatten() {
+        let (Some(param), Some(v)) = (a.get("param").and_then(Value::as_str), a.get("value"))
+        else {
+            continue;
+        };
+        let place = match a.get("step").and_then(Value::as_u64) {
+            Some(i) => (2 + i as usize, step_place(i as usize)),
+            None => (1, "Run".into()),
+        };
+        out.insert((place.0, place.1, param.to_owned()), text(v));
+    }
+    out
 }
 
 /// `points`, sorted by time, cut to what `columns` pixel columns from `x0`
@@ -341,20 +592,142 @@ mod tests {
         assert_eq!(d.series[1].value_at(2.0), None, "in the gap");
         assert_eq!(d.series[2].value_at(0.25), None, "no value");
         assert_eq!(d.series[1].value_at(5.0), None, "after the end");
+        assert!(d.series[1].in_gap(2.0) && !d.series[1].in_gap(5.0));
+        assert!(!d.series[1].in_gap(0.25));
+    }
+
+    /// A run with a part before the steps of `before` ms, then each of
+    /// `steps` ms, then one row after; a row every 100 ms, the value its
+    /// time in seconds.
+    fn timed(before: u32, steps: &[u32]) -> ChartData {
+        let mut rows = Vec::new();
+        let mut t = 0;
+        let mut add = |step: u8, len: u32| {
+            for _ in 0..len / 100 {
+                rows.push(row(t, step, RowStatus::Running, 0, &[t as f32 / 1000.0]));
+                t += 100;
+            }
+        };
+        add(NO_STEP, before);
+        for (i, len) in steps.iter().enumerate() {
+            add(i as u8, *len);
+        }
+        add(NO_STEP, 100);
+        ChartData::from_file(&RunFile {
+            header: header(&[("g.p", Some("Torr"), "pressure")]),
+            rows,
+            footer: None,
+        })
     }
 
     #[test]
-    fn a_pane_per_unit_of_what_is_shown() {
-        let d = ChartData::from_file(&run());
+    fn runs_line_up_by_step_each_part_as_wide_as_its_longest() {
+        // A waits 1 s and has a 2 s first step; B waits 3 s and has a
+        // 1 s first step and a second step A does not have.
+        let a = timed(1000, &[2000, 500]);
+        let b = timed(3000, &[1000, 500, 400]);
         assert_eq!(
-            d.units(|_| true),
-            [Some("sccm".to_owned()), Some("mTorr".to_owned())]
+            a.part_keys(),
+            [
+                PartKey::Before,
+                PartKey::Step(0, 0),
+                PartKey::Step(1, 0),
+                PartKey::After(0)
+            ]
         );
+        let line_up = LineUp::by_step([&a, &b]);
+        // To the millisecond: the widths are sums of tenths.
+        let ms = |x: f64| (x * 1000.0).round() as i64;
+        let slots: Vec<(PartKey, i64, i64)> = line_up
+            .slots
+            .iter()
+            .map(|s| (s.key, ms(s.start), ms(s.width)))
+            .collect();
         assert_eq!(
-            d.units(|s| s.unit.as_deref() != Some("sccm")),
-            [Some("mTorr".to_owned())]
+            slots,
+            [
+                (PartKey::Before, 0, 3000),
+                (PartKey::Step(0, 0), 3000, 2000),
+                (PartKey::Step(1, 0), 5000, 500),
+                (PartKey::Step(2, 0), 5500, 400),
+                (PartKey::After(0), 5900, 0),
+            ]
         );
-        assert!(d.units(|_| false).is_empty());
+        assert_eq!(line_up.slots[1].name.as_deref(), Some("Purge"));
+        // Step 1 starts at 3 s for both: A's at 1 s moves by 2 s, B's
+        // stays; A's line stops where its part ends and starts again.
+        assert_eq!(x_of(&a, Some(&line_up), 1.0), 3.0);
+        assert_eq!(x_of(&b, Some(&line_up), 3.0), 3.0);
+        assert_eq!(x_of(&a, None, 1.0), 1.0);
+        let lined = lined_up(&a, Some(&line_up));
+        let first: Vec<f64> = lined[0].segments.iter().map(|s| s[0][0]).collect();
+        assert_eq!(first.len(), 4, "a segment per part");
+        assert_eq!(ms(first[1]), 3000);
+        assert_eq!(lined[0].value_at(3.0), Some(1.0), "A at 1 s");
+        assert_eq!(lined_up(&a, None), a.series);
+    }
+
+    fn recipe(name: &str, values: serde_json::Value, asked: serde_json::Value) -> RecipeHeader {
+        RecipeHeader {
+            name: name.into(),
+            hash: "h".into(),
+            values,
+            asked,
+        }
+    }
+
+    #[test]
+    fn the_recipe_values_that_differ_by_step_and_parameter() {
+        use serde_json::json;
+        let a = recipe(
+            "descum",
+            json!({"run": {"base": 0.001}, "steps": [
+                {"name": "Purge", "flow": 20, "time": 30},
+                {"name": "Descum", "power": 300, "time": null}]}),
+            json!([{"step": 1, "param": "time", "value": 60, "from": "operator"}]),
+        );
+        let b = recipe(
+            "descum",
+            json!({"run": {"base": 0.001}, "steps": [
+                {"name": "Purge", "flow": 20, "time": 30},
+                {"name": "Descum", "power": 280.0, "time": null}]}),
+            json!([{"step": 1, "param": "time", "value": 60, "from": "default"}]),
+        );
+        assert!(differences(&[Some(&a), Some(&a)]).is_empty(), "the same");
+        assert!(differences(&[Some(&a), Some(&b)]).len() == 1);
+        let d = &differences(&[Some(&a), Some(&b)])[0];
+        assert_eq!(
+            (d.place.as_str(), d.param.as_str(), d.values.clone()),
+            ("Step 2 · Descum", "power", vec!["300".into(), "280".into()])
+        );
+        // The time asked differs; a run with no recipe has none.
+        let c = recipe(
+            "descum",
+            a.values.clone(),
+            json!([{"step": 1, "param": "time", "value": 90, "from": "operator"}]),
+        );
+        let d = differences(&[Some(&a), Some(&c), None]);
+        let rows: Vec<(&str, &str, Vec<&str>)> = d
+            .iter()
+            .map(|d| {
+                (
+                    d.place.as_str(),
+                    d.param.as_str(),
+                    d.values.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Recipe", "name", vec!["descum", "descum", "—"]),
+                ("Run", "base", vec!["0.001", "0.001", "—"]),
+                ("Step 1 · Purge", "flow", vec!["20", "20", "—"]),
+                ("Step 1 · Purge", "time", vec!["30", "30", "—"]),
+                ("Step 2 · Descum", "power", vec!["300", "300", "—"]),
+                ("Step 2 · Descum", "time", vec!["60", "90", "—"]),
+            ]
+        );
     }
 
     #[test]
