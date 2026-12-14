@@ -291,11 +291,23 @@ fn the_behavior_the_task_runs_carries_the_log_in_cycles() {
         ]
     );
     assert_eq!((spec.period(), spec.held_period()), (2, 500));
-    // The demo's own behaviors record nothing yet (step 12.12).
+    // The demo's own (step 12.12): `chamber.process` records its 11
+    // readings and `chamber.pump_down` the gauge, every 100 ms, and 1 s
+    // while Held; nothing else records.
     let demo = load(DEMO_BEHAVIORS[1].1, None).unwrap_or_else(|e| panic!("{e}"));
     for owner in &demo.owners {
         for b in &owner.behaviors {
-            assert_eq!(b.behavior().log, None, "{}.{}", owner.name, b.name);
+            let log = b.behavior().log;
+            let name = format!("{}.{}", owner.name, b.name);
+            match name.as_str() {
+                "chamber.process" | "chamber.pump_down" => {
+                    let spec = log.unwrap_or_else(|| panic!("{name} records"));
+                    let n = if name == "chamber.process" { 11 } else { 1 };
+                    assert_eq!(spec.entries().len(), n, "{name}");
+                    assert_eq!(spec.held_period(), 10 * spec.period(), "{name}");
+                }
+                _ => assert_eq!(log, None, "{name}"),
+            }
         }
     }
 }

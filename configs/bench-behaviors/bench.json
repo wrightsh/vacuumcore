@@ -100,6 +100,14 @@
     {
       "name": "recipe",
       "title": "Recipe, repeating",
+      "log": {
+        "period_ms": 100,
+        "entries": [
+          { "variable": "mfc1.setpoint", "title": "Flow setpoint" },
+          { "variable": "mfc1.flow", "title": "Flow" },
+          { "variable": "g1.pressure", "title": "Pressure" }
+        ]
+      },
       "recipe": {
         "step": [
           { "name": "flow", "title": "Flow", "type": "float", "unit": "sccm",

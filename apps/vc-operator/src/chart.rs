@@ -5,7 +5,7 @@
 //! of rows at 10 ms draws as fast as a minute. With several runs: lining
 //! them up by step, and the recipe values that are not the same in all.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 use vc_api::process_data::{FLAG_ON_HOLD, NO_STEP, RowStatus};
@@ -195,6 +195,11 @@ pub enum PartKey {
 }
 
 impl ChartData {
+    /// Whether the run went through any step.
+    pub fn has_steps(&self) -> bool {
+        self.parts.iter().any(|p| p.step.is_some())
+    }
+
     /// The key of each of [`ChartData::parts`].
     pub fn part_keys(&self) -> Vec<PartKey> {
         let mut seen: BTreeMap<PartKey, u16> = BTreeMap::new();
@@ -235,7 +240,10 @@ pub struct Slot {
 
 /// Runs lined up by step (D138): each part starts at the same X in every
 /// run, and is as wide as the longest of them; step `n` of one run is
-/// over step `n` of another, whatever the recipe.
+/// over step `n` of another, whatever the recipe. The parts are in the
+/// order the runs went through them, so a repeating behavior's steps
+/// come round again in turn. A run with no steps takes no part: it is
+/// drawn on its own time from 0 (Q8).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineUp {
     pub slots: Vec<Slot>,
@@ -243,9 +251,20 @@ pub struct LineUp {
 
 impl LineUp {
     pub fn by_step<'a>(runs: impl IntoIterator<Item = &'a ChartData>) -> Self {
-        let mut widest: BTreeMap<PartKey, (f64, Option<String>)> = BTreeMap::new();
-        for run in runs {
+        let mut widest: HashMap<PartKey, (f64, Option<String>)> = HashMap::new();
+        // Each run's parts in its order; a part no run before had goes
+        // after the part the run was in before it.
+        let mut order: Vec<PartKey> = Vec::new();
+        for run in runs.into_iter().filter(|r| r.has_steps()) {
+            let mut at = 0;
             for (part, key) in run.parts.iter().zip(run.part_keys()) {
+                match order.iter().position(|k| *k == key) {
+                    Some(i) => at = i + 1,
+                    None => {
+                        order.insert(at, key);
+                        at += 1;
+                    }
+                }
                 let slot = widest.entry(key).or_insert((0.0, None));
                 slot.0 = slot.0.max(part.end - part.start);
                 if slot.1.is_none() {
@@ -254,9 +273,10 @@ impl LineUp {
             }
         }
         let mut start = 0.0;
-        let slots = widest
+        let slots = order
             .into_iter()
-            .map(|(key, (width, name))| {
+            .map(|key| {
+                let (width, name) = widest.remove(&key).unwrap_or((0.0, None));
                 let slot = Slot {
                     key,
                     start,
@@ -279,6 +299,9 @@ impl LineUp {
 
     /// How much to add to the times of each of `run`'s parts.
     fn shifts(&self, run: &ChartData) -> Vec<f64> {
+        if !run.has_steps() {
+            return vec![0.0; run.parts.len()];
+        }
         run.parts
             .iter()
             .zip(run.part_keys())
@@ -291,7 +314,7 @@ impl LineUp {
 /// none. Lined up, a line also breaks where a part ends, as the next part
 /// may start later than it ended.
 pub fn lined_up(run: &ChartData, line_up: Option<&LineUp>) -> Vec<Series> {
-    let Some(line_up) = line_up else {
+    let Some(line_up) = line_up.filter(|_| run.has_steps()) else {
         return run.series.clone();
     };
     let shifts = line_up.shifts(run);
@@ -665,6 +688,70 @@ mod tests {
         assert_eq!(ms(first[1]), 3000);
         assert_eq!(lined[0].value_at(3.0), Some(1.0), "A at 1 s");
         assert_eq!(lined_up(&a, None), a.series);
+    }
+
+    /// A run of a repeating behavior: each of `steps` in turn, `times`
+    /// times over, with a row outside the steps between rounds.
+    fn repeating(steps: &[u32], times: usize) -> ChartData {
+        let mut rows = Vec::new();
+        let mut t = 0;
+        let mut add = |step: u8, len: u32| {
+            for _ in 0..len.div_ceil(100) {
+                rows.push(row(t, step, RowStatus::Running, 0, &[t as f32 / 1000.0]));
+                t += 100;
+            }
+        };
+        for round in 0..times {
+            if round > 0 {
+                add(NO_STEP, 100);
+            }
+            for (i, len) in steps.iter().enumerate() {
+                add(i as u8, *len);
+            }
+        }
+        ChartData::from_file(&RunFile {
+            header: header(&[("g.p", Some("Torr"), "pressure")]),
+            rows,
+            footer: None,
+        })
+    }
+
+    #[test]
+    fn a_repeating_behavior_lines_up_in_the_order_it_ran() {
+        let a = repeating(&[500, 300], 2);
+        let line_up = LineUp::by_step([&a]);
+        let keys: Vec<PartKey> = line_up.slots.iter().map(|s| s.key).collect();
+        assert_eq!(
+            keys,
+            [
+                PartKey::Step(0, 0),
+                PartKey::Step(1, 0),
+                PartKey::After(0),
+                PartKey::Step(0, 1),
+                PartKey::Step(1, 1),
+            ]
+        );
+        // One run lined up by step is on its own time.
+        for t in [0.0, 0.6, 0.85, 1.0] {
+            assert!((x_of(&a, Some(&line_up), t) - t).abs() < 1e-9, "{t}");
+        }
+        // A run with fewer rounds fits in between.
+        let b = repeating(&[500, 300], 1);
+        let both = LineUp::by_step([&b, &a]);
+        assert_eq!(both.slots.iter().map(|s| s.key).collect::<Vec<_>>(), keys);
+    }
+
+    #[test]
+    fn a_run_with_no_steps_is_on_its_own_time_and_sets_no_width() {
+        // A pump-down: 5 s with no step.
+        let pump = timed(5000, &[]);
+        assert!(!pump.has_steps());
+        let descum = timed(1000, &[2000]);
+        let line_up = LineUp::by_step([&pump, &descum]);
+        let alone = LineUp::by_step([&descum]);
+        assert_eq!(line_up, alone, "the pump-down takes no part");
+        assert_eq!(x_of(&pump, Some(&line_up), 4.0), 4.0);
+        assert_eq!(lined_up(&pump, Some(&line_up)), pump.series);
     }
 
     fn recipe(name: &str, values: serde_json::Value, asked: serde_json::Value) -> RecipeHeader {

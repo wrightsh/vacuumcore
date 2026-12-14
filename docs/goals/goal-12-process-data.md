@@ -100,6 +100,30 @@ compress a finished file and still read every old one. Step 12.12
 measures what a general compressor would save on real bench files, for
 that later decision.
 
+Measured in step 12.12 (2026-12-14) on the bench, on the real bus:
+five runs of `recipe` with `flow_steps`, 58 minutes in all, three
+entries (the MFC's setpoint and flow, the gauge `g1`) every 100 ms,
+1.07 MB raw, about 1.1 MB an hour. Each file compressed on its own, as
+a later release would compress a finished one:
+
+| Method | Ratio | Least, most | Speed |
+|---|---|---|---|
+| gzip -6 | 7.2 | 6.7, 7.4 | 32 MB/s |
+| gzip -9 | 7.4 | 7.1, 7.6 | 2 MB/s |
+| zstd -3 | 7.0 | 6.5, 7.2 | (process start) |
+| zstd -19 | 9.5 | 8.6, 9.9 | (process start) |
+| xz -6 | 12.4 | 11.0, 13.4 | 0.8 MB/s |
+
+zstd was run as a program per file, so its speed here is mostly the
+program starting. These are an upper bound: the bench's MFC is wired
+back on itself, so the flow is exactly the setpoint and steps between
+three values, and the gauge reads a constant 1e-4 mbar. A chamber's
+readbacks have noise in their low bits and will compress less. Even so,
+a plain gzip at its default level takes a file to about a seventh, so
+compressing finished files is worth a later release's time; nothing in
+the format has to change for it (`encoding`). An hour of an 11-entry
+demo descum shape is about 2 MB raw.
+
 ### Folders
 
 ```
@@ -738,9 +762,29 @@ short typed field, which the run list's dates take too). The first
   order with their titles, the period, and the behavior's name; the
   helper adds the MFCs' readings `argon_oxygen` commands, and Remove
   and Undo.
-- [ ] **12.12 The demo tool,** and a measurement: a general compressor
+- [x] **12.12 The demo tool,** and a measurement: a general compressor
   over a day of bench run files, written into "Delta compression"
   above.
+  *Result (2026-12-14):* the demo tool's `process` logs its 11
+  readings, each titled, and `pump_down` the chamber gauge, at 100 ms
+  and 1 s while Held; the bench's `recipe` logs the MFC's setpoint and
+  flow and the gauge. With 11 readings the log shape filled a
+  behavior's properties and pushed the selected node's fields off
+  screen, so it is now under a heading, closed at first, that counts
+  its readings. The measurement is above, on an hour of bench runs
+  rather than a day: the files are alike from one hour to the next,
+  and the spread over five files is small. From those runs, the chart
+  was fixed (D138): `egui_plot` drew a dense line as a band that
+  overshot where a value stepped, showing spikes the data did not have;
+  an edge was drawn at the row with no step a repeating behavior
+  writes between rounds, a second mark 10 ms before each first step;
+  lined up by step, the parts were sorted by step number, so one
+  repeating run showed every Low first; and a run with no steps pushed
+  the other runs' steps along (Q8, now closed). Added: a "Step marks"
+  box in the tray, at most three rows of step names, and Ctrl-drag to
+  move along time. Tests: the config test for the demo's log shapes;
+  in `chart.rs`, a repeating run lined up in the order it ran and a
+  run with no steps on its own time; in `chart_view.rs`, the edges.
 - [ ] **12.13 Documents:** architecture (the planned section becomes
   what was built), AGENTS.md (a section "Process data"), the
   add-device skill (a kind's readings can be logged),

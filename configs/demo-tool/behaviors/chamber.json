@@ -7,6 +7,10 @@
       "name": "pump_down",
       "title": "Pump down",
       "interruptible": false,
+      "log": {
+        "period_ms": 100,
+        "entries": [ { "variable": "g_chamber.pressure", "title": "Chamber pressure" } ]
+      },
       "root": {
         "kind": "sequence",
         "children": [
@@ -139,6 +143,22 @@
     {
       "name": "process",
       "title": "Run process",
+      "log": {
+        "period_ms": 100,
+        "entries": [
+          { "variable": "mfc_ar.setpoint", "title": "Ar setpoint" },
+          { "variable": "mfc_ar.flow", "title": "Ar flow" },
+          { "variable": "mfc_o2.setpoint", "title": "O2 setpoint" },
+          { "variable": "mfc_o2.flow", "title": "O2 flow" },
+          { "variable": "apc.setpoint", "title": "Pressure setpoint" },
+          { "variable": "apc.pressure", "title": "Pressure" },
+          { "variable": "apc.position", "title": "Valve position" },
+          { "variable": "rf.setpoint", "title": "RF setpoint" },
+          { "variable": "rf.forward", "title": "RF forward" },
+          { "variable": "rf.reflected", "title": "RF reflected" },
+          { "variable": "g_chamber.pressure", "title": "Chamber pressure" }
+        ]
+      },
       "recipe": {
         "max_steps": 20,
         "run": [

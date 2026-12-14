@@ -4306,6 +4306,8 @@ mod tests {
         button(&h, "Edit").click();
         steps(&mut h, 3);
         h.get_by_label("Editing argon_oxygen");
+        h.get_by_label("Log shape: none").click();
+        steps(&mut h, 3);
         button(&h, "Add a log shape").click();
         steps(&mut h, 3);
         // It commands the gas valves and both MFCs: the MFCs' readings,
@@ -4330,6 +4332,7 @@ mod tests {
                 "mfc_o2.flow"
             ]
         );
+        h.get_by_label("Log shape: 4 readings");
         // All in: nothing left for it to add.
         assert!(is_disabled(&button(
             &h,
@@ -4360,7 +4363,10 @@ mod tests {
         button(&h, "Add Command").click();
         steps(&mut h, 3);
 
-        // A log shape starts empty, which is a problem to fix.
+        // Closed at first, under a heading that counts its readings. A
+        // log shape starts empty, which is a problem to fix.
+        h.get_by_label("Log shape: none").click();
+        steps(&mut h, 3);
         h.get_by_label("Nothing is recorded while it runs.");
         button(&h, "Add a log shape").click();
         steps(&mut h, 3);
@@ -4380,6 +4386,7 @@ mod tests {
             steps(&mut h, 3);
         }
         h.get_by_label("Readings, 2 of at most 64");
+        h.get_by_label("Log shape: 2 readings");
         // A reading in the log is not offered again; another system's
         // devices are never offered.
         h.get_by_role_and_label(egui::Role::ComboBox, "Reading to add")

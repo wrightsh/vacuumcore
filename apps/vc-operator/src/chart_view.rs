@@ -195,6 +195,11 @@ pub struct ChartView {
     pub line_up: LineUpBy,
     pub colour: ColourBy,
     pub x: AxisSetting,
+    /// The steps' edges and names drawn.
+    pub step_marks: bool,
+    /// A drag pans time rather than zooming to a box: the command key
+    /// was held as it began.
+    panning: bool,
     /// By unit (`None` for values with no unit).
     pub panes: HashMap<Option<String>, PaneSetting>,
     /// Where the pointer is on the X axis.
@@ -213,6 +218,8 @@ impl Default for ChartView {
             line_up: LineUpBy::default(),
             colour: ColourBy::default(),
             x: AxisSetting::automatic(),
+            step_marks: true,
+            panning: false,
             panes: HashMap::new(),
             pointer: None,
             label_rows: 1,
@@ -284,14 +291,14 @@ impl ChartView {
         let line_up = prepared.line_up.as_ref();
         let gap = theme.space.s;
         // The steps' edges; with one run, the time Held and the retries.
+        // A step starts, or the steps end; not where a repeating behavior
+        // was between two steps for a row.
         let edges: Vec<f64> = match (line_up, one) {
-            (Some(l), _) => l.slots.iter().map(|s| s.start).collect(),
-            (None, Some(run)) => run.parts.iter().map(|p| p.start).collect(),
+            _ if !self.step_marks => Vec::new(),
+            (Some(l), _) => edges(l.slots.iter().map(|s| (s.start, s.name.is_some()))),
+            (None, Some(run)) => edges(run.parts.iter().map(|p| (p.start, p.step.is_some()))),
             (None, None) => Vec::new(),
-        }
-        .into_iter()
-        .filter(|x| *x > 0.0)
-        .collect();
+        };
         let held: Vec<(f64, f64)> = one
             .map(|run| {
                 run.held
@@ -309,7 +316,7 @@ impl ChartView {
             })
             .unwrap_or_default();
         // Their names, in a strip above the panes where they crowd no line.
-        let marks = marks(line_up, one, theme);
+        let marks = marks(line_up, one, self.step_marks, theme);
         let row = ui.text_style_height(&egui::TextStyle::Body);
         let strip = (!marks.is_empty()).then(|| {
             let size = Vec2::new(
@@ -326,6 +333,14 @@ impl ChartView {
             .max(theme.size.chart_pane);
         let group = ui.make_persistent_id("process data chart");
         let x_range = self.x.range();
+        // A drag with the command key held pans time; one without zooms to
+        // the box dragged. Which it is holds until the button is let go.
+        ui.input(|i| {
+            if i.pointer.any_pressed() || !i.pointer.any_down() {
+                self.panning = i.modifiers.command;
+            }
+        });
+        let panning = self.panning;
         let mut pointer = None;
         let mut first_pane = None;
         ScrollArea::vertical()
@@ -364,10 +379,10 @@ impl ChartView {
                         .height(height)
                         .link_axis(group, [true, false])
                         .link_cursor(group, [true, false])
-                        .allow_drag(false)
+                        .allow_drag([panning, false])
                         .allow_scroll(false)
                         .allow_zoom(false)
-                        .allow_boxed_zoom(true)
+                        .allow_boxed_zoom(!panning)
                         .boxed_zoom_pointer_button(PointerButton::Primary)
                         .allow_double_click_reset(true)
                         .show_axes([last, true])
@@ -454,7 +469,12 @@ impl ChartView {
                                             .id((run.id.as_str(), e.name.as_str(), k))
                                             .color(color)
                                             .width(theme.size.chart_line)
-                                            .allow_hover(false);
+                                            .allow_hover(false)
+                                            // Already cut to each column's
+                                            // extremes; egui_plot's own band
+                                            // for a dense line overshoots
+                                            // where the value steps.
+                                            .allow_band(false);
                                     if e.setpoint {
                                         line = line.style(LineStyle::dashed_loose());
                                     }
@@ -506,8 +526,12 @@ impl ChartView {
             strip.y_range(),
         ));
         let font = egui::TextStyle::Body.resolve(ui.style());
+        // Only the marks in view take a row.
+        let bounds = transform.bounds();
+        let (x0, x1) = (bounds.min()[0], bounds.max()[0]);
         let placed: Vec<_> = marks
             .iter()
+            .filter(|(t, _, _)| (x0..=x1).contains(t))
             .map(|(t, text, color)| {
                 let x = transform.position_from_point_x(*t) + theme.space.xs;
                 (
@@ -518,11 +542,16 @@ impl ChartView {
             .collect();
         let spans: Vec<(f32, f32)> = placed.iter().map(|(x, g)| (*x, g.size().x)).collect();
         let rows = label_rows(&spans, theme.space.s);
+        // A label that needs a further row is left out: zoomed in, there
+        // is room for it.
         for ((x, galley), r) in placed.into_iter().zip(&rows) {
+            if *r >= MAX_LABEL_ROWS {
+                continue;
+            }
             let pos = egui::pos2(x, strip.top() + row * *r as f32);
             painter.galley(pos, galley, theme.color.text.secondary);
         }
-        let needed = rows.iter().max().map_or(1, |r| r + 1);
+        let needed = rows.iter().max().map_or(1, |r| r + 1).min(MAX_LABEL_ROWS);
         if needed != self.label_rows {
             self.label_rows = needed;
             ui.ctx().request_repaint();
@@ -547,8 +576,9 @@ impl ChartView {
                 ui.radio_value(&mut self.colour, ColourBy::Run, "By run");
                 ui.radio_value(&mut self.colour, ColourBy::Entry, "By entry");
             });
-            ui.add_space(theme.space.s);
         }
+        ui.checkbox(&mut self.step_marks, "Step marks");
+        ui.add_space(theme.space.s);
         let by_entry = drawn.len() == 1 || self.colour == ColourBy::Entry;
         match self.pointer {
             Some(x) if prepared.line_up.is_some() && drawn.len() > 1 => {
@@ -688,7 +718,9 @@ impl ChartView {
                 "Give a time minimum below the maximum.",
             );
         }
-        ui.weak("Drag to zoom, scroll to zoom time, double-click for the whole run.");
+        ui.weak(
+            "Drag to zoom, Ctrl-drag to move along time, scroll to zoom time, double-click for the whole run.",
+        );
     }
 }
 
@@ -699,10 +731,12 @@ impl ChartView {
 fn marks(
     line_up: Option<&LineUp>,
     one: Option<&ChartData>,
+    steps: bool,
     theme: &Theme,
 ) -> Vec<(f64, String, egui::Color32)> {
     let text = theme.color.text.secondary;
     let mut marks: Vec<(f64, String, egui::Color32)> = match (line_up, one) {
+        _ if !steps => Vec::new(),
         (Some(l), _) => l
             .slots
             .iter()
@@ -731,6 +765,26 @@ fn marks(
     }
     marks.sort_by(|a, b| a.0.total_cmp(&b.0));
     marks
+}
+
+/// The most rows of labels above the chart.
+const MAX_LABEL_ROWS: usize = 3;
+
+/// Where to draw the steps' edges, from each part's start and whether it
+/// is a step, in time order: at each step's start but the first part's,
+/// and at the start of the part after the last step. A part outside the
+/// steps between two steps (a repeating behavior starting again) has none.
+fn edges(parts: impl Iterator<Item = (f64, bool)>) -> Vec<f64> {
+    let parts: Vec<(f64, bool)> = parts.collect();
+    let last = parts.len().saturating_sub(1);
+    let stepped = parts.iter().position(|(_, step)| *step);
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(i, (_, step))| *step || (*i == last && stepped.is_some_and(|f| f < *i)))
+        .map(|(_, (x, _))| *x)
+        .filter(|x| *x > 0.0)
+        .collect()
 }
 
 /// The row of each label, given its left edge and width in time order:
@@ -831,6 +885,23 @@ pub fn number(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edges_skip_the_row_between_two_steps_of_a_repeating_behavior() {
+        // Before, Low, High, a row with no step, Low, after.
+        let parts = [
+            (0.0, false),
+            (1.0, true),
+            (2.5, true),
+            (4.0, false),
+            (4.01, true),
+            (5.5, false),
+        ];
+        assert_eq!(edges(parts.into_iter()), vec![1.0, 2.5, 4.01, 5.5]);
+        // A run with no steps has no edges; one ended in a step none after.
+        assert!(edges([(0.0, false)].into_iter()).is_empty());
+        assert_eq!(edges([(0.0, true), (1.0, true)].into_iter()), vec![1.0]);
+    }
 
     fn series(name: &str, unit: &str) -> Series {
         Series {

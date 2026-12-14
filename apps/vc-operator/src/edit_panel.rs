@@ -322,9 +322,22 @@ fn behavior_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choi
 /// period while Held, and the readings recorded, each with a title. Only
 /// a system's behavior has one: a log records its own system's devices.
 /// What is wrong with it is the draft's problem, shown above.
+/// Closed at first, under a heading that says how many readings it has,
+/// so a long one does not push the node's fields down.
 fn log_shape(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices) {
     ui.add_space(ui.spacing().item_spacing.y);
-    ui.label(RichText::new("Log shape").strong());
+    let summary = match &draft.content().behavior.log {
+        None => "Log shape: none".to_owned(),
+        Some(l) if l.entries.len() == 1 => "Log shape: 1 reading".to_owned(),
+        Some(l) => format!("Log shape: {} readings", l.entries.len()),
+    };
+    egui::CollapsingHeader::new(RichText::new(summary).strong())
+        .id_salt("log shape")
+        .default_open(false)
+        .show(ui, |ui| log_shape_body(ui, theme, draft, choices));
+}
+
+fn log_shape_body(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices) {
     let Some(log) = draft.content().behavior.log.clone() else {
         ui.weak("Nothing is recorded while it runs.");
         if ui.button("Add a log shape").clicked() {
