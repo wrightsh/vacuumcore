@@ -11,6 +11,8 @@ mod app;
 mod asked;
 mod behaviors;
 mod canvas;
+mod chart;
+mod chart_view;
 mod datalog;
 mod edit_panel;
 mod editor;

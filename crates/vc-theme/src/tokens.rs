@@ -154,6 +154,47 @@ pub struct Table {
     pub stripe: Color32,
 }
 
+/// The process data chart (Goal 12, D138, D139): twelve series colours,
+/// one per run or per entry. Each line also has its name in the tray and
+/// under the pointer, so a series does not rest on colour alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Chart {
+    pub series_1: Color32,
+    pub series_2: Color32,
+    pub series_3: Color32,
+    pub series_4: Color32,
+    pub series_5: Color32,
+    pub series_6: Color32,
+    pub series_7: Color32,
+    pub series_8: Color32,
+    pub series_9: Color32,
+    pub series_10: Color32,
+    pub series_11: Color32,
+    pub series_12: Color32,
+    /// The shading of the time a run was Held, under its lines.
+    pub held: Color32,
+}
+
+impl Chart {
+    /// The series colours in order.
+    pub fn series(&self) -> [Color32; 12] {
+        [
+            self.series_1,
+            self.series_2,
+            self.series_3,
+            self.series_4,
+            self.series_5,
+            self.series_6,
+            self.series_7,
+            self.series_8,
+            self.series_9,
+            self.series_10,
+            self.series_11,
+            self.series_12,
+        ]
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Colors {
     pub panel: Panel,
@@ -171,6 +212,7 @@ pub struct Colors {
     pub behavior: Behavior,
     pub recipe: Recipe,
     pub table: Table,
+    pub chart: Chart,
 }
 
 /// Spacing, in egui points.
@@ -223,6 +265,19 @@ pub struct Size {
     /// The edit panel on the right of the Run tab in edit mode: fixed, so
     /// the canvas never changes size during an edit (D113).
     pub run_panel_width: f32,
+    /// The run list on the left of Datalog's Process data (Goal 12).
+    pub run_list_width: f32,
+    /// The chart's tray, on the right of Process data.
+    pub chart_tray_width: f32,
+    /// The least height of one pane of the chart.
+    pub chart_pane: f32,
+    /// The width of a chart's lines.
+    pub chart_line: f32,
+    /// The width of a pane's Y axis, the same in every pane so their time
+    /// axes line up.
+    pub chart_axis: f32,
+    /// A short typed field: a date, or an axis's end.
+    pub field: f32,
     pub border_width: f32,
     pub focus_width: f32,
 }
@@ -338,6 +393,19 @@ colors! {
     "recipe.ask" => recipe.ask,
     "recipe.running" => recipe.running,
     "table.stripe" => table.stripe,
+    "chart.series_1" => chart.series_1,
+    "chart.series_2" => chart.series_2,
+    "chart.series_3" => chart.series_3,
+    "chart.series_4" => chart.series_4,
+    "chart.series_5" => chart.series_5,
+    "chart.series_6" => chart.series_6,
+    "chart.series_7" => chart.series_7,
+    "chart.series_8" => chart.series_8,
+    "chart.series_9" => chart.series_9,
+    "chart.series_10" => chart.series_10,
+    "chart.series_11" => chart.series_11,
+    "chart.series_12" => chart.series_12,
+    "chart.held" => chart.held,
 }
 
 macro_rules! metrics {
@@ -390,6 +458,12 @@ metrics! {
     "size.run_cell" => size.run_cell,
     "size.run_anchor" => size.run_anchor,
     "size.run_panel_width" => size.run_panel_width,
+    "size.run_list_width" => size.run_list_width,
+    "size.chart_tray_width" => size.chart_tray_width,
+    "size.chart_pane" => size.chart_pane,
+    "size.chart_line" => size.chart_line,
+    "size.chart_axis" => size.chart_axis,
+    "size.field" => size.field,
     "size.border_width" => size.border_width,
     "size.focus_width" => size.focus_width,
     "font.small" => font.small,
@@ -405,7 +479,7 @@ impl Theme {
     /// `control.text` on the control backgrounds, and `log.denied`, the
     /// three `interlock` colours, and the four behavior statuses on each
     /// `panel` token, all of which must reach
-    /// 4.5:1. `text.disabled` is exempt by convention. Built-in themes have
+    /// 4.5:1; and the chart's series on `panel.sunken`, 3:1. `text.disabled` is exempt by convention. Built-in themes have
     /// none; a user theme that has some still loads, with these as warnings.
     pub fn contrast_warnings(&self) -> Vec<String> {
         use crate::contrast_ratio;
@@ -477,6 +551,17 @@ impl Theme {
             ("text.secondary", c.text.secondary),
         ] {
             check(fg_name, fg, "table.stripe", c.table.stripe);
+        }
+        // A chart's lines are graphics, not text: 3:1 on the plot's
+        // background, which is `panel.sunken`.
+        for (n, fg) in c.chart.series().into_iter().enumerate() {
+            let ratio = contrast_ratio(fg, c.panel.sunken);
+            if ratio < 3.0 {
+                out.push(format!(
+                    "contrast {ratio:.1}:1 of `chart.series_{}` on `panel.sunken` is below 3:1",
+                    n + 1
+                ));
+            }
         }
         out
     }

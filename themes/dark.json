@@ -98,6 +98,21 @@
     },
     "table": {
       "stripe": "#343940"
+    },
+    "chart": {
+      "series_1": "#4e9cf5",
+      "series_2": "#f28e2b",
+      "series_3": "#59c97a",
+      "series_4": "#ef6b6b",
+      "series_5": "#b48cf2",
+      "series_6": "#e8c547",
+      "series_7": "#4fd1c5",
+      "series_8": "#f58ac9",
+      "series_9": "#a3c76d",
+      "series_10": "#c9a27e",
+      "series_11": "#8fb3ff",
+      "series_12": "#d0d4d9",
+      "held": "#e8c5472e"
     }
   },
   "space": {
@@ -130,6 +145,12 @@
     "run_cell": 24,
     "run_anchor": 16,
     "run_panel_width": 300,
+    "run_list_width": 620,
+    "chart_tray_width": 320,
+    "chart_pane": 140,
+    "chart_line": 1.5,
+    "chart_axis": 56,
+    "field": 96,
     "border_width": 1,
     "focus_width": 2
   },

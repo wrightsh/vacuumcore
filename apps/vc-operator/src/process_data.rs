@@ -8,6 +8,7 @@
 //! It is read again when the dates change, every few seconds while the
 //! subtab shows, when a run ends, and on Refresh.
 
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use chrono::{Days, Local, NaiveDate};
@@ -18,6 +19,9 @@ use vc_api::process_data::{RunEnd, RunFilter, RunSummary};
 use vc_gateway::Gateway;
 use vc_gateway::runs::Runs;
 use vc_theme::Theme;
+
+use crate::chart::ChartData;
+use crate::chart_view::ChartView;
 
 /// At most this many runs are selected at once (D138).
 pub const MAX_SELECTED: usize = 12;
@@ -57,6 +61,23 @@ pub struct ProcessData {
     selected: Vec<RunSummary>,
     /// Why the last selection was refused.
     pub refused: Option<String>,
+    /// What the chart shows and how its axes are set.
+    pub view: ChartView,
+    /// The run drawn: its id, how it had ended when read, and what was
+    /// read.
+    charted: Option<Charted>,
+    chart_loading: Option<ChartLoading>,
+}
+
+/// A run being read for the chart: its id, how it had ended, and where
+/// what is read arrives.
+type ChartLoading = (String, RunEnd, Receiver<Result<ChartData, String>>);
+
+/// A run read for the chart.
+struct Charted {
+    id: String,
+    end: RunEnd,
+    data: Result<Arc<ChartData>, String>,
 }
 
 impl Default for ProcessData {
@@ -82,6 +103,9 @@ impl ProcessData {
             loading: None,
             selected: Vec::new(),
             refused: None,
+            view: ChartView::default(),
+            charted: None,
+            chart_loading: None,
         }
     }
 
@@ -209,6 +233,74 @@ impl ProcessData {
         self.loading.is_some() && self.listed.is_none()
     }
 
+    /// The data of the run drawn, once read.
+    #[cfg(test)]
+    pub fn chart_data(&self) -> Option<&ChartData> {
+        match &self.charted {
+            Some(Charted { data: Ok(d), .. }) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// Read the run to draw, the first selected, if it is not the one
+    /// read, has ended since, or `again`.
+    fn chart_if_due(&mut self, runs: Runs, again: bool) {
+        let Some(want) = self.selected.first() else {
+            self.charted = None;
+            self.chart_loading = None;
+            return;
+        };
+        let (id, end) = (want.id.clone(), want.end);
+        let read = self
+            .charted
+            .as_ref()
+            .is_some_and(|c| c.id == id && c.end == end);
+        let reading = self
+            .chart_loading
+            .as_ref()
+            .is_some_and(|(i, e, _)| *i == id && *e == end);
+        if (read || reading) && !again {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let run = id.clone();
+        let spawned = std::thread::Builder::new()
+            .name("vc-run-read".into())
+            .spawn(move || {
+                let data = runs
+                    .read(&run)
+                    .map(|file| ChartData::from_file(&file))
+                    .map_err(|e| e.to_string());
+                let _ = tx.send(data);
+            });
+        if spawned.is_ok() {
+            self.chart_loading = Some((id, end, rx));
+        }
+    }
+
+    fn poll_chart(&mut self) {
+        let Some((id, end, rx)) = self.chart_loading.take() else {
+            return;
+        };
+        match rx.try_recv() {
+            Err(TryRecvError::Empty) => self.chart_loading = Some((id, end, rx)),
+            Err(TryRecvError::Disconnected) => {
+                self.charted = Some(Charted {
+                    id,
+                    end,
+                    data: Err("the read failed".into()),
+                });
+            }
+            Ok(data) => {
+                self.charted = Some(Charted {
+                    id,
+                    end,
+                    data: data.map(Arc::new),
+                });
+            }
+        }
+    }
+
     /// Draw the subtab.
     pub fn show(&mut self, ui: &mut Ui, gateway: &Gateway, theme: &Theme) {
         self.poll();
@@ -220,23 +312,76 @@ impl ProcessData {
         let mut refresh = false;
         egui::Panel::left("process data runs")
             .resizable(true)
-            .default_size(620.0)
-            .min_size(420.0)
+            .default_size(theme.size.run_list_width)
+            .min_size(theme.size.tray_width)
             .show(ui, |ui| {
                 refresh = self.filter_bar(ui, theme);
                 ui.add_space(theme.space.s);
                 self.list(ui, theme);
             });
         self.list_if_due(gateway, now, refresh);
-        if self.loading.is_some() {
+        if let Some(runs) = gateway.runs() {
+            self.chart_if_due(runs, refresh);
+        }
+        self.poll_chart();
+        if self.loading.is_some() || self.chart_loading.is_some() {
             ui.ctx().request_repaint();
         } else {
             // A finished run or a new day is picked up without input.
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(LIST_EVERY_S));
         }
-        ui.add_space(theme.space.s);
-        self.selection(ui, theme);
+        if self.selected.is_empty() {
+            ui.label("Select runs in the list to chart them.");
+            return;
+        }
+        let data = match &self.charted {
+            Some(c) if self.selected.first().is_some_and(|s| s.id == c.id) => Some(&c.data),
+            _ => None,
+        }
+        .cloned();
+        egui::Panel::right("process data tray")
+            .resizable(true)
+            .default_size(theme.size.chart_tray_width)
+            .min_size(theme.size.tray_width)
+            .show(ui, |ui| {
+                ScrollArea::both()
+                    .auto_shrink(false)
+                    .id_salt("process data tray")
+                    .show(ui, |ui| {
+                        self.selection(ui, theme);
+                        if let Some(Ok(data)) = &data {
+                            ui.separator();
+                            self.view.tray(ui, data, theme);
+                        }
+                    });
+            });
+        // The tray may have cleared the selection.
+        let Some(first) = self.selected.first().cloned() else {
+            ui.label("Select runs in the list to chart them.");
+            return;
+        };
+        ui.label(RichText::new(run_label(&first)).strong());
+        if self.selected.len() > 1 {
+            ui.weak("The first selected run is drawn.");
+        }
+        match &data {
+            None => {
+                ui.label("Reading the run…");
+            }
+            Some(Err(e)) => {
+                ui.colored_label(theme.color.error.text, format!("Cannot read it: {e}"));
+            }
+            Some(Ok(data)) => {
+                if data.gaps > 0 || first.lost_rows > 0 {
+                    ui.colored_label(
+                        theme.color.warning.text,
+                        "Rows are missing where a line breaks.",
+                    );
+                }
+                self.view.chart(ui, data, theme);
+            }
+        }
     }
 
     /// The filters; returns whether Refresh was clicked.
@@ -316,10 +461,10 @@ impl ProcessData {
 
                 ui.label("Dates");
                 ui.horizontal(|ui| {
-                    ui.add(TextEdit::singleline(&mut self.from).desired_width(96.0))
+                    ui.add(TextEdit::singleline(&mut self.from).desired_width(theme.size.field))
                         .widget_info(|| WidgetInfo::labeled(egui::Role::TextInput, true, "From"));
                     ui.label("to");
-                    ui.add(TextEdit::singleline(&mut self.to).desired_width(96.0))
+                    ui.add(TextEdit::singleline(&mut self.to).desired_width(theme.size.field))
                         .widget_info(|| WidgetInfo::labeled(egui::Role::TextInput, true, "To"));
                 });
                 ui.end_row();
@@ -340,7 +485,7 @@ impl ProcessData {
                 ui.add(
                     TextEdit::singleline(&mut self.filter.text)
                         .hint_text("a name, recipe, or user")
-                        .desired_width(220.0),
+                        .desired_width(theme.size.field * 2.0),
                 )
                 .widget_info(|| WidgetInfo::labeled(egui::Role::TextInput, true, "Text to find"));
                 ui.end_row();
@@ -380,7 +525,8 @@ impl ProcessData {
             "", "Started", "Behavior", "Recipe", "Duration", "Ended", "Retries",
         ];
         let mut toggled: Option<(RunSummary, bool)> = None;
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        // Both ways, so the panel can be narrower than the list.
+        ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             Grid::new("process data runs")
                 .num_columns(titles.len())
                 .striped(true)
@@ -459,10 +605,6 @@ impl ProcessData {
 
     /// The selected runs, each with a way to clear it.
     fn selection(&mut self, ui: &mut Ui, theme: &Theme) {
-        if self.selected.is_empty() {
-            ui.label("Select runs in the list to chart them.");
-            return;
-        }
         ui.horizontal(|ui| {
             ui.label(RichText::new("Selected runs").strong());
             if ui.add(Button::new("Clear all")).clicked() {
@@ -472,35 +614,31 @@ impl ProcessData {
         });
         ui.add_space(theme.space.s);
         let mut clear = None;
-        ScrollArea::vertical()
-            .id_salt("selected runs")
-            .show(ui, |ui| {
-                for run in self.selected() {
-                    ui.horizontal(|ui| {
-                        let label = format!("Clear {}", run_label(run));
-                        let button = ui.add(Button::new("Clear"));
-                        button
-                            .widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &label));
-                        if button.clicked() {
-                            clear = Some(run.id.clone());
-                        }
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(run_label(run)).strong());
-                            ui.label(details(run));
-                            if let Some(cause) = &run.cause {
-                                ui.label(cause);
-                            }
-                            if run.lost_rows > 0 {
-                                ui.colored_label(
-                                    theme.color.warning.text,
-                                    format!("{} rows lost", run.lost_rows),
-                                );
-                            }
-                        });
-                    });
-                    ui.add_space(theme.space.s);
+        for run in self.selected() {
+            ui.horizontal(|ui| {
+                let label = format!("Clear {}", run_label(run));
+                let button = ui.add(Button::new("Clear"));
+                button.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &label));
+                if button.clicked() {
+                    clear = Some(run.id.clone());
                 }
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(run_label(run)).strong());
+                    ui.label(details(run));
+                    if let Some(cause) = &run.cause {
+                        ui.label(cause);
+                    }
+                    if run.lost_rows > 0 {
+                        ui.colored_label(
+                            theme.color.warning.text,
+                            format!("{} rows lost", run.lost_rows),
+                        );
+                    }
+                });
             });
+            ui.add_space(theme.space.s);
+        }
+
         if let Some(id) = clear {
             self.unselect(&id);
         }
