@@ -2199,6 +2199,14 @@ reason; a colour per entry with one run and per run with several, with
 a switch; setpoints dashed; each pane's Y axis linear or logarithmic;
 step edges drawn, and the time Held shaded. A line is drawn from the
 minimum and maximum of each pixel column.
+Step 12.9: a gap where rows are missing is a break, not a straight
+span: a span draws values that were never measured, and a break reads
+at a glance; under the pointer, the tray says "no rows" in a gap. Lined
+up by step, a run's line also breaks where its part ends, so a run that
+finished a step sooner than the longest stops there. The time Held and
+the retries are drawn only with one run shown, as several runs' would
+cover the chart; with several lined up by time, no step edges are
+drawn, as each run's are elsewhere.
 
 **D139 (2026-12-13) — The chart is drawn with `egui_plot` (Goal 12).**
 A new dependency, at the release that goes with the workspace's egui.
@@ -2232,3 +2240,9 @@ empty; the export is logged with the folder it wrote to.
   machine is still open.
 - **Q6 — Distributed clocks.** Not needed for simple digital terminals.
   Revisit when a terminal that needs DC appears.
+- **Q8 — Lining up a run with no steps (Goal 12).** Lined up by step
+  (D138), a run with no steps, such as a pump-down, is one part before
+  the steps; its whole length sets that part's width, so every other
+  run's steps start after it. Found by the user in step 12.9 with a
+  pump-down and a descum selected. Proposed: such a run sets no part's
+  width and is drawn on its own seconds from 0. Held for later.

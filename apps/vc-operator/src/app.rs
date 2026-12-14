@@ -3048,14 +3048,33 @@ mod tests {
     /// run file's own functions: 30 s at 100 ms, Purge then Descum, Held
     /// from 15 s to 17 s, then a retry; the gauge with no value for a
     /// second; and rows lost from 25 s to 26 s.
+    /// Whether `text` was painted in the last frame where it can be seen:
+    /// within its clip.
+    fn painted(h: &Harness<'_, OperatorApp>, text: &str) -> bool {
+        h.output().shapes.iter().any(|c| match &c.shape {
+            egui::Shape::Text(t) => {
+                t.galley.text() == text && c.clip_rect.contains_rect(t.visual_bounding_rect())
+            }
+            _ => false,
+        })
+    }
+
     fn descum_dir(name: &str) -> (PathBuf, String) {
+        descum_runs(name, &[(9, 10_000, 300.0, true)])
+    }
+
+    /// A folder of descum runs, each `(hour, purge ms, RF W, rows lost)`:
+    /// the purge to the purge's end, then the descum to 30 s; Held from 15
+    /// to 17 s then a retry; the gauge without a value from 5 to 6 s; if
+    /// rows are lost, from 25 to 26 s. Returns the folder and the first
+    /// run's id.
+    fn descum_runs(name: &str, runs: &[(u32, u32, f32, bool)]) -> (PathBuf, String) {
         use vc_api::process_data::{NO_STEP, Row, RowStatus};
         use vc_gateway::run_file::{self, Column, Footer, Header, Started};
         let dir =
             std::env::temp_dir().join(format!("vc-operator-descum-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let today = chrono::Local::now().date_naive();
-        let id = format!("{}-090000-chamber-process", today.format("%Y%m%d"));
         let month = dir
             .join("chamber")
             .join(today.format("%Y").to_string())
@@ -3068,93 +3087,101 @@ mod tests {
             device: device.into(),
             reading: reading.into(),
         };
-        let header = Header {
-            run: id.clone(),
-            system: "chamber".into(),
-            behavior: "process".into(),
-            behavior_title: Some("Run process".into()),
-            started: Started {
-                local: format!("{today}T09:00:00.000-05:00"),
-                cycle: 1,
-            },
-            user: Some("operator".into()),
-            level: Some("operator".into()),
-            tool_run: None,
-            recipe: Some(run_file::RecipeHeader {
-                name: "descum".into(),
-                hash: "h".into(),
-                values: serde_json::json!({"run": {}, "steps": []}),
-                asked: serde_json::json!([]),
-            }),
-            steps: vec!["Purge".into(), "Descum".into()],
-            period_ms: 100,
-            held_period_ms: 1000,
-            cycle_ms: 10,
-            columns: vec![
-                column("mfc_o2", "setpoint", "O2 setpoint", "sccm"),
-                column("mfc_o2", "flow", "O2 flow", "sccm"),
-                column("g_chamber", "pressure", "Chamber pressure", "mTorr"),
-                column("rf", "forward", "RF forward", "W"),
-            ],
-            encoding: "raw".into(),
-            row_bytes: run_file::row_bytes(4),
-            version: "test".into(),
-        };
-        let mut bytes = run_file::header_bytes(&header);
-        let mut rows = 0;
-        let mut t = 0;
-        while t <= 30_000 {
-            let held = (15_000..17_000).contains(&t);
-            let lost = (25_000..26_000).contains(&t);
-            let step = match t {
-                0 => NO_STEP,
-                1..10_000 => 0,
-                10_000..30_000 => 1,
-                _ => NO_STEP,
+        let mut index = String::new();
+        let mut first = None;
+        for (hour, purge, power, loses) in runs.iter().copied() {
+            let id = format!("{}-{hour:02}0000-chamber-process", today.format("%Y%m%d"));
+            first.get_or_insert_with(|| id.clone());
+            let header = Header {
+                run: id.clone(),
+                system: "chamber".into(),
+                behavior: "process".into(),
+                behavior_title: Some("Run process".into()),
+                started: Started {
+                    local: format!("{today}T{hour:02}:00:00.000-05:00"),
+                    cycle: 1,
+                },
+                user: Some("operator".into()),
+                level: Some("operator".into()),
+                tool_run: None,
+                recipe: Some(run_file::RecipeHeader {
+                    name: "descum".into(),
+                    hash: "h".into(),
+                    values: serde_json::json!({"run": {}, "steps": [
+                    {"name": "Purge", "time": purge / 1000},
+                    {"name": "Descum", "power": power}]}),
+                    asked: serde_json::json!([]),
+                }),
+                steps: vec!["Purge".into(), "Descum".into()],
+                period_ms: 100,
+                held_period_ms: 1000,
+                cycle_ms: 10,
+                columns: vec![
+                    column("mfc_o2", "setpoint", "O2 setpoint", "sccm"),
+                    column("mfc_o2", "flow", "O2 flow", "sccm"),
+                    column("g_chamber", "pressure", "Chamber pressure", "mTorr"),
+                    column("rf", "forward", "RF forward", "W"),
+                ],
+                encoding: "raw".into(),
+                row_bytes: run_file::row_bytes(4),
+                version: "test".into(),
             };
-            if !lost {
-                let mut row = Row::new(0, vc_api::behavior::BehaviorId(0), 1);
-                row.t_ms = t;
-                row.counted_ms = t;
-                row.step = step;
-                row.status = if held {
-                    RowStatus::Held
-                } else {
-                    RowStatus::Running
+            let mut bytes = run_file::header_bytes(&header);
+            let mut rows = 0;
+            let mut t = 0;
+            while t <= 30_000 {
+                let held = (15_000..17_000).contains(&t);
+                let lost = loses && (25_000..26_000).contains(&t);
+                let step = match t {
+                    0 => NO_STEP,
+                    t if t < purge => 0,
+                    t if t < 30_000 => 1,
+                    _ => NO_STEP,
                 };
-                row.retries = u8::from(t >= 17_000);
-                let s = f64::from(t) / 1000.0;
-                let pressure =
-                    (!(5_000..6_000).contains(&t)).then(|| (760_000.0 * (-s).exp() + 20.0) as f32);
-                let flow = (50.0 * (1.0 - (-s).exp())) as f32;
-                let rf = if step == 1 { 300.0 } else { 0.0 };
-                for v in [Some(50.0), Some(flow), pressure, Some(rf)] {
-                    row.push(v);
+                if !lost {
+                    let mut row = Row::new(0, vc_api::behavior::BehaviorId(0), 1);
+                    row.t_ms = t;
+                    row.counted_ms = t;
+                    row.step = step;
+                    row.status = if held {
+                        RowStatus::Held
+                    } else {
+                        RowStatus::Running
+                    };
+                    row.retries = u8::from(t >= 17_000);
+                    let s = f64::from(t) / 1000.0;
+                    let pressure = (!(5_000..6_000).contains(&t))
+                        .then(|| (760_000.0 * (-s).exp() + 20.0) as f32);
+                    let flow = (50.0 * (1.0 - (-s).exp())) as f32;
+                    let rf = if step == 1 { power } else { 0.0 };
+                    for v in [Some(50.0), Some(flow), pressure, Some(rf)] {
+                        row.push(v);
+                    }
+                    run_file::push_row(&mut bytes, &row);
+                    rows += 1;
                 }
-                run_file::push_row(&mut bytes, &row);
-                rows += 1;
+                t += if held { 1000 } else { 100 };
             }
-            t += if held { 1000 } else { 100 };
+            let footer = Footer {
+                ended: format!("{today}T{hour:02}:00:30.000-05:00"),
+                outcome: "succeeded".into(),
+                cause: None,
+                retries: 1,
+                rows,
+                lost_rows: if loses { 10 } else { 0 },
+                duration_ms: 30_000,
+                steps: Vec::new(),
+            };
+            bytes.extend(run_file::footer_bytes(&footer));
+            std::fs::write(month.join(format!("{id}.vcrun")), bytes).unwrap();
+            index += &format!(
+                "{}\n{}\n",
+                run_file::index_start(&header),
+                run_file::index_end(&footer, &id)
+            );
         }
-        let footer = Footer {
-            ended: format!("{today}T09:00:30.000-05:00"),
-            outcome: "succeeded".into(),
-            cause: None,
-            retries: 1,
-            rows,
-            lost_rows: 10,
-            duration_ms: 30_000,
-            steps: Vec::new(),
-        };
-        bytes.extend(run_file::footer_bytes(&footer));
-        std::fs::write(month.join(format!("{id}.vcrun")), bytes).unwrap();
-        let index = format!(
-            "{}\n{}\n",
-            run_file::index_start(&header),
-            run_file::index_end(&footer, &id)
-        );
         std::fs::write(month.join(run_file::INDEX), index).unwrap();
-        (dir, id)
+        (dir, first.unwrap())
     }
 
     #[test]
@@ -3196,6 +3223,10 @@ mod tests {
         let before = top(&h);
         steps(&mut h, 30);
         assert_eq!(top(&h), before);
+        // The names above the chart can be seen.
+        for name in ["Descum", "Held", "Retry 1"] {
+            assert!(painted(&h, name), "{name} is not seen");
+        }
         // The tray: a box per entry under its device, the axes.
         for device in ["mfc_o2", "g_chamber", "rf"] {
             h.get_by_label(device);
@@ -3253,6 +3284,125 @@ mod tests {
             h.query_by_label("Give a time minimum below the maximum.")
                 .is_none()
         );
+        drop(h);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn process_data_charts_several_runs_lined_up_with_what_differs() {
+        // Two descum runs: the second purges 4 s longer at less RF power.
+        // The second loses no rows.
+        let (dir, _) = descum_runs(
+            "several",
+            &[(9, 10_000, 300.0, true), (10, 14_000, 280.0, false)],
+        );
+        let mut a = demo_app(vc_config::DEMO_DEVICES);
+        a.gateway
+            .set_recorder(vc_gateway::Recorder::start(&dir).unwrap());
+        let mut h = harness(a);
+        // Short, so the panes at their least height need more than the
+        // space above the table.
+        h.set_size(egui::Vec2::new(1200.0, 700.0));
+        settle(&mut h, all_closed);
+        button(&h, "Datalog").click();
+        steps(&mut h, 2);
+        button(&h, "Process data").click();
+        settle(&mut h, |a| a.datalog.process.runs().len() == 2);
+        let today = chrono::Local::now().date_naive();
+        let label = |hour: u32| format!("{today} {hour:02}:00:00 Run process · descum");
+        for hour in [9, 10] {
+            h.get_by_role_and_label(egui::Role::CheckBox, &label(hour))
+                .click();
+            steps(&mut h, 2);
+        }
+        settle(&mut h, |a| a.datalog.process.chart_runs().len() == 2);
+        steps(&mut h, 2);
+        h.get_by_label("2 runs");
+        h.get_by_label("Chart of W: RF forward");
+        assert!(painted(&h, "Descum"), "the step's name is not seen");
+
+        // By step, the descum starts at the same X in both: after the
+        // longer purge, 14 s in.
+        let line_up = h
+            .state()
+            .datalog
+            .process
+            .view
+            .line_up_drawn()
+            .expect("lined up by step");
+        let descum = line_up
+            .slots
+            .iter()
+            .find(|s| s.name.as_deref() == Some("Descum"))
+            .unwrap();
+        assert!((descum.start - 14.0).abs() < 1e-6, "{}", descum.start);
+
+        // The recipe values that differ, a column per run.
+        h.get_by_label("Recipe values that differ");
+        for text in [
+            "Step 1 · Purge",
+            "10",
+            "14",
+            "Step 2 · Descum",
+            "300",
+            "280",
+        ] {
+            h.get_by_label(text);
+        }
+        assert!(
+            h.query_by_label("The runs' recipes are the same throughout.")
+                .is_none()
+        );
+
+        // The table's top edge can be dragged up: no pane lies over it.
+        let table = h.get_by_label("Recipe values that differ").rect();
+        let x = table.center().x;
+        let mut moved = false;
+        for dy in 1..20 {
+            let y = table.top() - dy as f32;
+            h.drag_at(egui::pos2(x, y));
+            steps(&mut h, 1);
+            h.hover_at(egui::pos2(x, y - 60.0));
+            steps(&mut h, 1);
+            h.drop_at(egui::pos2(x, y - 60.0));
+            steps(&mut h, 2);
+            if h.get_by_label("Recipe values that differ").rect().top() < table.top() - 30.0 {
+                moved = true;
+                break;
+            }
+        }
+        assert!(moved, "the table's edge was not reached");
+
+        // By time: each on its own seconds.
+        h.get_by_label("By time").click();
+        steps(&mut h, 2);
+        assert!(h.state().datalog.process.view.line_up_drawn().is_none());
+
+        // A run hidden without unselecting it: one run drawn again.
+        h.get_by_label(&format!("Show {}", label(9))).click();
+        steps(&mut h, 2);
+        assert!(
+            h.state()
+                .datalog
+                .process
+                .view
+                .hidden_runs
+                .contains(&format!(
+                    "{}-090000-chamber-process",
+                    today.format("%Y%m%d")
+                ))
+        );
+        assert_eq!(h.state().datalog.process.selected().len(), 2);
+        h.get_by_label("Chart of W: RF forward");
+        // Clearing the other run in the tray: the one left is hidden, and
+        // keeps its box to be shown again.
+        h.get_by_label(&format!("Clear {}", label(10))).click();
+        steps(&mut h, 3);
+        assert_eq!(h.state().datalog.process.selected().len(), 1);
+        h.get_by_label("No runs are shown: tick one in the tray.");
+        h.get_by_label(&format!("Show {}", label(9))).click();
+        steps(&mut h, 3);
+        h.get_by_label("Chart of W: RF forward");
         drop(h);
         std::fs::remove_dir_all(&dir).unwrap();
     }

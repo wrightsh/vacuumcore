@@ -8,6 +8,7 @@
 //! It is read again when the dates change, every few seconds while the
 //! subtab shows, when a run ends, and on Refresh.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -20,8 +21,8 @@ use vc_gateway::Gateway;
 use vc_gateway::runs::Runs;
 use vc_theme::Theme;
 
-use crate::chart::ChartData;
-use crate::chart_view::ChartView;
+use crate::chart::{ChartData, differences};
+use crate::chart_view::{ChartRun, ChartView};
 
 /// At most this many runs are selected at once (D138).
 pub const MAX_SELECTED: usize = 12;
@@ -63,19 +64,19 @@ pub struct ProcessData {
     pub refused: Option<String>,
     /// What the chart shows and how its axes are set.
     pub view: ChartView,
-    /// The run drawn: its id, how it had ended when read, and what was
-    /// read.
-    charted: Option<Charted>,
-    chart_loading: Option<ChartLoading>,
+    /// The selected runs read for the chart, by id: how each had ended
+    /// when read, and what was read.
+    charted: HashMap<String, Charted>,
+    /// The runs being read, by id.
+    chart_loading: HashMap<String, ChartLoading>,
 }
 
-/// A run being read for the chart: its id, how it had ended, and where
-/// what is read arrives.
-type ChartLoading = (String, RunEnd, Receiver<Result<ChartData, String>>);
+/// A run being read for the chart: how it had ended, and where what is
+/// read arrives.
+type ChartLoading = (RunEnd, Receiver<Result<ChartData, String>>);
 
 /// A run read for the chart.
 struct Charted {
-    id: String,
     end: RunEnd,
     data: Result<Arc<ChartData>, String>,
 }
@@ -104,8 +105,8 @@ impl ProcessData {
             selected: Vec::new(),
             refused: None,
             view: ChartView::default(),
-            charted: None,
-            chart_loading: None,
+            charted: HashMap::new(),
+            chart_loading: HashMap::new(),
         }
     }
 
@@ -143,6 +144,7 @@ impl ProcessData {
         self.listed = Some(dates);
     }
 
+    #[cfg(test)]
     pub fn selected(&self) -> &[RunSummary] {
         &self.selected
     }
@@ -233,71 +235,81 @@ impl ProcessData {
         self.loading.is_some() && self.listed.is_none()
     }
 
-    /// The data of the run drawn, once read.
+    /// The data of the first selected run, once read.
     #[cfg(test)]
     pub fn chart_data(&self) -> Option<&ChartData> {
-        match &self.charted {
+        let first = self.selected.first()?;
+        match self.charted.get(&first.id) {
             Some(Charted { data: Ok(d), .. }) => Some(d),
             _ => None,
         }
     }
 
-    /// Read the run to draw, the first selected, if it is not the one
-    /// read, has ended since, or `again`.
-    fn chart_if_due(&mut self, runs: Runs, again: bool) {
-        let Some(want) = self.selected.first() else {
-            self.charted = None;
-            self.chart_loading = None;
-            return;
-        };
-        let (id, end) = (want.id.clone(), want.end);
-        let read = self
-            .charted
-            .as_ref()
-            .is_some_and(|c| c.id == id && c.end == end);
-        let reading = self
-            .chart_loading
-            .as_ref()
-            .is_some_and(|(i, e, _)| *i == id && *e == end);
-        if (read || reading) && !again {
-            return;
-        }
-        let (tx, rx) = mpsc::channel();
-        let run = id.clone();
-        let spawned = std::thread::Builder::new()
-            .name("vc-run-read".into())
-            .spawn(move || {
-                let data = runs
-                    .read(&run)
-                    .map(|file| ChartData::from_file(&file))
-                    .map_err(|e| e.to_string());
-                let _ = tx.send(data);
-            });
-        if spawned.is_ok() {
-            self.chart_loading = Some((id, end, rx));
+    /// The selected runs read, to draw, in the order selected.
+    pub fn chart_runs(&self) -> Vec<ChartRun> {
+        self.selected
+            .iter()
+            .enumerate()
+            .filter_map(|(number, run)| match self.charted.get(&run.id) {
+                Some(Charted { data: Ok(d), .. }) => Some(ChartRun {
+                    id: run.id.clone(),
+                    number,
+                    data: d.clone(),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Read each selected run that is not read, has ended since, or all
+    /// of them `again`; forget the runs no longer selected.
+    fn chart_if_due(&mut self, runs: &Runs, again: bool) {
+        let selected: Vec<(String, RunEnd)> = self
+            .selected
+            .iter()
+            .map(|r| (r.id.clone(), r.end))
+            .collect();
+        self.charted
+            .retain(|id, _| selected.iter().any(|(s, _)| s == id));
+        self.chart_loading
+            .retain(|id, _| selected.iter().any(|(s, _)| s == id));
+        for (id, end) in selected {
+            let read = self.charted.get(&id).is_some_and(|c| c.end == end);
+            let reading = self.chart_loading.get(&id).is_some_and(|(e, _)| *e == end);
+            if (read || reading) && !again {
+                continue;
+            }
+            let (tx, rx) = mpsc::channel();
+            let run = id.clone();
+            let runs = runs.clone();
+            let spawned = std::thread::Builder::new()
+                .name("vc-run-read".into())
+                .spawn(move || {
+                    let data = runs
+                        .read(&run)
+                        .map(|file| ChartData::from_file(&file))
+                        .map_err(|e| e.to_string());
+                    let _ = tx.send(data);
+                });
+            if spawned.is_ok() {
+                self.chart_loading.insert(id, (end, rx));
+            }
         }
     }
 
     fn poll_chart(&mut self) {
-        let Some((id, end, rx)) = self.chart_loading.take() else {
-            return;
-        };
-        match rx.try_recv() {
-            Err(TryRecvError::Empty) => self.chart_loading = Some((id, end, rx)),
-            Err(TryRecvError::Disconnected) => {
-                self.charted = Some(Charted {
-                    id,
-                    end,
-                    data: Err("the read failed".into()),
-                });
-            }
-            Ok(data) => {
-                self.charted = Some(Charted {
-                    id,
-                    end,
-                    data: data.map(Arc::new),
-                });
-            }
+        let mut done = Vec::new();
+        for (id, (end, rx)) in &self.chart_loading {
+            let data = match rx.try_recv() {
+                Err(TryRecvError::Empty) => continue,
+                Err(TryRecvError::Disconnected) => Err("the read failed".into()),
+                Ok(data) => data.map(Arc::new),
+            };
+            done.push((id.clone(), Charted { end: *end, data }));
+        }
+        for (id, charted) in done {
+            self.chart_loading.remove(&id);
+            self.charted.insert(id, charted);
         }
     }
 
@@ -321,10 +333,10 @@ impl ProcessData {
             });
         self.list_if_due(gateway, now, refresh);
         if let Some(runs) = gateway.runs() {
-            self.chart_if_due(runs, refresh);
+            self.chart_if_due(&runs, refresh);
         }
         self.poll_chart();
-        if self.loading.is_some() || self.chart_loading.is_some() {
+        if self.loading.is_some() || !self.chart_loading.is_empty() {
             ui.ctx().request_repaint();
         } else {
             // A finished run or a new day is picked up without input.
@@ -335,11 +347,7 @@ impl ProcessData {
             ui.label("Select runs in the list to chart them.");
             return;
         }
-        let data = match &self.charted {
-            Some(c) if self.selected.first().is_some_and(|s| s.id == c.id) => Some(&c.data),
-            _ => None,
-        }
-        .cloned();
+        let runs = self.chart_runs();
         egui::Panel::right("process data tray")
             .resizable(true)
             .default_size(theme.size.chart_tray_width)
@@ -350,38 +358,119 @@ impl ProcessData {
                     .id_salt("process data tray")
                     .show(ui, |ui| {
                         self.selection(ui, theme);
-                        if let Some(Ok(data)) = &data {
+                        if !runs.is_empty() {
                             ui.separator();
-                            self.view.tray(ui, data, theme);
+                            self.view.tray(ui, &runs, theme);
                         }
                     });
             });
+        // A margin from the run list's edge, for the Y axes' labels.
+        let margin = egui::Margin {
+            left: theme.space.m as i8,
+            ..egui::Margin::ZERO
+        };
+        egui::Frame::NONE
+            .inner_margin(margin)
+            .show(ui, |ui| self.central(ui, theme));
+    }
+
+    /// Between the list and the tray: what is drawn, how it was read, the
+    /// chart, and with several runs the values that differ.
+    fn central(&mut self, ui: &mut Ui, theme: &Theme) {
+        // Made again: the tray may have cleared a run.
+        let runs = &self.chart_runs();
         // The tray may have cleared the selection.
         let Some(first) = self.selected.first().cloned() else {
             ui.label("Select runs in the list to chart them.");
             return;
         };
-        ui.label(RichText::new(run_label(&first)).strong());
         if self.selected.len() > 1 {
-            ui.weak("The first selected run is drawn.");
+            ui.label(RichText::new(format!("{} runs", self.selected.len())).strong());
+            self.differences(ui, runs, theme);
+        } else {
+            ui.label(RichText::new(run_label(&first)).strong());
         }
-        match &data {
-            None => {
-                ui.label("Reading the run…");
+        let reading = self.chart_loading.len();
+        if reading > 0 {
+            ui.label(if reading == 1 {
+                "Reading a run…".to_owned()
+            } else {
+                format!("Reading {reading} runs…")
+            });
+        }
+        for run in &self.selected {
+            if let Some(Charted { data: Err(e), .. }) = self.charted.get(&run.id) {
+                ui.colored_label(
+                    theme.color.error.text,
+                    format!("Cannot read {}: {e}", run_label(run)),
+                );
             }
-            Some(Err(e)) => {
-                ui.colored_label(theme.color.error.text, format!("Cannot read it: {e}"));
-            }
-            Some(Ok(data)) => {
-                if data.gaps > 0 || first.lost_rows > 0 {
-                    ui.colored_label(
-                        theme.color.warning.text,
-                        "Rows are missing where a line breaks.",
-                    );
+        }
+        let missing = runs.iter().any(|r| {
+            !self.view.hidden_runs.contains(&r.id)
+                && (r.data.gaps > 0 || self.selected.get(r.number).is_some_and(|s| s.lost_rows > 0))
+        });
+        if missing {
+            ui.colored_label(
+                theme.color.warning.text,
+                "Rows are missing where a line breaks.",
+            );
+        }
+        if !runs.is_empty() {
+            self.view.chart(ui, runs, theme);
+        }
+    }
+
+    /// Under the chart, with several runs: each recipe value not the same
+    /// in all of them, a column per run (D140); or that they are the same.
+    fn differences(&self, ui: &mut Ui, runs: &[ChartRun], theme: &Theme) {
+        if runs.len() < self.selected.len() {
+            return;
+        }
+        let recipes: Vec<_> = runs.iter().map(|r| r.data.recipe.as_ref()).collect();
+        let rows = differences(&recipes);
+        let colors = theme.color.chart.series();
+        egui::Panel::bottom("process data differences")
+            .resizable(true)
+            .default_size(theme.size.chart_pane)
+            .show(ui, |ui| {
+                ui.label(RichText::new("Recipe values that differ").strong());
+                if rows.is_empty() {
+                    ui.label("The runs' recipes are the same throughout.");
+                    return;
                 }
-                self.view.chart(ui, data, theme);
-            }
-        }
+                ScrollArea::both()
+                    .auto_shrink(false)
+                    .id_salt("process data differences")
+                    .show(ui, |ui| {
+                        Grid::new("process data differences")
+                            .striped(true)
+                            .num_columns(2 + runs.len())
+                            .spacing([theme.space.m, theme.space.s])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Where").strong());
+                                ui.label(RichText::new("Value").strong());
+                                for run in runs {
+                                    ui.horizontal(|ui| {
+                                        swatch(ui, colors[run.number % colors.len()], theme);
+                                        ui.label(
+                                            RichText::new(format!("Run {}", run.number + 1))
+                                                .strong(),
+                                        );
+                                    });
+                                }
+                                ui.end_row();
+                                for row in &rows {
+                                    ui.label(&row.place);
+                                    ui.label(&row.param);
+                                    for v in &row.values {
+                                        ui.label(v);
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            });
     }
 
     /// The filters; returns whether Refresh was clicked.
@@ -614,7 +703,10 @@ impl ProcessData {
         });
         ui.add_space(theme.space.s);
         let mut clear = None;
-        for run in self.selected() {
+        let several = self.selected.len() > 1;
+        let colors = theme.color.chart.series();
+        let mut show = Vec::new();
+        for (number, run) in self.selected.iter().enumerate() {
             ui.horizontal(|ui| {
                 let label = format!("Clear {}", run_label(run));
                 let button = ui.add(Button::new("Clear"));
@@ -623,6 +715,24 @@ impl ProcessData {
                     clear = Some(run.id.clone());
                 }
                 ui.vertical(|ui| {
+                    // A run left hidden keeps its box, to show it again.
+                    if several || self.view.hidden_runs.contains(&run.id) {
+                        // Its colour, and a box to hide it without
+                        // unselecting it.
+                        ui.horizontal(|ui| {
+                            swatch(ui, colors[number % colors.len()], theme);
+                            let mut on = !self.view.hidden_runs.contains(&run.id);
+                            let name = format!("Show {}", run_label(run));
+                            let response =
+                                ui.add(Checkbox::new(&mut on, format!("Run {}", number + 1)));
+                            response.widget_info(|| {
+                                WidgetInfo::selected(egui::Role::CheckBox, true, on, &name)
+                            });
+                            if response.changed() {
+                                show.push((run.id.clone(), on));
+                            }
+                        });
+                    }
                     ui.label(RichText::new(run_label(run)).strong());
                     ui.label(details(run));
                     if let Some(cause) = &run.cause {
@@ -639,6 +749,13 @@ impl ProcessData {
             ui.add_space(theme.space.s);
         }
 
+        for (id, on) in show {
+            if on {
+                self.view.hidden_runs.remove(&id);
+            } else {
+                self.view.hidden_runs.insert(id);
+            }
+        }
         if let Some(id) = clear {
             self.unselect(&id);
         }
@@ -720,6 +837,15 @@ fn details(run: &RunSummary) -> String {
         parts.push(format!("by {user}"));
     }
     parts.join(" · ")
+}
+
+/// A run's or an entry's colour, as a short bar.
+fn swatch(ui: &mut Ui, color: egui::Color32, theme: &Theme) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::Vec2::new(theme.size.icon, theme.size.chart_line * 2.0),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect_filled(rect, theme.radius.none, color);
 }
 
 #[cfg(test)]

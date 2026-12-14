@@ -664,10 +664,40 @@ short typed field, which the run list's dates take too). The first
   under the pointer, a typed time checked, the top pane's Y axis
   still after 30 frames; `vc-theme` the new tokens'
   contrast.
-- [ ] **12.9 Several runs:** selecting up to 12, lining up by step and
+- [x] **12.9 Several runs:** selecting up to 12, lining up by step and
   by time, colour by run or by entry, the values that differ.
   *Check:* the line-up tests; the user looks at ten runs of one
   recipe.
+  *Result (2026-12-13):* every selected run is read, each on a worker
+  thread, and drawn. `chart.rs`: each part of a run has a key (before
+  the steps, step *n*, after); `LineUp::by_step` gives each key a slot
+  as wide as its longest part among the runs drawn; `lined_up` moves a
+  run's lines onto it, breaking a line where its part ends; `x_of` places
+  a time Held or a retry. By time, a run's own seconds. `differences`
+  reads each run's recipe from its header, an asked value as the run
+  used it, and lists by the recipe's name, the run values, and each step
+  by number every value not the same in all; a whole number reads as
+  the recipe has it, `300`. `chart_view.rs`: the entries are those of
+  every run drawn, by name, made again only when the runs or the line-up
+  change; a colour per run, with a switch to a colour per entry (with
+  one run, per entry); the step edges and names of the line-up; the
+  time Held and the retries with one run only; with several, each
+  entry's value under the pointer for each run, with the run's colour,
+  and the runs an entry is only in. The tray lists the selected runs
+  with their colour and a box each, to hide one without unselecting it,
+  and the line-up and colour switches. Under the chart, with several
+  runs, the recipe values that differ, a column per run, or that they
+  are the same throughout; the panes stay above it, and scroll by their
+  bar when they need more room, so its edge can be dragged (found when
+  the user looked); the names above them are painted outside that
+  scroll area, which would clip them. A gap is a break, "no rows" under the
+  pointer (D138). Tests: `chart.rs` (the line-up of two runs with
+  different steps; the values that differ, asked values among them);
+  `chart_view.rs` (the entries of several runs, a run hidden, made once);
+  in `app.rs`, two descum runs drawn, the descum at the same X, what
+  differs listed, the table's edge dragged, the names above the chart
+  painted where they are seen, by time, a run hidden, a run cleared
+  in the tray. Left open: a run with no steps lined up by step (Q8).
 - [ ] **12.10 Export** from the tray: where the files go follows what
   theme export does.
   *Check:* the CSV opens in a spreadsheet with its columns named.
