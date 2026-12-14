@@ -2072,6 +2072,11 @@ harder to line up, which is what the log is for. The header's
 `encoding` key is `"raw"`, so a later release can compress finished
 files and read old ones. Step 12.12 measures a general compressor on
 bench files for that later decision.
+Step 12.12: on 58 minutes of bench runs (three entries at 100 ms,
+1.1 MB an hour), gzip -6 takes a file to a seventh, zstd -19 to a
+tenth, xz -6 to a twelfth. The bench's loopback flow and constant gauge
+make that an upper bound. Still not compressed in this goal; worth a
+later release, with no change to the format.
 
 **D133 (2026-12-13) — The log shape is a key of the behavior, and its
 entries are variables (Goal 12).** The user's first idea was a log
@@ -2210,6 +2215,20 @@ finished a step sooner than the longest stops there. The time Held and
 the retries are drawn only with one run shown, as several runs' would
 cover the chart; with several lined up by time, no step edges are
 drawn, as each run's are elsewhere.
+Step 12.12, from the bench's repeating `flow_steps` runs: the parts
+lined up are in the order the runs went through them, not sorted by
+step number, which put every first step of a repeating behavior before
+every second; a part no earlier run had goes after the part the run was
+in before it. A run with no steps, such as a pump-down, takes no part
+of the line-up and is drawn on its own seconds from 0 (Q8, closed): its
+length no longer pushes every other run's steps along. A step edge is
+drawn where a step starts and where the steps end, not at the row with
+no step a repeating behavior writes between rounds. The step edges and
+names can be turned off in the tray, and at most three rows of names
+are drawn, a name that needs a fourth left for zooming in. A drag with
+Ctrl held moves along time. Each line is drawn as a line: `egui_plot`'s
+own band for a dense line overshot where a value stepped, drawing
+spikes the data did not have.
 
 **D139 (2026-12-13) — The chart is drawn with `egui_plot` (Goal 12).**
 A new dependency, at the release that goes with the workspace's egui.
@@ -2246,9 +2265,3 @@ the folder last used.
   machine is still open.
 - **Q6 — Distributed clocks.** Not needed for simple digital terminals.
   Revisit when a terminal that needs DC appears.
-- **Q8 — Lining up a run with no steps (Goal 12).** Lined up by step
-  (D138), a run with no steps, such as a pump-down, is one part before
-  the steps; its whole length sets that part's width, so every other
-  run's steps start after it. Found by the user in step 12.9 with a
-  pump-down and a descum selected. Proposed: such a run sets no part's
-  width and is drawn on its own seconds from 0. Held for later.
