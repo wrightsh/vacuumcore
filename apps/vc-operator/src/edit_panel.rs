@@ -168,7 +168,7 @@ pub fn show(
 ) {
     states(ui, theme, draft, others, state_text, state_picked);
     ui.separator();
-    behavior_fields(ui, draft, choices);
+    behavior_fields(ui, theme, draft, choices);
     ui.separator();
     if let Some(path) = draft.selected_path() {
         structure(ui, theme, draft, choices, &path, clipboard);
@@ -261,7 +261,7 @@ fn states(
 
 /// The behavior's name (only before its first save), title, and for a
 /// system what a device fault does.
-fn behavior_fields(ui: &mut Ui, draft: &mut Draft, choices: &Choices) {
+fn behavior_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices) {
     ui.label(RichText::new("Behavior").strong());
     let new = draft.original.is_none();
     draft.edit(|c| {
@@ -313,6 +313,254 @@ fn behavior_fields(ui: &mut Ui, draft: &mut Draft, choices: &Choices) {
         }
     }
     shape(ui, &draft.content().behavior);
+    if !choices.tool {
+        log_shape(ui, theme, draft, choices);
+    }
+}
+
+/// The behavior's log shape (Goal 12, D133): the sample period, the
+/// period while Held, and the readings recorded, each with a title. Only
+/// a system's behavior has one: a log records its own system's devices.
+/// What is wrong with it is the draft's problem, shown above.
+fn log_shape(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices) {
+    ui.add_space(ui.spacing().item_spacing.y);
+    ui.label(RichText::new("Log shape").strong());
+    let Some(log) = draft.content().behavior.log.clone() else {
+        ui.weak("Nothing is recorded while it runs.");
+        if ui.button("Add a log shape").clicked() {
+            draft.edit(|c| c.behavior.log = Some(vc_config::LogDef::default()));
+        }
+        return;
+    };
+    ui.weak("Recorded from its start to its end, as a run's process data.");
+    let mut period = log.period_ms;
+    ms_field(
+        ui,
+        theme,
+        "Sample period, ms",
+        vc_api::behavior::LOG_PERIOD_MS,
+        &mut period,
+    );
+    let mut held = log.held_period_ms;
+    ms_field(
+        ui,
+        theme,
+        "Period while Held, ms",
+        vc_api::behavior::LOG_HELD_PERIOD_MS,
+        &mut held,
+    );
+    if (period, held) != (log.period_ms, log.held_period_ms) {
+        draft.edit(|c| {
+            if let Some(l) = &mut c.behavior.log {
+                l.period_ms = period;
+                l.held_period_ms = held;
+            }
+        });
+    }
+
+    // The readings of the system's devices, as a log entry names them.
+    let readings: Vec<(String, String)> = choices
+        .own
+        .iter()
+        .flat_map(|d| {
+            d.kind.readings().iter().map(|r| {
+                (
+                    format!("{}.{}", d.name, r.name()),
+                    format!("{} {}", d.name, r.title()),
+                )
+            })
+        })
+        .collect();
+    let max = vc_api::behavior::MAX_LOG_ENTRIES;
+    ui.label(format!("Readings, {} of at most {max}", log.entries.len()));
+    let last = log.entries.len().saturating_sub(1);
+    let mut change: Option<LogChange> = None;
+    for (n, entry) in log.entries.iter().enumerate() {
+        let made = readings
+            .iter()
+            .find(|(name, _)| *name == entry.variable)
+            .map_or_else(|| entry.variable.clone(), |(_, title)| title.clone());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(&entry.variable);
+            let mut text = entry.title.clone().unwrap_or_default();
+            let edited = ui.add(
+                TextEdit::singleline(&mut text)
+                    .hint_text(&made)
+                    .desired_width(theme.size.field * 1.5),
+            );
+            edited.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::TextInput,
+                    true,
+                    format!("Title of {}", entry.variable),
+                )
+            });
+            if edited.changed() {
+                change = Some(LogChange::Title(n, text));
+            }
+            let named = |what: &str| format!("{what} {}", entry.variable);
+            if button(ui, "Up", &named("Move up"), n > 0) {
+                change = Some(LogChange::Swap(n - 1, n));
+            }
+            if button(ui, "Down", &named("Move down"), n < last) {
+                change = Some(LogChange::Swap(n, n + 1));
+            }
+            if button(ui, "Remove", &named("Remove"), true) {
+                change = Some(LogChange::Remove(n));
+            }
+        });
+    }
+    let left: Vec<&(String, String)> = readings
+        .iter()
+        .filter(|(name, _)| !log.entries.iter().any(|e| e.variable == *name))
+        .collect();
+    ui.add_enabled_ui(!left.is_empty() && log.entries.len() < max, |ui| {
+        ComboBox::from_label("Reading to add")
+            .selected_text("Add…")
+            .show_ui(ui, |ui| {
+                for (name, title) in &left {
+                    if ui
+                        .selectable_label(false, format!("{name}  ({title})"))
+                        .clicked()
+                    {
+                        change = Some(LogChange::Add(name.clone()));
+                    }
+                }
+            });
+    });
+    // The readings of every device it commands that are not in yet: the
+    // devices its recipe sets among them (D133). A gauge or reflected
+    // power belongs to no command, and is added by hand.
+    let commanded = commanded_devices(&draft.content().behavior);
+    let helped: Vec<String> = left
+        .iter()
+        .filter(|(name, _)| {
+            name.rsplit_once('.')
+                .is_some_and(|(device, _)| commanded.iter().any(|c| c == device))
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    let room = max.saturating_sub(log.entries.len());
+    if ui
+        .add_enabled(
+            !helped.is_empty() && room > 0,
+            egui::Button::new("Add the readings of the devices it commands"),
+        )
+        .clicked()
+    {
+        change = Some(LogChange::AddAll(helped.into_iter().take(room).collect()));
+    }
+    if ui.button("Remove the log shape").clicked() {
+        change = Some(LogChange::Drop);
+    }
+    if let Some(change) = change {
+        draft.edit(|c| {
+            if matches!(change, LogChange::Drop) {
+                c.behavior.log = None;
+                return;
+            }
+            let Some(l) = &mut c.behavior.log else {
+                return;
+            };
+            match change {
+                LogChange::Title(n, text) => {
+                    if let Some(e) = l.entries.get_mut(n) {
+                        // Empty is no title: the made one is used.
+                        e.title = (!text.trim().is_empty()).then_some(text);
+                    }
+                }
+                LogChange::Swap(a, b) => l.entries.swap(a, b),
+                LogChange::Remove(n) => {
+                    l.entries.remove(n);
+                }
+                LogChange::Add(variable) => l.entries.push(vc_config::LogEntryDef {
+                    variable,
+                    title: None,
+                }),
+                LogChange::AddAll(variables) => {
+                    l.entries.extend(variables.into_iter().map(|variable| {
+                        vc_config::LogEntryDef {
+                            variable,
+                            title: None,
+                        }
+                    }));
+                }
+                LogChange::Drop => {}
+            }
+        });
+    }
+}
+
+/// A change to the log shape asked for on screen.
+enum LogChange {
+    Title(usize, String),
+    Swap(usize, usize),
+    Remove(usize),
+    Add(String),
+    AddAll(Vec<String>),
+    Drop,
+}
+
+/// The devices `behavior`'s commands name, in its root tree and its
+/// `on_abort`.
+fn commanded_devices(behavior: &BehaviorDef) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for path in editor::paths(behavior) {
+        let Some(node) = editor::node_at(behavior, &path) else {
+            continue;
+        };
+        for c in node.commands.iter().flatten() {
+            if let Some(d) = &c.device
+                && !out.contains(d)
+            {
+                out.push(d.clone());
+            }
+        }
+    }
+    out
+}
+
+/// A small button with a name of its own for the screen reader.
+fn button(ui: &mut Ui, text: &str, name: &str, enabled: bool) -> bool {
+    let response = ui.add_enabled(enabled, egui::Button::new(text));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    response.clicked()
+}
+
+/// A period in ms, empty for its default. The text is kept as typed
+/// while it is not a whole number, and said to be wrong.
+fn ms_field(ui: &mut Ui, theme: &Theme, label: &str, default: u64, value: &mut Option<u64>) {
+    let id = ui.scope_id().with(("log period", label));
+    // The text typed, with the value it was typed for: a value changed
+    // elsewhere (undo) is shown afresh.
+    let shown = value.map(|v| v.to_string()).unwrap_or_default();
+    let mut text = ui
+        .data(|d| d.get_temp::<(Option<u64>, String)>(id))
+        .filter(|(v, _)| v == value)
+        .map_or(shown, |(_, t)| t);
+    ui.horizontal(|ui| {
+        let shown = ui.label(label);
+        let response = ui
+            .add(
+                TextEdit::singleline(&mut text)
+                    .hint_text(default.to_string())
+                    .desired_width(theme.size.field),
+            )
+            .labelled_by(shown.id);
+        if response.changed() {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                *value = None;
+            } else if let Ok(v) = trimmed.parse::<u64>() {
+                *value = Some(v);
+            }
+        }
+    });
+    let typed = text.trim();
+    if !typed.is_empty() && typed.parse::<u64>().is_err() {
+        ui.colored_label(theme.color.error.text, "Write a whole number of ms.");
+    }
+    ui.data_mut(|d| d.insert_temp(id, (*value, text)));
 }
 
 /// The behavior's recipe shape, read only (Goal 9): it is set in the

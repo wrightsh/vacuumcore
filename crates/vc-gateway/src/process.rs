@@ -60,6 +60,9 @@ const MAX_PENDING: usize = 256;
 pub(crate) struct StartBook {
     /// Per system (an index into the device file's systems) and behavior.
     pub shapes: HashMap<(u16, u8), Arc<LogShape>>,
+    /// Each owner's behaviors' names and titles, as saved now: a behavior
+    /// saved after startup is not in the drain's description.
+    names: HashMap<(Owner, u8), (String, Option<String>)>,
     pending: VecDeque<(u32, Owner, Act)>,
     /// Each owner's start that was applied last.
     current: HashMap<Owner, StartInfo>,
@@ -72,7 +75,14 @@ impl StartBook {
     /// before any start sent after it, so a run's header matches its rows.
     pub fn set_shapes(&mut self, behaviors: &ResolvedBehaviors) {
         self.shapes.clear();
+        self.names.clear();
         for owner in &behaviors.owners {
+            for (n, b) in owner.behaviors.iter().enumerate() {
+                if let Ok(slot) = u8::try_from(n) {
+                    self.names
+                        .insert((owner.owner, slot), (b.name.clone(), b.title.clone()));
+                }
+            }
             let Owner::System(system) = owner.owner else {
                 continue;
             };
@@ -309,11 +319,22 @@ impl Process {
         }
     }
 
-    fn behavior_name(&self, owner: Owner, behavior: BehaviorId) -> String {
+    /// A behavior's name and title: as saved now, or as at startup.
+    fn behavior_names(&self, owner: Owner, behavior: BehaviorId) -> (String, Option<String>) {
+        if let Some(named) = self.book.lock().names.get(&(owner, behavior.0)) {
+            return named.clone();
+        }
         self.description
             .owner(owner)
             .and_then(|(_, o)| o.behaviors.get(usize::from(behavior.0)))
-            .map_or_else(|| format!("behavior {}", behavior.0), |b| b.name.clone())
+            .map_or_else(
+                || (format!("behavior {}", behavior.0), None),
+                |b| (b.name.clone(), b.title.clone()),
+            )
+    }
+
+    fn behavior_name(&self, owner: Owner, behavior: BehaviorId) -> String {
+        self.behavior_names(owner, behavior).0
     }
 
     fn started(
@@ -343,16 +364,11 @@ impl Process {
             (shape, info)
         };
         let owner = Owner::System(system);
-        let (system_name, behavior_title) = match self.description.owner(owner) {
-            Some((_, o)) => (
-                o.name.clone(),
-                o.behaviors
-                    .get(usize::from(behavior.0))
-                    .and_then(|b| b.title.clone()),
-            ),
-            None => (format!("system {system}"), None),
+        let system_name = match self.description.owner(owner) {
+            Some((_, o)) => o.name.clone(),
+            None => format!("system {system}"),
         };
-        let behavior_name = self.behavior_name(owner, behavior);
+        let (behavior_name, behavior_title) = self.behavior_names(owner, behavior);
         let base = run_file::run_id(&time, &system_name, &behavior_name);
         let seen = self.ids.entry(base.clone()).or_insert(0);
         *seen += 1;
