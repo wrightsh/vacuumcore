@@ -2089,7 +2089,10 @@ recipe asked for is constant in a step and is in the file's header
 readings of every device the recipe is bound to, since reflected
 power, a valve's position, and a gauge belong to no parameter. At most
 64 entries, so a row has a fixed size. Readings only: a device state as
-a trace is left for later. Saved with the behavior, at Admin.
+a trace is left for later. Saved with the behavior, at Admin. Step 12.11:
+the Behaviors tab edits it in a system behavior's properties; the
+helper adds the readings of every device the behavior commands, which
+takes in those its recipe sets.
 
 **D134 (2026-12-13) — When a row is written: two periods and the edges
 (Goal 12).** `period_ms`, 100 by default (the user: 10 a second is

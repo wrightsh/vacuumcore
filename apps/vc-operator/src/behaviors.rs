@@ -424,6 +424,12 @@ impl Behaviors {
         self.state_picked = None;
     }
 
+    /// The open draft's log shape: for the tests.
+    #[cfg(test)]
+    pub fn draft_log(&self) -> Option<&vc_config::LogDef> {
+        self.draft.as_ref()?.content().behavior.log.as_ref()
+    }
+
     /// The draft's problem, checked once per change.
     fn problem(&mut self, gateway: &Gateway) -> Option<DraftProblem> {
         let draft = self.draft.as_ref()?;

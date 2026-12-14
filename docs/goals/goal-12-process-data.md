@@ -713,10 +713,31 @@ short typed field, which the run list's dates take too). The first
   at Operator it asks for a folder; the CSV's first row names each
   column with its unit, it has as many rows as the footer counts, and
   the JSON is beside it.
-- [ ] **12.11 The Behaviors tab:** the log shape in a behavior's
+- [x] **12.11 The Behaviors tab:** the log shape in a behavior's
   properties.
   *Check:* the screen tests; a shape added on screen is in the next
   run's file.
+  *Result (2026-12-13):* a system behavior's properties end with "Log
+  shape", under the recipe shape: "Add a log shape"; the sample period
+  and the period while Held in ms, empty for the default, which the
+  field shows; the readings, each with its title (empty for the made
+  one, which the field shows), Up, Down, and Remove; "Reading to add",
+  which offers each reading of the system's own devices not in the log
+  yet; "Add the readings of the devices it commands", the helper of
+  D133; and "Remove the log shape". A tool behavior has none. What is
+  wrong (no reading, a period not a whole number of cycles) is the
+  draft's problem, shown above and on Save, from the same check the
+  file gets. Saved with the behavior at Admin; kept through a save, as
+  the draft is the whole behavior. Found and fixed: a behavior saved
+  after startup was recorded as `behavior 5`, as the recorder named
+  behaviors from the description it started with; the gateway's
+  shared book now has each behavior's name and title as saved, with the
+  log shapes. Tests: in `app.rs`, a new behavior given a log shape on
+  screen (two readings, one moved up and one given a title, a period
+  typed), saved, run, and its run's file read: the readings in that
+  order with their titles, the period, and the behavior's name; the
+  helper adds the MFCs' readings `argon_oxygen` commands, and Remove
+  and Undo.
 - [ ] **12.12 The demo tool,** and a measurement: a general compressor
   over a day of bench run files, written into "Delta compression"
   above.

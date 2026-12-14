@@ -4299,6 +4299,177 @@ mod tests {
     }
 
     #[test]
+    fn the_log_shape_helper_adds_the_readings_of_the_devices_commanded() {
+        let mut h = editing_as_admin("dark", "Chamber");
+        h.get_by_label("argon_oxygen Idle").click();
+        steps(&mut h, 3);
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        h.get_by_label("Editing argon_oxygen");
+        button(&h, "Add a log shape").click();
+        steps(&mut h, 3);
+        // It commands the gas valves and both MFCs: the MFCs' readings,
+        // as the device file has them; a valve has none.
+        button(&h, "Add the readings of the devices it commands").click();
+        steps(&mut h, 3);
+        let names: Vec<String> = h
+            .state()
+            .behaviors
+            .draft_log()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| e.variable.clone())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "mfc_ar.setpoint",
+                "mfc_ar.flow",
+                "mfc_o2.setpoint",
+                "mfc_o2.flow"
+            ]
+        );
+        // All in: nothing left for it to add.
+        assert!(is_disabled(&button(
+            &h,
+            "Add the readings of the devices it commands"
+        )));
+        // Removing the shape takes it all away; Undo brings it back.
+        button(&h, "Remove the log shape").click();
+        steps(&mut h, 3);
+        assert!(h.state().behaviors.draft_log().is_none());
+        button(&h, "Undo").click();
+        steps(&mut h, 3);
+        assert_eq!(h.state().behaviors.draft_log().unwrap().entries.len(), 4);
+    }
+
+    #[test]
+    fn a_log_shape_made_on_screen_is_in_the_next_runs_file() {
+        let runs_dir =
+            std::env::temp_dir().join(format!("vc-operator-log-shape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&runs_dir);
+        let mut h = editing_as_admin("dark", "Chamber");
+        h.state_mut()
+            .gateway
+            .set_recorder(vc_gateway::Recorder::start(&runs_dir).unwrap());
+        button(&h, "New").click();
+        steps(&mut h, 3);
+        h.get_by_label("Sequence sequence idle").click();
+        steps(&mut h, 3);
+        button(&h, "Add Command").click();
+        steps(&mut h, 3);
+
+        // A log shape starts empty, which is a problem to fix.
+        h.get_by_label("Nothing is recorded while it runs.");
+        button(&h, "Add a log shape").click();
+        steps(&mut h, 3);
+        assert!(is_disabled(&button(&h, "Save")));
+        assert!(
+            h.query_all_by_label_contains("give at least one reading")
+                .next()
+                .is_some()
+        );
+        // Two readings of the chamber's devices, the second moved up and
+        // the first given a title; a period typed.
+        for reading in ["g_chamber.pressure", "mfc_ar.flow"] {
+            h.get_by_role_and_label(egui::Role::ComboBox, "Reading to add")
+                .click();
+            steps(&mut h, 2);
+            h.get_by_label_contains(&format!("{reading}  (")).click();
+            steps(&mut h, 3);
+        }
+        h.get_by_label("Readings, 2 of at most 64");
+        // A reading in the log is not offered again; another system's
+        // devices are never offered.
+        h.get_by_role_and_label(egui::Role::ComboBox, "Reading to add")
+            .click();
+        steps(&mut h, 2);
+        assert!(h.query_by_label_contains("g_chamber.pressure  (").is_none());
+        assert!(h.query_by_label_contains("g_lock").is_none());
+        h.key_press(egui::Key::Escape);
+        steps(&mut h, 2);
+        h.get_by_label("Move up mfc_ar.flow").click();
+        steps(&mut h, 3);
+        for (field, text) in [
+            ("Title of g_chamber.pressure", "Chamber"),
+            ("Sample period, ms", "50"),
+        ] {
+            h.get_by_role_and_label(egui::Role::TextInput, field)
+                .focus();
+            h.step();
+            h.get_by_role_and_label(egui::Role::TextInput, field)
+                .type_text(text);
+            steps(&mut h, 3);
+        }
+        let log = h
+            .state()
+            .behaviors
+            .draft_log()
+            .expect("a log shape in the draft");
+        let entries: Vec<(&str, Option<&str>)> = log
+            .entries
+            .iter()
+            .map(|e| (e.variable.as_str(), e.title.as_deref()))
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                ("mfc_ar.flow", None),
+                ("g_chamber.pressure", Some("Chamber"))
+            ]
+        );
+        assert_eq!(log.period_ms, Some(50));
+        assert!(!is_disabled(&button(&h, "Save")));
+        button(&h, "Save").click();
+        steps(&mut h, 4);
+        h.get_by_label("Saved chamber.new_behavior");
+
+        // The next run of it records those readings, in that order, every
+        // 50 ms.
+        button(&h, "Behavior mode").click();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
+        });
+        button(&h, "Start").click();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").run == vc_api::behavior::RunStatus::Succeeded
+        });
+        let runs = h.state().gateway.runs().unwrap();
+        settle_within(&mut h, BEHAVIOR_WAIT, |_| {
+            runs.list(&vc_api::process_data::RunFilter::default())
+                .iter()
+                .any(|r| {
+                    r.behavior == "new_behavior" && r.end != vc_api::process_data::RunEnd::Running
+                })
+        });
+        let run = runs
+            .list(&vc_api::process_data::RunFilter::default())
+            .into_iter()
+            .find(|r| r.behavior == "new_behavior")
+            .unwrap();
+        let file = runs.read(&run.id).unwrap();
+        let columns: Vec<(&str, &str)> = file
+            .header
+            .columns
+            .iter()
+            .map(|c| (c.name.as_str(), c.title.as_str()))
+            .collect();
+        assert_eq!(
+            columns,
+            [
+                ("mfc_ar.flow", "mfc_ar Flow"),
+                ("g_chamber.pressure", "Chamber")
+            ]
+        );
+        assert_eq!(file.header.period_ms, 50);
+        // Named as saved, though saved after startup.
+        assert_eq!(file.header.behavior, "new_behavior");
+        drop(h);
+        let _ = std::fs::remove_dir_all(&runs_dir);
+    }
+
+    #[test]
     fn a_draft_with_a_problem_cannot_be_saved_and_undo_takes_it_back() {
         for theme in ["dark", "light"] {
             let mut h = editing_as_admin(theme, "Chamber");
