@@ -15,6 +15,7 @@ igh = ["vc-host/igh"]
 anyhow.workspace = true
 chrono.workspace = true
 eframe.workspace = true
+egui_plot.workspace = true
 pollster.workspace = true
 rfd.workspace = true
 serde_json.workspace = true

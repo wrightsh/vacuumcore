@@ -3044,6 +3044,219 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A runs directory with one descum run of today, written with the
+    /// run file's own functions: 30 s at 100 ms, Purge then Descum, Held
+    /// from 15 s to 17 s, then a retry; the gauge with no value for a
+    /// second; and rows lost from 25 s to 26 s.
+    fn descum_dir(name: &str) -> (PathBuf, String) {
+        use vc_api::process_data::{NO_STEP, Row, RowStatus};
+        use vc_gateway::run_file::{self, Column, Footer, Header, Started};
+        let dir =
+            std::env::temp_dir().join(format!("vc-operator-descum-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let today = chrono::Local::now().date_naive();
+        let id = format!("{}-090000-chamber-process", today.format("%Y%m%d"));
+        let month = dir
+            .join("chamber")
+            .join(today.format("%Y").to_string())
+            .join(today.format("%m").to_string());
+        std::fs::create_dir_all(&month).unwrap();
+        let column = |device: &str, reading: &str, title: &str, unit: &str| Column {
+            name: format!("{device}.{reading}"),
+            title: title.into(),
+            unit: Some(unit.into()),
+            device: device.into(),
+            reading: reading.into(),
+        };
+        let header = Header {
+            run: id.clone(),
+            system: "chamber".into(),
+            behavior: "process".into(),
+            behavior_title: Some("Run process".into()),
+            started: Started {
+                local: format!("{today}T09:00:00.000-05:00"),
+                cycle: 1,
+            },
+            user: Some("operator".into()),
+            level: Some("operator".into()),
+            tool_run: None,
+            recipe: Some(run_file::RecipeHeader {
+                name: "descum".into(),
+                hash: "h".into(),
+                values: serde_json::json!({"run": {}, "steps": []}),
+                asked: serde_json::json!([]),
+            }),
+            steps: vec!["Purge".into(), "Descum".into()],
+            period_ms: 100,
+            held_period_ms: 1000,
+            cycle_ms: 10,
+            columns: vec![
+                column("mfc_o2", "setpoint", "O2 setpoint", "sccm"),
+                column("mfc_o2", "flow", "O2 flow", "sccm"),
+                column("g_chamber", "pressure", "Chamber pressure", "mTorr"),
+                column("rf", "forward", "RF forward", "W"),
+            ],
+            encoding: "raw".into(),
+            row_bytes: run_file::row_bytes(4),
+            version: "test".into(),
+        };
+        let mut bytes = run_file::header_bytes(&header);
+        let mut rows = 0;
+        let mut t = 0;
+        while t <= 30_000 {
+            let held = (15_000..17_000).contains(&t);
+            let lost = (25_000..26_000).contains(&t);
+            let step = match t {
+                0 => NO_STEP,
+                1..10_000 => 0,
+                10_000..30_000 => 1,
+                _ => NO_STEP,
+            };
+            if !lost {
+                let mut row = Row::new(0, vc_api::behavior::BehaviorId(0), 1);
+                row.t_ms = t;
+                row.counted_ms = t;
+                row.step = step;
+                row.status = if held {
+                    RowStatus::Held
+                } else {
+                    RowStatus::Running
+                };
+                row.retries = u8::from(t >= 17_000);
+                let s = f64::from(t) / 1000.0;
+                let pressure =
+                    (!(5_000..6_000).contains(&t)).then(|| (760_000.0 * (-s).exp() + 20.0) as f32);
+                let flow = (50.0 * (1.0 - (-s).exp())) as f32;
+                let rf = if step == 1 { 300.0 } else { 0.0 };
+                for v in [Some(50.0), Some(flow), pressure, Some(rf)] {
+                    row.push(v);
+                }
+                run_file::push_row(&mut bytes, &row);
+                rows += 1;
+            }
+            t += if held { 1000 } else { 100 };
+        }
+        let footer = Footer {
+            ended: format!("{today}T09:00:30.000-05:00"),
+            outcome: "succeeded".into(),
+            cause: None,
+            retries: 1,
+            rows,
+            lost_rows: 10,
+            duration_ms: 30_000,
+            steps: Vec::new(),
+        };
+        bytes.extend(run_file::footer_bytes(&footer));
+        std::fs::write(month.join(format!("{id}.vcrun")), bytes).unwrap();
+        let index = format!(
+            "{}\n{}\n",
+            run_file::index_start(&header),
+            run_file::index_end(&footer, &id)
+        );
+        std::fs::write(month.join(run_file::INDEX), index).unwrap();
+        (dir, id)
+    }
+
+    #[test]
+    fn process_data_charts_a_run_with_a_pane_per_unit() {
+        let (dir, _) = descum_dir("chart");
+        let mut a = demo_app(vc_config::DEMO_DEVICES);
+        a.gateway
+            .set_recorder(vc_gateway::Recorder::start(&dir).unwrap());
+        let mut h = harness(a);
+        settle(&mut h, all_closed);
+        button(&h, "Datalog").click();
+        steps(&mut h, 2);
+        button(&h, "Process data").click();
+        settle(&mut h, |a| a.datalog.process.runs().len() == 1);
+        let today = chrono::Local::now().date_naive();
+        h.get_by_role_and_label(
+            egui::Role::CheckBox,
+            &format!("{today} 09:00:00 Run process · descum"),
+        )
+        .click();
+        settle(&mut h, |a| a.datalog.process.chart_data().is_some());
+        let data = h.state().datalog.process.chart_data().unwrap().clone();
+        assert_eq!(data.held, [(15.0, 17.0)]);
+        assert_eq!(data.retries, [(17.0, 1)]);
+        assert_eq!(data.gaps, 1);
+
+        // A pane per unit, the setpoint and the flow in one.
+        h.get_by_label("Chart of sccm: O2 setpoint, O2 flow");
+        h.get_by_label("Chart of mTorr: Chamber pressure");
+        h.get_by_label("Chart of W: RF forward");
+        h.get_by_label("Rows are missing where a line breaks.");
+        // The step names at the top of the first pane do not push its
+        // automatic Y axis up frame after frame.
+        let top = |h: &Harness<'_, OperatorApp>| {
+            egui_plot::PlotMemory::load(&h.ctx, crate::chart_view::pane_id(&Some("sccm".into())))
+                .map(|m| m.bounds().max()[1])
+                .unwrap()
+        };
+        let before = top(&h);
+        steps(&mut h, 30);
+        assert_eq!(top(&h), before);
+        // The tray: a box per entry under its device, the axes.
+        for device in ["mfc_o2", "g_chamber", "rf"] {
+            h.get_by_label(device);
+        }
+        for name in [
+            "Time minimum",
+            "Time maximum",
+            "sccm minimum",
+            "mTorr logarithmic",
+        ] {
+            h.get_by_label(name);
+        }
+        assert!(h.state().datalog.process.view.panes[&Some("mTorr".into())].log);
+        assert!(!h.state().datalog.process.view.panes[&Some("sccm".into())].log);
+
+        // Hiding both sccm entries leaves no sccm pane, and no sccm axis.
+        h.get_by_label("O2 setpoint").click();
+        steps(&mut h, 2);
+        h.get_by_label("Chart of sccm: O2 flow");
+        h.get_by_label("O2 flow").click();
+        steps(&mut h, 2);
+        assert!(h.query_by_label_contains("Chart of sccm").is_none());
+        assert!(h.query_by_label("sccm minimum").is_none());
+        h.get_by_label("O2 flow").click();
+        steps(&mut h, 2);
+
+        // Under the pointer, the tray reads each shown line's value.
+        let pane = h.get_by_label("Chart of W: RF forward").rect();
+        h.hover_at(pane.center());
+        steps(&mut h, 3);
+        let t = h
+            .state()
+            .datalog
+            .process
+            .view
+            .pointer
+            .expect("the pointer's time");
+        assert!(t > 0.0 && t < 30.5, "{t}");
+        h.get_by_label_contains("At ");
+        let expected = if (10.0..30.0).contains(&t) {
+            "300.0 W"
+        } else {
+            "0 W"
+        };
+        h.get_by_label(expected);
+
+        // A time typed by hand needs both ends in order.
+        h.get_by_label("Time automatic").click();
+        steps(&mut h, 2);
+        h.get_by_label("Give a time minimum below the maximum.");
+        h.state_mut().datalog.process.view.x.min = "10".into();
+        h.state_mut().datalog.process.view.x.max = "20".into();
+        steps(&mut h, 2);
+        assert!(
+            h.query_by_label("Give a time minimum below the maximum.")
+                .is_none()
+        );
+        drop(h);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn process_data_says_when_nothing_is_recorded() {
         let mut h = harness(demo_app(vc_config::DEMO_DEVICES));

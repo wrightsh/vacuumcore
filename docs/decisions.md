@@ -2206,7 +2206,13 @@ It has the axes, zooming, and linked panes the chart needs, and
 writing them is not this project's work. Its colours and sizes are set
 from theme tokens (D30), twelve series colours among them; if it cannot
 keep the theme rules, step 12.8 says so before the chart is built on
-it.
+it. Step 12.8: 0.38, the release for egui 0.37. It keeps the rules: it
+draws on egui's visuals, which the theme sets, and the chart gives it
+its grid, cursor, and line colours from tokens. The series colours are
+`chart.series_1` to `chart.series_12`, held to 3:1 on `panel.sunken`,
+the plot's background, as graphics rather than text. A logarithmic pane
+draws `log10` of the value with its decades labelled, since `egui_plot`
+has no logarithmic axis.
 
 **D140 (2026-12-13) — CSV export, and the recipe values that differ
 (Goal 12).** The user wants CSV. `run_data.export`, at Operator, writes

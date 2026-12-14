@@ -617,11 +617,53 @@ unchanged. `.vcrun` and `index.jsonl` are new. The release is 0.12.0.
   clearing, and an application with no recorder; unit tests of the
   dates, the limit, an unreadable run, and a selected run read again;
   in `tests/access.rs`, the key and its refusals.
-- [ ] **12.8 The chart, one run:** `egui_plot` at the release for the
+- [x] **12.8 The chart, one run:** `egui_plot` at the release for the
   workspace's egui, and that it keeps the theme rules; panes by unit,
   the axes, the tray, step edges, Held and retries, the reading under
   the pointer, drawing from the minimum and maximum; the theme tokens.
   *Check:* the screen tests; the user looks at a descum run.
+  *Result (2026-12-13):* `egui_plot` 0.38, the release for egui 0.37
+  (0.39 needs egui 0.38). It keeps the theme rules: it draws on egui's
+  visuals, which the theme sets, and the chart sets its grid, cursor,
+  series, edge, Held, and retry colours from tokens. Twelve new tokens,
+  `chart.series_1` to `chart.series_12`, in both built-in themes, each
+  at least 3:1 on `panel.sunken`, the plot's background (checked with
+  the other contrasts; a line is a graphic, not text); `chart.held`,
+the shading of the time Held; and sizes, `size.run_list_width`,
+`chart_tray_width`, `chart_pane`, `chart_line`, `chart_axis` (the same
+Y axis width in every pane, so their times line up), and `field` (a
+short typed field, which the run list's dates take too). The first
+  selected run is drawn; several are step 12.9. `chart.rs` turns a run
+  file into lines with no screen: a line breaks where a value is not
+  valid and where rows are missing (a row later than the period that
+  applied, the held period after a Held row, plus a cycle), so a gap is
+  a break for now, which 12.9 looks at again; the parts of the run by
+  step; the spans Held; the retries; and `decimate`, the first, least,
+  greatest, and last point of each pixel column. `chart_view.rs`: a
+  pane per unit, stacked and linked on time, the time axis only under
+  the last; drag to zoom, scroll to zoom time, double-click for the
+  whole run; step edges, Held shaded, each retry a dashed line;
+  setpoints dashed. The step names, "Held", and "Retry n" sit in a
+  strip above the panes, a label that would overlap the one before it
+  going to a row below. They are painted, not plot items: a plot item
+  counts towards the automatic Y axis, and a name at the top of the
+  view pushed the axis up frame after frame (found when the user
+  looked). The run list and the tray scroll sideways and resize, and
+  the tray's rows wrap. A pane in
+  Torr, mTorr, mbar, or Pa starts logarithmic (`log10` of the value
+  drawn, decades labelled). The tray: the selected runs; the time and
+  each entry's value under the pointer; a box per entry under its
+  device, with its colour; time and each pane automatic or typed, and
+  each pane linear or logarithmic. The run is read on a worker thread,
+  again on Refresh and when a running run ends. Tests: `chart.rs`
+  (steps, Held, retries; breaks at a missing value and lost rows but
+  not while Held; panes by unit; an hour at 10 ms cut to its columns
+  with a spike kept); `chart_view.rs` (typed axes, the log axis, the
+  read-out, the label rows); in `app.rs`, a descum run written with the format's own
+  functions, drawn as three panes, entries hidden and shown, the value
+  under the pointer, a typed time checked, the top pane's Y axis
+  still after 30 frames; `vc-theme` the new tokens'
+  contrast.
 - [ ] **12.9 Several runs:** selecting up to 12, lining up by step and
   by time, colour by run or by entry, the values that differ.
   *Check:* the line-up tests; the user looks at ten runs of one
