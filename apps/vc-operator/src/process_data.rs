@@ -9,6 +9,7 @@
 //! subtab shows, when a run ends, and on Refresh.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -17,8 +18,8 @@ use eframe::egui::{
     self, Button, Checkbox, ComboBox, Grid, Label, RichText, ScrollArea, TextEdit, Ui, WidgetInfo,
 };
 use vc_api::process_data::{RunEnd, RunFilter, RunSummary};
-use vc_gateway::Gateway;
 use vc_gateway::runs::Runs;
+use vc_gateway::{Gateway, Session};
 use vc_theme::Theme;
 
 use crate::chart::{ChartData, differences};
@@ -69,6 +70,13 @@ pub struct ProcessData {
     charted: HashMap<String, Charted>,
     /// The runs being read, by id.
     chart_loading: HashMap<String, ChartLoading>,
+    /// The runs Export was clicked for, for the application to ask where
+    /// they go.
+    pub export_asked: Option<Vec<String>>,
+    /// The last export's outcome: what was written, or why not.
+    pub exported: Option<Result<String, String>>,
+    /// The folder last exported to, where the dialog opens next.
+    pub export_folder: Option<PathBuf>,
 }
 
 /// A run being read for the chart: how it had ended, and where what is
@@ -107,6 +115,9 @@ impl ProcessData {
             view: ChartView::default(),
             charted: HashMap::new(),
             chart_loading: HashMap::new(),
+            export_asked: None,
+            exported: None,
+            export_folder: None,
         }
     }
 
@@ -314,7 +325,7 @@ impl ProcessData {
     }
 
     /// Draw the subtab.
-    pub fn show(&mut self, ui: &mut Ui, gateway: &Gateway, theme: &Theme) {
+    pub fn show(&mut self, ui: &mut Ui, gateway: &Gateway, session: &Session, theme: &Theme) {
         self.poll();
         if gateway.runs().is_none() {
             ui.label("Process data is not recorded by this application.");
@@ -362,6 +373,9 @@ impl ProcessData {
                             ui.separator();
                             self.view.tray(ui, &runs, theme);
                         }
+                        ui.separator();
+                        let allowed = gateway.check_export(session).map_err(|d| d.to_string());
+                        self.export(ui, allowed, theme);
                     });
             });
         // A margin from the run list's edge, for the Y axes' labels.
@@ -418,6 +432,36 @@ impl ProcessData {
         }
         if !runs.is_empty() {
             self.view.chart(ui, runs, theme);
+        }
+    }
+
+    /// The tray's Export: each selected run as a CSV and a JSON file into
+    /// a folder the application asks for (D140).
+    fn export(&mut self, ui: &mut Ui, allowed: Result<(), String>, theme: &Theme) {
+        ui.label(RichText::new("Export").strong());
+        ui.weak("Each run as a CSV of its rows and a JSON file of its header and end.");
+        let n = self.selected.len();
+        let text = if n == 1 {
+            "Export the run…".to_owned()
+        } else {
+            format!("Export {n} runs…")
+        };
+        let mut button = ui.add_enabled(allowed.is_ok(), Button::new(text));
+        if let Err(why) = &allowed {
+            button = button.on_disabled_hover_text(why);
+            ui.weak(why);
+        }
+        if button.clicked() {
+            self.export_asked = Some(self.selected.iter().map(|r| r.id.clone()).collect());
+        }
+        match &self.exported {
+            Some(Ok(done)) => {
+                ui.label(done);
+            }
+            Some(Err(why)) => {
+                ui.colored_label(theme.color.error.text, why);
+            }
+            None => {}
         }
     }
 

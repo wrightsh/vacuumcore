@@ -698,9 +698,21 @@ short typed field, which the run list's dates take too). The first
   differs listed, the table's edge dragged, the names above the chart
   painted where they are seen, by time, a run hidden, a run cleared
   in the tray. Left open: a run with no steps lined up by step (Q8).
-- [ ] **12.10 Export** from the tray: where the files go follows what
+- [x] **12.10 Export** from the tray: where the files go follows what
   theme export does.
   *Check:* the CSV opens in a spreadsheet with its columns named.
+  *Result (2026-12-13):* the tray ends with Export: "Export the run…"
+  or "Export *n* runs…", for every selected run, disabled with the
+  reason below the level of `run_data.export` (Operator by default).
+  As theme export does, the application asks with the system's file
+  dialog, on a worker thread: here for a folder, as a run is two files,
+  opening on the folder last exported to. Each run is written through
+  `Gateway::export_run`, so each is checked and logged; the tray and
+  the notice say how many runs went where, or which were not and why.
+  Tests: in `app.rs`, Export refused at Viewer with "Needs Operator";
+  at Operator it asks for a folder; the CSV's first row names each
+  column with its unit, it has as many rows as the footer counts, and
+  the JSON is beside it.
 - [ ] **12.11 The Behaviors tab:** the log shape in a behavior's
   properties.
   *Check:* the screen tests; a shape added on screen is in the next

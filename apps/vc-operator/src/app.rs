@@ -146,6 +146,10 @@ enum DialogPurpose {
         id: String,
         form: ExportForm,
     },
+    /// The folder to export runs to, from Process data.
+    ExportRuns {
+        ids: Vec<String>,
+    },
 }
 
 pub struct OperatorApp {
@@ -196,6 +200,9 @@ pub struct OperatorApp {
     notice: Option<String>,
     /// A file dialog open on its own thread, so the screen keeps updating.
     dialog: Option<(DialogPurpose, Receiver<Option<PathBuf>>)>,
+    /// The dialog a test asked for: none opens in a test.
+    #[cfg(test)]
+    asked_dialog: Option<DialogPurpose>,
     users: Arc<Users>,
     login: LoginDialog,
     /// The device whose interlock override waits for confirmation.
@@ -272,6 +279,8 @@ impl OperatorApp {
             recipe_folder_message: None,
             notice,
             dialog: None,
+            #[cfg(test)]
+            asked_dialog: None,
             users,
             login: LoginDialog::default(),
             confirm_override: None,
@@ -406,6 +415,12 @@ impl OperatorApp {
         if self.dialog.is_some() {
             return;
         }
+        #[cfg(test)]
+        {
+            self.asked_dialog = Some(purpose);
+            return;
+        }
+        #[allow(unreachable_code)]
         let dialog = rfd::AsyncFileDialog::new().add_filter("Theme", &["json"]);
         let (tx, rx) = mpsc::channel();
         let spawned = match &purpose {
@@ -424,6 +439,19 @@ impl OperatorApp {
             }
             DialogPurpose::Import => {
                 let picked = dialog.set_title("Import theme").pick_file();
+                std::thread::Builder::new()
+                    .name("vc-file-dialog".into())
+                    .spawn(move || {
+                        let path = pollster::block_on(picked).map(|f| f.path().to_path_buf());
+                        let _ = tx.send(path);
+                    })
+            }
+            DialogPurpose::ExportRuns { .. } => {
+                let mut folder = rfd::AsyncFileDialog::new().set_title("Export runs to");
+                if let Some(dir) = &self.datalog.process.export_folder {
+                    folder = folder.set_directory(dir);
+                }
+                let picked = folder.pick_folder();
                 std::thread::Builder::new()
                     .name("vc-file-dialog".into())
                     .spawn(move || {
@@ -468,8 +496,48 @@ impl OperatorApp {
                 }
                 DialogPurpose::Import => self.import_theme(&path),
                 DialogPurpose::Export { id, form } => self.export_theme(&id, form, &path),
+                DialogPurpose::ExportRuns { ids } => self.export_runs(&ids, &path),
             },
         }
+    }
+
+    /// Write each of the runs `ids` into `folder` as a CSV and a JSON
+    /// file, each export logged (D140); what was done is told in the tray
+    /// and the notice.
+    pub fn export_runs(&mut self, ids: &[String], folder: &Path) {
+        let mut problems = Vec::new();
+        for id in ids {
+            let result =
+                self.gateway
+                    .export_run(&self.session, Some(vc_gateway::Tab::Datalog), id, folder);
+            if let Err(e) = result {
+                problems.push(format!("{id}: {e}"));
+            }
+        }
+        let done = ids.len() - problems.len();
+        let outcome = if problems.is_empty() {
+            Ok(format!(
+                "{} exported to {}",
+                if done == 1 {
+                    "1 run".to_owned()
+                } else {
+                    format!("{done} runs")
+                },
+                folder.display()
+            ))
+        } else {
+            Err(format!(
+                "{done} of {} runs exported to {}; not exported: {}",
+                ids.len(),
+                folder.display(),
+                problems.join("; ")
+            ))
+        };
+        self.notice = Some(match &outcome {
+            Ok(text) | Err(text) => text.clone(),
+        });
+        self.datalog.process.exported = Some(outcome);
+        self.datalog.process.export_folder = Some(folder.to_path_buf());
     }
 
     /// How many devices are in Alarms.
@@ -479,6 +547,10 @@ impl OperatorApp {
 
     /// Draw one frame. Separate from `eframe::App::ui` so tests can drive it.
     pub fn show(&mut self, ui: &mut Ui) {
+        // Export clicked in Process data last frame: ask where to.
+        if let Some(ids) = self.datalog.process.export_asked.take() {
+            self.open_dialog(DialogPurpose::ExportRuns { ids });
+        }
         self.poll_dialog();
         if self.applied != self.themes.generation() {
             vc_theme::apply(ui.ctx(), self.themes.theme());
@@ -723,7 +795,8 @@ impl OperatorApp {
                     .map(|(device, command)| Command::Device { device, command });
             }
             Tab::Datalog => {
-                self.datalog.show(ui, gateway, &self.description, &theme);
+                self.datalog
+                    .show(ui, gateway, session, &self.description, &theme);
             }
             Tab::Maintenance => {
                 lowerings(ui, gateway.policy());
@@ -3403,6 +3476,85 @@ mod tests {
         h.get_by_label(&format!("Show {}", label(9))).click();
         steps(&mut h, 3);
         h.get_by_label("Chart of W: RF forward");
+        drop(h);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn process_data_exports_the_selected_runs_from_the_tray() {
+        let (dir, id) = descum_dir("export");
+        let out = dir.join("exported");
+        std::fs::create_dir_all(&out).unwrap();
+        let mut a = demo_app(vc_config::DEMO_DEVICES);
+        a.gateway
+            .set_recorder(vc_gateway::Recorder::start(&dir).unwrap());
+        let mut h = harness(a);
+        settle(&mut h, all_closed);
+        button(&h, "Datalog").click();
+        steps(&mut h, 2);
+        button(&h, "Process data").click();
+        settle(&mut h, |a| a.datalog.process.runs().len() == 1);
+        let today = chrono::Local::now().date_naive();
+        h.get_by_role_and_label(
+            egui::Role::CheckBox,
+            &format!("{today} 09:00:00 Run process · descum"),
+        )
+        .click();
+        settle(&mut h, |a| a.datalog.process.chart_data().is_some());
+
+        // A viewer: Export needs Operator, and says so.
+        h.state_mut().log_in(Session::login(vc_api::Level::Viewer));
+        steps(&mut h, 2);
+        let export = |h: &Harness<'static, OperatorApp>| {
+            h.get_by_role_and_label(egui::Role::Button, "Export the run…")
+                .accesskit_node()
+                .is_disabled()
+        };
+        assert!(export(&h));
+        h.get_by_label("Needs Operator");
+
+        // An operator: Export asks for the folder.
+        h.state_mut()
+            .log_in(Session::login(vc_api::Level::Operator));
+        steps(&mut h, 2);
+        assert!(!export(&h));
+        h.get_by_role_and_label(egui::Role::Button, "Export the run…")
+            .click();
+        steps(&mut h, 3);
+        assert_eq!(
+            h.state().asked_dialog,
+            Some(DialogPurpose::ExportRuns {
+                ids: vec![id.clone()]
+            })
+        );
+
+        // The folder given: a CSV with its columns named with their
+        // units, a row per sample, and the header and end beside it.
+        h.state_mut().export_runs(std::slice::from_ref(&id), &out);
+        steps(&mut h, 2);
+        // Told in the tray and in the notice.
+        let told = format!("1 run exported to {}", out.display());
+        assert_eq!(h.query_all_by_label(&told).count(), 2);
+        let csv = std::fs::read_to_string(out.join(format!("{id}.csv"))).unwrap();
+        let mut lines = csv.lines();
+        let names = lines.next().unwrap();
+        for name in [
+            "O2 setpoint (sccm)",
+            "O2 flow (sccm)",
+            "Chamber pressure (mTorr)",
+            "RF forward (W)",
+        ] {
+            assert!(names.contains(name), "{name} in {names}");
+        }
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(out.join(format!("{id}.json"))).unwrap())
+                .unwrap();
+        let rows = json["footer"]["rows"].as_u64().expect("the footer's rows");
+        assert_eq!(lines.count() as u64, rows);
+        assert_eq!(
+            h.state().datalog.process.export_folder.as_deref(),
+            Some(out.as_path())
+        );
         drop(h);
         std::fs::remove_dir_all(&dir).unwrap();
     }

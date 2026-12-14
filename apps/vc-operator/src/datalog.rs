@@ -417,6 +417,7 @@ impl Datalog {
         &mut self,
         ui: &mut Ui,
         gateway: &Gateway,
+        session: &vc_gateway::Session,
         description: &IoDescription,
         theme: &Theme,
     ) {
@@ -435,7 +436,7 @@ impl Datalog {
         });
         ui.add_space(theme.space.s);
         if self.subtab == Subtab::ProcessData {
-            self.process.show(ui, gateway, theme);
+            self.process.show(ui, gateway, session, theme);
             return;
         }
         let now = ui.input(|i| i.time);

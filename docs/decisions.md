@@ -2230,7 +2230,10 @@ run selected, a table lists each recipe value that is not the same in
 all of them, from the headers alone: often the answer to what is
 different, before a line is looked at. Step 12.6: in the CSV a step is
 numbered from 1, as in the command log, and a cell outside the steps is
-empty; the export is logged with the folder it wrote to.
+empty; the export is logged with the folder it wrote to. Step 12.10:
+Export in the tray writes every selected run into a folder asked for
+with the system's dialog, as theme export asks for its file, opening on
+the folder last used.
 
 ## Open
 
