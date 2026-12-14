@@ -3,8 +3,8 @@
 //! A client receives one [`IoDescription`] when the link is made, then
 //! sends [`Command`]s as numbered [`Request`]s, and reads [`Snapshot`]s
 //! and one [`Outcome`] per request. In Goal 2 both sides live in
-//! one process and are connected by [`local::link`]; in Goal 13 the same
-//! types move onto a socket.
+//! one process and are connected by [`local::link`]; at the service split,
+//! a future goal (D130), the same types move onto a socket.
 
 #![forbid(unsafe_code)]
 

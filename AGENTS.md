@@ -229,6 +229,37 @@ the ribbon and the edit panel, are in
 - Starting a behavior from the Run tab is sequencing, not a safety
   function, and is never documented as one.
 
+## Process data
+
+Decisions D130 to D140 hold the reasons; the design and the file format
+are in `docs/goals/goal-12-process-data.md`.
+
+- A record only. Nothing in control reads a run file or a row: no
+  interlock, trip, behavior, or recipe step waits on one. A full disk,
+  a file that cannot be written, or a lost row never stops a run,
+  refuses a command, or touches All off (D135).
+- In the cyclic task a row is a fixed-size `Copy` value pushed on its
+  own bounded wait-free ring, and a row that does not fit is counted,
+  never waited for. Making a row allocates nothing; a new field in the
+  row keeps it fixed-size. Files are written only by the recorder
+  thread in `vc-gateway`, never by the task or a window.
+- The log shape names variables (`device.reading`), never a device
+  kind; a kind's readings reach it as data in `vc-api`, as on the run
+  screen. A new kind follows the add-device skill and is logged without
+  a change here.
+- The run file's format is VacuumCore's own (D131, D136). A change that
+  an older reader would misread raises the format number, and a reader
+  keeps reading every older format; a key added to the header or
+  footer that a reader can ignore does not. The `encoding` key stays
+  `"raw"` until compression is decided (D132).
+- Nothing deletes a run file, an index line, or a run directory in
+  this goal. Retention is a future goal.
+- A run is exported only through the gateway (`run_data.export`, at
+  Operator), which logs the folder it wrote to.
+- The chart draws from what was recorded: no smoothing, no line drawn
+  across a gap where rows were lost, and no value made up between rows
+  beyond the straight line from one to the next.
+
 ## Layout
 
 ```

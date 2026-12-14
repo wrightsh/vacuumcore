@@ -216,6 +216,48 @@ simulated backend is used. The packages and toolchain for a fresh Debian
 install are in the README, under "Setting up a new machine", which also
 walks through this file's steps for a new bench target.
 
+## 8. Process data
+
+A system behavior with a log shape records a file per run (Goal 12,
+D131). On the real bus the runs directory is
+`/var/lib/vacuumcore/runs`, under the station account's data directory
+(0700), which VacuumCore makes on first use; `--runs-dir <dir>` names
+another. With the simulator it is `runs` in the per-user data
+directory. The program prints where it writes at startup:
+
+```
+process data: /var/lib/vacuumcore/runs
+```
+
+- **Layout.** `<system>/<year>/<month>/<run id>.vcrun`, a run's id
+  being its local start time, system, and behavior
+  (`20261214-163836-bench-recipe`), and `index.jsonl` in each month: a
+  line as each run starts and as it ends.
+- **Size.** A row is 12 bytes and 4 for each entry, at 10 rows a second
+  by default and one a second while Held. The demo's descum, 11
+  readings, is about 2 MB an hour; the bench's `recipe`, 3 readings,
+  1.1 MB an hour (measured, step 12.12); the most a shape can have, 64
+  readings, about 10 MB an hour. Nothing is deleted. Below
+  `[process_data] warn_free_gb` free in `access.toml` (5 GB unless
+  set, 0 for no warning) the status bar says so, and a run
+  that cannot be written goes on with its rows counted as lost.
+- **Copying it off the tool.** A run's file is written only while it
+  runs; once its `end` line is in the month's index, it does not
+  change. Copy the whole directory, a system's folder, or a month, as
+  files:
+
+  ```
+  rsync -a station@tool:/var/lib/vacuumcore/runs/ ./runs/
+  ```
+
+  Another machine reads them with `--runs-dir ./runs`: the Process data
+  subtab lists and charts them, and rebuilds a month's index from its
+  files if the index is missing. A file copied while its run was still
+  going reads as cut short, with every whole row. For a spreadsheet,
+  Export in the chart's tray writes each selected run as CSV with a
+  JSON file of its header and end, into a folder chosen on the
+  station.
+
 ## Measurements
 
 Filled in by Goal 1 step 1.1.

@@ -1,6 +1,6 @@
 ---
 name: add-device
-description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve).
+description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12.
 ---
 
 # Adding a device type
@@ -63,7 +63,9 @@ open, limit switches, its own unit).
   - **Readings (Goal 10, D112).** Which numbers does it have for the run
     screen's variable table, and which of them is a setpoint (what it is
     told) rather than a measurement? Only numbers in the device's unit:
-    a turbo's at-speed is a state, and it has no reading.
+    a turbo's at-speed is a state, and it has no reading. The same list
+    is what a behavior's log shape can record (Goal 12, D133), so ask
+    too which of them the demo's process should log.
 - Ask whether the user's icon set has one: `gh api
   repos/OpenToolController/OTC_Icons/contents/device_icons`. The user owns
   that repository, so following its icons is within the clean-room rule;
@@ -120,6 +122,13 @@ open, limit switches, its own unit).
   number is a new `Reading` variant with a name, a title, and whether it
   is a setpoint. Settle the list with the user in step 0, as the
   interlock tables are.
+- The same two functions are all process data needs (Goal 12): a log
+  shape's entry is a `device.reading` variable, the cyclic task reads
+  its value through `DeviceStatus::reading` when it makes a row
+  (`crates/vc-system/src/recording.rs`), and the file's column takes the
+  reading's title and the device's unit. A reading with no value this
+  cycle (a gauge out of range) is recorded as no value, which the chart
+  draws as a break, so return `None` rather than a made-up number.
 
 ## 3. Device file (`crates/vc-config/src/devices.rs`)
 
@@ -366,7 +375,11 @@ Add the kind to a bench behavior:
   found by its name and has a value, and give it a row in
   `the_readings_of_each_kind_match_the_goal_10_design`
   (`crates/vc-api/src/reading.rs`). A row on the demo's run screen
-  (`configs/demo-tool/run.json`) is optional.
+  (`configs/demo-tool/run.json`) is optional. If the user wants the
+  kind's readings in the demo's process data, add them to the `log` of
+  the behavior in `configs/demo-tool/behaviors/chamber.json` and to the
+  count in `crates/vc-config/tests/logs.rs`; the Behaviors tab's helper
+  "Add the readings of the devices it commands" offers them too.
 - Then fix the counts this breaks: the layout tests in
   `vc-config/src/layout.rs` (the `chamber()` helper and the device counts)
   and the device count in `vc-config/tests/configs.rs`.

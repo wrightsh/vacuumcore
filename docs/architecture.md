@@ -37,11 +37,15 @@ boundary onto a socket without changing either side.
   library ──────┘ <── old trees, freed ───────│   4. read inputs into image
                                               │   5. tick the tool's tree
   config loader                               │   6. tick each system's tree
-  data recorder <──── snapshots ──────────────│   7. step device state machines
+  data recorder <──── log rows ───────────────│   7. step device state machines
                                               │   8. write outputs to image
                                               │   9. send process data
                                               │  10. publish the snapshot
 ```
+
+In steps 1 and 9, process data is EtherCAT's: the bus's inputs and
+outputs. The data recorder's log rows are Goal 12's process data, on a
+ring of their own, made after step 7.
 
 - **Cyclic task (Goal 1).** One thread, `SCHED_FIFO`, fixed period on
   `CLOCK_MONOTONIC` with absolute sleeps. Owns the EtherCAT domain.
@@ -315,27 +319,52 @@ from (D107 to D113).
   the Manual tab in `canvas.rs`.
 - The cyclic task is not changed.
 
-## Process data (Goal 12, planned)
+## Process data (Goal 12)
 
 A behavior records what its devices did while it ran (D130 to D140);
 the design is in `docs/goals/goal-12-process-data.md`.
 
 - **The log shape** is a `log` key of a system behavior, beside
-  `recipe`: up to 64 variables (`device.reading`, as the run screen
-  names them), a sample period, and a period for while it is Held.
-- **In the cyclic task** a row is a fixed-size `Copy` value: the time,
-  the step, the run status, the retries, the step's counted time, and
-  the entries' values. It is pushed on a bounded wait-free ring of its
-  own when one is due, and counted when it does not fit.
-- **The recorder** is the "data recorder" of the diagram above: the
-  ring drain empties the row ring, and a writer thread in `vc-gateway`
-  writes one file per run, `<runs dir>/<system>/<year>/<month>/<run
-  id>.vcrun`, a line of JSON, fixed-width rows, and a footer, with an
-  index per month. When it cannot write, rows are counted as lost and
-  the run goes on.
-- **Reading** is through the gateway (`Gateway::runs`, `Gateway::run`),
-  for the Process data subtab of Datalog: a list of runs with filters,
-  and a chart of up to 12 runs with a pane per unit.
+  `recipe` (D133): up to 64 variables (`device.reading`, as the run
+  screen names them), each with an optional title, a sample period
+  (100 ms by default), and a period for while it is Held (1 s). The
+  config check turns it into `vc_api::process_data::LogSpec`. The
+  Behaviors tab edits it in a system behavior's properties
+  (`edit_panel.rs`).
+- **In the cyclic task** (D134, D135) each system, after its devices
+  have stepped, makes a row when one is due (`vc-system`'s
+  `recording.rs`): the time since the run started, the step's counted
+  time, the step, the run status (running, Held, ending), the retries,
+  and the entries' values, a fixed-size `Copy` value. It is pushed on a
+  bounded wait-free ring of its own (`ROW_CAPACITY`); a row that does
+  not fit is counted in the snapshot. Nothing is allocated and nothing
+  waits.
+- **The recorder** is the "data recorder" of the diagram above. The
+  ring drain (D114) empties the row ring on its own thread, whether or
+  not the window is drawn, and turns the rows and the `started` and
+  ending events into messages for a writer thread in `vc-gateway`
+  (`recorder.rs`). What the task does not know of a start (who asked,
+  the recipe and its values) the gateway hands the drain as it sends
+  the start, in a shared book (`process.rs`). The writer writes one
+  file per run, `<runs dir>/<system>/<year>/<month>/<run id>.vcrun`
+  (D131, D136, `run_file.rs`): a line of JSON with the header, rows of
+  fixed width, and a footer with how the run ended, its lost rows, and
+  each step's start and counted time; and a line in the month's
+  `index.jsonl` as each run starts and ends (D137). When it cannot
+  write, rows wait in memory up to a bound and are then counted as
+  lost; the run goes on. Below a free-space amount (`[process_data]
+  warn_free_gb` in `access.toml`) the status bar says so. Nothing is
+  deleted.
+- **Reading** is through the gateway: `Gateway::runs` lists the runs
+  from the month indexes, rebuilt from the files when one is missing,
+  and reads one (`runs.rs`); `run_data.export` (Operator) writes a run
+  as CSV and its header and footer as JSON (D140).
+- **The Process data subtab** of Datalog (`process_data.rs`) lists the
+  runs with filters and draws up to 12 of them (`chart.rs` for the
+  data, `chart_view.rs` for the panes and the tray, on `egui_plot`,
+  D139): a pane per unit on one time axis, lined up by step or by time,
+  each line cut to the minimum and maximum of each pixel column; the
+  recipe values that differ between the runs below (D138, D140).
 - A record only. Nothing in control reads it.
 
 ## Workspace
@@ -359,6 +388,7 @@ crates/
                    + the behavior and recipe libraries        (Goals 7, 9)
                    + the run screen, run.start                (Goal 10)
                    + run.abort and run.retry                  (Goal 11)
+                   + the process data recorder, runs          (Goal 12)
   vc-device/       device state machines, no I/O              (Goal 3)
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)

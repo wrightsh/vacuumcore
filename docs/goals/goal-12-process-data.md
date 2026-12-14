@@ -785,13 +785,28 @@ short typed field, which the run list's dates take too). The first
   move along time. Tests: the config test for the demo's log shapes;
   in `chart.rs`, a repeating run lined up in the order it ran and a
   run with no steps on its own time; in `chart_view.rs`, the edges.
-- [ ] **12.13 Documents:** architecture (the planned section becomes
+- [x] **12.13 Documents:** architecture (the planned section becomes
   what was built), AGENTS.md (a section "Process data"), the
   add-device skill (a kind's readings can be logged),
   `docs/target-setup.md` (the runs directory, its size, copying it
   off the tool), and the code comments that name Goals 12 and 13
   (`vc-api` and `vc-gateway`'s `lib.rs`; `datalog.rs`, `alarms.rs`,
   and `app.rs` in `vc-operator`).
+  *Result (2026-12-14):* the architecture's process data section says
+  what was built, file by file, and its diagram's recorder takes log
+  rows, not snapshots, with a note that the task's steps 1 and 9 are
+  EtherCAT's process data. AGENTS.md has "Process data": a record only,
+  the row's rules in the task, the log shape names variables, the
+  format number, nothing deleted, export through the gateway, the
+  chart draws what was recorded. The add-device skill asks which
+  readings the demo should log and says a kind's readings are logged
+  through `DeviceStatus::reading`, with no value rather than a made-up
+  one. `docs/target-setup.md` has a section 8, the runs directory, its
+  layout, its size per hour, and copying it off with `rsync`. The
+  comments that named Goal 13 name the service split, a future goal
+  (D130), and the Alarms tab's says its history is the Alarms goal, not
+  Goal 12; `vc-gateway`'s `lib.rs` says it keeps the process data.
+  `datalog.rs` was right as it was.
 - [ ] **12.14 On the target.** The version, 0.12.0.
   *Check:* the acceptance criteria below.
 
