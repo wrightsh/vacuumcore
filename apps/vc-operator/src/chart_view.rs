@@ -125,6 +125,10 @@ struct Prepared {
     line_up: Option<LineUp>,
     /// Each run's lines on the X axis.
     lines: Vec<Vec<Series>>,
+    /// The first and the last time of those lines: what the time axis
+    /// shows when it is automatic. `egui_plot` fits an automatic axis to
+    /// the points it is given, and those are only the ones in view.
+    extent: Option<(f64, f64)>,
     entries: Vec<Entry>,
 }
 
@@ -132,10 +136,16 @@ impl Prepared {
     fn new(runs: &[&ChartRun], by: LineUpBy) -> Self {
         let line_up =
             (by == LineUpBy::Step).then(|| LineUp::by_step(runs.iter().map(|r| &*r.data)));
-        let lines = runs
+        let lines: Vec<Vec<Series>> = runs
             .iter()
             .map(|r| lined_up(&r.data, line_up.as_ref()))
             .collect();
+        let extent = lines
+            .iter()
+            .flatten()
+            .flat_map(|s| &s.segments)
+            .filter_map(|seg| Some((seg.first()?[0], seg.last()?[0])))
+            .reduce(|(a, b), (first, last)| (a.min(first), b.max(last)));
         let mut entries: Vec<Entry> = Vec::new();
         for (r, run) in runs.iter().enumerate() {
             for (k, s) in run.data.series.iter().enumerate() {
@@ -162,6 +172,7 @@ impl Prepared {
             by,
             line_up,
             lines,
+            extent,
             entries,
         }
     }
@@ -176,6 +187,55 @@ impl Prepared {
             }
         }
         out
+    }
+}
+
+/// A piece of line as last drawn: its points cut to the pixel columns of
+/// the view it was cut for.
+#[derive(Clone, Debug, PartialEq)]
+struct Cut {
+    log: bool,
+    x0: f64,
+    x1: f64,
+    columns: usize,
+    points: Vec<[f64; 2]>,
+}
+
+/// The pieces of line last drawn, by run, series, and segment of
+/// [`Prepared::lines`]. The window is drawn again at display rate, and
+/// cutting a line reads every row in view: an hour at 10 ms is cut once
+/// for a view, not once a frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Cuts {
+    kept: HashMap<(usize, usize, usize), Cut>,
+    /// How many times a piece was cut: for the tests.
+    made: usize,
+}
+
+impl Cuts {
+    /// [`plotted`], cut again only when the view is not the one kept.
+    fn points(
+        &mut self,
+        piece: (usize, usize, usize),
+        segment: &[[f64; 2]],
+        log: bool,
+        x0: f64,
+        x1: f64,
+        columns: usize,
+    ) -> &[[f64; 2]] {
+        let same = |c: &Cut| c.log == log && c.x0 == x0 && c.x1 == x1 && c.columns == columns;
+        if !self.kept.get(&piece).is_some_and(same) {
+            self.made += 1;
+            let cut = Cut {
+                log,
+                x0,
+                x1,
+                columns,
+                points: plotted(segment, log, x0, x1, columns),
+            };
+            self.kept.insert(piece, cut);
+        }
+        self.kept.get(&piece).map_or(&[], |c| &c.points)
     }
 }
 
@@ -208,6 +268,8 @@ pub struct ChartView {
     /// strip is as tall as they need.
     label_rows: usize,
     prepared: Option<Arc<Prepared>>,
+    /// Of `prepared`'s lines; emptied when it is made again.
+    cuts: Cuts,
 }
 
 impl Default for ChartView {
@@ -224,6 +286,7 @@ impl Default for ChartView {
             pointer: None,
             label_rows: 1,
             prepared: None,
+            cuts: Cuts::default(),
         }
     }
 }
@@ -252,6 +315,7 @@ impl ChartView {
             _ => {
                 let p = Arc::new(Prepared::new(drawn, self.line_up));
                 self.prepared = Some(p.clone());
+                self.cuts.kept.clear();
                 p
             }
         }
@@ -343,6 +407,8 @@ impl ChartView {
         let panning = self.panning;
         let mut pointer = None;
         let mut first_pane = None;
+        // Out of `self` while the panes, which read `self`, are drawn.
+        let mut cuts = std::mem::take(&mut self.cuts);
         ScrollArea::vertical()
             .id_salt("process data panes")
             .max_height(space)
@@ -392,6 +458,10 @@ impl ChartView {
                         // The tray reads the values under the pointer out.
                         .label_formatter(|_| None)
                         .grid_color(theme.color.border.default);
+                    // An automatic time axis shows the runs whole.
+                    if let Some((a, b)) = prepared.extent {
+                        plot = plot.include_x(a).include_x(b);
+                    }
                     if last {
                         // One run lined up by step is on its own time.
                         plot = plot.x_axis_label(match (line_up, one) {
@@ -467,12 +537,8 @@ impl ChartView {
                                 for (k, seg) in s.segments.iter().enumerate() {
                                     let first = seg.first().map_or(f64::NAN, |p| p[0]);
                                     let last = seg.last().map_or(f64::NAN, |p| p[0]);
-                                    // Out of view: nothing to draw, but for
-                                    // the first and the last segment, which
-                                    // keep the automatic bounds on the whole
-                                    // run.
-                                    let end = k == 0 || k + 1 == s.segments.len();
-                                    if seg.is_empty() || !(end || (last >= x0 && first <= x1)) {
+                                    // Out of view: nothing to draw.
+                                    if seg.is_empty() || last < x0 || first > x1 {
                                         continue;
                                     }
                                     // Cut over the columns the segment covers,
@@ -481,21 +547,24 @@ impl ChartView {
                                     let (a, b) = (first.max(x0), last.min(x1).max(first.max(x0)));
                                     let width = (x1 - x0) / columns as f64;
                                     let cols = ((b - a) / width).ceil().max(1.0) as usize;
-                                    let points = plotted(seg, log, a, b, cols);
+                                    let piece = (r, e.series[r].unwrap_or_default(), k);
+                                    let points = cuts.points(piece, seg, log, a, b, cols);
                                     if points.is_empty() {
                                         continue;
                                     }
-                                    let mut line =
-                                        Line::new(e.title.clone(), PlotPoints::from(points))
-                                            .id((run.id.as_str(), e.name.as_str(), k))
-                                            .color(color)
-                                            .width(theme.size.chart_line)
-                                            .allow_hover(false)
-                                            // Already cut to each column's
-                                            // extremes; egui_plot's own band
-                                            // for a dense line overshoots
-                                            // where the value steps.
-                                            .allow_band(false);
+                                    let mut line = Line::new(
+                                        e.title.clone(),
+                                        PlotPoints::from(points.to_vec()),
+                                    )
+                                    .id((run.id.as_str(), e.name.as_str(), k))
+                                    .color(color)
+                                    .width(theme.size.chart_line)
+                                    .allow_hover(false)
+                                    // Already cut to each column's
+                                    // extremes; egui_plot's own band
+                                    // for a dense line overshoots
+                                    // where the value steps.
+                                    .allow_band(false);
                                     if e.setpoint {
                                         line = line.style(LineStyle::dashed_loose());
                                     }
@@ -521,6 +590,7 @@ impl ChartView {
                     }
                 }
             });
+        self.cuts = cuts;
         // The names are painted here, outside the panes' scroll area,
         // which clips what lies above it.
         if let (Some(strip), Some(transform)) = (strip, first_pane) {
@@ -1063,5 +1133,58 @@ mod tests {
         assert_eq!(number(760.0), "760.0");
         assert_eq!(number(2.5e-6), "2.50e-6");
         assert_eq!(number(0.0), "0");
+    }
+    #[test]
+    fn a_long_run_is_whole_at_once_and_cut_once_for_a_view() {
+        // Ten minutes at 10 ms, one line.
+        let mut line = series("rf.fwd", "W");
+        line.segments = vec![
+            (0..60_000)
+                .map(|i| {
+                    let t = f64::from(i) / 100.0;
+                    [t, (t / 30.0).sin()]
+                })
+                .collect(),
+        ];
+        let runs = [run("a", 0, vec![line])];
+        let theme = Theme::default();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(Vec2::new(800.0, 600.0))
+            .build_ui_state(
+                |ui, view: &mut ChartView| view.chart(ui, &runs, &theme),
+                ChartView::default(),
+            );
+        let time = |h: &egui_kittest::Harness<'_, ChartView>| {
+            let pane = egui_plot::PlotMemory::load(&h.ctx, pane_id(&Some("W".into())));
+            let bounds = *pane.expect("the pane is drawn").transform().bounds();
+            (bounds.min()[0], bounds.max()[0])
+        };
+        // The time axis is on the whole run from the first frame, not on
+        // the rows in view and a few more each frame.
+        h.step();
+        let (x0, x1) = time(&h);
+        assert!(x0 <= 0.0 && x1 >= 599.99, "{x0} to {x1}");
+        // Once the axes are still, the line is not cut again.
+        for _ in 0..5 {
+            h.step();
+        }
+        let made = h.state().cuts.made;
+        assert!(made > 0);
+        for _ in 0..20 {
+            h.step();
+        }
+        assert_eq!(h.state().cuts.made, made, "cut again for the same view");
+        let (still0, still1) = time(&h);
+        assert!(still0 <= 0.0 && still1 >= 599.99, "{still0} to {still1}");
+        // Another view is cut for.
+        h.state_mut().x = AxisSetting {
+            auto: false,
+            min: "100".into(),
+            max: "200".into(),
+        };
+        h.step();
+        h.step();
+        assert_eq!(h.state().cuts.made, made + 1);
+        assert_eq!(time(&h), (100.0, 200.0));
     }
 }
