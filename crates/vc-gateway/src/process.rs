@@ -22,7 +22,7 @@ use vc_config::ResolvedBehaviors;
 
 use crate::RecipeRun;
 use crate::recorder::{Ending, Msg, Opening, RecorderLink};
-use crate::run_file::{self, Column, Header, RecipeHeader, Started, ToolRun};
+use crate::run_file::{self, Column, Header, RecipeHeader, SettingHeader, Started, ToolRun};
 
 /// A behavior's log shape, as a run file's header has it.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +68,9 @@ pub(crate) struct StartBook {
     current: HashMap<Owner, StartInfo>,
     /// Who last aborted or halted each owner's behavior.
     stopped_by: HashMap<Owner, String>,
+    /// Per system, its settings as the task holds them (Goal 13), for a
+    /// run's header.
+    settings: HashMap<u16, Vec<SettingHeader>>,
 }
 
 impl StartBook {
@@ -114,6 +117,13 @@ impl StartBook {
                 );
             }
         }
+    }
+
+    /// Every system's settings from now on (Goal 13). A save is refused
+    /// while its system runs (D142), so a run's header has what it ran
+    /// with.
+    pub fn set_settings(&mut self, settings: HashMap<u16, Vec<SettingHeader>>) {
+        self.settings = settings;
     }
 
     /// The gateway sent request `seq`, a start of `info.behavior` of
@@ -348,7 +358,7 @@ impl Process {
     ) -> Option<String> {
         // One that was still open was never ended here: it is cut short.
         self.open.remove(&system);
-        let (shape, info) = {
+        let (shape, info, settings) = {
             let book = self.book.lock();
             let shape = book.shapes.get(&(system, behavior.0)).cloned()?;
             let owner = if by_tool {
@@ -361,7 +371,8 @@ impl Process {
                 .get(&owner)
                 .filter(|i| by_tool || i.behavior == behavior)
                 .cloned();
-            (shape, info)
+            let settings = book.settings.get(&system).cloned().unwrap_or_default();
+            (shape, info, settings)
         };
         let owner = Owner::System(system);
         let system_name = match self.description.owner(owner) {
@@ -396,6 +407,7 @@ impl Process {
                 asked: crate::log::asked_json(r),
             }),
             steps: recipe.map(|r| r.steps.clone()).unwrap_or_default(),
+            settings,
             period_ms: shape.period_ms,
             held_period_ms: shape.held_period_ms,
             cycle_ms: self.cycle_ms,

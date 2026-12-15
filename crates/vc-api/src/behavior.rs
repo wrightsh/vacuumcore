@@ -292,6 +292,65 @@ impl RecipeTable {
     }
 }
 
+/// A system's setting values as the cyclic task reads them (Goal 13,
+/// D142): a fixed array, indexed by [`SettingId`]. A `float` is in its
+/// unit, a `time` in milliseconds. Reading one in a tick is an index.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SettingsTable {
+    len: u8,
+    values: [f64; MAX_SETTINGS],
+}
+
+impl Default for SettingsTable {
+    /// No settings: every read is `None`.
+    fn default() -> Self {
+        SettingsTable {
+            len: 0,
+            values: [0.0; MAX_SETTINGS],
+        }
+    }
+}
+
+impl SettingsTable {
+    /// A table of `values`, in declaration order. `None` past
+    /// [`MAX_SETTINGS`].
+    pub fn new(values: &[f64]) -> Option<Self> {
+        if values.len() > MAX_SETTINGS {
+            return None;
+        }
+        let mut table = SettingsTable {
+            // At most MAX_SETTINGS, so it fits.
+            len: values.len() as u8,
+            ..SettingsTable::default()
+        };
+        table.values[..values.len()].copy_from_slice(values);
+        Some(table)
+    }
+
+    /// Setting `setting`'s value; `None` for one the table does not have.
+    pub fn value(&self, setting: SettingId) -> Option<f64> {
+        let n = usize::from(setting.0);
+        (n < usize::from(self.len)).then(|| self.values[n])
+    }
+
+    pub fn len(&self) -> usize {
+        usize::from(self.len)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+/// A system's settings to put in the task (Goal 13, D142). Copied in, so
+/// nothing comes back to be freed.
+#[derive(Clone, Copy, Debug)]
+pub struct SettingsEntry {
+    /// An index into the device file's systems.
+    pub system: u16,
+    pub table: SettingsTable,
+}
+
 /// A recipe table to put in a system's slot, or `None` to empty it. After
 /// the task has applied the load, what the slot held before, to be freed
 /// by the receiver (D79).
@@ -328,6 +387,10 @@ pub struct Load {
     /// while its system runs a behavior that needs a recipe, so a run
     /// keeps the values it started with.
     pub recipes: Vec<RecipeEntry>,
+    /// Systems' settings (Goal 13). Refused while the system runs,
+    /// holds, or aborts a behavior: a value never changes under a run
+    /// (D142).
+    pub settings: Vec<SettingsEntry>,
     /// Filled in by the task: applied, or why not.
     pub result: Option<Result<(), RejectReason>>,
 }
@@ -735,4 +798,21 @@ pub struct OwnerDescription {
     pub settings: Vec<String>,
     /// A [`BehaviorId`] is an index into it.
     pub behaviors: Vec<BehaviorDescription>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_settings_table_reads_what_it_holds_and_nothing_past_it() {
+        let table = SettingsTable::new(&[20.0, 5e-5]).expect("fits");
+        assert_eq!(table.len(), 2);
+        assert_eq!(table.value(SettingId(1)), Some(5e-5));
+        assert_eq!(table.value(SettingId(2)), None);
+        assert!(SettingsTable::default().is_empty());
+        assert_eq!(SettingsTable::default().value(SettingId(0)), None);
+        assert!(SettingsTable::new(&[0.0; MAX_SETTINGS]).is_some());
+        assert!(SettingsTable::new(&[0.0; MAX_SETTINGS + 1]).is_none());
+    }
 }

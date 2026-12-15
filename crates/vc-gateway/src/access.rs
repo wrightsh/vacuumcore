@@ -561,6 +561,8 @@ fn resolve(
         at_owner.extend(OF_A_BEHAVIOR);
         if let Owner::System(_) = owner.owner {
             at_owner.extend([SYSTEM_SET_MANUAL, SYSTEM_SET_BEHAVIOR]);
+            // Its settings (Goal 13), whether or not it declares any yet.
+            at_owner.push(vc_api::registry::SETTINGS_SAVE);
         }
         slots.extend(at_owner.into_iter().map(|id| Slot {
             at: At::Owner(o),

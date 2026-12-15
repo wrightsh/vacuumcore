@@ -1664,6 +1664,7 @@ fn load_of(owner: Owner, slot: u8, behavior: Option<Box<Behavior>>, version: u32
         states: Vec::new(),
         result: None,
         recipes: Vec::new(),
+        settings: Vec::new(),
     }
 }
 
@@ -1752,6 +1753,7 @@ fn a_change_of_states_needs_the_owner_idle_and_forgets_the_state() {
         states: vec![(chamber, count)],
         result: None,
         recipes: Vec::new(),
+        settings: Vec::new(),
     };
     let mut load = states(1);
     r.task.load(&mut load);
@@ -2314,6 +2316,7 @@ impl Rig {
                 system: self.system("chamber"),
                 table,
             }],
+            settings: Vec::new(),
             result: None,
         };
         self.task.load(&mut load);
@@ -3222,4 +3225,38 @@ fn a_lost_bus_ends_the_run_with_a_last_row() {
     );
     assert!(last.values()[0].is_nan());
     r.plugged.store(true, Ordering::Relaxed);
+}
+
+/// A load of `system`'s settings (Goal 13).
+fn settings_load(system: u16) -> Load {
+    Load {
+        version: 1,
+        entries: Vec::new(),
+        states: Vec::new(),
+        recipes: Vec::new(),
+        settings: vec![vc_api::behavior::SettingsEntry {
+            system,
+            table: vc_api::behavior::SettingsTable::new(&[1.0, 2.0]).unwrap(),
+        }],
+        result: None,
+    }
+}
+
+#[test]
+fn settings_never_change_under_a_run() {
+    let mut r = recipes();
+    let chamber = r.system("chamber");
+    let mut load = settings_load(chamber);
+    r.task.load(&mut load);
+    assert_eq!(load.result, Some(Ok(())));
+
+    assert_eq!(r.load_recipe(Some(table(7, 0, 0.0))).result, Some(Ok(())));
+    assert_eq!(r.start_recipe("process", Some(7)), Applied);
+    let mut load = settings_load(chamber);
+    r.task.load(&mut load);
+    assert_eq!(load.result, Some(Err(RejectReason::BehaviorRunning)));
+
+    let mut load = settings_load(99);
+    r.task.load(&mut load);
+    assert_eq!(load.result, Some(Err(RejectReason::UnknownTarget)));
 }

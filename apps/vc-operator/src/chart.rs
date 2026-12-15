@@ -523,6 +523,7 @@ mod tests {
             tool_run: None,
             recipe: None,
             steps: vec!["Purge".into(), "Descum".into()],
+            settings: Vec::new(),
             period_ms: 100,
             held_period_ms: 1000,
             cycle_ms: 10,

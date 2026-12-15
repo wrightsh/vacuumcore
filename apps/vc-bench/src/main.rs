@@ -46,6 +46,8 @@ fn main() -> Result<()> {
     let tool = vc_host::load_tool(&args, None, None)?;
     // A bad behavior file stops startup, like a bad device file.
     let behaviors = vc_host::load_behaviors(&args, &tool, &[])?;
+    // Before the cyclic thread starts: a bad value stops startup (D141).
+    let system_settings = vc_host::settings(&args, &behaviors)?;
     let (backend, backend_label) = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
     let config = vc_host::runner_config(&args, &tool.bus);
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
@@ -65,6 +67,7 @@ fn main() -> Result<()> {
     gateway.set_log(vc_host::start_log(&args)?);
     gateway.set_recorder(recorder);
     gateway.set_library(vc_host::library(&args, &tool, &behaviors)?);
+    gateway.set_settings(system_settings);
     let users = Arc::new(vc_host::users(&args)?);
     let app = BenchApp::new(gateway, users, Some(runner), backend_label, cycle_rate_hz);
 

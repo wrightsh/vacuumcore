@@ -1131,7 +1131,7 @@ impl<B: IoBackend> CyclicTask<B> {
     /// (D79). It is refused if it would change a behavior that is
     /// running, or the states of an owner that is running one, or the
     /// recipe slot of a system running a behavior that needs a recipe
-    /// (Goal 9). What each slot held is left in the load, for its sender
+    /// (Goal 9), or the settings of a system running one (Goal 13). What each slot held is left in the load, for its sender
     /// to free. Call it between two cycles. Never blocks, allocates, or
     /// frees.
     pub fn load(&mut self, load: &mut Load) {
@@ -1184,9 +1184,29 @@ impl<B: IoBackend> CyclicTask<B> {
                 None => refused = Some(RejectReason::UnknownTarget),
             }
         }
+        // Settings never change under a run (Goal 13, D142).
+        for entry in &load.settings {
+            match self
+                .system_slots
+                .get(usize::from(entry.system))
+                .copied()
+                .flatten()
+                .and_then(|s| self.systems.get(s))
+                .map(System::can_load_settings)
+            {
+                Some(true) => {}
+                Some(false) => refused = refused.or(Some(RejectReason::BehaviorRunning)),
+                None => refused = Some(RejectReason::UnknownTarget),
+            }
+        }
         if let Some(reason) = refused {
             load.result = Some(Err(reason));
             return;
+        }
+        for entry in &load.settings {
+            if let Ok(system) = self.system_mut(entry.system) {
+                system.load_settings(&entry.table);
+            }
         }
         for entry in load.recipes.iter_mut() {
             if let Ok(system) = self.system_mut(entry.system) {
