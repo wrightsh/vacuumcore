@@ -40,3 +40,6 @@ pub const MAX_DEPTH: usize = 16;
 pub const MAX_CONDITIONS: usize = 8;
 /// The most retries a `hold` node may allow (Goal 11, D118).
 pub const MAX_RETRIES: u8 = 100;
+/// The most windows in one tree (Goal 13, D143): a window's number, from
+/// 1, fits in four bits of a process data row.
+pub const MAX_WINDOWS: u8 = 15;

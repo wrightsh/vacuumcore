@@ -2,7 +2,7 @@
 
 use vc_device::BusDuration;
 
-use crate::{MAX_CONDITIONS, MAX_DEPTH, MAX_NODES, MAX_RETRIES};
+use crate::{MAX_CONDITIONS, MAX_DEPTH, MAX_NODES, MAX_RETRIES, MAX_WINDOWS};
 
 /// A node's place in its tree's array. The root is 0 and the nodes are in
 /// the order they are written (parent first, then its children in order),
@@ -99,6 +99,13 @@ pub enum Spec<L, C> {
     },
     /// The caller's own node.
     Leaf(L),
+    /// A `Wait` or a `WaitWhile` that names window `window`, from 1 to
+    /// [`MAX_WINDOWS`], while it runs (Goal 13, D143). It adds no node of
+    /// its own: the wait carries the number ([`Tree::window`]).
+    Window {
+        window: u8,
+        wait: Box<Spec<L, C>>,
+    },
 }
 
 /// What a node is, in the compiled tree.
@@ -150,6 +157,8 @@ pub struct Node<L> {
     /// it has one, is the next node; a child's next sibling is at the
     /// child's own `end`.
     pub(crate) end: u16,
+    /// The window a wait names, from 1; 0 for none (Goal 13).
+    pub(crate) window: u8,
 }
 
 /// Why a [`Spec`] cannot be built.
@@ -177,6 +186,10 @@ pub enum Problem {
     HoldInHold,
     #[error("a `hold` cannot be inside `on_abort`")]
     HoldInAbort,
+    #[error("only a `wait` names a window")]
+    WindowNotWait,
+    #[error("a window is numbered from 1 to {MAX_WINDOWS}")]
+    BadWindow,
 }
 
 /// A [`Problem`] and the node it is at: the child numbers from the root
@@ -264,6 +277,12 @@ impl<L: Copy, C> Tree<L, C> {
         self.nodes.get(id.index())
     }
 
+    /// The window node `id` names while it runs, from 1; 0 for none
+    /// (Goal 13, D143).
+    pub fn window(&self, id: NodeId) -> u8 {
+        self.node(id).map_or(0, |n| n.window)
+    }
+
     /// The children of `id`, in order.
     pub fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         let end = self.end(id.index());
@@ -347,6 +366,13 @@ impl<L: Copy, C> Builder<L, C> {
         if self.nodes.len() >= MAX_NODES {
             return self.fail(Problem::TooManyNodes);
         }
+        let (window, spec) = match spec {
+            Spec::Window { window, wait } => (window, *wait),
+            spec => (0, spec),
+        };
+        if window > MAX_WINDOWS || matches!(spec, Spec::Window { window: 0, .. }) {
+            return self.fail(Problem::BadWindow);
+        }
         let (kind, children) = match spec {
             Spec::Sequence(c) => (Kind::Sequence, c),
             Spec::Selector(c) => (Kind::Selector, c),
@@ -394,7 +420,12 @@ impl<L: Copy, C> Builder<L, C> {
                 (kind, Vec::new())
             }
             Spec::Leaf(leaf) => (Kind::Leaf(leaf), Vec::new()),
+            // A window around a window.
+            Spec::Window { .. } => return self.fail(Problem::WindowNotWait),
         };
+        if window != 0 && !matches!(kind, Kind::Wait(_) | Kind::WaitWhile { .. }) {
+            return self.fail(Problem::WindowNotWait);
+        }
         match kind {
             Kind::Sequence | Kind::Selector | Kind::All if children.is_empty() => {
                 return self.fail(Problem::NoChildren);
@@ -410,7 +441,11 @@ impl<L: Copy, C> Builder<L, C> {
             _ => {}
         }
         let at = self.nodes.len();
-        self.nodes.push(Node { kind, end: 0 });
+        self.nodes.push(Node {
+            kind,
+            end: 0,
+            window,
+        });
         let (parallel, hold) = (
             matches!(kind, Kind::Parallel),
             matches!(kind, Kind::Hold { .. }),

@@ -343,3 +343,38 @@ fn a_row_of_64_entries_every_cycle_costs() {
         took[n - 1]
     );
 }
+
+fn window(window: u8, wait: S) -> S {
+    Spec::Window {
+        window,
+        wait: Box::new(wait),
+    }
+}
+
+#[test]
+fn a_windows_number_is_in_its_rows_with_an_exact_first_and_last_row() {
+    // Rows only at edges: the period is 100 cycles.
+    let root = Spec::Sequence(vec![
+        wait(30),
+        window(1, wait(50)),
+        wait(20),
+        window(2, wait(20)),
+        wait(20),
+    ]);
+    let mut rig = Rig::started(with(root, None, Some(log(100, 100))));
+    rig.cycles(20);
+    let rows: Vec<_> = rig.rows.iter().map(|r| (r.t_ms, r.window())).collect();
+    assert_eq!(
+        rows,
+        [(0, 0), (30, 1), (80, 0), (100, 2), (120, 0), (140, 0)]
+    );
+    assert!(rig.rows.iter().all(|r| !r.on_hold()));
+}
+
+#[test]
+fn the_window_and_on_hold_share_the_flags() {
+    use vc_api::process_data::with_window;
+    // The bit on hold and the window share the flags.
+    assert_eq!(with_window(FLAG_ON_HOLD, 3), FLAG_ON_HOLD | 0b110);
+    assert_eq!(with_window(0b111, 0), FLAG_ON_HOLD);
+}

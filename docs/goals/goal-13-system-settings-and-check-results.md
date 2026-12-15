@@ -561,8 +561,24 @@ The release is 0.13.0.
   `wait_until`; `chamber.pump_down` reads `crossover_pressure` from step
   13.9. The table of values that differ between runs (D140) gains the
   settings with the results screens (step 13.11).
-- [ ] **13.4 Windows:** the key, `vc-bt`, the flags, the header.
+- [x] **13.4 Windows:** the key, `vc-bt`, the flags, the header.
   *Check:* the task tests; the 0.12 reader draws a file with windows.
+  *Result (2026-12-15):* `window` on a `wait` (`NodeDef::window`),
+  numbered from 1 in the order a behavior names them
+  (`ResolvedBehavior::windows`); refused twice, past 15, with a bad
+  name, on another kind of node, in `on_abort` and `on_hold`, and in
+  the tool's trees, which record no rows. In `vc-bt` it is
+  `Spec::Window`, which adds no node, so paths and titles are as
+  before: the wait carries the number (`Tree::window`), and
+  `Run::window` says which runs, a counting wait's through its grace
+  time. Bits 1 to 4 of a row's flags hold it (`FLAG_WINDOW_MASK`,
+  `window_of`, `with_window`); a change of window is an edge, so the
+  first and last rows are exact (`vc-system/tests/rows.rs`). The header
+  gains `windows`. The run file stays format 1: a file written by this
+  step, read and drawn by the 0.12.1 chart code (`ChartData::from_file`
+  at e7ebc53), draws the same lines, steps, and holds as with the bits
+  cleared, with no gap. Shading a window on the chart goes with the
+  results screens (step 13.11).
 - [ ] **13.5 Results in files:** `results`: parse, check, the header.
 - [ ] **13.6 The calculation and the recorder:** `results.rs`, the
   footer, the index.

@@ -36,7 +36,7 @@ use vc_api::behavior::{
     RecipeTable, RunStatus, SettingId, SettingsTable, StateId, Time, Tree, Value,
 };
 use vc_api::interlock::pressure_holds;
-use vc_api::process_data::{FLAG_ON_HOLD, NO_STEP, Row};
+use vc_api::process_data::{FLAG_ON_HOLD, NO_STEP, Row, with_window};
 use vc_api::{DeviceCommand, DeviceId, DeviceStatus, RejectReason, SignalId};
 use vc_bt::{Caught, Kind, LeafTick, Leaves, NodeId, NodeStatus, RetryRefused, Run, Status};
 
@@ -928,11 +928,15 @@ impl System {
         }
         let held_in_on_hold =
             self.status == RunStatus::Held && self.held.is_some_and(|h| !h.waiting);
+        // The window of the wait that runs (Goal 13, D143): part of what
+        // makes a row an edge, so a window's first and last rows are exact.
+        let window = self.current().map_or(0, |b| self.run.window(&b.tree));
+        let on_hold = if held_in_on_hold { FLAG_ON_HOLD } else { 0 };
         let at = row_status(self.status).map(|status| Where {
             step: self.log_step(),
             status,
             retries: self.retries,
-            flags: if held_in_on_hold { FLAG_ON_HOLD } else { 0 },
+            flags: with_window(on_hold, window),
         });
         let counted = self.run.counted().as_nanos() / 1_000_000;
         let now = Now {

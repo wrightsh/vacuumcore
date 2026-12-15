@@ -30,6 +30,8 @@ pub(crate) struct LogShape {
     pub period_ms: u64,
     pub held_period_ms: u64,
     pub columns: Vec<Column>,
+    /// The behavior's windows (Goal 13).
+    pub windows: Vec<String>,
 }
 
 /// Who started a behavior and with what, as the gateway sent it.
@@ -113,6 +115,7 @@ impl StartBook {
                         period_ms: log.period_ms,
                         held_period_ms: log.held_period_ms,
                         columns,
+                        windows: b.windows.clone(),
                     }),
                 );
             }
@@ -408,6 +411,7 @@ impl Process {
             }),
             steps: recipe.map(|r| r.steps.clone()).unwrap_or_default(),
             settings,
+            windows: shape.windows.clone(),
             period_ms: shape.period_ms,
             held_period_ms: shape.held_period_ms,
             cycle_ms: self.cycle_ms,

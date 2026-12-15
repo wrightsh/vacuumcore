@@ -80,6 +80,7 @@ fn header(s: &Spec<'_>) -> Header {
         }),
         steps: vec!["Purge, then wait".into(), "Descum".into()],
         settings: Vec::new(),
+        windows: Vec::new(),
         period_ms: 100,
         held_period_ms: 1000,
         cycle_ms: 10,
