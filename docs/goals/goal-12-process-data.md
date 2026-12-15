@@ -807,8 +807,30 @@ short typed field, which the run list's dates take too). The first
   (D130), and the Alarms tab's says its history is the Alarms goal, not
   Goal 12; `vc-gateway`'s `lib.rs` says it keeps the process data.
   `datalog.rs` was right as it was.
-- [ ] **12.14 On the target.** The version, 0.12.0.
+- [x] **12.14 On the target.** The version, 0.12.0.
   *Check:* the acceptance criteria below.
+  *Result (2026-12-14):* the criteria not covered by tests passed at
+  the screen on the demo (a descum and a pump-down recorded, a recipe
+  changed between two runs, a run cut short by `kill -9`, and the 13
+  sample runs of step 12.9 for the line-up and the thirteenth) and on
+  the bench's real bus. A test was added for a run held and retried,
+  and for `held_period_ms` 5000 (`crates/vc-gateway/tests/recorder.rs`).
+  The pump-down's pressure was drawn from 700 Torr to 1e-4 Torr, where
+  the demo's `pump_down` ends, rather than 5e-5. Two criteria could
+  not be met as written. A log shape cannot name a reading twice and
+  no tool has 64 readings, so the timing run logged the bench
+  `recipe`'s 3 readings every cycle, and a 64-entry row was timed
+  apart: 0.31 µs mean, 5.3 µs at most over 100 000 rows
+  (`crates/vc-system/tests/rows.rs`, ignored, run by hand). Timing
+  (D82): 150 µs without a log, 180 µs logging every cycle, 0 overruns
+  in both; the second is worse by 30 µs, accepted by the user as the
+  spread between runs (Goal 11's two runs differed by 27 µs), since a
+  row costs 0.3 µs on the cyclic core and the file is written on
+  another. The 36-minute run at 10 ms (216 954 rows, none lost) was
+  drawn, zoomed, and panned; the cursor lagged by about half a second
+  with the whole run in view, found to be 2 200 step edges and 6 500
+  pieces of line, and fixed (D138). Closing, `kill -9`, and a cable
+  pull left every output off. Details in `docs/target-setup.md`.
 
 ## Acceptance criteria
 

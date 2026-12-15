@@ -164,7 +164,8 @@ behavior trees; devices run state machines.
   equipment protection, not a safety function (D115 to D124).
   Plan: [docs/goals/goal-11-abort-hold-retry.md](docs/goals/goal-11-abort-hold-retry.md)
 
-- **Goal 12 — Process data.** Current; steps 12.1 to 12.13 done.
+- **Goal 12 — Process data.** Done; steps 12.1 to 12.14, checked on
+  the target 2026-12-14.
   A system behavior can carry a log shape: a list of its system's
   readings (an MFC's setpoint and flow, a generator's powers), a sample
   period, 100 ms by default, and a period for while it is Held. While
@@ -228,6 +229,6 @@ Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
 
 Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
-between goals is `v0.N.1`. The current release is `v0.11.0`. Until 1.0, a
+between goals is `v0.N.1`. The current release is `v0.12.0`. Until 1.0, a
 new release may change the format of device, behavior, recipe, or access
 files; the goal document says what changed.

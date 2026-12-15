@@ -290,3 +290,56 @@ fn a_run_that_ends_in_its_first_cycle_has_one_row() {
     assert_eq!(rig.times(), [0]);
     assert_eq!(rig.rows[0].status, RowStatus::Running);
 }
+
+/// What making a row of 64 entries costs, the most a log shape can have
+/// (Goal 12 step 12.14): a row every cycle for 100 000 cycles, each
+/// entry the MFC's flow, the rows pushed where nothing grows. A log
+/// shape cannot name a reading twice, and no tool here has 64 readings,
+/// so this stands in for the timing run's shape. Prints the time each
+/// cycle's rows took. Run on the target:
+///
+/// ```text
+/// taskset -c 5 cargo test --release -p vc-system --test rows -- \
+///     --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "a measurement, run by hand on the target"]
+fn a_row_of_64_entries_every_cycle_costs() {
+    use vc_api::behavior::MAX_LOG_ENTRIES;
+    let entries = [LogEntry {
+        device: DeviceId(2),
+        reading: Reading::Flow,
+    }; MAX_LOG_ENTRIES];
+    let spec = LogSpec::new(&entries, 1, 1).expect("a log");
+    let mut rig = Rig::started(with(wait(10_000_000), None, Some(spec)));
+    let mfc = match DeviceStatus::initial(DeviceKind::Mfc) {
+        DeviceStatus::Mfc(mut s) => {
+            s.flow = Some(12.5);
+            Some(DeviceStatus::Mfc(s))
+        }
+        _ => None,
+    };
+    let mut rows: Vec<Row> = Vec::with_capacity(4);
+    let n = 100_000;
+    let mut took: Vec<u32> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let now = ms(rig.t);
+        rig.system.tick(now, &mut rig.bench);
+        let start = std::time::Instant::now();
+        rig.system.rows(now, 3, |_| mfc, |r| rows.push(r));
+        took.push(u32::try_from(start.elapsed().as_nanos()).unwrap_or(u32::MAX));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].values().len(), MAX_LOG_ENTRIES);
+        rows.clear();
+        rig.t += 10;
+    }
+    took.sort_unstable();
+    let at = |q: f64| took[((n as f64 - 1.0) * q) as usize];
+    let mean = took.iter().map(|t| u64::from(*t)).sum::<u64>() / n as u64;
+    println!(
+        "64 entries, {n} rows: mean {mean} ns, median {} ns, 99.9 % {} ns, max {} ns",
+        at(0.5),
+        at(0.999),
+        took[n - 1]
+    );
+}

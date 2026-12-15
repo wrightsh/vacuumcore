@@ -2229,6 +2229,15 @@ are drawn, a name that needs a fourth left for zooming in. A drag with
 Ctrl held moves along time. Each line is drawn as a line: `egui_plot`'s
 own band for a dense line overshot where a value stepped, drawing
 spikes the data did not have.
+Step 12.14, a 36-minute run at a row every 10 ms: with the whole run in
+view a frame took 98 ms lined up by step and 14 ms by time, as each of
+2 200 step edges was a plot item in each pane and the line broke at
+every part, each piece kept whole. Now the edges in view are drawn
+unless they would be closer than 4 pixels, a line lined up breaks only
+where the next part is moved by a different amount (one run alone,
+never), each piece is cut to the columns it covers, and a piece out of
+view is not drawn but for each line's first and last, which keep the
+automatic bounds on the whole run: 0.6 ms a frame either way.
 
 **D139 (2026-12-13) — The chart is drawn with `egui_plot` (Goal 12).**
 A new dependency, at the release that goes with the workspace's egui.

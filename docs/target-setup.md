@@ -1662,6 +1662,67 @@ Shutdown, with `hold_cycle` flowing, checked by the operator: closing
 the application, `pkill -9 -x vc-operator`, and an EtherCAT cable pull
 each left every output off.
 
+### Process data on the target (Goal 12 step 12.14)
+
+2026-12-14, the same machine, branch `goal-12/target` on main at
+`28fdc7c`, version 0.12.0. The cyclic task on the isolated core 5
+(`--rt-cpu 5`), the bus file `target/bench-mfc-no-tc.toml` and the
+bench tool as in 11.13, `do.ch3` on.
+
+At the screen, demo tool on the simulator (`vc-operator --behaviors
+configs/demo-tool/behaviors --recipes configs/demo-tool/recipes
+--runs-dir target/demo-runs`), checked and passed by the operator: a
+descum drawn on sccm, mTorr, and W panes on one X axis, its step edges
+named and its setpoints dashed; an entry unticked takes its line, and
+its pane with the last one; a Y range typed for one pane holds while
+the others stay automatic, and a double-click returns it; the
+pump-down's pressure on a logarithmic axis from 700 Torr to 1e-4 Torr,
+where `pump_down` ends; two descum runs with the O₂ flow changed
+between them, the table naming the step, the parameter, and both
+values; a run cut short by `kill -9`, listed as cut short and drawn to
+its last row. With the 13 runs written for step 12.9
+(`--runs-dir target/sample-runs`): ten descum runs with only
+`apc.pressure` ticked start step 2 at one X lined up by step and at
+different X by time, and a thirteenth is refused with the reason.
+
+A row of 64 entries, the most a log shape has, timed on core 5 with
+`taskset -c 5 cargo test --release -p vc-system --test rows --
+--ignored --nocapture`: 100 000 rows, mean 308 ns, median 307 ns,
+99.9 % 391 ns, max 5319 ns (not under real-time priority). No tool here
+has 64 readings, and a shape cannot name one twice.
+
+Timing (D82): two runs on the same evening, `stress-ng --cpu 5 --io 1
+--vm 1 --timeout 1800` beside each, the Run tab showing, `recipe` on
+`flow_steps` repeating. Run A has the Goal 11 behavior files, no log
+(`--behaviors target/bench-timing-a`); run B logs `recipe`'s 3
+readings every cycle, also while Held (`target/bench-timing-b`,
+`period_ms` and `held_period_ms` 10).
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| A: no log | 5, isolated | 198 521 | 9857 / 10000 / 10133 | 150 µs | 0 |
+| B: a row every cycle, 19:13 to 19:50 | 5, isolated | 222 590 | 9865 / 10000 / 10148 | 180 µs | 0 |
+
+- No overrun in either. The criterion "no worse with" is not met as
+  written: run B peaked 30 µs higher. Accepted by the user as the
+  spread between two runs, not the cost of logging: a row costs about
+  0.3 µs on the cyclic core, the file is written by the recorder on
+  another core, and Goal 11's two runs on one evening differed by
+  27 µs, the higher in the run doing less.
+- Run B's file: 216 954 rows, every one 10 ms after the last, 0 lost,
+  5.3 MB for 36 minutes, ended by All off (`halted`, "all off").
+
+Run B's file on the chart, the whole run in view: it did not lock up,
+but the cursor lagged by about half a second. Measured off screen, a
+frame took 98 ms lined up by step and 14 ms by time, before
+tessellation: about 2 200 step edges each a plot item in each pane, and
+the line broken at each of some 6 500 parts, each kept whole. Fixed
+(D138): 0.6 ms a frame either way.
+
+Closing the window, `kill -9`, and pulling the EtherCAT cable, each
+during a run on the real bus: every output went off, checked by the
+operator.
+
 ### Owed: the throttle valve on a real MKS 153E
 
 When a 153E is on the bench, before anything is driven (D124, Goal 11

@@ -433,7 +433,12 @@ impl ChartView {
                                     .border_width(0.0),
                             );
                         }
-                        for x in &edges {
+                        // The edges in view, unless they are closer than
+                        // a few pixels: then they would only fill the pane.
+                        let shown = edges.iter().filter(|x| (x0..=x1).contains(*x));
+                        let dense =
+                            shown.clone().count() as f32 * MIN_EDGE_SPACING > columns as f32;
+                        for x in shown.filter(|_| !dense) {
                             p.vline(
                                 VLine::new("", *x)
                                     .color(theme.color.viewport.line)
@@ -460,7 +465,23 @@ impl ChartView {
                                     colors[run.number % colors.len()]
                                 };
                                 for (k, seg) in s.segments.iter().enumerate() {
-                                    let points = plotted(seg, log, x0, x1, columns);
+                                    let first = seg.first().map_or(f64::NAN, |p| p[0]);
+                                    let last = seg.last().map_or(f64::NAN, |p| p[0]);
+                                    // Out of view: nothing to draw, but for
+                                    // the first and the last segment, which
+                                    // keep the automatic bounds on the whole
+                                    // run.
+                                    let end = k == 0 || k + 1 == s.segments.len();
+                                    if seg.is_empty() || !(end || (last >= x0 && first <= x1)) {
+                                        continue;
+                                    }
+                                    // Cut over the columns the segment covers,
+                                    // not the pane's: a part of a run lined up
+                                    // by step is drawn from its own extremes.
+                                    let (a, b) = (first.max(x0), last.min(x1).max(first.max(x0)));
+                                    let width = (x1 - x0) / columns as f64;
+                                    let cols = ((b - a) / width).ceil().max(1.0) as usize;
+                                    let points = plotted(seg, log, a, b, cols);
                                     if points.is_empty() {
                                         continue;
                                     }
@@ -766,6 +787,9 @@ fn marks(
     marks.sort_by(|a, b| a.0.total_cmp(&b.0));
     marks
 }
+
+/// The fewest pixels between two step edges for them to be drawn.
+const MIN_EDGE_SPACING: f32 = 4.0;
 
 /// The most rows of labels above the chart.
 const MAX_LABEL_ROWS: usize = 3;
