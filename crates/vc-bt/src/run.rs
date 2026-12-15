@@ -284,6 +284,22 @@ impl Run {
         self.waited.iter().copied().max().unwrap_or_default()
     }
 
+    /// The window of the wait that is running, from 1, or 0 when no wait
+    /// that names one runs (Goal 13, D143). In a `parallel`, the first in
+    /// the tree's order. Never allocates.
+    pub fn window<L: Copy, C>(&self, tree: &Tree<L, C>) -> u8 {
+        if !self.is_running() {
+            return 0;
+        }
+        tree.nodes()
+            .iter()
+            .zip(&self.status)
+            .find_map(|(node, status)| {
+                (node.window != 0 && *status == NodeStatus::Running).then_some(node.window)
+            })
+            .unwrap_or(0)
+    }
+
     /// The running `hold` node, if any: one at most, as a `hold` is never
     /// inside a `parallel` or another `hold`.
     fn running_hold<L: Copy, C>(&self, tree: &Tree<L, C>) -> Option<(usize, u8)> {

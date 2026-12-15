@@ -40,7 +40,7 @@ const CHAMBER: &str = r#"{ "states": ["done"],
       "root": { "kind": "sequence", "children": [
         { "kind": "wait_until", "timeout_ms": 500,
           "conditions": [ { "device": "g_chamber", "below": { "setting": "threshold" } } ] },
-        { "kind": "wait", "ms": { "setting": "dwell" } },
+        { "kind": "wait", "ms": { "setting": "dwell" }, "window": "dwell" },
         { "kind": "set_state", "state": "done" } ] } },
     { "name": "hold", "root": { "kind": "wait", "ms": 600000 } } ] }"#;
 
@@ -452,6 +452,19 @@ fn a_run_files_header_has_every_setting_of_its_system() {
         ]
     );
     assert_eq!(settings[0].title.as_deref(), Some("Threshold"));
+
+    // The window (Goal 13 step 13.4): named in the header, numbered in
+    // the rows, 0.2 s of them at one row in ten cycles.
+    assert_eq!(files[0].header.windows, ["dwell"]);
+    let marked: Vec<u32> = files[0]
+        .rows
+        .iter()
+        .filter(|r| vc_api::process_data::window_of(r.flags) == 1)
+        .map(|r| r.t_ms)
+        .collect();
+    assert!(!marked.is_empty());
+    let span = marked.last().unwrap() - marked.first().unwrap();
+    assert!((150..=220).contains(&span), "{marked:?}");
 }
 
 /// Declare the chamber's settings anew as Admin.

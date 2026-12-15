@@ -120,6 +120,10 @@ pub struct Header {
     /// (Goal 13, D141). A key an older reader ignores.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<SettingHeader>,
+    /// The behavior's windows in order: a row's window `n` is
+    /// `windows[n - 1]` (Goal 13, D143). A key an older reader ignores.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<String>,
     pub period_ms: u64,
     pub held_period_ms: u64,
     pub cycle_ms: u64,
@@ -452,6 +456,7 @@ mod tests {
             recipe: None,
             steps: vec!["Purge".into()],
             settings: Vec::new(),
+            windows: Vec::new(),
             period_ms: 100,
             held_period_ms: 1000,
             cycle_ms: 10,

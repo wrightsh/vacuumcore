@@ -291,6 +291,9 @@ pub struct NodeDef {
     pub max_retries: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_hold: Option<Box<NodeDef>>,
+    /// A `wait`'s window (Goal 13, D143): its rows are marked with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub child: Option<Box<NodeDef>>,
 }
@@ -472,6 +475,9 @@ pub struct ResolvedBehavior {
     /// Its log shape, checked (Goal 12); `None` for a behavior that
     /// records nothing.
     pub log: Option<ResolvedLog>,
+    /// The windows its waits name, in order: window `n` is
+    /// `windows[n - 1]` (Goal 13, D143).
+    pub windows: Vec<String>,
     /// As written, for the editor.
     pub def: BehaviorDef,
 }
@@ -1194,6 +1200,7 @@ const NODE_KEYS: &[&str] = &[
     "max_retries",
     "on_hold",
     "child",
+    "window",
 ];
 
 /// One condition as written, its keys named from `prefix`.
@@ -1239,6 +1246,7 @@ fn parse_node(value: &Value, path: &mut NodePath) -> Result<NodeDef, BehaviorPro
             behavior: node.string("behavior")?,
             grace_ms: node.whole("grace_ms")?,
             max_retries: node.whole("max_retries")?,
+            window: node.string("window")?,
             ..NodeDef::default()
         };
         for list in ["conditions", "while"] {
@@ -1981,6 +1989,7 @@ impl Scope<'_> {
                 titles: check.titles,
                 recipe,
                 passes: check.passes.map(|(target, _)| target),
+                windows: std::mem::take(&mut check.windows),
                 log,
                 def: def.clone(),
             });
@@ -2014,6 +2023,7 @@ impl Scope<'_> {
             states,
             settings,
             setting_binds: Vec::new(),
+            windows: Vec::new(),
             path: NodePath::default(),
             titles: Vec::new(),
             reads: shape
@@ -2038,7 +2048,7 @@ fn keys_of(kind: &str) -> Option<&'static [&'static str]> {
         "hold" => &["max_retries", "on_hold", "child"],
         "repeat" => &["children", "times", "forever"],
         "success" | "failure" => &[],
-        "wait" => &["ms", "while", "grace_ms"],
+        "wait" => &["ms", "while", "grace_ms", "window"],
         "check" => &["conditions"],
         "wait_until" => &["conditions", "timeout_ms"],
         "set_state" => &["state"],
@@ -2061,6 +2071,8 @@ struct Check<'a> {
     settings: &'a [ResolvedSetting],
     /// Where this behavior reads a setting on a device.
     setting_binds: Vec<(SettingId, Binding)>,
+    /// The windows its `wait` nodes name, in order (Goal 13).
+    windows: Vec<String>,
     path: NodePath,
     titles: Vec<String>,
     /// The behavior's recipe shape; its parameters' bindings are added
@@ -2523,6 +2535,7 @@ impl Check<'_> {
             ("state", def.state.is_some()),
             ("system", def.system.is_some()),
             ("behavior", def.behavior.is_some()),
+            ("window", def.window.is_some()),
         ];
         if let Some((key, _)) = given
             .iter()
@@ -2600,7 +2613,8 @@ impl Check<'_> {
                 let ms = def.ms.as_ref().ok_or_else(|| self.bad("ms", "missing"))?;
                 let made = format!("Wait {}", ms.seconds_text());
                 let time = self.time("ms", ms)?;
-                match def.while_.as_deref() {
+                let window = self.window(def)?;
+                let (spec, made) = match def.while_.as_deref() {
                     None if def.grace_ms.is_some() => {
                         return Err(self.bad("grace_ms", "applies only to a wait with `while`"));
                     }
@@ -2618,6 +2632,16 @@ impl Check<'_> {
                         };
                         (spec, made)
                     }
+                };
+                match window {
+                    Some(window) => (
+                        Spec::Window {
+                            window,
+                            wait: Box::new(spec),
+                        },
+                        made,
+                    ),
+                    None => (spec, made),
                 }
             }
             "check" => (Spec::Check(self.conditions(def)?), "Check".to_owned()),
@@ -2709,6 +2733,47 @@ impl Check<'_> {
                 .map(Some)
                 .map_err(|_| self.bad("times", "too large")),
         }
+    }
+
+    /// A `wait`'s `window` (Goal 13, D143): its number from 1, in the
+    /// order the behavior names them. A name is used by one `wait` only,
+    /// which under `steps` names a window of each step; none in
+    /// `on_abort` or `on_hold`, nor in the tool's trees, which have no
+    /// rows.
+    fn window(&mut self, def: &NodeDef) -> Result<Option<u8>, BehaviorProblem> {
+        let Some(name) = def.window.as_deref() else {
+            return Ok(None);
+        };
+        if let Some(rest) = self.rest {
+            return Err(self.bad(
+                "window",
+                format!("`{rest}` brings things to rest and measures nothing; it names no window"),
+            ));
+        }
+        if self.owner == Owner::Tool {
+            return Err(self.bad(
+                "window",
+                "a tool behavior records no rows; a system's behavior names a window",
+            ));
+        }
+        if !valid_name(name) {
+            return Err(self.bad("window", format!("`{name}`: {NAME_RULE}")));
+        }
+        if self.windows.iter().any(|w| w == name) {
+            return Err(self.bad(
+                "window",
+                format!("`{name}` is named by another `wait`; a window is one wait's"),
+            ));
+        }
+        if self.windows.len() >= usize::from(vc_bt::MAX_WINDOWS) {
+            return Err(self.bad(
+                "window",
+                format!("a behavior names at most {} windows", vc_bt::MAX_WINDOWS),
+            ));
+        }
+        self.windows.push(name.to_owned());
+        // At most MAX_WINDOWS, so it fits.
+        Ok(Some(self.windows.len() as u8))
     }
 
     /// A time in a file: above zero and at least one cycle, since a tree

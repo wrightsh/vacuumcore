@@ -81,6 +81,11 @@ pub const NO_STEP: u8 = u8::MAX;
 
 /// A row's `flags`: `on_hold` is running.
 pub const FLAG_ON_HOLD: u8 = 1;
+/// A row's `flags`, bits 1 to 4: the window of the `wait` that runs,
+/// from 1, or 0 outside every window (Goal 13, D143). A 0.12 file has 0
+/// there.
+pub const FLAG_WINDOW_SHIFT: u8 = 1;
+pub const FLAG_WINDOW_MASK: u8 = 0b1_1110;
 
 /// Rows the ring holds between two reads by the ring drain, which
 /// empties it every 10 ms whether or not a window is drawn (D114). Step
@@ -133,7 +138,8 @@ pub struct Row {
     pub status: RowStatus,
     /// Retries so far in the run.
     pub retries: u8,
-    /// [`FLAG_ON_HOLD`]; the other bits 0.
+    /// [`FLAG_ON_HOLD`], and the window in bits 1 to 4
+    /// ([`FLAG_WINDOW_MASK`]); the other bits 0.
     pub flags: u8,
     len: u8,
     /// NaN where the device has no valid value.
@@ -177,6 +183,23 @@ impl Row {
     pub fn on_hold(&self) -> bool {
         self.flags & FLAG_ON_HOLD != 0
     }
+
+    /// The window the row is in, from 1; 0 for none (Goal 13).
+    pub fn window(&self) -> u8 {
+        window_of(self.flags)
+    }
+}
+
+/// The window in a row's `flags`, from 1; 0 for none (Goal 13).
+pub fn window_of(flags: u8) -> u8 {
+    (flags & FLAG_WINDOW_MASK) >> FLAG_WINDOW_SHIFT
+}
+
+/// `flags` with window `window` (from 1; 0 for none) in bits 1 to 4.
+/// A window above 15 is left out.
+pub fn with_window(flags: u8, window: u8) -> u8 {
+    let window = (window << FLAG_WINDOW_SHIFT) & FLAG_WINDOW_MASK;
+    (flags & !FLAG_WINDOW_MASK) | window
 }
 
 /// How a recorded run ended, as the list of runs says it (D137).
