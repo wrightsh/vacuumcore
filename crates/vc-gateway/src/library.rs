@@ -119,7 +119,8 @@ impl Library {
             .map(|(n, o)| {
                 let file = if n == owner { file.clone() } else { o.file() };
                 // An owner with nothing has no file.
-                let empty = file.states.is_empty() && file.behaviors.is_empty();
+                let empty =
+                    file.states.is_empty() && file.settings.is_empty() && file.behaviors.is_empty();
                 (n == owner || !empty).then(|| (format!("{}.json", o.name), file.to_json()))
             })
             .collect();

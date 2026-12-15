@@ -79,6 +79,7 @@ fn header(s: &Spec<'_>) -> Header {
             asked: serde_json::json!([]),
         }),
         steps: vec!["Purge, then wait".into(), "Descum".into()],
+        settings: Vec::new(),
         period_ms: 100,
         held_period_ms: 1000,
         cycle_ms: 10,

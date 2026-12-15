@@ -33,7 +33,7 @@ pub use tool::Tool;
 use vc_api::behavior::{
     AbortCause, BehaviorId, Condition, EventKind, FailReason, Failure, HaltCause, HeldStatus, Leaf,
     MAX_BEHAVIORS, MAX_EVENTS_PER_CYCLE, Mode, NodeCommand, OwnerStatus, ParamId, RecipeKey,
-    RecipeTable, RunStatus, SettingId, StateId, Time, Tree, Value,
+    RecipeTable, RunStatus, SettingId, SettingsTable, StateId, Time, Tree, Value,
 };
 use vc_api::interlock::pressure_holds;
 use vc_api::process_data::{FLAG_ON_HOLD, NO_STEP, Row};
@@ -229,6 +229,8 @@ pub struct System {
     /// recipe runs with. Swapped by a load, never while such a behavior
     /// runs.
     recipe: Option<Box<RecipeTable>>,
+    /// Its settings (Goal 13): empty until a load gives them.
+    settings: SettingsTable,
     /// The table the running or last behavior was started on.
     run_recipe: Option<RecipeKey>,
     /// The step running or run last, and how many there are.
@@ -274,6 +276,7 @@ impl System {
             run: Box::new(Run::new()),
             events: Events::new(),
             recipe: None,
+            settings: SettingsTable::default(),
             run_recipe: None,
             step: None,
             steps: 0,
@@ -380,6 +383,23 @@ impl System {
     /// [`can_load_recipe`](Self::can_load_recipe) first.
     pub fn load_recipe(&mut self, table: &mut Option<Box<RecipeTable>>) {
         std::mem::swap(&mut self.recipe, table);
+    }
+
+    /// Whether its settings may change: not while a behavior runs, holds,
+    /// or aborts, so a value never changes under a run (Goal 13, D142).
+    pub fn can_load_settings(&self) -> bool {
+        !self.is_running()
+    }
+
+    /// Its settings from now on. Check
+    /// [`can_load_settings`](Self::can_load_settings) first.
+    pub fn load_settings(&mut self, table: &SettingsTable) {
+        self.settings = *table;
+    }
+
+    /// Its settings as the task reads them.
+    pub fn settings(&self) -> &SettingsTable {
+        &self.settings
     }
 
     /// [`start`](Self::start), for a `run` node of the tool. How that
@@ -794,6 +814,7 @@ impl System {
             last_set: None,
             // Only a run started on the table reads it.
             recipe: self.recipe.as_deref().filter(|_| self.run_recipe.is_some()),
+            settings: &self.settings,
             step: &mut self.step,
         };
         let status = self.run.tick(&behavior.tree, &mut leaves, now);
@@ -1094,6 +1115,8 @@ struct SystemLeaves<'a, D> {
     last_set: Option<NodeId>,
     /// The recipe the behavior runs with; `None` for one that takes none.
     recipe: Option<&'a RecipeTable>,
+    /// The system's settings (Goal 13).
+    settings: &'a SettingsTable,
     /// The step being run.
     step: &'a mut Option<u8>,
 }
@@ -1138,11 +1161,11 @@ impl<D: Devices> SystemLeaves<'_, D> {
         Some(v as f32).filter(|v| v.is_finite())
     }
 
-    /// A `float` setting's value (Goal 13, D141). `None` until the
-    /// system's settings reach the task on the load ring (step 13.3): what
-    /// needs one fails or does not hold.
-    fn setting(&self, _setting: SettingId) -> Option<f32> {
-        None
+    /// A `float` setting's value (Goal 13, D141). `None` for one the
+    /// table does not have: what needs it fails or does not hold.
+    fn setting(&self, setting: SettingId) -> Option<f32> {
+        let v = self.settings.value(setting)?;
+        Some(v as f32).filter(|v| v.is_finite())
     }
 
     /// A threshold or a command's value: written, a parameter's, or a
@@ -1327,9 +1350,10 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
         (ms.is_finite() && ms >= 0.0).then(|| BusDuration::from_millis(ms as u64))
     }
 
-    /// A `time` setting (Goal 13, D141): none until step 13.3.
-    fn setting_time(&mut self, _setting: SettingId) -> Option<BusDuration> {
-        None
+    /// A `time` setting (Goal 13, D141): milliseconds in the table.
+    fn setting_time(&mut self, setting: SettingId) -> Option<BusDuration> {
+        let ms = self.settings.value(setting)?;
+        (ms.is_finite() && ms >= 0.0).then(|| BusDuration::from_millis(ms as u64))
     }
 
     fn steps(&mut self) -> Option<u8> {

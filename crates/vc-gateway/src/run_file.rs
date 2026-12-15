@@ -66,6 +66,21 @@ pub struct RecipeHeader {
     pub asked: serde_json::Value,
 }
 
+/// One setting of the system as a run started with it (Goal 13).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SettingHeader {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub value: f64,
+    /// Its unit; `s` for a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// It had its default: nobody had saved a value.
+    #[serde(default)]
+    pub default: bool,
+}
+
 /// One entry of the log shape: one column of rows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Column {
@@ -101,6 +116,10 @@ pub struct Header {
     /// The recipe's steps' names.
     #[serde(default)]
     pub steps: Vec<String>,
+    /// Every setting of the system with its value when the run started
+    /// (Goal 13, D141). A key an older reader ignores.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<SettingHeader>,
     pub period_ms: u64,
     pub held_period_ms: u64,
     pub cycle_ms: u64,
@@ -432,6 +451,7 @@ mod tests {
             tool_run: None,
             recipe: None,
             steps: vec!["Purge".into()],
+            settings: Vec::new(),
             period_ms: 100,
             held_period_ms: 1000,
             cycle_ms: 10,

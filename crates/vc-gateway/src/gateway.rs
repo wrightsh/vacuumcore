@@ -3,12 +3,13 @@ use std::time::SystemTime;
 
 use vc_api::behavior::{
     BehaviorAction, BehaviorEvent, BehaviorId, EventKind, Failure, Load, Mode, Owner, RecipeEntry,
-    RecipeKey, RunStatus,
+    RecipeKey, RunStatus, SettingsEntry,
 };
 use vc_api::local::ClientEnd;
 use vc_api::registry::{
     BEHAVIOR_DELETE, BEHAVIOR_SAVE, BEHAVIOR_START, INTERLOCK_OVERRIDE, INTERLOCK_RELEASE,
     RECIPE_DELETE, RECIPE_SAVE, RUN_ABORT, RUN_DATA_EXPORT, RUN_RETRY, RUN_SCREEN_SAVE, RUN_START,
+    SETTINGS_SAVE,
 };
 use vc_api::{
     Command, CommandId, CommandResult, DeviceCommand, DeviceId, InterlockAction, IoDescription,
@@ -16,7 +17,7 @@ use vc_api::{
 };
 use vc_config::{
     Asked, BehaviorDef, ObjectKind, ObjectProblem, RecipeCell, RecipeDef, RunContext, RunProblem,
-    RunScreen,
+    RunScreen, SettingDef,
 };
 
 use crate::log::{Body, CommandLog, Entry, SessionEvent};
@@ -24,6 +25,7 @@ use crate::process::{Process, SharedBook, StartInfo};
 use crate::recipes::check_recipe_name;
 use crate::ring_drain::{DrainThread, RingDrain, Taken};
 use crate::runs::Runs;
+use crate::settings::{SettingChange, SettingsFile};
 use crate::{Library, Place, Policy, RecipeLibrary, Recorder, RunScreenFile, Session, Tab};
 
 /// Records kept in memory, oldest dropped first. The command log on disk
@@ -56,6 +58,8 @@ pub const NOT_HELD: &str = "not held";
 
 /// The refusal of a change to a behavior that is running.
 const BEHAVIOR_RUNNING: &str = "the behavior is running";
+/// Why a save of a system's settings is refused while it runs (D142).
+const SYSTEM_RUNNING: &str = "a behavior of the system is running";
 
 /// Why the gateway did not send a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -205,6 +209,10 @@ pub enum Edit {
     /// Give the owner's behavior `from` the name `to`. Refused if a
     /// behavior of the tool names it, as a save would be.
     Rename { from: String, to: String },
+    /// Declare the system's settings anew (Goal 13, D141): each saved
+    /// value is kept by name, and one outside its setting's new limits
+    /// refuses the change.
+    Settings { settings: Vec<SettingDef> },
 }
 
 /// Why a change to the behavior library was not made.
@@ -261,6 +269,9 @@ pub struct Record {
     /// What a denial does not say on its own, such as what is wrong with
     /// an invalid recipe.
     pub detail: Option<String>,
+    /// For a save of a system's settings (Goal 13): each that changed,
+    /// with its old and new value.
+    pub changes: Vec<SettingChange>,
 }
 
 /// The gateway in front of one link to the cyclic task. Never blocks.
@@ -281,6 +292,9 @@ pub struct Gateway {
     load_starts: VecDeque<Option<PendingStart>>,
     /// The recipes as saved, when they can be changed and run here.
     recipes: Option<RecipeLibrary>,
+    /// The systems' settings as saved (Goal 13), when they can be changed
+    /// here.
+    settings: Option<SettingsFile>,
     /// The key of the last recipe table made.
     recipe_key: u32,
     /// Per owner: the recipe its running or last behavior was started
@@ -381,6 +395,7 @@ impl Gateway {
             load_sent: false,
             load_starts: VecDeque::new(),
             recipes: None,
+            settings: None,
             recipe_key: 0,
             recipe_runs: Vec::new(),
             run_screen: None,
@@ -504,6 +519,7 @@ impl Gateway {
             },
             cause: None,
             recipe: None,
+            changes: Vec::new(),
             detail: match &result {
                 Ok(_) => Some(format!("to {}", folder.display())),
                 Err(EditError::Problem(text) | EditError::File(text)) => Some(text.clone()),
@@ -525,6 +541,36 @@ impl Gateway {
         if let Some(library) = &self.library {
             self.book.lock().set_shapes(library.behaviors());
         }
+    }
+
+    /// Tell the ring drain every system's settings, for a run's header
+    /// (Goal 13).
+    fn share_settings(&self) {
+        let (Some(library), Some(file)) = (&self.library, &self.settings) else {
+            return;
+        };
+        let mut all = std::collections::HashMap::new();
+        for owner in &library.behaviors().owners {
+            let (Owner::System(system), Some(values)) = (owner.owner, file.system(&owner.name))
+            else {
+                continue;
+            };
+            let headers = owner
+                .settings
+                .iter()
+                .zip(&values.values)
+                .zip(&values.saved)
+                .map(|((s, v), saved)| crate::run_file::SettingHeader {
+                    name: s.name.clone(),
+                    title: s.title.clone(),
+                    value: *v,
+                    unit: s.unit().map(str::to_owned),
+                    default: !saved,
+                })
+                .collect();
+            all.insert(system, headers);
+        }
+        self.book.lock().set_settings(all);
     }
 
     /// Request `seq`, `command`, was sent for `session`: tell the ring
@@ -691,6 +737,196 @@ impl Gateway {
         problems
     }
 
+    /// The systems' settings as saved (Goal 13, D141), after
+    /// [`Gateway::set_library`]: from now on `settings.save` is accepted,
+    /// and every system's table goes to the cyclic task, before which a
+    /// tree reads no setting.
+    pub fn set_settings(&mut self, file: SettingsFile) {
+        if let Some(library) = &self.library {
+            let settings = file.entries(library.behaviors());
+            if !settings.is_empty() {
+                self.loads.push_back(Box::new(Load {
+                    version: library.version,
+                    entries: Vec::new(),
+                    states: Vec::new(),
+                    recipes: Vec::new(),
+                    settings,
+                    result: None,
+                }));
+                self.load_starts.push_back(None);
+                self.exchange_loads();
+            }
+        }
+        self.settings = Some(file);
+        self.share_settings();
+    }
+
+    /// The systems' settings as saved, if they can be changed here.
+    pub fn settings(&self) -> Option<&SettingsFile> {
+        self.settings.as_ref()
+    }
+
+    /// Whether [`Gateway::save_settings`] would be let through for
+    /// `system` now, for the Save button: the level of `settings.save` on
+    /// that system, and no behavior of it running, held, or aborting
+    /// (D142).
+    pub fn check_settings_save(&self, session: &Session, system: &str) -> Result<(), Denial> {
+        let (o, described) = self
+            .description
+            .owners
+            .iter()
+            .enumerate()
+            .find(|(_, d)| d.name == system && d.owner != Owner::Tool)
+            .ok_or(Denial::Unknown)?;
+        if self.settings.is_none() || self.library.is_none() || described.settings.is_empty() {
+            return Err(Denial::Unknown);
+        }
+        let needs = self
+            .policy
+            .required_at(SETTINGS_SAVE, Place::Owner(described.owner));
+        if session.level() < needs {
+            return Err(Denial::Level(needs));
+        }
+        if self
+            .snapshot
+            .owners
+            .get(o)
+            .is_some_and(|s| s.run.is_active())
+        {
+            return Err(Denial::Refused(SYSTEM_RUNNING));
+        }
+        Ok(())
+    }
+
+    /// Save `system`'s settings: `values` has one per declared setting, in
+    /// order, `None` for its default. Checks the level, the running
+    /// system, and each value against its limits, with nothing clamped
+    /// (D99); writes `settings.json`; and hands the system's table to the
+    /// cyclic task. Recorded and logged as `settings.save`, with each
+    /// setting that changed and its old and new value (D142).
+    pub fn save_settings(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        system: &str,
+        values: &[Option<f64>],
+    ) -> Result<(), EditError> {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        let result = self.try_save_settings(session, system, values);
+        if result.is_ok() {
+            self.share_settings();
+        }
+        let changes = result.as_ref().map_or_else(|_| Vec::new(), Clone::clone);
+        let record = Record {
+            seq,
+            time: SystemTime::now(),
+            user: session.user().to_owned(),
+            level: session.level(),
+            source: self.source,
+            tab,
+            target: system.to_owned(),
+            command: Some(SETTINGS_SAVE),
+            value: None,
+            result: match &result {
+                Ok(_) => RecordResult::Done(Outcome {
+                    seq,
+                    cycle: self.snapshot.cycle,
+                    result: CommandResult::Applied,
+                }),
+                Err(EditError::Denied(denial)) => RecordResult::Denied(*denial),
+                Err(EditError::Problem(_)) => {
+                    RecordResult::Denied(Denial::Refused("a setting has a problem"))
+                }
+                Err(EditError::File(_)) => {
+                    RecordResult::Denied(Denial::Refused("the file could not be written"))
+                }
+            },
+            cause: None,
+            recipe: None,
+            detail: match &result {
+                Ok(changes) if changes.is_empty() => Some("nothing changed".to_owned()),
+                Ok(changes) => Some(
+                    changes
+                        .iter()
+                        .map(SettingChange::text)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ),
+                Err(EditError::Problem(text) | EditError::File(text)) => Some(text.clone()),
+                Err(EditError::Denied(_)) => None,
+            },
+            changes,
+        };
+        self.push(record);
+        self.write_record(self.records.len() - 1);
+        result.map(|_| ())
+    }
+
+    fn try_save_settings(
+        &mut self,
+        session: &Session,
+        system: &str,
+        values: &[Option<f64>],
+    ) -> Result<Vec<SettingChange>, EditError> {
+        self.check_settings_save(session, system)
+            .map_err(EditError::Denied)?;
+        let unknown = EditError::Denied(Denial::Unknown);
+        let library = self.library.as_ref().ok_or(unknown.clone())?;
+        let file = self.settings.as_mut().ok_or(unknown.clone())?;
+        let behaviors = library.behaviors();
+        let owner = behaviors.owner(system).ok_or(unknown.clone())?;
+        if values.len() != owner.settings.len() {
+            return Err(EditError::Problem(format!(
+                "system `{system}` has {} settings, and {} values were given",
+                owner.settings.len(),
+                values.len()
+            )));
+        }
+        let old = file.system(system).ok_or(unknown)?.clone();
+        let mut new = old.clone();
+        for (n, (setting, value)) in owner.settings.iter().zip(values).enumerate() {
+            match value {
+                None => {
+                    new.values[n] = setting.default;
+                    new.saved[n] = false;
+                }
+                Some(v) => {
+                    let (lo, hi) = setting.limits;
+                    if !v.is_finite() || !(lo..=hi).contains(v) {
+                        let unit = setting.unit().map(|u| format!(" {u}")).unwrap_or_default();
+                        return Err(EditError::Problem(format!(
+                            "setting `{}`: {v}{unit} is outside the limits, {lo} to {hi}{unit}",
+                            setting.name
+                        )));
+                    }
+                    new.values[n] = *v;
+                    new.saved[n] = true;
+                }
+            }
+        }
+        let changes = crate::settings::changes(owner, &old, &new);
+        let entry = crate::settings::entry(owner, &new);
+        let mut all = file.values().clone();
+        if let Some(into) = all.systems.iter_mut().find(|s| s.system == system) {
+            *into = new;
+        }
+        file.write(all, behaviors).map_err(EditError::File)?;
+        if let Some(entry) = entry {
+            self.loads.push_back(Box::new(Load {
+                version: library.version,
+                entries: Vec::new(),
+                states: Vec::new(),
+                recipes: Vec::new(),
+                settings: vec![entry],
+                result: None,
+            }));
+            self.load_starts.push_back(None);
+            self.exchange_loads();
+        }
+        Ok(changes)
+    }
+
     /// Whether [`Gateway::save_run_screen`] would be let through the
     /// level now, for the Edit button.
     pub fn check_run_screen_save(&self, session: &Session) -> Result<(), Denial> {
@@ -756,6 +992,7 @@ impl Gateway {
             },
             cause: None,
             recipe: None,
+            changes: Vec::new(),
             detail: match &result {
                 Err(EditError::Problem(text) | EditError::File(text)) => Some(text.clone()),
                 _ => None,
@@ -1053,6 +1290,7 @@ impl Gateway {
             },
             cause: None,
             recipe,
+            changes: Vec::new(),
             detail,
         };
         self.push(record);
@@ -1294,6 +1532,7 @@ impl Gateway {
                         system,
                         table: Some(table),
                     }],
+                    settings: Vec::new(),
                     result: None,
                 }));
                 self.load_starts
@@ -1329,6 +1568,7 @@ impl Gateway {
             },
             cause: None,
             recipe: logged,
+            changes: Vec::new(),
             detail: detail.filter(|_| result.is_err()),
         };
         let denied = matches!(record.result, RecordResult::Denied(_));
@@ -1410,10 +1650,12 @@ impl Gateway {
             Edit::Save { behavior, .. } => (behavior.name.clone(), BEHAVIOR_SAVE),
             Edit::Delete { name } => (name.clone(), BEHAVIOR_DELETE),
             Edit::Rename { from, .. } => (from.clone(), BEHAVIOR_SAVE),
+            Edit::Settings { .. } => ("settings".to_owned(), BEHAVIOR_SAVE),
         };
         let result = self.try_edit(session, owner, &name, id, edit);
         if result.is_ok() {
             self.share_log_shapes();
+            self.share_settings();
         }
         let record = Record {
             seq,
@@ -1441,6 +1683,7 @@ impl Gateway {
             },
             cause: None,
             recipe: None,
+            changes: Vec::new(),
             detail: None,
         };
         self.push(record);
@@ -1488,9 +1731,34 @@ impl Gateway {
                 let behavior = file.behaviors.iter_mut().find(|b| b.name == from);
                 behavior.ok_or(unknown)?.name = to;
             }
+            Edit::Settings { settings } => file.settings = settings,
         }
         let new = library.resolve_with(o, &file).map_err(EditError::Problem)?;
         let (entries, states) = library.diff(&new);
+        // The settings' values by name, if their declarations changed
+        // (Goal 13); a saved value outside its new limits refuses the save.
+        let redeclared = match &self.settings {
+            Some(saved) => Some(
+                saved
+                    .redeclared(library.behaviors(), &new)
+                    .map_err(EditError::Problem)?,
+            ),
+            None => None,
+        };
+        let settings: Vec<SettingsEntry> = match (&self.settings, &redeclared) {
+            (Some(saved), Some((values, _))) => new
+                .owners
+                .iter()
+                .filter_map(|n| {
+                    let table = crate::settings::entry(n, values.system(&n.name)?)?;
+                    let before = library.behaviors().owner(&n.name).and_then(|old| {
+                        crate::settings::entry(old, saved.values().system(&old.name)?)
+                    });
+                    (before.map(|b| b.table) != Some(table.table)).then_some(table)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         // Nothing that is running changes under it, whichever owner's.
         for (n, owner) in new.owners.iter().enumerate() {
             let Some(status) = self.snapshot.owners.get(n) else {
@@ -1503,8 +1771,21 @@ impl Gateway {
             if touched && status.run == RunStatus::Running {
                 return Err(EditError::Denied(Denial::Refused(BEHAVIOR_RUNNING)));
             }
+            let resettled = settings
+                .iter()
+                .any(|s| Owner::System(s.system) == owner.owner);
+            if resettled && status.run.is_active() {
+                return Err(EditError::Denied(Denial::Refused(SYSTEM_RUNNING)));
+            }
         }
         library.write(owner, &file).map_err(EditError::File)?;
+        if let (Some(saved), Some((values, dropped))) = (self.settings.as_mut(), redeclared) {
+            if dropped {
+                saved.write(values, &new).map_err(EditError::File)?;
+            } else {
+                saved.keep(values);
+            }
+        }
 
         let version = library.version.wrapping_add(1);
         self.description.owners = new.describe();
@@ -1522,6 +1803,7 @@ impl Gateway {
             states,
             result: None,
             recipes: Vec::new(),
+            settings,
         }));
         self.load_starts.push_back(None);
         self.exchange_loads();
@@ -1578,6 +1860,7 @@ impl Gateway {
             states: Vec::new(),
             result: None,
             recipes: Vec::new(),
+            settings: Vec::new(),
         });
         let load = std::mem::replace(front, placeholder);
         match self.client.send_load(load) {
@@ -1729,6 +2012,7 @@ impl Gateway {
             cause: r.cause,
             recipe: r.recipe.clone(),
             detail: r.detail.clone(),
+            settings: r.changes.clone(),
         };
         let time = chrono::DateTime::<chrono::Local>::from(r.time);
         self.write(body, time);
@@ -2292,6 +2576,7 @@ impl Gateway {
             },
             cause,
             recipe: None,
+            changes: Vec::new(),
             detail: None,
         };
         let denied = matches!(record.result, RecordResult::Denied(_));

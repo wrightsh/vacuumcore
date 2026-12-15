@@ -353,6 +353,9 @@ static SPECS: &[CommandSpec] = &[
     // Process data (Goal 12, D140): looking at runs is everyone's (D61);
     // writing one out as CSV is Operator's.
     entry("run_data.export", "Export", Target::Tool, None, L::Operator),
+    // A system's settings (Goal 13, D141): edited at Engineer, the
+    // user's choice; what a setting is stays with the behaviors, at Admin.
+    entry("settings.save", "Save", Target::System, None, L::Engineer),
 ];
 
 /// `interlock.override` (D67).
@@ -413,6 +416,10 @@ pub const RUN_SCREEN_SAVE: CommandId = CommandId("run_screen.save");
 /// `run_data.export` (Goal 12, D140). It never reaches the command
 /// queue: the gateway writes a run's CSV and JSON files.
 pub const RUN_DATA_EXPORT: CommandId = CommandId("run_data.export");
+/// `settings.save` (Goal 13, D141, D142), on a system. It never reaches
+/// the command queue: the gateway checks the values, writes
+/// `settings.json`, and hands the system's table to the task.
+pub const SETTINGS_SAVE: CommandId = CommandId("settings.save");
 
 /// Every command, in a fixed order.
 pub fn specs() -> &'static [CommandSpec] {
@@ -566,7 +573,8 @@ mod tests {
                 Target::Signal(_) => assert_eq!(kind, "io"),
                 Target::Device(k) => assert_eq!(Some(kind), CommandSpec::kind_name(k)),
                 Target::Interlock => assert_eq!(kind, "interlock"),
-                Target::System => assert_eq!(kind, "system"),
+                // A system's mode, and its settings (Goal 13).
+                Target::System => assert!(["system", "settings"].contains(&kind), "{}", s.id),
                 // `run.start`, `run.abort`, and `run.retry` are the Run
                 // tab's (D109, D123).
                 Target::Behavior => assert!(["behavior", "run"].contains(&kind), "{}", s.id),
@@ -777,6 +785,8 @@ mod tests {
                 Target::Tool if s.id == CommandId::ALL_OFF => Level::Viewer,
                 Target::Tool if s.id == RUN_DATA_EXPORT => Level::Operator,
                 Target::Tool => Level::Admin,
+                // Settings are Engineer's (Goal 13, D141).
+                Target::System if s.id == SETTINGS_SAVE => Level::Engineer,
                 Target::Device(_) | Target::Interlock | Target::System => Level::Service,
                 Target::Signal(_) => Level::Engineer,
                 // Running one is Service's; changing one is Admin's (D77).

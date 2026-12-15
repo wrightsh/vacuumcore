@@ -247,6 +247,7 @@ impl<B: IoBackend> Rig<B> {
                 system: 0,
                 table: checked.table(key),
             }],
+            settings: Vec::new(),
             result: None,
         };
         self.task.load(&mut load);

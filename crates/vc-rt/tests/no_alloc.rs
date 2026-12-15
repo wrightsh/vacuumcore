@@ -470,6 +470,11 @@ fn a_cycle_with_behaviors_does_not_allocate() {
             states: Vec::new(),
             result: None,
             recipes: Vec::new(),
+            // The gas box's settings are copied in (Goal 13).
+            settings: vec![vc_api::behavior::SettingsEntry {
+                system: 1,
+                table: vc_api::behavior::SettingsTable::new(&[1.0, 2.0, 3.0]).unwrap(),
+            }],
         })
     };
     let (mut swapped, mut refused, mut events) = (0, 0, 0);
@@ -979,6 +984,7 @@ fn a_cycle_running_a_recipe_does_not_allocate() {
                 system: chamber,
                 table,
             }],
+            settings: Vec::new(),
             result: None,
         })
     };

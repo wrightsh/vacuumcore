@@ -81,6 +81,8 @@ pub enum Body {
         recipe: Option<RecipeRun>,
         /// What a denial does not say on its own.
         detail: Option<String>,
+        /// A save of a system's settings: each that changed (Goal 13).
+        settings: Vec<crate::settings::SettingChange>,
     },
     /// A step of a recipe began (Goal 9, D101).
     Step {
@@ -336,6 +338,7 @@ impl Entry {
                 cause,
                 recipe,
                 detail,
+                settings,
             } => {
                 put("kind", json!("command"));
                 if let Some(cause) = cause {
@@ -358,6 +361,22 @@ impl Entry {
                 put("result", json!(text));
                 if let RecordResult::Done(outcome) = result {
                     put("cycle", json!(outcome.cycle));
+                }
+                if !settings.is_empty() {
+                    let changed: Vec<Value> = settings
+                        .iter()
+                        .map(|c| {
+                            json!({
+                                "name": c.name,
+                                "old": c.old,
+                                "new": c.new,
+                                "old_default": c.old_default,
+                                "new_default": c.new_default,
+                                "unit": c.unit,
+                            })
+                        })
+                        .collect();
+                    put("settings", json!(changed));
                 }
                 if let Some(recipe) = recipe {
                     put("recipe", json!(recipe.name));

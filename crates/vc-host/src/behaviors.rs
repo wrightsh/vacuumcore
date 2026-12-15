@@ -102,6 +102,30 @@ pub fn run_screen(args: &CommonArgs, built_in: Option<&str>) -> Result<vc_gatewa
     Ok(file)
 }
 
+/// The settings file (Goal 13, D141): `settings.json` beside the
+/// behaviors directory, so `/var/lib/vacuumcore/settings.json` on the
+/// real bus. It need not exist.
+pub fn settings_path(args: &CommonArgs) -> Result<PathBuf> {
+    let dir = behaviors_dir(args)?;
+    Ok(dir.parent().map_or_else(
+        || PathBuf::from("settings.json"),
+        |p| p.join("settings.json"),
+    ))
+}
+
+/// The systems' settings as saved, checked against `behaviors`. A value
+/// out of its range, or a system or setting that is not declared, stops
+/// startup with the system and the name: nothing is clamped.
+pub fn settings(
+    args: &CommonArgs,
+    behaviors: &ResolvedBehaviors,
+) -> Result<vc_gateway::SettingsFile> {
+    Ok(vc_gateway::SettingsFile::load(
+        settings_path(args)?,
+        behaviors,
+    )?)
+}
+
 /// The behaviors directory: `--behaviors`, or on the real bus
 /// [`TARGET_BEHAVIORS_DIR`], or `behaviors` in the per-user configuration
 /// directory. It need not exist.

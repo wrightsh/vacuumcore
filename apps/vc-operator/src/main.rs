@@ -86,6 +86,8 @@ fn main() -> Result<()> {
         &[]
     };
     let behaviors = vc_host::load_behaviors(&args, &tool, demo_behaviors)?;
+    // Before the cyclic thread starts: a bad value stops startup (D141).
+    let system_settings = vc_host::settings(&args, &behaviors)?;
     let layout = load_layout(&args, &tool, uses_demo)?;
     for warning in &layout.warnings {
         eprintln!("warning: {warning}");
@@ -109,6 +111,7 @@ fn main() -> Result<()> {
     gateway.set_log(vc_host::start_log(&args)?);
     gateway.set_recorder(recorder);
     gateway.set_library(vc_host::library(&args, &tool, &behaviors)?);
+    gateway.set_settings(system_settings);
     // `--recipes`, then the folder chosen in Settings, then the default.
     let saved = settings::default_path()
         .map(|p| settings::Settings::load(&p))
