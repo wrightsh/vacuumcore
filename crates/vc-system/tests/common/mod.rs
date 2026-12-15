@@ -110,6 +110,7 @@ pub fn open(devices: &[u16], timeout_ms: Option<u64>) -> Spec<Leaf, Condition> {
             device: DeviceId(*device),
             command: DeviceCommand::Open,
             param: None,
+            setting: None,
             until: Some(ConditionState::Open),
         });
     }

@@ -182,6 +182,23 @@ behavior trees; devices run state machines.
   a run (D130 to D140).
   Plan: [docs/goals/goal-12-process-data.md](docs/goals/goal-12-process-data.md)
 
+- **Goal 13 — System settings and check results.** Current; step 13.1
+  done 2026-12-15.
+  A system declares settings, named values with a unit and a range
+  (a chamber's volume, its base pressure, a leak-up limit), that its
+  behaviors read wherever they read a number, and an Engineer edits on
+  a screen. A `wait` can name the window it times, and a behavior with
+  a log shape can carry results: a rate of rise fitted over a window,
+  or a flow by rate of rise with the leak-up subtracted, each with an
+  optional limit, calculated by the recorder when the run ends and
+  kept with the limit and its verdict. The demo tool gains a leak-up
+  check and a flow check for each MFC, on a 1 Torr capacitance
+  manometer. The run list marks results out of limit, and a new
+  subtab of Datalog, Results, draws a result against the date across
+  months. A record only: nothing in control acts on a result
+  (D141 to D150).
+  Plan: [docs/goals/goal-13-system-settings-and-check-results.md](docs/goals/goal-13-system-settings-and-check-results.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).

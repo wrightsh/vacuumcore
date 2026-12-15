@@ -614,7 +614,7 @@ fn a_param_written_wrong_in_a_node() {
         SHAPE,
         &root,
         "key `ms`",
-        "must be a whole number, zero or above, or `{ \"param\": … }`",
+        "must be a whole number, zero or above, `{ \"param\": … }`, or `{ \"setting\": … }`",
     );
 }
 

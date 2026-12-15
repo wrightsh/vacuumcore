@@ -20,6 +20,10 @@ pub enum Error {
         at: Option<Box<(String, crate::BehaviorProblem)>>,
     },
 
+    /// `settings.json` (Goal 13, D141).
+    #[error("settings file {file}: {problem}")]
+    Settings { file: String, problem: String },
+
     #[error("layout file {file}: {problem}")]
     Layout { file: String, problem: String },
 

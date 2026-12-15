@@ -724,6 +724,7 @@ mod tests {
             owner,
             name: name.to_owned(),
             states: Vec::new(),
+            settings: Vec::new(),
             behaviors: (0..behaviors)
                 .map(|n| BehaviorDescription {
                     name: format!("b{n}"),

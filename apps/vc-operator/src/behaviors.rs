@@ -10,7 +10,8 @@ use eframe::egui::{
 };
 use vc_api::behavior::{
     BehaviorAction, BehaviorDescription, BehaviorId, Condition, Leaf, Mode, Owner,
-    OwnerDescription, OwnerStatus, ParamDescription, ParamId, RunStatus, Time, Tree, Value,
+    OwnerDescription, OwnerStatus, ParamDescription, ParamId, RunStatus, SettingId, Time, Tree,
+    Value,
 };
 use vc_api::interlock::pressure_holds;
 use vc_api::registry::{BEHAVIOR_DELETE, BEHAVIOR_SAVE};
@@ -1816,19 +1817,27 @@ fn param_name(params: &[ParamDescription], param: ParamId) -> &str {
         .map_or("?", |p| p.name.as_str())
 }
 
-/// `30 s`, or the parameter that gives the time.
+/// A system setting, by its place in the declaration (Goal 13). The
+/// Behaviors tab names it in step 13.13.
+fn setting_text(setting: SettingId) -> String {
+    format!("setting {}", u16::from(setting.0) + 1)
+}
+
+/// `30 s`, or the parameter or setting that gives the time.
 fn time_text(params: &[ParamDescription], time: Time) -> String {
     match time {
         Time::Fixed(d) => format!("{} s", seconds(d.as_secs_f32())),
         Time::Param(p) => param_name(params, p).to_owned(),
+        Time::Setting(s) => setting_text(s),
     }
 }
 
-/// A threshold: the number, or the parameter that gives it.
+/// A threshold: the number, or the parameter or setting that gives it.
 fn value_text(params: &[ParamDescription], value: Value) -> String {
     match value {
         Value::Fixed(v) => v.to_string(),
         Value::Param(p) => param_name(params, p).to_owned(),
+        Value::Setting(s) => setting_text(s),
     }
 }
 

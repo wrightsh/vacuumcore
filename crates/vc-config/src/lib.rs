@@ -20,12 +20,14 @@ mod layout;
 mod recipes;
 mod run_screen;
 mod scale;
+mod settings;
 
 pub use behaviors::{
     BehaviorDef, BehaviorProblem, BehaviorSource, Binding, CommandDef, ConditionDef, DefaultDef,
     FileDef, LogDef, LogEntryDef, NodeDef, NodePath, Number, OptionDef, OwnerBehaviors, ParamKind,
     ParamScope, PathStep, ResolvedBehavior, ResolvedBehaviors, ResolvedLog, ResolvedLogEntry,
-    ResolvedParam, ResolvedShape, ShapeDef, ShapeParamDef, parse_behavior_file, resolve_behaviors,
+    ResolvedParam, ResolvedSetting, ResolvedShape, SettingDef, SettingKind, ShapeDef,
+    ShapeParamDef, parse_behavior_file, resolve_behaviors,
 };
 pub use bus::{
     ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimChamber, SimForeline, SimGas,
@@ -51,6 +53,7 @@ pub use run_screen::{
     parse_run_screen,
 };
 pub use scale::Scale;
+pub use settings::{SettingValues, SystemValues, parse_settings};
 
 /// The bus file for the VacuumCore bench, used when no `--config` is given.
 pub const BENCH_CONFIG: &str = include_str!("../../../configs/bench.toml");

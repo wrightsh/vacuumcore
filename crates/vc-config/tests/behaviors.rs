@@ -1185,6 +1185,7 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
                 device: id,
                 command: with_value(*command),
                 param: None,
+                setting: None,
                 until: None,
             });
         }
@@ -1198,6 +1199,7 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
                 device: id,
                 command: with_value(first),
                 param: None,
+                setting: None,
                 until: Some(*state),
             });
             json.push(format!(

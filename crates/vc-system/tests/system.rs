@@ -307,12 +307,14 @@ fn a_parameter_with_no_recipe_sends_nothing_and_holds_nothing() {
         device: DeviceId(0),
         command: DeviceCommand::Open,
         param: None,
+        setting: None,
         until: None,
     });
     commands[1] = Some(NodeCommand {
         device: DeviceId(1),
         command: DeviceCommand::SetFlow(0.0),
         param: Some(ParamId(0)),
+        setting: None,
         until: None,
     });
     let with_param = Spec::Leaf(Leaf::Command {

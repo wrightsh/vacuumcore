@@ -29,15 +29,21 @@
 //! (`mfc_ar.flow`), a sample period, and a period for while it is Held
 //! (D134). The check resolves each to a device and a reading and turns
 //! the periods into whole cycles.
+//!
+//! From Goal 13 a system's file can declare `settings` (D141): named
+//! values with a unit and a range, valued in `settings.json` and edited
+//! at Engineer. A tree reads one as `{ "setting": "volume" }` wherever
+//! it reads a parameter of that type, `on_abort` and `on_hold` too. A
+//! setting read on a device must lie inside what the device takes.
 
 use std::fmt;
 
 use serde_json::{Map, Value};
 use vc_api::behavior::{
     BehaviorId, Condition, LOG_HELD_PERIOD_MS, LOG_PERIOD_MS, Leaf, MAX_BEHAVIORS, MAX_COMMANDS,
-    MAX_LOG_ENTRIES, MAX_LOG_PERIOD_MS, MAX_OPTIONS, MAX_RUN_PARAMS, MAX_STATES, MAX_STEP_PARAMS,
-    MAX_STEPS, NodeCommand, Owner, ParamId, RecipeTarget, StateId, TOOL, Time, Tree, UNKNOWN,
-    Value as TreeValue,
+    MAX_LOG_ENTRIES, MAX_LOG_PERIOD_MS, MAX_OPTIONS, MAX_RUN_PARAMS, MAX_SETTINGS, MAX_STATES,
+    MAX_STEP_PARAMS, MAX_STEPS, NodeCommand, Owner, ParamId, RecipeTarget, SettingId, StateId,
+    TOOL, Time, Tree, UNKNOWN, Value as TreeValue,
 };
 use vc_api::process_data::{LogEntry, LogSpec};
 use vc_api::{DeviceId, DeviceKind, Reading, SignalId, ValuePlace};
@@ -50,6 +56,9 @@ use crate::{Direction, Error, ResolvedBus, ResolvedDevices, SignalKind};
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct FileDef {
     pub states: Vec<String>,
+    /// The system's settings (Goal 13, D141); none in the tool's file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<SettingDef>,
     /// The `on_abort` of every behavior that has none of its own (Goal 11,
     /// D116). It reads no recipe parameter.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,6 +75,26 @@ impl FileDef {
         text.push('\n');
         text
     }
+}
+
+/// One setting of a system as written (Goal 13, D141): a recipe
+/// parameter's keys, of type `float` or `time`.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct SettingDef {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// `float` or `time`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<f64>,
 }
 
 /// One behavior as written.
@@ -114,49 +143,62 @@ pub struct LogEntryDef {
     pub title: Option<String>,
 }
 
-/// A number in a behavior file, or the recipe parameter that stands in
-/// its place (Goal 9, D98): `60000`, or `{ "param": "time" }`.
+/// A number in a behavior file, or the recipe parameter (Goal 9, D98) or
+/// system setting (Goal 13, D141) that stands in its place: `60000`,
+/// `{ "param": "time" }`, or `{ "setting": "leak_time" }`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[serde(untagged)]
 pub enum Number<T> {
     Value(T),
     Param { param: String },
+    Setting { setting: String },
 }
 
 impl<T: Copy> Number<T> {
-    /// The number written; `None` for a parameter.
+    /// The number written; `None` for a parameter or a setting.
     pub fn value(&self) -> Option<T> {
         match self {
             Number::Value(v) => Some(*v),
-            Number::Param { .. } => None,
+            Number::Param { .. } | Number::Setting { .. } => None,
         }
     }
 
-    /// The parameter's name; `None` for a number.
+    /// The parameter's name; `None` for a number or a setting.
     pub fn param(&self) -> Option<&str> {
         match self {
-            Number::Value(_) => None,
             Number::Param { param } => Some(param),
+            Number::Value(_) | Number::Setting { .. } => None,
+        }
+    }
+
+    /// The setting's name; `None` for a number or a parameter.
+    pub fn setting(&self) -> Option<&str> {
+        match self {
+            Number::Setting { setting } => Some(setting),
+            Number::Value(_) | Number::Param { .. } => None,
         }
     }
 }
 
 impl<T: fmt::Display> fmt::Display for Number<T> {
-    /// The number, or the parameter's name.
+    /// The number, or the parameter's or setting's name.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Number::Value(v) => v.fmt(f),
             Number::Param { param } => f.write_str(param),
+            Number::Setting { setting } => f.write_str(setting),
         }
     }
 }
 
 impl Number<u64> {
-    /// A time in milliseconds as seconds, `2.5 s`, or the parameter.
+    /// A time in milliseconds as seconds, `2.5 s`, or the parameter's or
+    /// setting's name.
     pub fn seconds_text(&self) -> String {
         match self {
             Number::Value(ms) => format!("{} s", *ms as f64 / 1000.0),
             Number::Param { param } => param.clone(),
+            Number::Setting { setting } => setting.clone(),
         }
     }
 }
@@ -578,6 +620,48 @@ pub struct Binding {
     pub place: ValuePlace,
 }
 
+/// A setting's type (Goal 13, D141).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingKind {
+    /// A number, with its unit if the declaration gives one.
+    Float { unit: Option<String> },
+    /// A time in seconds.
+    Time,
+}
+
+/// One setting of a system, checked (Goal 13, D141).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedSetting {
+    pub name: String,
+    pub title: Option<String>,
+    pub kind: SettingKind,
+    /// `min` and `max`; a time's in seconds. Inside what every device it
+    /// is read on takes.
+    pub limits: (f64, f64),
+    /// The value when `settings.json` gives none.
+    pub default: f64,
+    /// Where the system's trees read it on a device, with the behavior's
+    /// name, in file order.
+    pub bindings: Vec<(String, Binding)>,
+    /// As written, for the editor.
+    pub def: SettingDef,
+}
+
+impl ResolvedSetting {
+    /// The name shown on screen: the title, or the name.
+    pub fn label(&self) -> &str {
+        self.title.as_deref().unwrap_or(&self.name)
+    }
+
+    /// Its unit: a `float`'s, if it has one, and `s` for a `time`.
+    pub fn unit(&self) -> Option<&str> {
+        match &self.kind {
+            SettingKind::Float { unit } => unit.as_deref(),
+            SettingKind::Time => Some("s"),
+        }
+    }
+}
+
 /// One owner's states and behaviors.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OwnerBehaviors {
@@ -586,6 +670,9 @@ pub struct OwnerBehaviors {
     pub name: String,
     /// Declared states, in file order. `unknown` is not among them.
     pub states: Vec<String>,
+    /// Declared settings, in file order: a [`SettingId`] is an index into
+    /// it (Goal 13). None for the tool.
+    pub settings: Vec<ResolvedSetting>,
     /// The file's `on_abort`, as written.
     pub on_abort: Option<NodeDef>,
     /// In file order; a [`BehaviorId`] is an index into it.
@@ -598,6 +685,7 @@ impl OwnerBehaviors {
     pub fn file(&self) -> FileDef {
         FileDef {
             states: self.states.clone(),
+            settings: self.settings.iter().map(|s| s.def.clone()).collect(),
             on_abort: self.on_abort.clone(),
             behaviors: self.behaviors.iter().map(|b| b.def.clone()).collect(),
         }
@@ -611,6 +699,11 @@ impl OwnerBehaviors {
     pub fn state(&self, name: &str) -> Option<StateId> {
         let n = self.states.iter().position(|s| s == name)?;
         u8::try_from(n).ok().map(StateId)
+    }
+
+    pub fn setting(&self, name: &str) -> Option<SettingId> {
+        let n = self.settings.iter().position(|s| s.name == name)?;
+        u8::try_from(n).ok().map(SettingId)
     }
 }
 
@@ -633,6 +726,7 @@ impl ResolvedBehaviors {
                 owner: o.owner,
                 name: o.name.clone(),
                 states: o.states.clone(),
+                settings: o.settings.iter().map(|s| s.name.clone()).collect(),
                 behaviors: o
                     .behaviors
                     .iter()
@@ -732,6 +826,7 @@ pub fn resolve_behaviors(
                 states: file.states.clone(),
                 behaviors: file.behaviors.iter().map(|b| b.name.clone()).collect(),
                 recipes: file.behaviors.iter().map(|b| b.recipe.is_some()).collect(),
+                settings: file.settings.iter().map(|s| s.name.clone()).collect(),
             };
         }
     }
@@ -752,6 +847,7 @@ pub fn resolve_behaviors(
                 owner: *owner,
                 name: (*name).to_owned(),
                 states: Vec::new(),
+                settings: Vec::new(),
                 on_abort: None,
                 behaviors: Vec::new(),
             },
@@ -832,44 +928,59 @@ impl<'a> Object<'a> {
         }
     }
 
-    /// `{ "param": "<name>" }` at `key`, if that is what is there.
-    fn param_at(&self, key: &str) -> Result<Option<String>, BehaviorProblem> {
+    /// `{ "param": "<name>" }` or `{ "setting": "<name>" }` at `key`, if
+    /// that is what is there, as a [`Number`] with no value.
+    fn named_at<T>(&self, key: &str) -> Result<Option<Number<T>>, BehaviorProblem> {
         let Some(value @ Value::Object(_)) = self.map.get(key) else {
             return Ok(None);
         };
-        let at = Object::new(value, &format!("{}{key}.", self.prefix), &["param"])?;
-        at.string("param")?
-            .map(Some)
-            .ok_or_else(|| at.bad("param", "missing; name a parameter of the recipe"))
+        let at = Object::new(
+            value,
+            &format!("{}{key}.", self.prefix),
+            &["param", "setting"],
+        )?;
+        match (at.string("param")?, at.string("setting")?) {
+            (Some(param), None) => Ok(Some(Number::Param { param })),
+            (None, Some(setting)) => Ok(Some(Number::Setting { setting })),
+            (Some(_), Some(_)) => Err(at.bad("setting", "give `param` or `setting`, not both")),
+            (None, None) => Err(at.bad(
+                "param",
+                "missing; name a parameter of the recipe, or `setting` and a setting of the \
+                 system",
+            )),
+        }
     }
 
-    /// A whole number, or a parameter in its place.
+    /// A whole number, or a parameter or setting in its place.
     fn whole_or_param(&self, key: &str) -> Result<Option<Number<u64>>, BehaviorProblem> {
-        if let Some(param) = self.param_at(key)? {
-            return Ok(Some(Number::Param { param }));
+        if let Some(named) = self.named_at(key)? {
+            return Ok(Some(named));
         }
         match self.map.get(key) {
             None => Ok(None),
             Some(v) => v.as_u64().map(|v| Some(Number::Value(v))).ok_or_else(|| {
                 self.bad(
                     key,
-                    "must be a whole number, zero or above, or `{ \"param\": … }`",
+                    "must be a whole number, zero or above, `{ \"param\": … }`, or \
+                     `{ \"setting\": … }`",
                 )
             }),
         }
     }
 
-    /// A number, or a parameter in its place.
+    /// A number, or a parameter or setting in its place.
     fn number_or_param(&self, key: &str) -> Result<Option<Number<f64>>, BehaviorProblem> {
-        if let Some(param) = self.param_at(key)? {
-            return Ok(Some(Number::Param { param }));
+        if let Some(named) = self.named_at(key)? {
+            return Ok(Some(named));
         }
         match self.map.get(key) {
             None => Ok(None),
-            Some(v) => v
-                .as_f64()
-                .map(|v| Some(Number::Value(v)))
-                .ok_or_else(|| self.bad(key, "must be a number, or `{ \"param\": … }`")),
+            Some(v) => v.as_f64().map(|v| Some(Number::Value(v))).ok_or_else(|| {
+                self.bad(
+                    key,
+                    "must be a number, `{ \"param\": … }`, or `{ \"setting\": … }`",
+                )
+            }),
         }
     }
 
@@ -897,13 +1008,31 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
         key: None,
         ..problem("", format!("not valid JSON: {e}"))
     })?;
-    let file = Object::new(&value, "", &["states", "on_abort", "behaviors"])?;
+    let file = Object::new(&value, "", &["states", "settings", "on_abort", "behaviors"])?;
     let mut out = FileDef::default();
     for (n, state) in file.list("states")?.unwrap_or(&[]).iter().enumerate() {
         let Value::String(state) = state else {
             return Err(problem(format!("states[{n}]"), "must be text in quotes"));
         };
         out.states.push(state.clone());
+    }
+    for (n, item) in file.list("settings")?.unwrap_or(&[]).iter().enumerate() {
+        let s = Object::new(
+            item,
+            &format!("settings[{n}]."),
+            &["name", "title", "type", "unit", "min", "max", "default"],
+        )?;
+        out.settings.push(SettingDef {
+            name: s.string("name")?.ok_or_else(|| s.bad("name", "missing"))?,
+            title: s.string("title")?,
+            kind: s
+                .string("type")?
+                .ok_or_else(|| s.bad("type", "missing; use \"float\" or \"time\""))?,
+            unit: s.string("unit")?,
+            min: s.number("min")?,
+            max: s.number("max")?,
+            default: s.number("default")?,
+        });
     }
     if let Some(value) = file.map.get("on_abort") {
         out.on_abort = Some(parse_node(value, &mut NodePath::on_abort())?);
@@ -1187,6 +1316,8 @@ struct Known {
     behaviors: Vec<String>,
     /// For each behavior, whether it declares a recipe.
     recipes: Vec<bool>,
+    /// Its settings' names (Goal 13).
+    settings: Vec<String>,
 }
 
 struct Scope<'a> {
@@ -1606,6 +1737,124 @@ impl Scope<'_> {
         })
     }
 
+    /// A system's `settings`, checked on their own: names, types, limits,
+    /// and defaults (Goal 13, D141). Where the trees read them is checked
+    /// with the trees.
+    fn settings(
+        &self,
+        owner: Owner,
+        defs: &[SettingDef],
+    ) -> Result<Vec<ResolvedSetting>, BehaviorProblem> {
+        if defs.is_empty() {
+            return Ok(Vec::new());
+        }
+        if owner == Owner::Tool {
+            return Err(problem(
+                "settings",
+                "the tool has no settings; a system declares its own in its file",
+            ));
+        }
+        if defs.len() > MAX_SETTINGS {
+            return Err(problem(
+                "settings",
+                format!(
+                    "{} settings; a system can have at most {MAX_SETTINGS}",
+                    defs.len()
+                ),
+            ));
+        }
+        let mut out: Vec<ResolvedSetting> = Vec::new();
+        for (n, s) in defs.iter().enumerate() {
+            let key = |k: &str| format!("settings[{n}].{k}");
+            if !valid_name(&s.name) {
+                return Err(problem(key("name"), format!("`{}`: {NAME_RULE}", s.name)));
+            }
+            if out.iter().any(|o| o.name == s.name) {
+                return Err(problem(
+                    key("name"),
+                    format!("`{}` is declared twice", s.name),
+                ));
+            }
+            if s.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+                return Err(problem(key("title"), "empty; leave it out"));
+            }
+            let side = |k: &str, v: Option<f64>| match v {
+                None => Err(problem(key(k), "missing")),
+                Some(v) if !v.is_finite() => Err(problem(key(k), "must be a finite number")),
+                Some(v) => Ok(v),
+            };
+            let (lo, hi) = (side("min", s.min)?, side("max", s.max)?);
+            if lo > hi {
+                return Err(problem(key("min"), format!("{lo} is above `max` ({hi})")));
+            }
+            let kind = match s.kind.as_str() {
+                "float" => {
+                    if s.unit.as_deref().is_some_and(|u| u.trim().is_empty()) {
+                        return Err(problem(key("unit"), "empty; leave it out"));
+                    }
+                    SettingKind::Float {
+                        unit: s.unit.clone(),
+                    }
+                }
+                "time" => {
+                    if s.unit.is_some() {
+                        return Err(problem(
+                            key("unit"),
+                            format!("a time is in seconds and has no `unit` (`{}`)", s.name),
+                        ));
+                    }
+                    let cycle = self.scope_cycle_s();
+                    if lo < cycle {
+                        return Err(problem(
+                            key("min"),
+                            format!(
+                                "{lo} s is below one cycle ({} ms); a tree is ticked once a \
+                                 cycle",
+                                cycle * 1000.0
+                            ),
+                        ));
+                    }
+                    SettingKind::Time
+                }
+                other => {
+                    return Err(problem(
+                        key("type"),
+                        format!("there is no setting type `{other}`; use \"float\" or \"time\""),
+                    ));
+                }
+            };
+            let default = s.default.ok_or_else(|| {
+                problem(
+                    key("default"),
+                    "missing; a setting has it until one is saved",
+                )
+            })?;
+            let unit = match &kind {
+                SettingKind::Float { unit } => unit.as_deref(),
+                SettingKind::Time => Some("s"),
+            };
+            if !(lo..=hi).contains(&default) {
+                return Err(problem(
+                    key("default"),
+                    format!(
+                        "{default} is outside the limits, {}",
+                        range_text(lo, hi, unit)
+                    ),
+                ));
+            }
+            out.push(ResolvedSetting {
+                name: s.name.clone(),
+                title: s.title.clone(),
+                kind,
+                limits: (lo, hi),
+                default,
+                bindings: Vec::new(),
+                def: s.clone(),
+            });
+        }
+        Ok(out)
+    }
+
     /// One cycle in seconds.
     fn scope_cycle_s(&self) -> f64 {
         self.cycle.as_nanos() as f64 / 1e9
@@ -1647,14 +1896,17 @@ impl Scope<'_> {
                 ),
             ));
         }
+        let mut settings = self.settings(owner, &file.settings)?;
         // The file's `on_abort` is checked once here, so its problems name
         // no behavior; each behavior then compiles it into its own tree.
         if let Some(on_abort) = &file.on_abort {
-            let mut check = self.check(owner, &file.states, None);
+            let mut check = self.check(owner, &file.states, &settings, None);
             check.start_on_abort(true);
             check.node(on_abort)?;
         }
         let mut behaviors = Vec::new();
+        // Where each behavior reads a setting on a device, kept for after.
+        let mut bound: Vec<(SettingId, String, Binding)> = Vec::new();
         for (n, def) in file.behaviors.iter().enumerate() {
             let named = |p: BehaviorProblem| BehaviorProblem {
                 behavior: Some(def.name.clone()),
@@ -1689,7 +1941,7 @@ impl Scope<'_> {
             };
             let shape = self.shape(owner, def.recipe.as_ref()).map_err(named)?;
             let log = self.log(owner, def.log.as_ref()).map_err(named)?;
-            let mut check = self.check(owner, &file.states, shape);
+            let mut check = self.check(owner, &file.states, &settings, shape);
             let spec = check.node(&def.root).map_err(named)?;
             let (on_abort, from_file) = match &def.on_abort {
                 Some(own) => (Some(own), false),
@@ -1714,6 +1966,12 @@ impl Scope<'_> {
                 })
             })?;
             let recipe = check.finish(def.recipe.as_ref()).map_err(named)?;
+            bound.extend(
+                check
+                    .setting_binds
+                    .drain(..)
+                    .map(|(id, b)| (id, def.name.clone(), b)),
+            );
             behaviors.push(ResolvedBehavior {
                 name: def.name.clone(),
                 title: def.title.clone(),
@@ -1727,10 +1985,16 @@ impl Scope<'_> {
                 def: def.clone(),
             });
         }
+        for (id, behavior, binding) in bound {
+            settings[usize::from(id.0)]
+                .bindings
+                .push((behavior, binding));
+        }
         Ok(OwnerBehaviors {
             owner,
             name: name.to_owned(),
             states: file.states.clone(),
+            settings,
             on_abort: file.on_abort.clone(),
             behaviors,
         })
@@ -1741,12 +2005,15 @@ impl Scope<'_> {
         &'b self,
         owner: Owner,
         states: &'b [String],
+        settings: &'b [ResolvedSetting],
         shape: Option<ResolvedShape>,
     ) -> Check<'b> {
         Check {
             scope: self,
             owner,
             states,
+            settings,
+            setting_binds: Vec::new(),
             path: NodePath::default(),
             titles: Vec::new(),
             reads: shape
@@ -1790,6 +2057,10 @@ struct Check<'a> {
     scope: &'a Scope<'a>,
     owner: Owner,
     states: &'a [String],
+    /// The system's settings (Goal 13).
+    settings: &'a [ResolvedSetting],
+    /// Where this behavior reads a setting on a device.
+    setting_binds: Vec<(SettingId, Binding)>,
     path: NodePath,
     titles: Vec<String>,
     /// The behavior's recipe shape; its parameters' bindings are added
@@ -1982,6 +2253,118 @@ impl Check<'_> {
         if let Some(shape) = &mut self.shape {
             shape.params[usize::from(param.0)].bindings.push(binding);
         }
+        Ok(())
+    }
+
+    /// Setting `name` read at `key` of this node, which needs it to be
+    /// `want` (Goal 13, D141). A tree reads only its own system's.
+    fn setting(&self, key: &str, name: &str, want: Want) -> Result<SettingId, BehaviorProblem> {
+        let Some((own, _)) = self.system() else {
+            return Err(self.bad(
+                key,
+                format!("`{name}`: the tool has no settings; a system's behavior reads its own"),
+            ));
+        };
+        let Some(n) = self.settings.iter().position(|s| s.name == name) else {
+            let elsewhere = self
+                .scope
+                .devices
+                .systems
+                .iter()
+                .zip(self.scope.known)
+                .enumerate()
+                .find(|(n, (_, k))| *n != own && k.settings.iter().any(|s| s == name))
+                .map(|(_, (s, _))| s.name.as_str());
+            let text = match elsewhere {
+                Some(system) => format!(
+                    "`{name}` is a setting of system `{system}`; a behavior reads only its own \
+                     system's settings"
+                ),
+                None => {
+                    format!("there is no setting `{name}` in this system; declare it in `settings`")
+                }
+            };
+            return Err(self.bad(key, text));
+        };
+        let is = match self.settings[n].kind {
+            SettingKind::Float { .. } => Want::Float,
+            SettingKind::Time => Want::Time,
+        };
+        if is != want {
+            return Err(self.bad(
+                key,
+                format!(
+                    "`{name}` is a {} setting; this needs a {}",
+                    is.name(),
+                    want.name()
+                ),
+            ));
+        }
+        // At most MAX_SETTINGS, so it fits.
+        Ok(SettingId(n as u8))
+    }
+
+    /// The tree reads `setting` on device `index` at `place`, here: its
+    /// unit must be the device's, and its limits inside what the device
+    /// takes, since nothing is clamped (D99).
+    fn bind_setting(
+        &mut self,
+        key: &str,
+        setting: SettingId,
+        index: usize,
+        place: ValuePlace,
+    ) -> Result<(), BehaviorProblem> {
+        let device = &self.scope.devices.devices[index];
+        let s = &self.settings[usize::from(setting.0)];
+        let name = device.full_name();
+        match (place, s.unit(), device.unit()) {
+            (ValuePlace::Threshold, None, Some(theirs)) => {
+                return Err(self.bad(
+                    key,
+                    format!(
+                        "setting `{}` has no `unit`; a threshold of `{name}` is in {theirs}, so \
+                         give it \"unit\": \"{theirs}\"",
+                        s.name
+                    ),
+                ));
+            }
+            (_, Some(ours), Some(theirs)) if ours != theirs => {
+                return Err(self.bad(
+                    key,
+                    format!(
+                        "setting `{}` is in {ours}, but `{name}` is in {theirs}; give the \
+                         setting the device's unit",
+                        s.name
+                    ),
+                ));
+            }
+            _ => {}
+        }
+        let Some((dlo, dhi)) = device.value_range(place) else {
+            return Err(self.bad(key, format!("`{name}` has no range for this value")));
+        };
+        let (dlo, dhi) = (f64::from(dlo), f64::from(dhi));
+        let (lo, hi) = s.limits;
+        if lo < dlo || hi > dhi {
+            return Err(self.bad(
+                key,
+                format!(
+                    "setting `{}` may be {}, but `{name}` takes {}; narrow the setting's `min` \
+                     and `max`",
+                    s.name,
+                    range_text(lo, hi, s.unit()),
+                    range_text(dlo, dhi, device.unit()),
+                ),
+            ));
+        }
+        let device = device_id(index).ok_or_else(|| self.bad(key, "too many devices"))?;
+        let binding = Binding {
+            // At most MAX_NODES, so it fits.
+            node: self.titles.len().saturating_sub(1) as u16,
+            device,
+            place,
+        };
+        self.setting_binds.push((setting, binding));
         Ok(())
     }
 
@@ -2215,10 +2598,7 @@ impl Check<'_> {
             "failure" => (Spec::Failure, "Failure".to_owned()),
             "wait" => {
                 let ms = def.ms.as_ref().ok_or_else(|| self.bad("ms", "missing"))?;
-                let made = match ms {
-                    Number::Value(ms) => format!("Wait {} s", *ms as f64 / 1000.0),
-                    Number::Param { param } => format!("Wait {param}"),
-                };
+                let made = format!("Wait {}", ms.seconds_text());
                 let time = self.time("ms", ms)?;
                 match def.while_.as_deref() {
                     None if def.grace_ms.is_some() => {
@@ -2350,6 +2730,9 @@ impl Check<'_> {
         match ms {
             Number::Value(ms) => Ok(Time::Fixed(self.duration(key, *ms)?)),
             Number::Param { param } => Ok(Time::Param(self.param(key, param, Want::Time)?)),
+            Number::Setting { setting } => {
+                Ok(Time::Setting(self.setting(key, setting, Want::Time)?))
+            }
         }
     }
 
@@ -2621,6 +3004,11 @@ impl Check<'_> {
                             self.bind(&key(k), p, index, ValuePlace::Threshold)?;
                             Ok(Some(TreeValue::Param(p)))
                         }
+                        Some(Number::Setting { setting }) => {
+                            let s = self.setting(&key(k), setting, Want::Float)?;
+                            self.bind_setting(&key(k), s, index, ValuePlace::Threshold)?;
+                            Ok(Some(TreeValue::Setting(s)))
+                        }
                     };
                     let above = side("above", c.above.as_ref())?;
                     let below = side("below", c.below.as_ref())?;
@@ -2731,7 +3119,7 @@ impl Check<'_> {
                 };
                 self.bad(key("command"), text)
             })?;
-            let mut param = None;
+            let (mut param, mut setting) = (None, None);
             let command = match (command.value().is_some(), &c.value) {
                 (false, None) => command,
                 (false, Some(_)) => {
@@ -2748,6 +3136,13 @@ impl Check<'_> {
                     let p = self.param(&key("value"), name, Want::Float)?;
                     self.bind(&key("value"), p, index, ValuePlace::Command(command))?;
                     param = Some(p);
+                    command
+                }
+                (true, Some(Number::Setting { setting: name })) => {
+                    let s = self.setting(&key("value"), name, Want::Float)?;
+                    let place = ValuePlace::Command(command);
+                    self.bind_setting(&key("value"), s, index, place)?;
+                    setting = Some(s);
                     command
                 }
             };
@@ -2771,6 +3166,7 @@ impl Check<'_> {
                 device,
                 command,
                 param,
+                setting,
                 until,
             });
         }

@@ -33,7 +33,7 @@ pub use tool::Tool;
 use vc_api::behavior::{
     AbortCause, BehaviorId, Condition, EventKind, FailReason, Failure, HaltCause, HeldStatus, Leaf,
     MAX_BEHAVIORS, MAX_EVENTS_PER_CYCLE, Mode, NodeCommand, OwnerStatus, ParamId, RecipeKey,
-    RecipeTable, RunStatus, StateId, Time, Tree, Value,
+    RecipeTable, RunStatus, SettingId, StateId, Time, Tree, Value,
 };
 use vc_api::interlock::pressure_holds;
 use vc_api::process_data::{FLAG_ON_HOLD, NO_STEP, Row};
@@ -1138,27 +1138,43 @@ impl<D: Devices> SystemLeaves<'_, D> {
         Some(v as f32).filter(|v| v.is_finite())
     }
 
-    /// A threshold or a command's value: written, or a parameter's.
+    /// A `float` setting's value (Goal 13, D141). `None` until the
+    /// system's settings reach the task on the load ring (step 13.3): what
+    /// needs one fails or does not hold.
+    fn setting(&self, _setting: SettingId) -> Option<f32> {
+        None
+    }
+
+    /// A threshold or a command's value: written, a parameter's, or a
+    /// setting's.
     fn value(&self, value: Value) -> Option<f32> {
         match value {
             Value::Fixed(v) => Some(v),
             Value::Param(param) => self.param(param),
+            Value::Setting(setting) => self.setting(setting),
         }
     }
 
-    /// The command `c` sends: with its parameter's value, if it has one.
+    /// The command `c` sends: with its parameter's or setting's value, if
+    /// it has one.
     fn command_of(&self, c: &NodeCommand) -> DeviceCommand {
-        match c.param.and_then(|p| self.param(p)) {
+        let value = match (c.param, c.setting) {
+            (Some(p), _) => self.param(p),
+            (None, Some(s)) => self.setting(s),
+            (None, None) => None,
+        };
+        match value {
             Some(v) => c.command.with_value(v),
             None => c.command,
         }
     }
 
-    /// A timeout: written, or a parameter's.
+    /// A timeout: written, a parameter's, or a setting's.
     fn timeout(&mut self, time: Time) -> Option<BusDuration> {
         match time {
             Time::Fixed(duration) => Some(duration),
             Time::Param(param) => self.time(param),
+            Time::Setting(setting) => self.setting_time(setting),
         }
     }
 }
@@ -1309,6 +1325,11 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
     fn time(&mut self, param: ParamId) -> Option<BusDuration> {
         let ms = self.recipe?.value(param, self.step.unwrap_or(0))?;
         (ms.is_finite() && ms >= 0.0).then(|| BusDuration::from_millis(ms as u64))
+    }
+
+    /// A `time` setting (Goal 13, D141): none until step 13.3.
+    fn setting_time(&mut self, _setting: SettingId) -> Option<BusDuration> {
+        None
     }
 
     fn steps(&mut self) -> Option<u8> {
