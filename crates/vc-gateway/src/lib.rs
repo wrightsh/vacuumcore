@@ -30,6 +30,7 @@ pub mod run_file;
 mod run_screen;
 pub mod runs;
 mod session;
+mod settings;
 mod users;
 
 pub use access::{AccessError, ownership_problem};
@@ -46,4 +47,5 @@ pub use recorder::{DEFAULT_MIN_FREE_BYTES, Recorder, RecorderLimits};
 pub use ring_drain::{DRAIN_PERIOD, MAX_WAITING_EVENTS, MAX_WAITING_OUTCOMES, RingDrain};
 pub use run_screen::RunScreenFile;
 pub use session::Session;
+pub use settings::{SettingChange, SettingsFile};
 pub use users::{Authenticator, IdleLogout, LoginError, MIN_PASSWORD_CHARS, PasswordError, Users};

@@ -538,10 +538,29 @@ The release is 0.13.0.
   the Behaviors tab shows a setting as "setting n" until step 13.13.
   Tests in `crates/vc-config/tests/settings.rs`; every shipped file
   loads.
-- [ ] **13.3 Settings in the task and the gateway:** the table on the
+- [x] **13.3 Settings in the task and the gateway:** the table on the
   load ring, `settings.save`, the log entry, the header's `settings`.
   *Check:* a value saved on the simulator is the threshold the next
   pump-down waits for.
+  *Result (2026-12-15):* `SettingsTable` (a fixed array of 32, a `time`
+  in ms) and `SettingsEntry` on `Load::settings` (`vc-api`); the task
+  copies a system's table in, and refuses the whole load while that
+  system runs, holds, or aborts (`System::can_load_settings`). The
+  gateway's `SettingsFile` (`vc-gateway/src/settings.rs`) reads
+  `settings.json` at startup, before the cyclic thread starts
+  (`vc_host::settings`, beside the behaviors directory), and sends every
+  system's table; `settings.save` (registry, Engineer, settable per
+  system in `access.toml`) checks each value, writes the file, and loads
+  the table, logged with each change (`settings` in the entry: old, new,
+  unit, and whether each was the default). A behavior file whose
+  declarations change keeps saved values by name, refuses one outside
+  its new limits, drops a removed one from the file, and loads the new
+  table (`Edit::Settings`, for the Behaviors tab in step 13.13). A run
+  file's header has `settings`. The check is in
+  `crates/vc-gateway/tests/settings.rs` with a threshold read by a
+  `wait_until`; `chamber.pump_down` reads `crossover_pressure` from step
+  13.9. The table of values that differ between runs (D140) gains the
+  settings with the results screens (step 13.11).
 - [ ] **13.4 Windows:** the key, `vc-bt`, the flags, the header.
   *Check:* the task tests; the 0.12 reader draws a file with windows.
 - [ ] **13.5 Results in files:** `results`: parse, check, the header.

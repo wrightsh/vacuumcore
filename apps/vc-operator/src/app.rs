@@ -839,6 +839,7 @@ impl OperatorApp {
                 }
                 vc_gateway::Edit::Delete { name } => format!("Deleted {owner}.{name}"),
                 vc_gateway::Edit::Rename { from, to } => format!("Renamed {owner}.{from} to {to}"),
+                vc_gateway::Edit::Settings { .. } => format!("Saved {owner}'s settings"),
             };
             let result = self.gateway.edit_behavior(&self.session, tab, &owner, e);
             self.behaviors.edited(result, &what);
@@ -1886,7 +1887,12 @@ mod tests {
             format!("{}-run.json", dir.display()),
             (devices_text == vc_config::DEMO_DEVICES).then_some(vc_config::DEMO_RUN_SCREEN),
         ));
+        let settings = format!("{}-settings.json", dir.display());
         gateway.set_library(vc_gateway::Library::new(dir, &devices, &bus, &behaviors));
+        let _ = std::fs::remove_file(&settings);
+        gateway.set_settings(
+            vc_gateway::SettingsFile::load(settings, &behaviors).expect("no settings file"),
+        );
         OperatorApp::new(
             gateway,
             Session::login(vc_api::Level::Admin),
@@ -3187,6 +3193,7 @@ mod tests {
                     asked: serde_json::json!([]),
                 }),
                 steps: vec!["Purge".into(), "Descum".into()],
+                settings: Vec::new(),
                 period_ms: 100,
                 held_period_ms: 1000,
                 cycle_ms: 10,
