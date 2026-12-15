@@ -66,6 +66,84 @@ pub struct RecipeHeader {
     pub asked: serde_json::Value,
 }
 
+/// A number a result used, as the run started with it (Goal 13): written
+/// in the behavior file, a setting's value, or a recipe parameter's, for
+/// a step parameter one per step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SpecNumber {
+    Number(f64),
+    Setting {
+        setting: String,
+        /// `None` when no value was known when the run started.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<f64>,
+    },
+    Param {
+        param: String,
+        /// A run parameter's value; `None` when the run had no recipe
+        /// to read it from.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<f64>,
+        /// A step parameter's value in each step.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        steps: Vec<Option<f64>>,
+    },
+}
+
+impl SpecNumber {
+    /// The value in step `step` (from 0; any for one of the run).
+    pub fn at(&self, step: Option<usize>) -> Option<f64> {
+        match self {
+            SpecNumber::Number(v) => Some(*v),
+            SpecNumber::Setting { value, .. } => *value,
+            SpecNumber::Param { value, steps, .. } => match (value, step) {
+                (Some(v), _) => Some(*v),
+                (None, Some(s)) => steps.get(s).copied().flatten(),
+                (None, None) => None,
+            },
+        }
+    }
+}
+
+/// One result as a run started with it (Goal 13, D144): what the
+/// recorder calculates when the run ends.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ResultHeader {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// `rate` or `flow`.
+    pub kind: String,
+    /// The column it reads, by name and place.
+    pub variable: String,
+    pub column: usize,
+    /// The window it reads, by name and by its number in the rows.
+    pub window: String,
+    pub window_number: u8,
+    /// One value per step.
+    #[serde(default)]
+    pub per_step: bool,
+    /// What its value is in.
+    pub unit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<SpecNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<SpecNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtract: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<SpecNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<SpecNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_c: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<SpecNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance_pct: Option<SpecNumber>,
+}
+
 /// One setting of the system as a run started with it (Goal 13).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SettingHeader {
@@ -124,6 +202,11 @@ pub struct Header {
     /// `windows[n - 1]` (Goal 13, D143). A key an older reader ignores.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub windows: Vec<String>,
+    /// The behavior's results, with every setting and parameter already a
+    /// number, so the file says how its numbers were made (Goal 13, D144).
+    /// A key an older reader ignores.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<ResultHeader>,
     pub period_ms: u64,
     pub held_period_ms: u64,
     pub cycle_ms: u64,
@@ -457,6 +540,7 @@ mod tests {
             steps: vec!["Purge".into()],
             settings: Vec::new(),
             windows: Vec::new(),
+            results: Vec::new(),
             period_ms: 100,
             held_period_ms: 1000,
             cycle_ms: 10,

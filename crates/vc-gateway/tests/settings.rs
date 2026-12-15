@@ -37,6 +37,8 @@ const CHAMBER: &str = r#"{ "states": ["done"],
   "behaviors": [
     { "name": "wait_base",
       "log": { "entries": [ { "variable": "g_chamber.pressure" } ] },
+      "results": [ { "name": "drift", "kind": "rate", "variable": "g_chamber.pressure",
+                     "window": "dwell", "unit": "mTorr/min", "max": 10 } ],
       "root": { "kind": "sequence", "children": [
         { "kind": "wait_until", "timeout_ms": 500,
           "conditions": [ { "device": "g_chamber", "below": { "setting": "threshold" } } ] },
@@ -456,6 +458,23 @@ fn a_run_files_header_has_every_setting_of_its_system() {
     // The window (Goal 13 step 13.4): named in the header, numbered in
     // the rows, 0.2 s of them at one row in ten cycles.
     assert_eq!(files[0].header.windows, ["dwell"]);
+    // The result (Goal 13 step 13.5), as the run started with it.
+    let results = &files[0].header.results;
+    assert_eq!(results.len(), 1);
+    let drift = &results[0];
+    assert_eq!(
+        (
+            drift.name.as_str(),
+            drift.kind.as_str(),
+            drift.unit.as_str()
+        ),
+        ("drift", "rate", "mTorr/min")
+    );
+    assert_eq!(
+        (drift.column, drift.window_number, drift.per_step),
+        (0, 1, false)
+    );
+    assert_eq!(drift.max, Some(run_file::SpecNumber::Number(10.0)));
     let marked: Vec<u32> = files[0]
         .rows
         .iter()
