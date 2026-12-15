@@ -2238,6 +2238,19 @@ where the next part is moved by a different amount (one run alone,
 never), each piece is cut to the columns it covers, and a piece out of
 view is not drawn but for each line's first and last, which keep the
 automatic bounds on the whole run: 0.6 ms a frame either way.
+After 0.12.0 (2026-12-14), an hour at a row every 10 ms with 11 lines,
+timed in a test with no screen, on lines with noise: with the whole run
+in view a frame took 70 ms, as every line was cut from every row in
+view on every frame, and the window is drawn at display rate; and the
+run took about 160 frames to come into view, as `egui_plot` fits an
+automatic axis to the points it is given, which were those in view and
+one either side. Now the points a piece was cut to are kept, and it is
+cut again only when its view, its columns, or the pane's scale changes;
+and the automatic time axis is given the first and the last time of the
+runs drawn, so a run is whole on its first frame and a piece out of
+view is not drawn at all, the first and the last included: 2.2 ms a
+frame. A drag or a zoom still cuts each line from the rows in view on
+every frame it moves.
 
 **D139 (2026-12-13) — The chart is drawn with `egui_plot` (Goal 12).**
 A new dependency, at the release that goes with the workspace's egui.
