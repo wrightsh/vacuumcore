@@ -311,8 +311,10 @@ impl LineUp {
 }
 
 /// `run`'s lines on the X axis of `line_up`, or on its own time with
-/// none. Lined up, a line also breaks where a part ends, as the next part
-/// may start later than it ended.
+/// none. Lined up, a line also breaks where a part ends and the next is
+/// moved by a different amount, as it may start later than the part
+/// ended; where both move alike, as every part of one run alone does, the
+/// line goes on.
 pub fn lined_up(run: &ChartData, line_up: Option<&LineUp>) -> Vec<Series> {
     let Some(line_up) = line_up.filter(|_| run.has_steps()) else {
         return run.series.clone();
@@ -330,7 +332,8 @@ pub fn lined_up(run: &ChartData, line_up: Option<&LineUp>) -> Vec<Series> {
                 let mut part = None;
                 for p in seg {
                     let k = part_of(p[0]);
-                    if part.is_some_and(|q| q != k) && !current.is_empty() {
+                    let moved = |q: usize| shifts.get(q) != shifts.get(k);
+                    if part.is_some_and(moved) && !current.is_empty() {
                         segments.push(std::mem::take(&mut current));
                     }
                     part = Some(k);
@@ -684,7 +687,8 @@ mod tests {
         assert_eq!(x_of(&a, None, 1.0), 1.0);
         let lined = lined_up(&a, Some(&line_up));
         let first: Vec<f64> = lined[0].segments.iter().map(|s| s[0][0]).collect();
-        assert_eq!(first.len(), 4, "a segment per part");
+        // A's steps 1 and 2 move alike: one segment for both.
+        assert_eq!(first.len(), 3, "a segment per move");
         assert_eq!(ms(first[1]), 3000);
         assert_eq!(lined[0].value_at(3.0), Some(1.0), "A at 1 s");
         assert_eq!(lined_up(&a, None), a.series);
@@ -731,10 +735,11 @@ mod tests {
                 PartKey::Step(1, 1),
             ]
         );
-        // One run lined up by step is on its own time.
+        // One run lined up by step is on its own time, its lines unbroken.
         for t in [0.0, 0.6, 0.85, 1.0] {
             assert!((x_of(&a, Some(&line_up), t) - t).abs() < 1e-9, "{t}");
         }
+        assert_eq!(lined_up(&a, Some(&line_up))[0].segments.len(), 1);
         // A run with fewer rounds fits in between.
         let b = repeating(&[500, 300], 1);
         let both = LineUp::by_step([&b, &a]);

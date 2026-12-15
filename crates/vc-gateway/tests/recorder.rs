@@ -16,7 +16,7 @@ use vc_api::process_data::{NO_STEP, RowStatus};
 use vc_api::{Command, CycleStats, DeviceCommand, DeviceId, Level};
 use vc_config::{
     BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, DEMO_PUMPED, DEMO_RECIPES,
-    resolve, resolve_behaviors, resolve_devices,
+    ResolvedBus, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_gateway::run_file::{self, RunFile};
 use vc_gateway::{CommandLog, Gateway, Library, Policy, RecipeLibrary, Recorder, Session, Tab};
@@ -44,12 +44,18 @@ const QUICK: &str = r#"{ "for": "chamber.process", "title": "Quick descum",
     { "name": "Descum", "time": 2, "ar_flow": 5, "o2_flow": 50, "pressure": 10,
       "rf_power": 500, "plasma": "on" } ] }"#;
 
-/// The demo chamber's file with a log on `process` and `pump_down`.
-fn chamber_with_logs() -> String {
+/// The demo chamber's file with a log on `process`, its period while
+/// Held `held_ms` if given, and on `pump_down`.
+fn chamber_with_logs(held_ms: Option<u32>) -> String {
     let mut file: Value = serde_json::from_str(DEMO_BEHAVIORS[1].1).unwrap();
     for b in file["behaviors"].as_array_mut().unwrap() {
         match b["name"].as_str() {
-            Some("process") => b["log"] = serde_json::from_str(PROCESS_LOG).unwrap(),
+            Some("process") => {
+                b["log"] = serde_json::from_str(PROCESS_LOG).unwrap();
+                if let Some(ms) = held_ms {
+                    b["log"]["held_period_ms"] = ms.into();
+                }
+            }
             Some("pump_down") => {
                 b["log"] =
                     serde_json::json!({ "entries": [ { "variable": "g_chamber.pressure" } ] });
@@ -64,6 +70,7 @@ struct Rig {
     gateway: Gateway,
     core: CoreEnd,
     task: CyclicTask<SimBackend>,
+    bus: ResolvedBus,
     dir: PathBuf,
 }
 
@@ -98,9 +105,21 @@ fn demo(name: &str) -> Rig {
 }
 
 fn demo_in(dir: PathBuf, recorder: bool) -> Rig {
+    demo_with(dir, recorder, None)
+}
+
+/// [`demo`] with `process`'s period while Held `held_ms`.
+fn demo_held(name: &str, held_ms: u32) -> Rig {
+    let dir = std::env::temp_dir().join(format!("vc-recorder-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("recipes")).unwrap();
+    demo_with(dir, true, Some(held_ms))
+}
+
+fn demo_with(dir: PathBuf, recorder: bool, held_ms: Option<u32>) -> Rig {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
     let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
-    let chamber = chamber_with_logs();
+    let chamber = chamber_with_logs(held_ms);
     let texts = [DEMO_BEHAVIORS[0].1, &chamber, DEMO_BEHAVIORS[2].1];
     let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
         .iter()
@@ -144,6 +163,7 @@ fn demo_in(dir: PathBuf, recorder: bool) -> Rig {
         gateway,
         core,
         task,
+        bus,
         dir,
     };
     r.cycles(60);
@@ -173,6 +193,11 @@ impl Rig {
             });
         }
         self.gateway.poll();
+    }
+
+    fn force(&mut self, signal: &str, raw: Option<i32>) {
+        let n = self.bus.signal(signal).unwrap();
+        self.task.backend_mut().force_input(n, raw);
     }
 
     fn until(&mut self, max: u32, done: impl Fn(&Rig) -> bool) -> bool {
@@ -454,6 +479,92 @@ fn a_run_the_tool_started_has_the_tools_run_and_its_starter() {
     assert_eq!(process.header.user.as_deref(), Some("service"));
     assert_eq!(process.header.recipe.as_ref().unwrap().name, "quick");
     assert_eq!(process.footer.as_ref().unwrap().outcome, "succeeded");
+}
+
+/// The descum recipe held 23 s into its Descum step by the O2 flow, left
+/// waiting, and retried: rows Held, every 100 ms while `on_hold` runs,
+/// then every `held_ms` while it waits; `retries` 1 after; a footer with
+/// one retry on that step.
+fn held_and_retried(name: &str, held_ms: u32) -> RunFile {
+    let mut r = demo_held(name, held_ms);
+    r.start_recipe("chamber", "process", "descum");
+    let in_descum = |r: &Rig| {
+        let s = r.status("chamber");
+        s.step == Some(1) && s.held.is_none()
+    };
+    assert!(r.until(60 * HZ, in_descum));
+    r.cycles(23 * HZ);
+    // Half the O2 set point comes back.
+    r.force("ai_mfc.o2_flow", Some(32767 / 4));
+    assert!(r.until(5 * HZ, |r| {
+        r.status("chamber").held.is_some_and(|h| h.waiting)
+    }));
+    r.cycles(30 * HZ);
+    r.force("ai_mfc.o2_flow", None);
+    r.act("chamber", "process", BehaviorAction::Retry);
+    assert_eq!(r.finish("chamber"), RunStatus::Succeeded);
+    r.close();
+    let files = r.files("chamber");
+    assert_eq!(files.len(), 1);
+    let file = files.into_iter().next().unwrap().1;
+    assert_eq!(file.header.held_period_ms, u64::from(held_ms));
+    file
+}
+
+/// The gaps between the rows Held, in ms.
+fn held_gaps(file: &RunFile) -> Vec<u32> {
+    let held: Vec<u32> = file
+        .rows
+        .iter()
+        .filter(|row| row.status == Some(RowStatus::Held))
+        .map(|row| row.t_ms)
+        .collect();
+    held.windows(2).map(|w| w[1] - w[0]).collect()
+}
+
+#[test]
+fn a_held_and_retried_run_has_its_rows_held_its_retry_and_the_held_period() {
+    let file = held_and_retried("held", 1000);
+    let gaps = held_gaps(&file);
+    // Rows at the sample period while `on_hold` brings the flows to zero
+    // (on the simulator in 30 ms, so one), a row as it starts to wait,
+    // then one a second while it waits for an answer.
+    assert!(gaps[0] <= 100, "{gaps:?}");
+    assert!(
+        gaps.iter().filter(|g| **g == 1000).count() >= 25,
+        "{gaps:?}"
+    );
+    assert!(gaps.iter().all(|g| *g <= 1000), "{gaps:?}");
+    let first_held = file
+        .rows
+        .iter()
+        .position(|row| row.status == Some(RowStatus::Held))
+        .unwrap();
+    assert!(file.rows[..first_held].iter().all(|row| row.retries == 0));
+    let last_held = file
+        .rows
+        .iter()
+        .rposition(|row| row.status == Some(RowStatus::Held))
+        .unwrap();
+    assert!(
+        file.rows[last_held + 1..]
+            .iter()
+            .all(|row| row.retries == 1)
+    );
+    let footer = file.footer.as_ref().unwrap();
+    assert_eq!((footer.outcome.as_str(), footer.retries), ("succeeded", 1));
+    let descum = footer
+        .steps
+        .iter()
+        .find(|s| s.name.as_deref() == Some("Descum"))
+        .unwrap();
+    assert_eq!(descum.retries, 1);
+
+    // The same with `held_period_ms` 5000: a row every 5 s while it waits.
+    let file = held_and_retried("held-5s", 5000);
+    let gaps = held_gaps(&file);
+    assert!(gaps.iter().filter(|g| **g == 5000).count() >= 5, "{gaps:?}");
+    assert!(gaps.iter().all(|g| *g <= 5000), "{gaps:?}");
 }
 
 #[test]
