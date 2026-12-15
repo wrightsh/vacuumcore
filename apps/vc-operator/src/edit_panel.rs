@@ -912,6 +912,7 @@ fn number_or_param<N: egui::emath::Numeric>(
         return match value {
             Number::Value(v) => number_field(ui, v, shape),
             Number::Param { param } => ui.label(format!("Parameter {param}")),
+            Number::Setting { setting } => ui.label(format!("Setting {setting}")),
         };
     }
     let shown = match &*value {
@@ -920,6 +921,7 @@ fn number_or_param<N: egui::emath::Numeric>(
             .iter()
             .find(|p| p.name == *param)
             .map_or_else(|| param.clone(), |p| p.label.clone()),
+        Number::Setting { setting } => format!("Setting {setting}"),
     };
     let list = ComboBox::from_id_salt(name)
         .selected_text(shown)
@@ -941,7 +943,7 @@ fn number_or_param<N: egui::emath::Numeric>(
         .accessible_name(name);
     match value {
         Number::Value(v) => number_field(ui, v, shape),
-        Number::Param { .. } => list,
+        Number::Param { .. } | Number::Setting { .. } => list,
     }
 }
 

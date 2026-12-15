@@ -22,13 +22,20 @@ impl NodeId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ParamId(pub u8);
 
+/// One of a system's settings, by its place in the system's declaration
+/// (Goal 13, D141). The engine only hands it back to the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SettingId(pub u8);
+
 /// How long a `wait` waits or a timeout runs: a time in the file, or a
-/// parameter the caller looks up when the node needs it
-/// ([`Leaves::time`](crate::Leaves::time)).
+/// parameter or a setting the caller looks up when the node needs it
+/// ([`Leaves::time`](crate::Leaves::time),
+/// [`Leaves::setting_time`](crate::Leaves::setting_time)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Time {
     Fixed(BusDuration),
     Param(ParamId),
+    Setting(SettingId),
 }
 
 impl From<BusDuration> for Time {

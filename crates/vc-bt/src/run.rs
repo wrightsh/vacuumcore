@@ -3,7 +3,7 @@
 use vc_device::{BusDuration, BusTime};
 
 use crate::MAX_NODES;
-use crate::tree::{Kind, NodeId, ParamId, Time, Tree};
+use crate::tree::{Kind, NodeId, ParamId, SettingId, Time, Tree};
 
 /// What a node, or a whole tree, returns on a tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +74,13 @@ pub trait Leaves<L, C> {
         None
     }
 
+    /// The value of a time setting of the system (Goal 13, D141). `None`
+    /// when there is none to read: the node that needs it fails. A caller
+    /// with no settings keeps this.
+    fn setting_time(&mut self, _setting: SettingId) -> Option<BusDuration> {
+        None
+    }
+
     /// How many steps the recipe has. `None` or 0: a `steps` node fails.
     fn steps(&mut self) -> Option<u8> {
         None
@@ -130,6 +137,7 @@ fn resolve<L, C>(time: Time, leaves: &mut impl Leaves<L, C>) -> Option<BusDurati
     match time {
         Time::Fixed(duration) => Some(duration),
         Time::Param(param) => leaves.time(param),
+        Time::Setting(setting) => leaves.setting_time(setting),
     }
 }
 

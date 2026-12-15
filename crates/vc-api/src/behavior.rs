@@ -8,10 +8,13 @@
 //! handed to the cyclic task whole and ticked without allocating.
 
 use vc_bt::{MAX_NODES, NodeStatus};
-pub use vc_bt::{ParamId, Time};
+pub use vc_bt::{ParamId, SettingId, Time};
 use vc_device::{BusDuration, BusTime};
 
 use crate::{ConditionState, DeviceCommand, DeviceId, RejectReason, SignalId};
+
+/// The most settings one system can declare (Goal 13, D141).
+pub const MAX_SETTINGS: usize = 32;
 
 /// The most commands in one `command` node.
 pub const MAX_COMMANDS: usize = 8;
@@ -61,12 +64,14 @@ pub const LOG_HELD_PERIOD_MS: u64 = 1_000;
 /// The longest period of a log shape, in ms.
 pub const MAX_LOG_PERIOD_MS: u64 = 60_000;
 
-/// A number in a tree: written in the file, or a `float` parameter of the
-/// behavior's recipe (Goal 9, D98).
+/// A number in a tree: written in the file, a `float` parameter of the
+/// behavior's recipe (Goal 9, D98), or a `float` setting of its system
+/// (Goal 13, D141).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Value {
     Fixed(f32),
     Param(ParamId),
+    Setting(SettingId),
 }
 
 impl Value {
@@ -74,7 +79,7 @@ impl Value {
     pub fn fixed(self) -> Option<f32> {
         match self {
             Value::Fixed(v) => Some(v),
-            Value::Param(_) => None,
+            Value::Param(_) | Value::Setting(_) => None,
         }
     }
 }
@@ -84,12 +89,15 @@ impl Value {
 pub struct NodeCommand {
     /// A device of the tree's own system.
     pub device: DeviceId,
-    /// For a command that takes a value and has `param`, the value here
-    /// is a placeholder.
+    /// For a command that takes a value and has `param` or `setting`, the
+    /// value here is a placeholder.
     pub command: DeviceCommand,
     /// The recipe's `float` parameter whose value the command is sent
     /// with (Goal 9, D98).
     pub param: Option<ParamId>,
+    /// The system's `float` setting whose value the command is sent with
+    /// (Goal 13, D141). Never with `param`.
+    pub setting: Option<SettingId>,
     /// The settled state to wait for after the command is taken.
     pub until: Option<ConditionState>,
 }
@@ -722,6 +730,9 @@ pub struct OwnerDescription {
     pub name: String,
     /// Declared states; a [`StateId`] is an index into it.
     pub states: Vec<String>,
+    /// Declared settings by name; a [`SettingId`] is an index into it
+    /// (Goal 13). Empty for the tool.
+    pub settings: Vec<String>,
     /// A [`BehaviorId`] is an index into it.
     pub behaviors: Vec<BehaviorDescription>,
 }

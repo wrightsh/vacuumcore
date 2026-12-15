@@ -2279,6 +2279,154 @@ Export in the tray writes every selected run into a folder asked for
 with the system's dialog, as theme export asks for its file, opening on
 the folder last used.
 
+**D141 (2026-12-14) — System settings and check results are Goal 13;
+settings are declared with a system's behaviors and valued apart
+(Goal 13).** The user described two checks, a chamber's leak-up rate
+and an MFC's flow by rate of rise, and wants their numbers kept and
+watched over months; the values they share, a chamber's volume and the
+base it is pumped to, are settings of the system that an Engineer edits
+on a screen without opening a behavior. Goal 13 takes both; whole-tool
+configuration, alarms, retention, and the service split stay future
+goals without numbers (D130). A setting is declared in its system's
+behavior file, beside `states`, with a name, title, type (`float` or
+`time`), unit, range, and default, saved at Admin with the behaviors,
+because what a setting is belongs to the tool's definition. At most 32
+for a system; `tool.json` has none. A tree reads one as
+`{ "setting": … }` wherever it reads `{ "param": … }` of that type, and
+in `on_abort` and `on_hold` too; it is checked as a recipe parameter is,
+against the range of every place it is bound to. Values are in
+`settings.json`, beside the behaviors directory, one file for every
+system, written only by the gateway's `settings.save` (target a system,
+Engineer by default, the user's choice). A missing value is the
+default; a value out of range, an unknown name, or an unknown key stops
+startup with the system and the name, and nothing is clamped (D99).
+A run file's header lists every setting of its system with its value.
+In the demo, `chamber.pump_down` reads `crossover_pressure` where it had
+0.05, and `chamber.process` keeps `base_pressure` as a recipe value, so
+a recipe may ask for its own. Not chosen: settings in the device file,
+which describes hardware; values in the behavior file, which would put
+an Engineer's edit under Admin's file.
+
+**D142 (2026-12-14) — A setting never changes under a run (Goal 13).**
+`settings.save` is refused while a behavior of that system is Running,
+Held, or Aborting, as a behavior load is, with the reason. In the
+cyclic task a system's settings are a fixed array of 32 numbers that
+arrives on the load ring; reading one in a tick is an index, and
+nothing allocates. The log entry names each setting that changed with
+its old and new value. Not chosen: applying at the next start, which
+leaves a saved value that is not yet in force with nothing on screen
+to say so.
+
+**D143 (2026-12-14) — A window is a named `wait` (Goal 13).** A `wait`
+can carry `window`, with or without `while`. While it runs, bits 1 to 4
+of the row's `flags` hold the window's number from 1, and 0 outside;
+the flags already make a row an edge (D134), so a window's first and
+last rows are exact at any period. A name is unique in a behavior, but
+under `steps` each step has its own window of that name; at most 15 in
+a behavior; none in `on_abort` or `on_hold`. The header gains
+`windows`, the names in order. For a counting wait the window is the
+rows where it counts and where it waits out a grace time, and a result
+uses only the rows whose counted time advanced. The run file stays
+format 1, since the bits were written as 0 and no 0.12 reader looks at
+them; step 13.4 checks that the 0.12 reader draws such a file, and the
+format becomes 2 if it does not. The window is a fixed time (the
+user's choice), not the time between two pressures. The chart shades a
+window and names it, as it does a hold.
+
+**D144 (2026-12-14) — Results are a record, calculated by the recorder
+when a run ends (Goal 13).** The user: nothing in control acts on a
+result; it is a number with a trend. D135 stands: a run's calculated
+number never fails it, refuses a start, or reaches the tool's tree. A
+system behavior with a `log` can carry up to 16 `results`, each of a
+variable in its log and a window: `rate`, the signed least-squares
+slope, and `flow`, the flow by rate of rise. The recorder calculates
+them in its own thread when the run ends, from the file's rows, in
+`f64`, as a function of a header and rows with no clock and no screen,
+so it is tested with files. A result under `steps` has a value for
+each step. The header gains the specs with every setting and parameter
+already a number; the footer and the index's end line gain the values.
+All are keys a 0.12 reader ignores. Not chosen: calculating in the
+cyclic task, which would cost cycle time for a number nobody waits on.
+
+**D145 (2026-12-14) — What the checks measure, and what fails one
+(Goal 13).** A leak-up rate is the slope of a least-squares line
+through every row of its window, not the two ends, so one noisy sample
+does not set it; the tree waits a settle time first. A flow is
+`V × (dP/dt − leak) / 760 × 60 000 × (273.15 + reference) /
+(273.15 + T)` in sccm: the volume a system setting, the gas
+temperature a recipe value (the user's choice), and `reference_c`, the
+temperature the MFC's sccm is defined at, 0 °C unless a result says
+20; the two differ by 7 %. The leak-up is measured in the same run and
+subtracted (the user's choice). After the fill the chamber is held
+isolated with the flow at zero and the signed rate recorded (the
+user's idea): falling is gas leaving past the gate, rising an MFC or
+valve letting by. What fails a check while it runs is a gauge
+threshold in its tree, a setting of its own (the pressure allowed at
+the end of the leak-up window), so a too-high leak-up runs `on_abort`
+before a gas valve opens. That threshold and the recorded rate's limit
+are two settings shown side by side. A leak-up rate is a maintenance
+measurement for the equipment and the process, not a safety function:
+whether a gas line is tight enough for a hazardous gas is settled by
+hardware and procedure.
+
+**D146 (2026-12-14) — A result keeps its limit and its verdict (Goal
+13).** The user: limits are stored with the result, and each run keeps
+its verdict. A limit is a number or a setting, read when the run
+starts. The record keeps the limit beside the value and a verdict: in
+limit, out of limit, or no limit. A later change of the limit leaves an
+old run's verdict as it was, and the trend draws the limit as it was
+recorded. A verdict marks a record; it never fails a run.
+
+**D147 (2026-12-14) — When a result has no value (Goal 13).** No value,
+with the reason in words, when the run did not end Succeeded, rows were
+lost inside the window, the window has fewer than 10 rows, a value in
+it is NaN, or a result it subtracts has none. Never a number from part
+of a window.
+
+**D148 (2026-12-14) — Results in the run list and under the chart
+(Goal 13).** A run's row gains the number of its results and a mark
+when one is out of limit or has no value, with a filter "out of
+limit". With one run selected, a table under the chart lists each
+result by step with what went into it. `run_data.export` writes the
+results into the run's JSON and a `<run id>-results.csv`. The fitted
+line is not drawn over the window: the chart draws what was recorded
+(Goal 12); the window is shaded.
+
+**D149 (2026-12-14) — A Results subtab draws a result against the date
+(Goal 13).** A subtab of Datalog, after Process data: a system, a
+behavior, a result, the value or the error in %, a date range (90 days
+at first), a series for each setpoint or step, limits as lines that
+step where a run recorded another, a point out of limit in the error
+colour, and a run with no value as a mark on the axis. It reads the
+indexes only; a month's index written again from its files (D137)
+carries the results from the footers. Drawn with `egui_plot` and the
+series colours of Goal 12; new theme tokens only for the limit line and
+the out-of-limit point.
+
+**D150 (2026-12-14, revised 2026-12-15) — The demo tool's checks (Goal
+13).** A capacitance manometer, `g_baratron`, reads the fill and the
+hold, because it reads every gas the same (the user's choice). The
+bench has only 12-bit inputs, so it is a 1 Torr gauge, 0.24 mTorr a
+count, not a 10 Torr one at 2.4 (the user's choice, 2026-12-15); fills
+end near 0.6 Torr, with fill times per flow in the recipe. The
+interlock of `mfc_ar` and `mfc_o2` becomes a pressure ceiling (the
+user's choice): `mfc.set_flow` requires `g_baratron` below 0.9 Torr,
+and its trip sets the flow to zero. It reads the manometer, not the
+wide-range gauge, whose reading at that pressure depends on the gas
+(the user's choice, 2026-12-15). It no longer requires the gate valve
+open and the turbo at speed, which made a flow check impossible; RF
+keeps that interlock. Equipment protection, not a safety function. A
+behavior for each MFC, `flow_check_ar` and `flow_check_o2`, not one
+shared tree; each recipe step is whole, with its own base, leak-up,
+fill, hold, and pump-out, so pressure never adds up and each flow has
+its own leak-up subtracted. Their `on_abort` sets the flow to zero,
+closes the gas valve, and leaves the chamber isolated in
+`check_aborted`, for `pump_down` to recover: roughing from any point of
+the tree is not toward rest. The simulator's chamber gains a linear
+gauge output and a gas temperature, 20 °C, and its gas line two
+simulator-only faults, `delivers_pct` and `passing_sccm`, so an MFC's
+error and gas letting by can be shown (2026-12-15).
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

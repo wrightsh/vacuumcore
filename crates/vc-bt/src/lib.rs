@@ -30,7 +30,7 @@ mod run;
 mod tree;
 
 pub use run::{Caught, Held, LeafTick, Leaves, NodeStatus, RetryRefused, Run, Status};
-pub use tree::{BuildError, Kind, Node, NodeId, ParamId, Problem, Spec, Time, Tree};
+pub use tree::{BuildError, Kind, Node, NodeId, ParamId, Problem, SettingId, Spec, Time, Tree};
 
 /// The most nodes in one tree.
 pub const MAX_NODES: usize = 128;

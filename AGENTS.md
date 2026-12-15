@@ -18,8 +18,13 @@ Read this before changing anything. Then read the current goal document in
   (D115, D124). Goal 12 is process data: a log shape on a behavior, a
   file per run, and a chart of runs (D130 to D140). It records readings
   only, during a run only; it deletes nothing; and nothing in control
-  reads what it writes. Whole-tool configuration, alarms, and the
-  service split are future goals with no number yet (D130).
+  reads what it writes. Goal 13 is system settings and check results
+  (D141 to D150): settings of a system that a tree reads, windows on a
+  `wait`, and results the recorder calculates when a run ends. No device
+  kind is added; nothing in control reads a result (D144); a setting
+  never changes under a run (D142). Whole-tool configuration, alarms,
+  retention, and the service split are future goals with no number yet
+  (D130).
 - When a decision changes, update `docs/decisions.md` in the same change.
 
 ## Clean-room rule

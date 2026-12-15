@@ -25,6 +25,7 @@ fn send(devices: &[u16], command: DeviceCommand, until: Option<ConditionState>) 
             device: DeviceId(*device),
             command,
             param: None,
+            setting: None,
             until,
         });
     }
