@@ -579,7 +579,24 @@ The release is 0.13.0.
   at e7ebc53), draws the same lines, steps, and holds as with the bits
   cleared, with no gap. Shading a window on the chart goes with the
   results screens (step 13.11).
-- [ ] **13.5 Results in files:** `results`: parse, check, the header.
+- [x] **13.5 Results in files:** `results`: parse, check, the header.
+  *Result (2026-12-15):* `ResultDef` as written; `ResolvedResult`
+  checked (`vc-config/src/results.rs`) on `ResolvedBehavior::results`,
+  with its log column, its window's number, and whether it is per step
+  (its window is under `steps`). A `rate`'s unit is the variable's, or
+  Torr or mTorr for a pressure, per `s` or `min` (`rate_scale`); its
+  `min` and `max`, and a flow's `tolerance_pct`, are a number or a
+  setting in the result's unit, never a parameter (D146). A flow's
+  `volume` (l), `temperature` (°C), and `expected` (sccm) may also be a
+  recipe parameter, a step parameter only per step; `subtract` names a
+  rate of a pressure, per step only for a flow per step. Each is
+  refused with the owner, the behavior, and the key, as are keys of the
+  other kind, more than 16, and results without a `log`. The run file's
+  header gains `results` (`ResultHeader`), each setting and parameter
+  made a number at the start (`SpecNumber`: a setting with its value, a
+  parameter with its value or one per step), with no number made up
+  where none was known. Tests in `crates/vc-config/tests/results.rs`,
+  `process.rs`, and the header in `crates/vc-gateway/tests/settings.rs`.
 - [ ] **13.6 The calculation and the recorder:** `results.rs`, the
   footer, the index.
   *Check:* the results tests.

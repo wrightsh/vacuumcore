@@ -672,6 +672,7 @@ mod tests {
                 steps: Vec::new(),
                 settings: Vec::new(),
                 windows: Vec::new(),
+                results: Vec::new(),
                 period_ms: 100,
                 held_period_ms: 1000,
                 cycle_ms: 10,

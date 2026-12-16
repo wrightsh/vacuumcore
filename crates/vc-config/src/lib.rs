@@ -18,6 +18,7 @@ mod error;
 mod interlocks;
 mod layout;
 mod recipes;
+mod results;
 mod run_screen;
 mod scale;
 mod settings;
@@ -26,7 +27,7 @@ pub use behaviors::{
     BehaviorDef, BehaviorProblem, BehaviorSource, Binding, CommandDef, ConditionDef, DefaultDef,
     FileDef, LogDef, LogEntryDef, NodeDef, NodePath, Number, OptionDef, OwnerBehaviors, ParamKind,
     ParamScope, PathStep, ResolvedBehavior, ResolvedBehaviors, ResolvedLog, ResolvedLogEntry,
-    ResolvedParam, ResolvedSetting, ResolvedShape, SettingDef, SettingKind, ShapeDef,
+    ResolvedParam, ResolvedSetting, ResolvedShape, ResultDef, SettingDef, SettingKind, ShapeDef,
     ShapeParamDef, parse_behavior_file, resolve_behaviors,
 };
 pub use bus::{
@@ -46,6 +47,9 @@ pub use layout::{Cell, Placement, ResolvedLayout, Shape, SystemLayout, ValueSide
 pub use recipes::{
     Asked, CheckedRecipe, RecipeCell, RecipeDef, RecipeProblem, StepDef, check_recipe,
     parse_recipe, problems_text, recipe_behavior, valid_recipe_name, with_asked,
+};
+pub use results::{
+    MAX_RESULTS, MIN_WINDOW_ROWS, ResolvedResult, ResultKind, Source, rate_scale, torr_per,
 };
 pub use run_screen::{
     AskedPlace, ButtonDef, DEFAULT_GRID, LIST_MIN, ObjectKind, ObjectProblem, ObjectType,

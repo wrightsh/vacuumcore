@@ -50,6 +50,7 @@ use vc_api::{DeviceId, DeviceKind, Reading, SignalId, ValuePlace};
 use vc_bt::{MAX_CONDITIONS, MAX_RETRIES, Spec};
 use vc_device::BusDuration;
 
+use crate::results::{MAX_RESULTS, ResolvedResult, ResultKind, Source, rate_scale, torr_per};
 use crate::{Direction, Error, ResolvedBus, ResolvedDevices, SignalKind};
 
 /// A behavior file as written.
@@ -115,11 +116,50 @@ pub struct BehaviorDef {
     /// What it records while it runs (Goal 12, D133); systems only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log: Option<LogDef>,
+    /// What the recorder calculates from the log when a run ends (Goal
+    /// 13, D144); only with a `log`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<ResultDef>,
     pub root: NodeDef,
     /// What brings its owner to rest when it is aborted or fails (Goal 11,
     /// D116); the file's, when this is left out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_abort: Option<NodeDef>,
+}
+
+/// One result as written (Goal 13, D144). Which keys apply depends on
+/// `kind`; the check refuses the others.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct ResultDef {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// `rate` or `flow`.
+    pub kind: String,
+    /// An entry of the behavior's log, `device.reading`.
+    pub variable: String,
+    /// A window of the behavior.
+    pub window: String,
+    /// A rate's unit, such as `mTorr/min`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<Number<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<Number<f64>>,
+    /// A flow's: the rate result whose slope it takes away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtract: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<Number<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<Number<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_c: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<Number<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tolerance_pct: Option<Number<f64>>,
 }
 
 /// A behavior's log shape as written (Goal 12, D133).
@@ -478,6 +518,8 @@ pub struct ResolvedBehavior {
     /// The windows its waits name, in order: window `n` is
     /// `windows[n - 1]` (Goal 13, D143).
     pub windows: Vec<String>,
+    /// Its results, checked (Goal 13, D144); none without a log.
+    pub results: Vec<ResolvedResult>,
     /// As written, for the editor.
     pub def: BehaviorDef,
 }
@@ -1055,6 +1097,7 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
                 "interruptible",
                 "recipe",
                 "log",
+                "results",
                 "root",
                 "on_abort",
             ],
@@ -1082,18 +1125,71 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
             None => None,
             Some(value) => Some(parse_node(value, &mut NodePath::on_abort()).map_err(named)?),
         };
+        let results = match behavior.list("results").map_err(named)? {
+            None => Vec::new(),
+            Some(items) => items
+                .iter()
+                .enumerate()
+                .map(|(n, item)| parse_result(item, n))
+                .collect::<Result<_, _>>()
+                .map_err(named)?,
+        };
         out.behaviors.push(BehaviorDef {
             title: behavior.string("title").map_err(named)?,
             on_device_fault: behavior.string("on_device_fault").map_err(named)?,
             interruptible: behavior.boolean("interruptible").map_err(named)?,
             recipe,
             log,
+            results,
             root: parse_node(root, &mut NodePath::default()).map_err(named)?,
             on_abort,
             name: name.clone(),
         });
     }
     Ok(out)
+}
+
+/// One of `results` as written. Keys are named from `results[n].`.
+fn parse_result(value: &Value, n: usize) -> Result<ResultDef, BehaviorProblem> {
+    let r = Object::new(
+        value,
+        &format!("results[{n}]."),
+        &[
+            "name",
+            "title",
+            "kind",
+            "variable",
+            "window",
+            "unit",
+            "min",
+            "max",
+            "subtract",
+            "volume",
+            "temperature",
+            "reference_c",
+            "expected",
+            "tolerance_pct",
+        ],
+    )?;
+    let needed = |key: &str, text: &str| -> Result<String, BehaviorProblem> {
+        r.string(key)?.ok_or_else(|| r.bad(key, text))
+    };
+    Ok(ResultDef {
+        name: needed("name", "missing")?,
+        title: r.string("title")?,
+        kind: needed("kind", "missing; use \"rate\" or \"flow\"")?,
+        variable: needed("variable", "missing; name an entry of the behavior's `log`")?,
+        window: needed("window", "missing; name a window of the behavior")?,
+        unit: r.string("unit")?,
+        min: r.number_or_param("min")?,
+        max: r.number_or_param("max")?,
+        subtract: r.string("subtract")?,
+        volume: r.number_or_param("volume")?,
+        temperature: r.number_or_param("temperature")?,
+        reference_c: r.number("reference_c")?,
+        expected: r.number_or_param("expected")?,
+        tolerance_pct: r.number_or_param("tolerance_pct")?,
+    })
 }
 
 /// A `log` as written. Keys are named from `log.`, such as
@@ -1973,6 +2069,7 @@ impl Scope<'_> {
                     ..problem("", e.problem.to_string())
                 })
             })?;
+            let results = check.results(&def.results, log.as_ref()).map_err(named)?;
             let recipe = check.finish(def.recipe.as_ref()).map_err(named)?;
             bound.extend(
                 check
@@ -1990,6 +2087,7 @@ impl Scope<'_> {
                 recipe,
                 passes: check.passes.map(|(target, _)| target),
                 windows: std::mem::take(&mut check.windows),
+                results,
                 log,
                 def: def.clone(),
             });
@@ -2024,6 +2122,7 @@ impl Scope<'_> {
             settings,
             setting_binds: Vec::new(),
             windows: Vec::new(),
+            window_in_steps: Vec::new(),
             path: NodePath::default(),
             titles: Vec::new(),
             reads: shape
@@ -2071,8 +2170,10 @@ struct Check<'a> {
     settings: &'a [ResolvedSetting],
     /// Where this behavior reads a setting on a device.
     setting_binds: Vec<(SettingId, Binding)>,
-    /// The windows its `wait` nodes name, in order (Goal 13).
+    /// The windows its `wait` nodes name, in order (Goal 13), and for
+    /// each whether it is under the `steps` node.
     windows: Vec<String>,
+    window_in_steps: Vec<bool>,
     path: NodePath,
     titles: Vec<String>,
     /// The behavior's recipe shape; its parameters' bindings are added
@@ -2772,8 +2873,340 @@ impl Check<'_> {
             ));
         }
         self.windows.push(name.to_owned());
+        self.window_in_steps.push(self.in_steps);
         // At most MAX_WINDOWS, so it fits.
         Ok(Some(self.windows.len() as u8))
+    }
+
+    /// A number a result needs at `key`, in `unit`: written, a `float`
+    /// setting in that unit, or, where `param_ok`, a `float` parameter in
+    /// it, a step parameter only for a result under `steps` (`per_step`).
+    /// A limit is never a parameter (D146).
+    fn result_source(
+        &mut self,
+        key: &str,
+        number: Option<&Number<f64>>,
+        unit: &str,
+        per_step: bool,
+        param_ok: bool,
+    ) -> Result<Option<Source>, BehaviorProblem> {
+        let unit_problem = |what: String, theirs: Option<&str>| match theirs {
+            Some(theirs) if theirs == unit => None,
+            Some(theirs) => Some(format!("{what} is in {theirs}; this needs {unit}")),
+            None => Some(format!(
+                "{what} has no `unit`; this needs {unit}, so give it \"unit\": \"{unit}\""
+            )),
+        };
+        match number {
+            None => Ok(None),
+            Some(Number::Value(v)) if !v.is_finite() => {
+                Err(problem(key, "must be a finite number"))
+            }
+            Some(Number::Value(v)) => Ok(Some(Source::Number(*v))),
+            Some(Number::Setting { setting }) => {
+                let id = self
+                    .setting(key, setting, Want::Float)
+                    .map_err(|p| BehaviorProblem { node: None, ..p })?;
+                let theirs = self.settings[usize::from(id.0)].unit();
+                match unit_problem(format!("setting `{setting}`"), theirs) {
+                    Some(text) => Err(problem(key, text)),
+                    None => Ok(Some(Source::Setting(setting.clone()))),
+                }
+            }
+            Some(Number::Param { param }) => {
+                if !param_ok {
+                    return Err(problem(
+                        key,
+                        format!(
+                            "`{param}`: a limit is a number or a setting, read when the run \
+                             starts (D146), never a recipe parameter"
+                        ),
+                    ));
+                }
+                let was = std::mem::replace(&mut self.in_steps, per_step);
+                let id = self.param(key, param, Want::Float);
+                self.in_steps = was;
+                let id = id.map_err(|p| BehaviorProblem { node: None, ..p })?;
+                let theirs =
+                    self.shape
+                        .as_ref()
+                        .and_then(|s| match &s.params[usize::from(id.0)].kind {
+                            ParamKind::Float { unit } => unit.clone(),
+                            _ => None,
+                        });
+                match unit_problem(format!("parameter `{param}`"), theirs.as_deref()) {
+                    Some(text) => Err(problem(key, text)),
+                    None => Ok(Some(Source::Param(param.clone()))),
+                }
+            }
+        }
+    }
+
+    /// The behavior's `results`, checked against its `log`, its windows,
+    /// its system's settings, and its recipe (Goal 13, D144 to D147).
+    /// After its trees, so every window is known.
+    fn results(
+        &mut self,
+        defs: &[ResultDef],
+        log: Option<&ResolvedLog>,
+    ) -> Result<Vec<ResolvedResult>, BehaviorProblem> {
+        if defs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(log) = log else {
+            return Err(problem(
+                "results",
+                "the behavior has no `log`; a result is calculated from the rows it records",
+            ));
+        };
+        if defs.len() > MAX_RESULTS {
+            return Err(problem(
+                "results",
+                format!(
+                    "{} results; a behavior can have at most {MAX_RESULTS}",
+                    defs.len()
+                ),
+            ));
+        }
+        let system = self
+            .system()
+            .map_or_else(String::new, |(_, n)| n.to_owned());
+        let mut out: Vec<ResolvedResult> = Vec::new();
+        for (n, d) in defs.iter().enumerate() {
+            let key = |k: &str| format!("results[{n}].{k}");
+            if !valid_name(&d.name) {
+                return Err(problem(key("name"), format!("`{}`: {NAME_RULE}", d.name)));
+            }
+            if out.iter().any(|r| r.name == d.name) {
+                return Err(problem(key("name"), format!("`{}` is used twice", d.name)));
+            }
+            if d.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+                return Err(problem(key("title"), "empty; leave it out"));
+            }
+            let column = log
+                .entries
+                .iter()
+                .position(|e| e.name == d.variable || format!("{system}.{}", e.name) == d.variable)
+                .ok_or_else(|| {
+                    problem(
+                        key("variable"),
+                        format!(
+                            "`{}` is not in this behavior's `log`; a result reads the rows it \
+                             records",
+                            d.variable
+                        ),
+                    )
+                })?;
+            let entry = &log.entries[column];
+            let w = self
+                .windows
+                .iter()
+                .position(|w| *w == d.window)
+                .ok_or_else(|| {
+                    problem(
+                        key("window"),
+                        format!(
+                            "`{}` is not a window of this behavior; name one on a `wait`",
+                            d.window
+                        ),
+                    )
+                })?;
+            let per_step = self.window_in_steps[w];
+            let given = [
+                ("unit", d.unit.is_some()),
+                ("min", d.min.is_some()),
+                ("max", d.max.is_some()),
+                ("subtract", d.subtract.is_some()),
+                ("volume", d.volume.is_some()),
+                ("temperature", d.temperature.is_some()),
+                ("reference_c", d.reference_c.is_some()),
+                ("expected", d.expected.is_some()),
+                ("tolerance_pct", d.tolerance_pct.is_some()),
+            ];
+            let allowed: &[&str] = match d.kind.as_str() {
+                "rate" => &["unit", "min", "max"],
+                "flow" => &[
+                    "subtract",
+                    "volume",
+                    "temperature",
+                    "reference_c",
+                    "expected",
+                    "tolerance_pct",
+                ],
+                other => {
+                    return Err(problem(
+                        key("kind"),
+                        format!("there is no result kind `{other}`; use \"rate\" or \"flow\""),
+                    ));
+                }
+            };
+            if let Some((k, _)) = given.iter().find(|(k, g)| *g && !allowed.contains(k)) {
+                return Err(problem(
+                    key(k),
+                    format!("does not apply to a `{}` result", d.kind),
+                ));
+            }
+            let variable_unit = entry.unit.as_deref();
+            let (kind, unit) = if d.kind == "rate" {
+                let unit = d
+                    .unit
+                    .clone()
+                    .ok_or_else(|| problem(key("unit"), "missing; such as \"mTorr/min\""))?;
+                if rate_scale(&unit, variable_unit).is_none() {
+                    let theirs = variable_unit.unwrap_or("no unit");
+                    let tops = if torr_per(theirs).is_some() {
+                        "Torr or mTorr".to_owned()
+                    } else {
+                        theirs.to_owned()
+                    };
+                    return Err(problem(
+                        key("unit"),
+                        format!(
+                            "`{unit}` is not a rate of `{}`, which is in {theirs}; use {tops} \
+                             per `s` or `min`",
+                            entry.name
+                        ),
+                    ));
+                }
+                let min =
+                    self.result_source(&key("min"), d.min.as_ref(), &unit, per_step, false)?;
+                let max =
+                    self.result_source(&key("max"), d.max.as_ref(), &unit, per_step, false)?;
+                if let (Some(Source::Number(lo)), Some(Source::Number(hi))) = (&min, &max)
+                    && lo > hi
+                {
+                    return Err(problem(key("min"), format!("{lo} is above `max` ({hi})")));
+                }
+                (ResultKind::Rate { min, max }, unit)
+            } else {
+                if variable_unit.and_then(torr_per).is_none() {
+                    return Err(problem(
+                        key("variable"),
+                        format!(
+                            "`{}` is in {}; a flow by rate of rise needs a pressure in Torr or \
+                             mTorr",
+                            entry.name,
+                            variable_unit.unwrap_or("no unit")
+                        ),
+                    ));
+                }
+                let needed = |k: &str, s: Option<Source>, text: &str| {
+                    s.ok_or_else(|| problem(key(k), format!("missing; {text}")))
+                };
+                let volume =
+                    self.result_source(&key("volume"), d.volume.as_ref(), "l", per_step, true)?;
+                let volume = needed("volume", volume, "the chamber's volume in litres")?;
+                if matches!(volume, Source::Number(v) if v <= 0.0) {
+                    return Err(problem(key("volume"), "must be above zero"));
+                }
+                let temperature = self.result_source(
+                    &key("temperature"),
+                    d.temperature.as_ref(),
+                    "°C",
+                    per_step,
+                    true,
+                )?;
+                let temperature = needed("temperature", temperature, "the gas's in °C")?;
+                if matches!(temperature, Source::Number(t) if t <= -273.15) {
+                    return Err(problem(key("temperature"), "must be above -273.15 °C"));
+                }
+                let reference_c = d.reference_c.unwrap_or(0.0);
+                if !reference_c.is_finite() || reference_c <= -273.15 {
+                    return Err(problem(key("reference_c"), "must be above -273.15 °C"));
+                }
+                let expected = self.result_source(
+                    &key("expected"),
+                    d.expected.as_ref(),
+                    "sccm",
+                    per_step,
+                    true,
+                )?;
+                let tolerance_pct = self.result_source(
+                    &key("tolerance_pct"),
+                    d.tolerance_pct.as_ref(),
+                    "%",
+                    per_step,
+                    false,
+                )?;
+                if tolerance_pct.is_some() && expected.is_none() {
+                    return Err(problem(
+                        key("tolerance_pct"),
+                        "applies only with `expected`: it limits the error against it",
+                    ));
+                }
+                if matches!(tolerance_pct, Some(Source::Number(t)) if t <= 0.0) {
+                    return Err(problem(key("tolerance_pct"), "must be above zero"));
+                }
+                let kind = ResultKind::Flow {
+                    subtract: d.subtract.clone(),
+                    volume,
+                    temperature,
+                    reference_c,
+                    expected,
+                    tolerance_pct,
+                };
+                (kind, "sccm".to_owned())
+            };
+            out.push(ResolvedResult {
+                name: d.name.clone(),
+                title: d.title.clone(),
+                kind,
+                variable: entry.name.clone(),
+                column,
+                variable_unit: entry.unit.clone(),
+                window: d.window.clone(),
+                // At most MAX_WINDOWS, so it fits.
+                window_number: (w + 1) as u8,
+                per_step,
+                unit,
+            });
+        }
+        // What a flow takes away: a rate of a pressure in the same
+        // behavior, for the whole run or for the same step.
+        for (n, r) in out.iter().enumerate() {
+            let ResultKind::Flow {
+                subtract: Some(name),
+                ..
+            } = &r.kind
+            else {
+                continue;
+            };
+            let key = format!("results[{n}].subtract");
+            let Some(rate) = out
+                .iter()
+                .find(|o| o.name == *name && matches!(o.kind, ResultKind::Rate { .. }))
+            else {
+                return Err(problem(
+                    key,
+                    format!("`{name}` is not a `rate` result of this behavior"),
+                ));
+            };
+            if rate
+                .unit
+                .split_once('/')
+                .and_then(|(top, _)| torr_per(top))
+                .is_none()
+            {
+                return Err(problem(
+                    key,
+                    format!(
+                        "`{name}` is in {}; a flow takes away a pressure's rate",
+                        rate.unit
+                    ),
+                ));
+            }
+            if rate.per_step && !r.per_step {
+                return Err(problem(
+                    key,
+                    format!(
+                        "`{name}` has a value per step, and `{}` one for the run; take away a \
+                         rate of the run, or move the window under `steps`",
+                        r.name
+                    ),
+                ));
+            }
+        }
+        Ok(out)
     }
 
     /// A time in a file: above zero and at least one cycle, since a tree

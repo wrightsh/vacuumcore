@@ -125,6 +125,7 @@ pub fn new_behavior(name: &str) -> BehaviorDef {
         interruptible: None,
         recipe: None,
         log: None,
+        results: Vec::new(),
         root,
         on_abort: None,
     }

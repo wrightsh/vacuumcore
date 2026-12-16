@@ -22,7 +22,9 @@ use vc_config::ResolvedBehaviors;
 
 use crate::RecipeRun;
 use crate::recorder::{Ending, Msg, Opening, RecorderLink};
-use crate::run_file::{self, Column, Header, RecipeHeader, SettingHeader, Started, ToolRun};
+use crate::run_file::{
+    self, Column, Header, RecipeHeader, ResultHeader, SettingHeader, SpecNumber, Started, ToolRun,
+};
 
 /// A behavior's log shape, as a run file's header has it.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,8 +32,9 @@ pub(crate) struct LogShape {
     pub period_ms: u64,
     pub held_period_ms: u64,
     pub columns: Vec<Column>,
-    /// The behavior's windows (Goal 13).
+    /// The behavior's windows and results (Goal 13).
     pub windows: Vec<String>,
+    pub results: Vec<vc_config::ResolvedResult>,
 }
 
 /// Who started a behavior and with what, as the gateway sent it.
@@ -116,6 +119,7 @@ impl StartBook {
                         held_period_ms: log.held_period_ms,
                         columns,
                         windows: b.windows.clone(),
+                        results: b.results.clone(),
                     }),
                 );
             }
@@ -410,8 +414,9 @@ impl Process {
                 asked: crate::log::asked_json(r),
             }),
             steps: recipe.map(|r| r.steps.clone()).unwrap_or_default(),
-            settings,
+            settings: settings.clone(),
             windows: shape.windows.clone(),
+            results: result_headers(&shape.results, &settings, recipe),
             period_ms: shape.period_ms,
             held_period_ms: shape.held_period_ms,
             cycle_ms: self.cycle_ms,
@@ -452,5 +457,216 @@ impl Process {
             cause,
         })));
         None
+    }
+}
+
+/// Each result as the run starts with it: every setting and recipe
+/// parameter made a number (Goal 13, D144).
+fn result_headers(
+    results: &[vc_config::ResolvedResult],
+    settings: &[SettingHeader],
+    recipe: Option<&RecipeRun>,
+) -> Vec<ResultHeader> {
+    use vc_config::{ResultKind, Source};
+    let values = recipe.and_then(|r| r.values.as_ref());
+    let number = |source: &Source| -> SpecNumber {
+        match source {
+            Source::Number(v) => SpecNumber::Number(*v),
+            Source::Setting(name) => SpecNumber::Setting {
+                setting: name.clone(),
+                value: settings.iter().find(|s| s.name == *name).map(|s| s.value),
+            },
+            Source::Param(name) => {
+                let run = values
+                    .and_then(|v| v.get("run"))
+                    .and_then(|run| run.get(name))
+                    .and_then(serde_json::Value::as_f64);
+                let steps = match run {
+                    Some(_) => Vec::new(),
+                    None => values
+                        .and_then(|v| v.get("steps"))
+                        .and_then(serde_json::Value::as_array)
+                        .map(|steps| {
+                            steps
+                                .iter()
+                                .map(|s| s.get(name).and_then(serde_json::Value::as_f64))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                };
+                SpecNumber::Param {
+                    param: name.clone(),
+                    value: run,
+                    steps,
+                }
+            }
+        }
+    };
+    results
+        .iter()
+        .map(|r| {
+            let mut h = ResultHeader {
+                name: r.name.clone(),
+                title: r.title.clone(),
+                kind: r.kind_name().to_owned(),
+                variable: r.variable.clone(),
+                column: r.column,
+                window: r.window.clone(),
+                window_number: r.window_number,
+                per_step: r.per_step,
+                unit: r.unit.clone(),
+                min: None,
+                max: None,
+                subtract: None,
+                volume: None,
+                temperature: None,
+                reference_c: None,
+                expected: None,
+                tolerance_pct: None,
+            };
+            match &r.kind {
+                ResultKind::Rate { min, max } => {
+                    h.min = min.as_ref().map(number);
+                    h.max = max.as_ref().map(number);
+                }
+                ResultKind::Flow {
+                    subtract,
+                    volume,
+                    temperature,
+                    reference_c,
+                    expected,
+                    tolerance_pct,
+                } => {
+                    h.subtract = subtract.clone();
+                    h.volume = Some(number(volume));
+                    h.temperature = Some(number(temperature));
+                    h.reference_c = Some(*reference_c);
+                    h.expected = expected.as_ref().map(number);
+                    h.tolerance_pct = tolerance_pct.as_ref().map(number);
+                }
+            }
+            h
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod result_header_tests {
+    use super::*;
+    use vc_config::{ResolvedResult, ResultKind, Source};
+
+    fn result(name: &str, kind: ResultKind, per_step: bool) -> ResolvedResult {
+        ResolvedResult {
+            name: name.into(),
+            title: None,
+            kind,
+            variable: "g.pressure".into(),
+            column: 2,
+            variable_unit: Some("Torr".into()),
+            window: "fill".into(),
+            window_number: 2,
+            per_step,
+            unit: "sccm".into(),
+        }
+    }
+
+    #[test]
+    fn settings_and_parameters_are_numbers_in_the_header() {
+        let flow = result(
+            "flow",
+            ResultKind::Flow {
+                subtract: Some("leak".into()),
+                volume: Source::Setting("volume".into()),
+                temperature: Source::Param("temperature".into()),
+                reference_c: 20.0,
+                expected: Some(Source::Param("flow".into())),
+                tolerance_pct: Some(Source::Number(2.0)),
+            },
+            true,
+        );
+        let rate = result(
+            "leak",
+            ResultKind::Rate {
+                min: None,
+                max: Some(Source::Setting("missing".into())),
+            },
+            false,
+        );
+        let settings = [SettingHeader {
+            name: "volume".into(),
+            title: None,
+            value: 48.5,
+            unit: Some("l".into()),
+            default: false,
+        }];
+        let recipe = RecipeRun {
+            name: "ar_points".into(),
+            hash: "x".into(),
+            values: Some(serde_json::json!({
+                "run": { "temperature": 21.5 },
+                "steps": [ { "name": "a", "flow": 20 }, { "name": "b", "flow": 50 } ] })),
+            asked: Vec::new(),
+            steps: vec!["a".into(), "b".into()],
+        };
+        let headers = result_headers(&[rate, flow], &settings, Some(&recipe));
+        let flow = &headers[1];
+        assert_eq!(
+            flow.volume,
+            Some(SpecNumber::Setting {
+                setting: "volume".into(),
+                value: Some(48.5)
+            })
+        );
+        assert_eq!(
+            flow.temperature.as_ref().and_then(|t| t.at(Some(1))),
+            Some(21.5)
+        );
+        let expected = flow.expected.as_ref().unwrap();
+        assert_eq!(
+            (expected.at(Some(0)), expected.at(Some(1))),
+            (Some(20.0), Some(50.0))
+        );
+        assert_eq!(expected.at(None), None);
+        assert_eq!(flow.tolerance_pct, Some(SpecNumber::Number(2.0)));
+        assert_eq!(flow.reference_c, Some(20.0));
+        assert_eq!(flow.subtract.as_deref(), Some("leak"));
+        assert!(flow.per_step && flow.min.is_none());
+        // A setting with no value known says so: no number is made up.
+        assert_eq!(headers[0].max.as_ref().and_then(|m| m.at(None)), None);
+
+        // As JSON, and read back.
+        let text = serde_json::to_string(&headers).unwrap();
+        assert!(
+            text.contains(r#""volume":{"setting":"volume","value":48.5}"#),
+            "{text}"
+        );
+        assert!(
+            text.contains(r#""expected":{"param":"flow","steps":[20.0,50.0]}"#),
+            "{text}"
+        );
+        let back: Vec<ResultHeader> = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, headers);
+
+        // With no recipe, a parameter has no value.
+        let none = result_headers(&headers_source(), &settings, None);
+        assert_eq!(
+            none[0].temperature.as_ref().and_then(|t| t.at(Some(0))),
+            None
+        );
+    }
+
+    fn headers_source() -> Vec<ResolvedResult> {
+        vec![result(
+            "flow",
+            ResultKind::Flow {
+                subtract: None,
+                volume: Source::Number(20.0),
+                temperature: Source::Param("temperature".into()),
+                reference_c: 0.0,
+                expected: None,
+                tolerance_pct: None,
+            },
+            false,
+        )]
     }
 }
