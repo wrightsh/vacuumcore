@@ -223,8 +223,8 @@ impl SettingDecls {
                                 )
                             });
                     };
-                    let wide = theme.size.field * 1.5;
-                    let narrow = theme.size.field * 0.8;
+                    let wide = theme.size.field * 4.5;
+                    let narrow = theme.size.field * 1.6;
                     field(ui, &mut row.name, "Name", wide);
                     field(ui, &mut row.title, "Title", wide);
                     ComboBox::from_id_salt(("setting type", n))

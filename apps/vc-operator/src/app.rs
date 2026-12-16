@@ -689,8 +689,9 @@ impl OperatorApp {
             && let Some(device) = self.manual.selected()
         {
             egui::Panel::right("tray")
-                .resizable(false)
-                .exact_size(theme.size.tray_width)
+                .resizable(true)
+                .default_size(theme.size.tray_width)
+                .size_range(side_range(theme.size.tray_width))
                 .show(ui, |ui| {
                     let clicked = tray::show(
                         ui,
@@ -728,8 +729,9 @@ impl OperatorApp {
                 .owner(vc_api::behavior::Owner::System(system))
         {
             egui::Panel::right("system panel")
-                .resizable(false)
-                .exact_size(theme.size.behavior_panel_width)
+                .resizable(true)
+                .default_size(theme.size.behavior_panel_width)
+                .size_range(side_range(theme.size.behavior_panel_width))
                 .show(ui, |ui| {
                     match self.behaviors.system_panel(ui, gateway, session, &theme, o) {
                         Some(Asked::Command(c)) => command = Some(c),
@@ -744,8 +746,9 @@ impl OperatorApp {
         }
         if self.tab == Tab::Behaviors {
             egui::Panel::right("behaviors panel")
-                .resizable(false)
-                .exact_size(theme.size.behavior_panel_width)
+                .resizable(true)
+                .default_size(theme.size.behavior_panel_width)
+                .size_range(side_range(theme.size.behavior_panel_width))
                 .show(ui, |ui| {
                     match self.behaviors.panel(ui, gateway, session, &theme) {
                         Some(Asked::Command(c)) => command = Some(c),
@@ -1194,7 +1197,7 @@ impl OperatorApp {
                     ui.vertical(|ui| {
                         // The settings' table is wider than a tray.
                         let width = if self.settings_category == SettingsCategory::System {
-                            theme.size.tray_width * 2.2
+                            theme.size.tray_width * 2.5
                         } else {
                             theme.size.tray_width
                         };
@@ -1689,6 +1692,13 @@ fn lowerings(ui: &mut Ui, policy: &vc_gateway::Policy) {
                 ui.label(lowering.to_string());
             }
         });
+}
+
+/// How narrow and how wide a resizable right panel can be dragged, for
+/// one `width` wide at first: never narrower than that, and up to two
+/// and a half times it.
+fn side_range(width: f32) -> std::ops::RangeInclusive<f32> {
+    width..=width * 2.5
 }
 
 #[cfg(test)]

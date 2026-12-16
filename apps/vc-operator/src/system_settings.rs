@@ -163,7 +163,7 @@ impl SystemSettings {
                     if editable {
                         let field = TextEdit::singleline(text)
                             .hint_text(number_text(setting.default))
-                            .desired_width(theme.size.tray_width * 0.3);
+                            .desired_width(theme.size.tray_width * 0.5);
                         ui.add(field)
                             .labelled_by(label.id)
                             .on_hover_text(format!("`{}` in settings.json", setting.name));
