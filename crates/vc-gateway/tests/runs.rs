@@ -387,7 +387,10 @@ fn a_run_as_csv_names_each_column_with_its_unit_and_has_a_row_per_sample() {
     assert_eq!(lines[3], "0.200,2,Descum,held,1,0.100,20,0.000015");
 
     let out = d.0.join("out");
-    let [csv, json] = runs::export(&file, &out).unwrap();
+    // No results: no results CSV.
+    let written = runs::export(&file, &out).unwrap();
+    assert_eq!(written.len(), 2);
+    let [csv, json] = [written[0].clone(), written[1].clone()];
     assert_eq!(csv, out.join(format!("{id}.csv")));
     assert_eq!(std::fs::read_to_string(csv).unwrap(), text);
     let doc: serde_json::Value =

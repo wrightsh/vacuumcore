@@ -617,7 +617,17 @@ The release is 0.13.0.
   `crates/vc-gateway/tests/results.rs` and, on the simulator, in
   `tests/settings.rs`: a run's footer and index with a value in limit,
   and a failed run's with its reason.
-- [ ] **13.7 Listing results:** `RunSummary`, the filter, the export.
+- [x] **13.7 Listing results:** `RunSummary`, the filter, the export.
+  *Result (2026-12-15):* `RunSummary::results` (`RunResult`, read from
+  the index's end line) with `out_of_limit()` and `without_value()`;
+  the verdict moved to `vc-api` (`Verdict`, written by its name, as
+  before). `RunFilter::out_of_limit`, and an "Out of limit" box beside
+  "With retries" on Process data. `run_data.export` writes
+  `<run id>-results.csv` for a run with results: a row per result and
+  step, the value, limits, verdict or reason, and what went into it; the
+  JSON had them already. A run's count and mark in the list and the
+  table under the chart are step 13.11. Tests in
+  `crates/vc-gateway/tests/results.rs`.
 - [ ] **13.8 The simulator:** the linear gauge, the gas temperature,
   `delivers_pct` and `passing_sccm`.
 - [ ] **13.9 The demo tool:** `g_baratron` and its channel, the MFC

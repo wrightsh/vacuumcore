@@ -254,6 +254,63 @@ impl RunEnd {
     }
 }
 
+/// A result's verdict against the limit the run started with (Goal 13,
+/// D146). It marks a record; it never fails a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Verdict {
+    InLimit,
+    OutOfLimit,
+    /// The result has no limit, or its limit had no value.
+    NoLimit,
+}
+
+impl Verdict {
+    pub const ALL: [Verdict; 3] = [Verdict::InLimit, Verdict::OutOfLimit, Verdict::NoLimit];
+
+    /// The word in a footer and an index line.
+    pub fn name(self) -> &'static str {
+        match self {
+            Verdict::InLimit => "in_limit",
+            Verdict::OutOfLimit => "out_of_limit",
+            Verdict::NoLimit => "no_limit",
+        }
+    }
+
+    pub fn of_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.name() == name)
+    }
+
+    /// As a person reads it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Verdict::InLimit => "in limit",
+            Verdict::OutOfLimit => "out of limit",
+            Verdict::NoLimit => "no limit",
+        }
+    }
+}
+
+/// One result of a recorded run, or of one step of it, as the index has
+/// it (Goal 13, D148): what the run list and the trend read. What went
+/// into it is in the run file's footer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RunResult {
+    pub name: String,
+    /// For a result per step: the step, from 0.
+    pub step: Option<u8>,
+    /// `None`: no value, and `reason` says why.
+    pub value: Option<f64>,
+    pub unit: String,
+    pub expected: Option<f64>,
+    pub error_pct: Option<f64>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub tolerance_pct: Option<f64>,
+    /// `None` with no value.
+    pub verdict: Option<Verdict>,
+    pub reason: Option<String>,
+}
+
 /// One recorded run, as the list of runs shows it (D137): from a month's
 /// index, never from the rows.
 #[derive(Clone, Debug, PartialEq)]
@@ -282,9 +339,24 @@ pub struct RunSummary {
     /// Why its file cannot be read by this release, such as a format it
     /// does not know. It is listed all the same.
     pub unreadable: Option<String>,
+    /// Its results, in the order of the footer (Goal 13, D148); none for
+    /// a run of 0.12, one still running, or one cut short.
+    pub results: Vec<RunResult>,
 }
 
 impl RunSummary {
+    /// A result is out of limit.
+    pub fn out_of_limit(&self) -> bool {
+        self.results
+            .iter()
+            .any(|r| r.verdict == Some(Verdict::OutOfLimit))
+    }
+
+    /// A result has no value.
+    pub fn without_value(&self) -> bool {
+        self.results.iter().any(|r| r.value.is_none())
+    }
+
     /// The local date it started, `YYYY-MM-DD`.
     pub fn date(&self) -> &str {
         self.started.get(..10).unwrap_or(&self.started)
@@ -304,6 +376,8 @@ pub struct RunFilter {
     pub to: Option<String>,
     pub ended: Option<RunEnd>,
     pub with_retries: bool,
+    /// Only runs with a result out of limit (Goal 13, D148).
+    pub out_of_limit: bool,
     /// Kept when the run's id, system, behavior, its title, recipe, or
     /// user contains it, case ignored.
     pub text: String,
@@ -332,6 +406,7 @@ impl RunFilter {
             && self.to.as_deref().is_none_or(|to| date <= to)
             && self.ended.is_none_or(|e| e == run.end)
             && (!self.with_retries || run.retries > 0)
+            && (!self.out_of_limit || run.out_of_limit())
             && (text.is_empty()
                 || names
                     .into_iter()
@@ -426,7 +501,34 @@ mod tests {
             lost_rows: 0,
             duration_ms: Some(1000),
             unreadable: None,
+            results: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_run_is_marked_by_a_result_out_of_limit_or_without_a_value() {
+        let mut run = summary();
+        let only_out = RunFilter {
+            out_of_limit: true,
+            ..RunFilter::default()
+        };
+        assert!(!only_out.keeps(&run));
+        let result = |verdict: Option<Verdict>| RunResult {
+            name: "flow".into(),
+            value: verdict.map(|_| 1.0),
+            verdict,
+            ..RunResult::default()
+        };
+        run.results = vec![result(Some(Verdict::InLimit)), result(None)];
+        assert!(!run.out_of_limit() && run.without_value());
+        assert!(!only_out.keeps(&run));
+        run.results.push(result(Some(Verdict::OutOfLimit)));
+        assert!(run.out_of_limit());
+        assert!(only_out.keeps(&run));
+        for v in Verdict::ALL {
+            assert_eq!(Verdict::of_name(v.name()), Some(v));
+        }
+        assert_eq!(Verdict::OutOfLimit.label(), "out of limit");
     }
 
     #[test]

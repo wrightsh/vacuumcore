@@ -625,6 +625,7 @@ impl ProcessData {
             });
         ui.horizontal(|ui| {
             ui.add(Checkbox::new(&mut self.filter.with_retries, "With retries"));
+            ui.add(Checkbox::new(&mut self.filter.out_of_limit, "Out of limit"));
             if ui.add(Button::new("Refresh")).clicked() {
                 refresh = true;
             }
@@ -915,6 +916,7 @@ mod tests {
             lost_rows: 0,
             duration_ms: Some(65_000),
             unreadable: None,
+            results: Vec::new(),
         }
     }
 

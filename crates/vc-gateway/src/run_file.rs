@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Datelike, Local};
 use serde::{Deserialize, Serialize};
-use vc_api::process_data::{NO_STEP, Row, RowStatus};
+use vc_api::process_data::{NO_STEP, Row, RowStatus, RunResult};
 
 /// The format this release writes and reads.
 pub const FORMAT: u32 = 1;
@@ -253,25 +253,23 @@ pub struct Footer {
     pub results: Vec<ResultRecord>,
 }
 
-/// A result's verdict against the limit the run started with (D146). It
-/// marks a record; it never fails a run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Verdict {
-    InLimit,
-    OutOfLimit,
-    /// The result has no limit, or its limit had no value.
-    NoLimit,
-}
+pub use vc_api::process_data::Verdict;
 
-impl Verdict {
-    /// As a person reads it.
-    pub fn label(self) -> &'static str {
-        match self {
-            Verdict::InLimit => "in limit",
-            Verdict::OutOfLimit => "out of limit",
-            Verdict::NoLimit => "no limit",
+/// A verdict as its name, `in_limit`, in a footer and an index line.
+mod verdict_name {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use vc_api::process_data::Verdict;
+
+    pub fn serialize<S: Serializer>(v: &Option<Verdict>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(v) => s.serialize_str(v.name()),
+            None => s.serialize_none(),
         }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Verdict>, D::Error> {
+        // A verdict this release does not know reads as none.
+        Ok(Option::<String>::deserialize(d)?.and_then(|n| Verdict::of_name(&n)))
     }
 }
 
@@ -302,7 +300,11 @@ pub struct ResultRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tolerance_pct: Option<f64>,
     /// `None` with no value.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "verdict_name"
+    )]
     pub verdict: Option<Verdict>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -325,6 +327,25 @@ pub struct ResultRecord {
     /// and the rate it subtracted, in Torr/s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtracted: Option<f64>,
+}
+
+impl ResultRecord {
+    /// As the index has it: without what went into it.
+    pub fn summary(&self) -> RunResult {
+        RunResult {
+            name: self.name.clone(),
+            step: self.step,
+            value: self.value,
+            unit: self.unit.clone(),
+            expected: self.expected,
+            error_pct: self.error_pct,
+            min: self.min,
+            max: self.max,
+            tolerance_pct: self.tolerance_pct,
+            verdict: self.verdict,
+            reason: self.reason.clone(),
+        }
+    }
 }
 
 /// The keys of a [`ResultRecord`] that say what went into it: in the

@@ -479,7 +479,7 @@ impl Gateway {
         tab: Option<Tab>,
         id: &str,
         folder: &std::path::Path,
-    ) -> Result<[std::path::PathBuf; 2], EditError> {
+    ) -> Result<Vec<std::path::PathBuf>, EditError> {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
         let result = self
