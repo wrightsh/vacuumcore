@@ -11,7 +11,7 @@ mod describe;
 mod sim;
 
 pub use describe::{describe, describe_tool, describe_with_devices};
-pub use sim::SimBackend;
+pub use sim::{GasFault, SimBackend};
 pub use vc_api::{BusState, SlaveState};
 pub use vc_device::BusTime;
 

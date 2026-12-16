@@ -35,6 +35,12 @@ pub const COMMON_USAGE: &str = "\
   --sim-force <signal>=<raw>
                         simulator only: hold an input at a raw value, e.g.
                         tc.ch3.error=1; may repeat
+  --sim-gas <flow>:<fault>=<value>
+                        simulator only: a gas line's fault, by its MFC
+                        readback: delivers_pct (the share of the readback
+                        that enters) or passing_sccm (gas that enters
+                        whatever the MFC and valve do), e.g.
+                        ai_mfc.ar_flow:delivers_pct=95; may repeat
   --rt                  run the cyclic thread real-time: SCHED_FIFO, pinned
                         to one CPU, memory locked (target machine only)
   --rt-cpu <n>          CPU for --rt (default 3, the isolated core)
@@ -47,7 +53,7 @@ pub enum Backend {
     Igh,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CommonArgs {
     pub config: Option<PathBuf>,
     pub devices: Option<PathBuf>,
@@ -72,6 +78,8 @@ pub struct CommonArgs {
     pub loopback: bool,
     /// (signal name, raw value) pairs for the simulator.
     pub sim_force: Vec<(String, i32)>,
+    /// (MFC readback signal, fault) pairs for the simulator (Goal 13).
+    pub sim_gas: Vec<(String, vc_io::GasFault)>,
     pub rt: bool,
     pub rt_cpu: usize,
     pub rt_priority: u8,
@@ -105,6 +113,7 @@ impl CommonArgs {
             backend: Backend::Sim,
             loopback: true,
             sim_force: Vec::new(),
+            sim_gas: Vec::new(),
             rt: false,
             rt_cpu: 3,
             rt_priority: vc_rt::RtConfig::TARGET_PRIORITY,
@@ -146,6 +155,37 @@ impl CommonArgs {
                         format!("--sim-force {v}: `{raw}` is not a whole number")
                     })?;
                     parsed.sim_force.push((signal.to_owned(), raw));
+                }
+                "--sim-gas" => {
+                    let v = value()?;
+                    let Some((signal, fault)) = v.split_once(':') else {
+                        bail!("--sim-gas expects <flow>:<fault>=<value>, got `{v}`\n\n{usage}");
+                    };
+                    let Some((key, number)) = fault.split_once('=') else {
+                        bail!("--sim-gas expects <flow>:<fault>=<value>, got `{v}`\n\n{usage}");
+                    };
+                    let number: f32 = number
+                        .parse()
+                        .ok()
+                        .filter(|n: &f32| n.is_finite() && *n >= 0.0)
+                        .with_context(|| {
+                            format!("--sim-gas {v}: `{number}` is not a number of 0 or more")
+                        })?;
+                    let fault = match key {
+                        "delivers_pct" => vc_io::GasFault {
+                            delivers_pct: Some(number),
+                            ..vc_io::GasFault::default()
+                        },
+                        "passing_sccm" => vc_io::GasFault {
+                            passing_sccm: Some(number),
+                            ..vc_io::GasFault::default()
+                        },
+                        other => bail!(
+                            "--sim-gas {v}: `{other}` is not a fault; \
+                             delivers_pct or passing_sccm\n\n{usage}"
+                        ),
+                    };
+                    parsed.sim_gas.push((signal.to_owned(), fault));
                 }
                 "--rt" => parsed.rt = true,
                 "--rt-cpu" => {
@@ -228,6 +268,10 @@ mod tests {
             "tc.ch3.error=1",
             "--sim-force",
             "x=-5",
+            "--sim-gas",
+            "ai_mfc.ar_flow:delivers_pct=95",
+            "--sim-gas",
+            "ai_mfc.o2_flow:passing_sccm=0.5",
         ])
         .unwrap();
         assert_eq!((a.backend, a.loopback), (Backend::Igh, false));
@@ -241,6 +285,25 @@ mod tests {
         assert_eq!(
             a.sim_force,
             [("tc.ch3.error".to_owned(), 1), ("x".to_owned(), -5)]
+        );
+        assert_eq!(
+            a.sim_gas,
+            [
+                (
+                    "ai_mfc.ar_flow".to_owned(),
+                    vc_io::GasFault {
+                        delivers_pct: Some(95.0),
+                        passing_sccm: None
+                    }
+                ),
+                (
+                    "ai_mfc.o2_flow".to_owned(),
+                    vc_io::GasFault {
+                        delivers_pct: None,
+                        passing_sccm: Some(0.5)
+                    }
+                )
+            ]
         );
         assert!(parse(&["--help"]).unwrap().help);
         let a = parse(&["--rt", "--rt-cpu", "2", "--rt-priority", "60"]).unwrap();
@@ -270,6 +333,11 @@ mod tests {
             &["--run-screen"],
             &["--sim-force", "nope"],
             &["--sim-force", "a=b"],
+            &["--sim-gas", "ai_mfc.ar_flow"],
+            &["--sim-gas", "ai_mfc.ar_flow:delivers_pct"],
+            &["--sim-gas", "ai_mfc.ar_flow:delivers_pct=x"],
+            &["--sim-gas", "ai_mfc.ar_flow:delivers_pct=-1"],
+            &["--sim-gas", "ai_mfc.ar_flow:leaks=1"],
             &["--rt-cpu", "x"],
             &["--rt-priority", "0"],
             &["--rt-priority", "100"],

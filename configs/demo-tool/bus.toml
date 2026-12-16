@@ -152,15 +152,25 @@ scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
 # Both gauges put out 6 V at 1 Torr and 1 V per decade, as the device file
 # reads them. Hold a reading with --sim-force ai.ch1.value=<raw> (the
 # chamber) or ai.ch2.value=<raw> (the foreline), where 32767 is 10 V.
+#
+# The chamber also has a 1 Torr capacitance manometer (Goal 13), linear,
+# 0 to 10 V for 0 to 1 Torr, on the load lock's free channel. Gas enters
+# at 20 °C: a line's sccm is taken at 0 °C. The leak, 2.5e-3 Torr·l/s,
+# rises 7.5 mTorr/min in the 20 l.
 [[sim.chamber]]
 gauge = "ai.ch1.value"
 volts_per_decade = 1.0
 offset_v = 6.0
 volume_l = 20.0
+temperature_c = 20.0
 atmosphere = 760.0
 leak = 2.5e-3
 vent = { valve = "do_h2.ch2", conductance = 4.0 }
 rough = { valve = "do.ch1", conductance = 40.0 }
+
+[sim.chamber.linear_gauge]
+input = "ai_ll.ch2.value"
+full_scale = 1.0
 
 [sim.chamber.foreline]
 gauge = "ai.ch2.value"
@@ -197,6 +207,10 @@ full_scale = 1.0
 travel_ms = 1500
 closed_pct = 2.0
 
+# Each gas line can be made faulty, simulator only (Goal 13):
+# `delivers_pct` (100) is the share of the MFC's readback that enters, and
+# `passing_sccm` (0) enters whatever the MFC and the valve do. Or from the
+# command line: --sim-gas ai_mfc.ar_flow:delivers_pct=95.
 [[sim.chamber.gas]]
 flow = "ai_mfc.ar_flow"
 valve = "do.ch3"

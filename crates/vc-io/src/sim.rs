@@ -81,8 +81,52 @@ struct LogGauge {
     scale: Option<Scale>,
 }
 
-/// One standard cubic centimetre per minute in Torr·l/s.
+/// A linear gauge input the simulator writes (Goal 13): 10 V at full
+/// scale, up to 10.5 V over it.
+#[derive(Clone, Debug)]
+struct LinearGauge {
+    input: usize,
+    full_scale: f64,
+    scale: Option<Scale>,
+}
+
+impl LinearGauge {
+    fn raw(&self, torr: f64) -> i32 {
+        let volts = (torr / self.full_scale * 10.0).clamp(0.0, 10.5);
+        match &self.scale {
+            Some(scale) => scale.to_raw(volts as f32),
+            None => volts.round() as i32,
+        }
+    }
+}
+
+/// A gas line into a chamber, with its two simulator faults (Goal 13).
+#[derive(Clone, Debug)]
+struct GasLine {
+    /// The MFC's readback, its scale to sccm, and the gas valve.
+    flow: usize,
+    scale: Option<Scale>,
+    valve: usize,
+    /// The share of the readback that enters, 0 to 1.
+    delivers: f64,
+    /// sccm that enter whatever the MFC and the valve do.
+    passing_sccm: f64,
+}
+
+/// A gas line's two simulator faults (Goal 13, D150), as the bus file or
+/// the command line sets them: `None` leaves one as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GasFault {
+    /// The share of what the MFC reads back that enters, in %.
+    pub delivers_pct: Option<f32>,
+    /// sccm that enter whatever the MFC and the valve do.
+    pub passing_sccm: Option<f32>,
+}
+
+/// One standard cubic centimetre per minute in Torr·l/s, at 0 °C.
 const TORR_L_PER_S_PER_SCCM: f64 = 760.0 / 1000.0 / 60.0;
+/// 0 °C in kelvin.
+const ZERO_C_IN_K: f64 = 273.15;
 
 /// A chamber and its foreline (D89): two pressures, in Torr, that follow
 /// the gas loads and the pumps. Each cycle is one backward-Euler step of
@@ -101,6 +145,9 @@ const TORR_L_PER_S_PER_SCCM: f64 = 760.0 / 1000.0 / 60.0;
 struct Chamber {
     gauge: LogGauge,
     fore_gauge: Option<LogGauge>,
+    linear_gauge: Option<LinearGauge>,
+    /// A gas's Torr·l/s at the chamber's temperature over at 0 °C.
+    warmth: f64,
     volume: f64,
     fore_volume: f64,
     atmosphere: f64,
@@ -111,8 +158,7 @@ struct Chamber {
     pump_base: f64,
     turbo: Option<Turbo>,
     throttle: Option<Throttle>,
-    /// Each gas line: the flow input, its scale to sccm, and the valve.
-    gas: Box<[(usize, Option<Scale>, usize)]>,
+    gas: Box<[GasLine]>,
     dt: f64,
     pressure: f64,
     fore_pressure: f64,
@@ -386,6 +432,12 @@ impl SimBackend {
                     Chamber {
                         gauge: gauge(&c.gauge),
                         fore_gauge: c.foreline.gauge.as_ref().map(gauge),
+                        linear_gauge: c.linear_gauge.map(|g| LinearGauge {
+                            input: g.input,
+                            full_scale: f64::from(g.full_scale),
+                            scale: electrical(g.input).cloned(),
+                        }),
+                        warmth: (ZERO_C_IN_K + f64::from(c.temperature_c)) / ZERO_C_IN_K,
                         volume: f64::from(c.volume_l),
                         fore_volume: f64::from(c.foreline.volume_l),
                         atmosphere: f64::from(c.atmosphere),
@@ -406,7 +458,13 @@ impl SimBackend {
                         gas: c
                             .gas
                             .iter()
-                            .map(|g| (g.flow, bus.signals[g.flow].scale.clone(), g.valve))
+                            .map(|g| GasLine {
+                                flow: g.flow,
+                                scale: bus.signals[g.flow].scale.clone(),
+                                valve: g.valve,
+                                delivers: f64::from(g.delivers_pct) / 100.0,
+                                passing_sccm: f64::from(g.passing_sccm),
+                            })
                             .collect(),
                         dt: f64::from(bus.cycle_ms.max(1)) / 1000.0,
                         pressure: start,
@@ -433,6 +491,27 @@ impl SimBackend {
                 self.inputs[signal] = self.presets[signal];
             }
         }
+    }
+
+    /// Set the faults of the gas line whose MFC readback is input `flow`,
+    /// in every chamber (Goal 13, D150). False when no line reads it.
+    pub fn set_gas_fault(&mut self, flow: usize, fault: GasFault) -> bool {
+        let mut found = false;
+        for line in self
+            .chambers
+            .iter_mut()
+            .flat_map(|c| c.gas.iter_mut())
+            .filter(|g| g.flow == flow)
+        {
+            if let Some(pct) = fault.delivers_pct {
+                line.delivers = f64::from(pct.max(0.0)) / 100.0;
+            }
+            if let Some(sccm) = fault.passing_sccm {
+                line.passing_sccm = f64::from(sccm.max(0.0));
+            }
+            found = true;
+        }
+        found
     }
 
     /// The raw value of output `signal` as last sent onto the simulated
@@ -527,14 +606,17 @@ impl IoBackend for SimBackend {
                 }
                 _ => 0.0,
             };
-            let mut gas = 0.0;
-            for (flow, scale, valve) in c.gas.iter() {
-                if on(*valve) {
-                    let raw = self.inputs[*flow];
-                    let sccm = scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw));
-                    gas += f64::from(sccm.max(0.0)) * TORR_L_PER_S_PER_SCCM;
+            // sccm, taken at 0 °C, enter at the chamber's temperature.
+            let mut sccm = 0.0;
+            for line in c.gas.iter() {
+                if on(line.valve) {
+                    let raw = self.inputs[line.flow];
+                    let read = line.scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw));
+                    sccm += f64::from(read.max(0.0)) * line.delivers;
                 }
+                sccm += line.passing_sccm;
             }
+            let gas = sccm * TORR_L_PER_S_PER_SCCM * c.warmth;
             let (kc, kf) = (c.dt / c.volume, c.dt / c.fore_volume);
             let a11 = 1.0 + kc * (vent + rough + turbo);
             let a12 = -kc * rough;
@@ -549,6 +631,10 @@ impl IoBackend for SimBackend {
             for (gauge, torr) in std::iter::once((&c.gauge, c.pressure)).chain(fore) {
                 let (lo, hi) = self.range[gauge.input];
                 self.inputs[gauge.input] = gauge.raw(torr).clamp(lo, hi);
+            }
+            if let Some(g) = &c.linear_gauge {
+                let (lo, hi) = self.range[g.input];
+                self.inputs[g.input] = g.raw(c.pressure).clamp(lo, hi);
             }
             if let Some(t) = &c.throttle {
                 t.write(&mut self.inputs, &self.range, c.pressure);
@@ -826,6 +912,92 @@ mod tests {
         // Both valves shut, back to the base.
         run(&mut rig, &[("do.ch3", 0), ("do.ch4", 0)], 3.0);
         assert!(chamber(&rig) < 2e-5, "{}", chamber(&rig));
+    }
+
+    /// The demo's 1 Torr capacitance manometer, linear: 32767 at 10 V,
+    /// which is 1 Torr.
+    fn baratron(rig: &Rig) -> f64 {
+        f64::from(rig.get("ai_ll.ch2.value")) / 32767.0
+    }
+
+    /// The rise on the baratron, in Torr/s, over `seconds` writing
+    /// `outputs`, after `settle` seconds of them.
+    fn rise(rig: &mut Rig, outputs: &[(&str, i32)], settle: f32, seconds: f32) -> f64 {
+        run(rig, outputs, settle);
+        let from = baratron(rig);
+        run(rig, outputs, seconds);
+        (baratron(rig) - from) / f64::from(seconds)
+    }
+
+    /// The rise of `sccm`, taken at 0 °C, entering the demo's 20 l at
+    /// 20 °C, with its leak of 2.5e-3 Torr·l/s, in Torr/s.
+    fn rise_of(sccm: f64) -> f64 {
+        (sccm * 760.0 / 60_000.0 * 293.15 / 273.15 + 2.5e-3) / 20.0
+    }
+
+    #[test]
+    fn the_linear_gauge_reads_the_chamber_up_to_its_full_scale() {
+        let mut rig = demo();
+        // At atmosphere: over its range, 10.5 V at most.
+        run(&mut rig, &[], 1.0);
+        assert!((baratron(&rig) - 1.0).abs() < 1e-3, "{}", baratron(&rig));
+        pump_down(&mut rig);
+        assert!(baratron(&rig) < 1e-3, "{}", baratron(&rig));
+        // Isolated, it reads what the log gauge reads, to its resolution.
+        run(
+            &mut rig,
+            &[(GATE, 0), ("ao.ar_setpoint", 16384), ("do.ch3", 1)],
+            4.0,
+        );
+        let (linear, log) = (baratron(&rig), f64::from(chamber(&rig)));
+        assert!((0.1..0.5).contains(&linear), "{linear}");
+        assert!((linear / log - 1.0).abs() < 0.02, "{linear} against {log}");
+    }
+
+    #[test]
+    fn gas_enters_at_the_chambers_temperature_and_each_fault_changes_it() {
+        let mut rig = demo();
+        pump_down(&mut rig);
+        // Isolated, with nothing flowing: the leak alone, 7.5 mTorr/min.
+        let leak = rise(&mut rig, &[(GATE, 0)], 1.0, 20.0);
+        assert!((leak / (2.5e-3 / 20.0) - 1.0).abs() < 0.1, "{leak}");
+
+        // 100 sccm of argon: 7.3 % more than at 0 °C.
+        let argon = [(GATE, 0), ("ao.ar_setpoint", 16384), ("do.ch3", 1)];
+        let at_20 = rise(&mut rig, &argon, 2.0, 3.0);
+        assert!((at_20 / rise_of(100.0) - 1.0).abs() < 0.01, "{at_20}");
+
+        // Delivering 95 % of what it reads: 95 sccm enter.
+        let flow = rig.id("ai_mfc.ar_flow");
+        let delivers = |pct| GasFault {
+            delivers_pct: Some(pct),
+            ..GasFault::default()
+        };
+        assert!(rig.sim.set_gas_fault(flow, delivers(95.0)));
+        assert!(
+            !rig.sim
+                .set_gas_fault(rig.id("ai.ch1.value"), delivers(95.0))
+        );
+        // Pumped out between, so the gauge stays in its range.
+        run(&mut rig, &[(GATE, 1)], 5.0);
+        let short = rise(&mut rig, &argon, 2.0, 3.0);
+        assert!((short / rise_of(95.0) - 1.0).abs() < 0.01, "{short}");
+
+        // Passing 2 sccm with the MFC at zero and its valve shut.
+        assert!(rig.sim.set_gas_fault(
+            flow,
+            GasFault {
+                delivers_pct: Some(100.0),
+                passing_sccm: Some(2.0),
+            }
+        ));
+        run(
+            &mut rig,
+            &[(GATE, 1), ("ao.ar_setpoint", 0), ("do.ch3", 0)],
+            5.0,
+        );
+        let passing = rise(&mut rig, &[(GATE, 0)], 1.0, 20.0);
+        assert!((passing / rise_of(2.0) - 1.0).abs() < 0.02, "{passing}");
     }
 
     #[test]
