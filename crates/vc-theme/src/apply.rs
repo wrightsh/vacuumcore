@@ -44,7 +44,9 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
     visuals.override_text_color = None;
     visuals.weak_text_color = Some(c.text.secondary);
     visuals.hyperlink_color = c.accent.default;
-    visuals.faint_bg_color = c.panel.sunken;
+    // Only a striped grid's every other row is drawn in it: the tables'
+    // stripe, as the Run screen's table paints its own.
+    visuals.faint_bg_color = c.table.stripe;
     visuals.extreme_bg_color = c.panel.sunken;
     visuals.text_edit_bg_color = Some(c.panel.sunken);
     visuals.code_bg_color = c.panel.sunken;

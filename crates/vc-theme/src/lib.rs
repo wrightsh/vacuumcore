@@ -348,6 +348,8 @@ mod tests {
             dark.color.control.background
         );
         assert_eq!(style.visuals.error_fg_color, dark.color.error.text);
+        // A striped table's rows, as the Run screen's table paints them.
+        assert_eq!(style.visuals.faint_bg_color, dark.color.table.stripe);
         assert_eq!(style.spacing.interact_size.y, dark.size.control_height);
         assert!(style.visuals.dark_mode);
 
