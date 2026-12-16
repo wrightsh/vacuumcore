@@ -265,6 +265,54 @@ are in `docs/goals/goal-12-process-data.md`.
   across a gap where rows were lost, and no value made up between rows
   beyond the straight line from one to the next.
 
+## System settings
+
+Decisions D141 and D142 hold the reasons; the design is in
+`docs/goals/goal-13-system-settings-and-check-results.md`.
+
+- What a setting is (name, type, unit, range, default) is declared in
+  its system's behavior file and saved with the behaviors, at Admin
+  (`Edit::Settings`). What it is set to is in `settings.json`, written
+  only by the gateway's `settings.save`. No other code writes either.
+- A setting is read wherever a recipe parameter of its type can be,
+  and checked the same way: against the range of every place it is
+  bound to. Nothing is clamped; a value out of range or a name not
+  declared stops startup with the system and the name (D99).
+- In the cyclic task a system's settings are a fixed `SettingsTable` on
+  the load ring; reading one is an array index. Keep it so.
+- A setting never changes under a run: `settings.save` and a load are
+  refused while a behavior of that system runs, holds, or aborts
+  (D142). Do not apply a value at the next start instead.
+- A setting is not a safety function, and a threshold that protects
+  equipment is still sequencing: what makes a gas line tight enough for
+  a hazardous gas is hardware and procedure.
+
+## Results
+
+Decisions D143 to D149 hold the reasons; the design is in
+`docs/goals/goal-13-system-settings-and-check-results.md`.
+
+- A record only, as process data is (D135, D144). Nothing in control
+  reads a result: it never fails a run, refuses a start, or reaches a
+  tree. A check that must stop a run does so with a threshold in its
+  tree, never with a result.
+- Results are calculated only by the recorder when a run ends, as a
+  function of a run file's header and rows, with no clock and no
+  screen (`vc-gateway/src/results.rs`). Test a calculation with files,
+  never in the cyclic task, which only writes a window's number into a
+  row's flags.
+- Never a number from part of a window. A result that cannot be
+  calculated has no value and the reason in words (D147); a new reason
+  is added there, not worked around with a partial value.
+- A limit is kept with the value and its verdict as the run recorded
+  them (D146). Screens draw what was recorded; a later change of a
+  setting never changes an old run's verdict.
+- A result names a log entry and a window, never a device kind. A new
+  kind's readings can be read by a result without a change here.
+- A key added to the header, footer, or index for a result is one a
+  0.12 reader ignores; a change an older reader would misread raises
+  the run file's format, as for process data.
+
 ## Layout
 
 ```
