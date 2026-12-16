@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use vc_api::behavior::{Owner, SettingsEntry, SettingsTable};
-use vc_config::{OwnerBehaviors, ResolvedBehaviors, SettingKind, SettingValues, SystemValues};
+use vc_config::{OwnerBehaviors, ResolvedBehaviors, SettingValues, SystemValues};
 
 /// One setting a save changed, for its log entry: its value before and
 /// after, each `None` where it had its default.
@@ -179,15 +179,7 @@ pub(crate) fn entry(owner: &OwnerBehaviors, values: &SystemValues) -> Option<Set
     let Owner::System(system) = owner.owner else {
         return None;
     };
-    let numbers: Vec<f64> = owner
-        .settings
-        .iter()
-        .zip(&values.values)
-        .map(|(s, v)| match s.kind {
-            SettingKind::Time => v * 1000.0,
-            SettingKind::Float { .. } => *v,
-        })
-        .collect();
+    let numbers = owner.task_numbers(&values.values);
     Some(SettingsEntry {
         system,
         table: SettingsTable::new(&numbers)?,

@@ -1,0 +1,9 @@
+{ "for": "chamber.flow_check_o2",
+  "title": "Oxygen flow points",
+  "note": "Four oxygen flows for the simulator's 20 l chamber, each filled to about 0.6 Torr on the 1 Torr manometer. A tool with another volume writes its own fill times.",
+  "run": { "temperature": 20, "settle": 2 },
+  "steps": [
+    { "name": "10 sccm", "flow": 10, "time": 75 },
+    { "name": "25 sccm", "flow": 25, "time": 30 },
+    { "name": "40 sccm", "flow": 40, "time": 18 },
+    { "name": "50 sccm", "flow": 50, "time": 15 } ] }

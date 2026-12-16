@@ -837,10 +837,12 @@ fn a_trip_and_a_hold_are_each_reported_once() {
 }
 
 /// The demo's trips on RF and the gases (Goal 11 step 11.4): with both
-/// flows and RF on, a turbo fault sets both flows to zero and switches RF
-/// off, and neither comes back on when the turbo is reset.
+/// flows and RF on, a turbo fault switches RF off, and it does not come
+/// back on when the turbo is reset. The gases' ceiling is the 1 Torr
+/// manometer's (Goal 13, D150): the turbo leaves them flowing, and the
+/// manometer above 0.9 Torr sets both to zero.
 #[test]
-fn a_turbo_fault_switches_rf_and_the_gases_off() {
+fn a_turbo_fault_switches_rf_off_and_the_manometer_the_gases() {
     use vc_device::{MfcState, RfState, TurboState};
     let mut r = rig();
     for (signal, raw) in vc_config::DEMO_PUMPED {
@@ -848,8 +850,11 @@ fn a_turbo_fault_switches_rf_and_the_gases_off() {
     }
     r.steps(3);
     let gases = ["chamber.mfc_ar", "chamber.mfc_o2"];
+    assert_eq!(r.unmet("chamber.rf"), 0b1, "turbo stopped, gate closed");
+    for name in gases {
+        assert_eq!(r.unmet(name), 0, "{name}: the manometer at 1 mTorr");
+    }
     for name in gases.iter().chain(&["chamber.rf"]) {
-        assert_eq!(r.unmet(name), 0b1, "{name}: turbo stopped, gate closed");
         assert_eq!(
             r.snap.interlocks[r.id(name).index()].tripped,
             0,
@@ -857,10 +862,6 @@ fn a_turbo_fault_switches_rf_and_the_gases_off() {
         );
     }
     assert_eq!(r.one("chamber.rf", DeviceCommand::RfOn), INTERLOCKED);
-    assert_eq!(
-        r.one("chamber.mfc_ar", DeviceCommand::SetFlow(50.0)),
-        INTERLOCKED
-    );
 
     assert_eq!(r.one("chamber.tmp", DeviceCommand::Start), Applied);
     assert_eq!(r.one("chamber.v_gate", DeviceCommand::Open), Applied);
@@ -907,10 +908,22 @@ fn a_turbo_fault_switches_rf_and_the_gases_off() {
         status(&r, "chamber.rf")
     );
 
-    // The turbo loses speed: it faults, and the trips follow.
+    // The turbo loses speed: it faults, and RF's trip follows; the gases
+    // flow on.
     r.force("di.ch7", Some(0));
     r.steps(10);
     assert!(status(&r, "chamber.tmp").is_fault());
+    assert!(controlling(&r));
+    assert!(
+        matches!(status(&r, "chamber.rf"), DeviceStatus::RfGenerator(g) if g.state == RfState::Off),
+        "{:?}",
+        status(&r, "chamber.rf")
+    );
+    assert_eq!(r.snap.interlocks[r.id("chamber.rf").index()].tripped, 1);
+
+    // The manometer at 0.95 Torr: both flows to zero.
+    r.force("ai_ll.ch2.value", Some(31_129));
+    r.steps(10);
     for name in gases {
         let DeviceStatus::Mfc(m) = status(&r, name) else {
             panic!("not an MFC");
@@ -922,19 +935,15 @@ fn a_turbo_fault_switches_rf_and_the_gases_off() {
         );
         assert_eq!(r.snap.interlocks[r.id(name).index()].tripped, 1, "{name}");
     }
-    assert!(
-        matches!(status(&r, "chamber.rf"), DeviceStatus::RfGenerator(g) if g.state == RfState::Off),
-        "{:?}",
-        status(&r, "chamber.rf")
-    );
-    assert_eq!(r.snap.interlocks[r.id("chamber.rf").index()].tripped, 1);
     // Faults of their own would say the trip came too late.
     for name in gases.iter().chain(&["chamber.rf"]) {
         assert!(!status(&r, name).is_fault(), "{name}");
     }
 
-    // Speed back and the turbo reset: nothing comes back on by itself.
+    // Speed back, the turbo reset, the manometer low: nothing comes back
+    // on by itself.
     r.force("di.ch7", Some(1));
+    r.force("ai_ll.ch2.value", Some(33));
     assert_eq!(r.one("chamber.tmp", DeviceCommand::Reset), Applied);
     assert_eq!(r.one("chamber.tmp", DeviceCommand::Start), Applied);
     r.steps(20);

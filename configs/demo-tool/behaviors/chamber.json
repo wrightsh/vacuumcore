@@ -1,7 +1,32 @@
 {
   "states": ["vented", "pumping_down", "high_vacuum", "venting",
              "gas_starting", "gas_flowing", "gas_stopping", "gas_off",
-             "processing", "process_aborted"],
+             "processing", "process_aborted",
+             "leak_checking", "flow_checking", "check_aborted"],
+  "settings": [
+    { "name": "volume", "title": "Chamber volume", "type": "float", "unit": "l",
+      "min": 0.1, "max": 1000, "default": 20 },
+    { "name": "base_pressure", "title": "Base pressure", "type": "float", "unit": "Torr",
+      "min": 1e-6, "max": 1e-2, "default": 5e-5 },
+    { "name": "crossover_pressure", "title": "Crossover pressure", "type": "float",
+      "unit": "Torr", "min": 1e-3, "max": 0.09, "default": 0.05 },
+    { "name": "leak_settle", "title": "Leak-up settle time", "type": "time",
+      "min": 0.1, "max": 600, "default": 5 },
+    { "name": "leak_time", "title": "Leak-up time", "type": "time",
+      "min": 5, "max": 3600, "default": 60 },
+    { "name": "leak_max_pressure", "title": "Pressure allowed after the leak-up",
+      "type": "float", "unit": "Torr", "min": 1e-6, "max": 0.09, "default": 1.2e-2 },
+    { "name": "leak_rate_limit", "title": "Leak-up rate limit", "type": "float",
+      "unit": "mTorr/min", "min": 0, "max": 1000, "default": 10 },
+    { "name": "hold_time", "title": "Hold time", "type": "time",
+      "min": 5, "max": 600, "default": 30 },
+    { "name": "hold_rate_min", "title": "Hold rate, least", "type": "float",
+      "unit": "mTorr/min", "min": -1000, "max": 1000, "default": -5 },
+    { "name": "hold_rate_max", "title": "Hold rate, most", "type": "float",
+      "unit": "mTorr/min", "min": -1000, "max": 1000, "default": 15 },
+    { "name": "flow_tolerance", "title": "Flow tolerance", "type": "float", "unit": "%",
+      "min": 0, "max": 100, "default": 2 }
+  ],
   "behaviors": [
     {
       "name": "pump_down",
@@ -25,8 +50,8 @@
             "commands": [
               { "device": "v_rough", "command": "valve.open", "until": "open" }
             ] },
-          { "kind": "wait_until", "title": "Wait for 0.05 Torr",
-            "conditions": [ { "device": "g_chamber", "below": 0.05 } ],
+          { "kind": "wait_until", "title": "Wait for the crossover pressure",
+            "conditions": [ { "device": "g_chamber", "below": { "setting": "crossover_pressure" } } ],
             "timeout_ms": 60000 },
           { "kind": "command", "title": "Close roughing valve",
             "commands": [
@@ -334,6 +359,342 @@
                 "timeout_ms": 5000 }
             ] },
           { "kind": "set_state", "state": "process_aborted" }
+        ]
+      }
+    },
+    {
+      "name": "leak_check",
+      "title": "Leak-up check",
+      "log": {
+        "period_ms": 100,
+        "entries": [ { "variable": "g_chamber.pressure", "title": "Chamber pressure" } ]
+      },
+      "results": [
+        { "name": "leak_rate", "title": "Leak-up rate", "kind": "rate",
+          "variable": "g_chamber.pressure", "window": "leak", "unit": "mTorr/min",
+          "max": { "setting": "leak_rate_limit" } }
+      ],
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "leak_checking" },
+          { "kind": "check", "title": "Gate open, turbo at speed",
+            "conditions": [
+              { "device": "v_gate", "state": "open" },
+              { "device": "tmp", "state": "at_speed" }
+            ] },
+          { "kind": "wait_until", "title": "Wait for base pressure",
+            "conditions": [ { "device": "g_chamber", "below": { "setting": "base_pressure" } } ],
+            "timeout_ms": 120000 },
+          { "kind": "command", "title": "Close gate valve",
+            "commands": [
+              { "device": "v_gate", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "wait", "title": "Settle", "ms": { "setting": "leak_settle" } },
+          { "kind": "wait", "title": "Leak-up", "ms": { "setting": "leak_time" },
+            "window": "leak" },
+          { "kind": "check", "title": "Leak-up within its pressure",
+            "conditions": [
+              { "device": "g_chamber", "below": { "setting": "leak_max_pressure" } }
+            ] },
+          { "kind": "command", "title": "Open gate valve",
+            "commands": [
+              { "device": "v_gate", "command": "valve.open", "until": "open" }
+            ] },
+          { "kind": "set_state", "state": "high_vacuum" }
+        ]
+      },
+      "on_abort": {
+        "kind": "sequence", "title": "Back to the turbo",
+        "children": [
+          { "kind": "all", "title": "Each on its own",
+            "children": [
+              { "kind": "command", "title": "Open gate valve",
+                "commands": [
+                  { "device": "v_gate", "command": "valve.open", "until": "open" }
+                ] }
+            ] },
+          { "kind": "set_state", "state": "check_aborted" }
+        ]
+      }
+    },
+    {
+      "name": "flow_check_ar",
+      "title": "Argon flow check",
+      "log": {
+        "period_ms": 100,
+        "entries": [
+          { "variable": "g_chamber.pressure", "title": "Chamber pressure" },
+          { "variable": "g_baratron.pressure", "title": "Manometer pressure" },
+          { "variable": "mfc_ar.setpoint", "title": "Setpoint" },
+          { "variable": "mfc_ar.flow", "title": "Flow" }
+        ]
+      },
+      "results": [
+        { "name": "leak_rate", "title": "Leak-up rate", "kind": "rate",
+          "variable": "g_chamber.pressure", "window": "leak", "unit": "mTorr/min",
+          "max": { "setting": "leak_rate_limit" } },
+        { "name": "flow", "title": "Flow", "kind": "flow",
+          "variable": "g_baratron.pressure", "window": "fill",
+          "subtract": "leak_rate",
+          "volume": { "setting": "volume" },
+          "temperature": { "param": "temperature" },
+          "reference_c": 0,
+          "expected": { "param": "flow" },
+          "tolerance_pct": { "setting": "flow_tolerance" } },
+        { "name": "hold_rate", "title": "Rate while holding", "kind": "rate",
+          "variable": "g_baratron.pressure", "window": "hold", "unit": "mTorr/min",
+          "min": { "setting": "hold_rate_min" }, "max": { "setting": "hold_rate_max" } }
+      ],
+      "recipe": {
+        "max_steps": 20,
+        "run": [
+          { "name": "temperature", "title": "Gas temperature", "type": "float",
+            "unit": "°C", "min": 0, "max": 100, "default": 20 },
+          { "name": "settle", "title": "Settle time", "type": "time",
+            "min": 0.1, "max": 60, "default": 2 }
+        ],
+        "step": [
+          { "name": "flow", "title": "Flow", "type": "float",
+            "unit": "sccm", "min": 1, "max": 200, "default": 50 },
+          { "name": "time", "title": "Fill time", "type": "time",
+            "min": 1, "max": 600, "default": 10 }
+        ]
+      },
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "flow_checking" },
+          { "kind": "steps", "title": "Flow points",
+            "children": [
+              { "kind": "sequence", "title": "One flow point",
+                "children": [
+                  { "kind": "wait_until", "title": "Wait for base pressure",
+                    "conditions": [ { "device": "g_chamber", "below": { "setting": "base_pressure" } } ],
+                    "timeout_ms": 120000 },
+                  { "kind": "command", "title": "Close gate valve",
+                    "commands": [
+                      { "device": "v_gate", "command": "valve.close", "until": "closed" }
+                    ] },
+                  { "kind": "wait", "title": "Settle", "ms": { "setting": "leak_settle" } },
+                  { "kind": "wait", "title": "Leak-up", "ms": { "setting": "leak_time" },
+                    "window": "leak" },
+                  { "kind": "check", "title": "Leak-up within its pressure",
+                    "conditions": [
+                      { "device": "g_chamber", "below": { "setting": "leak_max_pressure" } }
+                    ] },
+                  { "kind": "command", "title": "Open gas valve",
+                    "commands": [
+                      { "device": "v_ar", "command": "valve.open", "until": "open" }
+                    ] },
+                  { "kind": "command", "title": "Set flow",
+                    "commands": [
+                      { "device": "mfc_ar", "command": "mfc.set_flow",
+                        "value": { "param": "flow" }, "until": "controlling" }
+                    ],
+                    "timeout_ms": 10000 },
+                  { "kind": "wait", "title": "Settle the flow", "ms": { "param": "settle" } },
+                  { "kind": "wait", "title": "Fill", "ms": { "param": "time" },
+                    "while": [ { "device": "mfc_ar", "state": "controlling" } ],
+                    "grace_ms": 1000, "window": "fill" },
+                  { "kind": "command", "title": "Flow to zero",
+                    "commands": [
+                      { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0.0, "until": "idle" }
+                    ],
+                    "timeout_ms": 10000 },
+                  { "kind": "command", "title": "Close gas valve",
+                    "commands": [
+                      { "device": "v_ar", "command": "valve.close", "until": "closed" }
+                    ] },
+                  { "kind": "wait", "title": "Settle after the fill", "ms": 2000 },
+                  { "kind": "wait", "title": "Hold", "ms": { "setting": "hold_time" },
+                    "window": "hold" },
+                  { "kind": "command", "title": "Close foreline valve",
+                    "commands": [
+                      { "device": "v_fore", "command": "valve.close", "until": "closed" }
+                    ] },
+                  { "kind": "command", "title": "Open roughing valve",
+                    "commands": [
+                      { "device": "v_rough", "command": "valve.open", "until": "open" }
+                    ] },
+                  { "kind": "wait_until", "title": "Pump out to the crossover pressure",
+                    "conditions": [
+                      { "device": "g_chamber", "below": { "setting": "crossover_pressure" } }
+                    ],
+                    "timeout_ms": 60000 },
+                  { "kind": "command", "title": "Close roughing valve",
+                    "commands": [
+                      { "device": "v_rough", "command": "valve.close", "until": "closed" }
+                    ] },
+                  { "kind": "command", "title": "Open foreline valve",
+                    "commands": [
+                      { "device": "v_fore", "command": "valve.open", "until": "open" }
+                    ] },
+                  { "kind": "command", "title": "Open gate valve",
+                    "commands": [
+                      { "device": "v_gate", "command": "valve.open", "until": "open" }
+                    ] }
+                ] }
+            ] },
+          { "kind": "set_state", "state": "high_vacuum" }
+        ]
+      },
+      "on_abort": {
+        "kind": "sequence", "title": "Bring to rest",
+        "children": [
+          { "kind": "all", "title": "Gas off",
+            "children": [
+              { "kind": "command", "title": "Flow to zero",
+                "commands": [
+                  { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0.0, "until": "idle" }
+                ],
+                "timeout_ms": 10000 },
+              { "kind": "command", "title": "Close gas valve",
+                "commands": [
+                  { "device": "v_ar", "command": "valve.close", "until": "closed" }
+                ] }
+            ] },
+          { "kind": "set_state", "state": "check_aborted" }
+        ]
+      }
+    },
+    {
+      "name": "flow_check_o2",
+      "title": "Oxygen flow check",
+      "log": {
+        "period_ms": 100,
+        "entries": [
+          { "variable": "g_chamber.pressure", "title": "Chamber pressure" },
+          { "variable": "g_baratron.pressure", "title": "Manometer pressure" },
+          { "variable": "mfc_o2.setpoint", "title": "Setpoint" },
+          { "variable": "mfc_o2.flow", "title": "Flow" }
+        ]
+      },
+      "results": [
+        { "name": "leak_rate", "title": "Leak-up rate", "kind": "rate",
+          "variable": "g_chamber.pressure", "window": "leak", "unit": "mTorr/min",
+          "max": { "setting": "leak_rate_limit" } },
+        { "name": "flow", "title": "Flow", "kind": "flow",
+          "variable": "g_baratron.pressure", "window": "fill",
+          "subtract": "leak_rate",
+          "volume": { "setting": "volume" },
+          "temperature": { "param": "temperature" },
+          "reference_c": 0,
+          "expected": { "param": "flow" },
+          "tolerance_pct": { "setting": "flow_tolerance" } },
+        { "name": "hold_rate", "title": "Rate while holding", "kind": "rate",
+          "variable": "g_baratron.pressure", "window": "hold", "unit": "mTorr/min",
+          "min": { "setting": "hold_rate_min" }, "max": { "setting": "hold_rate_max" } }
+      ],
+      "recipe": {
+        "max_steps": 20,
+        "run": [
+          { "name": "temperature", "title": "Gas temperature", "type": "float",
+            "unit": "°C", "min": 0, "max": 100, "default": 20 },
+          { "name": "settle", "title": "Settle time", "type": "time",
+            "min": 0.1, "max": 60, "default": 2 }
+        ],
+        "step": [
+          { "name": "flow", "title": "Flow", "type": "float",
+            "unit": "sccm", "min": 1, "max": 50, "default": 10 },
+          { "name": "time", "title": "Fill time", "type": "time",
+            "min": 1, "max": 600, "default": 10 }
+        ]
+      },
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "flow_checking" },
+          { "kind": "steps", "title": "Flow points",
+            "children": [
+              { "kind": "sequence", "title": "One flow point",
+                "children": [
+                  { "kind": "wait_until", "title": "Wait for base pressure",
+                    "conditions": [ { "device": "g_chamber", "below": { "setting": "base_pressure" } } ],
+                    "timeout_ms": 120000 },
+                  { "kind": "command", "title": "Close gate valve",
+                    "commands": [
+                      { "device": "v_gate", "command": "valve.close", "until": "closed" }
+                    ] },
+                  { "kind": "wait", "title": "Settle", "ms": { "setting": "leak_settle" } },
+                  { "kind": "wait", "title": "Leak-up", "ms": { "setting": "leak_time" },
+                    "window": "leak" },
+                  { "kind": "check", "title": "Leak-up within its pressure",
+                    "conditions": [
+                      { "device": "g_chamber", "below": { "setting": "leak_max_pressure" } }
+                    ] },
+                  { "kind": "command", "title": "Open gas valve",
+                    "commands": [
+                      { "device": "v_o2", "command": "valve.open", "until": "open" }
+                    ] },
+                  { "kind": "command", "title": "Set flow",
+                    "commands": [
+                      { "device": "mfc_o2", "command": "mfc.set_flow",
+                        "value": { "param": "flow" }, "until": "controlling" }
+                    ],
+                    "timeout_ms": 10000 },
+                  { "kind": "wait", "title": "Settle the flow", "ms": { "param": "settle" } },
+                  { "kind": "wait", "title": "Fill", "ms": { "param": "time" },
+                    "while": [ { "device": "mfc_o2", "state": "controlling" } ],
+                    "grace_ms": 1000, "window": "fill" },
+                  { "kind": "command", "title": "Flow to zero",
+                    "commands": [
+                      { "device": "mfc_o2", "command": "mfc.set_flow", "value": 0.0, "until": "idle" }
+                    ],
+                    "timeout_ms": 10000 },
+                  { "kind": "command", "title": "Close gas valve",
+                    "commands": [
+                      { "device": "v_o2", "command": "valve.close", "until": "closed" }
+                    ] },
+                  { "kind": "wait", "title": "Settle after the fill", "ms": 2000 },
+                  { "kind": "wait", "title": "Hold", "ms": { "setting": "hold_time" },
+                    "window": "hold" },
+                  { "kind": "command", "title": "Close foreline valve",
+                    "commands": [
+                      { "device": "v_fore", "command": "valve.close", "until": "closed" }
+                    ] },
+                  { "kind": "command", "title": "Open roughing valve",
+                    "commands": [
+                      { "device": "v_rough", "command": "valve.open", "until": "open" }
+                    ] },
+                  { "kind": "wait_until", "title": "Pump out to the crossover pressure",
+                    "conditions": [
+                      { "device": "g_chamber", "below": { "setting": "crossover_pressure" } }
+                    ],
+                    "timeout_ms": 60000 },
+                  { "kind": "command", "title": "Close roughing valve",
+                    "commands": [
+                      { "device": "v_rough", "command": "valve.close", "until": "closed" }
+                    ] },
+                  { "kind": "command", "title": "Open foreline valve",
+                    "commands": [
+                      { "device": "v_fore", "command": "valve.open", "until": "open" }
+                    ] },
+                  { "kind": "command", "title": "Open gate valve",
+                    "commands": [
+                      { "device": "v_gate", "command": "valve.open", "until": "open" }
+                    ] }
+                ] }
+            ] },
+          { "kind": "set_state", "state": "high_vacuum" }
+        ]
+      },
+      "on_abort": {
+        "kind": "sequence", "title": "Bring to rest",
+        "children": [
+          { "kind": "all", "title": "Gas off",
+            "children": [
+              { "kind": "command", "title": "Flow to zero",
+                "commands": [
+                  { "device": "mfc_o2", "command": "mfc.set_flow", "value": 0.0, "until": "idle" }
+                ],
+                "timeout_ms": 10000 },
+              { "kind": "command", "title": "Close gas valve",
+                "commands": [
+                  { "device": "v_o2", "command": "valve.close", "until": "closed" }
+                ] }
+            ] },
+          { "kind": "set_state", "state": "check_aborted" }
         ]
       }
     }

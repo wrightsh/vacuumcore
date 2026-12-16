@@ -117,11 +117,17 @@ name = "apc_open"
 name = "apc_close"
 
 # The load lock's gauge (ch1), as the chamber's: 6 V at 1 Torr, 1 V per
-# decade (D104).
+# decade (D104). On ch2 the chamber's 1 Torr capacitance manometer
+# (Goal 13): 0-10 V for 0-1 Torr, linear. A 12-bit input sees 0.24 mTorr
+# a count of it.
 [[slave]]
 position = 10
 type = "EL3062"
 name = "ai_ll"
+
+[slave.signal."ch2.value"]
+name = "ch2.value"
+scale = { raw = [0, 32767], eng = [0.0, 1.0], unit = "Torr" }
 
 # The throttle valve's pressure and position outputs (D124): 0-10 V for
 # 0-1000 mTorr and for 0-100 % open.

@@ -2315,7 +2315,9 @@ arrives on the load ring; reading one in a tick is an index, and
 nothing allocates. The log entry names each setting that changed with
 its old and new value. Not chosen: applying at the next start, which
 leaves a saved value that is not yet in force with nothing on screen
-to say so.
+to say so. Step 13.9 added: the task starts each system at its
+settings' defaults, from the behavior files, so a system reads a value
+even before a settings file's arrive.
 
 **D143 (2026-12-14) — A window is a named `wait` (Goal 13).** A `wait`
 can carry `window`, with or without `while`. While it runs, bits 1 to 4

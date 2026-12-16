@@ -958,11 +958,14 @@ fn pump_down_times_out_at_its_wait_with_the_gauge_held_high() {
     assert_eq!(
         r.failure("chamber"),
         Failure {
-            node: r.node_index("chamber", "Wait for 0.05 Torr"),
+            node: r.node_index("chamber", "Wait for the crossover pressure"),
             reason: FailReason::TimedOut,
         }
     );
-    assert_eq!(r.node("chamber", "Wait for 0.05 Torr"), NodeStatus::Failure);
+    assert_eq!(
+        r.node("chamber", "Wait for the crossover pressure"),
+        NodeStatus::Failure
+    );
     assert_eq!(r.node("chamber", "Start turbo pump"), NodeStatus::Idle);
     assert_eq!(r.state("chamber"), None);
     // Devices stay as they are: the roughing valve is still open.
@@ -1930,7 +1933,10 @@ fn prepare_and_shut_down_run_to_their_states() {
     r.steps(100);
     assert_eq!(r.state("chamber"), Some("pumping_down"));
     assert!(r.pressure() < 760.0 && r.pressure() > 0.1);
-    assert_eq!(r.node("chamber", "Wait for 0.05 Torr"), NodeStatus::Running);
+    assert_eq!(
+        r.node("chamber", "Wait for the crossover pressure"),
+        NodeStatus::Running
+    );
     assert_eq!(r.finish("tool", 7000), RunStatus::Succeeded);
     assert_eq!(r.state("tool"), Some("ready"));
     // Pumped down, then the gases: the chamber's state is the last.

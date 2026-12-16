@@ -1,0 +1,9 @@
+{ "for": "chamber.flow_check_ar",
+  "title": "Argon flow points",
+  "note": "Four argon flows for the simulator's 20 l chamber, each filled to about 0.6 Torr on the 1 Torr manometer. A tool with another volume writes its own fill times.",
+  "run": { "temperature": 20, "settle": 2 },
+  "steps": [
+    { "name": "20 sccm", "flow": 20, "time": 40 },
+    { "name": "50 sccm", "flow": 50, "time": 15 },
+    { "name": "100 sccm", "flow": 100, "time": 7 },
+    { "name": "150 sccm", "flow": 150, "time": 4 } ] }

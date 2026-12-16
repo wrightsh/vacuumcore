@@ -133,7 +133,7 @@ pub const DEMO_BEHAVIORS: [(&str, &str); 3] = [
 
 /// The demo tool's recipes (Goal 9), as `(name, text)`: written into an
 /// empty recipe folder when the demo starts, to be edited like any other.
-pub const DEMO_RECIPES: [(&str, &str); 2] = [
+pub const DEMO_RECIPES: [(&str, &str); 4] = [
     (
         "oxide_etch",
         include_str!("../../../configs/demo-tool/recipes/oxide_etch.json"),
@@ -141,6 +141,14 @@ pub const DEMO_RECIPES: [(&str, &str); 2] = [
     (
         "descum",
         include_str!("../../../configs/demo-tool/recipes/descum.json"),
+    ),
+    (
+        "ar_points",
+        include_str!("../../../configs/demo-tool/recipes/ar_points.json"),
+    ),
+    (
+        "o2_points",
+        include_str!("../../../configs/demo-tool/recipes/o2_points.json"),
     ),
 ];
 
@@ -152,12 +160,15 @@ pub const DEMO_RUN_SCREEN: &str = include_str!("../../../configs/demo-tool/run.j
 /// (4 V), and the turbo reporting at speed and not accelerating. With
 /// them the turbo is at speed as soon as it starts, and the gate valve
 /// may open, so the trips on RF and the gases hold (Goal 11 step 11.4)
-/// without pumping down first. For tests; `--sim-force` takes the same.
-pub const DEMO_PUMPED: [(&str, i32); 4] = [
+/// without pumping down first; and the 1 Torr manometer at 1 mTorr (Goal
+/// 13), so the gases' ceiling holds too. For tests; `--sim-force` takes
+/// the same.
+pub const DEMO_PUMPED: [(&str, i32); 5] = [
     ("ai.ch1.value", 9830),
     ("ai.ch2.value", 13107),
     ("di.ch7", 1),
     ("di.ch8", 0),
+    ("ai_ll.ch2.value", 33),
 ];
 
 /// A test fixture, not a demo: the demo tool as it was before Goal 9, with

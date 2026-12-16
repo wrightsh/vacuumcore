@@ -380,16 +380,24 @@ fn the_demo_recipes_are_valid_for_the_demo_process() {
     let run_recipe = &tool.behaviors[usize::from(tool.behavior("run_recipe").unwrap().0)];
     assert!(run_recipe.passes.is_some());
 
-    let modes: Vec<f64> = vc_config::DEMO_RECIPES
+    // Every demo recipe checks; the two of `chamber.process` are first.
+    let checked: Vec<_> = vc_config::DEMO_RECIPES
         .iter()
         .map(|(name, text)| {
             let def = parse_recipe(text).unwrap();
             let checked = check_recipe(&def, &all)
                 .unwrap_or_else(|p| panic!("{name}: {}", problems_text(&p)));
             assert!(checked.table(RecipeKey(1)).is_some());
-            checked.run[2]
+            checked
         })
         .collect();
+    let modes: Vec<f64> = checked[..2].iter().map(|c| c.run[2]).collect();
+    // The flow checks' (Goal 13): four points each, a settle of 2 s.
+    for (name, text) in &vc_config::DEMO_RECIPES[2..] {
+        let def = parse_recipe(text).unwrap();
+        assert!(def.behavior.starts_with("chamber.flow_check_"), "{name}");
+        assert_eq!(def.steps.len(), 4, "{name}");
+    }
     // Both branches of the regulation, and of the plasma.
     assert_eq!(modes, [1.0, 0.0], "oxide_etch in load, descum forward");
     let descum = parse_recipe(vc_config::DEMO_RECIPES[1].1).unwrap();
