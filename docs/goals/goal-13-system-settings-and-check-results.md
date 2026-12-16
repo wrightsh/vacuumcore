@@ -752,8 +752,13 @@ The release is 0.13.0.
   (`BehaviorDescription::windows`, `vc-api`). Screen tests:
   `a_systems_settings_are_declared_on_the_behaviors_tab_at_admin`,
   `a_result_is_made_on_screen_from_a_window_and_a_setting`.
-- [ ] **13.14 Documents:** architecture, AGENTS.md (sections "System
+- [x] **13.14 Documents:** architecture, AGENTS.md (sections "System
   settings" and "Results"), `docs/target-setup.md`.
+  *Result (2026-12-16):* `docs/architecture.md` gains "System settings
+  and check results (Goal 13)" and the workspace line; AGENTS.md gains
+  "System settings" and "Results"; `docs/target-setup.md` gains
+  section 9, where `settings.json` is, what stops startup, a behavior
+  file that replaces the built-in one, and `record_checks`.
 - [ ] **13.15 On the target.** The version, 0.13.0.
 
 ## Acceptance criteria

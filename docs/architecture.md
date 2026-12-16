@@ -1,6 +1,6 @@
 # Architecture
 
-This describes VacuumCore as built through Goal 7, where it is heading, and
+This describes VacuumCore as built through Goal 13, where it is heading, and
 the structural rules that hold from Goal 1 onward. Each part is marked with
 the goal that brought it; the parts of later goals are marked as planned.
 
@@ -367,6 +367,59 @@ the design is in `docs/goals/goal-12-process-data.md`.
   recipe values that differ between the runs below (D138, D140).
 - A record only. Nothing in control reads it.
 
+## System settings and check results (Goal 13)
+
+A system has settings, values an Engineer changes without opening a
+behavior, and a behavior can calculate results from its run's rows when
+it ends (D141 to D150); the design is in
+`docs/goals/goal-13-system-settings-and-check-results.md`.
+
+- **Settings are declared** in the system's behavior file, beside
+  `states`: a name, title, type (`float` or `time`), unit, range, and
+  default, at most 32 (D141). They are part of the tool's definition,
+  saved at Admin with the behaviors (`Edit::Settings`; the Behaviors
+  tab's "Declare settings"). A tree reads one as `{ "setting": … }`
+  wherever it can read a recipe parameter of that type, in `on_abort`
+  and `on_hold` too, checked against the range of every place it is
+  bound to (`vc-config`, `ResolvedSetting`).
+- **Settings are valued** in `settings.json`, beside the behaviors
+  directory, one file for every system, written only by the gateway's
+  `settings.save` (Engineer by default) from the Settings window's
+  "System settings" (`vc-gateway/src/settings.rs`). A missing value is
+  the default; a value out of range or a name not declared stops
+  startup. The log entry names each change with its old and new value.
+- **In the cyclic task** a system's settings are a fixed array of 32
+  numbers (`SettingsTable`) that arrives on the load ring; reading one
+  in a tick is an index. A load is refused while that system runs,
+  holds, or aborts, so a setting never changes under a run (D142). The
+  task starts each system at its settings' defaults.
+- **Windows** (D143). A `wait` can carry `window`, a name for the rows
+  it covers. While it runs, bits 1 to 4 of a row's `flags` hold the
+  window's number, so its first and last rows are exact at any period.
+  The run file stays format 1; its header lists the windows by name.
+- **Results** (D144 to D147) are a `results` key of a system behavior
+  with a `log`: up to 16, each reading one log entry over one window.
+  `rate` is the least-squares slope; `flow` is a flow by rate of rise in
+  sccm, `V × (dP/dt − leak) / 760 × 60 000 × (273.15 + reference) /
+  (273.15 + T)`. A limit is a number or a setting, read when the run
+  starts, and kept with the value and its verdict (in limit, out of
+  limit, no limit). A result with no value says why. The header has
+  each result's spec with every setting and parameter made a number.
+- **The recorder calculates them** in its writer thread when a run
+  ends, from the rows it kept, in `f64`, as a function of a header and
+  rows (`vc-gateway/src/results.rs`), and writes them into the footer
+  and the month index's end line. Nothing in the task does.
+- **On screen**: Process data's run list counts a run's results and
+  marks one out of limit or with no value; with one run selected, a
+  table under the chart lists them, and the chart shades each window
+  (D148). Datalog's Results subtab (`results_tab.rs`, `trend.rs`) draws
+  one result against the date, from the indexes only, with its limits
+  as recorded (D149). The Behaviors tab edits windows and results
+  (`edit_panel/result_fields.rs`).
+- A record only. A result never fails a run, refuses a start, or
+  reaches a tree (D135, D144). What fails a check while it runs is a
+  gauge threshold in its tree, a setting of its own (D145).
+
 ## Workspace
 
 ```
@@ -389,6 +442,7 @@ crates/
                    + the run screen, run.start                (Goal 10)
                    + run.abort and run.retry                  (Goal 11)
                    + the process data recorder, runs          (Goal 12)
+                   + settings.save, results                   (Goal 13)
   vc-device/       device state machines, no I/O              (Goal 3)
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)

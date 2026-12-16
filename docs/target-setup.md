@@ -258,6 +258,42 @@ process data: /var/lib/vacuumcore/runs
   JSON file of its header and end, into a folder chosen on the
   station.
 
+## 9. System settings and check results
+
+A system's settings (Goal 13, D141) are declared in its behavior file
+and valued in `settings.json`, beside the behaviors directory: on the
+real bus `/var/lib/vacuumcore/settings.json`, beside
+`/var/lib/vacuumcore/behaviors`; with the simulator in the per-user
+config directory, or beside `--behaviors <dir>` when one is named.
+
+- **The file need not exist.** A system reads each setting's default
+  until an Engineer saves a value in the Settings window, "System
+  settings", which writes the file. Only saved values are written.
+- **A bad file stops startup**, naming the system and the setting: a
+  value out of its range, a setting or system not declared, or an
+  unknown key. Nothing is clamped. Put it right by hand, or move it
+  aside to start at the defaults.
+- **A behavior file in the behaviors directory replaces the built-in
+  one** for its owner. A copy saved before Goal 13 has no settings and
+  no checks; move it aside to get the demo's.
+- **Copying it to another tool.** It holds values for that tool's
+  systems: copy it only between tools with the same behavior files.
+  The log has every save, with each setting's old and new value.
+
+Results (D144 to D149) need nothing set up: the recorder writes them
+into a run's file and the month's index when the run ends, so a copy of
+the runs directory (section 8) carries them. Datalog's Results subtab
+reads them from the indexes; a month's index rebuilt from its files has
+them too.
+
+To see the Results subtab with data on a development machine, the
+`record_checks` example writes twenty of the demo's flow checks on the
+simulator, a day apart and ending today:
+
+```
+cargo run --release -p vc-gateway --example record_checks -- <runs dir> 20
+```
+
 ## Measurements
 
 Filled in by Goal 1 step 1.1.
