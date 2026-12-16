@@ -668,8 +668,24 @@ The release is 0.13.0.
   trip now switches RF only, and the manometer's trips the gases. A
   demo whose recipe folder already has files does not get the two new
   recipes: they are written only into an empty folder.
-- [ ] **13.10 The Settings screen.**
+- [x] **13.10 The Settings screen.**
   *Check:* the screen tests; the user looks at it.
+  *Result (2026-12-15):* the Settings window's fifth category, "System
+  settings" (`apps/vc-operator/src/system_settings.rs`): for each system
+  that declares settings, a table of title, value, unit, range, and
+  default, in declaration order, so `leak_max_pressure` and
+  `leak_rate_limit` sit next to each other. Everyone reads it; below
+  `settings.save`'s level the values are text and the table says what
+  level saves. A field left empty is the default, shown as its hint and
+  marked "default". A value is checked as it is typed (not a number,
+  outside the range), and Save waits for every field. Revert takes back
+  what is typed; a login or logout drops it. While a behavior of the
+  system runs, Save is off with the reason. The window is wider for
+  this category. Tests: `system_settings_are_read_by_everyone_and_saved_at_engineer`
+  and `a_system_setting_cannot_be_saved_while_the_system_runs` in
+  `app.rs`; on the simulator, a saved `crossover_pressure` of 0.08 is
+  where the next `pump_down` stops roughing
+  (`crates/vc-gateway/tests/demo_checks.rs`).
 - [ ] **13.11 A run's results and the run list.**
 - [ ] **13.12 The Results subtab.**
   *Check:* the user looks at twenty flow checks.

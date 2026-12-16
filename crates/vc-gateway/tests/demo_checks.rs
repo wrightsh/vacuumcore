@@ -507,3 +507,34 @@ fn a_gas_line_passing_gas_in_the_hold_records_a_rising_rate_out_of_limit() {
     let flow = &results(check, "flow")[0];
     assert!(near(flow.value, 100.0, 1.0), "{flow:?}");
 }
+
+/// The chamber's pressure on `g_chamber` when `pump_down`'s roughing
+/// valve closes, from a vented chamber.
+fn crossover(r: &mut Rig) -> f32 {
+    assert_eq!(r.run_to_end("vent", 120), RunStatus::Succeeded);
+    r.start("pump_down", None);
+    let mut opened = false;
+    for _ in 0..120 * HZ {
+        let open = r.valve("chamber.v_rough") == ValveState::Open;
+        if opened && !open {
+            let DeviceStatus::Gauge(g) = r.device("chamber.g_chamber") else {
+                panic!("a gauge");
+            };
+            assert_eq!(r.finish(60), RunStatus::Succeeded);
+            return g.pressure.unwrap();
+        }
+        opened |= open;
+        r.cycles(1);
+    }
+    panic!("the roughing valve did not close");
+}
+
+#[test]
+fn a_saved_crossover_pressure_is_where_the_next_pump_down_stops_roughing() {
+    let mut r = rig("crossover", None, &[]);
+    let shipped = crossover(&mut r);
+    assert!((0.04..0.05).contains(&shipped), "{shipped}");
+    r.save(&[("crossover_pressure", 0.08)]);
+    let saved = crossover(&mut r);
+    assert!((0.065..0.08).contains(&saved), "{saved}");
+}

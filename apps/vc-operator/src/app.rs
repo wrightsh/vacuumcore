@@ -93,14 +93,17 @@ pub enum SettingsCategory {
     Appearance,
     ManualCanvas,
     Recipes,
+    /// Each system's settings (Goal 13).
+    System,
 }
 
 impl SettingsCategory {
-    pub const ALL: [SettingsCategory; 4] = [
+    pub const ALL: [SettingsCategory; 5] = [
         SettingsCategory::Login,
         SettingsCategory::Appearance,
         SettingsCategory::ManualCanvas,
         SettingsCategory::Recipes,
+        SettingsCategory::System,
     ];
 
     fn title(self) -> &'static str {
@@ -109,6 +112,7 @@ impl SettingsCategory {
             SettingsCategory::Appearance => "Appearance",
             SettingsCategory::ManualCanvas => "Manual canvas",
             SettingsCategory::Recipes => "Recipes",
+            SettingsCategory::System => "System settings",
         }
     }
 }
@@ -209,6 +213,8 @@ pub struct OperatorApp {
     confirm_override: Option<DeviceId>,
     settings_open: bool,
     pub(crate) settings_category: SettingsCategory,
+    /// The "System settings" category (Goal 13).
+    system_settings: crate::system_settings::SystemSettings,
     passwords: PasswordForm,
     /// The egui time of the last input, for the idle logout.
     pub(crate) last_input: f64,
@@ -286,6 +292,7 @@ impl OperatorApp {
             confirm_override: None,
             settings_open: false,
             settings_category: SettingsCategory::Login,
+            system_settings: crate::system_settings::SystemSettings::default(),
             passwords: PasswordForm::default(),
             last_input: 0.0,
             idle_limit: None,
@@ -309,6 +316,7 @@ impl OperatorApp {
         self.idle_limit = self.idle_limit_of(session.level()).duration();
         let (user, level) = (session.user().to_owned(), session.level());
         self.session = session;
+        self.system_settings.forget();
         self.gateway
             .session_event(&user, level, SessionEvent::Login, None);
         // A lower login than before ends the overrides it could not set.
@@ -329,6 +337,7 @@ impl OperatorApp {
         }
         self.session = Session::nobody();
         self.passwords.clear();
+        self.system_settings.forget();
         // Overrides last at most as long as a session at their level (D67).
         self.gateway.session_changed(&self.session, event.text());
     }
@@ -1137,8 +1146,14 @@ impl OperatorApp {
                     });
                     ui.separator();
                     ui.vertical(|ui| {
-                        ui.set_min_width(theme.size.tray_width);
-                        ui.set_max_width(theme.size.tray_width);
+                        // The settings' table is wider than a tray.
+                        let width = if self.settings_category == SettingsCategory::System {
+                            theme.size.tray_width * 2.2
+                        } else {
+                            theme.size.tray_width
+                        };
+                        ui.set_min_width(width);
+                        ui.set_max_width(width);
                         ui.heading(self.settings_category.title());
                         ui.add_space(theme.space.s);
                         match self.settings_category {
@@ -1146,6 +1161,12 @@ impl OperatorApp {
                             SettingsCategory::Appearance => self.appearance_settings(ui),
                             SettingsCategory::ManualCanvas => self.canvas_settings(ui),
                             SettingsCategory::Recipes => self.recipe_settings(ui),
+                            SettingsCategory::System => self.system_settings.show(
+                                ui,
+                                &mut self.gateway,
+                                &self.session,
+                                &theme,
+                            ),
                         }
                     });
                 });
@@ -3600,10 +3621,16 @@ mod tests {
     }
 
     #[test]
-    fn settings_is_a_window_with_four_categories() {
+    fn settings_is_a_window_with_five_categories() {
         let mut h = demo_as(Session::nobody(), "dark");
         open_settings_at(&mut h, SettingsCategory::Login);
-        for category in ["Login", "Appearance", "Manual canvas", "Recipes"] {
+        for category in [
+            "Login",
+            "Appearance",
+            "Manual canvas",
+            "Recipes",
+            "System settings",
+        ] {
             button(&h, category);
         }
         h.get_by_label("Log in as admin to change passwords.");
@@ -3619,6 +3646,145 @@ mod tests {
         open_settings_at(&mut h, SettingsCategory::Recipes);
         h.get_by_label("Recipe folder");
         h.get_by_label("Log in as admin to change the folder.");
+    }
+
+    /// The value field of the chamber's setting titled `title`.
+    fn setting_field<'h>(
+        h: &'h Harness<'static, OperatorApp>,
+        title: &'h str,
+    ) -> egui_kittest::Node<'h> {
+        h.get_by_role_and_label(egui::Role::TextInput, title)
+    }
+
+    /// Replace what the field of `title` holds with `text`.
+    fn type_setting(h: &mut Harness<'static, OperatorApp>, title: &str, text: &str) {
+        setting_field(h, title).click();
+        steps(h, 2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.key_press(egui::Key::Backspace);
+        steps(h, 1);
+        if !text.is_empty() {
+            setting_field(h, title).type_text(text);
+        }
+        steps(h, 3);
+    }
+
+    fn chamber_setting(h: &Harness<'static, OperatorApp>, name: &str) -> (f64, bool) {
+        let gateway = &h.state().gateway;
+        let owner = gateway
+            .library()
+            .unwrap()
+            .behaviors()
+            .owner("chamber")
+            .unwrap();
+        let n = owner.settings.iter().position(|s| s.name == name).unwrap();
+        let values = gateway.settings().unwrap().system("chamber").unwrap();
+        (values.values[n], values.saved[n])
+    }
+
+    #[test]
+    fn system_settings_are_read_by_everyone_and_saved_at_engineer() {
+        for theme in ["dark", "light"] {
+            // At Service: every setting with its range and default; no field.
+            let mut h = demo_as(Session::login(vc_api::Level::Service), theme);
+            open_settings_at(&mut h, SettingsCategory::System);
+            h.get_by_label("Crossover pressure");
+            h.get_by_label("0.001 to 0.09 Torr");
+            h.get_by_label("0.05 Torr");
+            h.get_by_label("Leak-up rate limit");
+            h.get_by_label("10 mTorr/min");
+            h.get_by_label("Saving needs engineer.");
+            assert!(is_disabled(&button(&h, "Save")));
+            assert!(
+                h.query_by_role_and_label(egui::Role::TextInput, "Crossover pressure")
+                    .is_none()
+            );
+            // Every value is its default.
+            assert_eq!(h.query_all_by_label("default").count(), 11);
+
+            // At Engineer: typed, checked as typed, saved.
+            h.state_mut()
+                .log_in(Session::login(vc_api::Level::Engineer));
+            steps(&mut h, 3);
+            type_setting(&mut h, "Crossover pressure", "0.5");
+            h.get_by_label("outside 0.001 to 0.09 Torr");
+            assert!(is_disabled(&button(&h, "Save")), "out of range");
+            type_setting(&mut h, "Chamber volume", "big");
+            h.get_by_label("`big` is not a number");
+            type_setting(&mut h, "Chamber volume", "");
+            type_setting(&mut h, "Crossover pressure", "0.08");
+            assert_eq!(h.query_all_by_label("default").count(), 10);
+            assert!(!is_disabled(&button(&h, "Save")));
+            button(&h, "Save").click();
+            steps(&mut h, 4);
+            h.get_by_label("Saved; the next run reads them.");
+            assert_eq!(chamber_setting(&h, "crossover_pressure"), (0.08, true));
+            assert!(is_disabled(&button(&h, "Save")), "nothing changed since");
+
+            // Revert takes back what is typed.
+            type_setting(&mut h, "Hold time", "45");
+            assert!(!is_disabled(&button(&h, "Revert")));
+            button(&h, "Revert").click();
+            steps(&mut h, 3);
+            assert!(is_disabled(&button(&h, "Revert")));
+            assert_eq!(chamber_setting(&h, "hold_time"), (30.0, false));
+
+            // An empty field saves the default again.
+            type_setting(&mut h, "Crossover pressure", "");
+            button(&h, "Save").click();
+            steps(&mut h, 4);
+            assert_eq!(chamber_setting(&h, "crossover_pressure"), (0.05, false));
+        }
+    }
+
+    #[test]
+    fn a_system_setting_cannot_be_saved_while_the_system_runs() {
+        let mut h = demo_as(Session::login(vc_api::Level::Engineer), "dark");
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").mode == vc_api::behavior::Mode::Manual
+        });
+        let service = Session::login(vc_api::Level::Service);
+        let (owner, system) = {
+            let d = h.state().gateway.description();
+            let n = d.owners.iter().position(|o| o.name == "chamber").unwrap();
+            let system = d.systems.iter().position(|s| s.name == "chamber").unwrap();
+            (d.owners[n].owner, u16::try_from(system).unwrap())
+        };
+        h.state_mut()
+            .gateway
+            .submit(
+                &service,
+                None,
+                Command::System {
+                    system,
+                    mode: vc_api::behavior::Mode::Behavior,
+                },
+            )
+            .unwrap();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").mode == vc_api::behavior::Mode::Behavior
+        });
+        // Pumping down from atmosphere: half a minute at least.
+        h.state_mut()
+            .gateway
+            .submit(
+                &service,
+                None,
+                Command::Behavior {
+                    owner,
+                    behavior: vc_api::behavior::BehaviorId(0),
+                    action: vc_api::behavior::BehaviorAction::Start,
+                    recipe: None,
+                },
+            )
+            .unwrap();
+        settle_within(&mut h, BEHAVIOR_WAIT, |a| {
+            owner_status(a, "chamber").run.is_active()
+        });
+        open_settings_at(&mut h, SettingsCategory::System);
+        type_setting(&mut h, "Crossover pressure", "0.08");
+        h.get_by_label("Not now: a behavior of the system is running.");
+        assert!(is_disabled(&button(&h, "Save")));
     }
 
     #[test]
