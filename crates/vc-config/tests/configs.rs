@@ -254,8 +254,19 @@ fn the_bench_behaviors_resolve_against_the_bench_tool() {
     let names: Vec<_> = bench.behaviors.iter().map(|b| b.name.as_str()).collect();
     assert_eq!(
         names,
-        ["exercise", "cycle", "rest", "spin", "recipe", "hold_cycle"]
+        [
+            "exercise",
+            "cycle",
+            "rest",
+            "spin",
+            "recipe",
+            "hold_cycle",
+            "flow_check"
+        ]
     );
+    // The flow check (Goal 13 step 13.15) reads three settings.
+    let settings: Vec<_> = bench.settings.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(settings, ["check_flow", "check_time", "flow_drift_limit"]);
     // The bench's recipe (Goal 9 step 9.10) is valid for it.
     for (name, text) in vc_config::BENCH_RECIPES {
         let def = vc_config::parse_recipe(text).expect("parses");
