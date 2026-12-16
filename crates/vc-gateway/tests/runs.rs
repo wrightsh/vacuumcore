@@ -155,6 +155,7 @@ fn write(runs: &Path, s: &Spec<'_>) -> String {
                 counted_ms: 50,
                 retries: 0,
             }],
+            results: Vec::new(),
         };
         bytes.extend(run_file::footer_bytes(&footer));
         lines.push(run_file::index_end(&footer, &h.run));

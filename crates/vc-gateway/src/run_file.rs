@@ -247,7 +247,97 @@ pub struct Footer {
     pub lost_rows: u64,
     pub duration_ms: u64,
     pub steps: Vec<StepRecord>,
+    /// Each result, and for a result per step each step, calculated when
+    /// the run ended (Goal 13, D144). A key an older reader ignores.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<ResultRecord>,
 }
+
+/// A result's verdict against the limit the run started with (D146). It
+/// marks a record; it never fails a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    InLimit,
+    OutOfLimit,
+    /// The result has no limit, or its limit had no value.
+    NoLimit,
+}
+
+impl Verdict {
+    /// As a person reads it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Verdict::InLimit => "in limit",
+            Verdict::OutOfLimit => "out of limit",
+            Verdict::NoLimit => "no limit",
+        }
+    }
+}
+
+/// One result of a run, or of one step of it, as calculated when the run
+/// ended (Goal 13, D144 to D147): its value or the reason it has none, its
+/// limit and verdict, and what went into it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ResultRecord {
+    pub name: String,
+    /// For a result per step: the step, from 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u8>,
+    /// `None`: no value, and `reason` says why (D147).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    pub unit: String,
+    /// A flow's expected value, and its error in %.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_pct: Option<f64>,
+    /// The limits in force, as numbers: a rate's, in `unit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    /// A flow's limit on the size of its error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance_pct: Option<f64>,
+    /// `None` with no value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// What went into it: the slope in the variable's unit per second,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slope: Option<f64>,
+    /// the rows it used, and the time from the first to the last,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_s: Option<f64>,
+    /// for a flow the volume in l, the temperature and the reference in
+    /// °C,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_c: Option<f64>,
+    /// and the rate it subtracted, in Torr/s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtracted: Option<f64>,
+}
+
+/// The keys of a [`ResultRecord`] that say what went into it: in the
+/// footer, not in the index.
+const INPUT_KEYS: [&str; 7] = [
+    "slope",
+    "rows",
+    "window_s",
+    "volume",
+    "temperature",
+    "reference_c",
+    "subtracted",
+];
 
 /// One row as read back.
 #[derive(Clone, Debug, PartialEq)]
@@ -352,11 +442,21 @@ pub fn index_start(header: &Header) -> String {
 }
 
 /// A month's index line for run `run` that ended: the footer without its
-/// steps, and `"line": "end"`.
+/// steps, its results without what went into them, and `"line": "end"`.
 pub fn index_end(footer: &Footer, run: &str) -> String {
     let mut line = serde_json::to_value(footer).unwrap_or_else(|_| serde_json::json!({}));
     if let serde_json::Value::Object(map) = &mut line {
         map.remove("steps");
+        // The results in short: what the run list and the trend read.
+        if let Some(serde_json::Value::Array(results)) = map.get_mut("results") {
+            for r in results {
+                if let serde_json::Value::Object(r) = r {
+                    for key in INPUT_KEYS {
+                        r.remove(key);
+                    }
+                }
+            }
+        }
         map.insert("line".into(), serde_json::json!("end"));
         map.insert("run".into(), serde_json::json!(run));
     }
@@ -411,9 +511,18 @@ pub fn parse(bytes: &[u8]) -> Result<RunFile, ReadError> {
         Some((footer, len)) => (&body[..body.len() - len], Some(footer)),
         None => (before_cut_footer(body, width), None),
     };
+    Ok(RunFile {
+        rows: decode_rows(rows, width),
+        header,
+        footer,
+    })
+}
+
+/// Rows as stored, `width` bytes each; a part row at the end is left out.
+pub fn decode_rows(rows: &[u8], width: usize) -> Vec<RowData> {
+    let width = width.max(FIXED_BYTES);
     let entries = (width - FIXED_BYTES) / 4;
-    let rows = rows
-        .chunks_exact(width)
+    rows.chunks_exact(width)
         .map(|r| RowData {
             t_ms: u32::from_le_bytes([r[0], r[1], r[2], r[3]]),
             counted_ms: u32::from_le_bytes([r[4], r[5], r[6], r[7]]),
@@ -428,12 +537,7 @@ pub fn parse(bytes: &[u8]) -> Result<RunFile, ReadError> {
                 })
                 .collect(),
         })
-        .collect();
-    Ok(RunFile {
-        header,
-        rows,
-        footer,
-    })
+        .collect()
 }
 
 /// The first line and what follows it.
@@ -583,6 +687,7 @@ mod tests {
             lost_rows: 0,
             duration_ms: 60_000,
             steps: Vec::new(),
+            results: Vec::new(),
         }
     }
 

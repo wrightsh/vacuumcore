@@ -6,7 +6,9 @@
 //! start and end of each run (`crate::process`). A run's file is opened
 //! at its start, its rows are written as they come and flushed once a
 //! second, and its footer and the index's end line are written at its
-//! end. Rows that come before their run's start wait in memory, up to a
+//! end. A run whose behavior has results keeps a copy of its rows, up to
+//! [`RecorderLimits::result_rows`], to calculate them from when it ends
+//! (Goal 13, D144). Rows that come before their run's start wait in memory, up to a
 //! bound.
 //!
 //! When it cannot write (a full disk, permissions), what it has waits in
@@ -31,6 +33,7 @@ use chrono::{DateTime, Local, SecondsFormat};
 use serde_json::{Value, json};
 use vc_api::process_data::Row;
 
+use crate::results;
 use crate::run_file::{self, Footer, Header, INDEX, Steps};
 
 /// How often rows are written and synced, and a failing write retried.
@@ -56,6 +59,10 @@ pub struct RecorderLimits {
     pub early_rows: usize,
     /// Below this free space the status bar warns.
     pub min_free_bytes: u64,
+    /// Bytes of rows kept, per run, to calculate its results from: 32 MB,
+    /// over 7 hours of a 30-entry run at 10 rows a second. Past it the
+    /// run's results have no value, and say why.
+    pub result_rows: usize,
 }
 
 impl Default for RecorderLimits {
@@ -65,6 +72,7 @@ impl Default for RecorderLimits {
             memory: 64 << 20,
             early_rows: 16_384,
             min_free_bytes: DEFAULT_MIN_FREE_BYTES,
+            result_rows: 32 << 20,
         }
     }
 }
@@ -259,6 +267,11 @@ struct RunState {
     lost: u64,
     last: Option<(u32, u8)>,
     steps: Steps,
+    /// The rows as stored, for its results; `None` when it has none, or
+    /// once they passed the bound.
+    kept: Option<Vec<u8>>,
+    /// The kept rows passed the bound.
+    kept_over: bool,
     /// The footer has been added to `pending`.
     ended: bool,
 }
@@ -419,6 +432,7 @@ impl Writer {
         self.early
             .retain(|r| !(r.system == o.system && r.run < o.run));
         let folder = run_file::month_dir(&self.dir, &o.header.system, &o.started);
+        let kept = (!o.header.results.is_empty()).then(Vec::new);
         self.runs.push(RunState {
             system: o.system,
             run: o.run,
@@ -433,6 +447,8 @@ impl Writer {
             lost: 0,
             last: None,
             steps: Steps::default(),
+            kept,
+            kept_over: false,
             ended: false,
         });
         let (mine, others): (VecDeque<Row>, VecDeque<Row>) = std::mem::take(&mut self.early)
@@ -463,6 +479,14 @@ impl Writer {
             return;
         }
         run_file::push_row(&mut run.pending, &row);
+        if let Some(kept) = &mut run.kept {
+            if kept.len() + run.header.row_bytes > self.limits.result_rows {
+                run.kept = None;
+                run.kept_over = true;
+            } else {
+                run_file::push_row(kept, &row);
+            }
+        }
         run.rows += 1;
         run.steps
             .row(row.t_ms, row.step, row.counted_ms, row.retries);
@@ -479,6 +503,18 @@ impl Writer {
         };
         let (duration_ms, retries) = run.last.unwrap_or((0, 0));
         let steps = std::mem::take(&mut run.steps).finish(&run.header.steps);
+        let results = if run.kept_over {
+            let mb = self.limits.result_rows >> 20;
+            results::no_values(
+                &run.header,
+                &format!("the run was longer than the {mb} MB of rows kept for its results"),
+            )
+        } else if let Some(kept) = run.kept.take() {
+            let rows = run_file::decode_rows(&kept, run.header.row_bytes);
+            results::calculate(&run.header, &rows, e.outcome, run.lost)
+        } else {
+            Vec::new()
+        };
         let footer = Footer {
             ended: rfc3339(&e.ended),
             outcome: e.outcome.to_owned(),
@@ -488,6 +524,7 @@ impl Writer {
             lost_rows: run.lost,
             duration_ms: u64::from(duration_ms),
             steps,
+            results,
         };
         run.pending.extend(run_file::footer_bytes(&footer));
         // Named again if the file, made later, takes another name.

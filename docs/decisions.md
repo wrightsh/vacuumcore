@@ -2381,7 +2381,21 @@ recorded. A verdict marks a record; it never fails a run.
 with the reason in words, when the run did not end Succeeded, rows were
 lost inside the window, the window has fewer than 10 rows, a value in
 it is NaN, or a result it subtracts has none. Never a number from part
-of a window.
+of a window. Step 13.6 settled the details: a result reads the last
+stretch of its window in its scope (the run, or the step), so a step
+tried again counts the try that ended it; a row of the running behavior
+outside the window ends a stretch, a held row does not. Of the stretch
+it uses rows where the behavior ran, not held, and where a counting
+wait's counted time moved. Rows were lost inside the window when the run
+lost any and two rows from the one before the window to the one after
+are further apart than the period in force and a cycle. A number the
+result needs (a volume, a temperature) with no value when the run
+started is no value too, and so is a run longer than the 32 MB of rows
+the recorder keeps per run to calculate from. The index's end line has
+each result's name, step, value, unit, expected value and error,
+limits, verdict, and reason; what went into it (slope, rows, window,
+volume, temperature, reference, what was subtracted) is in the footer
+only.
 
 **D148 (2026-12-14) — Results in the run list and under the chart
 (Goal 13).** A run's row gains the number of its results and a mark
