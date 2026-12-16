@@ -356,11 +356,15 @@ sets them to agree: with a base of 5e-5 Torr and 60 s, 2 mTorr/min is
 
 **Settings of the chamber.** `volume` (20 l, the simulator's),
 `base_pressure` (5e-5 Torr), `crossover_pressure` (0.05 Torr),
-`leak_settle` (5 s), `leak_time` (60 s), `leak_max_pressure`
+`leak_settle` (5 s), `leak_time` (10 s), `leak_max_pressure`
 (1.2e-2 Torr), `leak_rate_limit` (10 mTorr/min; the simulator leaks
-7.5), `hold_time` (30 s), `hold_rate_min` and `hold_rate_max`
+7.5), `hold_time` (10 s), `hold_rate_min` and `hold_rate_max`
 (−5 and 15 mTorr/min, around the simulator's 7.5), `flow_tolerance`
 (2 %).
+The leak-up and the hold are 10 s each (the user's choice, 2026-12-15,
+after the first look at the screens; first designed as 60 and 30 s), so
+a check of four points takes about three minutes; a tool that wants
+more rows in a window raises them on the Settings screen.
 
 `chamber.pump_down` reads `crossover_pressure` where it has 0.05.
 `chamber.process` keeps `base_pressure` as a recipe value: a recipe may
@@ -704,9 +708,9 @@ The release is 0.13.0.
   `a_checks_results_are_in_the_list_under_the_chart_and_its_windows_shaded`
   in `app.rs`, on a check run whose results the recorder's calculation
   made.
-- [ ] **13.12 The Results subtab.**
+- [x] **13.12 The Results subtab.**
   *Check:* the user looks at twenty flow checks.
-  *Built (2026-12-15), awaiting the user's look:* Datalog's third
+  *Result (2026-12-16):* Datalog's third
   subtab, Results (`apps/vc-operator/src/results_tab.rs`, the data in
   `trend.rs`): system, behavior, result, Value or Error %, and dates (the
   last 90 days), from the runs' indexes only. A series for each expected
@@ -722,7 +726,13 @@ The release is 0.13.0.
   allowed and logged as `run_data.export`. Tests: `trend.rs` (series,
   limits stepping, CSV) and
   `the_results_subtab_draws_a_result_by_date_and_opens_a_run` in
-  `app.rs`.
+  `app.rs`. For the look: `cargo run --release -p vc-gateway --example
+  record_checks -- <runs dir> [count]` runs `flow_check_ar` on
+  `ar_points` on the simulator at full speed, twenty times by default,
+  with an MFC drifting ±0.8 %, one run delivering 95 %, one passing
+  0.3 sccm, and the tolerance 1.5 % from the middle on, and writes them
+  into the runs folder one a day back from today, as the recorder wrote
+  them with only their dates moved.
 - [ ] **13.13 The Behaviors tab:** settings, windows, results.
 - [ ] **13.14 Documents:** architecture, AGENTS.md (sections "System
   settings" and "Results"), `docs/target-setup.md`.

@@ -182,6 +182,29 @@ impl Trend {
     }
 }
 
+impl Trend {
+    /// Where a run with no value is marked: a little below the lowest
+    /// value and limit of the series shown. From the data, not from the
+    /// plot's bounds, which would grow to take the marks each frame.
+    pub fn floor(&self, series: &[bool], show: Show, limits: &[Staircase]) -> f64 {
+        let ys: Vec<f64> = self
+            .points
+            .iter()
+            .filter(|p| series.get(p.series).copied().unwrap_or(false))
+            .filter_map(|p| p.y(show))
+            .chain(limits.iter().flatten().flatten().map(|p| p[1]))
+            .filter(|y| y.is_finite())
+            .collect();
+        let lo = ys.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if !lo.is_finite() {
+            return 0.0;
+        }
+        let span = if hi > lo { hi - lo } else { lo.abs().max(1.0) };
+        lo - 0.08 * span
+    }
+}
+
 /// `limit` of each of `points` (in time order) as a line held level from
 /// one point to the next and stepping there; a point with none breaks it.
 fn staircase(points: &[&Point], limit: impl Fn(&Point) -> Option<f64>) -> Staircase {
@@ -414,6 +437,20 @@ mod tests {
         assert_eq!(limits.len(), 2);
         assert_eq!(limits[0][0][0], [a, 98.0]);
         assert_eq!(limits[1][0][0], [a, 102.0]);
+    }
+
+    #[test]
+    fn a_run_with_no_value_is_marked_below_the_data_wherever_the_plot_is() {
+        let t = trend(&runs(), "flow");
+        let both = [true, true];
+        let limits = t.limits(&both, Show::Error);
+        // Errors from -0.5 % to +3 %, limits ±3 %: 8 % of the 6 below -3.
+        let floor = t.floor(&both, Show::Error, &limits);
+        assert!((floor - (-3.0 - 0.48)).abs() < 1e-9, "{floor}");
+        // The same every time it is asked: it does not run away.
+        assert_eq!(t.floor(&both, Show::Error, &limits), floor);
+        // Nothing shown: 0.
+        assert_eq!(t.floor(&[false, false], Show::Value, &[]), 0.0);
     }
 
     #[test]

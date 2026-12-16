@@ -2817,6 +2817,7 @@ dependencies = [
 name = "vc-gateway"
 version = "0.12.1"
 dependencies = [
+ "anyhow",
  "argon2",
  "blake2",
  "chrono",

@@ -497,9 +497,11 @@ impl ProcessData {
             .collect();
         let rows = differences(&values);
         let colors = theme.color.chart.series();
+        let (least, most) = bottom_range(ui, theme);
         egui::Panel::bottom("process data differences")
             .resizable(true)
-            .default_size(theme.size.chart_pane)
+            .default_size(theme.size.chart_pane.clamp(least, most))
+            .size_range(least..=most)
             .show(ui, |ui| {
                 ui.label(RichText::new("Values that differ").strong());
                 if rows.is_empty() {
@@ -867,9 +869,11 @@ fn results_cell(ui: &mut Ui, run: &RunSummary, theme: &Theme) {
 /// expected value, error, limit, and verdict or why it has none, and on a
 /// line under it what went into it.
 fn results_table(ui: &mut Ui, results: &[ResultLine], theme: &Theme) {
+    let (least, most) = bottom_range(ui, theme);
     egui::Panel::bottom("process data results")
         .resizable(true)
-        .default_size(theme.size.chart_pane)
+        .default_size(theme.size.chart_pane.clamp(least, most))
+        .size_range(least..=most)
         .show(ui, |ui| {
             ui.label(RichText::new("Results").strong());
             ScrollArea::both()
@@ -937,6 +941,14 @@ fn second_line(ui: &mut Ui, text: &str, theme: &Theme) {
         theme.color.text.secondary,
     );
     response.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, text));
+}
+
+/// How tall a table under a chart may be: from a few rows to what leaves
+/// the chart its least height, `size.chart_pane`, and its time axis.
+pub fn bottom_range(ui: &Ui, theme: &Theme) -> (f32, f32) {
+    let least = theme.size.chart_pane * 0.5;
+    let most = ui.available_height() - theme.size.chart_pane - theme.space.l;
+    (least, most.max(least))
 }
 
 /// A combo box over `values`, with `none` for every one of them.
