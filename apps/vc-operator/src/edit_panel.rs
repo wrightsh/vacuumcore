@@ -11,6 +11,8 @@ use vc_config::{
 };
 use vc_theme::Theme;
 
+mod result_fields;
+
 use crate::editor::{
     self, Content, Draft, WRAPPERS, add_child, has_room, in_handler, kind_label, kinds_for,
     move_to, new_node, new_on_abort, node_at, node_at_mut, parent, remove, shift, state_users,
@@ -29,6 +31,9 @@ pub struct Choices {
     signals: Vec<String>,
     /// Systems with behaviors: name, states, behaviors.
     systems: Vec<(String, Vec<String>, Vec<String>)>,
+    /// The owner's settings as saved (Goal 13, D141): what a number
+    /// can read in place of one written.
+    settings: Vec<Param>,
 }
 
 #[derive(Clone)]
@@ -36,6 +41,7 @@ struct Device {
     name: String,
     kind: DeviceKind,
     commands: Vec<DeviceCommand>,
+    unit: String,
 }
 
 impl Choices {
@@ -48,6 +54,7 @@ impl Choices {
             name,
             kind: d.kind,
             commands: d.commands.clone(),
+            unit: d.unit.clone(),
         };
         let own: Vec<Device> = description
             .devices
@@ -87,7 +94,23 @@ impl Choices {
             readable,
             signals,
             systems,
+            settings: Vec::new(),
         }
+    }
+
+    /// With the owner's settings as saved, which numbers can read.
+    pub fn with_settings(mut self, settings: &[vc_config::ResolvedSetting]) -> Self {
+        self.settings = settings
+            .iter()
+            .map(|s| Param {
+                name: s.name.clone(),
+                label: s.label().to_owned(),
+                kind: s.def.kind.clone(),
+                options: Vec::new(),
+                setting: true,
+            })
+            .collect();
+        self
     }
 
     fn readable(&self, name: &str) -> Option<&Device> {
@@ -109,10 +132,30 @@ struct Param {
     kind: String,
     /// A choice's options: name, then what is shown.
     options: Vec<(String, String)>,
+    /// A setting of the system (Goal 13), not a recipe parameter.
+    setting: bool,
 }
 
-/// The draft's recipe parameters, the run's first.
-fn params_of(behavior: &BehaviorDef) -> Vec<Param> {
+impl Param {
+    /// What a list shows for it.
+    fn shown(&self) -> String {
+        if self.setting {
+            format!("setting {}", self.label)
+        } else {
+            self.label.clone()
+        }
+    }
+}
+
+/// The draft's recipe parameters, the run's first, then the system's
+/// settings.
+fn params_of(behavior: &BehaviorDef, choices: &Choices) -> Vec<Param> {
+    let mut out = recipe_params(behavior);
+    out.extend(choices.settings.iter().cloned());
+    out
+}
+
+fn recipe_params(behavior: &BehaviorDef) -> Vec<Param> {
     let Some(shape) = &behavior.recipe else {
         return Vec::new();
     };
@@ -135,6 +178,7 @@ fn params_of(behavior: &BehaviorDef) -> Vec<Param> {
                     )
                 })
                 .collect(),
+            setting: false,
         })
         .collect()
 }
@@ -315,6 +359,7 @@ fn behavior_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choi
     shape(ui, &draft.content().behavior);
     if !choices.tool {
         log_shape(ui, theme, draft, choices);
+        result_fields::results(ui, draft, choices);
     }
 }
 
@@ -644,6 +689,25 @@ fn title_field(ui: &mut Ui, label: &str, title: &mut Option<String>) {
     }
 }
 
+/// A wait's window (Goal 13, D143): a name for the rows it covers, which
+/// a result reads. Empty means none.
+fn window_field(ui: &mut Ui, window: &mut Option<String>) {
+    let mut text = window.clone().unwrap_or_default();
+    let shown = ui.label("Window");
+    let response = ui
+        .add(
+            TextEdit::singleline(&mut text)
+                .hint_text("none")
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(shown.id)
+        .on_hover_text("Names the rows this wait covers, for a result to read");
+    if response.changed() {
+        let trimmed = text.trim();
+        *window = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+    }
+}
+
 /// The palette and the structural edits on the selected node.
 fn structure(
     ui: &mut Ui,
@@ -811,8 +875,9 @@ fn first_condition(choices: &Choices) -> Option<ConditionDef> {
 /// The selected node's fields, by its kind.
 fn node_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices, path: &NodePath) {
     let states = draft.content().states.clone();
-    let params = params_of(&draft.content().behavior);
+    let params = params_of(&draft.content().behavior, choices);
     let times = of_kind(&params, "time");
+    let handler = in_handler(path);
     draft.edit(|c: &mut Content| {
         let Some(node) = node_at_mut(&mut c.behavior, path) else {
             return;
@@ -843,6 +908,11 @@ fn node_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choices,
                     .labelled_by(label.id);
                 });
                 counting(ui, theme, node, choices, &params);
+                // Not in `on_abort` or `on_hold`, which record no window
+                // (D143).
+                if !handler && !choices.tool {
+                    window_field(ui, &mut node.window);
+                }
             }
             "hold" => {
                 let max = node.max_retries.get_or_insert(1);
@@ -896,10 +966,10 @@ fn number_field<N: egui::emath::Numeric>(
     response
 }
 
-/// A number that can be a recipe parameter (Goal 9): a list of "a
-/// number" and the recipe's parameters of the right type (`params`), and
-/// for a number its field. `name` names the list. A behavior with no
-/// such parameter has the number field alone.
+/// A number that can be a recipe parameter (Goal 9) or a setting of the
+/// system (Goal 13): a list of "a number" and the parameters and settings
+/// of the right type (`params`), and for a number its field. `name` names
+/// the list. With none to offer, the number field alone.
 fn number_or_param<N: egui::emath::Numeric>(
     ui: &mut Ui,
     name: &str,
@@ -911,17 +981,20 @@ fn number_or_param<N: egui::emath::Numeric>(
     if params.is_empty() {
         return match value {
             Number::Value(v) => number_field(ui, v, shape),
-            Number::Param { param } => ui.label(format!("Parameter {param}")),
-            Number::Setting { setting } => ui.label(format!("Setting {setting}")),
+            Number::Param { param } => ui.label(format!("parameter {param}")),
+            Number::Setting { setting } => ui.label(format!("setting {setting}")),
         };
     }
     let shown = match &*value {
         Number::Value(_) => "a number".to_owned(),
         Number::Param { param } => params
             .iter()
-            .find(|p| p.name == *param)
-            .map_or_else(|| param.clone(), |p| p.label.clone()),
-        Number::Setting { setting } => format!("Setting {setting}"),
+            .find(|p| !p.setting && p.name == *param)
+            .map_or_else(|| param.clone(), Param::shown),
+        Number::Setting { setting } => params
+            .iter()
+            .find(|p| p.setting && p.name == *setting)
+            .map_or_else(|| format!("setting {setting}"), Param::shown),
     };
     let list = ComboBox::from_id_salt(name)
         .selected_text(shown)
@@ -931,10 +1004,20 @@ fn number_or_param<N: egui::emath::Numeric>(
                 *value = Number::Value(default);
             }
             for p in params {
-                let on = matches!(&*value, Number::Param { param } if *param == p.name);
-                if ui.selectable_label(on, &p.label).clicked() {
-                    *value = Number::Param {
-                        param: p.name.clone(),
+                let on = match &*value {
+                    Number::Param { param } => !p.setting && *param == p.name,
+                    Number::Setting { setting } => p.setting && *setting == p.name,
+                    Number::Value(_) => false,
+                };
+                if ui.selectable_label(on, p.shown()).clicked() {
+                    *value = if p.setting {
+                        Number::Setting {
+                            setting: p.name.clone(),
+                        }
+                    } else {
+                        Number::Param {
+                            param: p.name.clone(),
+                        }
                     };
                 }
             }

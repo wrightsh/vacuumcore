@@ -605,6 +605,9 @@ pub fn written_text(node: &NodeDef) -> (String, Vec<String>) {
     if let Some(grace) = node.grace_ms {
         lines.push(format!("grace {grace} ms"));
     }
+    if let Some(window) = &node.window {
+        lines.push(format!("window {window}"));
+    }
     if node.kind == "run" {
         lines.push(format!(
             "{}.{}",
