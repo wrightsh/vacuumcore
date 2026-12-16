@@ -708,9 +708,9 @@ The release is 0.13.0.
   `a_checks_results_are_in_the_list_under_the_chart_and_its_windows_shaded`
   in `app.rs`, on a check run whose results the recorder's calculation
   made.
-- [ ] **13.12 The Results subtab.**
+- [x] **13.12 The Results subtab.**
   *Check:* the user looks at twenty flow checks.
-  *Built (2026-12-15), awaiting the user's look:* Datalog's third
+  *Result (2026-12-16):* Datalog's third
   subtab, Results (`apps/vc-operator/src/results_tab.rs`, the data in
   `trend.rs`): system, behavior, result, Value or Error %, and dates (the
   last 90 days), from the runs' indexes only. A series for each expected
