@@ -686,7 +686,24 @@ The release is 0.13.0.
   `app.rs`; on the simulator, a saved `crossover_pressure` of 0.08 is
   where the next `pump_down` stops roughing
   (`crates/vc-gateway/tests/demo_checks.rs`).
-- [ ] **13.11 A run's results and the run list.**
+- [x] **13.11 A run's results and the run list.**
+  *Result (2026-12-15):* Process data's run list gains a Results
+  column: the number of results, and "out of limit" or "no value" in the
+  warning colour, its hover naming which (D148). With one run selected,
+  a Results table under the chart: result, step, value, expected, error,
+  limit, and the verdict or "No value:" with the reason; under each, a
+  line that runs across the table with what went into it (slope over
+  the rows and seconds, volume, the gas's and the sccm's temperatures,
+  what was subtracted), four significant figures. The chart shades each
+  window with a new theme colour, `chart.window`, and names it above
+  the panes as it does a hold (deferred from step 13.4). With several
+  runs, "Values that differ" lists the settings that differ after the
+  recipe's values, marked "(default)" where a run had the default
+  (deferred from step 13.3). Tests: `chart.rs` (windows, result lines,
+  figures, settings among the differences) and
+  `a_checks_results_are_in_the_list_under_the_chart_and_its_windows_shaded`
+  in `app.rs`, on a check run whose results the recorder's calculation
+  made.
 - [ ] **13.12 The Results subtab.**
   *Check:* the user looks at twenty flow checks.
 - [ ] **13.13 The Behaviors tab:** settings, windows, results.

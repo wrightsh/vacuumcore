@@ -3298,6 +3298,189 @@ mod tests {
         (dir, first.unwrap())
     }
 
+    /// A folder with one flow check of today at 11:00 (Goal 13): a leak-up
+    /// before its one step, a fill in it at 107 % of the 100 sccm it
+    /// expects, and the results the recorder calculates from them.
+    fn check_dir(name: &str) -> (PathBuf, String) {
+        use vc_api::process_data::{NO_STEP, Row, RowStatus, with_window};
+        use vc_gateway::run_file::{
+            self, Column, Footer, Header, ResultHeader, SettingHeader, SpecNumber, Started,
+        };
+        let dir =
+            std::env::temp_dir().join(format!("vc-operator-check-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let today = chrono::Local::now().date_naive();
+        let month = dir
+            .join("chamber")
+            .join(today.format("%Y").to_string())
+            .join(today.format("%m").to_string());
+        std::fs::create_dir_all(&month).unwrap();
+        let id = format!("{}-110000-chamber-flow_check_ar", today.format("%Y%m%d"));
+        let result = |name: &str, kind: &str, title: &str, window: u8| ResultHeader {
+            name: name.into(),
+            title: Some(title.into()),
+            kind: kind.into(),
+            variable: "g_baratron.pressure".into(),
+            column: 0,
+            window: ["", "leak", "fill"][usize::from(window)].into(),
+            window_number: window,
+            per_step: window == 2,
+            unit: if kind == "flow" { "sccm" } else { "mTorr/min" }.into(),
+            min: None,
+            max: (kind == "rate").then_some(SpecNumber::Number(10.0)),
+            subtract: (kind == "flow").then(|| "leak_rate".into()),
+            volume: (kind == "flow").then_some(SpecNumber::Number(20.0)),
+            temperature: (kind == "flow").then_some(SpecNumber::Number(20.0)),
+            reference_c: (kind == "flow").then_some(0.0),
+            expected: (kind == "flow").then_some(SpecNumber::Number(100.0)),
+            tolerance_pct: (kind == "flow").then_some(SpecNumber::Number(2.0)),
+        };
+        let header = Header {
+            run: id.clone(),
+            system: "chamber".into(),
+            behavior: "flow_check_ar".into(),
+            behavior_title: Some("Argon flow check".into()),
+            started: Started {
+                local: format!("{today}T11:00:00.000-05:00"),
+                cycle: 1,
+            },
+            user: Some("engineer".into()),
+            level: Some("engineer".into()),
+            tool_run: None,
+            recipe: None,
+            steps: vec!["100 sccm".into()],
+            settings: vec![SettingHeader {
+                name: "volume".into(),
+                title: Some("Chamber volume".into()),
+                value: 20.0,
+                unit: Some("l".into()),
+                default: true,
+            }],
+            windows: vec!["leak".into(), "fill".into()],
+            results: vec![
+                result("leak_rate", "rate", "Leak-up rate", 1),
+                result("flow", "flow", "Flow", 2),
+            ],
+            period_ms: 100,
+            held_period_ms: 1000,
+            cycle_ms: 10,
+            columns: vec![Column {
+                name: "g_baratron.pressure".into(),
+                title: "Manometer pressure".into(),
+                unit: Some("Torr".into()),
+                device: "g_baratron".into(),
+                reading: "pressure".into(),
+            }],
+            encoding: "raw".into(),
+            row_bytes: run_file::row_bytes(1),
+            version: "test".into(),
+        };
+        // 7.5 mTorr/min in the leak-up; 107.3 sccm's rise in the fill.
+        let leak = 7.5e-3 / 60.0;
+        let fill = 100.0 * 760.0 / 60_000.0 * (293.15 / 273.15) / 20.0 * 1.073 + leak;
+        let mut bytes = run_file::header_bytes(&header);
+        let mut stored = Vec::new();
+        for i in 0..150u32 {
+            let t = i * 100;
+            let s = f64::from(t) / 1000.0;
+            let (step, window, p) = match t {
+                t if t < 1000 => (NO_STEP, 0, 1e-5),
+                t if t < 7000 => (NO_STEP, 1, 1e-5 + leak * (s - 1.0)),
+                t if t < 8000 => (0, 0, 1e-3),
+                t if t < 14_000 => (0, 2, 1e-3 + fill * (s - 8.0)),
+                _ => (NO_STEP, 0, 0.5),
+            };
+            let mut row = Row::new(0, vc_api::behavior::BehaviorId(0), 1);
+            row.t_ms = t;
+            row.counted_ms = t;
+            row.step = step;
+            row.status = RowStatus::Running;
+            row.flags = with_window(0, window);
+            row.push(Some(p as f32));
+            run_file::push_row(&mut bytes, &row);
+            stored.push(row);
+        }
+        let rows = run_file::decode_rows(
+            &bytes[run_file::header_bytes(&header).len()..],
+            header.row_bytes,
+        );
+        let footer = Footer {
+            ended: format!("{today}T11:00:15.000-05:00"),
+            outcome: "succeeded".into(),
+            cause: None,
+            retries: 0,
+            rows: stored.len() as u64,
+            lost_rows: 0,
+            duration_ms: 14_900,
+            steps: Vec::new(),
+            results: vc_gateway::results::calculate(&header, &rows, "succeeded", 0),
+        };
+        bytes.extend(run_file::footer_bytes(&footer));
+        std::fs::write(month.join(format!("{id}.vcrun")), bytes).unwrap();
+        let index = format!(
+            "{}\n{}\n",
+            run_file::index_start(&header),
+            run_file::index_end(&footer, &id)
+        );
+        std::fs::write(month.join(run_file::INDEX), index).unwrap();
+        (dir, id)
+    }
+
+    #[test]
+    fn a_checks_results_are_in_the_list_under_the_chart_and_its_windows_shaded() {
+        let (dir, _) = check_dir("results");
+        let mut a = demo_app(vc_config::DEMO_DEVICES);
+        a.gateway
+            .set_recorder(vc_gateway::Recorder::start(&dir).unwrap());
+        let mut h = harness(a);
+        settle(&mut h, all_closed);
+        button(&h, "Datalog").click();
+        steps(&mut h, 2);
+        button(&h, "Process data").click();
+        settle(&mut h, |a| a.datalog.process.runs().len() == 1);
+        // In the list: two results, one out of limit.
+        h.get_by_label("Results");
+        h.get_by_label("2 · out of limit");
+        let today = chrono::Local::now().date_naive();
+        h.get_by_role_and_label(
+            egui::Role::CheckBox,
+            &format!("{today} 11:00:00 Argon flow check"),
+        )
+        .click();
+        settle(&mut h, |a| a.datalog.process.chart_data().is_some());
+        steps(&mut h, 4);
+        let data = h.state().datalog.process.chart_data().unwrap().clone();
+        assert_eq!(
+            data.windows,
+            [
+                (1.0, 7.0, "leak".to_owned()),
+                (8.0, 14.0, "fill".to_owned())
+            ]
+        );
+        // The windows are named over the chart.
+        for name in ["leak", "fill"] {
+            assert!(painted(&h, name), "{name} is not seen");
+        }
+        // Under the chart: each result, its verdict, what went into it.
+        for title in [
+            "Result", "Step", "Value", "Expected", "Error", "Limit", "Verdict",
+        ] {
+            h.get_by_label(title);
+        }
+        h.get_by_label("Leak-up rate");
+        h.get_by_label("7.5 mTorr/min");
+        h.get_by_label("≤ 10 mTorr/min");
+        h.get_by_label("in limit");
+        h.get_by_label("Flow");
+        h.get_by_label("Step 1 · 100 sccm");
+        h.get_by_label("100 sccm");
+        h.get_by_label("± 2 %");
+        h.get_by_label("out of limit");
+        h.get_by_label_contains("slope 1.25e-4 Torr/s over 60 rows");
+        h.get_by_label_contains("volume 20 l · gas at 20 °C, sccm at 0 °C · less leak_rate");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn process_data_charts_a_run_with_a_pane_per_unit() {
         let (dir, _) = descum_dir("chart");
@@ -3452,7 +3635,7 @@ mod tests {
         assert!((descum.start - 14.0).abs() < 1e-6, "{}", descum.start);
 
         // The recipe values that differ, a column per run.
-        h.get_by_label("Recipe values that differ");
+        h.get_by_label("Values that differ");
         for text in [
             "Step 1 · Purge",
             "10",
@@ -3464,12 +3647,12 @@ mod tests {
             h.get_by_label(text);
         }
         assert!(
-            h.query_by_label("The runs' recipes are the same throughout.")
+            h.query_by_label("The runs' recipes and settings are the same throughout.")
                 .is_none()
         );
 
         // The table's top edge can be dragged up: no pane lies over it.
-        let table = h.get_by_label("Recipe values that differ").rect();
+        let table = h.get_by_label("Values that differ").rect();
         let x = table.center().x;
         let mut moved = false;
         for dy in 1..20 {
@@ -3480,7 +3663,7 @@ mod tests {
             steps(&mut h, 1);
             h.drop_at(egui::pos2(x, y - 60.0));
             steps(&mut h, 2);
-            if h.get_by_label("Recipe values that differ").rect().top() < table.top() - 30.0 {
+            if h.get_by_label("Values that differ").rect().top() < table.top() - 30.0 {
                 moved = true;
                 break;
             }

@@ -3,13 +3,15 @@
 //! value is not valid; the steps; the time Held; the retries; and a line
 //! cut down to the minimum and maximum of each pixel column, so an hour
 //! of rows at 10 ms draws as fast as a minute. With several runs: lining
-//! them up by step, and the recipe values that are not the same in all.
+//! them up by step, and the recipe values and settings that are not the
+//! same in all. Goal 13: the windows, and the results as a table reads
+//! them.
 
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
-use vc_api::process_data::{FLAG_ON_HOLD, NO_STEP, RowStatus};
-use vc_gateway::run_file::{RecipeHeader, RunFile};
+use vc_api::process_data::{FLAG_ON_HOLD, NO_STEP, RowStatus, Verdict, window_of};
+use vc_gateway::run_file::{RecipeHeader, ResultRecord, RunFile, SettingHeader};
 
 /// One entry of the log shape as lines to draw.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,6 +79,138 @@ pub struct ChartData {
     pub gaps: usize,
     /// The recipe the run started on, with every value it used.
     pub recipe: Option<RecipeHeader>,
+    /// Spans of seconds a window ran, with its name (Goal 13, D143).
+    pub windows: Vec<(f64, f64, String)>,
+    /// Its system's settings as the run started (Goal 13).
+    pub settings: Vec<SettingHeader>,
+    /// Its results, as the table under the chart reads them (D148).
+    pub results: Vec<ResultLine>,
+}
+
+/// One result of a run, or of a step of it, as the table under the
+/// chart shows it (Goal 13, D148): each a text, `—` where there is none.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResultLine {
+    /// The title, or the name.
+    pub label: String,
+    /// `Step 2 · 50 sccm`, or empty for a result of the run.
+    pub step: String,
+    /// `49.98 sccm`, or `—` with no value.
+    pub value: String,
+    pub expected: String,
+    /// `+0.04 %`.
+    pub error: String,
+    /// `≤ 10 mTorr/min`, `−5 to 15 mTorr/min`, `± 2 %`.
+    pub limit: String,
+    /// `None` with no value: then `reason` says why.
+    pub verdict: Option<Verdict>,
+    pub reason: Option<String>,
+    /// What went into it, on a line of its own.
+    pub inputs: String,
+}
+
+/// A number with at most four significant figures, as a person reads it:
+/// `49.98`, `7.5`, `1.25e-4`.
+pub fn figures(v: f64) -> String {
+    if v == 0.0 || !v.is_finite() {
+        return if v == 0.0 { "0".into() } else { v.to_string() };
+    }
+    let magnitude = v.abs().log10().floor();
+    if !(-3.0..6.0).contains(&magnitude) {
+        let text = format!("{v:.3e}");
+        // `1.250e-4` as `1.25e-4`.
+        return match text.split_once('e') {
+            Some((m, e)) if m.contains('.') => {
+                format!("{}e{e}", m.trim_end_matches('0').trim_end_matches('.'))
+            }
+            _ => text,
+        };
+    }
+    let decimals = (3.0 - magnitude).max(0.0) as usize;
+    let text = format!("{v:.decimals$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        text
+    }
+}
+
+/// The results of `file` as lines of the table, in the footer's order.
+fn result_lines(file: &RunFile) -> Vec<ResultLine> {
+    let h = &file.header;
+    let Some(footer) = &file.footer else {
+        return Vec::new();
+    };
+    let with = |v: f64, unit: &str| format!("{} {unit}", figures(v));
+    footer
+        .results
+        .iter()
+        .map(|r: &ResultRecord| {
+            let spec = h.results.iter().find(|s| s.name == r.name);
+            let label = spec
+                .and_then(|s| s.title.clone())
+                .unwrap_or_else(|| r.name.clone());
+            let step = r
+                .step
+                .map_or(String::new(), |s| match h.steps.get(usize::from(s)) {
+                    Some(name) => format!("Step {} · {name}", u16::from(s) + 1),
+                    None => format!("Step {}", u16::from(s) + 1),
+                });
+            let dash = || "—".to_owned();
+            let limit = match (r.min, r.max, r.tolerance_pct) {
+                (_, _, Some(t)) => format!("± {} %", figures(t)),
+                (Some(lo), Some(hi), _) => format!("{} to {}", figures(lo), with(hi, &r.unit)),
+                (Some(lo), None, _) => format!("≥ {}", with(lo, &r.unit)),
+                (None, Some(hi), _) => format!("≤ {}", with(hi, &r.unit)),
+                (None, None, None) => dash(),
+            };
+            // What went into it.
+            let variable_unit = spec
+                .and_then(|s| h.columns.get(s.column))
+                .and_then(|c| c.unit.clone());
+            let mut inputs = Vec::new();
+            if let (Some(slope), Some(rows), Some(window)) = (r.slope, r.rows, r.window_s) {
+                let per_s = match &variable_unit {
+                    Some(u) => format!("{u}/s"),
+                    None => "/s".into(),
+                };
+                inputs.push(format!(
+                    "slope {} {per_s} over {rows} rows, {} s",
+                    figures(slope),
+                    figures(window)
+                ));
+            }
+            if let Some(v) = r.volume {
+                inputs.push(format!("volume {} l", figures(v)));
+            }
+            if let Some(t) = r.temperature {
+                let reference = r.reference_c.unwrap_or(0.0);
+                inputs.push(format!(
+                    "gas at {} °C, sccm at {} °C",
+                    figures(t),
+                    figures(reference)
+                ));
+            }
+            if let Some(sub) = r.subtracted {
+                let name = spec.and_then(|s| s.subtract.clone()).unwrap_or_default();
+                inputs.push(format!("less {name} {} Torr/s", figures(sub)));
+            }
+            ResultLine {
+                label,
+                step,
+                value: r.value.map_or_else(dash, |v| with(v, &r.unit)),
+                expected: r.expected.map_or_else(dash, |v| with(v, &r.unit)),
+                error: r.error_pct.map_or_else(dash, |e| {
+                    let sign = if e > 0.0 { "+" } else { "" };
+                    format!("{sign}{} %", figures(e))
+                }),
+                limit,
+                verdict: r.verdict,
+                reason: r.reason.clone(),
+                inputs: inputs.join(" · "),
+            }
+        })
+        .collect()
 }
 
 impl ChartData {
@@ -172,6 +306,29 @@ impl ChartData {
         if let Some(from) = held_from {
             held.push((from, end));
         }
+        // Each stretch of rows with a window's number, to the next row.
+        let mut windows: Vec<(f64, f64, String)> = Vec::new();
+        let mut open: Option<(u8, f64)> = None;
+        for row in rows {
+            let t = secs(row.t_ms);
+            let n = window_of(row.flags);
+            match open {
+                Some((m, _)) if m == n => continue,
+                Some((m, from)) => {
+                    let name = h.windows.get(usize::from(m) - 1).cloned();
+                    windows.push((from, t, name.unwrap_or_else(|| format!("Window {m}"))));
+                    open = None;
+                }
+                None => {}
+            }
+            if n != 0 {
+                open = Some((n, t));
+            }
+        }
+        if let Some((m, from)) = open {
+            let name = h.windows.get(usize::from(m) - 1).cloned();
+            windows.push((from, end, name.unwrap_or_else(|| format!("Window {m}"))));
+        }
         ChartData {
             series,
             parts,
@@ -180,6 +337,9 @@ impl ChartData {
             end,
             gaps: gap.iter().filter(|g| **g).count(),
             recipe: h.recipe.clone(),
+            windows,
+            settings: h.settings.clone(),
+            results: result_lines(file),
         }
     }
 }
@@ -364,24 +524,43 @@ pub fn x_of(run: &ChartData, line_up: Option<&LineUp>, t: f64) -> f64 {
     t + line_up.shifts(run).get(k).copied().unwrap_or(0.0)
 }
 
-/// A recipe value that is not the same in every run (D140).
+/// A recipe value or a setting that is not the same in every run (D140,
+/// Goal 13).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Difference {
-    /// `Recipe`, `Run`, or the step: `Step 2 · Descum`.
+    /// `Recipe`, `Run`, the step: `Step 2 · Descum`, or `Setting`.
     pub place: String,
     pub param: String,
     /// One per run, as written; `—` where the run has none.
     pub values: Vec<String>,
 }
 
-/// The recipe values not the same in all of `runs`, each run's recipe
-/// from its header, an asked value as the run used it: by the recipe's
-/// name, the run values, then each step by number. Empty when they are
-/// the same throughout. Steps are matched by number, as on the chart.
-pub fn differences(runs: &[Option<&RecipeHeader>]) -> Vec<Difference> {
+/// The recipe values and settings not the same in all of `runs`, each
+/// run's recipe and settings from its header, an asked value as the run
+/// used it: by the recipe's name, the run values, each step by number,
+/// then the settings. Empty when they are the same throughout. Steps are
+/// matched by number, as on the chart.
+pub fn differences(runs: &[(Option<&RecipeHeader>, &[SettingHeader])]) -> Vec<Difference> {
     // Every value of each run, by (place order, place, param).
     type Key = (usize, String, String);
-    let values: Vec<BTreeMap<Key, String>> = runs.iter().map(|r| recipe_values(*r)).collect();
+    let values: Vec<BTreeMap<Key, String>> = runs
+        .iter()
+        .map(|(recipe, settings)| {
+            let mut v = recipe_values(*recipe);
+            for s in *settings {
+                let mut text = match &s.unit {
+                    Some(unit) => format!("{} {unit}", figures(s.value)),
+                    None => figures(s.value),
+                };
+                if s.default {
+                    text.push_str(" (default)");
+                }
+                let name = s.title.clone().unwrap_or_else(|| s.name.clone());
+                v.insert((usize::MAX, "Setting".into(), name), text);
+            }
+            v
+        })
+        .collect();
     let mut keys: Vec<&Key> = values.iter().flat_map(BTreeMap::keys).collect();
     keys.sort();
     keys.dedup();
@@ -788,9 +967,12 @@ mod tests {
                 {"name": "Descum", "power": 280.0, "time": null}]}),
             json!([{"step": 1, "param": "time", "value": 60, "from": "default"}]),
         );
-        assert!(differences(&[Some(&a), Some(&a)]).is_empty(), "the same");
-        assert!(differences(&[Some(&a), Some(&b)]).len() == 1);
-        let d = &differences(&[Some(&a), Some(&b)])[0];
+        assert!(
+            differences(&[(Some(&a), &[]), (Some(&a), &[])]).is_empty(),
+            "the same"
+        );
+        assert!(differences(&[(Some(&a), &[]), (Some(&b), &[])]).len() == 1);
+        let d = &differences(&[(Some(&a), &[]), (Some(&b), &[])])[0];
         assert_eq!(
             (d.place.as_str(), d.param.as_str(), d.values.clone()),
             ("Step 2 · Descum", "power", vec!["300".into(), "280".into()])
@@ -801,7 +983,7 @@ mod tests {
             a.values.clone(),
             json!([{"step": 1, "param": "time", "value": 90, "from": "operator"}]),
         );
-        let d = differences(&[Some(&a), Some(&c), None]);
+        let d = differences(&[(Some(&a), &[]), (Some(&c), &[]), (None, &[])]);
         let rows: Vec<(&str, &str, Vec<&str>)> = d
             .iter()
             .map(|d| {
@@ -823,6 +1005,224 @@ mod tests {
                 ("Step 2 · Descum", "time", vec!["60", "90", "—"]),
             ]
         );
+    }
+
+    #[test]
+    fn a_number_keeps_four_figures() {
+        assert_eq!(figures(49.982_13), "49.98");
+        assert_eq!(figures(7.5), "7.5");
+        assert_eq!(figures(150.0), "150");
+        assert_eq!(figures(1.25e-4), "1.25e-4");
+        assert_eq!(figures(-0.0412), "-0.0412");
+        assert_eq!(figures(0.0), "0");
+    }
+
+    /// A flow check of two steps: a leak-up for the run, then in each
+    /// step a fill; the footer's results as the recorder wrote them.
+    fn checked() -> RunFile {
+        use vc_api::process_data::with_window;
+        use vc_gateway::run_file::{Footer, ResultHeader};
+        let mut h = header(&[("g_baratron.pressure", Some("Torr"), "pressure")]);
+        h.windows = vec!["leak".into(), "fill".into()];
+        let spec = |name: &str, kind: &str, window: u8, unit: &str| ResultHeader {
+            name: name.into(),
+            title: (name == "flow").then(|| "Flow".into()),
+            kind: kind.into(),
+            variable: "g_baratron.pressure".into(),
+            column: 0,
+            window: h.windows[usize::from(window) - 1].clone(),
+            window_number: window,
+            per_step: window == 2,
+            unit: unit.into(),
+            min: None,
+            max: None,
+            subtract: (kind == "flow").then(|| "leak_rate".into()),
+            volume: None,
+            temperature: None,
+            reference_c: None,
+            expected: None,
+            tolerance_pct: None,
+        };
+        h.results = vec![
+            spec("leak_rate", "rate", 1, "mTorr/min"),
+            spec("flow", "flow", 2, "sccm"),
+        ];
+        h.settings = vec![SettingHeader {
+            name: "volume".into(),
+            title: Some("Chamber volume".into()),
+            value: 20.0,
+            unit: Some("l".into()),
+            default: true,
+        }];
+        let mut rows = Vec::new();
+        let mut add = |from: u32, to: u32, step: u8, window: u8| {
+            for t in (from..to).step_by(100) {
+                let mut r = row(t, step, RowStatus::Running, 0, &[0.1]);
+                r.flags = with_window(0, window);
+                rows.push(r);
+            }
+        };
+        add(0, 1000, NO_STEP, 0);
+        add(1000, 3000, NO_STEP, 1);
+        add(3000, 3500, 0, 0);
+        add(3500, 4500, 0, 2);
+        add(4500, 5000, 1, 0);
+        add(5000, 6000, 1, 2);
+        add(6000, 6200, NO_STEP, 0);
+        let record = |name: &str, step: Option<u8>| ResultRecord {
+            name: name.into(),
+            step,
+            unit: if name == "flow" { "sccm" } else { "mTorr/min" }.into(),
+            ..ResultRecord::default()
+        };
+        let results = vec![
+            ResultRecord {
+                value: Some(7.512),
+                max: Some(10.0),
+                verdict: Some(Verdict::InLimit),
+                slope: Some(1.252e-4),
+                rows: Some(20),
+                window_s: Some(1.9),
+                ..record("leak_rate", None)
+            },
+            ResultRecord {
+                value: Some(49.982_13),
+                expected: Some(50.0),
+                error_pct: Some(-0.0357),
+                tolerance_pct: Some(2.0),
+                verdict: Some(Verdict::InLimit),
+                volume: Some(20.0),
+                temperature: Some(20.0),
+                reference_c: Some(0.0),
+                subtracted: Some(1.252e-4),
+                ..record("flow", Some(0))
+            },
+            ResultRecord {
+                reason: Some("rows were lost inside the window".into()),
+                expected: Some(100.0),
+                tolerance_pct: Some(2.0),
+                ..record("flow", Some(1))
+            },
+        ];
+        RunFile {
+            header: h,
+            rows,
+            footer: Some(Footer {
+                ended: "x".into(),
+                outcome: "succeeded".into(),
+                cause: None,
+                retries: 0,
+                rows: 62,
+                lost_rows: 0,
+                duration_ms: 6100,
+                steps: Vec::new(),
+                results,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_runs_windows_are_spans_with_their_names() {
+        let d = ChartData::from_file(&checked());
+        let spans: Vec<(f64, f64, &str)> = d
+            .windows
+            .iter()
+            .map(|(a, b, n)| (*a, *b, n.as_str()))
+            .collect();
+        assert_eq!(
+            spans,
+            [(1.0, 3.0, "leak"), (3.5, 4.5, "fill"), (5.0, 6.0, "fill")]
+        );
+        // A file of 0.12 has none.
+        assert!(ChartData::from_file(&run()).windows.is_empty());
+    }
+
+    #[test]
+    fn each_result_is_a_line_with_what_went_into_it() {
+        let d = ChartData::from_file(&checked());
+        let shown: Vec<_> = d
+            .results
+            .iter()
+            .map(|r| {
+                (
+                    r.label.as_str(),
+                    r.step.as_str(),
+                    r.value.as_str(),
+                    r.expected.as_str(),
+                    r.error.as_str(),
+                    r.limit.as_str(),
+                    r.verdict,
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "leak_rate",
+                    "",
+                    "7.512 mTorr/min",
+                    "—",
+                    "—",
+                    "≤ 10 mTorr/min",
+                    Some(Verdict::InLimit)
+                ),
+                (
+                    "Flow",
+                    "Step 1 · Purge",
+                    "49.98 sccm",
+                    "50 sccm",
+                    "-0.0357 %",
+                    "± 2 %",
+                    Some(Verdict::InLimit)
+                ),
+                (
+                    "Flow",
+                    "Step 2 · Descum",
+                    "—",
+                    "100 sccm",
+                    "—",
+                    "± 2 %",
+                    None
+                ),
+            ]
+        );
+        assert_eq!(
+            d.results[0].inputs,
+            "slope 1.252e-4 Torr/s over 20 rows, 1.9 s"
+        );
+        assert_eq!(
+            d.results[1].inputs,
+            "volume 20 l · gas at 20 °C, sccm at 0 °C · less leak_rate 1.252e-4 Torr/s"
+        );
+        assert_eq!(
+            d.results[2].reason.as_deref(),
+            Some("rows were lost inside the window")
+        );
+        assert!(ChartData::from_file(&run()).results.is_empty());
+    }
+
+    #[test]
+    fn a_setting_that_differs_is_listed_after_the_recipe() {
+        let one = checked().header.settings;
+        let mut other = one.clone();
+        other[0].value = 22.5;
+        other[0].default = false;
+        let d = differences(&[(None, &one), (None, &other)]);
+        assert_eq!(d.len(), 1);
+        assert_eq!(
+            (
+                d[0].place.as_str(),
+                d[0].param.as_str(),
+                d[0].values.clone()
+            ),
+            (
+                "Setting",
+                "Chamber volume",
+                vec!["20 l (default)".into(), "22.5 l".into()]
+            )
+        );
+        assert!(differences(&[(None, &one), (None, &one)]).is_empty());
     }
 
     #[test]

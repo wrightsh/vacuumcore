@@ -371,6 +371,15 @@ impl ChartView {
                     .collect()
             })
             .unwrap_or_default();
+        // With one run, each window a result reads (Goal 13).
+        let windows: Vec<(f64, f64)> = one
+            .map(|run| {
+                run.windows
+                    .iter()
+                    .map(|(a, b, _)| (x_of(run, line_up, *a), x_of(run, line_up, *b)))
+                    .collect()
+            })
+            .unwrap_or_default();
         let retries: Vec<f64> = one
             .map(|run| {
                 run.retries
@@ -500,6 +509,13 @@ impl ChartView {
                             p.span(
                                 Span::new("", *a..=*b)
                                     .fill(theme.color.chart.held)
+                                    .border_width(0.0),
+                            );
+                        }
+                        for (a, b) in &windows {
+                            p.span(
+                                Span::new("", *a..=*b)
+                                    .fill(theme.color.chart.window)
                                     .border_width(0.0),
                             );
                         }
@@ -817,8 +833,8 @@ impl ChartView {
 
 /// What is named above the chart, in X order, with the colour of its
 /// text: lined up, each named part of the line-up; else, with one run,
-/// its named steps; with one run, the start of each time Held and each
-/// retry.
+/// its named steps; with one run, the start of each time Held, each
+/// window, and each retry.
 fn marks(
     line_up: Option<&LineUp>,
     one: Option<&ChartData>,
@@ -845,6 +861,11 @@ fn marks(
             run.held
                 .iter()
                 .map(|(a, _)| (x_of(run, line_up, *a), "Held".to_owned(), text)),
+        );
+        marks.extend(
+            run.windows
+                .iter()
+                .map(|(a, _, name)| (x_of(run, line_up, *a), name.clone(), text)),
         );
         marks.extend(run.retries.iter().map(|(t, n)| {
             (
@@ -1020,6 +1041,9 @@ mod tests {
                 end: 1.0,
                 gaps: 0,
                 recipe: None,
+                windows: Vec::new(),
+                settings: Vec::new(),
+                results: Vec::new(),
             }),
         }
     }
