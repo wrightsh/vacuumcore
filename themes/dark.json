@@ -113,7 +113,9 @@
       "series_11": "#8fb3ff",
       "series_12": "#d0d4d9",
       "held": "#e8c5472e",
-      "window": "#4e9cf526"
+      "window": "#4e9cf526",
+      "limit": "#e8c547",
+      "out_of_limit": "#ef6b6b"
     }
   },
   "space": {

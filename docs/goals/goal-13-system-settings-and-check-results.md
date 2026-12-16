@@ -706,6 +706,23 @@ The release is 0.13.0.
   made.
 - [ ] **13.12 The Results subtab.**
   *Check:* the user looks at twenty flow checks.
+  *Built (2026-12-15), awaiting the user's look:* Datalog's third
+  subtab, Results (`apps/vc-operator/src/results_tab.rs`, the data in
+  `trend.rs`): system, behavior, result, Value or Error %, and dates (the
+  last 90 days), from the runs' indexes only. A series for each expected
+  value, else each step, else one for the run, each with a box to hide
+  it. Points in the series colours, a point out of limit a diamond in
+  the new `chart.out_of_limit`; the limits as dashed staircases in the
+  new `chart.limit`, stepping where a run recorded another (a value's
+  min and max or expected ± tolerance, an error's ± tolerance); a run
+  with no value a cross on the axis. Under the chart a table, newest
+  first; a click on a point or a row's date chooses it, ringed on the
+  chart. Open run shows it in Process data, the dates widened to take
+  it. Export writes the table as CSV through `Gateway::export_table`,
+  allowed and logged as `run_data.export`. Tests: `trend.rs` (series,
+  limits stepping, CSV) and
+  `the_results_subtab_draws_a_result_by_date_and_opens_a_run` in
+  `app.rs`.
 - [ ] **13.13 The Behaviors tab:** settings, windows, results.
 - [ ] **13.14 Documents:** architecture, AGENTS.md (sections "System
   settings" and "Results"), `docs/target-setup.md`.

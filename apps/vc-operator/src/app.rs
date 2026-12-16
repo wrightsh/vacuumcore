@@ -154,6 +154,12 @@ enum DialogPurpose {
     ExportRuns {
         ids: Vec<String>,
     },
+    /// The folder to export the Results subtab's table to: its file's
+    /// name and text.
+    ExportResults {
+        name: String,
+        text: String,
+    },
 }
 
 pub struct OperatorApp {
@@ -455,6 +461,19 @@ impl OperatorApp {
                         let _ = tx.send(path);
                     })
             }
+            DialogPurpose::ExportResults { .. } => {
+                let mut folder = rfd::AsyncFileDialog::new().set_title("Export the results to");
+                if let Some(dir) = &self.datalog.results.export_folder {
+                    folder = folder.set_directory(dir);
+                }
+                let picked = folder.pick_folder();
+                std::thread::Builder::new()
+                    .name("vc-file-dialog".into())
+                    .spawn(move || {
+                        let path = pollster::block_on(picked).map(|f| f.path().to_path_buf());
+                        let _ = tx.send(path);
+                    })
+            }
             DialogPurpose::ExportRuns { .. } => {
                 let mut folder = rfd::AsyncFileDialog::new().set_title("Export runs to");
                 if let Some(dir) = &self.datalog.process.export_folder {
@@ -506,6 +525,9 @@ impl OperatorApp {
                 DialogPurpose::Import => self.import_theme(&path),
                 DialogPurpose::Export { id, form } => self.export_theme(&id, form, &path),
                 DialogPurpose::ExportRuns { ids } => self.export_runs(&ids, &path),
+                DialogPurpose::ExportResults { name, text } => {
+                    self.export_results(&name, &text, &path);
+                }
             },
         }
     }
@@ -550,6 +572,27 @@ impl OperatorApp {
         self.datalog.process.export_folder = Some(folder.to_path_buf());
     }
 
+    /// Write the Results subtab's table, `text`, as `name` into `folder`,
+    /// logged as `run_data.export` (Goal 13, D149).
+    pub fn export_results(&mut self, name: &str, text: &str, folder: &Path) {
+        let result = self.gateway.export_table(
+            &self.session,
+            Some(vc_gateway::Tab::Datalog),
+            name,
+            text,
+            folder,
+        );
+        let outcome = match result {
+            Ok(path) => Ok(format!("Exported to {}", path.display())),
+            Err(e) => Err(format!("Not exported: {e}")),
+        };
+        self.notice = Some(match &outcome {
+            Ok(text) | Err(text) => text.clone(),
+        });
+        self.datalog.results.exported = Some(outcome);
+        self.datalog.results.export_folder = Some(folder.to_path_buf());
+    }
+
     /// How many devices are in Alarms.
     pub fn alarms(&self) -> usize {
         crate::alarms::count(&self.snapshot)
@@ -560,6 +603,9 @@ impl OperatorApp {
         // Export clicked in Process data last frame: ask where to.
         if let Some(ids) = self.datalog.process.export_asked.take() {
             self.open_dialog(DialogPurpose::ExportRuns { ids });
+        }
+        if let Some((name, text)) = self.datalog.results.export_asked.take() {
+            self.open_dialog(DialogPurpose::ExportResults { name, text });
         }
         self.poll_dialog();
         if self.applied != self.themes.generation() {
@@ -3302,6 +3348,13 @@ mod tests {
     /// before its one step, a fill in it at 107 % of the 100 sccm it
     /// expects, and the results the recorder calculates from them.
     fn check_dir(name: &str) -> (PathBuf, String) {
+        let (dir, ids) = check_runs(name, &[(0, 1.073, "succeeded")]);
+        (dir, ids[0].clone())
+    }
+
+    /// A folder of flow checks, each `(days ago, flow over expected,
+    /// outcome)`, at 11:00: as [`check_dir`]'s.
+    fn check_runs(name: &str, runs: &[(u64, f64, &str)]) -> (PathBuf, Vec<String>) {
         use vc_api::process_data::{NO_STEP, Row, RowStatus, with_window};
         use vc_gateway::run_file::{
             self, Column, Footer, Header, ResultHeader, SettingHeader, SpecNumber, Started,
@@ -3309,121 +3362,214 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("vc-operator-check-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let today = chrono::Local::now().date_naive();
-        let month = dir
-            .join("chamber")
-            .join(today.format("%Y").to_string())
-            .join(today.format("%m").to_string());
-        std::fs::create_dir_all(&month).unwrap();
-        let id = format!("{}-110000-chamber-flow_check_ar", today.format("%Y%m%d"));
-        let result = |name: &str, kind: &str, title: &str, window: u8| ResultHeader {
-            name: name.into(),
-            title: Some(title.into()),
-            kind: kind.into(),
-            variable: "g_baratron.pressure".into(),
-            column: 0,
-            window: ["", "leak", "fill"][usize::from(window)].into(),
-            window_number: window,
-            per_step: window == 2,
-            unit: if kind == "flow" { "sccm" } else { "mTorr/min" }.into(),
-            min: None,
-            max: (kind == "rate").then_some(SpecNumber::Number(10.0)),
-            subtract: (kind == "flow").then(|| "leak_rate".into()),
-            volume: (kind == "flow").then_some(SpecNumber::Number(20.0)),
-            temperature: (kind == "flow").then_some(SpecNumber::Number(20.0)),
-            reference_c: (kind == "flow").then_some(0.0),
-            expected: (kind == "flow").then_some(SpecNumber::Number(100.0)),
-            tolerance_pct: (kind == "flow").then_some(SpecNumber::Number(2.0)),
-        };
-        let header = Header {
-            run: id.clone(),
-            system: "chamber".into(),
-            behavior: "flow_check_ar".into(),
-            behavior_title: Some("Argon flow check".into()),
-            started: Started {
-                local: format!("{today}T11:00:00.000-05:00"),
-                cycle: 1,
-            },
-            user: Some("engineer".into()),
-            level: Some("engineer".into()),
-            tool_run: None,
-            recipe: None,
-            steps: vec!["100 sccm".into()],
-            settings: vec![SettingHeader {
-                name: "volume".into(),
-                title: Some("Chamber volume".into()),
-                value: 20.0,
-                unit: Some("l".into()),
-                default: true,
-            }],
-            windows: vec!["leak".into(), "fill".into()],
-            results: vec![
-                result("leak_rate", "rate", "Leak-up rate", 1),
-                result("flow", "flow", "Flow", 2),
-            ],
-            period_ms: 100,
-            held_period_ms: 1000,
-            cycle_ms: 10,
-            columns: vec![Column {
-                name: "g_baratron.pressure".into(),
-                title: "Manometer pressure".into(),
-                unit: Some("Torr".into()),
-                device: "g_baratron".into(),
-                reading: "pressure".into(),
-            }],
-            encoding: "raw".into(),
-            row_bytes: run_file::row_bytes(1),
-            version: "test".into(),
-        };
-        // 7.5 mTorr/min in the leak-up; 107.3 sccm's rise in the fill.
-        let leak = 7.5e-3 / 60.0;
-        let fill = 100.0 * 760.0 / 60_000.0 * (293.15 / 273.15) / 20.0 * 1.073 + leak;
-        let mut bytes = run_file::header_bytes(&header);
-        let mut stored = Vec::new();
-        for i in 0..150u32 {
-            let t = i * 100;
-            let s = f64::from(t) / 1000.0;
-            let (step, window, p) = match t {
-                t if t < 1000 => (NO_STEP, 0, 1e-5),
-                t if t < 7000 => (NO_STEP, 1, 1e-5 + leak * (s - 1.0)),
-                t if t < 8000 => (0, 0, 1e-3),
-                t if t < 14_000 => (0, 2, 1e-3 + fill * (s - 8.0)),
-                _ => (NO_STEP, 0, 0.5),
+        let mut ids = Vec::new();
+        for (ago, factor, outcome) in runs.iter().copied() {
+            let today = chrono::Local::now()
+                .date_naive()
+                .checked_sub_days(chrono::Days::new(ago))
+                .unwrap();
+            let month = dir
+                .join("chamber")
+                .join(today.format("%Y").to_string())
+                .join(today.format("%m").to_string());
+            std::fs::create_dir_all(&month).unwrap();
+            let id = format!("{}-110000-chamber-flow_check_ar", today.format("%Y%m%d"));
+            ids.push(id.clone());
+            let result = |name: &str, kind: &str, title: &str, window: u8| ResultHeader {
+                name: name.into(),
+                title: Some(title.into()),
+                kind: kind.into(),
+                variable: "g_baratron.pressure".into(),
+                column: 0,
+                window: ["", "leak", "fill"][usize::from(window)].into(),
+                window_number: window,
+                per_step: window == 2,
+                unit: if kind == "flow" { "sccm" } else { "mTorr/min" }.into(),
+                min: None,
+                max: (kind == "rate").then_some(SpecNumber::Number(10.0)),
+                subtract: (kind == "flow").then(|| "leak_rate".into()),
+                volume: (kind == "flow").then_some(SpecNumber::Number(20.0)),
+                temperature: (kind == "flow").then_some(SpecNumber::Number(20.0)),
+                reference_c: (kind == "flow").then_some(0.0),
+                expected: (kind == "flow").then_some(SpecNumber::Number(100.0)),
+                tolerance_pct: (kind == "flow").then_some(SpecNumber::Number(2.0)),
             };
-            let mut row = Row::new(0, vc_api::behavior::BehaviorId(0), 1);
-            row.t_ms = t;
-            row.counted_ms = t;
-            row.step = step;
-            row.status = RowStatus::Running;
-            row.flags = with_window(0, window);
-            row.push(Some(p as f32));
-            run_file::push_row(&mut bytes, &row);
-            stored.push(row);
+            let header = Header {
+                run: id.clone(),
+                system: "chamber".into(),
+                behavior: "flow_check_ar".into(),
+                behavior_title: Some("Argon flow check".into()),
+                started: Started {
+                    local: format!("{today}T11:00:00.000-05:00"),
+                    cycle: 1,
+                },
+                user: Some("engineer".into()),
+                level: Some("engineer".into()),
+                tool_run: None,
+                recipe: None,
+                steps: vec!["100 sccm".into()],
+                settings: vec![SettingHeader {
+                    name: "volume".into(),
+                    title: Some("Chamber volume".into()),
+                    value: 20.0,
+                    unit: Some("l".into()),
+                    default: true,
+                }],
+                windows: vec!["leak".into(), "fill".into()],
+                results: vec![
+                    result("leak_rate", "rate", "Leak-up rate", 1),
+                    result("flow", "flow", "Flow", 2),
+                ],
+                period_ms: 100,
+                held_period_ms: 1000,
+                cycle_ms: 10,
+                columns: vec![Column {
+                    name: "g_baratron.pressure".into(),
+                    title: "Manometer pressure".into(),
+                    unit: Some("Torr".into()),
+                    device: "g_baratron".into(),
+                    reading: "pressure".into(),
+                }],
+                encoding: "raw".into(),
+                row_bytes: run_file::row_bytes(1),
+                version: "test".into(),
+            };
+            // 7.5 mTorr/min in the leak-up; 107.3 sccm's rise in the fill.
+            let leak = 7.5e-3 / 60.0;
+            let fill = 100.0 * 760.0 / 60_000.0 * (293.15 / 273.15) / 20.0 * factor + leak;
+            let mut bytes = run_file::header_bytes(&header);
+            let mut stored = Vec::new();
+            for i in 0..150u32 {
+                let t = i * 100;
+                let s = f64::from(t) / 1000.0;
+                let (step, window, p) = match t {
+                    t if t < 1000 => (NO_STEP, 0, 1e-5),
+                    t if t < 7000 => (NO_STEP, 1, 1e-5 + leak * (s - 1.0)),
+                    t if t < 8000 => (0, 0, 1e-3),
+                    t if t < 14_000 => (0, 2, 1e-3 + fill * (s - 8.0)),
+                    _ => (NO_STEP, 0, 0.5),
+                };
+                let mut row = Row::new(0, vc_api::behavior::BehaviorId(0), 1);
+                row.t_ms = t;
+                row.counted_ms = t;
+                row.step = step;
+                row.status = RowStatus::Running;
+                row.flags = with_window(0, window);
+                row.push(Some(p as f32));
+                run_file::push_row(&mut bytes, &row);
+                stored.push(row);
+            }
+            let rows = run_file::decode_rows(
+                &bytes[run_file::header_bytes(&header).len()..],
+                header.row_bytes,
+            );
+            let footer = Footer {
+                ended: format!("{today}T11:00:15.000-05:00"),
+                outcome: outcome.into(),
+                cause: None,
+                retries: 0,
+                rows: stored.len() as u64,
+                lost_rows: 0,
+                duration_ms: 14_900,
+                steps: Vec::new(),
+                results: vc_gateway::results::calculate(&header, &rows, outcome, 0),
+            };
+            bytes.extend(run_file::footer_bytes(&footer));
+            std::fs::write(month.join(format!("{id}.vcrun")), bytes).unwrap();
+            let mut index =
+                std::fs::read_to_string(month.join(run_file::INDEX)).unwrap_or_default();
+            index.push_str(&format!(
+                "{}\n{}\n",
+                run_file::index_start(&header),
+                run_file::index_end(&footer, &id)
+            ));
+            std::fs::write(month.join(run_file::INDEX), index).unwrap();
         }
-        let rows = run_file::decode_rows(
-            &bytes[run_file::header_bytes(&header).len()..],
-            header.row_bytes,
+        (dir, ids)
+    }
+
+    #[test]
+    fn the_results_subtab_draws_a_result_by_date_and_opens_a_run() {
+        // Two days ago in limit, yesterday 7 % over, today failed.
+        let (dir, ids) = check_runs(
+            "trend",
+            &[
+                (2, 1.0, "succeeded"),
+                (1, 1.073, "succeeded"),
+                (0, 1.0, "failed"),
+            ],
         );
-        let footer = Footer {
-            ended: format!("{today}T11:00:15.000-05:00"),
-            outcome: "succeeded".into(),
-            cause: None,
-            retries: 0,
-            rows: stored.len() as u64,
-            lost_rows: 0,
-            duration_ms: 14_900,
-            steps: Vec::new(),
-            results: vc_gateway::results::calculate(&header, &rows, "succeeded", 0),
-        };
-        bytes.extend(run_file::footer_bytes(&footer));
-        std::fs::write(month.join(format!("{id}.vcrun")), bytes).unwrap();
-        let index = format!(
-            "{}\n{}\n",
-            run_file::index_start(&header),
-            run_file::index_end(&footer, &id)
+        let mut a = demo_app(vc_config::DEMO_DEVICES);
+        a.gateway
+            .set_recorder(vc_gateway::Recorder::start(&dir).unwrap());
+        a.log_in(Session::login(vc_api::Level::Operator));
+        let mut h = harness(a);
+        settle(&mut h, all_closed);
+        button(&h, "Datalog").click();
+        steps(&mut h, 2);
+        button(&h, "Results").click();
+        steps(&mut h, 3);
+        // The demo's checks are the choices; the argon check's flow.
+        {
+            let r = &mut h.state_mut().datalog.results;
+            r.behavior = Some("flow_check_ar".into());
+            r.result = Some("flow".into());
+        }
+        settle(&mut h, |a| a.datalog.results.trend().points.len() == 3);
+        steps(&mut h, 3);
+        let trend = h.state().datalog.results.trend();
+        assert_eq!(trend.series, ["100 sccm"]);
+        h.get_by_label("Chart of sccm by date");
+        // The table, newest first: the failed run, then 7 % over.
+        for title in [
+            "Date", "Recipe", "Step", "Series", "Value", "Expected", "Error", "Verdict",
+        ] {
+            h.get_by_role_and_label(egui::Role::Label, title);
+        }
+        h.get_by_label("No value: the run ended failed");
+        h.get_by_label("out of limit");
+        h.get_by_label("in limit");
+        h.get_by_label_contains("+7.3");
+
+        // The error instead of the value.
+        h.state_mut().datalog.results.show = crate::trend::Show::Error;
+        steps(&mut h, 3);
+        h.get_by_label("Chart of error, % by date");
+
+        // A row chosen, then opened in Process data.
+        assert!(is_disabled(&button(&h, "Open run")));
+        let yesterday = chrono::Local::now()
+            .date_naive()
+            .checked_sub_days(chrono::Days::new(1))
+            .unwrap();
+        h.get_by_label(&format!("{yesterday} 11:00:00")).click();
+        steps(&mut h, 3);
+        assert_eq!(
+            h.state().datalog.results.selected,
+            Some((ids[1].clone(), Some(0)))
         );
-        std::fs::write(month.join(run_file::INDEX), index).unwrap();
-        (dir, id)
+        button(&h, "Open run").click();
+        steps(&mut h, 3);
+        assert_eq!(
+            h.state().datalog.subtab,
+            crate::datalog::Subtab::ProcessData
+        );
+        assert!(h.state().datalog.process.is_selected(&ids[1]));
+
+        // Export the table, logged as run_data.export.
+        let out = dir.join("exported");
+        let text = crate::trend::csv(&trend, &|p| format!("{:?}", p.step));
+        h.state_mut().export_results("table.csv", &text, &out);
+        assert_eq!(
+            std::fs::read_to_string(out.join("table.csv")).unwrap(),
+            text
+        );
+        let logged = h.state().gateway.entries().iter().any(|e| {
+            let line: serde_json::Value = serde_json::from_str(&e.to_json()).unwrap();
+            line["command"] == "run_data.export" && line["target"] == "table.csv"
+        });
+        assert!(logged);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3439,7 +3585,7 @@ mod tests {
         button(&h, "Process data").click();
         settle(&mut h, |a| a.datalog.process.runs().len() == 1);
         // In the list: two results, one out of limit.
-        h.get_by_label("Results");
+        h.get_by_role_and_label(egui::Role::Label, "Results");
         h.get_by_label("2 · out of limit");
         let today = chrono::Local::now().date_naive();
         h.get_by_role_and_label(
