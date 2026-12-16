@@ -2441,7 +2441,9 @@ closes the gas valve, and leaves the chamber isolated in
 the tree is not toward rest. The simulator's chamber gains a linear
 gauge output and a gas temperature, 20 °C, and its gas line two
 simulator-only faults, `delivers_pct` and `passing_sccm`, so an MFC's
-error and gas letting by can be shown (2026-12-15).
+error and gas letting by can be shown (2026-12-15). The leak-up and the
+hold default to 10 s each, not 60 and 30 s, so a check takes minutes
+(the user's choice, 2026-12-15).
 
 ## Open
 

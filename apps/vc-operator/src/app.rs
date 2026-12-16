@@ -4056,7 +4056,7 @@ mod tests {
             button(&h, "Revert").click();
             steps(&mut h, 3);
             assert!(is_disabled(&button(&h, "Revert")));
-            assert_eq!(chamber_setting(&h, "hold_time"), (30.0, false));
+            assert_eq!(chamber_setting(&h, "hold_time"), (10.0, false));
 
             // An empty field saves the default again.
             type_setting(&mut h, "Crossover pressure", "");
