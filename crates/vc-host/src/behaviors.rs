@@ -254,7 +254,7 @@ mod tests {
         let missing = std::env::temp_dir().join("vc-behaviors-no-such-directory");
         let (all, notes) = load_behaviors_from(&missing, &devices, &bus, &DEMO_BEHAVIORS).unwrap();
         assert!(notes.is_empty());
-        assert_eq!(all.owner("chamber").unwrap().behaviors.len(), 5);
+        assert_eq!(all.owner("chamber").unwrap().behaviors.len(), 8);
         assert_eq!(all.owner("tool").unwrap().behaviors.len(), 3);
 
         assert_eq!(all.owner("loadlock").unwrap().behaviors.len(), 2);
@@ -269,7 +269,7 @@ mod tests {
     fn a_file_in_the_directory_replaces_the_built_in_one_for_its_owner() {
         let (bus, devices) = demo();
         let dir = dir("replace");
-        // The demo's chamber, with a fifth behavior.
+        // The demo's chamber, with a behavior more.
         let text = DEMO_BEHAVIORS[1].1.replacen(
             "\"behaviors\": [",
             "\"behaviors\": [ { \"name\": \"purge\", \"root\": { \"kind\": \"success\" } },",
@@ -291,7 +291,10 @@ mod tests {
                 "vent",
                 "argon_oxygen",
                 "gas_off",
-                "process"
+                "process",
+                "leak_check",
+                "flow_check_ar",
+                "flow_check_o2"
             ]
         );
         assert_eq!(

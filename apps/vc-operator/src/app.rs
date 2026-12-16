@@ -4073,7 +4073,7 @@ mod tests {
             h.get_by_label("argon_oxygen Idle");
             h.get_by_label("gas_off Idle");
             h.get_by_label("pump_down tree");
-            h.get_by_label("Wait for 0.05 Torr wait_until idle");
+            h.get_by_label("Wait for the crossover pressure wait_until idle");
             assert!(!is_disabled(&button(&h, "Behavior mode")));
             // Another behavior of the list is drawn when clicked.
             h.get_by_label("vent Idle").click();
@@ -4125,7 +4125,7 @@ mod tests {
         assert!(is_disabled(&button(&h, "Retry")));
         // The nodes before it have succeeded; it runs; the last waits.
         h.get_by_label("Open roughing valve command success");
-        h.get_by_label("Wait for 0.05 Torr wait_until success");
+        h.get_by_label("Wait for the crossover pressure wait_until success");
         h.get_by_label("Open foreline valve command success");
         h.get_by_label("Open gate valve command idle");
         h.get_by_label("Set state high_vacuum set_state idle");
@@ -4574,7 +4574,8 @@ mod tests {
         steps(&mut h, 3);
         h.get_by_label(
             "vented, pumping_down, high_vacuum, venting, gas_starting, gas_flowing, \
-             gas_stopping, gas_off, processing, process_aborted, baking",
+             gas_stopping, gas_off, processing, process_aborted, leak_checking, \
+             flow_checking, check_aborted, baking",
         );
         button(&h, "Save").click();
         steps(&mut h, 4);
@@ -4749,9 +4750,10 @@ mod tests {
             .1;
         let mut file: serde_json::Value = serde_json::from_str(chamber).unwrap();
         let process: serde_json::Value = serde_json::from_str(PROCESS).unwrap();
-        // In place of the demo's own `process` (step 9.8).
+        // In place of the demo's own `process` (step 9.8), and the only
+        // behavior with a recipe: without the flow checks (Goal 13).
         let behaviors = file["behaviors"].as_array_mut().unwrap();
-        behaviors.retain(|b| b["name"] != "process");
+        behaviors.retain(|b| b["name"] != "process" && b.get("recipe").is_none());
         behaviors.push(process);
         file.to_string()
     }
@@ -5247,6 +5249,8 @@ mod tests {
                 ("di.ch7", 1),
                 ("di.ch8", 0),
                 ("ai_apc.pressure", APC_20_MTORR),
+                // The 1 Torr manometer at 1 mTorr: under the gases' ceiling.
+                ("ai_ll.ch2.value", 33),
             ],
             None,
             recipes,

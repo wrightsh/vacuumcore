@@ -642,9 +642,32 @@ The release is 0.13.0.
   Tests in `vc-io` (the gauge against the log gauge, the rise of 100 sccm
   at 20 °C within 1 %, 95 % delivered, 2 sccm passing a shut valve),
   `vc-config` (the keys and each refusal), and `vc-host` (the option).
-- [ ] **13.9 The demo tool:** `g_baratron` and its channel, the MFC
+- [x] **13.9 The demo tool:** `g_baratron` and its channel, the MFC
   interlocks, the settings, the three behaviors, the recipes.
   *Check:* the numbers under "Acceptance criteria" on the simulator.
+  *Result (2026-12-15):* `g_baratron` (linear, 0 to 1 Torr, on
+  `ai_ll.ch2.value`, scaled in Torr on the bus, placed above
+  `g_chamber` on the canvas); both MFCs' interlock now requires it below
+  0.9 Torr and trips the flow to zero above it, and no longer requires
+  the turbo or the gate. The chamber's eleven settings; `pump_down`
+  reads `crossover_pressure`. `leak_check`, `flow_check_ar` and
+  `flow_check_o2` as designed, with the states `leak_checking`,
+  `flow_checking` and `check_aborted`; recipes `ar_points` and
+  `o2_points`. `DEMO_PUMPED` holds the manometer at 1 mTorr too. The
+  task starts each system at its settings' defaults (D142), so a test
+  rig or a startup with no settings file reads them. On the simulator
+  (`crates/vc-gateway/tests/demo_checks.rs`, from a real pump-down):
+  the leak check records 7.5 mTorr/min within 2 % in limit, out of
+  limit against 5 and still Succeeded, failed at 1e-3 Torr with the gate
+  valve open and no value, and aborted with no value; `ar_points` and
+  `o2_points` record each flow within 0.01 % here, 1 % asked, and a hold
+  rate of 7.5 mTorr/min; a temperature of 0 reads +7.3 %, a volume of
+  22 l +10 %, an MFC delivering 95 % −5 % out of limit; a fill left to
+  0.9 Torr trips the flow, fails, and has no value; 0.3 sccm passing
+  reads in the hold, out of limit. Existing demo tests: the turbo's
+  trip now switches RF only, and the manometer's trips the gases. A
+  demo whose recipe folder already has files does not get the two new
+  recipes: they are written only into an empty folder.
 - [ ] **13.10 The Settings screen.**
   *Check:* the screen tests; the user looks at it.
 - [ ] **13.11 A run's results and the run list.**

@@ -120,6 +120,18 @@ min = 1e-6
 max = 1000.0
 unit = "Torr"
 
+# The chamber's 1 Torr capacitance manometer (Goal 13, D150): linear, it
+# reads every gas the same, which the wide-range gauge does not. The flow
+# checks read their fill and hold from it, and the MFCs' ceiling is on it.
+[[device]]
+name = "g_baratron"
+system = "chamber"
+type = "gauge"
+input = "ai_ll.ch2.value"
+min = 0.0
+max = 1.0
+unit = "Torr"
+
 [[device]]
 name = "mfc_ar"
 system = "chamber"
@@ -133,13 +145,14 @@ settle_timeout_ms = 5000
 deviation_ms = 1000
 on_fault = "zero"
 
-# Argon flows only while the turbo pumps the chamber: when it leaves
-# at_speed or the gate valve leaves open, the trip sets the flow to zero
-# (Goal 11 step 11.4). Equipment protection, not a safety function.
+# Argon flows only while the capacitance manometer reads below 0.9 Torr:
+# above it, the trip sets the flow to zero (Goal 13, D150; Goal 11 step
+# 11.4). It flows with the gate valve shut, so a flow check can fill the
+# chamber. Equipment protection, not a safety function.
 [[device.interlock]]
 commands = ["mfc.set_flow"]
-require = [{ device = "tmp", state = "at_speed" }, { device = "v_gate", state = "open" }]
-reason = "turbo at speed and gate valve open"
+require = [{ device = "g_baratron", below = 0.9 }]
+reason = "chamber below 0.9 Torr"
 on_lost = "mfc.set_flow"
 
 [[device]]
@@ -155,13 +168,14 @@ settle_timeout_ms = 5000
 deviation_ms = 1000
 on_fault = "zero"
 
-# Oxygen flows only while the turbo pumps the chamber: when it leaves
-# at_speed or the gate valve leaves open, the trip sets the flow to zero
-# (Goal 11 step 11.4). Equipment protection, not a safety function.
+# Oxygen flows only while the capacitance manometer reads below 0.9 Torr:
+# above it, the trip sets the flow to zero (Goal 13, D150; Goal 11 step
+# 11.4). It flows with the gate valve shut, so a flow check can fill the
+# chamber. Equipment protection, not a safety function.
 [[device.interlock]]
 commands = ["mfc.set_flow"]
-require = [{ device = "tmp", state = "at_speed" }, { device = "v_gate", state = "open" }]
-reason = "turbo at speed and gate valve open"
+require = [{ device = "g_baratron", below = 0.9 }]
+reason = "chamber below 0.9 Torr"
 on_lost = "mfc.set_flow"
 
 [[device]]

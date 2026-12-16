@@ -640,7 +640,13 @@ impl<B: IoBackend> CyclicTask<B> {
                 .collect();
             system_slots[usize::from(n)] = Some(systems.len());
             system_numbers.push(n);
-            systems.push(System::new(&ids, owner.states.len(), trees));
+            let mut system = System::new(&ids, owner.states.len(), trees);
+            // Its settings' defaults until a settings file's values are
+            // loaded (Goal 13, D142).
+            if let Some(table) = vc_api::behavior::SettingsTable::new(&owner.default_numbers()) {
+                system.load_settings(&table);
+            }
+            systems.push(system);
         }
         let tool = behaviors
             .owners

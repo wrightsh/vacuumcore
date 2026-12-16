@@ -753,6 +753,26 @@ impl OwnerBehaviors {
         let n = self.settings.iter().position(|s| s.name == name)?;
         u8::try_from(n).ok().map(SettingId)
     }
+
+    /// `values`, one per setting in order, as the cyclic task takes them:
+    /// a time in ms (D142).
+    pub fn task_numbers(&self, values: &[f64]) -> Vec<f64> {
+        self.settings
+            .iter()
+            .zip(values)
+            .map(|(s, v)| match s.kind {
+                SettingKind::Time => v * 1000.0,
+                SettingKind::Float { .. } => *v,
+            })
+            .collect()
+    }
+
+    /// Every setting's default, as the cyclic task takes them: what a
+    /// system reads until a settings file's values are loaded.
+    pub fn default_numbers(&self) -> Vec<f64> {
+        let defaults: Vec<f64> = self.settings.iter().map(|s| s.default).collect();
+        self.task_numbers(&defaults)
+    }
 }
 
 /// Every owner's behaviors: the tool first, then each declared system in

@@ -99,6 +99,15 @@ points = [[24, 13], [28, 13]]
 name = "g_chamber"
 at = [28, 13]
 
+# The 1 Torr capacitance manometer (Goal 13), above the gauge.
+[[system.chamber.shape]]
+kind = "line"
+points = [[24, 11], [28, 11]]
+
+[[system.chamber.device]]
+name = "g_baratron"
+at = [28, 10]
+
 # Off the bottom: the turbo stack and the foreline.
 [[system.chamber.shape]]
 kind = "line"

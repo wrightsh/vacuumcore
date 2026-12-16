@@ -265,7 +265,8 @@ fn a_behavior_with_no_shape_is_as_in_goal_7() {
     // The demo's behaviors other than `process` (step 9.8), and the tool's
     // other than `run_recipe`, which passes it a recipe.
     let all = load(DEMO_BEHAVIORS[1].1, Some(DEMO_BEHAVIORS[0].1)).expect("the demo loads");
-    let shaped = ["process"];
+    // The flow checks have shapes too (Goal 13).
+    let shaped = ["process", "flow_check_ar", "flow_check_o2"];
     for owner in &all.owners {
         for b in owner
             .behaviors

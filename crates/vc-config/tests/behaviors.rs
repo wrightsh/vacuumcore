@@ -136,7 +136,16 @@ fn the_demo_files_load() {
     assert_eq!(behaviors("tool"), ["prepare", "shut_down", "run_recipe"]);
     assert_eq!(
         behaviors("chamber"),
-        ["pump_down", "vent", "argon_oxygen", "gas_off", "process"]
+        [
+            "pump_down",
+            "vent",
+            "argon_oxygen",
+            "gas_off",
+            "process",
+            "leak_check",
+            "flow_check_ar",
+            "flow_check_o2"
+        ]
     );
     assert_eq!(behaviors("loadlock"), ["pump_down", "vent"]);
     assert_eq!(
@@ -155,9 +164,48 @@ fn the_demo_files_load() {
             "gas_stopping",
             "gas_off",
             "processing",
-            "process_aborted"
+            "process_aborted",
+            "leak_checking",
+            "flow_checking",
+            "check_aborted"
         ]
     );
+    // Goal 13: the chamber's settings, and the checks' results by window.
+    let chamber = all.owner("chamber").expect("chamber");
+    let settings: Vec<_> = chamber
+        .settings
+        .iter()
+        .map(|s| s.def.name.as_str())
+        .collect();
+    assert_eq!(
+        settings,
+        [
+            "volume",
+            "base_pressure",
+            "crossover_pressure",
+            "leak_settle",
+            "leak_time",
+            "leak_max_pressure",
+            "leak_rate_limit",
+            "hold_time",
+            "hold_rate_min",
+            "hold_rate_max",
+            "flow_tolerance"
+        ]
+    );
+    for (name, windows, per_step) in [
+        ("leak_check", &["leak"][..], false),
+        ("flow_check_ar", &["leak", "fill", "hold"][..], true),
+        ("flow_check_o2", &["leak", "fill", "hold"][..], true),
+    ] {
+        let b = chamber
+            .behaviors
+            .iter()
+            .find(|b| b.name == name)
+            .expect("the check");
+        assert_eq!(b.windows, windows, "{name}");
+        assert!(b.results.iter().all(|r| r.per_step == per_step), "{name}");
+    }
 
     // Every behavior begins with an in-between state and ends with the
     // state it reached (D74): a `set_state`, or a selector whose every

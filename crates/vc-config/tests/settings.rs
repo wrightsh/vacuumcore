@@ -136,10 +136,12 @@ fn settings_are_written_back_as_they_were_read() {
 }
 
 #[test]
-fn every_shipped_file_has_no_settings_and_still_loads() {
+fn only_the_demo_chamber_declares_settings_and_every_shipped_file_loads() {
     for (owner, text) in DEMO_BEHAVIORS {
         let file = parse_behavior_file(text).unwrap_or_else(|p| panic!("{owner}: {p}"));
-        assert!(file.settings.is_empty(), "{owner}");
+        // Goal 13 step 13.9: the chamber's eleven.
+        let n = if owner == "chamber" { 11 } else { 0 };
+        assert_eq!(file.settings.len(), n, "{owner}");
     }
 }
 
