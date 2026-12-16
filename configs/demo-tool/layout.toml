@@ -106,7 +106,7 @@ points = [[24, 11], [28, 11]]
 
 [[system.chamber.device]]
 name = "g_baratron"
-at = [28, 10]
+at = [28, 11]
 
 # Off the bottom: the turbo stack and the foreline.
 [[system.chamber.shape]]

@@ -173,6 +173,8 @@ pub struct Chart {
     pub series_12: Color32,
     /// The shading of the time a run was Held, under its lines.
     pub held: Color32,
+    /// The shading of a window a result reads (Goal 13), under its lines.
+    pub window: Color32,
 }
 
 impl Chart {
@@ -406,6 +408,7 @@ colors! {
     "chart.series_11" => chart.series_11,
     "chart.series_12" => chart.series_12,
     "chart.held" => chart.held,
+    "chart.window" => chart.window,
 }
 
 macro_rules! metrics {

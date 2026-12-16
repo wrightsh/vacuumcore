@@ -17,12 +17,12 @@ use chrono::{Days, Local, NaiveDate};
 use eframe::egui::{
     self, Button, Checkbox, ComboBox, Grid, Label, RichText, ScrollArea, TextEdit, Ui, WidgetInfo,
 };
-use vc_api::process_data::{RunEnd, RunFilter, RunSummary};
+use vc_api::process_data::{RunEnd, RunFilter, RunSummary, Verdict};
 use vc_gateway::runs::Runs;
 use vc_gateway::{Gateway, Session};
 use vc_theme::Theme;
 
-use crate::chart::{ChartData, differences};
+use crate::chart::{ChartData, ResultLine, differences};
 use crate::chart_view::{ChartRun, ChartView};
 
 /// At most this many runs are selected at once (D138).
@@ -430,6 +430,12 @@ impl ProcessData {
                 "Rows are missing where a line breaks.",
             );
         }
+        if let [run] = runs.as_slice()
+            && self.selected.len() == 1
+            && !run.data.results.is_empty()
+        {
+            results_table(ui, &run.data.results, theme);
+        }
         if !runs.is_empty() {
             self.view.chart(ui, runs, theme);
         }
@@ -465,22 +471,26 @@ impl ProcessData {
         }
     }
 
-    /// Under the chart, with several runs: each recipe value not the same
-    /// in all of them, a column per run (D140); or that they are the same.
+    /// Under the chart, with several runs: each recipe value and setting
+    /// not the same in all of them, a column per run (D140, Goal 13); or
+    /// that they are the same.
     fn differences(&self, ui: &mut Ui, runs: &[ChartRun], theme: &Theme) {
         if runs.len() < self.selected.len() {
             return;
         }
-        let recipes: Vec<_> = runs.iter().map(|r| r.data.recipe.as_ref()).collect();
-        let rows = differences(&recipes);
+        let values: Vec<_> = runs
+            .iter()
+            .map(|r| (r.data.recipe.as_ref(), r.data.settings.as_slice()))
+            .collect();
+        let rows = differences(&values);
         let colors = theme.color.chart.series();
         egui::Panel::bottom("process data differences")
             .resizable(true)
             .default_size(theme.size.chart_pane)
             .show(ui, |ui| {
-                ui.label(RichText::new("Recipe values that differ").strong());
+                ui.label(RichText::new("Values that differ").strong());
                 if rows.is_empty() {
-                    ui.label("The runs' recipes are the same throughout.");
+                    ui.label("The runs' recipes and settings are the same throughout.");
                     return;
                 }
                 ScrollArea::both()
@@ -656,7 +666,7 @@ impl ProcessData {
             return;
         }
         let titles = [
-            "", "Started", "Behavior", "Recipe", "Duration", "Ended", "Retries",
+            "", "Started", "Behavior", "Recipe", "Duration", "Ended", "Retries", "Results",
         ];
         let mut toggled: Option<(RunSummary, bool)> = None;
         // Both ways, so the panel can be narrower than the list.
@@ -724,6 +734,7 @@ impl ProcessData {
                         } else {
                             String::new()
                         });
+                        results_cell(ui, run, theme);
                         ui.end_row();
                     }
                 });
@@ -805,6 +816,114 @@ impl ProcessData {
             self.unselect(&id);
         }
     }
+}
+
+/// A run's results in the list (D148): how many, and a mark when one is
+/// out of limit or has no value, which its hover names.
+fn results_cell(ui: &mut Ui, run: &RunSummary, theme: &Theme) {
+    let n = run.results.len();
+    if n == 0 {
+        ui.label("");
+        return;
+    }
+    let (mark, verdict) = if run.out_of_limit() {
+        (" · out of limit", Some(Verdict::OutOfLimit))
+    } else if run.without_value() {
+        (" · no value", None)
+    } else {
+        ui.label(n.to_string());
+        return;
+    };
+    let which: Vec<String> = run
+        .results
+        .iter()
+        .filter(|r| match verdict {
+            Some(v) => r.verdict == Some(v),
+            None => r.value.is_none(),
+        })
+        .map(|r| match r.step {
+            Some(s) => format!("{}, step {}", r.name, u16::from(s) + 1),
+            None => r.name.clone(),
+        })
+        .collect();
+    ui.colored_label(theme.color.warning.text, format!("{n}{mark}"))
+        .on_hover_text(which.join("\n"));
+}
+
+/// Under the chart, with one run (D148): each result by step, its value,
+/// expected value, error, limit, and verdict or why it has none, and on a
+/// line under it what went into it.
+fn results_table(ui: &mut Ui, results: &[ResultLine], theme: &Theme) {
+    egui::Panel::bottom("process data results")
+        .resizable(true)
+        .default_size(theme.size.chart_pane)
+        .show(ui, |ui| {
+            ui.label(RichText::new("Results").strong());
+            ScrollArea::both()
+                .auto_shrink(false)
+                .id_salt("process data results")
+                .show(ui, |ui| {
+                    Grid::new("process data results")
+                        .num_columns(7)
+                        .spacing([theme.space.m, theme.space.xs])
+                        .show(ui, |ui| {
+                            for title in [
+                                "Result", "Step", "Value", "Expected", "Error", "Limit", "Verdict",
+                            ] {
+                                ui.label(RichText::new(title).strong());
+                            }
+                            ui.end_row();
+                            for r in results {
+                                ui.label(&r.label);
+                                ui.label(&r.step);
+                                ui.label(&r.value);
+                                ui.label(&r.expected);
+                                ui.label(&r.error);
+                                ui.label(&r.limit);
+                                match (r.verdict, &r.reason) {
+                                    (Some(Verdict::OutOfLimit), _) => {
+                                        ui.colored_label(
+                                            theme.color.warning.text,
+                                            Verdict::OutOfLimit.label(),
+                                        );
+                                    }
+                                    (Some(v), _) => {
+                                        ui.label(v.label());
+                                    }
+                                    (None, reason) => {
+                                        let why = reason.as_deref().unwrap_or("unknown");
+                                        ui.colored_label(
+                                            theme.color.warning.text,
+                                            format!("No value: {why}"),
+                                        );
+                                    }
+                                }
+                                ui.end_row();
+                                if !r.inputs.is_empty() {
+                                    second_line(ui, &r.inputs, theme);
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+        });
+}
+
+/// A line of weak text that starts in this cell and runs across the
+/// row, without widening the column it starts in.
+fn second_line(ui: &mut Ui, text: &str, theme: &Theme) {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let height = ui.fonts_mut(|f| f.row_height(&font));
+    let (rect, response) =
+        ui.allocate_exact_size(egui::Vec2::new(0.0, height), egui::Sense::hover());
+    ui.painter().text(
+        rect.left_center(),
+        egui::Align2::LEFT_CENTER,
+        text,
+        font,
+        theme.color.text.secondary,
+    );
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, text));
 }
 
 /// A combo box over `values`, with `none` for every one of them.
