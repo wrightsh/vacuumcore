@@ -681,7 +681,8 @@ fn a_run_is_exported_at_operator_and_the_export_is_logged() {
     assert!(!out.exists());
     let operator = Session::login(Level::Operator);
     assert_eq!(r.gateway.check_export(&operator), Ok(()));
-    let [csv, _json] = r.gateway.export_run(&operator, None, &id, &out).unwrap();
+    let written = r.gateway.export_run(&operator, None, &id, &out).unwrap();
+    let csv = &written[0];
     let rows = std::fs::read_to_string(csv).unwrap().lines().count() - 1;
     assert_eq!(rows as u64, list[0].rows);
     let logged: Vec<Value> = r

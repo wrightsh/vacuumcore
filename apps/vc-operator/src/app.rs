@@ -502,7 +502,8 @@ impl OperatorApp {
     }
 
     /// Write each of the runs `ids` into `folder` as a CSV and a JSON
-    /// file, each export logged (D140); what was done is told in the tray
+    /// file, and its results as a CSV when it has any, each export logged
+    /// (D140); what was done is told in the tray
     /// and the notice.
     pub fn export_runs(&mut self, ids: &[String], folder: &Path) {
         let mut problems = Vec::new();
@@ -3058,6 +3059,14 @@ mod tests {
         };
         steps(&mut h, 2);
         h.get_by_label("1 of 14 runs · 0 of 12 selected");
+        // These runs have no results: none is out of limit.
+        h.get_by_role_and_label(egui::Role::CheckBox, "Out of limit");
+        p(&mut h).filter = vc_api::process_data::RunFilter {
+            out_of_limit: true,
+            ..Default::default()
+        };
+        steps(&mut h, 2);
+        h.get_by_label("0 of 14 runs · 0 of 12 selected");
         p(&mut h).filter = vc_api::process_data::RunFilter {
             text: "OXI".into(),
             ..Default::default()

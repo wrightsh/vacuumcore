@@ -1,5 +1,5 @@
 //! Reading recorded runs (Goal 12, D137, D140): the list, one run, and
-//! a run written out as CSV.
+//! a run written out as CSV, with its results (Goal 13, D148).
 //!
 //! The list is read from each month's `index.jsonl`, never from the
 //! rows. The run files are the record: a month whose index is missing,
@@ -11,10 +11,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use vc_api::process_data::{NO_STEP, RowStatus, RunEnd, RunFilter, RunSummary};
 
-use crate::run_file::{self, EXTENSION, FORMAT, Footer, Header, INDEX, ReadError, RunFile};
+use crate::run_file::{
+    self, EXTENSION, FORMAT, Footer, Header, INDEX, ReadError, ResultRecord, RunFile,
+};
 
 /// What reads the runs under one runs directory.
 #[derive(Clone, Debug)]
@@ -202,6 +205,7 @@ fn parse_index(text: &str, open: &[String]) -> Option<Vec<RunSummary>> {
                     lost_rows: 0,
                     duration_ms: None,
                     unreadable,
+                    results: Vec::new(),
                     id,
                 });
             }
@@ -220,6 +224,19 @@ fn parse_index(text: &str, open: &[String]) -> Option<Vec<RunSummary>> {
                 r.rows = number("rows").unwrap_or(0);
                 r.lost_rows = number("lost_rows").unwrap_or(0);
                 r.duration_ms = number("duration_ms");
+                // A result this release cannot read is left out; the run's
+                // file has it.
+                r.results = map
+                    .get("results")
+                    .and_then(Value::as_array)
+                    .map(|results| {
+                        results
+                            .iter()
+                            .filter_map(|v| ResultRecord::deserialize(v).ok())
+                            .map(|r| r.summary())
+                            .collect()
+                    })
+                    .unwrap_or_default();
             }
             _ => return None,
         }
@@ -374,6 +391,92 @@ pub fn csv(file: &RunFile) -> String {
     out
 }
 
+/// A number for a CSV cell: empty when there is none.
+fn number(v: Option<f64>) -> String {
+    v.filter(|v| v.is_finite())
+        .map(|v| v.to_string())
+        .unwrap_or_default()
+}
+
+/// A run's results as CSV (Goal 13, D148): a row per result and step, its
+/// value, limits and verdict or the reason for none, then what went into
+/// it. `None` when the run has no results.
+pub fn results_csv(file: &RunFile) -> Option<String> {
+    let results = &file.footer.as_ref()?.results;
+    if results.is_empty() {
+        return None;
+    }
+    let head = [
+        "result",
+        "title",
+        "step",
+        "step name",
+        "value",
+        "unit",
+        "expected",
+        "error (%)",
+        "min",
+        "max",
+        "tolerance (%)",
+        "verdict",
+        "reason",
+        "slope (per s)",
+        "rows",
+        "window (s)",
+        "volume (l)",
+        "temperature (°C)",
+        "reference (°C)",
+        "subtracted (Torr/s)",
+    ];
+    let mut out = head.join(",");
+    out.push('\n');
+    for r in results {
+        let title = file
+            .header
+            .results
+            .iter()
+            .find(|h| h.name == r.name)
+            .and_then(|h| h.title.clone())
+            .unwrap_or_default();
+        let (step, step_name) = match r.step {
+            Some(s) => (
+                (u16::from(s) + 1).to_string(),
+                file.header
+                    .steps
+                    .get(usize::from(s))
+                    .cloned()
+                    .unwrap_or_default(),
+            ),
+            None => (String::new(), String::new()),
+        };
+        let cells = [
+            field(&r.name),
+            field(&title),
+            step,
+            field(&step_name),
+            number(r.value),
+            field(&r.unit),
+            number(r.expected),
+            number(r.error_pct),
+            number(r.min),
+            number(r.max),
+            number(r.tolerance_pct),
+            r.verdict.map(|v| v.label().to_owned()).unwrap_or_default(),
+            field(r.reason.as_deref().unwrap_or_default()),
+            number(r.slope),
+            r.rows.map(|n| n.to_string()).unwrap_or_default(),
+            number(r.window_s),
+            number(r.volume),
+            number(r.temperature),
+            number(r.reference_c),
+            number(r.subtracted),
+        ];
+        out.push_str(&cells.join(","));
+        out.push('\n');
+    }
+    Some(out)
+}
+
 /// The header and footer of a run as one JSON document, beside its CSV.
 pub fn json_of(file: &RunFile) -> String {
     let footer: Option<&Footer> = file.footer.as_ref();
@@ -384,13 +487,20 @@ pub fn json_of(file: &RunFile) -> String {
 }
 
 /// Write `<id>.csv` and `<id>.json` of `file` into `folder`, created if
-/// needed. The two paths written.
-pub fn export(file: &RunFile, folder: &Path) -> std::io::Result<[PathBuf; 2]> {
+/// needed, and `<id>-results.csv` when the run has results (the JSON has
+/// them already, in its footer). The paths written.
+pub fn export(file: &RunFile, folder: &Path) -> std::io::Result<Vec<PathBuf>> {
     std::fs::create_dir_all(folder)?;
     let id = &file.header.run;
     let csv_path = folder.join(format!("{id}.csv"));
     let json_path = folder.join(format!("{id}.json"));
     std::fs::write(&csv_path, csv(file))?;
     std::fs::write(&json_path, json_of(file))?;
-    Ok([csv_path, json_path])
+    let mut written = vec![csv_path, json_path];
+    if let Some(results) = results_csv(file) {
+        let path = folder.join(format!("{id}-results.csv"));
+        std::fs::write(&path, results)?;
+        written.push(path);
+    }
+    Ok(written)
 }

@@ -3,6 +3,8 @@
 //! reference of 20 °C, each "no value", verdicts at and beside a limit, a
 //! result per step and a step tried again, a grace time and a hold left
 //! out, the index written again with results, and a 0.12 file with none.
+//! Listing them (step 13.7, D148): a run's results from the index, the
+//! filter "out of limit", and the export.
 
 #![allow(clippy::unwrap_used)] // test helpers
 
@@ -635,4 +637,120 @@ fn a_file_of_0_12_has_no_results_and_no_key() {
     )
     .unwrap();
     assert!(old.results.is_empty());
+}
+
+/// Write a run of `results` over `leak_and_fill` into `folder` as `id`,
+/// with its footer; its file as read back.
+fn write_run(folder: &std::path::Path, id: &str, results: Vec<ResultHeader>) -> run_file::RunFile {
+    let mut h = header(results, 0);
+    h.run = id.into();
+    let rows = leak_and_fill(NO_STEP);
+    let mut bytes = run_file::header_bytes(&h);
+    for r in &rows.rows {
+        run_file::push_row(&mut bytes, &row_of(r));
+    }
+    let footer = Footer {
+        ended: "2026-12-15T10:16:30.000-05:00".into(),
+        outcome: SUCCEEDED.into(),
+        cause: None,
+        retries: 0,
+        rows: rows.rows.len() as u64,
+        lost_rows: 0,
+        duration_ms: u64::from(rows.t),
+        steps: Vec::new(),
+        results: calculate(&h, &rows.rows, SUCCEEDED, 0),
+    };
+    bytes.extend(run_file::footer_bytes(&footer));
+    let path = folder.join(format!("{id}.vcrun"));
+    std::fs::write(&path, &bytes).unwrap();
+    let mut index = std::fs::read_to_string(folder.join(INDEX)).unwrap_or_default();
+    index.push_str(&run_file::index_start(&h));
+    index.push('\n');
+    index.push_str(&run_file::index_end(&footer, id));
+    index.push('\n');
+    std::fs::write(folder.join(INDEX), index).unwrap();
+    run_file::read(&path).unwrap()
+}
+
+#[test]
+fn the_run_list_has_each_runs_results_and_a_filter_for_out_of_limit() {
+    let dir = Dir(std::env::temp_dir().join(format!("vc-results-list-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let folder = dir.0.join("chamber").join("2026").join("12");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut titled = rate("leak_rate", 0, 1, "mTorr/min");
+    titled.title = Some("Leak-up, \"base\"".into());
+    let good = write_run(
+        &folder,
+        "20261215-101500-chamber-flow_check",
+        vec![titled, flow(Some("leak_rate"), None)],
+    );
+    // At 20 °C the same rise is 7 % over: out of 2 %.
+    write_run(
+        &folder,
+        "20261215-111500-chamber-flow_check",
+        vec![
+            rate("leak_rate", 0, 1, "mTorr/min"),
+            flow(Some("leak_rate"), Some(20.0)),
+        ],
+    );
+    write_run(&folder, "20261215-121500-chamber-flow_check", Vec::new());
+
+    let runs = Runs::at(&dir.0);
+    let all = runs.list(&RunFilter::default());
+    assert_eq!(all.len(), 3);
+    let by_id = |id: &str| all.iter().find(|r| r.id.contains(id)).unwrap();
+    let first = by_id("101500");
+    assert_eq!(first.results.len(), 2);
+    let f = &first.results[1];
+    assert_eq!((f.name.as_str(), f.unit.as_str()), ("flow", "sccm"));
+    assert_eq!(
+        (f.verdict, f.expected, f.tolerance_pct),
+        (Some(Verdict::InLimit), Some(100.0), Some(2.0))
+    );
+    assert!(!first.out_of_limit() && !first.without_value());
+    assert_eq!(
+        first.results[1],
+        good.footer.as_ref().unwrap().results[1].summary()
+    );
+    assert!(by_id("111500").out_of_limit());
+    assert!(by_id("121500").results.is_empty());
+
+    let out = runs.list(&RunFilter {
+        out_of_limit: true,
+        ..RunFilter::default()
+    });
+    assert_eq!(out.len(), 1);
+    assert!(out[0].id.contains("111500"));
+
+    // The export: the CSV and the JSON as before, and the results.
+    let export = dir.0.join("out");
+    let written = vc_gateway::runs::export(&good, &export).unwrap();
+    assert_eq!(written.len(), 3);
+    assert_eq!(
+        written[2],
+        export.join("20261215-101500-chamber-flow_check-results.csv")
+    );
+    let text = std::fs::read_to_string(&written[2]).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].starts_with("result,title,step,step name,value,unit,expected,error (%)"));
+    assert!(
+        lines[1].starts_with("leak_rate,\"Leak-up, \"\"base\"\"\",,,"),
+        "{}",
+        lines[1]
+    );
+    let cells: Vec<&str> = lines[2].split(',').collect();
+    assert_eq!(cells[0], "flow");
+    assert!((cells[4].parse::<f64>().unwrap() - 100.0).abs() < 0.1);
+    assert_eq!((cells[5], cells[6], cells[11]), ("sccm", "100", "in limit"));
+    assert_eq!((cells[16], cells[17], cells[18]), ("20", "20", "0"));
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&written[1]).unwrap()).unwrap();
+    assert_eq!(json["footer"]["results"][1]["verdict"], "in_limit");
+    assert!(json["footer"]["results"][1]["slope"].as_f64().is_some());
+    // A run with no results has no results CSV.
+    let none = runs.read("20261215-121500-chamber-flow_check").unwrap();
+    assert_eq!(vc_gateway::runs::export(&none, &export).unwrap().len(), 2);
+    assert_eq!(vc_gateway::runs::results_csv(&none), None);
 }
