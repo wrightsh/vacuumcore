@@ -10,7 +10,8 @@
 //!
 //! It also keeps the process data (Goal 12, D135 to D137): the ring drain
 //! hands the task's rows to the recorder, a thread that writes a file per
-//! run ([`run_file`]), and [`runs`] lists and reads them back.
+//! run ([`run_file`]) and calculates its [`results`] when it ends (Goal 13),
+//! and [`runs`] lists and reads them back.
 //!
 //! No egui here, so the service of the service split, a future goal
 //! (D130), can use it as it is.
@@ -25,6 +26,7 @@ mod policy;
 mod process;
 mod recipes;
 mod recorder;
+pub mod results;
 mod ring_drain;
 pub mod run_file;
 mod run_screen;

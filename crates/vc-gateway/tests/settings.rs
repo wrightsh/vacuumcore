@@ -484,6 +484,62 @@ fn a_run_files_header_has_every_setting_of_its_system() {
     assert!(!marked.is_empty());
     let span = marked.last().unwrap() - marked.first().unwrap();
     assert!((150..=220).contains(&span), "{marked:?}");
+    // Its value (Goal 13 step 13.6): none, from three rows.
+    let footer = files[0].footer.as_ref().unwrap();
+    assert_eq!(footer.results.len(), 1);
+    assert_eq!(footer.results[0].value, None);
+    assert!(
+        footer.results[0]
+            .reason
+            .as_ref()
+            .unwrap()
+            .contains("fewer than 10"),
+        "{:?}",
+        footer.results[0]
+    );
+}
+
+#[test]
+fn the_recorder_calculates_a_runs_results_when_it_ends() {
+    let mut r = rig(
+        "calculated",
+        Some(r#"{ "chamber": { "threshold": 0.01, "dwell": 2 } }"#),
+        "",
+    );
+    assert_eq!(r.wait_base().0, RunStatus::Succeeded);
+    // A second run that fails at its first wait: no value, and why.
+    r.save(Level::Engineer, &[Some(1e-6), None]).unwrap();
+    assert_eq!(r.wait_base().0, RunStatus::Failed);
+    let mut files = r.run_files();
+    files.sort_by_key(|f| f.header.started.cycle);
+    assert_eq!(files.len(), 2);
+    let footer = files[0].footer.as_ref().unwrap();
+    let drift = &footer.results[0];
+    // The pumped chamber holds steady: about 0 mTorr/min, under 10.
+    assert_eq!(
+        (drift.name.as_str(), drift.unit.as_str()),
+        ("drift", "mTorr/min")
+    );
+    assert!(drift.value.unwrap().abs() < 1.0, "{drift:?}");
+    assert_eq!(drift.verdict, Some(run_file::Verdict::InLimit));
+    assert!((19..=21).contains(&drift.rows.unwrap()), "{drift:?}");
+    assert_eq!(drift.max, Some(10.0));
+    let failed = &files[1].footer.as_ref().unwrap().results[0];
+    assert_eq!(failed.value, None);
+    assert_eq!(failed.reason.as_deref(), Some("the run ended failed"));
+    // The index's end lines have them too.
+    let index = walk(&r.dir.join("runs"))
+        .into_iter()
+        .find(|p| p.ends_with(run_file::INDEX))
+        .unwrap();
+    let text = std::fs::read_to_string(index).unwrap();
+    let ends: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|v| v["line"] == "end")
+        .collect();
+    assert_eq!(ends[0]["results"][0]["verdict"], "in_limit");
+    assert_eq!(ends[1]["results"][0]["reason"], "the run ended failed");
 }
 
 /// Declare the chamber's settings anew as Admin.

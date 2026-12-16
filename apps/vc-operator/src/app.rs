@@ -3254,6 +3254,7 @@ mod tests {
                 lost_rows: if loses { 10 } else { 0 },
                 duration_ms: 30_000,
                 steps: Vec::new(),
+                results: Vec::new(),
             };
             bytes.extend(run_file::footer_bytes(&footer));
             std::fs::write(month.join(format!("{id}.vcrun")), bytes).unwrap();

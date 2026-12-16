@@ -318,7 +318,8 @@ for every system, written only by the gateway:
   the reason for no value, and what went into it (the slope, the rows
   used, the window's length, the volume, the temperature, what was
   subtracted). The index's end line gains the names, steps, values,
-  units, and verdicts. All are keys an older reader ignores.
+  units, expected values and errors, limits, verdicts, and reasons.
+  All are keys an older reader ignores.
 
 ### What fails a check while it runs
 
@@ -597,9 +598,25 @@ The release is 0.13.0.
   parameter with its value or one per step), with no number made up
   where none was known. Tests in `crates/vc-config/tests/results.rs`,
   `process.rs`, and the header in `crates/vc-gateway/tests/settings.rs`.
-- [ ] **13.6 The calculation and the recorder:** `results.rs`, the
+- [x] **13.6 The calculation and the recorder:** `results.rs`, the
   footer, the index.
   *Check:* the results tests.
+  *Result (2026-12-15):* `vc-gateway/src/results.rs`: `calculate`, a
+  function of the header, the rows, the outcome and the lost rows, and
+  `no_values`. A rate is the least-squares slope in `f64`; a flow is
+  D145's formula with the subtracted rate (the step's, or the run's in
+  every step). A result reads the last stretch of its window in its
+  scope, so a step tried again counts its last try; held rows and a
+  counting wait's grace rows are left out. Lost rows are found from
+  the gaps between rows when the run lost any. Verdicts are in limit at
+  the limit; a limit with no value is no limit. The footer gains
+  `results` (`ResultRecord`, `Verdict`); the index's end line has them
+  without what went into them. The recorder keeps a copy of the rows of
+  a run with results, up to 32 MB a run (`RecorderLimits::result_rows`),
+  and past it records no value with the reason (D147). Tests in
+  `crates/vc-gateway/tests/results.rs` and, on the simulator, in
+  `tests/settings.rs`: a run's footer and index with a value in limit,
+  and a failed run's with its reason.
 - [ ] **13.7 Listing results:** `RunSummary`, the filter, the export.
 - [ ] **13.8 The simulator:** the linear gauge, the gas temperature,
   `delivers_pct` and `passing_sccm`.
