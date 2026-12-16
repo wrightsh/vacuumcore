@@ -214,17 +214,23 @@ impl SettingDecls {
                         row.name.clone()
                     };
                     let field = |ui: &mut Ui, text: &mut String, what: &str, width: f32| {
-                        ui.add(TextEdit::singleline(text).desired_width(width))
-                            .widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::Role::TextInput,
-                                    true,
-                                    format!("{what} of {who}"),
-                                )
-                            });
+                        // A grid's cell gives a field only the room its column had
+                        // last frame; a minimum size makes the column grow.
+                        ui.add(
+                            TextEdit::singleline(text)
+                                .desired_width(width)
+                                .min_size(egui::vec2(width, 0.0)),
+                        )
+                        .widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::TextInput,
+                                true,
+                                format!("{what} of {who}"),
+                            )
+                        });
                     };
-                    let wide = theme.size.field * 4.5;
-                    let narrow = theme.size.field * 1.6;
+                    let wide = theme.size.field * 1.25;
+                    let narrow = theme.size.field * 0.85;
                     field(ui, &mut row.name, "Name", wide);
                     field(ui, &mut row.title, "Title", wide);
                     ComboBox::from_id_salt(("setting type", n))

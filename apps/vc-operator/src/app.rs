@@ -4995,6 +4995,13 @@ mod tests {
             steps(&mut h, 3);
             button(&h, "Add a setting").click();
             steps(&mut h, 3);
+            // A name's field is wide enough to read one.
+            let field = h.state().themes.theme().size.field;
+            let width = h
+                .get_by_role_and_label(egui::Role::TextInput, "Name of setting")
+                .rect()
+                .width();
+            assert!(width >= field * 1.25, "{width} against {}", field * 1.25);
             type_into(&mut h, "Name of setting", "pump_time");
             type_into(&mut h, "Max of pump_time", "6O");
             h.get_by_label("pump_time: the max `6O` is not a number");

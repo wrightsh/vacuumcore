@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use eframe::egui::{Button, Grid, RichText, TextEdit, Ui};
+use eframe::egui::{self, Button, Grid, RichText, TextEdit, Ui};
 use vc_config::ResolvedSetting;
 use vc_gateway::{Gateway, Session};
 use vc_theme::Theme;
@@ -163,7 +163,10 @@ impl SystemSettings {
                     if editable {
                         let field = TextEdit::singleline(text)
                             .hint_text(number_text(setting.default))
-                            .desired_width(theme.size.tray_width * 0.5);
+                            .desired_width(theme.size.field)
+                            // A grid's cell gives a field only its column's
+                            // last width; a minimum size makes it grow.
+                            .min_size(egui::vec2(theme.size.field, 0.0));
                         ui.add(field)
                             .labelled_by(label.id)
                             .on_hover_text(format!("`{}` in settings.json", setting.name));
