@@ -424,11 +424,13 @@ impl ResultsTab {
             Show::Error => "error, %".to_owned(),
         };
         let limits = trend.limits(&shown, show);
+        let bottom = trend.floor(&shown, show, &limits);
         let visible: Vec<&Point> = trend.points.iter().filter(|p| shown[p.series]).collect();
         let selected = self.selected.clone();
         let mut clicked: Option<(String, Option<u8>)> = None;
         let label = format!("Chart of {unit} by date");
         let response = Plot::new("results chart")
+            .id(chart_id())
             .height(ui.available_height().max(theme.size.chart_pane))
             .y_axis_label(unit)
             .x_axis_label("date the run started")
@@ -490,8 +492,7 @@ impl ResultsTab {
                         );
                     }
                 }
-                // A run with no value: a mark on the axis.
-                let bottom = p.plot_bounds().min()[1];
+                // A run with no value: a mark below the data.
                 let none: Vec<[f64; 2]> = visible
                     .iter()
                     .filter(|q| q.y(show).is_none())
@@ -612,6 +613,11 @@ impl ResultsTab {
             self.selected = chosen;
         }
     }
+}
+
+/// The chart's id, for its memory.
+pub fn chart_id() -> egui::Id {
+    egui::Id::unique("results chart")
 }
 
 /// A point's step as the table says it: `Step 2`, or empty for a result

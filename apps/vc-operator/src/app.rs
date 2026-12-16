@@ -3535,6 +3535,16 @@ mod tests {
         h.state_mut().datalog.results.show = crate::trend::Show::Error;
         steps(&mut h, 3);
         h.get_by_label("Chart of error, % by date");
+        // With a run that has no value, the axis stays where it is.
+        let low = |h: &Harness<'static, OperatorApp>| {
+            egui_plot::PlotMemory::load(&h.ctx, crate::results_tab::chart_id())
+                .map(|m| m.bounds().min()[1])
+                .unwrap()
+        };
+        steps(&mut h, 5);
+        let before = low(&h);
+        steps(&mut h, 30);
+        assert_eq!(low(&h), before, "the Y axis does not run away");
 
         // A row chosen, then opened in Process data.
         assert!(is_disabled(&button(&h, "Open run")));
