@@ -773,6 +773,9 @@ pub struct BehaviorDescription {
     /// It has an `on_abort`, its own or its file's; without one an abort
     /// halts it (D116).
     pub has_on_abort: bool,
+    /// Its windows by name (Goal 13, D143): window `n` of
+    /// [`Tree::window`] is `windows[n - 1]`.
+    pub windows: Vec<String>,
 }
 
 /// What a client needs to know of one recipe parameter to show where a

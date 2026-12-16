@@ -733,7 +733,25 @@ The release is 0.13.0.
   0.3 sccm, and the tolerance 1.5 % from the middle on, and writes them
   into the runs folder one a day back from today, as the recorder wrote
   them with only their dates moved.
-- [ ] **13.13 The Behaviors tab:** settings, windows, results.
+- [x] **13.13 The Behaviors tab:** settings, windows, results.
+  *Result (2026-12-16):* Under a system's behaviors, "Settings: n"
+  lists each declared setting with its range and default; "Declare
+  settings" (the level of a behavior save, Admin) opens a window to add,
+  remove, reorder, and change them (`apps/vc-operator/src/setting_decls.rs`),
+  checked against the owner's file as it is typed, saved as
+  `Edit::Settings`; a setting a behavior reads cannot go. Every number
+  field that offers a recipe parameter offers the system's settings of
+  its type too, as "setting <title>". A `wait` outside `on_abort` and
+  `on_hold` has a Window field. Under the log shape, "Results: n" adds,
+  removes, and reorders results (`edit_panel/result_fields.rs`): kind,
+  the log entry read, the window, a rate's unit from the reading's (Torr
+  or mTorr for a pressure), its limits as numbers or settings, a flow's
+  rate to subtract, volume, gas temperature, the reference 0 or 20 °C,
+  expected value, and tolerance. The canvas names a setting by its name
+  where it showed "setting n", and a wait's window
+  (`BehaviorDescription::windows`, `vc-api`). Screen tests:
+  `a_systems_settings_are_declared_on_the_behaviors_tab_at_admin`,
+  `a_result_is_made_on_screen_from_a_window_and_a_setting`.
 - [ ] **13.14 Documents:** architecture, AGENTS.md (sections "System
   settings" and "Results"), `docs/target-setup.md`.
 - [ ] **13.15 On the target.** The version, 0.13.0.

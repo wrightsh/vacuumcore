@@ -24,6 +24,7 @@ use vc_theme::Theme;
 
 use crate::edit_panel::{self, Choices, Clipboard, Others};
 use crate::editor::{self, Draft, KINDS, new_behavior, unique_name};
+use crate::setting_decls::{self, SettingDecls};
 
 /// How far a canvas zooms out and in.
 const MIN_ZOOM: f32 = 0.25;
@@ -102,6 +103,9 @@ pub struct Behaviors {
     /// The behavior whose Start asks which recipe (Goal 9): the owner's
     /// place and the behavior's.
     picking: Option<(usize, usize)>,
+    /// A system's settings being declared anew, in their window (Goal
+    /// 13).
+    decls: Option<SettingDecls>,
 }
 
 /// What a click on the tab asks for.
@@ -148,6 +152,7 @@ impl Behaviors {
                     self.select = Some(draft.content().behavior.name.clone());
                 }
                 self.checked = None;
+                self.decls = None;
                 self.message = Some(Ok(what.to_owned()));
             }
             Err(e) => self.message = Some(Err(e.to_string())),
@@ -196,6 +201,22 @@ impl Behaviors {
         });
         if let Some(confirmed) = self.confirm_window(ui.ctx(), theme) {
             asked = Some(confirmed);
+        }
+        if let Some(decls) = self.decls.as_mut() {
+            let failed = match &self.message {
+                Some(Err(e)) => Some(e.as_str()),
+                _ => None,
+            };
+            match decls.show(ui.ctx(), theme, gateway.library(), failed) {
+                Some(setting_decls::Done::Save(settings)) => {
+                    asked = Some(Asked::Edit {
+                        owner: decls.owner.clone(),
+                        edit: Edit::Settings { settings },
+                    });
+                }
+                Some(setting_decls::Done::Cancel) => self.decls = None,
+                None => {}
+            }
         }
         asked
     }
@@ -369,6 +390,11 @@ impl Behaviors {
             }
         });
         ui.add_space(theme.space.m);
+        if matches!(owner.owner, Owner::System(_)) {
+            let can = level("settings", BEHAVIOR_SAVE);
+            self.settings_section(ui, gateway, theme, &owner.name, can);
+            ui.add_space(theme.space.m);
+        }
 
         let shown = self.shown.get(self.owner).cloned().unwrap_or_default();
         if let (Some(behavior), Some(node)) = (owner.behaviors.get(shown.behavior), shown.node) {
@@ -376,6 +402,7 @@ impl Behaviors {
             node_panel(
                 ui,
                 description,
+                &owner.settings,
                 snapshot,
                 theme,
                 behavior,
@@ -385,6 +412,48 @@ impl Behaviors {
             );
         }
         asked.take()
+    }
+
+    /// A system's settings as declared (Goal 13), closed at first under a
+    /// heading that counts them, and the button that declares them anew.
+    fn settings_section(
+        &mut self,
+        ui: &mut Ui,
+        gateway: &Gateway,
+        theme: &Theme,
+        owner: &str,
+        can: Result<(), Denial>,
+    ) {
+        let declared = gateway
+            .library()
+            .and_then(|l| l.behaviors().owner(owner))
+            .map(|o| o.settings.clone())
+            .unwrap_or_default();
+        let summary = match declared.len() {
+            0 => "Settings: none".to_owned(),
+            1 => "Settings: 1".to_owned(),
+            n => format!("Settings: {n}"),
+        };
+        egui::CollapsingHeader::new(RichText::new(summary).strong())
+            .id_salt(("declared settings", owner))
+            .default_open(false)
+            .show(ui, |ui| {
+                for s in &declared {
+                    ui.label(setting_decls::line(s));
+                }
+                if declared.is_empty() {
+                    ui.label(RichText::new("None declared.").color(theme.color.text.secondary));
+                }
+                let reason = can.err().map(|d| d.to_string()).unwrap_or_default();
+                if ui
+                    .add_enabled(can.is_ok(), Button::new("Declare settings"))
+                    .on_disabled_hover_text(reason)
+                    .clicked()
+                {
+                    self.decls = Some(SettingDecls::open(owner, &declared));
+                    self.message = None;
+                }
+            });
     }
 
     /// Open a draft of the owner's behavior `name` as saved, or of `def`
@@ -451,11 +520,15 @@ impl Behaviors {
             return;
         };
         let description = gateway.description();
-        let choices = Choices::new(description, draft.owner);
         let saved = gateway
             .library()
             .map(|l| l.behaviors().clone())
             .unwrap_or_default();
+        let choices = Choices::new(description, draft.owner).with_settings(
+            saved
+                .owner(&draft.owner_name)
+                .map_or(&[][..], |o| o.settings.as_slice()),
+        );
         let own: Vec<BehaviorDef> = saved
             .owner(&draft.owner_name)
             .map(|o| {
@@ -690,7 +763,12 @@ impl Behaviors {
             asked = Some(chosen);
         }
         ui.add_space(theme.space.s);
-        let mut nodes = saved_nodes(description, behavior, live.then_some(&status));
+        let mut nodes = saved_nodes(
+            description,
+            &owner.settings,
+            behavior,
+            live.then_some(&status),
+        );
         // The `steps` node says which step runs.
         if let Some(step) = &step_text {
             for (n, node) in nodes.iter_mut().enumerate() {
@@ -1204,6 +1282,7 @@ pub enum Placed {
 /// A saved behavior's boxes, with their statuses when they are live.
 fn saved_nodes(
     description: &IoDescription,
+    settings: &[String],
     behavior: &BehaviorDescription,
     statuses: Option<&OwnerStatus>,
 ) -> Vec<DrawNode> {
@@ -1214,7 +1293,7 @@ fn saved_nodes(
     let on_abort = tree.on_abort().map(|n| n.index());
     (0..tree.len())
         .map(|n| DrawNode {
-            text: node_text(description, behavior, n),
+            text: node_text(description, settings, behavior, n),
             children: tree.children(node_id(n)).map(|c| c.index()).collect(),
             place: if on_holds.contains(&n) {
                 Placed::BesideHold
@@ -1706,8 +1785,13 @@ fn node_id(n: usize) -> NodeId {
     NodeId(u16::try_from(n).unwrap_or(u16::MAX))
 }
 
-/// The text of node `n` of `behavior`.
-fn node_text(description: &IoDescription, behavior: &BehaviorDescription, n: usize) -> NodeText {
+/// The text of node `n` of `behavior`, of an owner with `settings`.
+fn node_text(
+    description: &IoDescription,
+    settings: &[String],
+    behavior: &BehaviorDescription,
+    n: usize,
+) -> NodeText {
     let tree = &behavior.tree;
     let id = node_id(n);
     let title = behavior.nodes.get(n).cloned().unwrap_or_default();
@@ -1719,12 +1803,26 @@ fn node_text(description: &IoDescription, behavior: &BehaviorDescription, n: usi
             lines: Vec::new(),
         };
     };
-    let params = &behavior.params;
+    let names = Names {
+        params: &behavior.params,
+        settings,
+    };
     let conditions = |tree: &Tree| -> Vec<String> {
         tree.conditions(id)
             .iter()
-            .map(|c| condition_text(description, params, c))
+            .map(|c| condition_text(description, &names, c))
             .collect()
+    };
+    // The window a wait names (Goal 13).
+    let window = match tree.window(id) {
+        0 => None,
+        w => Some(format!(
+            "window {}",
+            behavior
+                .windows
+                .get(usize::from(w) - 1)
+                .map_or("?", String::as_str)
+        )),
     };
     let (kind, kind_label, lines) = match node.kind {
         Kind::Sequence => ("sequence", "Sequence", Vec::new()),
@@ -1739,16 +1837,16 @@ fn node_text(description: &IoDescription, behavior: &BehaviorDescription, n: usi
         Kind::Steps => ("steps", "Steps", Vec::new()),
         Kind::Success => ("success", "Success", Vec::new()),
         Kind::Failure => ("failure", "Failure", Vec::new()),
-        Kind::Wait(_) => ("wait", "Wait", Vec::new()),
+        Kind::Wait(_) => ("wait", "Wait", window.into_iter().collect()),
         Kind::WaitWhile { .. } => {
             let lines = conditions(tree).into_iter().map(|c| format!("while {c}"));
-            ("wait", "Wait", lines.collect())
+            ("wait", "Wait", lines.chain(window).collect())
         }
         Kind::Check { .. } => ("check", "Check", conditions(tree)),
         Kind::WaitUntil { timeout, .. } => {
             let mut lines = conditions(tree);
             if let Some(t) = timeout {
-                lines.push(format!("up to {}", time_text(params, t)));
+                lines.push(format!("up to {}", time_text(&names, t)));
             }
             ("wait_until", "Wait until", lines)
         }
@@ -1764,7 +1862,7 @@ fn node_text(description: &IoDescription, behavior: &BehaviorDescription, n: usi
                         .map_or("?", |id| id.as_str());
                     let unit = device.map_or("", |d| d.unit.as_str());
                     let value = match (c.param, c.command.value()) {
-                        (Some(p), _) => format!(" {} {unit}", param_name(params, p)),
+                        (Some(p), _) => format!(" {} {unit}", param_name(names.params, p)),
                         (None, Some(v)) => format!(" {v} {unit}"),
                         (None, None) => String::new(),
                     };
@@ -1776,7 +1874,7 @@ fn node_text(description: &IoDescription, behavior: &BehaviorDescription, n: usi
                 })
                 .collect();
             if let Some(t) = timeout {
-                lines.push(format!("up to {}", time_text(params, t)));
+                lines.push(format!("up to {}", time_text(&names, t)));
             }
             ("command", "Command", lines)
         }
@@ -1817,35 +1915,41 @@ fn param_name(params: &[ParamDescription], param: ParamId) -> &str {
         .map_or("?", |p| p.name.as_str())
 }
 
-/// A system setting, by its place in the declaration (Goal 13). The
-/// Behaviors tab names it in step 13.13.
-fn setting_text(setting: SettingId) -> String {
-    format!("setting {}", u16::from(setting.0) + 1)
+/// What a behavior's numbers can name in place of a number: its
+/// recipe's parameters and its system's settings.
+struct Names<'a> {
+    params: &'a [ParamDescription],
+    settings: &'a [String],
+}
+
+/// A system setting (Goal 13), by its name in the declaration.
+fn setting_text(settings: &[String], setting: SettingId) -> String {
+    match settings.get(usize::from(setting.0)) {
+        Some(name) => format!("setting {name}"),
+        None => format!("setting {}", u16::from(setting.0) + 1),
+    }
 }
 
 /// `30 s`, or the parameter or setting that gives the time.
-fn time_text(params: &[ParamDescription], time: Time) -> String {
+fn time_text(names: &Names<'_>, time: Time) -> String {
     match time {
         Time::Fixed(d) => format!("{} s", seconds(d.as_secs_f32())),
-        Time::Param(p) => param_name(params, p).to_owned(),
-        Time::Setting(s) => setting_text(s),
+        Time::Param(p) => param_name(names.params, p).to_owned(),
+        Time::Setting(s) => setting_text(names.settings, s),
     }
 }
 
 /// A threshold: the number, or the parameter or setting that gives it.
-fn value_text(params: &[ParamDescription], value: Value) -> String {
+fn value_text(names: &Names<'_>, value: Value) -> String {
     match value {
         Value::Fixed(v) => v.to_string(),
-        Value::Param(p) => param_name(params, p).to_owned(),
-        Value::Setting(s) => setting_text(s),
+        Value::Param(p) => param_name(names.params, p).to_owned(),
+        Value::Setting(s) => setting_text(names.settings, s),
     }
 }
 
-fn condition_text(
-    description: &IoDescription,
-    params: &[ParamDescription],
-    condition: &Condition,
-) -> String {
+fn condition_text(description: &IoDescription, names: &Names<'_>, condition: &Condition) -> String {
+    let params = names.params;
     let device = |d: vc_api::DeviceId| description.devices.get(d.index());
     match *condition {
         Condition::State { device: d, state } => {
@@ -1863,7 +1967,7 @@ fn condition_text(
             let info = device(d);
             let name = info.map_or("?", |d| short(&d.name));
             let unit = info.map_or("", |d| d.unit.as_str());
-            let side = |v: Value| value_text(params, v);
+            let side = |v: Value| value_text(names, v);
             match (above, below) {
                 (Some(a), Some(b)) => format!("{name} between {} and {} {unit}", side(a), side(b)),
                 (Some(a), None) => format!("{name} above {} {unit}", side(a)),
@@ -2202,6 +2306,7 @@ fn paint_node(
 fn node_panel(
     ui: &mut Ui,
     description: &IoDescription,
+    settings: &[String],
     snapshot: &Snapshot,
     theme: &Theme,
     behavior: &BehaviorDescription,
@@ -2214,7 +2319,7 @@ fn node_panel(
     let Some(info) = tree.node(NodeId(node)) else {
         return;
     };
-    let text = node_text(description, behavior, n);
+    let text = node_text(description, settings, behavior, n);
     let state = if live {
         status.nodes.get(n).copied().unwrap_or_default()
     } else {
@@ -2246,12 +2351,16 @@ fn node_panel(
         ui.label(text);
     }
 
+    let names = Names {
+        params: &behavior.params,
+        settings,
+    };
     let met = |holds: bool| if holds { "met" } else { "not met" };
     for condition in tree.conditions(NodeId(node)) {
         let holds = condition_holds(description, snapshot, condition);
         ui.label(format!(
             "{}: {}",
-            condition_text(description, &behavior.params, condition),
+            condition_text(description, &names, condition),
             met(holds)
         ));
     }

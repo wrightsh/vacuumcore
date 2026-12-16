@@ -689,8 +689,9 @@ impl OperatorApp {
             && let Some(device) = self.manual.selected()
         {
             egui::Panel::right("tray")
-                .resizable(false)
-                .exact_size(theme.size.tray_width)
+                .resizable(true)
+                .default_size(theme.size.tray_width)
+                .size_range(side_range(theme.size.tray_width))
                 .show(ui, |ui| {
                     let clicked = tray::show(
                         ui,
@@ -728,8 +729,9 @@ impl OperatorApp {
                 .owner(vc_api::behavior::Owner::System(system))
         {
             egui::Panel::right("system panel")
-                .resizable(false)
-                .exact_size(theme.size.behavior_panel_width)
+                .resizable(true)
+                .default_size(theme.size.behavior_panel_width)
+                .size_range(side_range(theme.size.behavior_panel_width))
                 .show(ui, |ui| {
                     match self.behaviors.system_panel(ui, gateway, session, &theme, o) {
                         Some(Asked::Command(c)) => command = Some(c),
@@ -744,8 +746,9 @@ impl OperatorApp {
         }
         if self.tab == Tab::Behaviors {
             egui::Panel::right("behaviors panel")
-                .resizable(false)
-                .exact_size(theme.size.behavior_panel_width)
+                .resizable(true)
+                .default_size(theme.size.behavior_panel_width)
+                .size_range(side_range(theme.size.behavior_panel_width))
                 .show(ui, |ui| {
                     match self.behaviors.panel(ui, gateway, session, &theme) {
                         Some(Asked::Command(c)) => command = Some(c),
@@ -1194,7 +1197,7 @@ impl OperatorApp {
                     ui.vertical(|ui| {
                         // The settings' table is wider than a tray.
                         let width = if self.settings_category == SettingsCategory::System {
-                            theme.size.tray_width * 2.2
+                            theme.size.tray_width * 2.5
                         } else {
                             theme.size.tray_width
                         };
@@ -1689,6 +1692,13 @@ fn lowerings(ui: &mut Ui, policy: &vc_gateway::Policy) {
                 ui.label(lowering.to_string());
             }
         });
+}
+
+/// How narrow and how wide a resizable right panel can be dragged, for
+/// one `width` wide at first: never narrower than that, and up to two
+/// and a half times it.
+fn side_range(width: f32) -> std::ops::RangeInclusive<f32> {
+    width..=width * 2.5
 }
 
 #[cfg(test)]
@@ -4917,6 +4927,202 @@ mod tests {
         button(&h, "Undo").click();
         steps(&mut h, 3);
         assert_eq!(h.state().behaviors.draft_log().unwrap().entries.len(), 4);
+    }
+
+    /// The chamber's settings as the gateway's library has them.
+    fn declared(h: &Harness<'static, OperatorApp>) -> Vec<String> {
+        h.state()
+            .gateway
+            .library()
+            .unwrap()
+            .behaviors()
+            .owner("chamber")
+            .unwrap()
+            .settings
+            .iter()
+            .map(|s| s.name.clone())
+            .collect()
+    }
+
+    /// Type `text` into the text field labelled `field`, after what it
+    /// holds is selected away.
+    fn type_into(h: &mut Harness<'static, OperatorApp>, field: &str, text: &str) {
+        h.get_by_role_and_label(egui::Role::TextInput, field)
+            .focus();
+        h.step();
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.step();
+        h.get_by_role_and_label(egui::Role::TextInput, field)
+            .type_text(text);
+        steps(h, 3);
+    }
+
+    #[test]
+    fn a_systems_settings_are_declared_on_the_behaviors_tab_at_admin() {
+        // At Engineer they are listed and cannot be declared anew.
+        let mut h = demo_as(Session::login(vc_api::Level::Engineer), "dark");
+        open_behaviors(&mut h, "Chamber");
+        h.get_by_label("Settings: 11").click();
+        steps(&mut h, 3);
+        h.get_by_label("Crossover pressure: 0.001 to 0.09 Torr, default 0.05 Torr");
+        assert!(is_disabled(&button(&h, "Declare settings")));
+
+        for theme in ["dark", "light"] {
+            let mut h = editing_as_admin(theme, "Chamber");
+            h.get_by_label("Settings: 11").click();
+            steps(&mut h, 3);
+            button(&h, "Declare settings").click();
+            steps(&mut h, 3);
+            h.get_by_label("Settings of chamber");
+            // Nothing changed: nothing to save.
+            assert!(is_disabled(&button(&h, "Save")));
+
+            // A setting a behavior reads cannot go.
+            button(&h, "Remove crossover_pressure").click();
+            steps(&mut h, 3);
+            assert!(is_disabled(&button(&h, "Save")));
+            assert!(
+                h.query_all_by_label_contains("crossover_pressure")
+                    .next()
+                    .is_some()
+            );
+            button(&h, "Cancel").click();
+            steps(&mut h, 3);
+            assert!(h.query_by_label("Settings of chamber").is_none());
+
+            // A new one, its max mistyped and then put right, moved up.
+            button(&h, "Declare settings").click();
+            steps(&mut h, 3);
+            button(&h, "Add a setting").click();
+            steps(&mut h, 3);
+            // A name's field is wide enough to read one.
+            let field = h.state().themes.theme().size.field;
+            let width = h
+                .get_by_role_and_label(egui::Role::TextInput, "Name of setting")
+                .rect()
+                .width();
+            assert!(width >= field * 1.25, "{width} against {}", field * 1.25);
+            type_into(&mut h, "Name of setting", "pump_time");
+            type_into(&mut h, "Max of pump_time", "6O");
+            h.get_by_label("pump_time: the max `6O` is not a number");
+            assert!(is_disabled(&button(&h, "Save")));
+            type_into(&mut h, "Max of pump_time", "60");
+            type_into(&mut h, "Unit of pump_time", "min");
+            button(&h, "Move up pump_time").click();
+            steps(&mut h, 3);
+            assert!(!is_disabled(&button(&h, "Save")));
+            button(&h, "Save").click();
+            steps(&mut h, 4);
+            h.get_by_label("Saved chamber's settings");
+            assert!(h.query_by_label("Settings of chamber").is_none());
+            let names = declared(&h);
+            assert_eq!(names.len(), 12);
+            assert_eq!(names[10], "pump_time");
+            assert_eq!(names[11], "flow_tolerance");
+            h.get_by_label("Settings: 12");
+        }
+    }
+
+    #[test]
+    fn a_result_is_made_on_screen_from_a_window_and_a_setting() {
+        let mut h = editing_as_admin("dark", "Chamber");
+        // The saved tree names its settings and its window.
+        h.get_by_label("leak_check Idle").click();
+        steps(&mut h, 3);
+        h.get_by_label("Wait for base pressure wait_until idle")
+            .click();
+        steps(&mut h, 3);
+        assert!(
+            h.query_all_by_label_contains("below setting base_pressure")
+                .next()
+                .is_some()
+        );
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        h.get_by_label("Editing leak_check");
+
+        // A wait's window, and a number that reads a setting.
+        h.get_by_label("Settle wait idle").click();
+        steps(&mut h, 3);
+        type_into(&mut h, "Window", "settle");
+        h.get_by_role_and_label(egui::Role::ComboBox, "Milliseconds")
+            .click();
+        steps(&mut h, 2);
+        h.get_by_label("setting Leak-up time").click();
+        steps(&mut h, 3);
+        let draft = h.state().behaviors.draft().unwrap();
+        let settle = &draft.content().behavior.root.children.as_ref().unwrap()[4];
+        assert_eq!(settle.window.as_deref(), Some("settle"));
+        assert_eq!(
+            settle.ms,
+            Some(vc_config::Number::Setting {
+                setting: "leak_time".to_owned()
+            })
+        );
+
+        // A second result, a rate over the new window with a setting for
+        // its upper limit.
+        h.get_by_label("Results: 1").click();
+        steps(&mut h, 3);
+        button(&h, "Add a result").click();
+        steps(&mut h, 3);
+        h.get_by_label("Results: 2");
+        h.get_by_role_and_label(egui::Role::ComboBox, "Window of result")
+            .click();
+        steps(&mut h, 2);
+        h.get_by_label("settle").click();
+        steps(&mut h, 3);
+        h.get_by_label("Max of result").click();
+        steps(&mut h, 3);
+        h.get_by_role_and_label(egui::Role::ComboBox, "Max of result")
+            .click();
+        steps(&mut h, 2);
+        h.get_by_label_contains("setting Leak-up rate limit")
+            .click();
+        steps(&mut h, 3);
+        let result = |h: &Harness<'static, OperatorApp>| {
+            h.state()
+                .behaviors
+                .draft()
+                .unwrap()
+                .content()
+                .behavior
+                .results[1]
+                .clone()
+        };
+        let made = result(&h);
+        assert_eq!(made.kind, "rate");
+        assert_eq!(made.variable, "g_chamber.pressure");
+        assert_eq!(made.window, "settle");
+        assert_eq!(made.unit.as_deref(), Some("mTorr/min"));
+        assert_eq!(
+            made.max,
+            Some(vc_config::Number::Setting {
+                setting: "leak_rate_limit".to_owned()
+            })
+        );
+        assert!(!is_disabled(&button(&h, "Save")));
+        button(&h, "Save").click();
+        steps(&mut h, 4);
+        h.get_by_label("Saved chamber.leak_check");
+        let saved = h
+            .state()
+            .gateway
+            .library()
+            .unwrap()
+            .behaviors()
+            .owner("chamber")
+            .unwrap()
+            .behaviors
+            .iter()
+            .find(|b| b.name == "leak_check")
+            .unwrap()
+            .def
+            .results
+            .clone();
+        let names: Vec<&str> = saved.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["leak_rate", "result"]);
+        assert_eq!(saved[1].window, "settle");
     }
 
     #[test]

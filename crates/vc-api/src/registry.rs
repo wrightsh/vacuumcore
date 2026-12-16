@@ -743,6 +743,7 @@ mod tests {
                     passes: None,
                     interruptible: true,
                     has_on_abort: false,
+                    windows: Vec::new(),
                 })
                 .collect(),
         };
