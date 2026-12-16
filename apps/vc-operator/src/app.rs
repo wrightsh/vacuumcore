@@ -3546,6 +3546,53 @@ mod tests {
         steps(&mut h, 30);
         assert_eq!(low(&h), before, "the Y axis does not run away");
 
+        // The table dragged up as far as it goes: the chart keeps its
+        // least height above the table's edge, its dates clear of it.
+        let date = h.get_by_role_and_label(egui::Role::Label, "Date").rect();
+        let x = date.left() + 40.0;
+        let mut moved = false;
+        for dy in [2.0, 4.0, 6.0, 8.0, 10.0, 12.0] {
+            let from = egui::pos2(x, date.top() - dy);
+            h.event(egui::Event::PointerMoved(from));
+            h.step();
+            h.event(egui::Event::PointerButton {
+                pos: from,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.step();
+            for y in [600.0, 300.0, 50.0, 0.0] {
+                h.event(egui::Event::PointerMoved(egui::pos2(x, y)));
+                h.step();
+            }
+            h.event(egui::Event::PointerButton {
+                pos: egui::pos2(x, 0.0),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            steps(&mut h, 4);
+            let now = h.get_by_role_and_label(egui::Role::Label, "Date").rect();
+            if now.top() < date.top() - 50.0 {
+                moved = true;
+                break;
+            }
+        }
+        assert!(moved, "the table's edge can be dragged");
+        let chart = h.get_by_label("Chart of error, % by date").rect();
+        let table = h.get_by_role_and_label(egui::Role::Label, "Date").rect();
+        let theme = h.state().themes.theme().clone();
+        // Its plotting area, the dates under it, and the table under them.
+        assert!(
+            chart.height() >= theme.size.chart_pane * 0.75,
+            "the chart keeps its height: {chart:?}"
+        );
+        assert!(
+            table.top() - chart.bottom() >= theme.font.body * 1.5,
+            "the dates are clear of the table: {chart:?} {table:?}"
+        );
+
         // A row chosen, then opened in Process data.
         assert!(is_disabled(&button(&h, "Open run")));
         let yesterday = chrono::Local::now()

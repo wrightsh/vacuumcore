@@ -245,9 +245,13 @@ impl ResultsTab {
         self.series_boxes(ui, &trend, theme);
         let allowed = gateway.check_export(session).map_err(|d| d.to_string());
         self.actions(ui, &trend, allowed, theme);
+        // The table may be dragged up only so far: the chart keeps its
+        // least height, with its dates, above the table's edge.
+        let (least, most) = crate::process_data::bottom_range(ui, theme);
         egui::Panel::bottom("results table")
             .resizable(true)
-            .default_size(theme.size.chart_pane * 1.5)
+            .default_size((theme.size.chart_pane * 1.5).clamp(least, most))
+            .size_range(least..=most)
             .show(ui, |ui| self.table(ui, &trend, theme));
         self.chart(ui, &trend, theme);
     }
@@ -431,7 +435,7 @@ impl ResultsTab {
         let label = format!("Chart of {unit} by date");
         let response = Plot::new("results chart")
             .id(chart_id())
-            .height(ui.available_height().max(theme.size.chart_pane))
+            .height(ui.available_height())
             .y_axis_label(unit)
             .x_axis_label("date the run started")
             .x_axis_formatter(|mark, _| date_text(mark.value))
