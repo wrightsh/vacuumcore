@@ -22,6 +22,14 @@ pub fn open_backend(
                 };
                 sim.force_input(signal, Some(*raw));
             }
+            for (name, fault) in &args.sim_gas {
+                let found = bus
+                    .signal(name)
+                    .is_some_and(|signal| sim.set_gas_fault(signal, *fault));
+                if !found {
+                    bail!("--sim-gas: `{name}` is not the flow of a simulated gas line");
+                }
+            }
             let label = if args.loopback {
                 "sim (loopback)"
             } else {

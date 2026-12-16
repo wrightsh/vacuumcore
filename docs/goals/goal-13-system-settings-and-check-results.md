@@ -628,8 +628,20 @@ The release is 0.13.0.
   JSON had them already. A run's count and mark in the list and the
   table under the chart are step 13.11. Tests in
   `crates/vc-gateway/tests/results.rs`.
-- [ ] **13.8 The simulator:** the linear gauge, the gas temperature,
+- [x] **13.8 The simulator:** the linear gauge, the gas temperature,
   `delivers_pct` and `passing_sccm`.
+  *Result (2026-12-15):* `[[sim.chamber]]` gains `linear_gauge`
+  (`input`, `full_scale`: 10 V at full scale, up to 10.5 V over it) and
+  `temperature_c` (20 when left out); `[[sim.chamber.gas]]` gains
+  `delivers_pct` (100) and `passing_sccm` (0), each checked. Gas enters
+  at the chamber's temperature: a line's sccm times (273.15 + T) /
+  273.15. `SimBackend::set_gas_fault` sets a line's faults by its MFC
+  readback, and `--sim-gas <flow>:<fault>=<value>` from the command line,
+  beside `--sim-force`. The demo bus's chamber has the 1 Torr gauge on
+  `ai_ll.ch2.value` and 20 °C; the device `g_baratron` is step 13.9.
+  Tests in `vc-io` (the gauge against the log gauge, the rise of 100 sccm
+  at 20 °C within 1 %, 95 % delivered, 2 sccm passing a shut valve),
+  `vc-config` (the keys and each refusal), and `vc-host` (the option).
 - [ ] **13.9 The demo tool:** `g_baratron` and its channel, the MFC
   interlocks, the settings, the three behaviors, the recipes.
   *Check:* the numbers under "Acceptance criteria" on the simulator.

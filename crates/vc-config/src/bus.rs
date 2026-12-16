@@ -161,6 +161,16 @@ pub struct SimTurbo {
     pub max_throughput: f32,
 }
 
+/// A linear gauge the simulator drives (Goal 13): 0 V at 0 and 10 V at
+/// `full_scale` Torr, as a capacitance manometer puts it out, up to
+/// 10.5 V over its range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimLinearGauge {
+    /// Index into [`ResolvedBus::signals`]: an analog input.
+    pub input: usize,
+    pub full_scale: f32,
+}
+
 /// A gas line into the chamber: the flow an MFC reads back, in sccm,
 /// while the gas valve's output is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -169,6 +179,12 @@ pub struct SimGas {
     /// sccm, and a digital output.
     pub flow: usize,
     pub valve: usize,
+    /// Simulator faults (Goal 13, D150): the share of the readback that
+    /// enters, in % (100: what it reads), so an MFC can read more than it
+    /// delivers; and sccm that enter whatever the MFC and the valve do, as
+    /// a line letting by (0: none).
+    pub delivers_pct: f32,
+    pub passing_sccm: f32,
 }
 
 /// A throttle valve between the chamber and its turbo (Goal 11, D124), on
@@ -204,7 +220,12 @@ pub struct SimThrottle {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimChamber {
     pub gauge: SimLogGauge,
+    /// A second gauge on the chamber, linear (Goal 13).
+    pub linear_gauge: Option<SimLinearGauge>,
     pub volume_l: f32,
+    /// The gas's temperature, in °C: a line's sccm, taken at 0 °C, enters
+    /// at it (Goal 13). 20 when left out.
+    pub temperature_c: f32,
     pub atmosphere: f32,
     /// Both pressures at startup.
     pub start: f32,
@@ -265,6 +286,7 @@ impl ResolvedBus {
             || self.sim_chambers.iter().any(|c| {
                 c.gauge.input == signal
                     || c.foreline.gauge.is_some_and(|g| g.input == signal)
+                    || c.linear_gauge.is_some_and(|g| g.input == signal)
                     || c.throttle.is_some_and(|t| {
                         [t.pressure, t.position, t.open_input, t.closed_input].contains(&signal)
                     })
@@ -335,7 +357,9 @@ struct RawChamber {
     gauge: String,
     volts_per_decade: f32,
     offset_v: f32,
+    linear_gauge: Option<RawLinearGauge>,
     volume_l: f32,
+    temperature_c: Option<f32>,
     atmosphere: f32,
     /// Atmosphere when left out.
     start: Option<f32>,
@@ -400,6 +424,21 @@ struct RawTurbo {
 struct RawGas {
     flow: String,
     valve: String,
+    #[serde(default = "hundred")]
+    delivers_pct: f32,
+    #[serde(default)]
+    passing_sccm: f32,
+}
+
+fn hundred() -> f32 {
+    100.0
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLinearGauge {
+    input: String,
+    full_scale: f32,
 }
 
 #[derive(Deserialize)]
@@ -883,6 +922,34 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
     if fore_gauge.is_some_and(|g| g.input == chamber_gauge.input) {
         return Err(format!("{at}: the two gauges must differ"));
     }
+    let linear_gauge = match &c.linear_gauge {
+        Some(g) => {
+            let input = find(
+                "linear_gauge.input",
+                &g.input,
+                Direction::Input,
+                SignalKind::Analog,
+            )?;
+            if bus.driven(input) {
+                return Err(format!(
+                    "{at}: `linear_gauge.input`: `{}` already has a source",
+                    g.input
+                ));
+            }
+            if input == chamber_gauge.input || fore_gauge.is_some_and(|f| f.input == input) {
+                return Err(format!("{at}: the gauges must differ"));
+            }
+            Some(SimLinearGauge {
+                input,
+                full_scale: positive("linear_gauge.full_scale", g.full_scale)?,
+            })
+        }
+        None => None,
+    };
+    let temperature_c = c.temperature_c.unwrap_or(20.0);
+    if !(temperature_c.is_finite() && temperature_c > -273.15) {
+        return Err(format!("{at}: `temperature_c` must be above absolute zero"));
+    }
     let atmosphere = positive("atmosphere", c.atmosphere)?;
     let start = positive("start", c.start.unwrap_or(atmosphere))?;
     if start > atmosphere {
@@ -1007,14 +1074,24 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
                 g.flow
             ));
         }
+        if !(g.delivers_pct.is_finite() && g.delivers_pct >= 0.0) {
+            return Err(format!("{at}: `gas.delivers_pct` must be 0 or more"));
+        }
+        if !(g.passing_sccm.is_finite() && g.passing_sccm >= 0.0) {
+            return Err(format!("{at}: `gas.passing_sccm` must be 0 or more"));
+        }
         gas.push(SimGas {
             flow,
             valve: output("gas.valve", &g.valve)?,
+            delivers_pct: g.delivers_pct,
+            passing_sccm: g.passing_sccm,
         });
     }
     Ok(SimChamber {
         gauge: chamber_gauge,
+        linear_gauge,
         volume_l: positive("volume_l", c.volume_l)?,
+        temperature_c,
         atmosphere,
         start,
         leak: c.leak,
@@ -1183,6 +1260,24 @@ mod tests {
         assert_eq!(bus.sim_pumps[turbo.pump].output, id("do.ch5"));
         assert_eq!((c.volume_l, c.foreline.volume_l), (20.0, 2.0));
         assert_eq!(c.start, 760.0, "atmosphere when left out");
+        // Goal 13: the 1 Torr manometer, the gas's temperature, and the
+        // gas lines' faults, none by default.
+        assert_eq!(
+            c.linear_gauge,
+            Some(SimLinearGauge {
+                input: id("ai_ll.ch2.value"),
+                full_scale: 1.0
+            })
+        );
+        assert_eq!(c.temperature_c, 20.0);
+        assert!(
+            c.gas
+                .iter()
+                .all(|g| (g.delivers_pct, g.passing_sccm) == (100.0, 0.0))
+        );
+        assert!(bus.driven(id("ai_ll.ch2.value")));
+        let lock = &bus.sim_chambers[1];
+        assert_eq!((lock.linear_gauge, lock.temperature_c), (None, 20.0));
         let gas: Vec<_> = c.gas.iter().map(|g| (g.flow, g.valve)).collect();
         assert_eq!(
             gas,
@@ -1242,6 +1337,36 @@ mod tests {
                 "`foreline.pump_base` must be below `atmosphere`",
             ),
             ("leak = 2.5e-3", "leak = -1.0", "`leak` must be 0 or more"),
+            (
+                "input = \"ai_ll.ch2.value\"",
+                "input = \"ai_mfc.ar_flow\"",
+                "`linear_gauge.input`: `ai_mfc.ar_flow` already has a source",
+            ),
+            (
+                "input = \"ai_ll.ch2.value\"",
+                "input = \"ai.ch1.value\"",
+                "the gauges must differ",
+            ),
+            (
+                "ai_ll.ch2.value\"\nfull_scale = 1.0",
+                "ai_ll.ch2.value\"\nfull_scale = 0.0",
+                "`linear_gauge.full_scale` must be more than 0",
+            ),
+            (
+                "temperature_c = 20.0",
+                "temperature_c = -300.0",
+                "`temperature_c` must be above absolute zero",
+            ),
+            (
+                "valve = \"do.ch3\"",
+                "valve = \"do.ch3\"\ndelivers_pct = -5.0",
+                "`gas.delivers_pct` must be 0 or more",
+            ),
+            (
+                "valve = \"do.ch3\"",
+                "valve = \"do.ch3\"\npassing_sccm = -1.0",
+                "`gas.passing_sccm` must be 0 or more",
+            ),
             (
                 "leak = 2.5e-3",
                 "leak = 2.5e-3\nstart = 1000.0",

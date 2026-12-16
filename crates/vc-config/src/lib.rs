@@ -32,7 +32,7 @@ pub use behaviors::{
 };
 pub use bus::{
     ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimChamber, SimForeline, SimGas,
-    SimInput, SimLine, SimLink, SimLogGauge, SimThrottle, SimTurbo, resolve,
+    SimInput, SimLine, SimLinearGauge, SimLink, SimLogGauge, SimThrottle, SimTurbo, resolve,
 };
 pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, RawType, SignalDef, SignalKind,
