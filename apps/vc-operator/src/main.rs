@@ -21,6 +21,7 @@ mod manual;
 mod process_data;
 mod recipe_editor;
 mod recipes;
+mod results_tab;
 mod run;
 mod run_draft;
 mod run_edit;
@@ -29,6 +30,7 @@ mod settings;
 mod system_settings;
 mod themes;
 mod tray;
+mod trend;
 
 use anyhow::{Context, Result, anyhow};
 use std::sync::Arc;

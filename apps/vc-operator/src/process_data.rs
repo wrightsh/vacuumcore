@@ -183,6 +183,19 @@ impl ProcessData {
         Ok(())
     }
 
+    /// Show `run` from elsewhere (the Results subtab): the dates widened
+    /// to take it, and it selected.
+    pub fn open(&mut self, run: &RunSummary) {
+        let date = run.date().to_owned();
+        if self.dates().is_ok_and(|(from, _)| date < from) {
+            self.from = date.clone();
+        }
+        if self.dates().is_ok_and(|(_, to)| date > to) {
+            self.to = date;
+        }
+        let _ = self.select(run);
+    }
+
     pub fn unselect(&mut self, id: &str) {
         self.selected.retain(|r| r.id != id);
         self.refused = None;

@@ -1,6 +1,7 @@
 //! The Datalog tab (D57). Commands, from Goal 5: the command log as a
 //! table, newest first, with filters. Process data, from Goal 12: the
-//! recorded runs ([`crate::process_data`]).
+//! recorded runs ([`crate::process_data`]). Results, from Goal 13: a
+//! result against the date ([`crate::results_tab`]).
 //!
 //! Today's entries come from the gateway's memory, so they appear as they
 //! happen and show even while the log file cannot be written. An earlier
@@ -308,15 +309,17 @@ pub enum Subtab {
     #[default]
     Commands,
     ProcessData,
+    Results,
 }
 
 impl Subtab {
-    const ALL: [Subtab; 2] = [Subtab::Commands, Subtab::ProcessData];
+    const ALL: [Subtab; 3] = [Subtab::Commands, Subtab::ProcessData, Subtab::Results];
 
     fn label(self) -> &'static str {
         match self {
             Subtab::Commands => "Commands",
             Subtab::ProcessData => "Process data",
+            Subtab::Results => "Results",
         }
     }
 }
@@ -326,6 +329,7 @@ impl Subtab {
 pub struct Datalog {
     pub subtab: Subtab,
     pub process: crate::process_data::ProcessData,
+    pub results: crate::results_tab::ResultsTab,
     pub filters: Filters,
     /// Today's rows, oldest first, built from the gateway's entries as
     /// they arrive.
@@ -437,6 +441,15 @@ impl Datalog {
         ui.add_space(theme.space.s);
         if self.subtab == Subtab::ProcessData {
             self.process.show(ui, gateway, session, theme);
+            return;
+        }
+        if self.subtab == Subtab::Results {
+            self.results.show(ui, gateway, session, theme);
+            // "Open run": the run in Process data.
+            if let Some(run) = self.results.open_run.take() {
+                self.process.open(&run);
+                self.subtab = Subtab::ProcessData;
+            }
             return;
         }
         let now = ui.input(|i| i.time);

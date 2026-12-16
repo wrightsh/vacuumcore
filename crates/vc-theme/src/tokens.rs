@@ -175,6 +175,10 @@ pub struct Chart {
     pub held: Color32,
     /// The shading of a window a result reads (Goal 13), under its lines.
     pub window: Color32,
+    /// A result's limit drawn on the Results subtab (Goal 13, D149).
+    pub limit: Color32,
+    /// A result's point out of its limit on the Results subtab.
+    pub out_of_limit: Color32,
 }
 
 impl Chart {
@@ -409,6 +413,8 @@ colors! {
     "chart.series_12" => chart.series_12,
     "chart.held" => chart.held,
     "chart.window" => chart.window,
+    "chart.limit" => chart.limit,
+    "chart.out_of_limit" => chart.out_of_limit,
 }
 
 macro_rules! metrics {
@@ -563,6 +569,17 @@ impl Theme {
                 out.push(format!(
                     "contrast {ratio:.1}:1 of `chart.series_{}` on `panel.sunken` is below 3:1",
                     n + 1
+                ));
+            }
+        }
+        for (name, fg) in [
+            ("chart.limit", c.chart.limit),
+            ("chart.out_of_limit", c.chart.out_of_limit),
+        ] {
+            let ratio = contrast_ratio(fg, c.panel.sunken);
+            if ratio < 3.0 {
+                out.push(format!(
+                    "contrast {ratio:.1}:1 of `{name}` on `panel.sunken` is below 3:1"
                 ));
             }
         }

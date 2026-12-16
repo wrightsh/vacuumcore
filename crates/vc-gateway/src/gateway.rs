@@ -531,6 +531,62 @@ impl Gateway {
         result
     }
 
+    /// Write `text`, a table of results drawn from the runs' indexes, as
+    /// `name` into `folder` (Goal 13, D149). Allowed and logged as
+    /// `run_data.export`, the target the file's name. The path written.
+    pub fn export_table(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        name: &str,
+        text: &str,
+        folder: &std::path::Path,
+    ) -> Result<std::path::PathBuf, EditError> {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        let path = folder.join(name);
+        let result = self
+            .check_export(session)
+            .map_err(EditError::Denied)
+            .and_then(|()| {
+                std::fs::create_dir_all(folder)
+                    .and_then(|()| std::fs::write(&path, text))
+                    .map_err(|e| EditError::File(format!("{}: {e}", path.display())))
+            })
+            .map(|()| path.clone());
+        let record = Record {
+            seq,
+            time: SystemTime::now(),
+            user: session.user().to_owned(),
+            level: session.level(),
+            source: self.source,
+            tab,
+            target: name.to_owned(),
+            command: Some(RUN_DATA_EXPORT),
+            value: None,
+            result: match &result {
+                Ok(_) => RecordResult::Done(Outcome {
+                    seq,
+                    cycle: self.snapshot.cycle,
+                    result: CommandResult::Applied,
+                }),
+                Err(EditError::Denied(denial)) => RecordResult::Denied(*denial),
+                Err(_) => RecordResult::Denied(Denial::Refused("the file could not be written")),
+            },
+            cause: None,
+            recipe: None,
+            changes: Vec::new(),
+            detail: match &result {
+                Ok(_) => Some(format!("to {}", folder.display())),
+                Err(EditError::Problem(text) | EditError::File(text)) => Some(text.clone()),
+                Err(EditError::Denied(_)) => None,
+            },
+        };
+        self.push(record);
+        self.write_record(self.records.len() - 1);
+        result
+    }
+
     /// Run files written whole since the start.
     pub fn runs_finished(&self) -> u64 {
         self.recorder.as_ref().map_or(0, Recorder::finished)
