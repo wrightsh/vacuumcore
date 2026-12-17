@@ -1,5 +1,14 @@
 {
-  "states": ["stopped", "exercising", "cycling", "spinning", "running_recipe", "hold_cycling"],
+  "states": ["stopped", "exercising", "cycling", "spinning", "running_recipe", "hold_cycling",
+             "checking"],
+  "settings": [
+    { "name": "check_flow", "title": "Check flow", "type": "float", "unit": "sccm",
+      "min": 10, "max": 500, "default": 100 },
+    { "name": "check_time", "title": "Check time", "type": "time",
+      "min": 1, "max": 60, "default": 5 },
+    { "name": "flow_drift_limit", "title": "Flow drift limit", "type": "float",
+      "unit": "sccm/min", "min": 0, "max": 100, "default": 5 }
+  ],
   "behaviors": [
     {
       "name": "exercise",
@@ -212,6 +221,48 @@
                 "commands": [ { "device": "v2", "command": "valve.close", "until": "closed" } ],
                 "timeout_ms": 5000 }
             ] },
+          { "kind": "set_state", "state": "stopped" }
+        ]
+      }
+    },
+    {
+      "name": "flow_check",
+      "title": "Flow check",
+      "log": {
+        "period_ms": 100,
+        "entries": [
+          { "variable": "mfc1.setpoint", "title": "Flow setpoint" },
+          { "variable": "mfc1.flow", "title": "Flow" },
+          { "variable": "g1.pressure", "title": "Pressure" }
+        ]
+      },
+      "results": [
+        { "name": "flow_drift", "title": "Flow drift", "kind": "rate",
+          "variable": "mfc1.flow", "window": "flow", "unit": "sccm/min",
+          "max": { "setting": "flow_drift_limit" } },
+        { "name": "pressure_rate", "title": "Pressure rate", "kind": "rate",
+          "variable": "g1.pressure", "window": "flow", "unit": "mbar/min" }
+      ],
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "checking" },
+          { "kind": "command", "title": "Open v2, flow",
+            "commands": [
+              { "device": "v2", "command": "valve.open", "until": "open" },
+              { "device": "mfc1", "command": "mfc.set_flow",
+                "value": { "setting": "check_flow" }, "until": "controlling" }
+            ],
+            "timeout_ms": 5000 },
+          { "kind": "wait", "title": "Settle", "ms": 1000 },
+          { "kind": "wait", "title": "Measure", "ms": { "setting": "check_time" },
+            "window": "flow" },
+          { "kind": "command", "title": "Flow off and close v2",
+            "commands": [
+              { "device": "mfc1", "command": "mfc.set_flow", "value": 0.0, "until": "idle" },
+              { "device": "v2", "command": "valve.close", "until": "closed" }
+            ],
+            "timeout_ms": 5000 },
           { "kind": "set_state", "state": "stopped" }
         ]
       }

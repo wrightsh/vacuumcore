@@ -182,8 +182,8 @@ behavior trees; devices run state machines.
   a run (D130 to D140).
   Plan: [docs/goals/goal-12-process-data.md](docs/goals/goal-12-process-data.md)
 
-- **Goal 13 — System settings and check results.** Current; step 13.1
-  done 2026-12-15.
+- **Goal 13 — System settings and check results.** Done; steps 13.1
+  to 13.15, checked on the target 2026-12-16.
   A system declares settings, named values with a unit and a range
   (a chamber's volume, its base pressure, a leak-up limit), that its
   behaviors read wherever they read a number, and an Engineer edits on
