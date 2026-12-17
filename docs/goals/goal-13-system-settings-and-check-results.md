@@ -1,6 +1,6 @@
 # Goal 13 — System settings and check results
 
-Status: current; step 13.1 done. Written 2026-12-14 (D141 to D150)
+Status: done (2026-12-16, version 0.13.0). Written 2026-12-14 (D141 to D150)
 from two checks the user described: a chamber leak-up rate, and an MFC
 flow check by rate of rise. The direction was settled with the user the
 same day, in conversation. The table under "Settled so far" says which
@@ -759,7 +759,18 @@ The release is 0.13.0.
   "System settings" and "Results"; `docs/target-setup.md` gains
   section 9, where `settings.json` is, what stops startup, a behavior
   file that replaces the built-in one, and `record_checks`.
-- [ ] **13.15 On the target.** The version, 0.13.0.
+- [x] **13.15 On the target.** The version, 0.13.0.
+  *Result (2026-12-16):* version 0.13.0. The bench system gains three
+  settings and `flow_check`, a window and two rates, run first on the
+  simulator (`crates/vc-gateway/tests/bench_checks.rs`). On the real
+  bus: two 30-minute runs under `stress-ng`, 185 µs with the Goal 12
+  files and 167 µs with `flow_check` run over and over, 0 overruns in
+  both; 323 runs, each with its results or the reason it has none; a
+  saved check time and limit took effect at the next run and left the
+  earlier verdicts as they were; the Results subtab and Open run
+  checked at the screen; closing, `kill -9`, and a cable pull left
+  every output off. In `docs/target-setup.md`, "System settings and
+  check results on the target". This closes Goal 13.
 
 ## Acceptance criteria
 

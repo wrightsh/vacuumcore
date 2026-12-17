@@ -1759,6 +1759,64 @@ Closing the window, `kill -9`, and pulling the EtherCAT cable, each
 during a run on the real bus: every output went off, checked by the
 operator.
 
+### System settings and check results on the target (Goal 13 step 13.15)
+
+2026-12-16, the same machine, branch `goal-13/target` at
+`1919317`, version 0.13.0. The cyclic task on the isolated core 5
+(`--rt-cpu 5`), the bus file `target/bench-mfc-no-tc.toml`, the bench
+tool as in 11.13, `do.ch3` on.
+
+New for this step: `flow_check` in `configs/bench-behaviors/bench.json`,
+a bench version of the demo's checks. The bench system declares three
+settings (`check_flow`, 100 sccm; `check_time`, 5 s;
+`flow_drift_limit`, 5 sccm/min); the tree opens v2, sets the flow to
+`check_flow`, waits 1 s, and holds it for `check_time` in a window
+`flow`; two `rate` results read the window: the MFC's flow in sccm/min,
+limited by `flow_drift_limit`, and the gauge's pressure in mbar/min.
+The bench gauge is in mbar, so a flow by rate of rise, which needs a
+pressure in Torr, cannot run here; the demo's checks are on the
+simulator (`crates/vc-gateway/tests/demo_checks.rs`). The same check
+runs on the simulator in `crates/vc-gateway/tests/bench_checks.rs`.
+
+Timing (D82): two 30-minute runs on the same evening, `stress-ng --cpu
+5 --io 1 --vm 1 --timeout 1800` beside each, the Run tab showing. Run
+A has the Goal 12 run, `recipe` on `flow_steps` repeating
+(`--behaviors configs/bench-behaviors`); run B has a tool behavior
+that runs `bench.flow_check` over and over (`--behaviors
+target/bench-timing-13`: the bench file and a `tool.json` with
+`check_forever`, a `repeat` of a `run`).
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| A: `flow_steps` | 5, isolated | 191 448 | 9859 / 10000 / 10142 | 185 µs | 0 |
+| B: `flow_check` throughout, 19:30 to 20:07 | 5, isolated | 224 066 | 9867 / 10000 / 10160 | 167 µs | 0 |
+
+- Both meet D82: no overrun, and the run with the checks peaked lower
+  than the one without (167 µs and 185 µs).
+- Run B wrote 323 runs of `flow_check`, none with a lost row: 322
+  succeeded, each with both results; one, halted when `check_forever`
+  was aborted, has none, with "the run ended halted". The flow's drift
+  was −0.15 to +0.16 sccm/min, all in limit; the pressure's rate 0,
+  the gauge's voltage being played back constant. Each window had 50
+  rows at 100 ms (4.9 s, the first and last edge rows apart).
+- With `stress-ng` beside it the window sometimes stopped drawing for a
+  second or two: "Running 75.2 s" on the Run tab stood still and then
+  jumped. That is the window waiting for one of five cores against
+  seven stressors at ordinary priority; the cyclic task, on its own
+  core at real-time priority, is what the table measures.
+
+At the screen, checked and passed by the operator, after run B:
+Datalog's Results subtab drew the 322 flow drifts by date with the
+limit as a line, and Open run showed the run's flow with its window
+shaded. Check time saved at 2 s and the drift limit at 1 sccm/min in
+Settings, System settings, and one more `flow_check`: its window had 20
+rows (1.9 s) and recorded a limit of 1, and the limit line stepped from
+5 to 1 at that run, the earlier runs' limits as they were.
+
+Closing the application, `pkill -9 -x vc-operator`, and pulling the
+EtherCAT cable, each during a `flow_check`: the flow went to 0 and v2
+closed, checked by the operator.
+
 ### Owed: the throttle valve on a real MKS 153E
 
 When a 153E is on the bench, before anything is driven (D124, Goal 11
