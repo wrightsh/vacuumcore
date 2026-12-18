@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "systems": {
+    "chamber": {
+      "grid": [32, 31],
+      "devices": [
+        {"name":"mfc_ar","at":[6,1],"value":"below"},
+        {"name":"v_ar","at":[12,1]},
+        {"name":"mfc_o2","at":[6,5],"value":"below"},
+        {"name":"v_o2","at":[12,5]},
+        {"name":"v_h2","at":[12,8]},
+        {"name":"v_vent","at":[22,6],"rotate":90},
+        {"name":"rf","at":[10,13],"value":"below"},
+        {"name":"g_chamber","at":[28,13]},
+        {"name":"g_baratron","at":[28,11]},
+        {"name":"v_gate","at":[19,18],"rotate":90},
+        {"name":"apc","at":[19,20],"rotate":90},
+        {"name":"tmp","at":[19,22]},
+        {"name":"v_fore","at":[19,24],"rotate":90},
+        {"name":"g_fore","at":[25,26]},
+        {"name":"v_rough","at":[15,21],"rotate":90}
+      ],
+      "shapes": [
+        {"kind":"rect","from":[14,10],"to":[24,16],"label":"Chamber","note":"The chamber in the middle. Into its top: the gas lines (argon, oxygen, and hydrogen to one line) and the vent. Off its sides: the RF generator on the left and its gauge on the right. Off its bottom, the pumping (D89): the gate valve, the throttle valve (D124), the turbo pump, the foreline valve, the foreline with its gauge, and the roughing pump; the roughing valve is on a line from the chamber's bottom down to the foreline."},
+        {"kind":"text","at":[0,0],"label":"Argon","note":"Gas lines, from the top."},
+        {"kind":"line","points":[[2,1],[17,1],[17,10]]},
+        {"kind":"text","at":[0,4],"label":"Oxygen"},
+        {"kind":"line","points":[[2,5],[17,5]]},
+        {"kind":"text","at":[0,7],"label":"Hydrogen"},
+        {"kind":"line","points":[[2,8],[17,8]]},
+        {"kind":"line","points":[[22,10],[22,3]],"note":"The vent, also into the top."},
+        {"kind":"text","at":[21,2],"label":"Vent"},
+        {"kind":"line","points":[[10,13],[14,13]],"note":"Off the sides: the RF generator and the chamber gauge."},
+        {"kind":"line","points":[[24,13],[28,13]]},
+        {"kind":"line","points":[[24,11],[28,11]],"note":"The 1 Torr capacitance manometer (Goal 13), above the gauge."},
+        {"kind":"line","points":[[19,16],[19,28]],"note":"Off the bottom: the turbo stack and the foreline."},
+        {"kind":"text","at":[20,25],"label":"Foreline"},
+        {"kind":"line","points":[[19,26],[25,26]]},
+        {"kind":"line","points":[[15,16],[15,26],[19,26]],"note":"Roughing: from the chamber's bottom down to the foreline."},
+        {"kind":"rect","from":[16,28],"to":[22,30],"label":"Roughing pump"}
+      ]
+    },
+    "loadlock": {
+      "grid": [22, 21],
+      "devices": [
+        {"name":"v_vent","at":[10,3],"rotate":90},
+        {"name":"g_lock","at":[18,9]},
+        {"name":"v_rough","at":[10,15],"rotate":90}
+      ],
+      "shapes": [
+        {"kind":"rect","from":[6,6],"to":[14,12],"label":"Load lock"},
+        {"kind":"line","points":[[10,6],[10,2]]},
+        {"kind":"text","at":[9,1],"label":"Vent"},
+        {"kind":"line","points":[[14,9],[18,9]]},
+        {"kind":"line","points":[[10,12],[10,18]]},
+        {"kind":"rect","from":[7,18],"to":[13,20],"label":"Roughing pump"}
+      ]
+    }
+  }
+}

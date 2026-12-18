@@ -43,7 +43,11 @@ pub use devices::{
 };
 pub use error::Error;
 pub use interlocks::{Condition, ResolvedInterlock};
-pub use layout::{Cell, Placement, ResolvedLayout, Shape, SystemLayout, ValueSide, resolve_layout};
+pub use layout::{
+    Cell, LAYOUT_CONVERTER, LAYOUT_FORMAT, LayoutDef, LayoutItem, LayoutPlace, LayoutProblem,
+    LayoutShape, LayoutSystem, Placement, ResolvedLayout, Shape, SystemLayout, ValueSide,
+    check_layout, parse_layout, resolve_layout,
+};
 pub use recipes::{
     Asked, CheckedRecipe, RecipeCell, RecipeDef, RecipeProblem, StepDef, check_recipe,
     parse_recipe, problems_text, recipe_behavior, valid_recipe_name, with_asked,
@@ -113,7 +117,7 @@ pub const BENCH_RECIPES: [(&str, &str); 1] = [(
 /// The demo tool, which runs on the simulator with no other files.
 pub const DEMO_BUS: &str = include_str!("../../../configs/demo-tool/bus.toml");
 pub const DEMO_DEVICES: &str = include_str!("../../../configs/demo-tool/devices.toml");
-pub const DEMO_LAYOUT: &str = include_str!("../../../configs/demo-tool/layout.toml");
+pub const DEMO_LAYOUT: &str = include_str!("../../../configs/demo-tool/layout.json");
 /// The demo tool's behavior files, as `(owner, text)`: used until a file
 /// for that owner exists in the behaviors directory (Goal 7).
 pub const DEMO_BEHAVIORS: [(&str, &str); 3] = [
@@ -175,7 +179,7 @@ pub const DEMO_PUMPED: [(&str, i32); 5] = [
 /// its gases in a second system, `gasbox` (D102). For tests about two
 /// systems; it runs on [`DEMO_BUS`]. The applications never load it.
 pub const TWO_SYSTEM_DEVICES: &str = include_str!("../../../configs/test-two-systems/devices.toml");
-pub const TWO_SYSTEM_LAYOUT: &str = include_str!("../../../configs/test-two-systems/layout.toml");
+pub const TWO_SYSTEM_LAYOUT: &str = include_str!("../../../configs/test-two-systems/layout.json");
 /// The fixture's behavior files, as `(owner, text)` like [`DEMO_BEHAVIORS`].
 pub const TWO_SYSTEM_BEHAVIORS: [(&str, &str); 3] = [
     (

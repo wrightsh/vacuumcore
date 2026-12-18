@@ -2541,7 +2541,8 @@ unknown key is an error; whole cells, with no points, colours, or
 sizes. The file is at `--layout`, or `layout.json` beside the behaviors
 directory, where `run.json` and `settings.json` are, with the demo
 tool's own until one is saved; Goal 15 gives it its place in a tool
-folder. The three layout files in the repository are converted once,
+folder. The layout files in the repository (two; first counted as
+three) are converted once,
 their comments becoming notes, the TOML reader is removed, and
 `cargo xtask` converts a station's file: a format change of 0.14.0. A
 0.13 layout file is not read, and startup names it and the converter.

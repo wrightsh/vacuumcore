@@ -1,7 +1,7 @@
 [package]
 name = "xtask"
 version.workspace = true
-description = "Developer and CI tasks: cargo xtask ci"
+description = "Developer and CI tasks: cargo xtask ci, and converting a layout file"
 license = "MIT"
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,9 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
+serde.workspace = true
+toml.workspace = true
+vc-config.workspace = true
 
 [lints]
 workspace = true

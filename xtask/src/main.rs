@@ -8,10 +8,15 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+mod layout;
+
 const USAGE: &str = "\
 usage: cargo xtask <task>
 
 tasks:
+  layout-json <layout.toml> <layout.json>
+               convert a layout file of 0.13 to 0.14's (D155): each
+               comment becomes the note of the entry after it.
   ci [--igh]   fmt check, clippy, tests, and the feature matrix.
                When the IgH master is installed, also compiles (never runs)
                the real-bus bench tests in apps/vc-bench/tests.
@@ -21,6 +26,7 @@ fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("ci") => ci(&args[1..]),
+        Some("layout-json") => layout::layout_json(&args[1..]),
         Some("-h" | "--help") | None => {
             println!("{USAGE}");
             Ok(())

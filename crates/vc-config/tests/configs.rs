@@ -42,7 +42,7 @@ fn the_demo_tool_files_on_disk_resolve() {
     let devices =
         vc_config::resolve_devices("devices.toml", &read("devices.toml"), &bus).expect("devices");
     let layout =
-        vc_config::resolve_layout("layout.toml", &read("layout.toml"), &devices).expect("layout");
+        vc_config::resolve_layout("layout.json", &read("layout.json"), &devices).expect("layout");
     let titles: Vec<_> = devices.systems.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(titles, ["Chamber", "Load lock"], "D102, D104");
     assert_eq!(devices.devices.len(), 18, "the manometer: 18 (Goal 13)");

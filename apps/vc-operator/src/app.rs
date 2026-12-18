@@ -1915,7 +1915,7 @@ mod tests {
         } else {
             vc_config::DEMO_LAYOUT
         };
-        let layout = vc_config::resolve_layout("layout.toml", layout_text, &devices).unwrap();
+        let layout = vc_config::resolve_layout("layout.json", layout_text, &devices).unwrap();
         // The demo behaviors, as `main` loads them, for the demo's own
         // device file, and the fixture's for the fixture's; another device
         // file runs without.
