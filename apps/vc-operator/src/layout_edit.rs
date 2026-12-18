@@ -633,7 +633,8 @@ fn cell_point(c: Cell) -> [i32; 2] {
 }
 
 /// With Line armed: each click puts a vertex where the outline shows it,
-/// the segment held horizontal or vertical unless Alt is held; a double
+/// the segment held horizontal or vertical unless Shift (or Alt) is held
+/// (D163); a double
 /// click ends the line (D154). Returns why a vertex was not put down.
 fn draw_line(
     ui: &mut Ui,
@@ -653,7 +654,9 @@ fn draw_line(
         .collect();
     let mut note = None;
     if let Some(p) = hover.filter(|p| view.rect.contains(*p)) {
-        let free = ui.input(|i| i.modifiers.alt);
+        // Shift, or Alt where the window manager lets it through: many
+        // take Alt and a click to move the window (D163).
+        let free = ui.input(|i| i.modifiers.shift || i.modifiers.alt);
         let d = (p - grid.origin) / grid.cell;
         let next = next_vertex(edit.drawing.last().copied(), [d.x, d.y], free);
         let problem = edit.draft.point_problem(s, next);

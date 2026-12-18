@@ -8194,7 +8194,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_drawn_with_four_clicks_and_enter_is_held_level_and_free_with_alt() {
+    fn a_line_drawn_with_four_clicks_and_enter_is_held_level_and_free_with_shift() {
         let mut h = layout_editing();
         let grid = layout_grid(&h);
         let off = |x: f32, y: f32| egui::vec2(x, y) * grid.cell;
@@ -8229,12 +8229,12 @@ mod tests {
         );
         assert!(!is_selected_entry(&h, "Line"), "disarmed");
 
-        // With Alt held, a segment at an angle; Backspace takes the last
+        // With Shift held, a segment at an angle (D163); Backspace takes the last
         // vertex back.
         button(&h, "Line").click();
         steps(&mut h, 2);
         click_at(&mut h, grid.at([20, 29]));
-        h.event(egui::Event::ModifiersChanged(egui::Modifiers::ALT));
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
         click_at(&mut h, grid.at([23, 27]));
         h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
         click_at(&mut h, grid.at([30, 27]));

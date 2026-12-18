@@ -703,7 +703,7 @@ fn line(points: Vec<Cell>) -> LayoutShape {
 /// Where the next vertex of a line goes, from its last vertex `last`, for
 /// the pointer at `at` (in cells, from the grid's corner): the segment is
 /// held horizontal or vertical, whichever the pointer is nearer; `free`
-/// (Alt held) lets it go to the nearest grid point at any angle. With no
+/// (Shift or Alt held, D163) lets it go to the nearest grid point at any angle. With no
 /// vertex yet, the nearest grid point.
 pub fn next_vertex(last: Option<Cell>, at: [f32; 2], free: bool) -> [i32; 2] {
     let near = [at[0].round() as i32, at[1].round() as i32];
@@ -1112,7 +1112,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_is_held_horizontal_or_vertical_and_free_with_alt() {
+    fn a_line_is_held_horizontal_or_vertical_and_free_with_shift() {
         // The first vertex: the nearest grid point.
         assert_eq!(next_vertex(None, [2.4, 3.6], false), [2, 4]);
         let last = Some([2, 4]);
@@ -1120,7 +1120,7 @@ mod tests {
         assert_eq!(next_vertex(last, [9.2, 5.1], false), [9, 4]);
         // Nearer vertical: the column is kept.
         assert_eq!(next_vertex(last, [3.1, 12.7], false), [2, 13]);
-        // With Alt: any angle.
+        // With Shift: any angle.
         assert_eq!(next_vertex(last, [9.2, 5.1], true), [9, 5]);
     }
 
