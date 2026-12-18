@@ -1406,7 +1406,10 @@ pub fn drop_onto(draft: &mut Draft, from: usize, to: usize) -> bool {
     let (Some(from), Some(to)) = (paths.get(from).cloned(), paths.get(to).cloned()) else {
         return false;
     };
-    match draft.edit(|c| move_to(&mut c.behavior, &from, &to)) {
+    let Ok(place) = editor::last_place(&draft.content().behavior, &to) else {
+        return false;
+    };
+    match draft.edit(|c| move_to(&mut c.behavior, &from, &place)) {
         Ok(at) => {
             draft.select_path(&at);
             true

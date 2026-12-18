@@ -1,6 +1,6 @@
 # Goal 14 — Editors
 
-Status: current; steps 14.1 to 14.3 done, 14.4 next. Written 2026-12-16 (D151 to D156)
+Status: current; steps 14.1 to 14.4 done, 14.5 next. Written 2026-12-16 (D151 to D156)
 from the user's description of the goal and one
 round of options in conversation the same day. The table under
 "Settled so far" says which choices are the user's and which are
@@ -421,7 +421,16 @@ Device, Rotate.
   group as a row or a menu over the editor's own kind type, arming,
   and the Draft group with the editor's view entry; the Run tab's
   ribbon is drawn from it. No test file changed, and every test passes.
-- [ ] **14.4 Inserting at a place:** `editor.rs` and its tests.
+- [x] **14.4 Inserting at a place:** `editor.rs` and its tests.
+  *Done (2026-12-17):* `Place` (a parent and a slot: an index among
+  children, a `hold`'s `child` or `on_hold`), `insert`, `places` (every
+  place a node may go, by `kinds_for` and the handler rule, for the node
+  and everything in it; for a dragged node none inside itself and not
+  either side of where it is), `last_place`, and `default_place`.
+  `move_to` takes a place; `add_child` inserts at the last place, as
+  before. Tests with no screen: each place, a system and a tool tree,
+  an `on_abort` and a `hold`, never into itself, the default place,
+  and undo.
 - [ ] **14.5 The Behaviors tab's ribbon:** the three groups, the keys,
   the panel showing one thing; the icons.
   *Check:* the screen tests.
