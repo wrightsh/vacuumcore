@@ -22,7 +22,8 @@ Read this before changing anything. Then read the current goal document in
   (D141 to D150): settings of a system that a tree reads, windows on a
   `wait`, and results the recorder calculates when a run ends. No device
   kind is added; nothing in control reads a result (D144); a setting
-  never changes under a run (D142). Goal 14 is editors (D151 to D156):
+  never changes under a run (D142). Goal 14 is editors (D151 to D156,
+  D160 to D163):
   one ribbon for every editor, the Behaviors tab's ribbon and insert
   points, a layout editor on the Manual tab, the layout as
   `layout.json` saved through the gateway, and the light theme's grey.
@@ -142,9 +143,58 @@ the token tables and the theme file format are in
 - Where something is drawn on a canvas is the layout file's business
   (`crates/vc-config/src/layout.rs`); how it looks is the theme's. Do not
   put sizes or colours in the layout file, or positions in a theme.
+- The layout is `layout.json` (D155), saved only through the gateway
+  (`Gateway::save_layout`, `layout.save`, at Admin), which checks it with
+  every problem, writes it through a temporary file, and logs it. No
+  other code writes it; the Manual tab draws the gateway's layout, never
+  a copy of its own. It sits beside the behaviors directory, or is given
+  with `--layout`. An unknown key is an error naming the system; a
+  device with no place is a warning, never an error. A `note` is kept
+  through a save and never drawn, and the file's order is kept. A 0.13
+  `layout.toml` is not read: `cargo xtask layout-json` converts it.
 - Screens are tested with `egui_kittest`, by accessible label. A visual
   change still needs the user to look at it on screen before its step is
   ticked.
+
+## Editors
+
+Decisions D152 to D154 and D160 to D163 hold the reasons; the design is
+in `docs/goals/goal-14-editors.md`, and the ribbon's rules in
+`docs/goals/goal-10-run-screen.md`.
+
+- Every editor uses the one ribbon (`apps/vc-operator/src/ribbon.rs`,
+  D152): Add, the editor's Edit actions, and Draft (the problem count,
+  Preview or Fit, Discard, Save) at the right end. One row that never
+  wraps or scrolls; what cannot be used now is listed greyed with the
+  reason, never hidden. An Add group that does not fit becomes a menu;
+  an Edit group that does not fit is drawn as icons alone, each keeping
+  its word as its accessible name (D161). A new editor draws its ribbon
+  from this module and does not write its own.
+- An editor is a draft: one per editor, with undo, opened from what is
+  saved and saved only through the gateway. Nothing on its canvas
+  commands a device, and a save is checked again by the gateway.
+- Every change in a draft is checked by the code a save and startup
+  use, and refused with the reason when it would add a problem: the
+  run screen's placement check, the behavior file's check, the layout's
+  `check_layout` (D162). Do not write an editor's own copy of a file's
+  rules. Nothing is clamped or nudged (D113).
+- The keys of an editor act only when no field has the keyboard and no
+  menu is open (`egui_wants_keyboard_input`, `Popup::is_any_open`); Esc
+  disarms first, then clears the selection.
+- A modifier on a click is Shift, not Alt: many Linux window managers
+  take Alt and a click to move the window (D163).
+- An editor adds nothing to the cyclic task. Editing a screen is not
+  control, and is never documented as a safety function.
+- The Behaviors tab: a node kind is armed in the ribbon and placed at an
+  insert point (`editor::places`); a kind with nowhere to go is greyed.
+  The panel holds only the selected node's fields, or the behavior's
+  own; an action that is in the ribbon is not also a button in the
+  panel.
+- The layout editor (`layout_draft.rs`, `layout_edit.rs`,
+  `layout_panel.rs`): icons and readings stay live while it is open, a
+  click selects and never commands, and a shape is found by its outline
+  (D162). A new device kind needs no code here: its icon is drawn by the
+  Manual tab's own dispatch, and it is placed from the Device menu.
 
 ## Behaviors
 
