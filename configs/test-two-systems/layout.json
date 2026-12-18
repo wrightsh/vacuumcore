@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "systems": {
+    "chamber": {
+      "grid": [24, 22],
+      "devices": [
+        {"name":"v_rough","at":[4,12],"rotate":90},
+        {"name":"v_gate","at":[12,10],"rotate":90},
+        {"name":"rf","at":[12,1]},
+        {"name":"v_vent","at":[5,5]},
+        {"name":"g_chamber","at":[20,5]},
+        {"name":"tmp","at":[12,12]},
+        {"name":"v_fore","at":[12,14],"rotate":90},
+        {"name":"g_fore","at":[18,16]}
+      ],
+      "shapes": [
+        {"kind":"rect","from":[8,3],"to":[16,9],"label":"Chamber","note":"The chamber with RF above it, the vent on the left, and its gauge on the right. Below it, top to bottom (D89): the gate valve, the turbo pump, the foreline valve, the foreline with its gauge, and the roughing pump. The roughing valve is on a line from the foreline up to the chamber."},
+        {"kind":"line","points":[[12,1],[12,3]]},
+        {"kind":"line","points":[[8,5],[2,5]]},
+        {"kind":"text","at":[2,4],"label":"Vent"},
+        {"kind":"line","points":[[16,5],[20,5]]},
+        {"kind":"line","points":[[12,9],[12,18]]},
+        {"kind":"text","at":[13,15],"label":"Foreline"},
+        {"kind":"line","points":[[12,16],[18,16]]},
+        {"kind":"line","points":[[12,16],[4,16],[4,7],[8,7]]},
+        {"kind":"rect","from":[9,18],"to":[15,20],"label":"Roughing pump"}
+      ]
+    },
+    "gasbox": {
+      "grid": [20, 12],
+      "devices": [
+        {"name":"v_ar","at":[9,4]},
+        {"name":"v_o2","at":[9,8]},
+        {"name":"v_h2","at":[9,11]},
+        {"name":"mfc_ar","at":[5,4],"value":"below"},
+        {"name":"mfc_o2","at":[5,8],"value":"below"}
+      ],
+      "shapes": [
+        {"kind":"line","points":[[2,4],[16,4],[16,8]]},
+        {"kind":"line","points":[[2,8],[16,8],[18,8]]},
+        {"kind":"text","at":[2,3],"label":"Argon"},
+        {"kind":"text","at":[2,7],"label":"Oxygen"},
+        {"kind":"line","points":[[2,11],[16,11],[16,8]]},
+        {"kind":"text","at":[2,10],"label":"Hydrogen"}
+      ]
+    }
+  }
+}

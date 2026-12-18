@@ -3614,6 +3614,9 @@ name = "xtask"
 version = "0.13.0"
 dependencies = [
  "anyhow",
+ "serde",
+ "toml",
+ "vc-config",
 ]
 
 [[package]]

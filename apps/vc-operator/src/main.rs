@@ -48,7 +48,7 @@ use crate::app::{Host, OperatorApp};
 /// Commands in flight between the application and the cyclic task.
 const COMMAND_CAPACITY: usize = 64;
 
-const USAGE: &str = "usage: vc-operator [options]\n\nOn the simulator, with no --config or --devices, runs the built-in demo tool.\n\n  --layout <file>       layout file: how each system is drawn (default: a\n                        plain grid of icons)\n  --theme <name>        start in this theme (by name) instead of the\n                        saved choice\n";
+const USAGE: &str = "usage: vc-operator [options]\n\nOn the simulator, with no --config or --devices, runs the built-in demo tool.\n\n  --layout <file>       layout file, layout.json: how each system is drawn\n                        (default: a plain grid of icons). A layout.toml\n                        of 0.13: cargo xtask layout-json converts it\n  --theme <name>        start in this theme (by name) instead of the\n                        saved choice\n";
 
 fn usage() -> String {
     format!("{USAGE}{COMMON_USAGE}")

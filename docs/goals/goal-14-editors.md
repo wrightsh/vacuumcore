@@ -1,6 +1,6 @@
 # Goal 14 — Editors
 
-Status: current; steps 14.1 to 14.6 done, 14.7 next. Written 2026-12-16 (D151 to D156)
+Status: current; steps 14.1 to 14.7 done, 14.8 next. Written 2026-12-16 (D151 to D156)
 from the user's description of the goal and one
 round of options in conversation the same day. The table under
 "Settled so far" says which choices are the user's and which are
@@ -103,7 +103,7 @@ apps/vc-operator          + ribbon.rs (out of run.rs); behaviors.rs and
 crates/vc-theme, themes   + tokens for the insert point, the vertex
                             handle, and the guide line; the light
                             theme's neutral seed
-configs                   + the three layout files, as JSON
+configs                   + the two layout files, as JSON
 ```
 
 No new dependency.
@@ -331,7 +331,8 @@ The layout becomes `layout.json`, written only by the gateway, as
   behaviors directory, where `run.json` and `settings.json` are; the
   demo tool's own until one is saved. Goal 15 gives it its place in a
   tool folder.
-- The three layout files in the repository are converted once, their
+- The two layout files in the repository (first counted as three) are
+  converted once, their
   comments becoming notes, and the TOML reader is removed. Below 1.0 a
   release may change a file's format; this one does. `cargo xtask`
   converts a station's file.
@@ -383,7 +384,7 @@ Device, Rotate.
 ### Tests
 
 - `vc-config`: `layout.json` read and written back equal, with notes
-  and order kept; each layout problem; the converter on the three
+  and order kept; each layout problem; the converter (in `xtask`) on the two
   files of 0.13; every shipped file still loads.
 - `vc-gateway`: `layout.save` at its level, refused below it, logged;
   a save while a behavior runs.
@@ -458,9 +459,24 @@ Device, Rotate.
   no default. A tree's top node is not dragged. Dropping a node onto
   another is gone. The user tried it on the simulator the same day:
   "Looks good".
-- [ ] **14.7 The layout file:** `layout.json`, `note`, the checks as a
+- [x] **14.7 The layout file:** `layout.json`, `note`, the checks as a
   list of problems, the converter, the three files converted.
   *Check:* the Manual tab draws the demo tool as it did.
+  *Done (2026-12-17):* `vc-config`: `LayoutDef` (systems, devices, and
+  shapes in the file's order, each place and shape with an optional
+  `note`), `parse_layout`, `to_json` (one device or shape per line,
+  defaults left out), and `check_layout`, which gives the layout to
+  draw and every `LayoutProblem` with its system and item; what has a
+  problem is left out of the drawing. An unknown key names its system.
+  A file of 0.13 is named as one, with the converter's command. The
+  converter is `cargo xtask layout-json <in.toml> <out.json>`: each
+  comment becomes the note of the entry after it, and it checks that
+  what it writes reads back the same. The repository has two layout
+  files, not three: both converted (7 notes and 1), the 0.13 files
+  kept in `xtask/fixtures` for the converter's test, which checks the
+  shipped files are exactly their conversion. Where the file is by
+  default (beside the behaviors directory) comes with the gateway in
+  step 14.8; until then `--layout` or the demo tool's own.
 - [ ] **14.8 The gateway:** the layout file, `layout.save`, the log
   entry; the Manual tab reading the layout from the gateway.
 - [ ] **14.9 The layout editor: devices, rectangles, text.** The
