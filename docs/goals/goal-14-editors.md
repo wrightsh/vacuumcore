@@ -1,6 +1,6 @@
 # Goal 14 — Editors
 
-Status: current; steps 14.1 and 14.2 done, 14.3 next. Written 2026-12-16 (D151 to D156)
+Status: current; steps 14.1 to 14.3 done, 14.4 next. Written 2026-12-16 (D151 to D156)
 from the user's description of the goal and one
 round of options in conversation the same day. The table under
 "Settled so far" says which choices are the user's and which are
@@ -415,8 +415,12 @@ Device, Rotate.
   and the dark theme's background; no contrast warning. At the same
   look the user asked for the Run tab's buttons in the accent colour
   and kept them for now (D160), with a roadmap note to revisit them.
-- [ ] **14.3 The ribbon, shared:** `ribbon.rs` out of `run.rs`.
+- [x] **14.3 The ribbon, shared:** `ribbon.rs` out of `run.rs`.
   *Check:* the Run tab's screen tests pass unchanged.
+  *Done (2026-12-17):* `ribbon.rs` has the entry, its width, an Add
+  group as a row or a menu over the editor's own kind type, arming,
+  and the Draft group with the editor's view entry; the Run tab's
+  ribbon is drawn from it. No test file changed, and every test passes.
 - [ ] **14.4 Inserting at a place:** `editor.rs` and its tests.
 - [ ] **14.5 The Behaviors tab's ribbon:** the three groups, the keys,
   the panel showing one thing; the icons.
