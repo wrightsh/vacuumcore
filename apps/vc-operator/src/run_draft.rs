@@ -38,7 +38,7 @@ impl Corner {
     }
 
     /// The corner across from it, which stays where it is.
-    fn opposite(self) -> Corner {
+    pub(crate) fn opposite(self) -> Corner {
         match self {
             Corner::TopLeft => Corner::BottomRight,
             Corner::TopRight => Corner::BottomLeft,

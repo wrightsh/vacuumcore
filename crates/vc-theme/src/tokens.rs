@@ -277,6 +277,12 @@ pub struct Size {
     /// The edit panel on the right of the Run tab in edit mode: fixed, so
     /// the canvas never changes size during an edit (D113).
     pub run_panel_width: f32,
+    /// A handle on the selected shape in the Manual tab's layout editor,
+    /// dragged: a rectangle's corner, a line's vertex (Goal 14).
+    pub layout_handle: f32,
+    /// The layout editor's panel, on the right of the Manual tab: fixed,
+    /// as the Run tab's is (D154).
+    pub layout_panel_width: f32,
     /// The run list on the left of Datalog's Process data (Goal 12).
     pub run_list_width: f32,
     /// The chart's tray, on the right of Process data.
@@ -475,6 +481,8 @@ metrics! {
     "size.run_cell" => size.run_cell,
     "size.run_anchor" => size.run_anchor,
     "size.run_panel_width" => size.run_panel_width,
+    "size.layout_handle" => size.layout_handle,
+    "size.layout_panel_width" => size.layout_panel_width,
     "size.run_list_width" => size.run_list_width,
     "size.chart_tray_width" => size.chart_tray_width,
     "size.chart_pane" => size.chart_pane,

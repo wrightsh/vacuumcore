@@ -565,6 +565,12 @@ pub enum RibbonIcon {
     MoveRight,
     Wrap,
     Fit,
+    /// The layout editor's (Goal 14): Add a rectangle, a text, a device;
+    /// turn a device.
+    Rectangle,
+    Text,
+    Device,
+    Rotate,
 }
 
 /// A point at shares `x`, `y` of `r`.
@@ -745,6 +751,42 @@ pub fn paint_ribbon_icon(
                 line(corner, corner + Vec2::Y * dy * r.height() * CORNER);
             }
         }
+        RibbonIcon::Rectangle => {
+            frame(shares(r, 0.1, 0.22, 0.9, 0.78));
+        }
+        RibbonIcon::Text => {
+            // A letter T.
+            line(share(r, 0.2, 0.18), share(r, 0.8, 0.18));
+            line(share(r, 0.5, 0.18), share(r, 0.5, 0.85));
+            line(share(r, 0.38, 0.85), share(r, 0.62, 0.85));
+        }
+        RibbonIcon::Device => {
+            // A valve: two triangles tip to tip.
+            for (a, b) in [(0.1, 0.5), (0.9, 0.5)] {
+                painter.add(Shape::convex_polygon(
+                    vec![share(r, a, 0.25), share(r, b, 0.5), share(r, a, 0.75)],
+                    eframe::egui::Color32::TRANSPARENT,
+                    stroke,
+                ));
+            }
+        }
+        RibbonIcon::Rotate => {
+            // Three quarters of a circle, clockwise, with its head.
+            let center = share(r, 0.5, 0.55);
+            let radius = r.width() * TURN;
+            let points: Vec<Pos2> = (0..=18)
+                .map(|k| {
+                    let a = std::f32::consts::PI * (1.0 + 1.5 * k as f32 / 18.0);
+                    center + Vec2::angled(a) * radius
+                })
+                .collect();
+            let tip = *points.last().unwrap_or(&center);
+            painter.add(Shape::line(points, stroke));
+            // At the bottom, going left: the head's arms back to the right.
+            let arm = r.width() * ARROW_HEAD;
+            line(tip, tip + Vec2::new(arm, -arm));
+            line(tip, tip + Vec2::new(arm, arm));
+        }
     }
 }
 
@@ -763,3 +805,5 @@ const BIG_DOT: f32 = 0.18;
 const LEAF: f32 = 0.32;
 /// A corner's arms, for Fit.
 const CORNER: f32 = 0.25;
+/// Rotate's circle.
+const TURN: f32 = 0.32;

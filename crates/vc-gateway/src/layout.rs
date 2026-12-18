@@ -79,6 +79,12 @@ impl LayoutFile {
         &self.layout
     }
 
+    /// The tool's devices, which a layout places: what an editor checks
+    /// its draft against, as a save does.
+    pub fn devices(&self) -> &ResolvedDevices {
+        &self.devices
+    }
+
     /// Every problem `def` has for this tool's devices (D155): what a
     /// save refuses, for an editor to show after each change.
     pub fn problems(&self, def: &LayoutDef) -> Vec<LayoutProblem> {

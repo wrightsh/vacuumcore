@@ -5,7 +5,11 @@ use eframe::egui::{
 };
 use vc_api::{Command, DeviceId, DeviceStatus, IoDescription, Snapshot};
 use vc_config::{ResolvedLayout, Shape, SystemLayout, ValueSide};
+use vc_gateway::{Gateway, Session};
 use vc_theme::Theme;
+
+use crate::layout_draft::{Drawn, Item};
+use crate::layout_edit::LayoutEdit;
 
 use crate::canvas::{Grid, paint_dots};
 use crate::icons;
@@ -31,14 +35,29 @@ pub fn canvas_text(token: f32, scale: f32, theme: &Theme) -> f32 {
 /// the gateway's (D155), so a saved one is drawn at once.
 #[derive(Default)]
 pub struct Manual {
-    system: usize,
+    pub(crate) system: usize,
     /// One per system, so a selection survives a change of subtab.
     selected: Vec<Option<DeviceId>>,
+    /// The layout editor (D154), while a draft is open.
+    pub(crate) edit: Option<LayoutEdit>,
+}
+
+/// A thing drawn on the canvas, and where a pointer finds it.
+pub(crate) struct Hit {
+    /// Its place in the drawn system's devices or shapes.
+    pub n: usize,
+    pub response: egui::Response,
+    /// What an outline of it covers.
+    pub bounds: Rect,
 }
 
 impl Manual {
-    /// The device selected in the system showing.
+    /// The device selected in the system showing: none while the layout
+    /// is edited, when a click selects and never commands (D154).
     pub fn selected(&self) -> Option<DeviceId> {
+        if self.editing() {
+            return None;
+        }
         self.selected.get(self.system).copied().flatten()
     }
 
@@ -61,14 +80,15 @@ impl Manual {
         }
     }
 
-    /// The subtabs, `switch` for the system showing (its mode, if it has
-    /// one), and the canvas drawn from `layout`. Returns what `switch`
-    /// asked for.
+    /// The subtabs with Edit, `switch` for the system showing (its mode,
+    /// if it has one), and the canvas drawn from the gateway's layout, or
+    /// from the draft while it is edited. Returns what `switch` asked for.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut Ui,
-        layout: &ResolvedLayout,
+        gateway: &Gateway,
+        session: &Session,
         description: &IoDescription,
         snapshot: &Snapshot,
         theme: &Theme,
@@ -83,40 +103,97 @@ impl Manual {
         }
         self.selected.resize(description.systems.len(), None);
         ui.horizontal(|ui| {
+            ui.set_min_height(theme.size.control_height);
             for (n, system) in description.systems.iter().enumerate() {
                 let tab = Button::selectable(self.system == n, &system.title);
                 if ui.add(tab).clicked() {
                     self.system = n;
                 }
             }
+            self.top_line(ui, gateway, session);
         });
         ui.add_space(theme.space.s);
-        let asked = switch(ui, self.system);
+        // In edit mode the mode switch is not drawn: nothing on the tab
+        // commands (D154).
+        let asked = if self.editing() {
+            None
+        } else {
+            switch(ui, self.system)
+        };
 
-        let (Some(system), Some(drawn)) = (
-            description.systems.get(self.system),
-            layout.systems.get(self.system),
-        ) else {
+        let none = ResolvedLayout::default();
+        let saved = gateway.layout().map_or(&none, |f| f.layout());
+        let drawn = match &self.edit {
+            Some(edit) => edit.draft.drawn(self.system),
+            None => saved.systems.get(self.system).map(|layout| Drawn {
+                places: (0..layout.devices.len()).collect(),
+                shapes: (0..layout.shapes.len()).collect(),
+                layout: layout.clone(),
+            }),
+        };
+        let (Some(system), Some(drawn)) = (description.systems.get(self.system), drawn) else {
             return asked;
         };
+        // Edit mode, and not its Preview: a click selects and drags move.
+        let editing = self.edit.as_ref().is_some_and(|e| !e.preview);
         let rect = ui.available_rect_before_wrap();
         let canvas = ui.allocate_rect(rect, Sense::click());
         let label = format!("{} canvas", system.title);
         canvas.widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, &label));
         let mut selection = self.selected.get(self.system).copied().flatten();
-        if canvas.clicked() {
+        if canvas.clicked() && self.edit.is_none() {
             selection = None;
         }
 
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, theme.radius.m, theme.color.viewport.background);
-        let grid = Grid::fit(rect, drawn.grid, 1.0);
-        paint_dots(&painter, grid, drawn.grid, theme);
+        let grid = Grid::fit(rect, drawn.layout.grid, 1.0);
+        paint_dots(&painter, grid, drawn.layout.grid, theme);
         let scale = canvas_scale(grid.cell, theme);
         let text = |token: f32| canvas_text(token, scale, theme);
-        paint_shapes(&painter, grid, drawn, text(theme.font.body), theme);
+        let shape_bounds =
+            paint_shapes(&painter, grid, &drawn.layout, text(theme.font.body), theme);
+        // A shape is found by its outline, so a click inside a rectangle
+        // is a click on the canvas; devices are over shapes.
+        let mut shape_hits = Vec::new();
+        if editing {
+            for (n, (bands, bounds)) in shape_bounds.iter().enumerate() {
+                let kind = shape_word(&drawn.layout.shapes[n]);
+                let label = format!("{kind} {}", drawn.shapes[n] + 1);
+                let mut response: Option<egui::Response> = None;
+                for (b, band) in bands.iter().enumerate() {
+                    let r = ui.interact(
+                        *band,
+                        ui.scope_id().with(("layout shape", n, b)),
+                        Sense::click_and_drag(),
+                    );
+                    if b == 0 {
+                        r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &label));
+                    }
+                    response = Some(match response {
+                        Some(all) => all | r,
+                        None => r,
+                    });
+                }
+                if let Some(response) = response {
+                    shape_hits.push(Hit {
+                        n,
+                        response,
+                        bounds: *bounds,
+                    });
+                }
+            }
+        }
+        let selected_icon = match self.edit.as_ref() {
+            Some(edit) if editing => match edit.draft.selected(self.system) {
+                Some(Item::Device(n)) => drawn.places.iter().position(|p| *p == n),
+                _ => None,
+            },
+            _ => None,
+        };
 
-        for place in &drawn.devices {
+        let mut icon_hits = Vec::new();
+        for (n, place) in drawn.layout.devices.iter().enumerate() {
             let (Some(info), Some(status)) = (
                 description.devices.get(place.device),
                 snapshot.devices.get(place.device),
@@ -132,10 +209,15 @@ impl Manual {
                 _ => theme.size.device_icon,
             } * scale;
             let hit = Rect::from_center_size(center, Vec2::splat(size));
+            let sense = match &self.edit {
+                None => Sense::click(),
+                Some(_) if editing => Sense::click_and_drag(),
+                Some(_) => Sense::hover(),
+            };
             let response = ui.interact(
                 hit,
                 ui.scope_id().with(("device icon", place.device)),
-                Sense::click(),
+                sense,
             );
             let state = vc_panel::device_text(status).state;
             let badge = icons::interlock_badge(snapshot.interlocks.get(place.device).copied());
@@ -144,7 +226,7 @@ impl Manual {
                 None => format!("{} {state}", info.name),
             };
             response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &accessible));
-            if response.clicked() {
+            if self.edit.is_none() && response.clicked() {
                 selection = Some(id);
             }
             match status {
@@ -177,9 +259,13 @@ impl Manual {
                 let badge_size = theme.size.interlock_badge * scale;
                 icons::paint_interlock_badge(&painter, hit, badge, badge_size, theme);
             }
-            if selection == Some(id) {
+            let chosen = match &self.edit {
+                None => selection == Some(id),
+                Some(_) => selected_icon == Some(n),
+            };
+            if chosen {
                 icons::paint_selection(&painter, hit, theme);
-            } else if response.hovered() {
+            } else if response.hovered() && (self.edit.is_none() || editing) {
                 icons::paint_hover(&painter, hit, theme);
             }
             // The name under the icon, unless the setting hides it; a
@@ -224,24 +310,70 @@ impl Manual {
                     theme.color.viewport.label,
                 );
             }
+            icon_hits.push(Hit {
+                n,
+                response,
+                bounds: hit,
+            });
         }
-        if let Some(slot) = self.selected.get_mut(self.system) {
+        if editing {
+            let view = CanvasView {
+                rect,
+                grid,
+                scale,
+                background: &canvas,
+            };
+            self.edit_canvas(ui, theme, &view, &drawn, &shape_hits, &icon_hits);
+            self.keys(ui);
+        }
+        if self.edit.is_some() {
+            self.discard_window(ui.ctx());
+        } else if let Some(slot) = self.selected.get_mut(self.system) {
             *slot = selection;
         }
         asked
     }
 }
 
+/// Where the canvas is on the screen, for the layout editor.
+pub(crate) struct CanvasView<'a> {
+    pub rect: Rect,
+    pub grid: Grid,
+    /// How much the canvas's tokens are scaled.
+    pub scale: f32,
+    /// The canvas itself: a click on it is on no device or shape.
+    pub background: &'a egui::Response,
+}
+
+/// A shape's kind, as the editor names it.
+pub(crate) fn shape_word(shape: &Shape) -> &'static str {
+    match shape {
+        Shape::Rect { .. } => "Rectangle",
+        Shape::Line { .. } => "Line",
+        Shape::Text { .. } => "Text",
+    }
+}
+
+/// How far either side of a shape's outline a pointer finds it, as a
+/// share of a cell.
+const REACH: f32 = 0.3;
+
+/// Paint the shapes; for each, where a pointer finds it (a rectangle's
+/// four sides, a line's segments, a text's words) and what an outline of
+/// it covers.
 fn paint_shapes(
     painter: &egui::Painter,
     grid: Grid,
     drawn: &SystemLayout,
     font_size: f32,
     theme: &Theme,
-) {
+) -> Vec<(Vec<Rect>, Rect)> {
     let viewport = &theme.color.viewport;
     let stroke = Stroke::new(theme.size.focus_width, viewport.line);
     let font = FontId::proportional(font_size);
+    let reach = grid.cell * REACH;
+    let band = |a: egui::Pos2, b: egui::Pos2| Rect::from_two_pos(a, b).expand(reach);
+    let mut out = Vec::new();
     for shape in &drawn.shapes {
         match shape {
             Shape::Rect { from, to, label } => {
@@ -256,22 +388,34 @@ fn paint_shapes(
                         viewport.label,
                     );
                 }
+                let sides = vec![
+                    band(rect.left_top(), rect.right_top()),
+                    band(rect.left_bottom(), rect.right_bottom()),
+                    band(rect.left_top(), rect.left_bottom()),
+                    band(rect.right_top(), rect.right_bottom()),
+                ];
+                out.push((sides, rect));
             }
             Shape::Line { points } => {
-                let points = points.iter().map(|p| grid.at(*p)).collect();
+                let points: Vec<egui::Pos2> = points.iter().map(|p| grid.at(*p)).collect();
+                let segments = points.windows(2).map(|w| band(w[0], w[1])).collect();
+                let bounds = Rect::from_points(&points);
                 painter.add(egui::Shape::line(points, stroke));
+                out.push((segments, bounds));
             }
             Shape::Text { at, label } => {
-                painter.text(
+                let r = painter.text(
                     grid.at(*at),
                     Align2::LEFT_CENTER,
                     label,
                     font.clone(),
                     viewport.label,
                 );
+                out.push((vec![r], r));
             }
         }
     }
+    out
 }
 
 #[cfg(test)]

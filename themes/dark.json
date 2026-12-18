@@ -150,6 +150,8 @@
     "run_cell": 24,
     "run_anchor": 16,
     "run_panel_width": 300,
+    "layout_handle": 16,
+    "layout_panel_width": 300,
     "run_list_width": 620,
     "chart_tray_width": 320,
     "chart_pane": 140,

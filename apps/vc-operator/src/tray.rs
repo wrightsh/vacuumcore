@@ -59,15 +59,7 @@ pub fn show(
     // Name, kind, system.
     let short = info.name.rsplit('.').next().unwrap_or(&info.name);
     ui.heading(short);
-    ui.label(match info.kind {
-        DeviceKind::Valve => "Valve",
-        DeviceKind::TwoPosition => "Two-position device",
-        DeviceKind::Gauge => "Pressure gauge",
-        DeviceKind::Mfc => "Mass flow controller",
-        DeviceKind::TurboPump => "Turbo pump",
-        DeviceKind::RfGenerator => "RF generator",
-        DeviceKind::ThrottleValve => "Throttle valve",
-    });
+    ui.label(kind_title(info.kind));
     if let Some(system) = system {
         ui.weak(format!("System: {}", system.title));
     }
@@ -339,5 +331,18 @@ fn value(description: &IoDescription, snapshot: &Snapshot, signal: SignalId) -> 
         format!("{shown} (invalid)")
     } else {
         shown
+    }
+}
+
+/// A device's kind, as the tray and the layout editor name it.
+pub(crate) fn kind_title(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Valve => "Valve",
+        DeviceKind::TwoPosition => "Two-position device",
+        DeviceKind::Gauge => "Pressure gauge",
+        DeviceKind::Mfc => "Mass flow controller",
+        DeviceKind::TurboPump => "Turbo pump",
+        DeviceKind::RfGenerator => "RF generator",
+        DeviceKind::ThrottleValve => "Throttle valve",
     }
 }
