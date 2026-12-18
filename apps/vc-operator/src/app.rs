@@ -7,7 +7,6 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use eframe::egui::{self, Align, Button, DragValue, Layout, RadioButton, RichText, TextEdit, Ui};
 use vc_api::{Command, DeviceCommand, DeviceId, InterlockAction, IoDescription, Snapshot};
-use vc_config::ResolvedLayout;
 use vc_gateway::{Authenticator, Denial, Gateway, IdleLogout, Session, SessionEvent, Users};
 use vc_panel::{LoginDialog, LoginEvent, Panel, PressureDisplay};
 use vc_rt::RunnerHandle;
@@ -721,6 +720,7 @@ impl OperatorApp {
         let tray_open = self.manual.selected().is_some();
         if self.tab == Tab::Manual
             && !tray_open
+            && !self.manual.editing()
             && let Ok(system) = u16::try_from(self.manual.system())
             && let Some((o, _)) = gateway
                 .description()
@@ -741,6 +741,23 @@ impl OperatorApp {
                         Some(Asked::Edit { .. }) | None => {}
                     }
                 });
+        }
+        // The layout editor's ribbon and panel, while the layout is edited
+        // (D154). The tray and the system's panel are not drawn then.
+        let mut layout_save = None;
+        if self.tab == Tab::Manual && self.manual.ribbon_shown() {
+            egui::Panel::top("layout ribbon").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_min_height(theme.size.control_height);
+                    layout_save = self.manual.ribbon(ui, &theme);
+                });
+            });
+        }
+        if self.tab == Tab::Manual && self.manual.panel_shown() {
+            egui::Panel::right("layout edit panel")
+                .resizable(false)
+                .exact_size(theme.size.layout_panel_width)
+                .show(ui, |ui| self.manual.panel(ui, &theme));
         }
         // The draft's ribbon, across the tab while a behavior is edited
         // (D153).
@@ -834,12 +851,12 @@ impl OperatorApp {
                     });
                     asked
                 };
-                // The gateway's layout (D155); with none there, no canvas.
-                let none = ResolvedLayout::default();
-                let layout = gateway.layout().map_or(&none, |f| f.layout());
+                // The gateway's layout (D155), or the draft while it is
+                // edited.
                 if let Some(asked) = self.manual.show(
                     ui,
-                    layout,
+                    gateway,
+                    session,
                     &self.description,
                     &self.snapshot,
                     &theme,
@@ -953,6 +970,10 @@ impl OperatorApp {
         {
             self.start_recipe(tab, owner, behavior, &recipe, &prompt.values.given());
         }
+        if let Some(def) = layout_save {
+            let result = self.gateway.save_layout(&self.session, tab, def);
+            self.manual.saved(result);
+        }
         let run_ask = run_ask.or(ribbon_ask);
         match run_ask {
             Some(crate::run::RunAsk::Start {
@@ -1052,6 +1073,7 @@ impl OperatorApp {
                     }
                     (Tab::Recipe, _) if self.recipes.editing() => "Recipe (editing)".to_owned(),
                     (Tab::Run, _) if self.run.editing() => "Run (editing)".to_owned(),
+                    (Tab::Manual, _) if self.manual.editing() => "Manual (editing)".to_owned(),
                     (Tab::Recipe, _) => match crate::recipes::invalid_count(&self.gateway) {
                         0 => tab.title().to_owned(),
                         n => format!("Recipe ({n} invalid)"),
@@ -7898,5 +7920,262 @@ mod tests {
         h.get_by_label("In a window").click();
         steps(&mut h, 3);
         assert_eq!(split(&h), None);
+    }
+
+    // The layout editor on the Manual tab (Goal 14 step 14.9).
+
+    /// The demo as Admin on the Manual tab, editing the layout.
+    fn layout_editing() -> Harness<'static, OperatorApp> {
+        let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
+        settle(&mut h, all_closed);
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        assert!(h.state().manual.editing());
+        h
+    }
+
+    /// Device `name`'s place in the chamber's layout, in the draft.
+    fn drafted_place(
+        h: &Harness<'static, OperatorApp>,
+        name: &str,
+    ) -> (usize, vc_config::LayoutPlace) {
+        let system = h.state().manual.draft().unwrap().system(0).unwrap();
+        let n = system.devices.iter().position(|p| p.name == name).unwrap();
+        (n, system.devices[n].clone())
+    }
+
+    /// One cell's side on the chamber's canvas: `v_ar` and `v_o2` are
+    /// four cells apart.
+    fn layout_cell(h: &Harness<'static, OperatorApp>) -> f32 {
+        let ar = h.get_by_label("chamber.v_ar Closed").rect().center();
+        let o2 = h.get_by_label("chamber.v_o2 Closed").rect().center();
+        (o2.y - ar.y) / 4.0
+    }
+
+    #[test]
+    fn at_engineer_the_layouts_edit_is_greyed_with_the_level_it_needs() {
+        let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
+        settle(&mut h, all_closed);
+        h.state_mut()
+            .log_in(Session::login(vc_api::Level::Engineer));
+        steps(&mut h, 2);
+        disabled_reason(&mut h, "Edit", "Admin");
+    }
+
+    #[test]
+    fn in_layout_edit_a_click_on_a_valve_selects_it_and_sends_nothing() {
+        let mut h = layout_editing();
+        h.get_by_label("Manual (editing)");
+        let records = h.state().gateway.records().len();
+        h.get_by_label("chamber.v_vent Closed").click();
+        steps(&mut h, 3);
+        let (n, _) = drafted_place(&h, "v_vent");
+        let draft = h.state().manual.draft().unwrap();
+        assert_eq!(
+            draft.selected(0),
+            Some(crate::layout_draft::Item::Device(n))
+        );
+        assert_eq!(h.state().gateway.records().len(), records, "nothing sent");
+        // The panel has the place, and there is no tray to command from.
+        h.get_by_label("Valve");
+        h.get_by_label("Rotation");
+        assert!(
+            h.query_by_role_and_label(egui::Role::Button, "Open")
+                .is_none()
+        );
+        // A click on the canvas clears the selection.
+        h.get_by_label("Chamber canvas").click();
+        steps(&mut h, 3);
+        assert_eq!(h.state().manual.draft().unwrap().selected(0), None);
+        h.get_by_label("Grid");
+    }
+
+    #[test]
+    fn a_device_dragged_moves_by_whole_cells_and_off_the_grid_is_put_back() {
+        let mut h = layout_editing();
+        let cell = layout_cell(&h);
+        let from = h.get_by_label("chamber.v_vent Closed").rect().center();
+        drag(&mut h, from, from + egui::vec2(2.0 * cell, 0.0));
+        assert_eq!(drafted_place(&h, "v_vent").1.at, [24, 6]);
+        // Past the right of the grid, 32 columns: put back, with why.
+        let from = h.get_by_label("chamber.v_vent Closed").rect().center();
+        drag(&mut h, from, from + egui::vec2(9.0 * cell, 0.0));
+        assert_eq!(drafted_place(&h, "v_vent").1.at, [24, 6]);
+        h.get_by_label_contains("outside the grid");
+        // A typed X outside the grid is refused in the same words.
+        enter(&mut h, "X", "40");
+        assert_eq!(drafted_place(&h, "v_vent").1.at, [24, 6]);
+        enter(&mut h, "X", "30");
+        assert_eq!(drafted_place(&h, "v_vent").1.at, [30, 6]);
+        // Undo twice: where it was.
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        steps(&mut h, 2);
+        assert_eq!(drafted_place(&h, "v_vent").1.at, [22, 6]);
+    }
+
+    #[test]
+    fn r_and_rotate_turn_a_device_and_the_arrows_move_it() {
+        let mut h = layout_editing();
+        h.get_by_label("chamber.v_ar Closed").click();
+        steps(&mut h, 3);
+        button(&h, "Rotate").click();
+        steps(&mut h, 2);
+        assert_eq!(drafted_place(&h, "v_ar").1.rotate, 90);
+        h.key_press(egui::Key::R);
+        h.key_press(egui::Key::ArrowDown);
+        steps(&mut h, 2);
+        let (_, place) = drafted_place(&h, "v_ar");
+        assert_eq!((place.rotate, place.at), (180, [12, 2]));
+    }
+
+    #[test]
+    fn a_device_deleted_is_in_the_device_menu_and_placing_it_takes_it_out() {
+        let mut h = layout_editing();
+        assert!(is_disabled(&button(&h, "Device")), "every device is placed");
+        let cell = layout_cell(&h);
+        h.get_by_label("chamber.v_ar Closed").click();
+        steps(&mut h, 3);
+        h.key_press(egui::Key::Delete);
+        steps(&mut h, 3);
+        assert!(
+            h.query_by_label("chamber.v_ar Closed").is_none(),
+            "off the canvas"
+        );
+        h.get_by_label("1 device not placed");
+        button(&h, "Device").click();
+        steps(&mut h, 3);
+        button(&h, "v_ar").click();
+        steps(&mut h, 3);
+        // A click on an empty grid point, [30, 30], places it.
+        let canvas = h.get_by_label("Chamber canvas").rect();
+        let grid = crate::canvas::Grid::fit(canvas, [32, 31], 1.0);
+        assert!((grid.cell - cell).abs() < 0.5, "{} {cell}", grid.cell);
+        click_at(&mut h, grid.at([30, 30]));
+        assert_eq!(drafted_place(&h, "v_ar").1.at, [30, 30]);
+        h.get_by_label("chamber.v_ar Closed");
+        assert!(h.query_by_label("1 device not placed").is_none());
+        assert!(is_disabled(&button(&h, "Device")));
+    }
+
+    #[test]
+    fn a_rectangle_and_a_text_are_added_and_a_note_is_saved_in_the_file() {
+        let mut h = layout_editing();
+        let canvas = h.get_by_label("Chamber canvas").rect();
+        let grid = crate::canvas::Grid::fit(canvas, [32, 31], 1.0);
+        button(&h, "Rectangle").click();
+        steps(&mut h, 2);
+        click_at(&mut h, grid.at([1, 20]));
+        let shapes = |h: &Harness<'static, OperatorApp>| {
+            h.state()
+                .manual
+                .draft()
+                .unwrap()
+                .system(0)
+                .unwrap()
+                .shapes
+                .clone()
+        };
+        let rect = shapes(&h).last().unwrap().clone();
+        assert_eq!(
+            (rect.kind.as_str(), rect.from, rect.to),
+            ("rect", Some([1, 20]), Some([7, 24]))
+        );
+        h.get_by_label("Rectangle 18");
+        // Its label and a note, typed in the panel.
+        text_enter(&mut h, "Label", "Pump cart");
+        text_enter(&mut h, "Note", "Wheeled in for service.");
+        let rect = shapes(&h).last().unwrap().clone();
+        assert_eq!(rect.label.as_deref(), Some("Pump cart"));
+        assert_eq!(rect.note.as_deref(), Some("Wheeled in for service."));
+        button(&h, "Text").click();
+        steps(&mut h, 2);
+        click_at(&mut h, grid.at([1, 26]));
+        assert_eq!(shapes(&h).last().unwrap().at, Some([1, 26]));
+        // Saved: written, logged with the user, drawn at once.
+        button(&h, "Save").click();
+        steps(&mut h, 3);
+        assert!(!h.state().manual.editing());
+        let file = h.state().gateway.layout().unwrap();
+        let written = std::fs::read_to_string(file.path()).unwrap();
+        assert!(written.contains("Wheeled in for service."), "{written}");
+        let record = h.state().gateway.records().back().unwrap().clone();
+        assert_eq!(record.command, Some(vc_api::registry::LAYOUT_SAVE));
+        assert_eq!(record.tab, Some(vc_gateway::Tab::Manual));
+        h.get_by_label("Manual");
+        assert_eq!(file.layout().systems[0].shapes.len(), 19);
+    }
+
+    /// Type `text` into the text field `label` and press Enter.
+    fn text_enter(h: &mut Harness<'static, OperatorApp>, label: &str, text: &str) {
+        h.get_by_role_and_label(egui::Role::TextInput, label)
+            .focus();
+        steps(h, 2);
+        h.get_by_role_and_label(egui::Role::TextInput, label)
+            .type_text(text);
+        steps(h, 1);
+        h.key_press(egui::Key::Enter);
+        steps(h, 3);
+    }
+
+    #[test]
+    fn preview_hides_the_layout_ribbon_and_panel_and_discard_asks_first() {
+        let mut h = layout_editing();
+        h.get_by_label("chamber.v_ar Closed").click();
+        steps(&mut h, 3);
+        h.key_press(egui::Key::ArrowRight);
+        steps(&mut h, 2);
+        button(&h, "Preview").click();
+        steps(&mut h, 3);
+        assert!(h.query_by_label("Undo").is_none());
+        assert!(h.query_by_label("Rotation").is_none());
+        button(&h, "End preview").click();
+        steps(&mut h, 3);
+        button(&h, "Discard").click();
+        steps(&mut h, 3);
+        button(&h, "Keep editing").click();
+        steps(&mut h, 3);
+        assert!(h.state().manual.editing());
+        button(&h, "Discard").click();
+        steps(&mut h, 3);
+        button(&h, "Discard changes").click();
+        steps(&mut h, 3);
+        assert!(!h.state().manual.editing());
+        // Nothing was saved: the valve is where it was.
+        let def = h.state().gateway.layout().unwrap().layout().clone();
+        let saved = vc_config::parse_layout(vc_config::DEMO_LAYOUT).unwrap();
+        let place = saved.systems[0]
+            .1
+            .devices
+            .iter()
+            .find(|p| p.name == "v_ar")
+            .unwrap();
+        assert_eq!(place.at, [12, 1]);
+        assert!(!def.systems.is_empty());
+    }
+
+    #[test]
+    fn a_rectangle_is_selected_by_its_side_and_resized_by_its_corner() {
+        let mut h = layout_editing();
+        let cell = layout_cell(&h);
+        // The chamber, [14, 10] to [24, 16]: shape 1.
+        h.get_by_label("Rectangle 1").click();
+        steps(&mut h, 3);
+        let draft = h.state().manual.draft().unwrap();
+        assert_eq!(draft.selected(0), Some(crate::layout_draft::Item::Shape(0)));
+        spin(&h, "From X");
+        let corner = h.get_by_label("BottomRight anchor").rect().center();
+        drag(&mut h, corner, corner + egui::vec2(2.0 * cell, 1.0 * cell));
+        let rect = h.state().manual.draft().unwrap().system(0).unwrap().shapes[0].clone();
+        assert_eq!((rect.from, rect.to), (Some([14, 10]), Some([26, 17])));
+        // Ctrl+D: a copy beside it, selected.
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::D);
+        steps(&mut h, 2);
+        let draft = h.state().manual.draft().unwrap();
+        assert_eq!(draft.system(0).unwrap().shapes.len(), 18);
+        assert_eq!(
+            draft.selected(0),
+            Some(crate::layout_draft::Item::Shape(17))
+        );
     }
 }

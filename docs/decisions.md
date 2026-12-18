@@ -2655,6 +2655,23 @@ Draft group keep their words. Not chosen: the Edit group as one more
 menu, which would put Undo and Delete two clicks away, and a second
 row, which rule 9 rules out.
 
+**D162 (2026-12-18) — How the layout editor finds and checks what it
+moves (Goal 14).** Proposed with step 14.9, within D154. A shape is
+found by its outline: a rectangle by its four sides, a line by its
+segments, a text by its words, each to a third of a cell either side.
+A click inside a rectangle is a click on the canvas, so the chamber's
+outline never covers the empty space a click clears the selection in;
+devices are found over shapes. Every change, a drag, a key, or a typed
+value, is checked by `vc_config::check_layout`, the code a save and
+startup use, and refused when it would add a problem, with that problem
+as the reason (D113: nothing nudged). So the draft never gains a
+problem it did not open with, and the outline while dragging asks the
+same question. A device with no place is not drawn in edit mode; it is
+in the Device menu, and counted beside the problems as a warning. Not
+chosen: a whole rectangle as its hit area, which would take every click
+on the chamber's inside; checks of the editor's own beside the file's,
+which would drift.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

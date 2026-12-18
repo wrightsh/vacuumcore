@@ -1,8 +1,8 @@
 # Goal 14 — Editors
 
-Status: current; steps 14.1 to 14.8 done, 14.9 next. Written 2026-12-16 (D151 to D156)
-from the user's description of the goal and one
-round of options in conversation the same day. The table under
+Status: current; steps 14.1 to 14.9 done, 14.10 next. Written
+2026-12-16 (D151 to D156) from the user's description of the goal and
+one round of options in conversation the same day. The table under
 "Settled so far" says which choices are the user's and which are
 proposals of this document. The user accepted the proposals as written
 on 2026-12-16. Step 14.1 was done 2026-12-17 with AGENTS.md's scope
@@ -494,9 +494,35 @@ Device, Rotate.
   written, a save while `chamber.pump_down` runs) and a screen test (a
   saved layout drawn without a restart). AGENTS.md's rule for files
   saved through the gateway comes with the documents, step 14.11.
-- [ ] **14.9 The layout editor: devices, rectangles, text.** The
+- [x] **14.9 The layout editor: devices, rectangles, text.** The
   mode, the ribbon, moving and turning, the panel.
   *Check:* the screen tests; the user looks at it.
+  *Done (2026-12-18):* `layout_draft.rs`: the layout file as edited,
+  with a selection per system and undo; a tool with no file, or a
+  system the file leaves out, opens from its plain grid. Every change
+  is checked by `check_layout` and refused when it adds a problem
+  (D162). `layout_edit.rs`: Edit on the subtabs' line at `layout.save`;
+  the ribbon (Add: Rectangle, Text, and the Device menu of the system's
+  devices with no place, greyed with "every device is placed"; Edit:
+  Undo, Redo, Duplicate, Delete, Rotate; Draft with Preview); on the
+  canvas a click selects and never commands, a drag moves by whole
+  cells with an outline in the problem colour where it may not land, a
+  rectangle's corner anchors resize it; the keys (Esc, arrows, R,
+  Delete, Ctrl+D, Ctrl+Z, Ctrl+Y). Icons and readings stay live; the
+  tray, the system's panel, and the mode switch are not drawn.
+  `layout_panel.rs`: the grid and the devices not placed; a device's
+  X, Y, rotation, reading side, and note; a rectangle's from, to,
+  label, and note; a line's points and note; a text's place, words,
+  and note. Tokens `size.layout_handle` and `size.layout_panel_width`;
+  icons Rectangle, Text, Device, Rotate. A shape is found by its
+  outline (D162). Line in the Add group, its vertex handles, and
+  `color.viewport.guide` come with step 14.10. Tests: the draft with
+  no screen (13), and screens (Edit greyed at Engineer, a click
+  selects and sends nothing, a drag and a typed X off the grid
+  refused, R and the arrows, a device deleted and placed from the
+  menu, a rectangle and a text added with a note and saved, a
+  rectangle resized and copied, Preview and Discard). The user tried
+  it on the simulator the same day: "looks good".
 - [ ] **14.10 The layout editor: lines.** Drawing, vertices, the
   guide; the tokens.
   *Check:* the user redraws the load lock's canvas from a plain grid.

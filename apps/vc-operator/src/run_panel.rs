@@ -63,29 +63,29 @@ impl Run {
     }
 }
 
-fn heading(ui: &mut Ui, theme: &Theme, text: &str) {
+pub(crate) fn heading(ui: &mut Ui, theme: &Theme, text: &str) {
     ui.label(RichText::new(text).size(theme.font.heading).strong());
     ui.add_space(theme.space.s);
 }
 
-fn section(ui: &mut Ui, theme: &Theme, text: &str) {
+pub(crate) fn section(ui: &mut Ui, theme: &Theme, text: &str) {
     ui.add_space(theme.space.m);
     ui.label(RichText::new(text).strong());
 }
 
-fn problem(ui: &mut Ui, theme: &Theme, text: &str) {
+pub(crate) fn problem(ui: &mut Ui, theme: &Theme, text: &str) {
     ui.add(Label::new(RichText::new(text).color(theme.color.error.text)).wrap());
 }
 
 /// A whole number of cells typed in a field: applied on Enter (D113).
-fn cells_field(
+pub(crate) fn cells_field(
     ui: &mut Ui,
     theme: &Theme,
     label: &str,
     id: egui::Id,
     value: u16,
     apply: impl FnOnce(u16),
-    out: &mut Out,
+    note: &mut Option<String>,
 ) {
     ui.label(label);
     let mut typed = None;
@@ -96,7 +96,7 @@ fn cells_field(
         if v.fract() == 0.0 && (0.0..=f64::from(u16::MAX)).contains(&v) {
             apply(v as u16);
         } else {
-            out.note = Some(format!("{label}: a whole number of cells"));
+            *note = Some(format!("{label}: a whole number of cells"));
         }
     }
     ui.end_row();
@@ -105,7 +105,13 @@ fn cells_field(
 /// A line of text typed in a field: applied on Enter, put back on Esc or
 /// on clicking away (D105, D113). Empty, it shows `hint` in the
 /// secondary colour, as a default is shown (D113).
-fn text_field(ui: &mut Ui, id: egui::Id, label: &str, current: &str, hint: &str) -> Option<String> {
+pub(crate) fn text_field(
+    ui: &mut Ui,
+    id: egui::Id,
+    label: &str,
+    current: &str,
+    hint: &str,
+) -> Option<String> {
     let typed = id.with("typed");
     let mut text = ui
         .data(|d| d.get_temp::<String>(typed))
@@ -146,7 +152,7 @@ fn screen_settings(ui: &mut Ui, theme: &Theme, draft: &mut RunDraft, cell: f32, 
             id.with("columns"),
             grid[0],
             |v| wanted = Some([v, grid[1]]),
-            out,
+            &mut out.note,
         );
         cells_field(
             ui,
@@ -155,7 +161,7 @@ fn screen_settings(ui: &mut Ui, theme: &Theme, draft: &mut RunDraft, cell: f32, 
             id.with("rows"),
             grid[1],
             |v| wanted = Some([grid[0], v]),
-            out,
+            &mut out.note,
         );
     });
     if let Some(grid) = wanted
@@ -248,7 +254,7 @@ fn object_panel(
                 id.with("x"),
                 at[0],
                 |v| wanted = Some(([v, at[1]], size)),
-                out,
+                &mut out.note,
             );
             cells_field(
                 ui,
@@ -257,7 +263,7 @@ fn object_panel(
                 id.with("y"),
                 at[1],
                 |v| wanted = Some(([at[0], v], size)),
-                out,
+                &mut out.note,
             );
             cells_field(
                 ui,
@@ -266,7 +272,7 @@ fn object_panel(
                 id.with("w"),
                 size[0],
                 |v| wanted = Some((at, [v, size[1]])),
-                out,
+                &mut out.note,
             );
             cells_field(
                 ui,
@@ -275,7 +281,7 @@ fn object_panel(
                 id.with("h"),
                 size[1],
                 |v| wanted = Some((at, [size[0], v])),
-                out,
+                &mut out.note,
             );
         });
     if let Some((at, size)) = wanted

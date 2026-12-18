@@ -217,7 +217,7 @@ Metrics:
 |---|---|
 | `space` | `xs`, `s`, `m`, `l`, `xl` |
 | `radius` | `none`, `s`, `m`, `l` |
-| `size` | `control_height`, `icon`, `device_icon`, `gauge_icon`, `tab_height`, `tray_width`, `interlock_badge` (Goal 6), `behavior_node`, `behavior_gap`, `behavior_panel_width` (Goal 7), `behavior_insert` (Goal 14), `recipe_list_width`, `recipe_label`, `recipe_cell` (Goal 9), `run_cell`, `run_anchor`, `run_panel_width` (Goal 10), `run_list_width`, `chart_tray_width`, `chart_pane`, `chart_line`, `chart_axis`, `field` (Goal 12), `border_width`, `focus_width` |
+| `size` | `control_height`, `icon`, `device_icon`, `gauge_icon`, `tab_height`, `tray_width`, `interlock_badge` (Goal 6), `behavior_node`, `behavior_gap`, `behavior_panel_width` (Goal 7), `behavior_insert` (Goal 14), `recipe_list_width`, `recipe_label`, `recipe_cell` (Goal 9), `run_cell`, `run_anchor`, `run_panel_width` (Goal 10), `layout_handle`, `layout_panel_width` (Goal 14), `run_list_width`, `chart_tray_width`, `chart_pane`, `chart_line`, `chart_axis`, `field` (Goal 12), `border_width`, `focus_width` |
 | `font` | `small`, `body`, `heading`, `value`, `device_value` |
 
 Sizes are tokens so that a theme can suit a touch screen: a "Touch" theme
