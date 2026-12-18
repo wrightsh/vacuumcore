@@ -190,7 +190,7 @@ Semantic colours:
 | `error` | `text`, `background`, `border` |
 | `warning` | `text`, `background`, `border` |
 | `success` | `text`, `background`, `border` |
-| `viewport` | `background`, `grid`, `line`, `label`, and the device colours below |
+| `viewport` | `background`, `grid`, `line`, `label`, (Goal 14) `guide`, the layout editor's guide when a vertex is level with a neighbour, `{selection.border}`; and the device colours below |
 | `log` | `denied` (Goal 5): a denied, refused, or rejected row in the command log; default `{warning.text}` |
 | `interlock` | `blocked` (Goal 6): an interlock that does not hold, in the tray and as an icon badge; default `{text.secondary}`. `overridden`: a device whose interlocks are overridden; `{warning.text}` in the dark theme, `{log.denied}` in the light one, where `warning.text` misses 4.5:1 on `panel.sunken`. `tripped` (Goal 8): a device an interlock has moved, or is kept from moving; the same two references |
 | `behavior` | (Goal 7) a node's status on the Behaviors tab, each also with its own mark: `idle` `{text.secondary}`, `running` `{accent.700}` (light) and `{accent.300}` (dark), `succeeded` `{success.text}` in the dark theme and `#14632f` in the light one, where `success.text` misses 4.5:1 on `panel.sunken`, `failed` `{error.text}`; (Goal 11) `held` `{warning.text}` in the dark theme and `#7a4f00` in the light one, where `warning.text` misses 4.5:1 on `panel.sunken`, `aborting` `#ff9e6b` and `#a33f00`, `aborted` `#d7a6ff` and `#6c2f99`, `halted` `#9fc6de` and `#2b5873` (dark and light); all checked for 4.5:1 on each `panel` token; `link`, the lines of a tree, `{viewport.line}`; (Goal 14) `insert`, an insert point, `{accent.700}`, the step `accent.default` names in both themes |

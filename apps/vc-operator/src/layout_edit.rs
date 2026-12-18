@@ -9,10 +9,11 @@
 //! letting go there puts it back. Nothing is nudged (D113).
 
 use eframe::egui::{self, Align2, Pos2, Rect, RichText, Stroke, StrokeKind, Ui, Vec2, WidgetInfo};
+use vc_config::Cell;
 use vc_gateway::{EditError, Gateway, Session};
 use vc_theme::Theme;
 
-use crate::layout_draft::{Drawn, Item, LayoutDraft, NEW_RECT, New};
+use crate::layout_draft::{Drawn, Item, LayoutDraft, NEW_RECT, New, next_vertex};
 use crate::manual::{CanvasView, Hit, Manual};
 use crate::ribbon;
 use crate::run_draft::Corner;
@@ -31,6 +32,34 @@ pub(crate) struct LayoutEdit {
     /// Where the pointer was pressed for the drag going on: egui forgets
     /// it on the frame the button is let go, when the drop is applied.
     pub drag_from: Option<Pos2>,
+    /// The vertices of a line being drawn, while Line is armed.
+    pub drawing: Vec<Cell>,
+    /// The selected vertex: line `n`'s vertex `k`, while that line is
+    /// selected.
+    pub vertex: Option<(usize, usize)>,
+}
+
+impl LayoutEdit {
+    /// The selected vertex, if its line is the selection.
+    fn vertex(&self, s: usize) -> Option<(usize, usize)> {
+        let (n, k) = self.vertex?;
+        let points = self.draft.points(s, n)?;
+        (self.draft.selected(s) == Some(Item::Shape(n)) && k < points.len()).then_some((n, k))
+    }
+
+    /// End the line being drawn: added and selected if it has two
+    /// vertices; Line is disarmed either way.
+    fn finish_line(&mut self, s: usize) -> Option<String> {
+        let points = std::mem::take(&mut self.drawing);
+        self.armed = None;
+        if points.is_empty() {
+            return None;
+        }
+        self.draft
+            .add_line(s, points)
+            .err()
+            .map(|p| format!("not drawn: {p}"))
+    }
 }
 
 impl Manual {
@@ -86,6 +115,8 @@ impl Manual {
                             note: None,
                             discarding: false,
                             drag_from: None,
+                            drawing: Vec::new(),
+                            vertex: None,
                         });
                     }
                 }
@@ -107,6 +138,12 @@ impl Manual {
         let s = self.system;
         let edit = self.edit.as_mut()?;
         let adds = [
+            ribbon::AddEntry {
+                kind: New::Line,
+                icon: I::Line,
+                word: "Line".to_owned(),
+                why: None,
+            },
             ribbon::AddEntry {
                 kind: New::Rect,
                 icon: I::Rectangle,
@@ -168,6 +205,7 @@ impl Manual {
         );
         ui.separator();
 
+        let vertex = edit.vertex(s);
         let draft = &mut edit.draft;
         let selected = draft.selected(s);
         let none = "nothing is selected";
@@ -192,11 +230,19 @@ impl Manual {
         {
             note = Some(format!("not copied: {p}"));
         }
-        if entry(ui, I::Delete, "Delete", selected.is_some(), none).clicked()
-            && let Some(item) = selected
-            && let Err(p) = draft.delete(s, item)
-        {
-            note = Some(format!("not deleted: {p}"));
+        // A selected vertex goes first; a line left with one goes too.
+        if entry(ui, I::Delete, "Delete", selected.is_some(), none).clicked() {
+            let result = match (vertex, selected) {
+                (Some((n, k)), _) => draft.delete_vertex(s, n, k),
+                (None, Some(item)) => draft.delete(s, item),
+                (None, None) => Ok(()),
+            };
+            if let Err(p) = result {
+                note = Some(format!("not deleted: {p}"));
+            }
+            if vertex.is_some() {
+                edit.vertex = None;
+            }
         }
         let (turn, turn_why) = match selected {
             None => (false, none),
@@ -313,7 +359,12 @@ impl Manual {
         let mut outline: Option<(Rect, bool)> = None;
         let clicked_anything =
             view.background.clicked() || shapes.iter().chain(icons).any(|h| h.response.clicked());
-        if let Some(new) = edit.armed {
+        if edit.armed != Some(New::Line) {
+            edit.drawing.clear();
+        }
+        if edit.armed == Some(New::Line) {
+            note = draw_line(ui, theme, view, edit, s, hover, clicked_anything);
+        } else if let Some(new) = edit.armed {
             // An outline of the new thing follows the pointer; a click on
             // the canvas puts it there, then the ribbon disarms and the new
             // thing is selected.
@@ -324,6 +375,7 @@ impl Manual {
             if let Some(at) = at {
                 let problem = edit.draft.new_problem(s, new, at);
                 let r = match new {
+                    New::Line => Rect::NOTHING,
                     New::Rect => grid.rect(at, NEW_RECT),
                     New::Text => Rect::from_min_size(
                         grid.at(at) - Vec2::Y * grid.cell / 2.0,
@@ -345,6 +397,7 @@ impl Manual {
         } else {
             if view.background.clicked() {
                 edit.draft.select(s, None);
+                edit.vertex = None;
             }
             let things = shapes
                 .iter()
@@ -354,6 +407,7 @@ impl Manual {
                 let response = &hit.response;
                 if response.clicked() || response.drag_started() {
                     edit.draft.select(s, Some(item));
+                    edit.vertex = None;
                 }
                 if response.drag_started() {
                     edit.drag_from = press;
@@ -452,6 +506,13 @@ impl Manual {
                 }
             }
         }
+        if let Some(Item::Shape(n)) = selected
+            && edit.armed.is_none()
+            && let Some(points) = edit.draft.points(s, n).map(<[_]>::to_vec)
+            && let Some(problem) = vertex_handles(ui, theme, view, edit, s, n, &points, pointer)
+        {
+            note = Some(problem);
+        }
         if let Some((r, fits)) = outline {
             let color = if fits {
                 theme.color.selection.border
@@ -484,6 +545,22 @@ impl Manual {
         };
         use egui::{Key, Modifiers};
         let pressed = |ui: &mut Ui, m: Modifiers, k: Key| ui.input_mut(|i| i.consume_key(m, k));
+        // While a line is drawn: Enter ends it, Backspace takes the last
+        // vertex back, Esc drops it.
+        if edit.armed == Some(New::Line) && !edit.drawing.is_empty() {
+            if pressed(ui, Modifiers::NONE, Key::Enter) {
+                edit.note = edit.finish_line(s);
+            }
+            if pressed(ui, Modifiers::NONE, Key::Backspace) {
+                edit.drawing.pop();
+            }
+            if pressed(ui, Modifiers::NONE, Key::Escape) {
+                edit.drawing.clear();
+                edit.armed = None;
+            }
+            return;
+        }
+        let vertex = edit.vertex(s);
         let draft = &mut edit.draft;
         if pressed(ui, Modifiers::COMMAND, Key::Z) {
             draft.undo();
@@ -531,12 +608,245 @@ impl Manual {
         }
         if pressed(ui, Modifiers::NONE, Key::Delete) || pressed(ui, Modifiers::NONE, Key::Backspace)
         {
-            result = draft
-                .delete(s, item)
-                .map_err(|p| format!("not deleted: {p}"));
+            result = match vertex {
+                Some((n, k)) => draft.delete_vertex(s, n, k),
+                None => draft.delete(s, item),
+            }
+            .map_err(|p| format!("not deleted: {p}"));
+            if vertex.is_some() {
+                edit.vertex = None;
+            }
         }
         if let Err(note) = result {
             edit.note = Some(note);
         }
     }
+}
+
+/// A grid point on the screen; it may be off the grid.
+fn screen(view: &CanvasView<'_>, p: [i32; 2]) -> Pos2 {
+    view.grid.origin + Vec2::new(p[0] as f32, p[1] as f32) * view.grid.cell
+}
+
+fn cell_point(c: Cell) -> [i32; 2] {
+    [i32::from(c[0]), i32::from(c[1])]
+}
+
+/// With Line armed: each click puts a vertex where the outline shows it,
+/// the segment held horizontal or vertical unless Shift (or Alt) is held
+/// (D163); a double
+/// click ends the line (D154). Returns why a vertex was not put down.
+fn draw_line(
+    ui: &mut Ui,
+    theme: &Theme,
+    view: &CanvasView<'_>,
+    edit: &mut LayoutEdit,
+    s: usize,
+    hover: Option<Pos2>,
+    clicked: bool,
+) -> Option<String> {
+    let grid = view.grid;
+    let stroke = |color| Stroke::new(theme.size.focus_width, color);
+    let mut placed: Vec<Pos2> = edit
+        .drawing
+        .iter()
+        .map(|c| screen(view, cell_point(*c)))
+        .collect();
+    let mut note = None;
+    if let Some(p) = hover.filter(|p| view.rect.contains(*p)) {
+        // Shift, or Alt where the window manager lets it through: many
+        // take Alt and a click to move the window (D163).
+        let free = ui.input(|i| i.modifiers.shift || i.modifiers.alt);
+        let d = (p - grid.origin) / grid.cell;
+        let next = next_vertex(edit.drawing.last().copied(), [d.x, d.y], free);
+        let problem = edit.draft.point_problem(s, next);
+        let color = if problem.is_none() {
+            theme.color.selection.border
+        } else {
+            theme.color.error.border
+        };
+        let to = screen(view, next);
+        if let Some(last) = placed.last() {
+            ui.painter().line_segment([*last, to], stroke(color));
+        }
+        ui.painter()
+            .circle_stroke(to, theme.size.layout_handle / 2.0, stroke(color));
+        if clicked {
+            match problem {
+                Some(p) => note = Some(format!("not placed: {p}")),
+                None => {
+                    let cell = [next[0] as u16, next[1] as u16];
+                    if edit.drawing.last() != Some(&cell) {
+                        edit.drawing.push(cell);
+                        placed.push(to);
+                    }
+                }
+            }
+        }
+        let double = ui.input(|i| {
+            i.pointer
+                .button_double_clicked(egui::PointerButton::Primary)
+        });
+        if double && note.is_none() {
+            note = edit.finish_line(s);
+        }
+    }
+    if placed.len() > 1 {
+        ui.painter().add(egui::Shape::line(
+            placed.clone(),
+            stroke(theme.color.selection.border),
+        ));
+    }
+    for p in &placed {
+        ui.painter().circle_filled(
+            *p,
+            theme.size.layout_handle / 4.0,
+            theme.color.selection.border,
+        );
+    }
+    note
+}
+
+/// The guide: a line across the canvas through `to` on each axis it is
+/// level with one of `neighbours`. Nothing pulls a vertex there.
+fn guides(ui: &Ui, theme: &Theme, view: &CanvasView<'_>, to: [i32; 2], neighbours: &[[i32; 2]]) {
+    let at = screen(view, to);
+    let stroke = Stroke::new(theme.size.border_width, theme.color.viewport.guide);
+    let r = view.rect;
+    if neighbours.iter().any(|q| q[0] == to[0]) {
+        ui.painter().line_segment(
+            [Pos2::new(at.x, r.top()), Pos2::new(at.x, r.bottom())],
+            stroke,
+        );
+    }
+    if neighbours.iter().any(|q| q[1] == to[1]) {
+        ui.painter().line_segment(
+            [Pos2::new(r.left(), at.y), Pos2::new(r.right(), at.y)],
+            stroke,
+        );
+    }
+}
+
+/// A selected line's handles: one on each vertex, dragged to a grid point
+/// or clicked to select it, and a smaller one at the middle of each
+/// segment, dragged to make a vertex. Returns why a drag was put back.
+#[allow(clippy::too_many_arguments)]
+fn vertex_handles(
+    ui: &mut Ui,
+    theme: &Theme,
+    view: &CanvasView<'_>,
+    edit: &mut LayoutEdit,
+    s: usize,
+    n: usize,
+    points: &[Cell],
+    pointer: Option<Pos2>,
+) -> Option<String> {
+    let at: Vec<[i32; 2]> = points.iter().map(|c| cell_point(*c)).collect();
+    let size = theme.size.layout_handle;
+    let border = theme.color.selection.border;
+    let mut note = None;
+    // The line as it would be, and whether it may.
+    let mut shown: Option<(Vec<[i32; 2]>, bool)> = None;
+    let selected = edit.vertex(s).map(|(_, k)| k);
+    for k in 1..at.len() {
+        let mid = screen(view, at[k - 1]) + (screen(view, at[k]) - screen(view, at[k - 1])) / 2.0;
+        let handle = Rect::from_center_size(mid, Vec2::splat(size / 2.0));
+        let response = ui.interact(
+            handle.expand(size / 4.0),
+            ui.scope_id().with(("layout middle", n, k)),
+            egui::Sense::drag(),
+        );
+        let label = format!("Middle {k}");
+        response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &label));
+        ui.painter().rect_filled(handle, theme.radius.s, border);
+        if !(response.dragged() || response.drag_stopped()) {
+            continue;
+        }
+        let Some(p) = pointer else {
+            continue;
+        };
+        let to = view.grid.nearest(p);
+        let problem = edit.draft.insert_problem(s, n, k, to);
+        if response.drag_stopped() {
+            match problem {
+                Some(p) => note = Some(format!("not added: {p}")),
+                None => match edit.draft.insert_vertex(s, n, k, to) {
+                    Ok(()) => edit.vertex = Some((n, k)),
+                    Err(p) => note = Some(format!("not added: {p}")),
+                },
+            }
+        } else {
+            let mut line = at.clone();
+            line.insert(k, to);
+            guides(ui, theme, view, to, &[at[k - 1], at[k]]);
+            shown = Some((line, problem.is_none()));
+        }
+    }
+    for (k, point) in at.iter().enumerate() {
+        let center = screen(view, *point);
+        let handle = Rect::from_center_size(center, Vec2::splat(size));
+        let response = ui.interact(
+            handle,
+            ui.scope_id().with(("layout vertex", n, k)),
+            egui::Sense::click_and_drag(),
+        );
+        let label = format!("Point {}", k + 1);
+        response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &label));
+        ui.painter()
+            .rect_filled(handle.shrink(size / 4.0), theme.radius.s, border);
+        if selected == Some(k) {
+            ui.painter().rect_stroke(
+                handle,
+                theme.radius.s,
+                Stroke::new(theme.size.focus_width, border),
+                StrokeKind::Outside,
+            );
+        }
+        if response.clicked() || response.drag_started() {
+            edit.vertex = Some((n, k));
+        }
+        if !(response.dragged() || response.drag_stopped()) {
+            continue;
+        }
+        let Some(p) = pointer else {
+            continue;
+        };
+        let to = view.grid.nearest(p);
+        let problem = edit.draft.vertex_problem(s, n, k, to);
+        if response.drag_stopped() {
+            if to != *point {
+                match problem {
+                    Some(p) => note = Some(format!("not moved: {p}")),
+                    None => {
+                        if let Err(p) = edit.draft.move_vertex(s, n, k, to) {
+                            note = Some(format!("not moved: {p}"));
+                        }
+                    }
+                }
+            }
+        } else {
+            let neighbours: Vec<[i32; 2]> = [k.checked_sub(1), Some(k + 1)]
+                .into_iter()
+                .flatten()
+                .filter_map(|j| at.get(j).copied())
+                .collect();
+            guides(ui, theme, view, to, &neighbours);
+            let mut line = at.clone();
+            line[k] = to;
+            shown = Some((line, problem.is_none()));
+        }
+    }
+    if let Some((line, fits)) = shown {
+        let color = if fits {
+            border
+        } else {
+            theme.color.error.border
+        };
+        let line: Vec<Pos2> = line.iter().map(|p| screen(view, *p)).collect();
+        ui.painter().add(egui::Shape::line(
+            line,
+            Stroke::new(theme.size.focus_width, color),
+        ));
+    }
+    note
 }

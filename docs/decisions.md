@@ -2672,6 +2672,16 @@ chosen: a whole rectangle as its hit area, which would take every click
 on the chamber's inside; checks of the editor's own beside the file's,
 which would drift.
 
+**D163 (2026-12-18) — Shift draws a segment at an angle (Goal 14).**
+Found by the user on the simulator. D154 lets a line's segment go at
+any angle with Alt held. On the desktop, XFCE moves a window on Alt and
+a click, so the click never reaches the application and no vertex is
+put down; KDE and other window managers do the same by default, and the
+target may run one. So Shift frees a segment too, and is the key the
+documents name; Alt still works where the window manager lets it
+through. Not chosen: Alt alone, which fails on these desktops; Ctrl,
+which egui and the editors use for shortcuts.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

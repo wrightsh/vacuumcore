@@ -29,6 +29,8 @@ pub enum Item {
 /// What the ribbon's Add group puts on the canvas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum New {
+    /// Drawn point by point: each click a vertex (D154).
+    Line,
     Rect,
     Text,
     /// A device with no place, by its index in the tool's devices.
@@ -453,6 +455,7 @@ impl LayoutDraft {
     /// What `new` would be at grid point `at`, as written.
     fn written_new(&self, new: New, at: Cell) -> Result<Written, String> {
         match new {
+            New::Line => Err("a line is drawn point by point".to_owned()),
             New::Rect => {
                 let to = [
                     at[0].checked_add(NEW_RECT[0]).ok_or("outside the grid")?,
@@ -529,6 +532,155 @@ impl LayoutDraft {
         })
     }
 
+    /// Why a vertex may not go at grid point `at`, or `None`: for the
+    /// outline while a line is drawn. Off the top or left of the grid is
+    /// outside it, as the check says of the right and the bottom.
+    pub fn point_problem(&self, s: usize, at: [i32; 2]) -> Option<String> {
+        let cell = |v: i32| u16::try_from(v).ok();
+        let Some(at) = cell(at[0]).zip(cell(at[1])).map(|(x, y)| [x, y]) else {
+            return Some("outside the grid".to_owned());
+        };
+        self.add_problem(s, &line(vec![at, at]))
+    }
+
+    /// Add a line through `points`, drawn, and select it. A line needs
+    /// two vertices.
+    pub fn add_line(&mut self, s: usize, points: Vec<Cell>) -> Result<usize, String> {
+        if points.len() < 2 {
+            return Err("a line needs two vertices".to_owned());
+        }
+        self.add_shape(s, line(points))
+    }
+
+    /// Line `n`'s vertices.
+    pub fn points(&self, s: usize, n: usize) -> Option<&[Cell]> {
+        let shape = self.system(s)?.shapes.get(n)?;
+        (shape.kind == "line").then_some(shape.points.as_deref()?)
+    }
+
+    /// Line `n` with `edit` made to its vertices.
+    fn with_points(
+        system: &mut LayoutSystem,
+        n: usize,
+        edit: impl FnOnce(&mut Vec<Cell>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let shape = system
+            .shapes
+            .get_mut(n)
+            .filter(|s| s.kind == "line")
+            .ok_or("only a line has vertices")?;
+        let points = shape.points.get_or_insert_with(Vec::new);
+        edit(points)
+    }
+
+    fn vertex_set(k: usize, to: [i32; 2]) -> impl FnOnce(&mut Vec<Cell>) -> Result<(), String> {
+        move |points| {
+            let at = shift([0, 0], to[0], to[1])?;
+            *points.get_mut(k).ok_or("no such vertex")? = at;
+            Ok(())
+        }
+    }
+
+    fn vertex_inserted(
+        k: usize,
+        to: [i32; 2],
+    ) -> impl FnOnce(&mut Vec<Cell>) -> Result<(), String> {
+        move |points| {
+            let at = shift([0, 0], to[0], to[1])?;
+            if k == 0 || k > points.len() {
+                return Err("a vertex goes between two others".to_owned());
+            }
+            points.insert(k, at);
+            Ok(())
+        }
+    }
+
+    /// Why vertex `k` of line `n` may not go to grid point `to`, or `None`.
+    pub fn vertex_problem(&self, s: usize, n: usize, k: usize, to: [i32; 2]) -> Option<String> {
+        self.tried(s, |system, _, _| {
+            Self::with_points(system, n, Self::vertex_set(k, to))
+        })
+        .err()
+    }
+
+    /// Move vertex `k` of line `n` to grid point `to`: nothing pulls it
+    /// level with a neighbour; the guide only shows it.
+    pub fn move_vertex(
+        &mut self,
+        s: usize,
+        n: usize,
+        k: usize,
+        to: [i32; 2],
+    ) -> Result<(), String> {
+        self.change(s, |system, _, _| {
+            Self::with_points(system, n, Self::vertex_set(k, to))
+        })
+    }
+
+    /// Why a new vertex may not go at grid point `to` as vertex `k` of
+    /// line `n`, or `None`.
+    pub fn insert_problem(&self, s: usize, n: usize, k: usize, to: [i32; 2]) -> Option<String> {
+        self.tried(s, |system, _, _| {
+            Self::with_points(system, n, Self::vertex_inserted(k, to))
+        })
+        .err()
+    }
+
+    /// A new vertex `k` of line `n` at grid point `to`, between vertices
+    /// `k - 1` and `k`: a middle handle dragged.
+    pub fn insert_vertex(
+        &mut self,
+        s: usize,
+        n: usize,
+        k: usize,
+        to: [i32; 2],
+    ) -> Result<(), String> {
+        self.change(s, |system, _, _| {
+            Self::with_points(system, n, Self::vertex_inserted(k, to))
+        })
+    }
+
+    /// Remove vertex `k` of line `n`; a line left with one is removed.
+    pub fn delete_vertex(&mut self, s: usize, n: usize, k: usize) -> Result<(), String> {
+        self.change(s, |system, ids, _| {
+            let mut gone = false;
+            Self::with_points(system, n, |points| {
+                if k >= points.len() {
+                    return Err("no such vertex".to_owned());
+                }
+                points.remove(k);
+                gone = points.len() < 2;
+                Ok(())
+            })?;
+            if gone {
+                system.shapes.remove(n);
+                ids.remove(n);
+            }
+            Ok(())
+        })
+    }
+
+    /// A vertex at the end of line `n`, one cell on from its last along
+    /// the last segment's way, or right of it: the panel's Add point.
+    pub fn append_vertex(&mut self, s: usize, n: usize) -> Result<(), String> {
+        self.change(s, |system, _, _| {
+            Self::with_points(system, n, |points| {
+                let last = *points.last().ok_or("no vertices")?;
+                let before = points.len().checked_sub(2).map(|k| points[k]);
+                let (dx, dy) = match before {
+                    Some(b) => (
+                        (i32::from(last[0]) - i32::from(b[0])).signum(),
+                        (i32::from(last[1]) - i32::from(b[1])).signum(),
+                    ),
+                    None => (1, 0),
+                };
+                let (dx, dy) = if (dx, dy) == (0, 0) { (1, 0) } else { (dx, dy) };
+                points.push(shift(last, dx, dy)?);
+                Ok(())
+            })
+        })
+    }
+
     /// Replace shape `n` with `shape`, from the panel.
     pub fn set_shape(&mut self, s: usize, n: usize, shape: LayoutShape) -> Result<(), String> {
         self.change(s, |system, _, _| {
@@ -536,6 +688,36 @@ impl LayoutDraft {
             *slot = shape;
             Ok(())
         })
+    }
+}
+
+/// A line through `points`, as written.
+fn line(points: Vec<Cell>) -> LayoutShape {
+    LayoutShape {
+        kind: "line".to_owned(),
+        points: Some(points),
+        ..LayoutShape::default()
+    }
+}
+
+/// Where the next vertex of a line goes, from its last vertex `last`, for
+/// the pointer at `at` (in cells, from the grid's corner): the segment is
+/// held horizontal or vertical, whichever the pointer is nearer; `free`
+/// (Shift or Alt held, D163) lets it go to the nearest grid point at any angle. With no
+/// vertex yet, the nearest grid point.
+pub fn next_vertex(last: Option<Cell>, at: [f32; 2], free: bool) -> [i32; 2] {
+    let near = [at[0].round() as i32, at[1].round() as i32];
+    let Some(last) = last else {
+        return near;
+    };
+    if free {
+        return near;
+    }
+    let (dx, dy) = (at[0] - f32::from(last[0]), at[1] - f32::from(last[1]));
+    if dx.abs() >= dy.abs() {
+        [near[0], i32::from(last[1])]
+    } else {
+        [i32::from(last[0]), near[1]]
     }
 }
 
@@ -927,5 +1109,87 @@ mod tests {
         draft.delete(CHAMBER, Item::Shape(1)).unwrap();
         assert_eq!(draft.selected(CHAMBER), Some(Item::Shape(2)));
         assert_eq!(draft.selected(1), Some(Item::Shape(0)));
+    }
+
+    #[test]
+    fn a_line_is_held_horizontal_or_vertical_and_free_with_shift() {
+        // The first vertex: the nearest grid point.
+        assert_eq!(next_vertex(None, [2.4, 3.6], false), [2, 4]);
+        let last = Some([2, 4]);
+        // Nearer horizontal: the row is kept.
+        assert_eq!(next_vertex(last, [9.2, 5.1], false), [9, 4]);
+        // Nearer vertical: the column is kept.
+        assert_eq!(next_vertex(last, [3.1, 12.7], false), [2, 13]);
+        // With Shift: any angle.
+        assert_eq!(next_vertex(last, [9.2, 5.1], true), [9, 5]);
+    }
+
+    #[test]
+    fn a_line_drawn_is_added_selected_and_one_vertex_is_not_a_line() {
+        let mut draft = demo();
+        let shapes = draft.system(CHAMBER).unwrap().shapes.len();
+        assert!(draft.add_line(CHAMBER, vec![[1, 20]]).is_err());
+        assert!(draft.point_problem(CHAMBER, [-1, 3]).is_some());
+        assert!(draft.point_problem(CHAMBER, [33, 3]).is_some());
+        assert!(draft.point_problem(CHAMBER, [32, 31]).is_none());
+        let points = vec![[1, 20], [8, 20], [8, 26], [12, 26]];
+        let n = draft.add_line(CHAMBER, points.clone()).unwrap();
+        assert_eq!(n, shapes);
+        assert_eq!(draft.points(CHAMBER, n), Some(&points[..]));
+        assert_eq!(draft.selected(CHAMBER), Some(Item::Shape(n)));
+        draft.undo();
+        assert_eq!(draft.system(CHAMBER).unwrap().shapes.len(), shapes);
+    }
+
+    #[test]
+    fn a_vertex_is_moved_added_and_removed_and_each_undone() {
+        let mut draft = demo();
+        // The argon line, shape 3: [2, 1], [17, 1], [17, 10].
+        let n = 2;
+        draft.move_vertex(CHAMBER, n, 1, [18, 1]).unwrap();
+        assert_eq!(
+            draft.points(CHAMBER, n),
+            Some(&[[2, 1], [18, 1], [17, 10]][..])
+        );
+        // Off the grid: put back, with why.
+        assert!(draft.vertex_problem(CHAMBER, n, 1, [40, 1]).is_some());
+        assert!(draft.move_vertex(CHAMBER, n, 1, [-1, 1]).is_err());
+        // A middle handle: a new vertex between the first two.
+        draft.insert_vertex(CHAMBER, n, 1, [9, 1]).unwrap();
+        assert_eq!(draft.points(CHAMBER, n).unwrap().len(), 4);
+        draft.delete_vertex(CHAMBER, n, 1).unwrap();
+        assert_eq!(
+            draft.points(CHAMBER, n),
+            Some(&[[2, 1], [18, 1], [17, 10]][..])
+        );
+        draft.append_vertex(CHAMBER, n).unwrap();
+        // One cell on along the last segment, which runs down and left.
+        assert_eq!(draft.points(CHAMBER, n).unwrap()[3], [16, 11]);
+        for _ in 0..4 {
+            draft.undo();
+        }
+        assert_eq!(
+            draft.points(CHAMBER, n),
+            Some(&[[2, 1], [17, 1], [17, 10]][..])
+        );
+        assert!(!draft.changed());
+    }
+
+    #[test]
+    fn a_line_left_with_one_vertex_is_removed() {
+        let mut draft = demo();
+        // The oxygen line, shape 5: two vertices.
+        let shapes = draft.system(CHAMBER).unwrap().shapes.len();
+        draft.delete_vertex(CHAMBER, 4, 0).unwrap();
+        assert_eq!(draft.system(CHAMBER).unwrap().shapes.len(), shapes - 1);
+        draft.undo();
+        assert_eq!(draft.points(CHAMBER, 4), Some(&[[2, 5], [17, 5]][..]));
+    }
+
+    #[test]
+    fn a_line_dragged_whole_off_the_grid_is_put_back() {
+        let mut draft = demo();
+        assert!(draft.move_by(CHAMBER, Item::Shape(2), -3, 0).is_err());
+        assert!(!draft.changed());
     }
 }

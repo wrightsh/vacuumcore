@@ -8178,4 +8178,134 @@ mod tests {
             Some(crate::layout_draft::Item::Shape(17))
         );
     }
+
+    // The layout editor's lines (Goal 14 step 14.10).
+
+    /// The chamber's canvas grid while the layout is edited.
+    fn layout_grid(h: &Harness<'static, OperatorApp>) -> crate::canvas::Grid {
+        let canvas = h.get_by_label("Chamber canvas").rect();
+        crate::canvas::Grid::fit(canvas, [32, 31], 1.0)
+    }
+
+    /// The chamber's last shape in the draft.
+    fn last_shape(h: &Harness<'static, OperatorApp>) -> vc_config::LayoutShape {
+        let system = h.state().manual.draft().unwrap().system(0).unwrap();
+        system.shapes.last().unwrap().clone()
+    }
+
+    #[test]
+    fn a_line_drawn_with_four_clicks_and_enter_is_held_level_and_free_with_shift() {
+        let mut h = layout_editing();
+        let grid = layout_grid(&h);
+        let off = |x: f32, y: f32| egui::vec2(x, y) * grid.cell;
+        button(&h, "Line").click();
+        steps(&mut h, 2);
+        // A little off the grid point each time: each segment is held.
+        click_at(&mut h, grid.at([1, 20]));
+        click_at(&mut h, grid.at([8, 20]) + off(0.0, 0.4));
+        click_at(&mut h, grid.at([8, 26]) + off(0.4, 0.0));
+        click_at(&mut h, grid.at([12, 26]) + off(0.0, -0.3));
+        h.key_press(egui::Key::Enter);
+        steps(&mut h, 3);
+        let line = last_shape(&h);
+        assert_eq!(line.kind, "line");
+        assert_eq!(
+            line.points.as_deref(),
+            Some(&[[1, 20], [8, 20], [8, 26], [12, 26]][..])
+        );
+        let n = h
+            .state()
+            .manual
+            .draft()
+            .unwrap()
+            .system(0)
+            .unwrap()
+            .shapes
+            .len()
+            - 1;
+        assert_eq!(
+            h.state().manual.draft().unwrap().selected(0),
+            Some(crate::layout_draft::Item::Shape(n))
+        );
+        assert!(!is_selected_entry(&h, "Line"), "disarmed");
+
+        // With Shift held, a segment at an angle (D163); Backspace takes the last
+        // vertex back.
+        button(&h, "Line").click();
+        steps(&mut h, 2);
+        click_at(&mut h, grid.at([20, 29]));
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+        click_at(&mut h, grid.at([23, 27]));
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        click_at(&mut h, grid.at([30, 27]));
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Enter);
+        steps(&mut h, 3);
+        assert_eq!(
+            last_shape(&h).points.as_deref(),
+            Some(&[[20, 29], [23, 27]][..])
+        );
+    }
+
+    /// Whether the ribbon entry `word` is drawn armed.
+    fn is_selected_entry(h: &Harness<'static, OperatorApp>, word: &str) -> bool {
+        button(h, word).accesskit_node().is_selected() == Some(true)
+    }
+
+    #[test]
+    fn a_middle_handle_makes_a_vertex_and_delete_takes_it_out() {
+        let mut h = layout_editing();
+        let grid = layout_grid(&h);
+        button(&h, "Line").click();
+        steps(&mut h, 2);
+        for p in [[1, 20], [8, 20], [8, 26], [12, 26]] {
+            click_at(&mut h, grid.at(p));
+        }
+        h.key_press(egui::Key::Enter);
+        steps(&mut h, 3);
+        let middle = h.get_by_label("Middle 1").rect().center();
+        drag(&mut h, middle, grid.at([4, 17]));
+        assert_eq!(
+            last_shape(&h).points.as_deref(),
+            Some(&[[1, 20], [4, 17], [8, 20], [8, 26], [12, 26]][..])
+        );
+        h.key_press(egui::Key::Delete);
+        steps(&mut h, 3);
+        assert_eq!(
+            last_shape(&h).points.as_deref(),
+            Some(&[[1, 20], [8, 20], [8, 26], [12, 26]][..])
+        );
+        // A vertex dragged off the grid is put back.
+        let point = h.get_by_label("Point 4").rect().center();
+        drag(&mut h, point, point + egui::vec2(25.0 * grid.cell, 0.0));
+        assert_eq!(last_shape(&h).points.as_ref().unwrap()[3], [12, 26]);
+        h.get_by_label_contains("outside the grid");
+        // A vertex dragged onto a grid point moves there.
+        drag(&mut h, point, grid.at([12, 28]));
+        assert_eq!(last_shape(&h).points.as_ref().unwrap()[3], [12, 28]);
+        // The panel's Remove point: a line left with one point is gone.
+        let lines = h
+            .state()
+            .manual
+            .draft()
+            .unwrap()
+            .system(0)
+            .unwrap()
+            .shapes
+            .len();
+        for _ in 0..3 {
+            button(&h, "Remove point 1").click();
+            steps(&mut h, 3);
+        }
+        let after = h
+            .state()
+            .manual
+            .draft()
+            .unwrap()
+            .system(0)
+            .unwrap()
+            .shapes
+            .len();
+        assert_eq!(after, lines - 1);
+    }
 }

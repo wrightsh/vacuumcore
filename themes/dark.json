@@ -63,6 +63,7 @@
       "grid": "{border.default}",
       "line": "{text.secondary}",
       "label": "{text.primary}",
+      "guide": "{selection.border}",
       "device": {
         "outline": "{text.primary}",
         "inactive": "{panel.sunken}",

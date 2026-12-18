@@ -88,6 +88,9 @@ pub struct Viewport {
     pub grid: Color32,
     pub line: Color32,
     pub label: Color32,
+    /// In the layout editor, the guide drawn while a dragged vertex is
+    /// level with a neighbour (Goal 14).
+    pub guide: Color32,
     pub device: Device,
 }
 
@@ -388,6 +391,7 @@ colors! {
     "viewport.grid" => viewport.grid,
     "viewport.line" => viewport.line,
     "viewport.label" => viewport.label,
+    "viewport.guide" => viewport.guide,
     "viewport.device.outline" => viewport.device.outline,
     "viewport.device.inactive" => viewport.device.inactive,
     "viewport.device.active" => viewport.device.active,

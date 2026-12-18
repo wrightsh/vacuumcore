@@ -18,6 +18,9 @@ use crate::run_panel::{cells_field, heading, problem, section, text_field};
 struct Out {
     note: Option<String>,
     delete: Option<Item>,
+    /// A line's vertex to remove, and whether to add one at its end.
+    remove_vertex: Option<usize>,
+    add_vertex: bool,
 }
 
 impl Manual {
@@ -41,6 +44,18 @@ impl Manual {
                 Some(Item::Device(n)) => device_panel(ui, theme, draft, s, n, &mut out),
                 Some(Item::Shape(n)) => shape_panel(ui, theme, draft, s, n, &mut out),
             });
+        if let Some(Item::Shape(n)) = draft.selected(s) {
+            if let Some(k) = out.remove_vertex
+                && let Err(p) = draft.delete_vertex(s, n, k)
+            {
+                out.note = Some(format!("not removed: {p}"));
+            }
+            if out.add_vertex
+                && let Err(p) = draft.append_vertex(s, n)
+            {
+                out.note = Some(format!("not added: {p}"));
+            }
+        }
         if let Some(item) = out.delete
             && let Err(p) = draft.delete(s, item)
         {
@@ -342,6 +357,18 @@ fn shape_panel(
                         ..shape.clone()
                     });
                 }
+                // A line left with one vertex is removed (D154).
+                let remove = ui
+                    .add(Button::new("Remove"))
+                    .on_hover_text("Remove this point; a line left with one point is removed");
+                let label = format!("Remove point {}", k + 1);
+                remove.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+                if remove.clicked() {
+                    out.remove_vertex = Some(k);
+                }
+            }
+            if ui.add(Button::new("Add point")).clicked() {
+                out.add_vertex = true;
             }
         }
         "text" => {

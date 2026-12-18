@@ -1,6 +1,6 @@
 # Goal 14 — Editors
 
-Status: current; steps 14.1 to 14.9 done, 14.10 next. Written
+Status: current; steps 14.1 to 14.10 done, 14.11 next. Written
 2026-12-16 (D151 to D156) from the user's description of the goal and
 one round of options in conversation the same day. The table under
 "Settled so far" says which choices are the user's and which are
@@ -263,8 +263,9 @@ there puts it back. Nothing is nudged (D113).
 - **Drawing.** With Line armed, each click puts a vertex on the grid
   point under it. The segment from the last vertex is held horizontal
   or vertical, whichever the pointer is nearer, and the outline shows
-  where the next vertex will land before the click. Alt lets a segment
-  go at any angle, which the file has always allowed. Backspace takes
+  where the next vertex will land before the click. Shift (or Alt
+  where the window manager lets it through, D163) lets a segment go
+  at any angle, which the file has always allowed. Backspace takes
   the last vertex back. Enter or a double click ends the line; Esc
   drops it. A line needs two vertices.
 - **Editing.** A selected line shows a handle on each vertex and a
@@ -392,7 +393,7 @@ Device, Rotate.
   each kind may go in a system tree, a tool tree, an `on_abort`, and a
   `hold`; a node never into itself; undo of each.
 - The layout draft, with no screen: a line drawn held horizontal and
-  vertical, and free with Alt; a vertex moved, added, removed; a drag
+  vertical, and free with Shift; a vertex moved, added, removed; a drag
   outside the grid put back; undo of each.
 - Screens with `egui_kittest`, by label: the Run tab's tests pass
   unchanged on the shared ribbon; the Behaviors ribbon and its insert
@@ -523,9 +524,31 @@ Device, Rotate.
   menu, a rectangle and a text added with a note and saved, a
   rectangle resized and copied, Preview and Discard). The user tried
   it on the simulator the same day: "looks good".
-- [ ] **14.10 The layout editor: lines.** Drawing, vertices, the
+- [x] **14.10 The layout editor: lines.** Drawing, vertices, the
   guide; the tokens.
   *Check:* the user redraws the load lock's canvas from a plain grid.
+  *Done (2026-12-18):* Line first in the Add group (its icon a
+  right angle with its vertices). With Line armed, each click puts a
+  vertex where the outline shows it, held horizontal or vertical by
+  `next_vertex`, free with Shift or Alt (D163); Backspace takes the last back, Enter or
+  a double click ends the line, Esc drops it; a line needs two
+  vertices. A selected line has a handle on each vertex
+  (`size.layout_handle`; a click selects it, a drag moves it to a grid
+  point) and a smaller one at each segment's middle (a drag makes a
+  vertex). While dragging, the guide (`color.viewport.guide`,
+  `{selection.border}`, both themes and the Goal 4 table) crosses the
+  canvas where the vertex is level with a neighbour; nothing pulls it
+  there. Delete with a vertex selected removes it; a line left with
+  one is removed. The panel lists a line's points with Remove point
+  and Add point (one cell on along the last segment). Each is checked
+  by `check_layout` as in 14.9 (D162). Tests: the draft (held, free,
+  a line drawn, a vertex moved, added, removed, appended, each undone,
+  a line left with one vertex removed, a line dragged off the grid put
+  back) and screens (four clicks and Enter, Shift, Backspace; a middle
+  handle, Delete, a vertex dragged off the grid and onto it, Remove
+  point). The user tried it on the simulator the same day: "Looks
+  good"; Alt and a click moved the window under XFCE instead of
+  putting a vertex down, so Shift frees a segment too (D163).
 - [ ] **14.11 Documents:** architecture; AGENTS.md (a section
   "Editors", and the layout rule under themes); the add-device skill
   (a kind's icon in the layout editor); `docs/target-setup.md` (the
@@ -566,8 +589,8 @@ The layout editor:
 - A device dragged outside the grid is put back. A typed X outside the
   grid is marked and not applied.
 - A line drawn with four clicks and Enter has four vertices, each
-  segment horizontal or vertical. With Alt held one segment is
-  diagonal.
+  segment horizontal or vertical. With Shift held one segment is
+  diagonal (D163).
 - A middle handle dragged makes a fifth vertex; Delete on it leaves
   four.
 - A device deleted is in the Device menu, and placing it from there
@@ -619,7 +642,7 @@ document's, accepted by the user the same day without change.
 | 9 | What the panel shows | The selected node; or the behavior's own with nothing selected | Proposed | D153 |
 | 10 | Layout editing and live I/O | Live; a click selects and never commands | Proposed | D154 |
 | 11 | Who saves a layout | `layout.save`, at Admin, through the gateway | Proposed | D154 |
-| 12 | A segment at an angle | Allowed with Alt held | Proposed | D154 |
+| 12 | A segment at an angle | Allowed with Alt held; Shift too, as Alt and a click move the window on many Linux desktops (found on the simulator 2026-12-18) | Proposed | D154, D163 |
 | 13 | Dragging a line | Moves the whole line; handles move vertices | Proposed | D154 |
 | 14 | The layout file | JSON, written by the gateway; the TOML reader removed | Proposed | D155 |
 | 15 | What replaces the comments | An optional `note` on a place and a shape; the file's order kept | Proposed | D155 |
