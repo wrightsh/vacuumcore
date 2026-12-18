@@ -4850,6 +4850,14 @@ mod tests {
         steps(h, 3);
     }
 
+    /// Arm `word` from the ribbon's Add menu `menu` and press Enter: it
+    /// goes after the selected node's last child (D153).
+    fn add_node(h: &mut Harness<'static, OperatorApp>, menu: &str, word: &str) {
+        from_menu(h, menu, word);
+        h.key_press(egui::Key::Enter);
+        steps(h, 3);
+    }
+
     /// The demo tool at Admin on the Behaviors tab, on `subtab`.
     fn editing_as_admin(theme: &str, subtab: &str) -> Harness<'static, OperatorApp> {
         let mut h = demo_as(Session::login(vc_api::Level::Admin), theme);
@@ -4872,7 +4880,7 @@ mod tests {
             // that takes one, with its first command.
             h.get_by_label("Sequence sequence idle").click();
             steps(&mut h, 3);
-            from_menu(&mut h, "Leaf", "Command");
+            add_node(&mut h, "Leaf", "Command");
             h.get_by_label("Open v_rough command idle");
             assert!(!is_disabled(&button(&h, "Save")));
             // Another subtab waits for the draft.
@@ -5161,7 +5169,7 @@ mod tests {
         steps(&mut h, 3);
         h.get_by_label("Sequence sequence idle").click();
         steps(&mut h, 3);
-        from_menu(&mut h, "Leaf", "Command");
+        add_node(&mut h, "Leaf", "Command");
         // The behavior's own fields are shown with nothing selected.
         h.key_press(egui::Key::Escape);
         steps(&mut h, 3);
@@ -5293,7 +5301,7 @@ mod tests {
             // problem, shown on its node.
             h.get_by_label("Sequence sequence idle").click();
             steps(&mut h, 3);
-            from_menu(&mut h, "Leaf", "Check");
+            add_node(&mut h, "Leaf", "Check");
             h.get_by_label("Check check idle");
             button(&h, "Remove condition").click();
             steps(&mut h, 3);
@@ -5487,6 +5495,8 @@ mod tests {
         steps(&mut h, 3);
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::V);
         steps(&mut h, 3);
+        h.key_press(egui::Key::Enter);
+        steps(&mut h, 3);
         assert_eq!(root_kinds(&h).last().unwrap(), "Open roughing valve");
         // Pasted, it is selected; Ctrl+C and Ctrl+V on the root make a
         // second.
@@ -5495,6 +5505,8 @@ mod tests {
         h.get_by_label("Sequence sequence idle").click();
         steps(&mut h, 3);
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::V);
+        steps(&mut h, 3);
+        h.key_press(egui::Key::Enter);
         steps(&mut h, 3);
         assert_eq!(root_kinds(&h).len(), 10);
         // Delete takes the selected node out, Ctrl+Z brings it back, and
@@ -5554,6 +5566,183 @@ mod tests {
         button(&h, "Undo").click();
         steps(&mut h, 3);
         assert_eq!(root_kinds(&h).len(), 9);
+    }
+
+    // Insert points (Goal 14 step 14.6, D153).
+
+    /// The insert points drawn under the node named `node` ("Sequence
+    /// sequence"), by their numbers.
+    fn marks_under(h: &Harness<'static, OperatorApp>, node: &str) -> Vec<usize> {
+        (1..20)
+            .filter(|n| {
+                h.query_by_role_and_label(egui::Role::Button, &format!("{node} place {n}"))
+                    .is_some()
+            })
+            .collect()
+    }
+
+    /// The kinds of the children of the draft's node at `path`, by child
+    /// indexes from the root.
+    fn kinds_at(h: &Harness<'static, OperatorApp>, path: &[usize]) -> Vec<String> {
+        let draft = h.state().behaviors.draft().unwrap();
+        let mut node = &draft.content().behavior.root;
+        for n in path {
+            node = &node.children.as_ref().unwrap()[*n];
+        }
+        node.children
+            .iter()
+            .flatten()
+            .map(|c| c.kind.clone())
+            .collect()
+    }
+
+    /// Press on `from` and move off it, so a drag has started.
+    fn start_drag(h: &mut Harness<'static, OperatorApp>, from: egui::Pos2) {
+        use egui::{Event, Modifiers, PointerButton};
+        h.event(Event::PointerMoved(from));
+        h.step();
+        h.event(Event::PointerButton {
+            pos: from,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+        for d in [4.0, 12.0, 20.0] {
+            h.event(Event::PointerMoved(from + egui::vec2(d, d)));
+            h.step();
+        }
+        steps(h, 2);
+    }
+
+    /// Move to `at` and let go.
+    fn release_at(h: &mut Harness<'static, OperatorApp>, at: egui::Pos2) {
+        use egui::{Event, Modifiers, PointerButton};
+        h.event(Event::PointerMoved(at));
+        h.step();
+        h.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        steps(h, 3);
+    }
+
+    #[test]
+    fn an_armed_kind_is_put_at_a_mark_and_enter_puts_it_at_the_default() {
+        for theme in ["dark", "light"] {
+            let mut h = editing_as_admin(theme, "Chamber");
+            button(&h, "New").click();
+            steps(&mut h, 3);
+            // Nothing armed: no marks.
+            assert!(marks_under(&h, "Sequence sequence").is_empty());
+            // Arm, Enter, arm, Enter: two children at the end, in order.
+            h.get_by_label("Sequence sequence idle").click();
+            steps(&mut h, 3);
+            add_node(&mut h, "Leaf", "Wait");
+            h.get_by_label("Sequence sequence idle").click();
+            steps(&mut h, 3);
+            add_node(&mut h, "Leaf", "Check");
+            assert_eq!(kinds_at(&h, &[]), ["success", "wait", "check"]);
+            // Armed, a sequence of three has four marks; a click on the
+            // second puts the node between the first and second child,
+            // selected, and disarms.
+            h.get_by_label("Sequence sequence idle").click();
+            steps(&mut h, 3);
+            from_menu(&mut h, "Leaf", "Set state");
+            assert_eq!(marks_under(&h, "Sequence sequence"), [1, 2, 3, 4]);
+            button(&h, "Sequence sequence place 2").click();
+            steps(&mut h, 3);
+            assert_eq!(kinds_at(&h, &[]), ["success", "set_state", "wait", "check"]);
+            h.get_by_label("Set state node");
+            assert!(marks_under(&h, "Sequence sequence").is_empty(), "disarmed");
+            // One Undo takes it out.
+            button(&h, "Undo").click();
+            steps(&mut h, 3);
+            assert_eq!(kinds_at(&h, &[]), ["success", "wait", "check"]);
+            // Esc disarms first, then clears the selection.
+            h.get_by_label("Sequence sequence idle").click();
+            steps(&mut h, 3);
+            from_menu(&mut h, "Control", "Selector");
+            assert!(!marks_under(&h, "Sequence sequence").is_empty());
+            h.key_press(egui::Key::Escape);
+            steps(&mut h, 3);
+            assert!(marks_under(&h, "Sequence sequence").is_empty());
+            assert!(h.state().behaviors.draft().unwrap().selected.is_some());
+            h.key_press(egui::Key::Escape);
+            steps(&mut h, 3);
+            assert!(h.state().behaviors.draft().unwrap().selected.is_none());
+            // Armed with nothing selected, a mark still places it; Enter
+            // has no default.
+            from_menu(&mut h, "Leaf", "Failure");
+            h.key_press(egui::Key::Enter);
+            steps(&mut h, 3);
+            assert_eq!(kinds_at(&h, &[]).len(), 3);
+            button(&h, "Sequence sequence place 1").click();
+            steps(&mut h, 3);
+            assert_eq!(kinds_at(&h, &[])[0], "failure");
+            // Paste arms what was copied, and puts it at a mark.
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::C);
+            steps(&mut h, 3);
+            button(&h, "Paste").click();
+            steps(&mut h, 3);
+            // The tree has grown past the canvas: Fit brings it in.
+            button(&h, "Fit").click();
+            steps(&mut h, 3);
+            button(&h, "Sequence sequence place 5").click();
+            steps(&mut h, 3);
+            assert_eq!(
+                kinds_at(&h, &[]),
+                ["failure", "success", "wait", "check", "failure"]
+            );
+            button(&h, "Discard").click();
+            steps(&mut h, 3);
+            button(&h, "Discard changes").click();
+            steps(&mut h, 3);
+        }
+    }
+
+    #[test]
+    fn a_node_dragged_onto_a_mark_moves_there_and_anywhere_else_goes_back() {
+        let mut h = editing_as_admin("dark", "Chamber");
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        // A branch of its own: the roughing valve wrapped and titled.
+        h.get_by_label("Open roughing valve command idle").click();
+        steps(&mut h, 3);
+        from_menu(&mut h, "Wrap", "Sequence");
+        type_into(&mut h, "Node title", "Inner");
+        h.key_press(egui::Key::Escape);
+        steps(&mut h, 3);
+        h.get_by_label("Inner sequence idle");
+        let before = root_kinds(&h);
+        // A drag shows where the node may go: never inside itself.
+        let inner = h.get_by_label("Inner sequence idle").rect().center();
+        start_drag(&mut h, inner);
+        assert!(marks_under(&h, "Inner sequence").is_empty());
+        assert!(!marks_under(&h, "Sequence sequence").is_empty());
+        // Let go off a mark: it goes back.
+        let away = h.get_by_label("Editing pump_down").rect().center();
+        release_at(&mut h, away);
+        assert_eq!(root_kinds(&h), before);
+        assert!(marks_under(&h, "Sequence sequence").is_empty());
+        // A node of another branch dragged onto a mark in it moves there.
+        let close = h
+            .get_by_label("Close roughing valve command idle")
+            .rect()
+            .center();
+        start_drag(&mut h, close);
+        assert_eq!(marks_under(&h, "Inner sequence"), [1, 2]);
+        let mark = button(&h, "Inner sequence place 2").rect().center();
+        release_at(&mut h, mark);
+        assert_eq!(kinds_at(&h, &[2]), ["command", "command"]);
+        assert_eq!(root_kinds(&h).len(), before.len() - 1);
+        assert!(marks_under(&h, "Inner sequence").is_empty());
+        // One Undo puts it back.
+        button(&h, "Undo").click();
+        steps(&mut h, 3);
+        assert_eq!(root_kinds(&h), before);
     }
 
     #[test]
@@ -5636,7 +5825,7 @@ mod tests {
         steps(&mut h, 3);
         h.get_by_label("Sequence sequence idle").click();
         steps(&mut h, 3);
-        from_menu(&mut h, "Leaf", "Wait");
+        add_node(&mut h, "Leaf", "Wait");
         h.get_by_label("Wait 1 s wait idle");
         let field = || egui::Role::SpinButton;
         // Type `digits` one key at a time into the field, as a person does.

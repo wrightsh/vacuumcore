@@ -131,6 +131,9 @@ pub struct Behavior {
     pub halted: Color32,
     /// The lines from a node to its children.
     pub link: Color32,
+    /// An insert point: a place a node may go, drawn while a kind is
+    /// armed or a node is dragged (Goal 14).
+    pub insert: Color32,
 }
 
 /// How the Recipe tab marks its cells (Goal 9). Each mark also has a word
@@ -256,6 +259,9 @@ pub struct Size {
     pub behavior_gap: f32,
     /// The Behaviors tab's right panel.
     pub behavior_panel_width: f32,
+    /// An insert point on the Behaviors canvas, at a zoom of 1; large
+    /// enough for a finger (Goal 14).
+    pub behavior_insert: f32,
     /// The Recipe tab's list, on the right (Goal 9).
     pub recipe_list_width: f32,
     /// A parameter's title in a recipe table.
@@ -395,6 +401,7 @@ colors! {
     "behavior.aborted" => behavior.aborted,
     "behavior.halted" => behavior.halted,
     "behavior.link" => behavior.link,
+    "behavior.insert" => behavior.insert,
     "recipe.marked" => recipe.marked,
     "recipe.ask" => recipe.ask,
     "recipe.running" => recipe.running,
@@ -461,6 +468,7 @@ metrics! {
     "size.behavior_node" => size.behavior_node,
     "size.behavior_gap" => size.behavior_gap,
     "size.behavior_panel_width" => size.behavior_panel_width,
+    "size.behavior_insert" => size.behavior_insert,
     "size.recipe_list_width" => size.recipe_list_width,
     "size.recipe_label" => size.recipe_label,
     "size.recipe_cell" => size.recipe_cell,

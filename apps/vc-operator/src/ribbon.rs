@@ -54,11 +54,13 @@ pub(crate) fn icon_entry(
     theme: &Theme,
     icon: RibbonIcon,
     word: &str,
+    selected: bool,
     enabled: bool,
     why: &str,
 ) -> egui::Response {
     let salt = egui::IdSalt::new(("ribbon icon", word));
-    let button = Button::new(egui::Atom::custom(salt, Vec2::splat(theme.size.icon)));
+    let button =
+        Button::new(egui::Atom::custom(salt, Vec2::splat(theme.size.icon))).selected(selected);
     let shown = ui.add_enabled_ui(enabled, |ui| button.atom_ui(ui)).inner;
     let color = if enabled {
         theme.color.control.text
@@ -78,7 +80,8 @@ pub(crate) fn icon_entry(
 }
 
 /// An entry that opens a menu of `content`: an icon and a word, or the
-/// icon alone with `short`. Greyed with `why`, it opens nothing.
+/// icon alone with `short`; `selected` while one of its entries is
+/// armed. Greyed with `why`, it opens nothing.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn menu(
     ui: &mut Ui,
@@ -86,14 +89,15 @@ pub(crate) fn menu(
     icon: RibbonIcon,
     word: &str,
     short: bool,
+    selected: bool,
     enabled: bool,
     why: &str,
     content: impl FnOnce(&mut Ui),
 ) {
     let response = if short {
-        icon_entry(ui, theme, icon, word, enabled, why)
+        icon_entry(ui, theme, icon, word, selected, enabled, why)
     } else {
-        entry(ui, theme, icon, word, false, enabled, why, false)
+        entry(ui, theme, icon, word, selected, enabled, why, false)
     };
     egui::Popup::menu(&response).show(content);
 }

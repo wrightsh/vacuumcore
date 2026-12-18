@@ -347,7 +347,6 @@ pub fn allowed(node: &NodeDef, place: &Place, tool: bool, steps: bool) -> bool {
 /// place inside it, and not the two places either side of it, where it
 /// already is. The tree's rules are here and in the file's check; a
 /// screen draws only these.
-#[cfg_attr(not(test), allow(dead_code))] // the insert points, step 14.6
 pub fn places(
     behavior: &BehaviorDef,
     node: &NodeDef,
@@ -385,7 +384,6 @@ pub fn places(
 
 /// The default mark with the node at `selected` selected: the place after
 /// its last child, or its empty place, if it is among `places`.
-#[cfg_attr(not(test), allow(dead_code))] // the insert points, step 14.6
 pub fn default_place(
     behavior: &BehaviorDef,
     places: &[Place],
@@ -416,6 +414,8 @@ pub fn insert(
 }
 
 /// Add `node` at the last place of `parent` ([`last_place`]); its path.
+/// The screen puts a node at a mark; the tests, here.
+#[cfg(test)]
 pub fn add_child(
     behavior: &mut BehaviorDef,
     parent: &NodePath,

@@ -12,7 +12,7 @@ use vc_theme::Theme;
 mod result_fields;
 
 use crate::editor::{
-    self, Content, Draft, in_handler, kind_label, move_to, new_on_abort, node_at_mut, state_users,
+    self, Content, Draft, in_handler, kind_label, new_on_abort, node_at_mut, state_users,
 };
 
 /// What can be picked, for one owner.
@@ -1262,23 +1262,4 @@ fn run(ui: &mut Ui, node: &mut NodeDef, choices: &Choices) {
                 ui.selectable_value(&mut node.behavior, Some(b.clone()), b);
             }
         });
-}
-
-/// Move node `from` onto node `to` of the draft, by their places in
-/// [`editor::paths`]; `true` if it moved.
-pub fn drop_onto(draft: &mut Draft, from: usize, to: usize) -> bool {
-    let paths = editor::paths(&draft.content().behavior);
-    let (Some(from), Some(to)) = (paths.get(from).cloned(), paths.get(to).cloned()) else {
-        return false;
-    };
-    let Ok(place) = editor::last_place(&draft.content().behavior, &to) else {
-        return false;
-    };
-    match draft.edit(|c| move_to(&mut c.behavior, &from, &place)) {
-        Ok(at) => {
-            draft.select_path(&at);
-            true
-        }
-        Err(_) => false,
-    }
 }

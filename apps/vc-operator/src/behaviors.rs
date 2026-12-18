@@ -91,8 +91,11 @@ pub struct Behaviors {
     field_had_keys: bool,
     /// The draft's last check, and the change it was made for.
     checked: Option<(u64, Result<(), DraftProblem>)>,
-    /// A node being dragged onto another, by its place in the draft.
+    /// A node being dragged to an insert point, by its place in the
+    /// draft.
     dragging: Option<usize>,
+    /// What a click on an insert point, or Enter, puts there (D153).
+    armed: Option<behavior_ribbon::Armed>,
     clipboard: Clipboard,
     /// The states editor's text and the state it changes.
     state_text: String,
@@ -580,29 +583,29 @@ impl Behaviors {
         theme: &Theme,
     ) -> Option<Asked> {
         let problem = self.problem(gateway);
+        let (confirming, field_had_keys) = (self.confirm.is_some(), self.field_had_keys);
         let draft = self.draft.as_mut()?;
         let choices = draft_choices(gateway, draft);
-        if self.confirm.is_none() && !self.field_had_keys {
-            behavior_ribbon::keys(ui, draft, &choices, &mut self.clipboard);
-        }
         let name = draft.content().behavior.name.clone();
         let check = gateway.check_edit(session, &draft.owner_name, &name, BEHAVIOR_SAVE);
-        let why = match (&problem, &check, draft.changed()) {
+        let mut editing = behavior_ribbon::Editing {
+            draft,
+            choices: &choices,
+            clipboard: &mut self.clipboard,
+            armed: &mut self.armed,
+        };
+        if !confirming && !field_had_keys {
+            behavior_ribbon::keys(ui, &mut editing);
+        }
+        let why = match (&problem, &check, editing.draft.changed()) {
             (Some(p), _, _) => Some(p.text.clone()),
             (_, Err(d), _) => Some(d.to_string()),
             (_, _, false) => Some("Nothing has changed".to_owned()),
             _ => None,
         };
         let problems: Vec<String> = problem.iter().map(|p| p.text.clone()).collect();
-        let pressed = behavior_ribbon::show(
-            ui,
-            theme,
-            draft,
-            &choices,
-            &mut self.clipboard,
-            &problems,
-            why.as_deref(),
-        );
+        let pressed = behavior_ribbon::show(ui, theme, &mut editing, &problems, why.as_deref());
+        let draft = editing.draft;
         let mut asked = None;
         if pressed.save {
             let content = draft.content().clone();
@@ -618,7 +621,9 @@ impl Behaviors {
             self.draft_view.fit = true;
         }
         if pressed.discard {
-            if draft.changed() {
+            let changed = draft.changed();
+            self.armed = None;
+            if changed {
                 self.confirm = Some(Confirm::Discard);
             } else {
                 self.draft = None;
@@ -849,7 +854,16 @@ impl Behaviors {
         let label = format!("{} tree", behavior.name);
         let shown = self.shown_mut();
         let selected = shown.node.map(usize::from);
-        let out = draw_tree(ui, theme, &label, &nodes, &mut shown.view, selected, None);
+        let out = draw_tree(
+            ui,
+            theme,
+            &label,
+            &nodes,
+            &mut shown.view,
+            selected,
+            None,
+            &[],
+        );
         if let Some(select) = out.select {
             shown.node = select.and_then(|n| u16::try_from(n).ok());
         }
@@ -864,6 +878,30 @@ impl Behaviors {
         ui.label(RichText::new(format!("Editing {name}")).strong());
         ui.add_space(theme.space.s);
         let nodes = draft_nodes(draft, problem.as_ref());
+        let choices = draft_choices(gateway, draft);
+        let paths = editor::paths(&draft.content().behavior);
+        // A tree's top node is not dragged.
+        if self
+            .dragging
+            .is_some_and(|n| paths.get(n).is_none_or(|p| p.steps.is_empty()))
+        {
+            self.dragging = None;
+        }
+        let moving = self.dragging.and_then(|n| paths.get(n)).cloned();
+        let node = match &moving {
+            Some(from) => editor::node_at(&draft.content().behavior, from).cloned(),
+            None => self
+                .armed
+                .and_then(|a| behavior_ribbon::armed_node(a, draft, &choices, &self.clipboard)),
+        };
+        let places = node.map_or_else(Vec::new, |n| {
+            behavior_ribbon::marks(draft, &choices, &n, moving.as_ref())
+        });
+        let default = moving
+            .is_none()
+            .then(|| behavior_ribbon::default_mark(draft, &places))
+            .flatten();
+        let marks = draw_marks(&paths, &nodes, &places, default.as_ref());
         let label = format!("{name} draft");
         let out = draw_tree(
             ui,
@@ -873,12 +911,19 @@ impl Behaviors {
             &mut self.draft_view,
             draft.selected,
             Some(&mut self.dragging),
+            &marks,
         );
-        if let Some(select) = out.select {
+        if let Some(i) = out.mark
+            && let Some(place) = places.get(i)
+        {
+            behavior_ribbon::place_armed(draft, &choices, &self.clipboard, &mut self.armed, place);
+        } else if let Some(select) = out.select {
             draft.selected = select;
         }
-        if let Some((from, to)) = out.dropped {
-            edit_panel::drop_onto(draft, from, to);
+        if let Some((from, i)) = out.dropped
+            && let (Some(from), Some(place)) = (paths.get(from), places.get(i))
+        {
+            behavior_ribbon::move_node(draft, from, place);
         }
         None
     }
@@ -1316,6 +1361,61 @@ fn saved_nodes(
 }
 
 /// A draft's boxes, as written, with its problem on its node.
+/// The insert points of `places`, where the drawn `nodes` (in the order
+/// of `paths`) put them; each named "{title} {kind} place {n}", counted
+/// under its parent.
+fn draw_marks(
+    paths: &[vc_config::NodePath],
+    nodes: &[DrawNode],
+    places: &[behavior_ribbon::Place],
+    default: Option<&behavior_ribbon::Place>,
+) -> Vec<Mark> {
+    use editor::Slot;
+    let index = |p: &vc_config::NodePath| paths.iter().position(|q| q == p);
+    let child = |parent: &vc_config::NodePath, k: usize| {
+        let mut path = parent.clone();
+        path.steps.push(vc_config::PathStep::Child(k));
+        index(&path)
+    };
+    let mut out = Vec::new();
+    let mut counted: Vec<(usize, usize)> = Vec::new();
+    for place in places {
+        let Some(p) = index(&place.parent) else {
+            continue;
+        };
+        let at = match place.slot {
+            Slot::Index(k) => {
+                let before = k.checked_sub(1).and_then(|j| child(&place.parent, j));
+                let after = child(&place.parent, k);
+                if before.is_none() && after.is_none() {
+                    MarkAt::Under(p)
+                } else {
+                    MarkAt::Between { before, after }
+                }
+            }
+            Slot::HoldChild => MarkAt::Under(p),
+            Slot::OnHold => MarkAt::Beside(p),
+        };
+        let n = match counted.iter_mut().find(|(q, _)| *q == p) {
+            Some((_, n)) => {
+                *n += 1;
+                *n
+            }
+            None => {
+                counted.push((p, 1));
+                1
+            }
+        };
+        let text = &nodes[p].text;
+        out.push(Mark {
+            at,
+            label: format!("{} {} place {n}", text.title, text.kind),
+            default: default == Some(place),
+        });
+    }
+    out
+}
+
 /// What the draft's owner can pick, with its settings as saved.
 fn draft_choices(gateway: &Gateway, draft: &Draft) -> Choices {
     let settings = gateway.library().and_then(|l| {
@@ -1391,12 +1491,39 @@ fn draft_nodes(draft: &Draft, problem: Option<&DraftProblem>) -> Vec<DrawNode> {
 struct TreeOut {
     /// A node was clicked (`Some`), or the background (`None`).
     select: Option<Option<usize>>,
-    /// A node was dropped onto another.
+    /// An insert point was clicked.
+    mark: Option<usize>,
+    /// A node was dragged and dropped on an insert point.
     dropped: Option<(usize, usize)>,
 }
 
+/// Where an insert point is drawn, by the drawn nodes around it (D153).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MarkAt {
+    /// In a row of children: after `before`, before `after`.
+    Between {
+        before: Option<usize>,
+        after: Option<usize>,
+    },
+    /// Under a node with nothing there yet.
+    Under(usize),
+    /// Beside a hold, for its empty `on_hold`.
+    Beside(usize),
+}
+
+/// An insert point on the tree: where it is, its name for the screen
+/// reader, and whether it is the default, where Enter places.
+#[derive(Clone, Debug)]
+struct Mark {
+    at: MarkAt,
+    label: String,
+    default: bool,
+}
+
 /// Draw `nodes`, laid out, with pan, zoom, and selection; with
-/// `dragging`, a node can be dragged onto another.
+/// `dragging`, a node can be dragged and dropped on one of `marks`, the
+/// insert points, which are drawn over the tree.
+#[allow(clippy::too_many_arguments)]
 fn draw_tree(
     ui: &mut Ui,
     theme: &Theme,
@@ -1405,6 +1532,7 @@ fn draw_tree(
     view: &mut View,
     selected: Option<usize>,
     mut dragging: Option<&mut Option<usize>>,
+    marks: &[Mark],
 ) -> TreeOut {
     let mut out = TreeOut::default();
     let rect = ui.available_rect_before_wrap();
@@ -1526,7 +1654,6 @@ fn draw_tree(
     } else {
         Sense::click()
     };
-    let mut under = None;
     for (n, (place, node)) in boxes.iter().zip(nodes).enumerate() {
         let screen = to_screen(*place);
         let response = ui.interact(
@@ -1549,33 +1676,91 @@ fn draw_tree(
         {
             *drag = Some(n);
         }
-        if pointer.is_some_and(|p| screen.contains(p)) {
-            under = Some(n);
-        }
-        let target = dragging
-            .as_deref()
-            .and_then(|d| *d)
-            .is_some_and(|from| from != n && under == Some(n));
+        let moving = dragging.as_deref().and_then(|d| *d) == Some(n);
         paint_node(
             &painter,
             screen,
             &node.text,
             node.status,
             node.problem.as_deref(),
-            selected == Some(n),
-            response.hovered() || target,
+            selected == Some(n) || moving,
+            response.hovered(),
             theme,
             zoom,
         );
     }
+
+    // The insert points, over the tree, each a finger's size at any zoom.
+    let size = theme.size.behavior_insert;
+    let gap = theme.size.behavior_gap;
+    let mut over = None;
+    for (i, mark) in marks.iter().enumerate() {
+        let near = |n: usize| boxes.get(n).copied();
+        let at = match mark.at {
+            MarkAt::Between {
+                before: Some(a),
+                after: Some(b),
+            } => near(a)
+                .zip(near(b))
+                .map(|(a, b)| Pos2::new((a.right() + b.left()) / 2.0, b.top() + size / 2.0)),
+            MarkAt::Between {
+                before: Some(a),
+                after: None,
+            } => near(a).map(|a| Pos2::new(a.right() + gap / 2.0, a.top() + size / 2.0)),
+            MarkAt::Between {
+                before: None,
+                after: Some(b),
+            } => near(b).map(|b| Pos2::new(b.left() - gap / 2.0, b.top() + size / 2.0)),
+            MarkAt::Between { .. } => None,
+            MarkAt::Under(p) => near(p).map(|p| Pos2::new(p.center().x, p.bottom() + gap / 2.0)),
+            MarkAt::Beside(p) => near(p).map(|p| Pos2::new(p.right() + gap / 2.0, p.center().y)),
+        };
+        let Some(at) = at else {
+            continue;
+        };
+        let center = rect.min + offset + at.to_vec2() * zoom;
+        let hit = Rect::from_center_size(center, Vec2::splat(size));
+        let response = ui.interact(
+            hit.intersect(rect),
+            ui.scope_id().with(("insert point", i)),
+            Sense::click(),
+        );
+        response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &mark.label));
+        if response.clicked() {
+            out.mark = Some(i);
+        }
+        let hovered = response.hovered() || pointer.is_some_and(|p| hit.contains(p));
+        if hovered {
+            over = Some(i);
+        }
+        paint_insert(&painter, hit, mark.default || hovered, theme);
+    }
     if let Some(drag) = dragging
         && released
         && let Some(from) = drag.take()
-        && let Some(to) = under.filter(|to| *to != from)
+        && let Some(to) = over
     {
         out.dropped = Some((from, to));
     }
     out
+}
+
+/// An insert point: a triangle pointing up at the place, filled when it
+/// is the default or under the pointer, else an outline.
+fn paint_insert(painter: &egui::Painter, r: Rect, strong: bool, theme: &Theme) {
+    let color = theme.color.behavior.insert;
+    let points = vec![
+        Pos2::new(r.center().x, r.top()),
+        r.right_bottom(),
+        r.left_bottom(),
+    ];
+    let stroke = Stroke::new(theme.size.border_width * 2.0, color);
+    let fill = if strong {
+        color
+    } else {
+        theme.color.viewport.background
+    };
+    painter.add(egui::Shape::convex_polygon(points, fill, stroke));
 }
 
 /// Start, Abort, Retry, and Halt of behavior `id` of `owner` (Goal 11),
