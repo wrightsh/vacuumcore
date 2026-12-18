@@ -113,6 +113,19 @@ mod tests {
     }
 
     #[test]
+    fn the_light_themes_neutrals_are_a_warm_grey() {
+        // D156: the light theme's neutral seed is #93918c, a slightly warm grey.
+        let light = builtin("light");
+        assert_eq!(format_hex(light.color.panel.background), "#f6f5f3");
+        assert_eq!(format_hex(light.color.panel.sunken), "#dbd9d6");
+        assert_eq!(format_hex(light.color.border.default), "#c0bfba");
+        assert_eq!(format_hex(light.color.text.primary), "#1b1a19");
+        // The dark theme keeps its blue-grey seed.
+        let dark = builtin("dark");
+        assert_eq!(format_hex(dark.color.panel.background), "#191b1d");
+    }
+
+    #[test]
     fn a_theme_that_sets_only_an_accent_seed_is_complete() {
         let r = resolve_builtin(&source(
             r##"{"name": "Amber", "base": "dark", "accent": {"seed": "#ffb000"}}"##,

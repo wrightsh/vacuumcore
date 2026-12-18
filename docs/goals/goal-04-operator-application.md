@@ -62,7 +62,8 @@ crates/vc-device        + gauge, MFC, turbo pump, RF generator state machines
 crates/vc-config        + systems in the device file; the layout file
 crates/vc-api           + system descriptions; more device commands and statuses
 crates/vc-io            + simulator models for the new device types
-configs/demo-tool/      bus.toml, devices.toml, layout.toml
+configs/demo-tool/      bus.toml, devices.toml, layout.toml (layout.json
+                        from Goal 14, D155)
 themes/                 light.json, dark.json (compiled into the binary)
 ```
 
@@ -169,7 +170,9 @@ It names a token, and the active theme says what the token is.
 Three layers:
 
 1. **Ramps** — raw colour scales. The accent ramp has ten steps, `50` to
-   `900`, and there is a neutral ramp of the same shape.
+   `900`, and there is a neutral ramp of the same shape. (Goal 14,
+   D156) The light theme's neutral seed is `#93918c`, a warm grey, so
+   its background is `#f6f5f3`; the dark theme's is `#8a929c`.
 2. **Semantic colours** — what the application asks for. They usually
    refer to a ramp step.
 3. **Metrics** — spacing, border radius, and sizes.
@@ -358,6 +361,11 @@ its devices grouped by their `system` label, or in one system called
 "Tool" for those with none.
 
 A system has no behaviour in this goal. It is a group and a drawing.
+
+From Goal 14 the layout is `layout.json`, saved through the gateway by
+the Manual tab's layout editor, with the same keys and a `note` in place
+of comments (D154, D155); a `layout.toml` is converted once with
+`cargo xtask`. This section describes the file as Goals 4 to 13 have it.
 
 ```toml
 # configs/demo-tool/layout.toml

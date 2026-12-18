@@ -81,7 +81,9 @@ One JSON file, `run.json`, beside the behaviors directory (in the
 configuration directory, or `/var/lib/vacuumcore/` on the real bus). It
 is JSON and not part of `layout.toml` because the program writes it:
 the layout file is written by hand and read only (D78 has the same
-split for behaviors).
+split for behaviors). Goal 14 makes the layout a screen's too: it
+becomes `layout.json`, saved through the gateway beside `run.json`
+(D155).
 
 ```json
 { "grid": [48, 27],
