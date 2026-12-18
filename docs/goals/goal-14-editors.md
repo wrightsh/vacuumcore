@@ -1,6 +1,6 @@
 # Goal 14 — Editors
 
-Status: current; steps 14.1 to 14.5 done, 14.6 next. Written 2026-12-16 (D151 to D156)
+Status: current; steps 14.1 to 14.6 done, 14.7 next. Written 2026-12-16 (D151 to D156)
 from the user's description of the goal and one
 round of options in conversation the same day. The table under
 "Settled so far" says which choices are the user's and which are
@@ -361,7 +361,7 @@ document's table, in one commit (AGENTS.md):
 
 | Token | For | Default |
 |---|---|---|
-| `color.behavior.insert` | An insert point | `{accent.default}` |
+| `color.behavior.insert` | An insert point | `{accent.700}`, the step `accent.default` names in both themes (a theme cannot name another token of `accent`) |
 | `size.behavior_insert` | Its size, large enough for a finger | as `size.run_anchor` |
 | `color.viewport.guide` | The guide when a vertex is level with a neighbour | `{selection.border}` |
 | `size.layout_handle` | A vertex handle | as `size.run_anchor` |
@@ -447,10 +447,17 @@ Device, Rotate.
   fit, the Edit entries are icons alone (D161). New ribbon icons for
   the Behaviors tab; the layout editor's come with step 14.9. Until
   step 14.6 a kind and Paste go at the selected node's last place.
-- [ ] **14.6 Insert points:** arming, the marks, Enter, dragging,
+- [x] **14.6 Insert points:** arming, the marks, Enter, dragging,
   Paste; the tokens.
   *Check:* the screen tests; the user builds `chamber.vent` from an
   empty behavior.
+  *Done (2026-12-17):* a kind and Paste arm; the marks are triangles
+  of `size.behavior_insert` at any zoom, in `color.behavior.insert`,
+  the default filled. A kind or Paste is greyed only where it can go
+  nowhere in the tree, and arms with nothing selected; Enter then has
+  no default. A tree's top node is not dragged. Dropping a node onto
+  another is gone. The user tried it on the simulator the same day:
+  "Looks good".
 - [ ] **14.7 The layout file:** `layout.json`, `note`, the checks as a
   list of problems, the converter, the three files converted.
   *Check:* the Manual tab draws the demo tool as it did.

@@ -4,25 +4,37 @@
 //! Draft, with Fit. Each action is here once, for its entry and its key,
 //! with the reason it cannot be done now.
 //!
-//! Until the insert points (step 14.6), a kind and Paste go after the
-//! selected node's last child, or in its empty place.
+//! A kind and Paste arm (D153): every place the node may go is then
+//! marked on the tree ([`marks`]), and a click on a mark, or Enter for the
+//! default one, puts it there. A node dragged on the tree is dropped on
+//! the same marks.
 
+pub(crate) use editor::Place;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use vc_config::{NodeDef, NodePath, PathStep};
 use vc_theme::Theme;
 
 use crate::edit_panel::{Choices, Clipboard, fill_defaults};
 use crate::editor::{
-    self, Draft, WRAPPERS, add_child, in_handler, kind_label, kinds_for, last_place, new_node,
-    node_at, parent, remove, shift, wrap,
+    self, Draft, WRAPPERS, default_place, in_handler, insert, kind_label, kinds_for, move_to,
+    new_node, node_at, parent, places, remove, shift, wrap,
 };
 use crate::icons::RibbonIcon as I;
 use crate::ribbon;
 
+/// What is armed, to be put at a mark (D153). One node per arming.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Armed {
+    /// A new node of this kind.
+    Kind(&'static str),
+    /// What was cut or copied.
+    Paste,
+}
+
 /// One thing the ribbon or a key does to the draft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
-    /// A node of this kind, under the selected node.
+    /// Arm a new node of this kind.
     Add(&'static str),
     Undo,
     Redo,
@@ -159,22 +171,19 @@ pub(crate) fn why(
     choices: &Choices,
     clipboard: &Clipboard,
 ) -> Option<String> {
+    let steps = has_steps(draft);
     match action {
         Action::Undo => return (!draft.can_undo()).then(|| "Nothing to undo".to_owned()),
         Action::Redo => return (!draft.can_redo()).then(|| "Nothing to redo".to_owned()),
-        _ => {}
-    }
-    let Some(path) = draft.selected_path() else {
-        return Some(NONE.to_owned());
-    };
-    let behavior = &draft.content().behavior;
-    let steps = has_steps(draft);
-    let no_room = || "The selected node takes no more children".to_owned();
-    match action {
-        Action::Add(kind) => match last_place(behavior, &path) {
-            Ok(place) => kind_why(kind, choices.tool, steps, in_handler(&place.path())),
-            Err(_) => Some(no_room()),
-        },
+        // Armed with nothing selected, and greyed only where it can go
+        // nowhere in the tree.
+        Action::Add(kind) => {
+            let node = new_node(kind, &draft.content().states);
+            return marks(draft, choices, &node, None).is_empty().then(|| {
+                kind_why(kind, choices.tool, steps, false)
+                    .unwrap_or_else(|| "There is no room for it in the tree".to_owned())
+            });
+        }
         Action::Paste => {
             let Some(node) = pasteable(draft, clipboard) else {
                 return Some(format!(
@@ -182,14 +191,16 @@ pub(crate) fn why(
                     draft.owner_name
                 ));
             };
-            match last_place(behavior, &path) {
-                Ok(place) if editor::allowed(node, &place, choices.tool, steps) => None,
-                Ok(_) => {
-                    Some("What was cut or copied may not go under the selected node".to_owned())
-                }
-                Err(_) => Some(no_room()),
-            }
+            return marks(draft, choices, node, None)
+                .is_empty()
+                .then(|| "There is no place in the tree for what was cut or copied".to_owned());
         }
+        _ => {}
+    }
+    let Some(path) = draft.selected_path() else {
+        return Some(NONE.to_owned());
+    };
+    match action {
         Action::Wrap(kind) => kind_why(kind, choices.tool, steps, in_handler(&path)),
         Action::Cut => path
             .steps
@@ -200,7 +211,66 @@ pub(crate) fn why(
             .then(|| "A behavior keeps its root; wrap or replace its children".to_owned()),
         Action::MoveLeft => move_why(draft, &path, -1),
         Action::MoveRight => move_why(draft, &path, 1),
-        Action::Undo | Action::Redo => None,
+        Action::Undo | Action::Redo | Action::Add(_) | Action::Paste => None,
+    }
+}
+
+/// The node `armed` puts at a mark.
+pub(crate) fn armed_node(
+    armed: Armed,
+    draft: &Draft,
+    choices: &Choices,
+    clipboard: &Clipboard,
+) -> Option<NodeDef> {
+    match armed {
+        Armed::Kind(kind) => {
+            let mut node = new_node(kind, &draft.content().states);
+            fill_defaults(&mut node, choices);
+            Some(node)
+        }
+        Armed::Paste => pasteable(draft, clipboard).cloned(),
+    }
+}
+
+/// Every place `node` may go on the draft's tree, in the tree's order:
+/// the marks. With `moving`, it is the node at that path, being dragged.
+pub(crate) fn marks(
+    draft: &Draft,
+    choices: &Choices,
+    node: &NodeDef,
+    moving: Option<&NodePath>,
+) -> Vec<Place> {
+    let behavior = &draft.content().behavior;
+    places(behavior, node, choices.tool, has_steps(draft), moving)
+}
+
+/// The default mark among `marks`: the one after the selected node's last
+/// child, or its empty place (D153).
+pub(crate) fn default_mark(draft: &Draft, marks: &[Place]) -> Option<Place> {
+    default_place(&draft.content().behavior, marks, &draft.selected_path()?)
+}
+
+/// Put what is armed at `place`, select it, and disarm.
+pub(crate) fn place_armed(
+    draft: &mut Draft,
+    choices: &Choices,
+    clipboard: &Clipboard,
+    armed: &mut Option<Armed>,
+    place: &Place,
+) {
+    let Some(node) = armed.and_then(|a| armed_node(a, draft, choices, clipboard)) else {
+        return;
+    };
+    if let Ok(at) = draft.edit(|c| insert(&mut c.behavior, place, node)) {
+        draft.select_path(&at);
+    }
+    *armed = None;
+}
+
+/// Move the node at `from` to `place`, and select it.
+pub(crate) fn move_node(draft: &mut Draft, from: &NodePath, place: &Place) {
+    if let Ok(at) = draft.edit(|c| move_to(&mut c.behavior, from, place)) {
+        draft.select_path(&at);
     }
 }
 
@@ -211,6 +281,7 @@ pub(crate) fn apply(
     draft: &mut Draft,
     choices: &Choices,
     clipboard: &mut Clipboard,
+    armed: &mut Option<Armed>,
 ) -> Option<String> {
     if why(action, draft, choices, clipboard).is_some() {
         return None;
@@ -218,26 +289,11 @@ pub(crate) fn apply(
     let path = draft.selected_path();
     let owner = draft.owner_name.clone();
     let states = draft.content().states.clone();
-    let put = |draft: &mut Draft, node: NodeDef| {
-        if let Some(path) = &path
-            && let Ok(at) = draft.edit(|c| add_child(&mut c.behavior, path, node))
-        {
-            draft.select_path(&at);
-        }
-    };
     match action {
         Action::Undo => draft.undo(),
         Action::Redo => draft.redo(),
-        Action::Add(kind) => {
-            let mut node = new_node(kind, &states);
-            fill_defaults(&mut node, choices);
-            put(draft, node);
-        }
-        Action::Paste => {
-            if let Some(node) = pasteable(draft, clipboard).cloned() {
-                put(draft, node);
-            }
-        }
+        Action::Add(kind) => ribbon::toggle(armed, Armed::Kind(kind)),
+        Action::Paste => ribbon::toggle(armed, Armed::Paste),
         Action::Wrap(kind) => {
             if let Some(path) = &path {
                 let _ = draft.edit(|c| wrap(&mut c.behavior, path, kind, &states));
@@ -285,10 +341,18 @@ pub(crate) fn apply(
 
 /// [`apply`], with a cut or copied node also put on the system's
 /// clipboard as text, so Ctrl+V reaches the application.
-fn act(ui: &Ui, action: Action, draft: &mut Draft, choices: &Choices, clipboard: &mut Clipboard) {
-    if let Some(text) = apply(action, draft, choices, clipboard) {
+fn act(ui: &Ui, action: Action, e: &mut Editing<'_>) {
+    if let Some(text) = apply(action, e.draft, e.choices, e.clipboard, e.armed) {
         ui.ctx().copy_text(text);
     }
+}
+
+/// What the ribbon and the keys work on.
+pub(crate) struct Editing<'a> {
+    pub draft: &'a mut Draft,
+    pub choices: &'a Choices,
+    pub clipboard: &'a mut Clipboard,
+    pub armed: &'a mut Option<Armed>,
 }
 
 /// The ribbon, in one row. Its Edit entries are drawn as icons alone when
@@ -297,9 +361,7 @@ fn act(ui: &Ui, action: Action, draft: &mut Draft, choices: &Choices, clipboard:
 pub(crate) fn show(
     ui: &mut Ui,
     theme: &Theme,
-    draft: &mut Draft,
-    choices: &Choices,
-    clipboard: &mut Clipboard,
+    e: &mut Editing<'_>,
     problems: &[String],
     save_why: Option<&str>,
 ) -> ribbon::DraftPressed {
@@ -310,23 +372,25 @@ pub(crate) fn show(
     let full = add_width + ribbon::width(ui, theme, edit_words) + draft_width;
     let short = ui.available_width() < full;
     for (icon, word, kinds) in ADD {
-        ribbon::menu(ui, theme, icon, word, false, true, "", |ui| {
-            for kind in kinds.iter().copied().filter(|k| listed(k, choices.tool)) {
+        // The menu's entry is shown armed while one of its kinds is.
+        let armed_here = matches!(*e.armed, Some(Armed::Kind(k)) if kinds.contains(&k));
+        ribbon::menu(ui, theme, icon, word, false, armed_here, true, "", |ui| {
+            for kind in kinds.iter().copied().filter(|k| listed(k, e.choices.tool)) {
                 let action = Action::Add(kind);
-                let why = why(action, draft, choices, clipboard);
+                let why = why(action, e.draft, e.choices, e.clipboard);
                 let label = kind_label(kind);
                 let response = ribbon::entry(
                     ui,
                     theme,
                     icon,
                     label,
-                    false,
+                    *e.armed == Some(Armed::Kind(kind)),
                     why.is_none(),
                     why.as_deref().unwrap_or_default(),
                     false,
                 );
                 if response.clicked() {
-                    act(ui, action, draft, choices, clipboard);
+                    act(ui, action, e);
                     ui.close();
                 }
             }
@@ -334,48 +398,60 @@ pub(crate) fn show(
     }
     ui.separator();
     for (action, icon, word) in EDIT {
-        let why = why(action, draft, choices, clipboard);
+        let why = why(action, e.draft, e.choices, e.clipboard);
         let (enabled, reason) = (why.is_none(), why.as_deref().unwrap_or_default());
+        let on = action == Action::Paste && *e.armed == Some(Armed::Paste);
         let response = if short {
-            ribbon::icon_entry(ui, theme, icon, word, enabled, reason)
+            ribbon::icon_entry(ui, theme, icon, word, on, enabled, reason)
         } else {
-            ribbon::entry(ui, theme, icon, word, false, enabled, reason, false)
+            ribbon::entry(ui, theme, icon, word, on, enabled, reason, false)
         };
         if response.clicked() {
-            act(ui, action, draft, choices, clipboard);
+            act(ui, action, e);
         }
     }
-    let selected = draft.selected_path().is_some();
-    ribbon::menu(ui, theme, I::Wrap, "Wrap", short, selected, NONE, |ui| {
-        for kind in WRAPPERS {
-            let action = Action::Wrap(kind);
-            let why = why(action, draft, choices, clipboard);
-            let response = ribbon::entry(
-                ui,
-                theme,
-                I::Wrap,
-                kind_label(kind),
-                false,
-                why.is_none(),
-                why.as_deref().unwrap_or_default(),
-                false,
-            );
-            if response.clicked() {
-                act(ui, action, draft, choices, clipboard);
-                ui.close();
+    let selected = e.draft.selected_path().is_some();
+    ribbon::menu(
+        ui,
+        theme,
+        I::Wrap,
+        "Wrap",
+        short,
+        false,
+        selected,
+        NONE,
+        |ui| {
+            for kind in WRAPPERS {
+                let action = Action::Wrap(kind);
+                let why = why(action, e.draft, e.choices, e.clipboard);
+                let response = ribbon::entry(
+                    ui,
+                    theme,
+                    I::Wrap,
+                    kind_label(kind),
+                    false,
+                    why.is_none(),
+                    why.as_deref().unwrap_or_default(),
+                    false,
+                );
+                if response.clicked() {
+                    act(ui, action, e);
+                    ui.close();
+                }
             }
-        }
-    });
+        },
+    );
     ui.separator();
     ribbon::draft_group(ui, theme, problems, FIT, save_why)
 }
 
 /// The keys (D153), unless a field has the keyboard or a menu is open
-/// (Esc closes the menu, and only that): Delete; Ctrl+X, C,
-/// and V; Ctrl+Z and Y; Alt+Left and Alt+Right move the selection among
-/// its siblings; Esc clears the selection. Ctrl+X, C, and V come as the
+/// (Esc closes the menu, and only that): Delete; Ctrl+X, C, and V (which
+/// arms); Ctrl+Z and Y; Alt+Left and Alt+Right move the selection among
+/// its siblings; Enter puts what is armed at the default mark; Esc
+/// disarms, then clears the selection. Ctrl+X, C, and V come as the
 /// window's cut, copy, and paste as well as keys.
-pub(crate) fn keys(ui: &mut Ui, draft: &mut Draft, choices: &Choices, clipboard: &mut Clipboard) {
+pub(crate) fn keys(ui: &mut Ui, e: &mut Editing<'_>) {
     if ui.ctx().egui_wants_keyboard_input() || egui::Popup::is_any_open(ui.ctx()) {
         return;
     }
@@ -415,10 +491,21 @@ pub(crate) fn keys(ui: &mut Ui, draft: &mut Draft, choices: &Choices, clipboard:
         asked.push(Action::MoveRight);
     }
     if pressed(ui, Modifiers::NONE, Key::Escape) {
-        draft.selected = None;
+        if e.armed.is_some() {
+            *e.armed = None;
+        } else {
+            e.draft.selected = None;
+        }
+    }
+    if pressed(ui, Modifiers::NONE, Key::Enter)
+        && let Some(armed) = *e.armed
+        && let Some(node) = armed_node(armed, e.draft, e.choices, e.clipboard)
+        && let Some(place) = default_mark(e.draft, &marks(e.draft, e.choices, &node, None))
+    {
+        place_armed(e.draft, e.choices, e.clipboard, e.armed, &place);
     }
     for action in asked {
-        act(ui, action, draft, choices, clipboard);
+        act(ui, action, e);
     }
 }
 

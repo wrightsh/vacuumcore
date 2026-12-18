@@ -89,7 +89,8 @@
       "aborting": "#a33f00",
       "aborted": "#6c2f99",
       "halted": "#2b5873",
-      "link": "{viewport.line}"
+      "link": "{viewport.line}",
+      "insert": "{accent.700}"
     },
     "recipe": {
       "marked": "{error.text}",
@@ -142,6 +143,7 @@
     "behavior_node": 176,
     "behavior_gap": 24,
     "behavior_panel_width": 300,
+    "behavior_insert": 16,
     "recipe_list_width": 300,
     "recipe_label": 160,
     "recipe_cell": 96,
