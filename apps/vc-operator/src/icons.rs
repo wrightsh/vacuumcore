@@ -565,8 +565,10 @@ pub enum RibbonIcon {
     MoveRight,
     Wrap,
     Fit,
-    /// The layout editor's (Goal 14): Add a rectangle, a text, a device;
+    /// The layout editor's (Goal 14): Add a line, a rectangle, a text, a
+    /// device;
     /// turn a device.
+    Line,
     Rectangle,
     Text,
     Device,
@@ -749,6 +751,19 @@ pub fn paint_ribbon_icon(
                 let corner = share(r, x, y);
                 line(corner, corner + Vec2::X * dx * r.width() * CORNER);
                 line(corner, corner + Vec2::Y * dy * r.height() * CORNER);
+            }
+        }
+        RibbonIcon::Line => {
+            // Two segments at a right angle, a dot at each vertex.
+            let (a, b, c) = (
+                share(r, 0.15, 0.8),
+                share(r, 0.15, 0.25),
+                share(r, 0.85, 0.25),
+            );
+            line(a, b);
+            line(b, c);
+            for p in [a, b, c] {
+                painter.circle_filled(p, r.width() * DOT / 2.0, color);
             }
         }
         RibbonIcon::Rectangle => {

@@ -1,12 +1,13 @@
 # Goal 14 — Editors
 
-Status: current; steps 14.1 to 14.9 done, 14.10 next. Written
-2026-12-16 (D151 to D156) from the user's description of the goal and
-one round of options in conversation the same day. The table under
-"Settled so far" says which choices are the user's and which are
-proposals of this document. The user accepted the proposals as written
-on 2026-12-16. Step 14.1 was done 2026-12-17 with AGENTS.md's scope
-rule and the forward references.
+Status: current; steps 14.1 to 14.9 done, 14.10 written and waiting
+for the user's check. Written 2026-12-16 (D151 to D156) from the
+user's description of the goal and one round of options in
+conversation the same day. The table under "Settled so far" says
+which choices are the user's and which are proposals of this document.
+The user accepted the proposals as written on 2026-12-16. Step 14.1
+was done 2026-12-17 with AGENTS.md's scope rule and the forward
+references.
 
 Written against the repository at 0.13.0 (Goal 13 done on the target
 2026-12-16). File organization, which was talked through with this
@@ -526,6 +527,26 @@ Device, Rotate.
 - [ ] **14.10 The layout editor: lines.** Drawing, vertices, the
   guide; the tokens.
   *Check:* the user redraws the load lock's canvas from a plain grid.
+  *Written (2026-12-18):* Line first in the Add group (its icon a
+  right angle with its vertices). With Line armed, each click puts a
+  vertex where the outline shows it, held horizontal or vertical by
+  `next_vertex`, free with Alt; Backspace takes the last back, Enter or
+  a double click ends the line, Esc drops it; a line needs two
+  vertices. A selected line has a handle on each vertex
+  (`size.layout_handle`; a click selects it, a drag moves it to a grid
+  point) and a smaller one at each segment's middle (a drag makes a
+  vertex). While dragging, the guide (`color.viewport.guide`,
+  `{selection.border}`, both themes and the Goal 4 table) crosses the
+  canvas where the vertex is level with a neighbour; nothing pulls it
+  there. Delete with a vertex selected removes it; a line left with
+  one is removed. The panel lists a line's points with Remove point
+  and Add point (one cell on along the last segment). Each is checked
+  by `check_layout` as in 14.9 (D162). Tests: the draft (held, free,
+  a line drawn, a vertex moved, added, removed, appended, each undone,
+  a line left with one vertex removed, a line dragged off the grid put
+  back) and screens (four clicks and Enter, Alt, Backspace; a middle
+  handle, Delete, a vertex dragged off the grid and onto it, Remove
+  point).
 - [ ] **14.11 Documents:** architecture; AGENTS.md (a section
   "Editors", and the layout rule under themes); the add-device skill
   (a kind's icon in the layout editor); `docs/target-setup.md` (the
