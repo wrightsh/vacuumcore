@@ -22,6 +22,7 @@ mod process_data;
 mod recipe_editor;
 mod recipes;
 mod results_tab;
+mod ribbon;
 mod run;
 mod run_draft;
 mod run_edit;

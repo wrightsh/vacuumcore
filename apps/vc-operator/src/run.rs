@@ -23,6 +23,7 @@ use vc_theme::Theme;
 use crate::asked::{AskedValues, Prompt, count_text};
 use crate::behaviors::{recipe_target, run_color, run_summary};
 use crate::canvas::{Grid, paint_dots};
+use crate::ribbon;
 use crate::run_draft::{Corner, RunDraft};
 use crate::run_edit::{Choices, default_size, new_kind};
 
@@ -317,108 +318,49 @@ impl Run {
         });
     }
 
-    /// The ribbon (D113): one row of actions in three groups in a fixed
-    /// order. Add, a type per entry; Edit, on the draft and the
-    /// selection; and at the right end Draft, with the problems, Preview,
-    /// Discard, and Save. Nothing is hidden: what cannot be used now is
-    /// greyed with the reason. Each entry is an icon and a word, the word
-    /// its accessible name.
+    /// The ribbon (D113, D152), drawn by the shared `ribbon` module. Add,
+    /// a type per entry; Edit, on the draft and the selection; and Draft
+    /// with Preview as its view entry.
     pub fn ribbon(&mut self, ui: &mut Ui, gateway: &Gateway, theme: &Theme) -> Option<RunAsk> {
         use crate::icons::RibbonIcon as I;
         let choices = Choices::of(gateway.description());
         let mut asked = None;
-        let adds: Vec<(ObjectType, Result<ObjectKind, String>)> = ObjectType::ALL
+        let adds: Vec<ribbon::AddEntry<ObjectType>> = ObjectType::ALL
             .into_iter()
-            .map(|t| (t, new_kind(t, &choices, gateway)))
+            .map(|t| ribbon::AddEntry {
+                kind: t,
+                icon: type_icon(t),
+                word: t.title_cap().to_owned(),
+                why: new_kind(t, &choices, gateway).err(),
+            })
             .collect();
         // Add: in one row while the whole ribbon fits, else one "Add" menu
         // (D113). The ribbon never wraps or scrolls.
-        let font = egui::TextStyle::Button.resolve(ui.style());
-        let spacing = ui.spacing();
-        let pad = spacing.button_padding.x * 2.0 + spacing.item_spacing.x * 2.0 + theme.size.icon;
-        let width = |text: &str| {
-            ui.ctx().fonts_mut(|f| {
-                f.layout_no_wrap(text.to_owned(), font.clone(), theme.color.text.primary)
-                    .size()
-                    .x
-            }) + pad
+        let preview = ribbon::View {
+            icon: I::Preview,
+            word: "Preview",
         };
-        let add_width: f32 = ObjectType::ALL
-            .into_iter()
-            .map(|t| width(t.title_cap()))
-            .sum();
-        let rest: f32 = [
-            "Undo",
-            "Redo",
-            "Duplicate",
-            "Delete",
-            "9 problems",
-            "Preview",
-            "Discard",
-            "Save",
-        ]
-        .into_iter()
-        .map(width)
-        .sum();
-        let in_row = ui.available_width() >= add_width + rest;
-        if in_row {
-            for (t, kind) in &adds {
-                let why = kind.as_ref().err().cloned().unwrap_or_default();
-                let response = ribbon_entry(
-                    ui,
-                    theme,
-                    type_icon(*t),
-                    t.title_cap(),
-                    self.armed == Some(*t),
-                    kind.is_ok(),
-                    &why,
-                    true,
-                );
-                if response.clicked() {
-                    self.armed = if self.armed == Some(*t) {
-                        None
-                    } else {
-                        Some(*t)
-                    };
-                }
-                if response.drag_started() {
-                    self.armed = Some(*t);
-                }
-                if response.drag_stopped() {
-                    self.dropping = true;
-                }
+        let add_width = ribbon::width(ui, theme, adds.iter().map(|e| e.word.as_str()));
+        let rest = ribbon::width(
+            ui,
+            theme,
+            ["Undo", "Redo", "Duplicate", "Delete"]
+                .into_iter()
+                .chain(ribbon::draft_words(preview.word)),
+        );
+        if ui.available_width() >= add_width + rest {
+            if ribbon::add_row(ui, theme, &adds, &mut self.armed, true).stopped {
+                self.dropping = true;
             }
         } else {
-            ui.menu_button("Add", |ui| {
-                for (t, kind) in &adds {
-                    let why = kind.as_ref().err().cloned().unwrap_or_default();
-                    let response = ribbon_entry(
-                        ui,
-                        theme,
-                        type_icon(*t),
-                        t.title_cap(),
-                        self.armed == Some(*t),
-                        kind.is_ok(),
-                        &why,
-                        false,
-                    );
-                    if response.clicked() {
-                        self.armed = if self.armed == Some(*t) {
-                            None
-                        } else {
-                            Some(*t)
-                        };
-                        ui.close();
-                    }
-                }
-            });
+            ribbon::add_menu(ui, theme, "Add", &adds, &mut self.armed);
         }
         ui.separator();
         let draft = self.draft.as_mut()?;
         let selected = draft.selected();
         let none = "nothing is selected";
         let entry = |ui: &mut Ui, icon: I, word: &str, enabled: bool, why: &str| {
-            ribbon_entry(ui, theme, icon, word, false, enabled, why, false)
+            ribbon::entry(ui, theme, icon, word, false, enabled, why, false)
         };
         if entry(ui, I::Undo, "Undo", draft.can_undo(), "nothing to undo").clicked() {
             draft.undo();
@@ -437,51 +379,30 @@ impl Run {
             ui.add(egui::Label::new(RichText::new(note).color(theme.color.error.text)).truncate());
         }
         let draft = self.draft.as_mut()?;
-        let problems = gateway.run_screen_problems(draft.screen());
-        let mut discard = false;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let why = problems.first().map(ToString::to_string);
-            if entry(
-                ui,
-                I::Save,
-                "Save",
-                why.is_none(),
-                why.as_deref().unwrap_or_default(),
-            )
-            .clicked()
-            {
-                asked = Some(RunAsk::Save(draft.screen().clone()));
-            }
-            discard = entry(ui, I::Discard, "Discard", true, "").clicked();
-            if entry(ui, I::Preview, "Preview", true, "").clicked() {
-                self.preview = true;
-                self.armed = None;
-            }
-            match problems.len() {
-                0 => {
-                    ui.label(RichText::new("No problems").color(theme.color.text.secondary));
-                }
-                n => {
-                    let list = problems
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    let text = if n == 1 {
-                        "1 problem".to_owned()
-                    } else {
-                        format!("{n} problems")
-                    };
-                    ui.label(RichText::new(text).color(theme.color.error.text))
-                        .on_hover_text(list);
-                }
-            }
-        });
+        let problems: Vec<String> = gateway
+            .run_screen_problems(draft.screen())
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let pressed = ribbon::draft_group(
+            ui,
+            theme,
+            &problems,
+            preview,
+            problems.first().map(String::as_str),
+        );
+        if pressed.save {
+            asked = Some(RunAsk::Save(draft.screen().clone()));
+        }
+        if pressed.view {
+            self.preview = true;
+            self.armed = None;
+        }
         if delete && let Some(n) = selected {
             self.delete(n);
         }
         // Discard asks first when there is something to lose.
-        if discard {
+        if pressed.discard {
             if self.draft.as_ref().is_some_and(RunDraft::changed) {
                 self.discarding = true;
             } else {
@@ -1469,39 +1390,6 @@ fn type_icon(t: ObjectType) -> crate::icons::RibbonIcon {
         ObjectType::Variables => I::Variables,
         ObjectType::Status => I::Status,
     }
-}
-
-/// A ribbon entry (D113): a painted icon and a word, the word its
-/// accessible name; greyed with `why` when it cannot be used now.
-/// `selected` for an armed type; `drag` lets an Add entry be dragged
-/// onto the canvas.
-#[allow(clippy::too_many_arguments)]
-fn ribbon_entry(
-    ui: &mut Ui,
-    theme: &Theme,
-    icon: crate::icons::RibbonIcon,
-    word: &str,
-    selected: bool,
-    enabled: bool,
-    why: &str,
-    drag: bool,
-) -> egui::Response {
-    let salt = egui::IdSalt::new(("ribbon icon", word));
-    let mut button = Button::new((egui::Atom::custom(salt, Vec2::splat(theme.size.icon)), word))
-        .selected(selected);
-    if drag {
-        button = button.sense(Sense::click_and_drag());
-    }
-    let shown = ui.add_enabled_ui(enabled, |ui| button.atom_ui(ui)).inner;
-    let color = if enabled {
-        theme.color.control.text
-    } else {
-        theme.color.text.disabled
-    };
-    if let Some(r) = shown.rect(salt) {
-        crate::icons::paint_ribbon_icon(ui.painter(), r, icon, color, theme);
-    }
-    shown.response.on_disabled_hover_text(why)
 }
 
 /// Where a selector's list column ends and its asked values begin, on
