@@ -27,24 +27,16 @@ pub fn canvas_text(token: f32, scale: f32, theme: &Theme) -> f32 {
     (token * scale).round().max(theme.font.small)
 }
 
-/// Which system is showing, and what is selected in each.
+/// Which system is showing, and what is selected in each. The layout is
+/// the gateway's (D155), so a saved one is drawn at once.
+#[derive(Default)]
 pub struct Manual {
-    layout: ResolvedLayout,
     system: usize,
     /// One per system, so a selection survives a change of subtab.
     selected: Vec<Option<DeviceId>>,
 }
 
 impl Manual {
-    pub fn new(layout: ResolvedLayout) -> Self {
-        let selected = vec![None; layout.systems.len()];
-        Manual {
-            layout,
-            system: 0,
-            selected,
-        }
-    }
-
     /// The device selected in the system showing.
     pub fn selected(&self) -> Option<DeviceId> {
         self.selected.get(self.system).copied().flatten()
@@ -57,6 +49,7 @@ impl Manual {
 
     /// Show `device`'s system and select it.
     pub fn select(&mut self, description: &IoDescription, device: DeviceId) {
+        self.selected.resize(description.systems.len(), None);
         if let Some(n) = description
             .systems
             .iter()
@@ -69,11 +62,13 @@ impl Manual {
     }
 
     /// The subtabs, `switch` for the system showing (its mode, if it has
-    /// one), and the canvas. Returns what `switch` asked for.
+    /// one), and the canvas drawn from `layout`. Returns what `switch`
+    /// asked for.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut Ui,
+        layout: &ResolvedLayout,
         description: &IoDescription,
         snapshot: &Snapshot,
         theme: &Theme,
@@ -86,6 +81,7 @@ impl Manual {
             ui.label("This tool has no devices.");
             return None;
         }
+        self.selected.resize(description.systems.len(), None);
         ui.horizontal(|ui| {
             for (n, system) in description.systems.iter().enumerate() {
                 let tab = Button::selectable(self.system == n, &system.title);
@@ -99,7 +95,7 @@ impl Manual {
 
         let (Some(system), Some(drawn)) = (
             description.systems.get(self.system),
-            self.layout.systems.get(self.system),
+            layout.systems.get(self.system),
         ) else {
             return asked;
         };

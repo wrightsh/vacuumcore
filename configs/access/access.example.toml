@@ -26,7 +26,8 @@
 # screen has a button for ("run.start", "run.abort", "run.retry") needs
 # operator; nothing else is opened by it, and it has no halt. "run.stop"
 # is gone (Goal 11). Saving the run screen ("run_screen.save") needs
-# admin.
+# admin, and so does saving the Manual tab's layout ("layout.save",
+# Goal 14).
 #
 # Raising a level is always accepted. Lowering one below what would apply
 # without the entry needs a reason, written as

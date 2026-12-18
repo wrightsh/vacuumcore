@@ -18,9 +18,9 @@ pub use access::{TARGET_ACCESS_FILE, load_policy};
 pub use args::{Backend, COMMON_USAGE, CommonArgs};
 pub use backend::open_backend;
 pub use behaviors::{
-    TARGET_BEHAVIORS_DIR, TARGET_RECIPES_DIR, behaviors_dir, library, load_behaviors,
-    load_behaviors_from, recipes, recipes_dir, run_screen, run_screen_path, seed_recipes, settings,
-    settings_path,
+    TARGET_BEHAVIORS_DIR, TARGET_RECIPES_DIR, behaviors_dir, layout, layout_path, library,
+    load_behaviors, load_behaviors_from, recipes, recipes_dir, run_screen, run_screen_path,
+    seed_recipes, settings, settings_path,
 };
 pub use load::{BuiltInTool, Tool, load_catalogue, load_tool};
 pub use signals::{SignalExit, exit_on_signal};

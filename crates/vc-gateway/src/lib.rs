@@ -20,6 +20,7 @@
 
 mod access;
 mod gateway;
+mod layout;
 mod library;
 pub mod log;
 mod policy;
@@ -41,6 +42,7 @@ pub use gateway::{
     NOT_INTERRUPTIBLE, NOT_ON_RUN_SCREEN, NOT_RUNNING, RECIPE_BY_NAME, RecipeEdit, RecipeRun,
     Record, RecordResult,
 };
+pub use layout::LayoutFile;
 pub use library::{DraftProblem, Library};
 pub use log::{CommandLog, SessionEvent};
 pub use policy::{Lowering, Place, Policy, Tab};

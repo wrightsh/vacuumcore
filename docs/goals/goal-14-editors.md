@@ -1,6 +1,6 @@
 # Goal 14 — Editors
 
-Status: current; steps 14.1 to 14.7 done, 14.8 next. Written 2026-12-16 (D151 to D156)
+Status: current; steps 14.1 to 14.8 done, 14.9 next. Written 2026-12-16 (D151 to D156)
 from the user's description of the goal and one
 round of options in conversation the same day. The table under
 "Settled so far" says which choices are the user's and which are
@@ -477,8 +477,23 @@ Device, Rotate.
   shipped files are exactly their conversion. Where the file is by
   default (beside the behaviors directory) comes with the gateway in
   step 14.8; until then `--layout` or the demo tool's own.
-- [ ] **14.8 The gateway:** the layout file, `layout.save`, the log
+- [x] **14.8 The gateway:** the layout file, `layout.save`, the log
   entry; the Manual tab reading the layout from the gateway.
+  *Done (2026-12-17):* `LayoutFile` in `vc-gateway`: read at startup
+  from `--layout`, or `layout.json` beside the behaviors directory
+  (`vc_host::layout_path`), with the demo tool's own until one is saved
+  and a plain grid for a tool with none; a problem stops startup.
+  `Gateway::layout`, `check_layout_save`, and `save_layout`: checked
+  with every problem, written through a temporary file, drawn at once,
+  and recorded and logged as `layout.save` with the user, as
+  `run_screen.save` is (the two share the record's code). `layout.save`
+  is in the registry, target the tool, Admin, and in
+  `access.example.toml`. The Manual tab draws the gateway's layout; the
+  operator's `Host` has no layout of its own. Tests: the gateway's
+  (the level, the log, read back, a problem refused with nothing
+  written, a save while `chamber.pump_down` runs) and a screen test (a
+  saved layout drawn without a restart). AGENTS.md's rule for files
+  saved through the gateway comes with the documents, step 14.11.
 - [ ] **14.9 The layout editor: devices, rectangles, text.** The
   mode, the ribbon, moving and turning, the panel.
   *Check:* the screen tests; the user looks at it.

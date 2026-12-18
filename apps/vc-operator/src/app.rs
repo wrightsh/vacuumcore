@@ -75,7 +75,6 @@ pub struct Host {
     pub tool_name: String,
     pub backend_label: String,
     pub cycle_rate_hz: f64,
-    pub layout: ResolvedLayout,
     /// The password file people log in against.
     pub users: Arc<Users>,
     /// The recipe folder was given with `--recipes`, which comes before
@@ -242,7 +241,6 @@ impl OperatorApp {
             tool_name,
             backend_label,
             cycle_rate_hz,
-            layout,
             users,
             recipes_flag,
             default_recipes,
@@ -262,7 +260,7 @@ impl OperatorApp {
         let snapshot = Snapshot::for_description(&description);
         let mut app = OperatorApp {
             maintenance: Panel::new(description.clone(), cycle_rate_hz),
-            manual: Manual::new(layout),
+            manual: Manual::default(),
             behaviors: Behaviors::default(),
             recipes: Recipes::default(),
             run: crate::run::Run::default(),
@@ -836,8 +834,12 @@ impl OperatorApp {
                     });
                     asked
                 };
+                // The gateway's layout (D155); with none there, no canvas.
+                let none = ResolvedLayout::default();
+                let layout = gateway.layout().map_or(&none, |f| f.layout());
                 if let Some(asked) = self.manual.show(
                     ui,
+                    layout,
                     &self.description,
                     &self.snapshot,
                     &theme,
@@ -1761,15 +1763,24 @@ mod tests {
             RunnerConfig::for_bus(&bus),
         )
         .unwrap();
+        let mut gateway = Gateway::new(client, policy, "test", RATE_HZ);
+        // No layout file: a plain grid.
+        gateway.set_layout(
+            vc_gateway::LayoutFile::load(
+                std::env::temp_dir().join("vc-operator-no-layout.json"),
+                None,
+                &devices,
+            )
+            .unwrap(),
+        );
         OperatorApp::new(
-            Gateway::new(client, policy, "test", RATE_HZ),
+            gateway,
             Session::login(vc_api::Level::Admin),
             Some(runner),
             Host {
                 tool_name: "bench".into(),
                 backend_label: "sim".into(),
                 cycle_rate_hz: RATE_HZ,
-                layout: vc_config::ResolvedLayout::plain(&devices),
                 users: test_users(),
                 recipes_flag: false,
                 default_recipes: None,
@@ -1915,7 +1926,6 @@ mod tests {
         } else {
             vc_config::DEMO_LAYOUT
         };
-        let layout = vc_config::resolve_layout("layout.json", layout_text, &devices).unwrap();
         // The demo behaviors, as `main` loads them, for the demo's own
         // device file, and the fixture's for the fixture's; another device
         // file runs without.
@@ -1979,6 +1989,14 @@ mod tests {
             format!("{}-run.json", dir.display()),
             (devices_text == vc_config::DEMO_DEVICES).then_some(vc_config::DEMO_RUN_SCREEN),
         ));
+        // The layout, built in until one is saved beside the behaviors
+        // (Goal 14).
+        let layout = format!("{}-layout.json", dir.display());
+        let _ = std::fs::remove_file(&layout);
+        gateway.set_layout(
+            vc_gateway::LayoutFile::load(layout, Some(("layout.json", layout_text)), &devices)
+                .unwrap(),
+        );
         let settings = format!("{}-settings.json", dir.display());
         gateway.set_library(vc_gateway::Library::new(dir, &devices, &bus, &behaviors));
         let _ = std::fs::remove_file(&settings);
@@ -1993,7 +2011,6 @@ mod tests {
                 tool_name: "demo-tool".into(),
                 backend_label: "sim".into(),
                 cycle_rate_hz: RATE_HZ,
-                layout,
                 users: test_users(),
                 recipes_flag: false,
                 default_recipes: None,
@@ -2106,6 +2123,30 @@ mod tests {
             h.get_by_label_contains("open 0.40 s");
             assert_eq!(button(&h, "Open").rect().top(), top, "nor does its end");
         }
+    }
+
+    #[test]
+    fn a_saved_layout_is_drawn_without_a_restart() {
+        let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
+        settle(&mut h, all_closed);
+        let before = h.get_by_label("chamber.v_rough Closed").rect().center();
+        // Saved through the gateway (Goal 14): the roughing valve two
+        // cells to the left.
+        let admin = Session::login(vc_api::Level::Admin);
+        let gateway = &mut h.state_mut().gateway;
+        let mut def = gateway.layout().unwrap().def().unwrap().clone();
+        let place = def.systems[0]
+            .1
+            .devices
+            .iter_mut()
+            .find(|d| d.name == "v_rough")
+            .unwrap();
+        place.at[0] -= 2;
+        gateway.save_layout(&admin, None, def).unwrap();
+        steps(&mut h, 2);
+        let after = h.get_by_label("chamber.v_rough Closed").rect().center();
+        assert!(after.x < before.x, "{before:?} to {after:?}");
+        assert!((after.y - before.y).abs() < 0.5);
     }
 
     #[test]
