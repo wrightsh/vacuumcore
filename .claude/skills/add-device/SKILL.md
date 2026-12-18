@@ -356,8 +356,17 @@ Add the kind to a bench behavior:
 - `apps/vc-operator`: an icon in `icons.rs` (theme tokens only; state shows
   in shape as well as colour; shares of the icon's size as named
   constants, since `cargo xtask ci` refuses `Vec2::new(<number>, …)`), its
-  dispatch in `manual.rs`, the kind label in `tray.rs`, and an
-  `egui_kittest` test that drives it from the tray under both themes.
+  dispatch in `manual.rs`, its title in `tray::kind_title` (the tray and
+  the layout editor's panel both show it), and an `egui_kittest` test
+  that drives it from the tray under both themes.
+- The layout editor (Goal 14, D154) needs no code for the kind: it
+  draws the icon through the same dispatch in `manual.rs`, lists a
+  device with no place in its Device menu, and turns it a quarter turn
+  with Rotate or R. So the icon must take a rotation (0, 90, 180, 270)
+  if the kind's pipe runs through it, as a valve's does, and its
+  reading must read well on each side the panel offers (right, left,
+  above, below). Check both on the simulator: Edit on the Manual tab,
+  select the device, turn it, change its reading's side, Discard.
 
 - The run screen needs no code for the kind: its readings reach the
   variable table through `IoDescription::variables`, and
@@ -369,7 +378,12 @@ Add the kind to a bench behavior:
 
 - Simulated terminals in `bus.toml` (renamed, scaled signals) and the
   model; the device in `devices.toml`; a place in `layout.json`
-  (D155: JSON, one device per line, an optional `note`).
+  (D155: JSON, one device per line, an optional `note`). Write it by
+  hand, or place the device in the layout editor on the simulator, Save,
+  and copy its line from the saved file (beside the behaviors directory,
+  in the per-user config directory) into `configs/demo-tool/layout.json`:
+  the repository's file is the demo's built-in layout, which the editor
+  never writes.
 - If the kind has readings: add it to the list of kinds the demo must
   have in `every_reading_of_the_demo_is_listed_and_read`
   (`crates/vc-rt/tests/systems.rs`), which also checks each reading is

@@ -1,6 +1,6 @@
 # Goal 14 — Editors
 
-Status: current; steps 14.1 to 14.10 done, 14.11 next. Written
+Status: current; steps 14.1 to 14.11 done, 14.12 next. Written
 2026-12-16 (D151 to D156) from the user's description of the goal and
 one round of options in conversation the same day. The table under
 "Settled so far" says which choices are the user's and which are
@@ -549,10 +549,23 @@ Device, Rotate.
   point). The user tried it on the simulator the same day: "Looks
   good"; Alt and a click moved the window under XFCE instead of
   putting a vertex down, so Shift frees a segment too (D163).
-- [ ] **14.11 Documents:** architecture; AGENTS.md (a section
+- [x] **14.11 Documents:** architecture; AGENTS.md (a section
   "Editors", and the layout rule under themes); the add-device skill
   (a kind's icon in the layout editor); `docs/target-setup.md` (the
   layout file and its converter).
+  *Done (2026-12-18):* `docs/architecture.md`: a section "Editors
+  (Goal 14)" (the ribbon, the Behaviors tab, the layout file and its
+  save, the layout editor, the light theme), and the workspace and the
+  GUIs. AGENTS.md: the scope rule names D160 to D163; under themes, the
+  layout is saved only through the gateway, with its file's rules and
+  the converter; a section "Editors" (one ribbon, a draft per editor,
+  each change checked by the file's own check, the keys, Shift for a
+  modifier, nothing in the cyclic task, the Behaviors tab, the layout
+  editor). The add-device skill: a kind's title in `tray::kind_title`,
+  what the layout editor needs of an icon (it turns; its reading on
+  each side), and placing a demo device in the editor. Target setup:
+  section 10, the layout file, where it is, a bad file, the converter,
+  and copying it between tools.
 - [ ] **14.12 On the target.** The version, 0.14.0.
   *Check:* the acceptance criteria below; the user looks at the light
   theme on the target's screen.

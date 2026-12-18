@@ -294,6 +294,41 @@ simulator, a day apart and ending today:
 cargo run --release -p vc-gateway --example record_checks -- <runs dir> 20
 ```
 
+## 10. The layout
+
+The Manual tab's drawing (Goal 14, D155) is `layout.json`, beside the
+behaviors directory: on the real bus `/var/lib/vacuumcore/layout.json`,
+beside `/var/lib/vacuumcore/behaviors`; with the simulator in the
+per-user config directory, or beside `--behaviors <dir>` when one is
+named. `vc-operator --layout <file>` names another; `vc-bench` has no
+Manual canvas and reads none.
+
+- **The file need not exist.** The demo tool draws its own layout until
+  one is saved, and a tool with none is a plain grid of its devices.
+  An Admin lays it out with Edit on the Manual tab and Save, which
+  writes the file (through a temporary file beside it) and logs the
+  save with the user. A save is allowed while a behavior runs.
+- **A bad file stops startup**, naming the file and every problem with
+  its system and device or shape: an unknown key, a place outside the
+  grid, a device placed twice, a rectangle whose `to` is not below and
+  right of its `from`. A device the file leaves out is a warning, drawn
+  along the bottom. Put it right by hand, or move the file aside to
+  start from the plain grid (or the demo's own).
+- **A 0.13 `layout.toml` is not read.** Startup names the file and the
+  converter. On a development machine:
+
+  ```
+  cargo xtask layout-json <layout.toml> <layout.json>
+  ```
+
+  Each comment becomes the `note` of the entry after it, and the
+  converter checks that what it writes reads back the same. Copy the
+  result to the target beside the behaviors directory.
+- **Copying it to another tool.** Places are by system and device name:
+  copy it only to a tool with the same systems and device names. A
+  device the other tool lacks is ignored with a warning; a system it
+  lacks stops startup.
+
 ## Measurements
 
 Filled in by Goal 1 step 1.1.

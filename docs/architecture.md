@@ -420,6 +420,51 @@ it ends (D141 to D150); the design is in
   reaches a tree (D135, D144). What fails a check while it runs is a
   gauge threshold in its tree, a setting of its own (D145).
 
+## Editors (Goal 14)
+
+Every editor shares one ribbon, and the Manual tab's drawing is edited
+on screen (D151 to D156, D160 to D163); the design is in
+`docs/goals/goal-14-editors.md`.
+
+- **The ribbon** (`ribbon.rs`, D152) is one row across the tab while a
+  draft is open: Add, the editor's Edit actions, and Draft at the right
+  end (the problem count, Preview or Fit, Discard, Save). What cannot
+  be used now is greyed with the reason. The Run tab, the Behaviors
+  tab, and the layout editor draw theirs from it; an Edit group too
+  wide for the window is drawn as icons alone (D161).
+- **The Behaviors tab** (D153): Add is three menus, Control, Decorator,
+  and Leaf. A kind or Paste is armed and placed at an insert point
+  (`editor::places`, drawn by `behaviors.rs`): before, between, or after
+  siblings, or in an empty place; Enter takes the default one, and a
+  node is dragged onto one. The keys and actions are in
+  `behavior_ribbon.rs`; the panel (`edit_panel.rs`) holds only the
+  selected node's fields, or the behavior's own.
+- **The layout** is `layout.json` (D155): for each system its grid, its
+  devices' places (cell, rotation, the side the reading goes), and
+  shapes (rectangles, lines, text), each place and shape with an
+  optional `note` that is kept and never drawn, in the file's order.
+  `vc-config` parses it and checks it with every problem
+  (`check_layout`); `cargo xtask layout-json` converts a 0.13
+  `layout.toml`, its comments becoming notes. The gateway reads it at
+  startup (`LayoutFile`, from `--layout` or beside the behaviors
+  directory, a tool's built-in layout or a plain grid until one is
+  saved) and saves it at Admin (`layout.save`): checked, written
+  through a temporary file, logged, and drawn at once. A save is
+  allowed while a behavior runs: the cyclic task never sees the file.
+- **The layout editor** (D154, D162, D163): Edit on the Manual tab
+  opens a draft of the whole layout (`layout_draft.rs`), with a
+  selection per system and undo; each change is checked by
+  `check_layout` and refused if it adds a problem. The ribbon and the
+  canvas are in `layout_edit.rs`: Add (Line, Rectangle, Text, and a
+  Device menu of the devices with no place), moving by whole cells,
+  rectangle corners, line vertices with a guide when one is level with
+  a neighbour, segments held horizontal or vertical unless Shift is
+  held. The panel is `layout_panel.rs`. Icons and readings stay live,
+  and a click selects and never commands.
+- **The light theme** (D156): its neutral seed is a warm grey,
+  `#93918c`.
+- The cyclic task is not changed.
+
 ## Workspace
 
 ```
@@ -443,16 +488,19 @@ crates/
                    + run.abort and run.retry                  (Goal 11)
                    + the process data recorder, runs          (Goal 12)
                    + settings.save, results                   (Goal 13)
+                   + the layout file, layout.save             (Goal 14)
   vc-device/       device state machines, no I/O              (Goal 3)
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)
   vc-system/       systems and the tool at run time           (Goal 7)
 configs/
-  demo-tool/       the demo tool: bus, devices, layout, behaviors/,
-                   recipes/ (Goal 9), run.json (Goal 10)
+  demo-tool/       the demo tool: bus, devices, layout.json
+                   (Goal 14), behaviors/, recipes/ (Goal 9),
+                   run.json (Goal 10)
   bench-*.toml     the bench's bus and device files
   bench-behaviors/ the bench system's behaviors              (Goal 7)
-xtask/             cargo xtask ci
+xtask/             cargo xtask ci; layout-json, the 0.13 layout
+                   converter                                  (Goal 14)
 ```
 
 ## Two GUIs
@@ -463,7 +511,8 @@ state, and behavior, and Start and Stop (Abort, Retry, and Halt from
 Goal 11), but no tree canvas; from Goal 9,
 the recipe and step a system runs, though it starts no recipe. `vc-operator` (Goal 4) is the operator
 application: Run, Manual, Behaviors (Goal 7), Recipe, Alarms, Datalog, and
-Maintenance tabs, with the Manual tab a graphic of the tool and the
+Maintenance tabs, with the Manual tab a graphic of the tool, laid out
+by an Admin in its own edit mode (Goal 14, D154), and the
 Behaviors tab a graphic of each behavior tree, watched as it runs and
 edited in place (D84, D85). The Recipe tab (Goal 9) lists the recipes and
 edits one as a table of run parameters and a table of steps (D105). The
