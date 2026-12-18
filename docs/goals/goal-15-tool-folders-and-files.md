@@ -1,0 +1,415 @@
+# Goal 15 — Tool folders and files
+
+Status: proposed; step 15.1 open. Written 2026-12-16 (D157 to D159)
+from the user's description and one round of
+options in conversation the same day, as part of what was then one
+goal; split from Goal 14 on the user's suggestion. The table under
+"Settled so far" says which choices are the user's and which are
+proposals of this document. The user accepted the proposals as written
+on 2026-12-16. Step 15.1 stays open until AGENTS.md's "Layout"
+section follows; this document, the decisions, the roadmap, and
+AGENTS.md's scope rule (2026-12-17) are in the repository.
+
+Written against the repository at 0.13.0, with Goal 14 (editors,
+[goal-14-editors.md](goal-14-editors.md)) proposed. The two goals
+touch in one place, the layout file, and either can be done first: "If
+Goal 14 is not done" below says what changes.
+
+## Outcome
+
+A tool is one folder, so several simulated tools can sit side by side,
+and a person can see where every file is.
+
+1. **A tool is a folder.** `tools/<name>/` holds a tool's bus file,
+   device file, layout, behaviors, recipes, and run screen.
+2. **`--tool <name or folder>`** starts it, in place of up to ten
+   flags. Every flag of 0.13 still works.
+3. **Station data per tool.** What a station writes (saved behaviors,
+   recipes, the run screen, the layout, settings, runs, the command
+   log) is kept per tool on the simulator, so two simulated tools no
+   longer share one directory.
+4. **Files, on the Settings tab.** A table of every file and folder
+   the application reads or writes: where it is, why it is there (a
+   flag, the tool folder, a setting, the default), and whether it
+   exists and can be written.
+
+## Not in this goal
+
+The simulated tools themselves. This goal makes the place for an
+evaporator, a PECVD tool, an RIE beyond the demo, and a track coater;
+each needs device kinds and a simulator model of its own, and is a
+goal or a step of one. The demo tool, the bench, and
+`test-two-systems` are the folders of this goal.
+
+Editing devices, signals, interlocks, or the bus on screen: the goal
+after this one, which a tool folder gives one place to write to.
+
+Changing tools while the application runs: a tool is chosen at start.
+Choosing a tool from a list on screen. Installing or packaging tool
+folders. Changing a location from the Files table (the recipe folder
+keeps the controls it has). Moving anything on the target. Retention
+and deleting files. The service split.
+
+Nothing in this goal adds to the cyclic task or changes what a file
+holds; it changes where files are looked for.
+
+## What is there today
+
+- **Starting a tool** takes up to ten flags: `--config`, `--devices`,
+  `--layout`, `--behaviors`, `--recipes`, `--run-screen`, `--access`,
+  `--users`, `--log-dir`, `--runs-dir`.
+- **The demo tool** is compiled in (`include_str!` in `vc-config`) and
+  is used on the simulator when neither `--config` nor `--devices` is
+  given.
+- **On the simulator every tool shares** one `behaviors/`, `recipes/`,
+  `run.json`, and `settings.json` in the per-user directory.
+  `load_behaviors_from` already leaves out files whose owner this tool
+  does not have, with a note. Two tools that both have a `chamber`
+  would load each other's `chamber.json`, and one of them would stop
+  at startup.
+- **`configs/`** holds the demo tool as a folder, `test-two-systems`
+  as a folder, and 17 loose bench files. About 30 of its paths are
+  named in code and tests.
+- **Each location is worked out where it is used**, from the
+  arguments: `behaviors_dir`, `recipes_dir`, `run_screen_path`,
+  `settings_path`, `log_dir`, `runs_dir`, `users`.
+- **The Settings tab** shows the recipe folder and no other location.
+
+## Design for this goal
+
+### Where things live
+
+```
+tools/                    new: a folder per tool (replaces configs/)
+docs/examples/            the access example
+crates/vc-config          + tool.rs: tool.toml; the list of built-in
+                            tools
+crates/vc-host            + tool.rs: finding a tool by name or folder;
+                            locations.rs: every location, resolved once
+apps/vc-operator          + files.rs: the Files section; --where
+apps/vc-bench             + --tool, --where
+```
+
+No new dependency.
+
+### Words
+
+| Word | Meaning |
+|---|---|
+| Tool folder | A folder that defines one tool: what ships |
+| Built-in tool | A tool folder compiled into the applications, for the simulator |
+| Station data | What a station writes for a tool: saved behaviors, recipes, run screen, layout, settings, runs, logs |
+| Location | One file or folder the application reads or writes, with why it is where it is |
+
+### The tool folder (D157)
+
+```
+tools/
+  rie/                      the demo tool
+    tool.toml
+    bus.toml                with its [sim] section
+    devices.toml
+    layout.json
+    run.json
+    behaviors/  tool.json  chamber.json  loadlock.json
+    recipes/    descum.json  oxide_etch.json  ar_points.json  …
+  bench/                    the bench and its set-ups
+  test-two-systems/
+  evaporator/  pecvd/  track-coater/      later goals
+catalog/                    terminal files, shared by every tool
+themes/                     shared
+```
+
+**`tool.toml`:**
+
+```toml
+format = 1
+name = "rie"            # also the name of its station data
+title = "RIE (demo)"
+# Optional; these are the defaults.
+bus = "bus.toml"
+devices = "devices.toml"
+catalog = []            # extra terminal files, beside the shared ones
+```
+
+- An unknown key is an error, naming the file and the key. A `name`
+  is lower case letters, digits, `-`, and `_`, since it names a
+  folder.
+- The other files are found by their names in the folder and may be
+  missing: no layout is a plain grid, no behaviors is a tool with
+  none, no run screen is an empty Run tab, as today.
+- The simulator's model stays in the bus file's `[sim]` section, so a
+  simulated tool is whole in its folder.
+- `tool.toml` is the folder's; `behaviors/tool.json` is the behaviors
+  of the tool as an owner. They are different things with one word,
+  and the Files table names each.
+
+**Starting a tool.**
+
+- `--tool <name>` is a built-in tool; `--tool <folder>` is one on
+  disk. A name is looked for among the built-in tools first; what is
+  not one is taken as a folder, and a folder with no `tool.toml` is
+  refused by name.
+- With no `--tool`: on the simulator, `rie`; on the real bus,
+  `/etc/vacuumcore/tool` if it exists, and otherwise what 0.13 does.
+- Every flag of 0.13 still works and comes first, file by file. A
+  station started with its 0.13 command line starts the same.
+- **Built-in tools** are compiled in, as the demo is today, from a
+  list in `vc-config` with one entry per folder. A test fails when a
+  file under `tools/<name>/` is not in the list. Built-in tools run on
+  the simulator; on the real bus a tool is a folder on disk or flags.
+- The window's title and the header name the tool by its title.
+
+**`configs/` goes away.**
+
+- `configs/demo-tool` becomes `tools/rie`. The documents go on
+  calling it the demo tool.
+- The bench files become `tools/bench`, with a folder for each bench
+  set-up that has its own bus or device file.
+- `configs/test-two-systems` moves as it is.
+- The access example moves to `docs/examples/`.
+- Step 15.2 lists each file's new place before anything moves.
+
+### Station data (D158)
+
+**What ships and what a station writes.** The rules of today, with
+"built in" read as "the tool folder's":
+
+| File | Rule |
+|---|---|
+| Bus, devices | Read from the tool folder. Never written |
+| Behaviors, by owner | The station's file for an owner is used in place of the tool folder's (as now) |
+| Run screen, layout | The tool folder's until one is saved; then the station's |
+| Settings values | The station's; the declarations' defaults otherwise |
+| Recipes | The tool folder's are copied into an empty recipe folder at the first start (as now) |
+| Runs, command log | The station's |
+| Users, access | The station's, for every tool it runs |
+
+**Where station data is.**
+
+| | Simulator | Real bus |
+|---|---|---|
+| Saved files | `<config dir>/tools/<name>/` | `/var/lib/vacuumcore/`, as 0.13 |
+| Runs | `<data dir>/tools/<name>/runs/` | `/var/lib/vacuumcore/runs/`, as 0.13 |
+| Command log | `<data dir>/tools/<name>/log/` | `/var/log/vacuumcore/`, as 0.13 |
+| Users | `<config dir>/users.toml`, as 0.13 | `/var/lib/vacuumcore/users.toml`, as 0.13 |
+| Access | built-in levels, or `--access` | `/etc/vacuumcore/access.toml`, as 0.13 |
+
+- A station on the real bus is one tool, so nothing moves on the
+  target. On the simulator each tool has its own folders, which is
+  what keeps an evaporator's `chamber.json` from the RIE's.
+- A tool started from flags alone, with no name, keeps its station
+  data where 0.13 has it.
+- **Files left from 0.13 on the simulator** (`behaviors/`, `recipes/`,
+  `run.json`, `settings.json`, and `runs/` and `log/` directly in the
+  per-user directories) are not moved and not read. When they exist
+  and the tool's own folders do not, the terminal and the Files
+  section say where they are and where they would go. Nothing is
+  copied silently.
+- The recipe folder chosen in Settings is kept per tool. The setting
+  of 0.13 applies to no tool and is named once on the terminal.
+
+### Locations and the Files section (D159)
+
+```
+┌ Settings ─ Files ────────────────────────────────────────────────────────┐
+│ Tool   RIE (demo)   rie   built in        Version 0.15.0   Simulator     │
+│                                                                          │
+│ What           Where                              From         State     │
+│ Bus file       tools/rie/bus.toml                 built in     read      │
+│ Device file    tools/rie/devices.toml             built in     read      │
+│ Layout         ~/.config/vacuumcore/tools/rie/    station      saved     │
+│                  layout.json                                   12-16     │
+│ Behaviors      ~/.config/vacuumcore/tools/rie/    station      2 of 3    │
+│                  behaviors/                                    owners    │
+│ Recipes        /srv/recipes                       setting      14 files  │
+│ Run screen     tools/rie/run.json                 built in     not saved │
+│ Settings       ~/.config/…/rie/settings.json      station      missing   │
+│ Process data   ~/.local/share/…/rie/runs/         default      212 GB    │
+│ Command log    ~/.local/share/…/rie/log/          default      writable  │
+│ Users          ~/.config/vacuumcore/users.toml    default      writable  │
+│ Access         built-in levels                    default                │
+│ Catalogue      catalog/ (built in)                default      9 files   │
+│ Themes         ~/.config/vacuumcore/themes/       default      2 files   │
+│ This screen's  ~/.config/vacuumcore/operator.json default      writable  │
+│   own settings                                                [Copy]     │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+(The sketch shortens two paths with "…" to fit this page; the screen
+never does.)
+
+- **`Locations` in `vc-host`**: every location resolved once, at
+  startup, from the arguments, the tool folder, and the saved
+  settings. Startup and the screen read the same value, and the
+  functions that each work a path out today take it from there. A
+  location cannot be shown from one place and used from another.
+- **From** is one of: a flag (named), the tool folder, built in, the
+  station, a setting, the default.
+- **State** says what is true now: missing, read, the number of files,
+  writable or not, the free space for the runs directory (with the
+  warning the status bar already gives below its limit). It is read
+  when the section is opened and on Refresh, off the UI thread.
+- For behaviors it says how many owners the station has a file for. A
+  station file that differs from the tool folder's is marked, so a
+  tool folder that was updated under a saved file is seen.
+- Open to everyone to read (D61). Each row has Copy, which puts the
+  whole path on the clipboard. Paths are shown whole, wrapped.
+- The recipe folder's controls stay where they are, under the table.
+- **`--where`**, in both applications, prints the same table and
+  exits, for a target with no screen to hand. It opens no bus and
+  starts no cyclic task.
+
+### If Goal 14 is not done
+
+The layout is then still `layout.toml`, read at startup and never
+saved: the tool folder holds `layout.toml`, the Layout row's From is
+the tool folder or `--layout`, and there is no station copy. With
+Goal 14 done first, its layout file moves from beside the behaviors
+directory into the rule above, as `run.json` does.
+
+### Files that change
+
+- **`tool.toml`** is new.
+- No other file's contents change.
+- **Where files are** changes on the simulator only, as above.
+- **`operator.json`:** the recipe folder is kept per tool.
+- **In the repository:** `configs/` becomes `tools/`.
+- The release is 0.15.0.
+
+### Tests
+
+- `vc-config`: `tool.toml` and each refusal; every tool folder in the
+  repository loads; the list of built-in tools has every file under
+  `tools/`.
+- `vc-host`: `Locations` for the simulator, the real bus, `--tool` by
+  name and by folder, and each flag over it; the 0.13 command lines of
+  `docs/target-setup.md` give the paths they gave; two tools with a
+  system of one name keep separate files; files left from 0.13 named
+  and not read.
+- `vc-gateway`: a save of a behavior, a recipe, the run screen, and
+  settings each lands in the tool's own folder.
+- Screens with `egui_kittest`, by label: the Files table, a row from a
+  flag, a read-only folder, Copy.
+
+## Steps
+
+- [ ] **15.1 Decisions and this document.** D157 to D159; the
+  roadmap; AGENTS.md's scope rule and its "Layout" section.
+  *Check:* the user has accepted or changed each proposal below, and
+  this document leaves nothing open.
+  *So far (2026-12-16):* the proposals accepted as written; this
+  document, D157 to D159, and the roadmap are in the repository;
+  AGENTS.md's scope rule since 2026-12-17, with Goal 14's. Its
+  "Layout" section changes when `configs/` moves.
+- [ ] **15.2 The list:** every file under `configs/` with its new
+  place, and every place in code, tests, and documents that names
+  one.
+  *Check:* the user reads the list before anything moves.
+- [ ] **15.3 `tool.toml`:** parse and check; the built-in list.
+- [ ] **15.4 The move:** `tools/`, the three folders, the bench
+  set-ups.
+  *Check:* `cargo xtask ci`; nothing names `configs/`.
+- [ ] **15.5 `Locations`:** resolved once; the path functions read
+  it. No location changes yet.
+  *Check:* the `vc-host` tests; the 0.13 command lines give the paths
+  they gave.
+- [ ] **15.6 `--tool`:** by name and by folder, in both applications;
+  the default on each backend.
+- [ ] **15.7 Station data per tool** on the simulator; the note for
+  files left from 0.13; the recipe folder per tool.
+  *Check:* the demo tool and `test-two-systems` run one after the
+  other on the simulator and each keeps its own saved behaviors.
+- [ ] **15.8 The Files section** and `--where`.
+  *Check:* the screen tests; the user looks at it.
+- [ ] **15.9 Documents:** architecture; AGENTS.md (a section "Tool
+  folders", and the tree under "Layout"); the README's first run;
+  `docs/target-setup.md` (the tool folder, `--where`, what did not
+  move).
+- [ ] **15.10 On the target.** The version, 0.15.0.
+  *Check:* the acceptance criteria below.
+
+## Acceptance criteria
+
+Starting:
+
+- `vc-operator` with no flags on the simulator runs the demo tool, as
+  in 0.13.
+- `vc-operator --tool test-two-systems` runs that tool.
+- `vc-operator --tool <a folder copied from tools/rie>` runs it from
+  disk, and a change to its `devices.toml` is there at the next start.
+- `--tool rie --recipes /tmp/r` reads recipes from `/tmp/r` and
+  everything else as `--tool rie` does.
+- A `tool.toml` with an unknown key, or naming a bus file that is not
+  there, stops startup with the file and the key. A folder with no
+  `tool.toml` is refused by name.
+
+Station data:
+
+- With `--tool test-two-systems`, a behavior of its `chamber` saved;
+  then `vc-operator`: the demo tool's `chamber` behaviors are the
+  demo's, and the other tool's saved file is still in its own folder.
+- A recipe saved, a run recorded, and a settings value saved for one
+  tool are not listed for the other.
+- With `behaviors/` left from 0.13 in the per-user directory and no
+  folder for the tool, the terminal and the Files section name both
+  places, and nothing has been copied.
+- On the target, the command line of `docs/target-setup.md` as it was
+  for 0.13 starts the tool with the same behaviors, recipes, run
+  screen, settings, runs, and log, and no file has moved.
+
+Files:
+
+- The Files section lists each location in the table above with where
+  it came from. Started with `--recipes /tmp/r`, the Recipes row says
+  `--recipes`.
+- With the runs directory read-only, its row says so.
+- A station `chamber.json` that differs from the tool folder's is
+  marked.
+- Copy puts the whole path on the clipboard.
+- `--where` prints the same rows and exits without opening a bus.
+- Every path the application opens during a start and a descum run is
+  in the table.
+
+Timing and faults:
+
+- Two 30-minute runs on one day, as in D82: one on the release
+  before, one on 0.15. 0 overruns, and a maximum latency no worse.
+- Closing the application, `kill -9`, and a cable pull leave every
+  output off, as in Goals 2 to 14.
+
+## Settled so far
+
+"Chose" is the user's answer, 2026-12-16. "Proposed" is this
+document's, accepted by the user the same day without change.
+
+| # | Question | Settled | How | Decision |
+|---|---|---|---|---|
+| 1 | How tools are organized | A folder per tool, what ships apart from what a station writes | Chose | D157 |
+| 2 | A goal of its own | Yes, split from Goal 14 | Chose | D157 |
+| 3 | A real system shows where its files are | A Files section on the Settings tab | Chose | D159 |
+| 4 | `tool.toml` | Name, title, and optional file names | Proposed | D157 |
+| 5 | Starting a tool | `--tool <name or folder>`; the 0.13 flags still work and come first | Proposed | D157 |
+| 6 | Built-in tools | Compiled in from a list; simulator only | Proposed | D157 |
+| 7 | The demo tool's folder | `tools/rie`; `configs/` goes away | Proposed | D157 |
+| 8 | The simulated tools themselves | Later goals | Proposed | D157 |
+| 9 | The tool folder's files against the station's | Today's rules: the station's file wins per owner; recipes copied once | Proposed | D158 |
+| 10 | Station data on the simulator | Per tool, under `tools/<name>/` in the per-user directories | Proposed | D158 |
+| 11 | The target's paths | Unchanged; `/etc/vacuumcore/tool` if it exists | Proposed | D158 |
+| 12 | Files left from 0.13 on the simulator | Named, not moved, not read | Proposed | D158 |
+| 13 | One source for every location | `Locations` in `vc-host`, read by startup and the screen | Proposed | D159 |
+| 14 | The Files section | A table open to everyone, with From, State, and Copy; `--where` | Proposed | D159 |
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| The move breaks tests and documents that name `configs/` | Step 15.2 lists every file and every mention first; `cargo xtask ci` after the move |
+| A station's start changes | The 0.13 flags come first; a test holds the 0.13 command lines to the paths they gave; nothing moves on the target |
+| Files from 0.13 on the simulator seem lost | Named on the terminal and in Files with both places; never moved or deleted |
+| A tool folder is updated and a station's saved file hides the change | The Files section marks a station file that differs from the tool folder's |
+| A path shown differs from the path used | One `Locations` value for both; the acceptance check that every path opened is in the table |
+| `tool.toml` and `behaviors/tool.json` are taken for each other | The Files table names each; this document says which is which |
+| Built-in tools make the binary grow with every tool | Text files of a few tens of KB each; a tool on disk needs none of it |
+| Two tools are given one name | A built-in name is looked for first and a folder's name is its `tool.toml`'s; the Files header shows the name and where the tool came from |
+| Someone runs a simulated tool's folder on the real bus | A built-in tool is refused on the real bus; a folder on disk is a person's choice, checked against the bus as found, as today |

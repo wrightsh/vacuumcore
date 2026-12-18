@@ -1358,6 +1358,21 @@ impl Run {
             // Centred: a button lines its text up by the layout around it.
             let centred = egui::Layout::centered_and_justified(egui::Direction::TopDown);
             ui.scope_builder(UiBuilder::new().max_rect(part).layout(centred), |ui| {
+                // A button that can be pressed is in the accent colour; one
+                // greyed with why stays a plain control (Goal 14).
+                if f.why.is_none() {
+                    let accent = &theme.color.accent;
+                    let widgets = &mut ui.visuals_mut().widgets;
+                    for (w, fill) in [
+                        (&mut widgets.inactive, accent.default),
+                        (&mut widgets.hovered, accent.hovered),
+                        (&mut widgets.active, accent.pressed),
+                    ] {
+                        w.weak_bg_fill = fill;
+                        w.bg_fill = fill;
+                        w.fg_stroke.color = theme.color.text.on_accent;
+                    }
+                }
                 let mut response = ui
                     .add_enabled(f.why.is_none(), button)
                     .on_disabled_hover_text(f.why.clone().unwrap_or_default());

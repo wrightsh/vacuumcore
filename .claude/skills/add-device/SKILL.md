@@ -368,7 +368,8 @@ Add the kind to a bench behavior:
 ## 9. Demo tool (`configs/demo-tool/`)
 
 - Simulated terminals in `bus.toml` (renamed, scaled signals) and the
-  model; the device in `devices.toml`; a place in `layout.toml`.
+  model; the device in `devices.toml`; a place in `layout.toml`
+  (`layout.json` from Goal 14, D155).
 - If the kind has readings: add it to the list of kinds the demo must
   have in `every_reading_of_the_demo_is_listed_and_read`
   (`crates/vc-rt/tests/systems.rs`), which also checks each reading is

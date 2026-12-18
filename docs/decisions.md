@@ -2445,6 +2445,202 @@ error and gas letting by can be shown (2026-12-15). The leak-up and the
 hold default to 10 s each, not 60 and 30 s, so a check takes minutes
 (the user's choice, 2026-12-15).
 
+**D151 (2026-12-16) — Editors are Goal 14, tool folders and files are
+Goal 15, and the device and I/O editor comes after (Goals 14 and 15).**
+The user wants the Behaviors tab edited as the Run tab is, an editor
+for the Manual tab's drawing, a way to keep several simulated tools
+apart, and the file locations shown on a real system. Editing devices
+and what I/O each connects to needs a mode with the cyclic task stopped
+and no live I/O, since the bus and device files are compiled into the
+task at startup; the user left it out of both goals, and it joins
+whole-tool configuration, which stays a future goal without a number
+(D130). File organization is a goal of its own, split from Goal 14 on
+the user's suggestion: it moves every file under `configs/`, which
+about 30 paths in code and tests name, and the two documents stay
+short. Goal 15 has its number before it is current because its design
+was settled in the same conversation; the two goals touch only at the
+layout file, and either can be done first. Neither goal adds to the
+cyclic task. The simulated tools themselves (an evaporator, a PECVD
+tool, a track coater) are later goals: each needs device kinds and a
+simulator model.
+
+**D152 (2026-12-16) — One ribbon for every editor (Goal 14).** The
+ribbon rules and the edit-panel rules of D113 hold for every editor,
+and the code that draws a ribbon (an entry, the row that becomes menus
+when it does not fit, the Draft group, arming) moves from `run.rs` to a
+module the editors share. The Run tab is drawn from it with no change a
+person can see, and its screen tests pass unchanged before anything is
+built on it. Two rules are widened. Rule 2: the entries of Add and Edit
+are the editor's own, and Draft is the same everywhere: the problem
+count, the editor's view entry (Preview or Fit), Discard, Save. Rule 9:
+an Add group with more entries than fit one row may be several menus
+from the start. Not chosen: a ribbon of its own for each tab, which
+would let three editors drift apart.
+
+**D153 (2026-12-16) — The Behaviors tab's ribbon and insert points
+(Goal 14).** The user chose the Run tab's three groups with Add as
+menus and insert points, over a palette strip beside the canvas and
+over "+" handles alone. Add is three menus: Control (Sequence,
+Selector, Parallel, All), Decorator (Repeat, Invert, Steps, Hold), and
+Leaf (Command, or Run in the tool's trees; Wait, Wait until, Check, Set
+state, Success, Failure); a kind this tree may not have is listed
+greyed with the reason. Edit has Undo, Redo, Cut, Copy, Paste, Delete,
+Move left, Move right, and a Wrap menu. A click on a kind arms it, and
+every place it may go is drawn on the tree: before, between, and after
+the children of a node that takes any number, and each empty place. A
+click on a mark puts the node there, disarms, and selects it. With a
+node selected the mark after its last child is the default, and Enter
+places there, so a sequence is built arm, Enter, arm, Enter. One node
+per arming, as on the Run tab. A dragged node and Paste use the same
+marks; a node is never dropped into itself. The panel shows one thing:
+the selected node's fields, or with nothing selected the behavior's
+own (name, "can be interrupted", recipe shape, log shape, results, the
+owner's states); every action that was a button in the panel is in the
+ribbon and nowhere else. This replaces a panel that put about thirty
+buttons above the selected node's fields, and a new node that could
+only go last among its parent's children. Where a node is drawn is
+still never saved (D78). The tree's rules stay in `editor.rs` and the
+file's check; the screen draws only the places they allow.
+
+**D154 (2026-12-16) — A layout editor on the Manual tab (Goal 14).**
+The layout is read by the application only and the cyclic task never
+sees it, so it is edited live, as the run screen is: icons and readings
+follow the tool, a click selects and never commands, the mode switch,
+the tray's commands, and the behavior buttons are not drawn, and All
+off works. Edit is at `layout.save`, target the tool, Admin by default,
+through the gateway, and a save is allowed while a behavior runs. The
+ribbon's Add has Line, Rectangle, Text, and a Device menu of the
+system's devices with no place; Edit has Undo, Redo, Duplicate, Delete,
+and Rotate. A line is drawn point by point with each segment held
+horizontal or vertical (the user's choice), over a pipe that routes
+itself with one elbow and over lines attached to devices, which need a
+new file format and a port for each device kind and are left for
+later. Alt lets a segment go at any angle, which the file has always
+allowed. A selected line has a handle on each vertex and one at the
+middle of each segment that makes a vertex; dragging the line moves
+the whole of it. A guide is drawn when a dragged vertex is level with
+a neighbour, and nothing is pulled there: as in D113, nothing is
+clamped or nudged, and a place that is not allowed is marked and not
+applied. One selection at a time. A deleted device goes back to the
+Device menu; a device with no place is a warning and does not stop a
+save, as it does not stop startup. Editing a layout is not control and
+is never documented as a safety function.
+
+**D155 (2026-12-16) — The layout file is JSON, with notes (Goal 14).**
+`layout.toml` becomes `layout.json`, written only by the gateway, as
+`run.json` is: a file a screen saves cannot keep hand-written comments,
+and every other file the gateway writes is JSON. TOML stays for the
+files a person writes (the bus, the devices, access). The user asked
+whether the comments help an agent that generates a layout: they do
+not, since it reads the device file and not an old layout; they help
+whoever edits the text next. So what they said is kept as data: a
+device's place and a shape may carry a `note`, a string kept through a
+save, edited in the panel, and never drawn, and the file's order is
+kept through a save. The keys are otherwise those of the TOML file; an
+unknown key is an error; whole cells, with no points, colours, or
+sizes. The file is at `--layout`, or `layout.json` beside the behaviors
+directory, where `run.json` and `settings.json` are, with the demo
+tool's own until one is saved; Goal 15 gives it its place in a tool
+folder. The three layout files in the repository are converted once,
+their comments becoming notes, the TOML reader is removed, and
+`cargo xtask` converts a station's file: a format change of 0.14.0. A
+0.13 layout file is not read, and startup names it and the converter.
+Not chosen: keeping TOML and losing the comments at the first save;
+reading both formats, which keeps two readers for one drawing.
+
+**D156 (2026-12-16, revised 2026-12-17) — The light theme's neutral
+colours are a warm grey (Goal 14).** The user found the light theme's background a little
+too blue. Its neutral seed, `#8a929c`, is a blue-grey at an OKLCH hue
+of 254, and every neutral colour takes that hue: the background was
+`#f2f5f9`. The seed becomes `#93918c`, a slightly warm grey, so the
+background is `#f6f5f3`, a sunken panel and a control `#dbd9d6`, the
+default border `#c0bfba`, and primary text `#1b1a19`. The user chose
+a plain `#909090` to start with, over half the blue, `#8e9196`, and
+this warm grey; on the simulator in step 14.2 (2026-12-17) the user
+tried the warm grey and kept it. (The plain grey's default border was
+first written as `#d9d9d9`, which is the step below it.) Every other
+token refers to the ramp and follows; the contrast rule must still pass. The dark theme keeps its
+seed. The user looks at it on the target's screen before the goal is
+done, and the seed is changed again there if grey reads cold or flat.
+
+**D157 (2026-12-16) — A tool is a folder (Goal 15).** The user wants
+several simulated tools kept in order. A tool is `tools/<name>/`:
+`tool.toml` (format, name, title, and optionally the names of its bus
+and device files and extra catalogue files), `bus.toml` with its
+`[sim]` section, `devices.toml`, the layout, `run.json`, `behaviors/`,
+and `recipes/`. The terminal catalogue and the themes are shared by
+every tool. `--tool <name>` starts a built-in tool and `--tool
+<folder>` one on disk; with none, the simulator runs `rie` and the real
+bus `/etc/vacuumcore/tool` if it exists, and otherwise what 0.13 does.
+Every flag of 0.13 still works and comes first, file by file, so a
+station's command line starts the same. Built-in tools are compiled
+in, as the demo is, from a list in `vc-config` that a test holds to
+the files under `tools/`, and run on the simulator only. `configs/`
+goes away: the demo tool becomes `tools/rie` (the documents go on
+calling it the demo tool), the bench files `tools/bench` with a folder
+for each set-up, `test-two-systems` moves as it is, and the access
+example goes to `docs/examples/`; a list of every file and every
+mention is read by the user before anything moves. `tool.toml` is the
+folder's and `behaviors/tool.json` the tool's behaviors as an owner.
+A tool is chosen at start, never changed while the application runs.
+Not chosen: one flat folder of files with a prefix per tool, which is
+what the bench files are today.
+
+**D158 (2026-12-16) — What ships is apart from what a station writes
+(Goal 15).** The rules of today, with "built in" read as "the tool
+folder's". The bus and device files are read from the tool folder and
+never written. A station's behavior file for an owner is used in place
+of the tool folder's; the run screen and the layout are the tool
+folder's until one is saved; settings values are the station's;
+recipes are copied into an empty recipe folder at the first start;
+runs and the command log are the station's; users and access are the
+station's for every tool it runs. On the simulator, station data is
+per tool: saved files under `tools/<name>/` in the per-user
+configuration directory, runs and the command log under `tools/<name>/`
+in the data directory. Until now every tool on the simulator shared
+one set of folders, and two tools that both have a `chamber` would
+have loaded each other's file. On the real bus a station is one tool
+and nothing moves: `/var/lib/vacuumcore`, `/var/log/vacuumcore`, and
+`/etc/vacuumcore/access.toml` are as in 0.13. A tool started from
+flags alone keeps the 0.13 places. Files left from 0.13 on the
+simulator are not moved and not read; when they exist and the tool's
+own folders do not, the terminal and the Files section name both
+places, and nothing is copied silently. The recipe folder chosen in
+Settings is kept per tool. Not chosen: copying the whole tool folder
+into the station at the first start, after which an updated tool
+folder would change nothing.
+
+**D159 (2026-12-16) — Every location is resolved once and shown (Goal
+15).** The user wants a real system to show where its files are. A
+`Locations` value in `vc-host` holds every file and folder the
+application reads or writes, resolved once at startup from the
+arguments, the tool folder, and the saved settings; startup and the
+screen read the same value, and the functions that each worked a path
+out from the arguments take it from there, so a location cannot be
+shown from one place and used from another. The Settings tab gains
+Files: the tool's title, name, and where it came from, the version and
+the backend, and a row for each location with where it is, where that
+came from (a flag by name, the tool folder, built in, the station, a
+setting, the default), and its state: missing, read, the number of
+files, writable or not, the free space of the runs directory. A
+station file that differs from the tool folder's is marked. Open to
+everyone to read (D61); each row has Copy; a path is shown whole. The
+recipe folder keeps the controls it has, and no other location is
+changed from the screen. `--where`, in both applications, prints the
+same table and exits without opening a bus.
+
+**D160 (2026-12-17) — The Run tab's buttons are in the accent colour
+(Goal 14).** Trying the light theme's warm grey on the simulator, the
+user asked for the run screen's behavior buttons in the accent colour,
+and kept them. A start, Abort, or Retry that can be pressed is filled
+with `accent.default` (`accent.hovered`, `accent.pressed`) with
+`text.on_accent`; one greyed with why stays a plain control, so a
+button that cannot be pressed still reads as one. The ribbon, menus,
+and windows are unchanged. The existing accent tokens are used, and no
+token is added for now. Kept "for now": the user wants their look
+revisited later (the roadmap's "Run tab buttons"), which may give them
+tokens of their own, or tell a start from an Abort.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

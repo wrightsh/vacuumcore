@@ -199,6 +199,38 @@ behavior trees; devices run state machines.
   (D141 to D150).
   Plan: [docs/goals/goal-13-system-settings-and-check-results.md](docs/goals/goal-13-system-settings-and-check-results.md)
 
+- **Goal 14 — Editors.** Current: the design accepted 2026-12-16
+  (D151 to D156); step 14.1 done 2026-12-17.
+  The Run tab's ribbon and its rules (D113) become the rules of every
+  editor, in code they share. The Behaviors tab's draft gets that
+  ribbon: Add, as three menus of node kinds, Edit, and Draft; a kind is
+  armed and placed at an insert point on the tree, before, between, or
+  after siblings, and the right panel holds only the selected node's
+  fields. The Manual tab gets a layout editor, at Admin: device icons
+  are moved and turned, lines are drawn point by point with each
+  segment held horizontal or vertical, and rectangles and text are
+  added, with readings live and nothing on the canvas commanding
+  anything. The layout becomes `layout.json`, saved through the
+  gateway, with a `note` in place of the old file's comments. The
+  light theme's neutral colours become a warm grey. Nothing is added
+  to the cyclic task.
+  Plan: [docs/goals/goal-14-editors.md](docs/goals/goal-14-editors.md)
+
+- **Goal 15 — Tool folders and files.** Proposed; step 15.1 open: the
+  design accepted 2026-12-16 (D157 to D159); AGENTS.md's "Layout"
+  section still to follow. Split from Goal 14; either can be done first.
+  A tool is one folder, `tools/<name>/`, with its bus file, device
+  file, layout, behaviors, recipes, and run screen, started with
+  `--tool <name or folder>`; every flag of 0.13 still works. `configs/`
+  becomes `tools/`, with the demo tool as `tools/rie`. What a station
+  writes is kept per tool on the simulator, so several simulated tools
+  can sit side by side; nothing moves on the target. Every location is
+  resolved once, and a Files section on the Settings tab lists each
+  file and folder with where it is, why, and its state; `--where`
+  prints the same. The simulated tools themselves (an evaporator, a
+  PECVD tool, a track coater) are later goals.
+  Plan: [docs/goals/goal-15-tool-folders-and-files.md](docs/goals/goal-15-tool-folders-and-files.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
@@ -215,7 +247,20 @@ Future goals have no number until one becomes current (D130).
   is Goal 12's: each step's counted time in a run file's footer.
 
 - **Whole-tool configuration.** A tool defined entirely in config:
-  systems, devices, I/O mapping.
+  systems, devices, I/O mapping. With it, editing devices and what I/O
+  each connects to on screen, in a mode with the cyclic task stopped
+  and no live I/O (raised 2026-12-16; left out of Goals 14 and 15). It
+  writes into the tool folder of Goal 15.
+- **Simulated tools.** An evaporator, a PECVD tool, an RIE beyond the
+  demo, and a track coater, each a tool folder (Goal 15) with the
+  device kinds and the simulator model it needs (raised 2026-12-16).
+- **Run tab buttons.** Revisit how the run screen's behavior buttons
+  look: in the accent colour since Goal 14, kept for now (D160). Perhaps
+  tokens of their own, and a start told apart from an Abort (raised
+  2026-12-17).
+- **Layout lines that follow devices.** A line attached to a device's
+  port, moved with it. Left out of Goal 14, whose lines are free
+  points.
 - **Alarms.** Alarm handling and history fill the Alarms tab, a failed
   behavior and the acknowledgement of a hold among them.
 - **Trends and retention.** Readings recorded all the time, outside a
@@ -246,6 +291,6 @@ Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
 
 Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
-between goals is `v0.N.1`. The current release is `v0.12.1`. Until 1.0, a
+between goals is `v0.N.1`. The current release is `v0.13.0`. Until 1.0, a
 new release may change the format of device, behavior, recipe, or access
 files; the goal document says what changed.

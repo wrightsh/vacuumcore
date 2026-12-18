@@ -22,9 +22,18 @@ Read this before changing anything. Then read the current goal document in
   (D141 to D150): settings of a system that a tree reads, windows on a
   `wait`, and results the recorder calculates when a run ends. No device
   kind is added; nothing in control reads a result (D144); a setting
-  never changes under a run (D142). Whole-tool configuration, alarms,
-  retention, and the service split are future goals with no number yet
-  (D130).
+  never changes under a run (D142). Goal 14 is editors (D151 to D156):
+  one ribbon for every editor, the Behaviors tab's ribbon and insert
+  points, a layout editor on the Manual tab, the layout as
+  `layout.json` saved through the gateway, and the light theme's grey.
+  Editing a screen is not control: nothing is added to the cyclic task,
+  and no device, signal, interlock, or bus is edited on screen. Goal 15
+  is tool folders and files (D157 to D159): a tool is one folder,
+  station data is kept per tool on the simulator, and every location is
+  shown on the Settings tab; it moves files and adds nothing to
+  control. Whole-tool configuration (with the device and I/O editor),
+  alarms, retention, and the service split are future goals with no
+  number yet (D130, D151).
 - When a decision changes, update `docs/decisions.md` in the same change.
 
 ## Clean-room rule
