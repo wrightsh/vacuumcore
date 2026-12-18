@@ -2641,6 +2641,19 @@ token is added for now. Kept "for now": the user wants their look
 revisited later (the roadmap's "Run tab buttons"), which may give them
 tokens of their own, or tell a start from an Abort.
 
+**D161 (2026-12-17) — A Behaviors ribbon too wide for its window
+(Goal 14).** Chosen by the user on the simulator. The Behaviors tab's
+ribbon has three Add menus, nine Edit
+entries, and the Draft group, about 1300 points in one row: wider than
+the operator's default window of 1100. Rule 9 (D113, D152) keeps it one
+row, and the Add group is menus already. So when the row would not
+fit with every word, the Edit group's entries are drawn as their icons
+alone. Each keeps its word as its accessible name, shows it on hover,
+and gives the reason it is greyed after it. Add, Wrap's menu, and the
+Draft group keep their words. Not chosen: the Edit group as one more
+menu, which would put Undo and Delete two clicks away, and a second
+row, which rule 9 rules out.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

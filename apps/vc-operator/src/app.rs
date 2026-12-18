@@ -744,6 +744,20 @@ impl OperatorApp {
                     }
                 });
         }
+        // The draft's ribbon, across the tab while a behavior is edited
+        // (D153).
+        if self.tab == Tab::Behaviors && self.behaviors.ribbon_shown() {
+            egui::Panel::top("behaviors ribbon").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_min_height(theme.size.control_height);
+                    if let Some(Asked::Edit { owner, edit: e }) =
+                        self.behaviors.ribbon(ui, gateway, session, &theme)
+                    {
+                        edit = Some((owner, e));
+                    }
+                });
+            });
+        }
         if self.tab == Tab::Behaviors {
             egui::Panel::right("behaviors panel")
                 .resizable(true)
@@ -4828,6 +4842,14 @@ mod tests {
 
     // The Behaviors tab: editing (Goal 7 step 7.9).
 
+    /// Open the ribbon's menu `menu` and click `word` in it (D153).
+    fn from_menu(h: &mut Harness<'static, OperatorApp>, menu: &str, word: &str) {
+        button(h, menu).click();
+        steps(h, 2);
+        button(h, word).click();
+        steps(h, 3);
+    }
+
     /// The demo tool at Admin on the Behaviors tab, on `subtab`.
     fn editing_as_admin(theme: &str, subtab: &str) -> Harness<'static, OperatorApp> {
         let mut h = demo_as(Session::login(vc_api::Level::Admin), theme);
@@ -4850,8 +4872,7 @@ mod tests {
             // that takes one, with its first command.
             h.get_by_label("Sequence sequence idle").click();
             steps(&mut h, 3);
-            button(&h, "Add Command").click();
-            steps(&mut h, 3);
+            from_menu(&mut h, "Leaf", "Command");
             h.get_by_label("Open v_rough command idle");
             assert!(!is_disabled(&button(&h, "Save")));
             // Another subtab waits for the draft.
@@ -5061,7 +5082,9 @@ mod tests {
         );
 
         // A second result, a rate over the new window with a setting for
-        // its upper limit.
+        // its upper limit: the behavior's own, with nothing selected.
+        h.key_press(egui::Key::Escape);
+        steps(&mut h, 3);
         h.get_by_label("Results: 1").click();
         steps(&mut h, 3);
         button(&h, "Add a result").click();
@@ -5138,7 +5161,9 @@ mod tests {
         steps(&mut h, 3);
         h.get_by_label("Sequence sequence idle").click();
         steps(&mut h, 3);
-        button(&h, "Add Command").click();
+        from_menu(&mut h, "Leaf", "Command");
+        // The behavior's own fields are shown with nothing selected.
+        h.key_press(egui::Key::Escape);
         steps(&mut h, 3);
 
         // Closed at first, under a heading that counts its readings. A
@@ -5268,8 +5293,7 @@ mod tests {
             // problem, shown on its node.
             h.get_by_label("Sequence sequence idle").click();
             steps(&mut h, 3);
-            button(&h, "Add Check").click();
-            steps(&mut h, 3);
+            from_menu(&mut h, "Leaf", "Check");
             h.get_by_label("Check check idle");
             button(&h, "Remove condition").click();
             steps(&mut h, 3);
@@ -5313,6 +5337,223 @@ mod tests {
             assert!(h.query_by_label("Check check idle").is_none());
             assert!(h.query_by_label("Behaviors (editing)").is_none());
         }
+    }
+
+    // The Behaviors tab's ribbon and panel (Goal 14 step 14.5, D153).
+
+    /// The kinds of the draft's root's children.
+    fn root_kinds(h: &Harness<'static, OperatorApp>) -> Vec<String> {
+        let draft = h.state().behaviors.draft().unwrap();
+        let root = &draft.content().behavior.root;
+        root.children
+            .iter()
+            .flatten()
+            .map(|c| c.title.clone().unwrap_or_else(|| c.kind.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_draft_has_the_ribbon_and_the_panel_shows_one_thing() {
+        for theme in ["dark", "light"] {
+            let mut h = editing_as_admin(theme, "Chamber");
+            button(&h, "Edit").click();
+            steps(&mut h, 3);
+            h.get_by_label("Editing pump_down");
+            // The three groups, in a row across the tab.
+            let words = [
+                "Control",
+                "Decorator",
+                "Leaf",
+                "Undo",
+                "Redo",
+                "Cut",
+                "Copy",
+                "Paste",
+                "Delete",
+                "Move left",
+                "Move right",
+                "Wrap",
+                "Fit",
+                "Discard",
+                "Save",
+            ];
+            let top = button(&h, "Control").rect().center().y;
+            for word in words {
+                let at = button(&h, word).rect().center().y;
+                assert!((at - top).abs() < 1.0, "{word} in the row");
+            }
+            // Nothing selected: the behavior's own, and nothing of a node.
+            for label in ["Name", "Behavior title", "Can be interrupted", "States"] {
+                h.get_by_label(label);
+            }
+            h.get_by_label("Log shape: 1 reading");
+            h.get_by_label("Results: none");
+            for word in ["Cut", "Copy", "Paste", "Delete", "Move left", "Wrap"] {
+                assert!(is_disabled(&button(&h, word)), "{word}");
+            }
+            // A command node: its fields and nothing else, and no
+            // structural button in the panel.
+            h.get_by_label("Open roughing valve command idle").click();
+            steps(&mut h, 3);
+            h.get_by_label("Command node");
+            h.get_by_label("Node title");
+            for label in [
+                "Name",
+                "Can be interrupted",
+                "States",
+                "Log shape: 1 reading",
+            ] {
+                assert!(h.query_by_label(label).is_none(), "{label}");
+            }
+            for label in [
+                "Add Command",
+                "Wrap in Sequence",
+                "Delete node",
+                "Add as its last child",
+                "Wrap it in",
+            ] {
+                assert!(h.query_by_label(label).is_none(), "{label}");
+            }
+            // pump_down has no step parameters: Steps is listed, greyed,
+            // with the reason.
+            h.get_by_label("Sequence sequence idle").click();
+            steps(&mut h, 3);
+            button(&h, "Decorator").click();
+            steps(&mut h, 2);
+            assert!(!is_disabled(&button(&h, "Repeat")));
+            assert!(is_disabled(&button(&h, "Steps")));
+            hover_button(&mut h, "Steps");
+            assert!(
+                h.query_all_by_label_contains("Steps needs step parameters")
+                    .next()
+                    .is_some()
+            );
+            h.key_press(egui::Key::Escape);
+            steps(&mut h, 2);
+            // A system's Leaf menu has Command and not Run.
+            button(&h, "Leaf").click();
+            steps(&mut h, 2);
+            button(&h, "Command");
+            for word in [
+                "Wait",
+                "Wait until",
+                "Check",
+                "Set state",
+                "Success",
+                "Failure",
+            ] {
+                assert!(!is_disabled(&button(&h, word)), "{word}");
+            }
+            assert_eq!(
+                h.query_all_by_role_and_label(egui::Role::Button, "Run")
+                    .count(),
+                1,
+                "only the Run tab"
+            );
+            h.key_press(egui::Key::Escape);
+            steps(&mut h, 2);
+            button(&h, "Discard").click();
+            steps(&mut h, 3);
+            h.get_by_label("pump_down tree");
+        }
+    }
+
+    #[test]
+    fn the_ribbons_keys_cut_copy_paste_move_delete_and_undo() {
+        let mut h = editing_as_admin("dark", "Chamber");
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        let before = root_kinds(&h);
+        assert_eq!(before.len(), 9);
+        // Alt+Left moves the selected node among its siblings.
+        h.get_by_label("Open roughing valve command idle").click();
+        steps(&mut h, 3);
+        h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowLeft);
+        steps(&mut h, 3);
+        assert_eq!(root_kinds(&h)[1], "Open roughing valve");
+        h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowRight);
+        steps(&mut h, 3);
+        assert_eq!(root_kinds(&h), before);
+        // Ctrl+X takes it out; with the root selected, Ctrl+V puts it
+        // last.
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::X);
+        steps(&mut h, 3);
+        assert_eq!(root_kinds(&h).len(), 8);
+        assert!(
+            h.query_by_label("Open roughing valve command idle")
+                .is_none()
+        );
+        h.get_by_label("Sequence sequence idle").click();
+        steps(&mut h, 3);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::V);
+        steps(&mut h, 3);
+        assert_eq!(root_kinds(&h).last().unwrap(), "Open roughing valve");
+        // Pasted, it is selected; Ctrl+C and Ctrl+V on the root make a
+        // second.
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::C);
+        steps(&mut h, 3);
+        h.get_by_label("Sequence sequence idle").click();
+        steps(&mut h, 3);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::V);
+        steps(&mut h, 3);
+        assert_eq!(root_kinds(&h).len(), 10);
+        // Delete takes the selected node out, Ctrl+Z brings it back, and
+        // Ctrl+Y takes it out again.
+        h.key_press(egui::Key::Delete);
+        steps(&mut h, 3);
+        assert_eq!(root_kinds(&h).len(), 9);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        steps(&mut h, 3);
+        assert_eq!(root_kinds(&h).len(), 10);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Y);
+        steps(&mut h, 3);
+        assert_eq!(root_kinds(&h).len(), 9);
+        // The root stays: Delete on it does nothing, and says why.
+        h.get_by_label("Sequence sequence idle").click();
+        steps(&mut h, 3);
+        h.key_press(egui::Key::Delete);
+        steps(&mut h, 3);
+        assert_eq!(root_kinds(&h).len(), 9);
+        hover_button(&mut h, "Delete");
+        assert!(
+            h.query_all_by_label_contains("A behavior keeps its root")
+                .next()
+                .is_some()
+        );
+        // Esc clears the selection, and the behavior's own are shown.
+        h.key_press(egui::Key::Escape);
+        steps(&mut h, 3);
+        assert!(h.state().behaviors.draft().unwrap().selected.is_none());
+        h.get_by_label("Can be interrupted");
+    }
+
+    #[test]
+    fn on_a_narrow_window_the_edit_entries_are_icons_with_their_names() {
+        let mut a = demo_app(vc_config::DEMO_DEVICES);
+        a.log_in(Session::login(vc_api::Level::Admin));
+        let mut h = Harness::builder()
+            .with_size(egui::Vec2::new(900.0, 900.0))
+            .build_ui_state(|ui, app: &mut OperatorApp| app.show(ui), a);
+        settle(&mut h, all_closed);
+        open_behaviors(&mut h, "Chamber");
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        // Found by their words, still in one row, and Undo works.
+        let top = button(&h, "Control").rect().center().y;
+        for word in ["Undo", "Delete", "Move right", "Wrap", "Save"] {
+            let at = button(&h, word).rect().center().y;
+            assert!((at - top).abs() < 1.0, "{word} in the row");
+        }
+        let save = button(&h, "Save").rect();
+        assert!(save.right() <= 900.0, "Save is on screen");
+        h.get_by_label("Open roughing valve command idle").click();
+        steps(&mut h, 3);
+        button(&h, "Delete").click();
+        steps(&mut h, 3);
+        assert_eq!(root_kinds(&h).len(), 8);
+        button(&h, "Undo").click();
+        steps(&mut h, 3);
+        assert_eq!(root_kinds(&h).len(), 9);
     }
 
     #[test]
@@ -5395,8 +5636,7 @@ mod tests {
         steps(&mut h, 3);
         h.get_by_label("Sequence sequence idle").click();
         steps(&mut h, 3);
-        button(&h, "Add Wait").click();
-        steps(&mut h, 3);
+        from_menu(&mut h, "Leaf", "Wait");
         h.get_by_label("Wait 1 s wait idle");
         let field = || egui::Role::SpinButton;
         // Type `digits` one key at a time into the field, as a person does.
@@ -6234,10 +6474,12 @@ mod tests {
             is_disabled(&button(&h, "Save")),
             "as opened: nothing to save"
         );
-        // `steps` is in the palette of a behavior with step parameters.
+        // `steps` can be added to a behavior with step parameters.
         h.get_by_label("Recipe steps steps idle").click();
         steps(&mut h, 3);
-        button(&h, "Wrap in Steps");
+        button(&h, "Wrap").click();
+        steps(&mut h, 2);
+        assert!(!is_disabled(&button(&h, "Steps")));
     }
 
     // The Run tab in run mode (Goal 10 step 10.5).
@@ -6803,24 +7045,29 @@ mod tests {
             h.get_by_label("Can be interrupted").click();
             steps(&mut h, 3);
             assert_eq!(draft(&h).interruptible, Some(false));
-            // The on_abort goes, and comes back as a sequence that
-            // succeeds, selected.
-            button(&h, "Remove on_abort").click();
+            // The on_abort goes with its top node, and comes back as a
+            // sequence that succeeds, selected.
+            h.get_by_label("Come to rest wait idle").click();
+            steps(&mut h, 3);
+            button(&h, "Delete").click();
             steps(&mut h, 3);
             assert!(h.query_by_label("Come to rest wait idle").is_none());
+            assert!(draft(&h).on_abort.is_none());
             button(&h, "Add on_abort").click();
             steps(&mut h, 3);
             assert_eq!(draft(&h).on_abort.unwrap().kind, "sequence");
-            button(&h, "Delete on_abort");
-            // Neither a hold nor steps inside it.
-            assert!(h.query_by_label("Add Hold").is_none());
-            // The hold's on_hold is a node like another: put a wait in its
-            // place.
+            assert!(!is_disabled(&button(&h, "Delete")));
+            // Neither a hold nor steps inside it: listed, greyed.
+            button(&h, "Decorator").click();
+            steps(&mut h, 2);
+            assert!(is_disabled(&button(&h, "Hold")));
+            assert!(is_disabled(&button(&h, "Steps")));
+            h.key_press(egui::Key::Escape);
+            steps(&mut h, 2);
+            // The hold's on_hold is a node like another: wrap it.
             h.get_by_label("Ready success idle").click();
             steps(&mut h, 3);
-            h.get_by_label("Add as its last child");
-            button(&h, "Wrap in Sequence").click();
-            steps(&mut h, 3);
+            from_menu(&mut h, "Wrap", "Sequence");
             // With the new on_abort's, two sequences now.
             assert_eq!(h.query_all_by_label("Sequence sequence idle").count(), 2);
             let on_hold = draft(&h).root.on_hold.unwrap();
@@ -6829,8 +7076,7 @@ mod tests {
             // palette.
             h.get_by_label("Fails failure idle").click();
             steps(&mut h, 3);
-            button(&h, "Wrap in Hold").click();
-            steps(&mut h, 3);
+            from_menu(&mut h, "Wrap", "Hold");
             assert_eq!(draft(&h).root.child.unwrap().kind, "hold");
             button(&h, "Discard").click();
             steps(&mut h, 3);

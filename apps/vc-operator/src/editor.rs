@@ -76,7 +76,7 @@ pub fn kind_label(kind: &str) -> &'static str {
 }
 
 /// How many children a kind takes: `None` for any number. A `hold` takes
-/// its `child` and its `on_hold`, kept apart ([`has_room`]).
+/// its `child` and its `on_hold`, kept apart ([`places_in`]).
 fn room(kind: &str) -> Option<usize> {
     match kind {
         "sequence" | "selector" | "parallel" | "all" => None,
@@ -239,15 +239,6 @@ pub fn parent(path: &NodePath) -> Option<NodePath> {
     })
 }
 
-/// Whether node `parent` can take one more child.
-pub fn has_room(parent: &NodeDef) -> bool {
-    if parent.kind == "hold" {
-        return parent.child.is_none() || parent.on_hold.is_none();
-    }
-    let children = parent.children.as_ref().map_or(0, Vec::len);
-    room(&parent.kind).is_none_or(|max| children < max)
-}
-
 /// Why a structural edit was not made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
@@ -340,8 +331,7 @@ pub fn last_place(behavior: &BehaviorDef, parent: &NodePath) -> Result<Place, Re
 /// Every kind in `node` and under it may be in a tree at `place`: of the
 /// owner (`tool`), with or without step parameters (`steps`), and in a
 /// handler or not.
-#[cfg_attr(not(test), allow(dead_code))] // the insert points, step 14.6
-fn allowed(node: &NodeDef, place: &Place, tool: bool, steps: bool) -> bool {
+pub fn allowed(node: &NodeDef, place: &Place, tool: bool, steps: bool) -> bool {
     fn all(node: &NodeDef, ok: &dyn Fn(&str) -> bool) -> bool {
         ok(&node.kind) && parts(node).into_iter().all(|(_, p)| all(p, ok))
     }

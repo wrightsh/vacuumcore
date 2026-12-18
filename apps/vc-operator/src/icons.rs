@@ -537,7 +537,7 @@ pub fn paint_interlock_badge(painter: &Painter, hit: Rect, badge: Badge, size: f
     }
 }
 
-/// The ribbon's icons on the Run tab in edit mode (Goal 10, D113), drawn
+/// The ribbon's icons (Goal 10, D113; the Behaviors tab's, Goal 14), drawn
 /// in a square from shares of its own size, in the button's text colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RibbonIcon {
@@ -553,6 +553,18 @@ pub enum RibbonIcon {
     Preview,
     Discard,
     Save,
+    /// The Behaviors tab's Add menus: a node with children, a node with
+    /// one, a node with none.
+    Control,
+    Decorator,
+    Leaf,
+    Cut,
+    Copy,
+    Paste,
+    MoveLeft,
+    MoveRight,
+    Wrap,
+    Fit,
 }
 
 /// A point at shares `x`, `y` of `r`.
@@ -663,6 +675,76 @@ pub fn paint_ribbon_icon(
             line(share(r, 0.5, 0.65), share(r, 0.7, 0.45));
             line(share(r, 0.15, 0.88), share(r, 0.85, 0.88));
         }
+        RibbonIcon::Control => {
+            // A node over three.
+            frame(shares(r, 0.35, 0.08, 0.65, 0.3));
+            line(share(r, 0.5, 0.3), share(r, 0.5, 0.48));
+            line(share(r, 0.18, 0.48), share(r, 0.82, 0.48));
+            for x in [0.18, 0.5, 0.82] {
+                line(share(r, x, 0.48), share(r, x, 0.66));
+                painter.circle_stroke(share(r, x, 0.78), r.width() * DOT, stroke);
+            }
+        }
+        RibbonIcon::Decorator => {
+            // A node over one.
+            frame(shares(r, 0.3, 0.08, 0.7, 0.34));
+            line(share(r, 0.5, 0.34), share(r, 0.5, 0.58));
+            painter.circle_stroke(share(r, 0.5, 0.74), r.width() * BIG_DOT, stroke);
+        }
+        RibbonIcon::Leaf => {
+            // A node over none.
+            painter.circle_stroke(share(r, 0.5, 0.5), r.width() * LEAF, stroke);
+            painter.circle_filled(share(r, 0.5, 0.5), r.width() * DOT, color);
+        }
+        RibbonIcon::Cut => {
+            // Scissors: two rings and the blades crossing.
+            for x in [0.3, 0.7] {
+                painter.circle_stroke(share(r, x, 0.76), r.width() * DOT, stroke);
+            }
+            line(share(r, 0.36, 0.66), share(r, 0.72, 0.1));
+            line(share(r, 0.64, 0.66), share(r, 0.28, 0.1));
+        }
+        RibbonIcon::Copy => {
+            // A sheet over the edge of the one copied.
+            frame(shares(r, 0.32, 0.1, 0.9, 0.7));
+            line(share(r, 0.1, 0.3), share(r, 0.1, 0.9));
+            line(share(r, 0.1, 0.9), share(r, 0.68, 0.9));
+        }
+        RibbonIcon::Paste => {
+            // A clipboard.
+            frame(shares(r, 0.2, 0.18, 0.8, 0.92));
+            frame(shares(r, 0.38, 0.08, 0.62, 0.26));
+            for y in [0.48, 0.68] {
+                line(share(r, 0.34, y), share(r, 0.66, y));
+            }
+        }
+        RibbonIcon::MoveLeft | RibbonIcon::MoveRight => {
+            let (tip, tail, back) = if icon == RibbonIcon::MoveLeft {
+                (0.15, 0.85, 1.0)
+            } else {
+                (0.85, 0.15, -1.0)
+            };
+            line(share(r, tail, 0.5), share(r, tip, 0.5));
+            arrow(share(r, tip, 0.5), back);
+        }
+        RibbonIcon::Wrap => {
+            // A node inside a new one.
+            frame(shares(r, 0.1, 0.1, 0.9, 0.9));
+            painter.circle_stroke(share(r, 0.5, 0.5), r.width() * BIG_DOT, stroke);
+        }
+        RibbonIcon::Fit => {
+            // Four corners.
+            for (x, y, dx, dy) in [
+                (0.1, 0.1, 1.0, 1.0),
+                (0.9, 0.1, -1.0, 1.0),
+                (0.1, 0.9, 1.0, -1.0),
+                (0.9, 0.9, -1.0, -1.0),
+            ] {
+                let corner = share(r, x, y);
+                line(corner, corner + Vec2::X * dx * r.width() * CORNER);
+                line(corner, corner + Vec2::Y * dy * r.height() * CORNER);
+            }
+        }
     }
 }
 
@@ -675,3 +757,9 @@ const LINE: f32 = 1.5;
 const ARROW_HEAD: f32 = 0.15;
 /// A small circle's radius, as a share of the icon.
 const DOT: f32 = 0.12;
+/// A larger circle's, for one node.
+const BIG_DOT: f32 = 0.18;
+/// A leaf's ring.
+const LEAF: f32 = 0.32;
+/// A corner's arms, for Fit.
+const CORNER: f32 = 0.25;
