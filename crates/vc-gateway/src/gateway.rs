@@ -8,8 +8,8 @@ use vc_api::behavior::{
 use vc_api::local::ClientEnd;
 use vc_api::registry::{
     BEHAVIOR_DELETE, BEHAVIOR_SAVE, BEHAVIOR_START, INTERLOCK_OVERRIDE, INTERLOCK_RELEASE,
-    RECIPE_DELETE, RECIPE_SAVE, RUN_ABORT, RUN_DATA_EXPORT, RUN_RETRY, RUN_SCREEN_SAVE, RUN_START,
-    SETTINGS_SAVE,
+    LAYOUT_SAVE, RECIPE_DELETE, RECIPE_SAVE, RUN_ABORT, RUN_DATA_EXPORT, RUN_RETRY,
+    RUN_SCREEN_SAVE, RUN_START, SETTINGS_SAVE,
 };
 use vc_api::{
     Command, CommandId, CommandResult, DeviceCommand, DeviceId, InterlockAction, IoDescription,
@@ -26,7 +26,9 @@ use crate::recipes::check_recipe_name;
 use crate::ring_drain::{DrainThread, RingDrain, Taken};
 use crate::runs::Runs;
 use crate::settings::{SettingChange, SettingsFile};
-use crate::{Library, Place, Policy, RecipeLibrary, Recorder, RunScreenFile, Session, Tab};
+use crate::{
+    LayoutFile, Library, Place, Policy, RecipeLibrary, Recorder, RunScreenFile, Session, Tab,
+};
 
 /// Records kept in memory, oldest dropped first. The command log on disk
 /// (step 5.7) keeps everything.
@@ -302,6 +304,8 @@ pub struct Gateway {
     recipe_runs: Vec<Option<RecipeRun>>,
     /// The run screen as saved, when there is one here (Goal 10).
     run_screen: Option<RunScreenFile>,
+    /// The Manual tab's layout as saved, when there is one here (Goal 14).
+    layout: Option<LayoutFile>,
     policy: Policy,
     source: &'static str,
     cycle_rate_hz: f64,
@@ -399,6 +403,7 @@ impl Gateway {
             recipe_key: 0,
             recipe_runs: Vec::new(),
             run_screen: None,
+            layout: None,
             client,
             policy,
             source,
@@ -766,6 +771,118 @@ impl Gateway {
         self.run_screen.as_ref()
     }
 
+    /// Use `file` as the Manual tab's layout (Goal 14, D155).
+    pub fn set_layout(&mut self, file: LayoutFile) {
+        self.layout = Some(file);
+    }
+
+    /// The layout as saved, with where its file is.
+    pub fn layout(&self) -> Option<&LayoutFile> {
+        self.layout.as_ref()
+    }
+
+    /// Whether [`Gateway::save_layout`] would be let through the level
+    /// now, for the Manual tab's Edit.
+    pub fn check_layout_save(&self, session: &Session) -> Result<(), Denial> {
+        if self.layout.is_none() {
+            return Err(Denial::Unknown);
+        }
+        let needs = self.policy.required_at(LAYOUT_SAVE, Place::None);
+        if session.level() < needs {
+            return Err(Denial::Level(needs));
+        }
+        Ok(())
+    }
+
+    /// Check `def` and write it to `layout.json` (D154, D155); the Manual
+    /// tab draws it at once. Recorded and logged as `layout.save`. Nothing
+    /// reaches the cyclic task, so a behavior that is running keeps
+    /// running.
+    pub fn save_layout(
+        &mut self,
+        session: &Session,
+        tab: Option<Tab>,
+        def: vc_config::LayoutDef,
+    ) -> Result<(), EditError> {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        let result = self
+            .check_layout_save(session)
+            .map_err(EditError::Denied)
+            .and_then(|()| {
+                let file = self
+                    .layout
+                    .as_ref()
+                    .ok_or(EditError::Denied(Denial::Unknown))?;
+                match file.problems(&def).first() {
+                    Some(problem) => Err(EditError::Problem(problem.to_string())),
+                    None => Ok(()),
+                }
+            })
+            .and_then(|()| {
+                self.layout
+                    .as_mut()
+                    .ok_or(EditError::Denied(Denial::Unknown))?
+                    .write(def)
+                    .map_err(EditError::File)
+            });
+        self.record_tool_edit(
+            seq,
+            session,
+            tab,
+            LAYOUT_SAVE,
+            "the layout has a problem",
+            &result,
+        );
+        result
+    }
+
+    /// Record and log a save of a file of the tool's: `command`, refused
+    /// (`problem` says why when the file has one) or done, with the
+    /// problem's text or the file's error.
+    fn record_tool_edit(
+        &mut self,
+        seq: u32,
+        session: &Session,
+        tab: Option<Tab>,
+        command: CommandId,
+        problem: &'static str,
+        result: &Result<(), EditError>,
+    ) {
+        let record = Record {
+            seq,
+            time: SystemTime::now(),
+            user: session.user().to_owned(),
+            level: session.level(),
+            source: self.source,
+            tab,
+            target: "tool".to_owned(),
+            command: Some(command),
+            value: None,
+            result: match result {
+                Ok(()) => RecordResult::Done(Outcome {
+                    seq,
+                    cycle: self.snapshot.cycle,
+                    result: CommandResult::Applied,
+                }),
+                Err(EditError::Denied(denial)) => RecordResult::Denied(*denial),
+                Err(EditError::Problem(_)) => RecordResult::Denied(Denial::Refused(problem)),
+                Err(EditError::File(_)) => {
+                    RecordResult::Denied(Denial::Refused("the file could not be written"))
+                }
+            },
+            cause: None,
+            recipe: None,
+            changes: Vec::new(),
+            detail: match result {
+                Err(EditError::Problem(text) | EditError::File(text)) => Some(text.clone()),
+                _ => None,
+            },
+        };
+        self.push(record);
+        self.write_record(self.records.len() - 1);
+    }
+
     /// The objects of `screen` whose behavior, recipe, reading, or owner
     /// does not match the tool now (D107): drawn greyed with the reason,
     /// and the rest of the screen works. At most one per object.
@@ -1022,40 +1139,14 @@ impl Gateway {
                     .write(screen)
                     .map_err(EditError::File)
             });
-        let record = Record {
+        self.record_tool_edit(
             seq,
-            time: SystemTime::now(),
-            user: session.user().to_owned(),
-            level: session.level(),
-            source: self.source,
+            session,
             tab,
-            target: "tool".to_owned(),
-            command: Some(RUN_SCREEN_SAVE),
-            value: None,
-            result: match &result {
-                Ok(()) => RecordResult::Done(Outcome {
-                    seq,
-                    cycle: self.snapshot.cycle,
-                    result: CommandResult::Applied,
-                }),
-                Err(EditError::Denied(denial)) => RecordResult::Denied(*denial),
-                Err(EditError::Problem(_)) => {
-                    RecordResult::Denied(Denial::Refused("the run screen has a problem"))
-                }
-                Err(EditError::File(_)) => {
-                    RecordResult::Denied(Denial::Refused("the file could not be written"))
-                }
-            },
-            cause: None,
-            recipe: None,
-            changes: Vec::new(),
-            detail: match &result {
-                Err(EditError::Problem(text) | EditError::File(text)) => Some(text.clone()),
-                _ => None,
-            },
-        };
-        self.push(record);
-        self.write_record(self.records.len() - 1);
+            RUN_SCREEN_SAVE,
+            "the run screen has a problem",
+            &result,
+        );
         result
     }
 

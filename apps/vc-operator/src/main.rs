@@ -39,16 +39,15 @@ use anyhow::{Context, Result, anyhow};
 use std::sync::Arc;
 
 use vc_api::local;
-use vc_config::ResolvedLayout;
 use vc_gateway::{Gateway, Session};
-use vc_host::{Backend, BuiltInTool, COMMON_USAGE, CommonArgs, Tool};
+use vc_host::{Backend, BuiltInTool, COMMON_USAGE, CommonArgs};
 
 use crate::app::{Host, OperatorApp};
 
 /// Commands in flight between the application and the cyclic task.
 const COMMAND_CAPACITY: usize = 64;
 
-const USAGE: &str = "usage: vc-operator [options]\n\nOn the simulator, with no --config or --devices, runs the built-in demo tool.\n\n  --layout <file>       layout file, layout.json: how each system is drawn\n                        (default: a plain grid of icons). A layout.toml\n                        of 0.13: cargo xtask layout-json converts it\n  --theme <name>        start in this theme (by name) instead of the\n                        saved choice\n";
+const USAGE: &str = "usage: vc-operator [options]\n\nOn the simulator, with no --config or --devices, runs the built-in demo tool.\n\n  --layout <file>       layout file: how each system is drawn (default:\n                        layout.json beside the behaviors directory; with\n                        none, a plain grid). A layout.toml of 0.13:\n                        cargo xtask layout-json converts it\n  --theme <name>        start in this theme (by name) instead of the\n                        saved choice\n";
 
 fn usage() -> String {
     format!("{USAGE}{COMMON_USAGE}")
@@ -94,10 +93,16 @@ fn main() -> Result<()> {
     let behaviors = vc_host::load_behaviors(&args, &tool, demo_behaviors)?;
     // Before the cyclic thread starts: a bad value stops startup (D141).
     let system_settings = vc_host::settings(&args, &behaviors)?;
-    let layout = load_layout(&args, &tool, uses_demo)?;
-    for warning in &layout.warnings {
-        eprintln!("warning: {warning}");
-    }
+    // `--layout`, or `layout.json` beside the behaviors; the demo's own
+    // until one is saved (Goal 14). A problem stops startup.
+    let given = args
+        .extra("--layout")
+        .cloned()
+        .flatten()
+        .map(std::path::PathBuf::from);
+    let built_in_layout =
+        uses_demo.then_some(("demo-tool layout (built in)", vc_config::DEMO_LAYOUT));
+    let layout = vc_host::layout(&args, given.as_deref(), &tool.devices, built_in_layout)?;
     let (backend, backend_label) = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
     let config = vc_host::runner_config(&args, &tool.bus);
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
@@ -144,6 +149,7 @@ fn main() -> Result<()> {
     // The demo's own run screen until one is saved (Goal 10).
     let built_in_screen = uses_demo.then_some(vc_config::DEMO_RUN_SCREEN);
     gateway.set_run_screen(vc_host::run_screen(&args, built_in_screen)?);
+    gateway.set_layout(layout);
     // Nobody is logged in at the start: the station is at Viewer (D60).
     let session = Session::nobody();
     let users = Arc::new(vc_host::users(&args)?);
@@ -155,7 +161,6 @@ fn main() -> Result<()> {
             tool_name: tool.name,
             backend_label,
             cycle_rate_hz,
-            layout,
             users,
             recipes_flag,
             default_recipes,
@@ -189,20 +194,4 @@ fn main() -> Result<()> {
     )
     .map_err(|e| anyhow!("application failed: {e}"));
     signal_exit.finish(result)
-}
-
-/// The `--layout` file, the demo tool's own, or a plain grid.
-fn load_layout(args: &CommonArgs, tool: &Tool, uses_demo: bool) -> Result<ResolvedLayout> {
-    if let Some(Some(path)) = args.extra("--layout") {
-        let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
-        return Ok(vc_config::resolve_layout(path, &text, &tool.devices)?);
-    }
-    if uses_demo {
-        return Ok(vc_config::resolve_layout(
-            "demo-tool layout (built in)",
-            vc_config::DEMO_LAYOUT,
-            &tool.devices,
-        )?);
-    }
-    Ok(ResolvedLayout::plain(&tool.devices))
 }

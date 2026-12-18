@@ -102,6 +102,35 @@ pub fn run_screen(args: &CommonArgs, built_in: Option<&str>) -> Result<vc_gatewa
     Ok(file)
 }
 
+/// The layout file (Goal 14, D155): `given` (`--layout`), or
+/// `layout.json` beside the behaviors directory, so
+/// `/var/lib/vacuumcore/layout.json` on the real bus. It need not exist.
+pub fn layout_path(args: &CommonArgs, given: Option<&Path>) -> Result<PathBuf> {
+    if let Some(file) = given {
+        return Ok(file.to_path_buf());
+    }
+    let dir = behaviors_dir(args)?;
+    Ok(dir
+        .parent()
+        .map_or_else(|| PathBuf::from("layout.json"), |p| p.join("layout.json")))
+}
+
+/// The layout as saved, or `built_in` (its name and text) until a file
+/// exists, or a plain grid. A file with a problem stops startup, naming
+/// the file and every problem; a device it leaves out is a warning.
+pub fn layout(
+    args: &CommonArgs,
+    given: Option<&Path>,
+    devices: &vc_config::ResolvedDevices,
+    built_in: Option<(&str, &str)>,
+) -> Result<vc_gateway::LayoutFile> {
+    let file = vc_gateway::LayoutFile::load(layout_path(args, given)?, built_in, devices)?;
+    for warning in &file.layout().warnings {
+        eprintln!("warning: {warning}");
+    }
+    Ok(file)
+}
+
 /// The settings file (Goal 13, D141): `settings.json` beside the
 /// behaviors directory, so `/var/lib/vacuumcore/settings.json` on the
 /// real bus. It need not exist.

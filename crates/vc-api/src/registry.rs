@@ -350,6 +350,9 @@ static SPECS: &[CommandSpec] = &[
     entry("run.abort", "Abort", Target::Behavior, None, L::Operator),
     entry("run.retry", "Retry", Target::Behavior, None, L::Operator),
     entry("run_screen.save", "Save", Target::Tool, None, L::Admin),
+    // The Manual tab's layout (Goal 14, D154): saved at Admin, like the
+    // run screen.
+    entry("layout.save", "Save", Target::Tool, None, L::Admin),
     // Process data (Goal 12, D140): looking at runs is everyone's (D61);
     // writing one out as CSV is Operator's.
     entry("run_data.export", "Export", Target::Tool, None, L::Operator),
@@ -413,6 +416,9 @@ pub const RENAMED: [(&str, &[&str]); 2] = [
 /// `run_screen.save`. It never reaches the command queue: the gateway
 /// checks the screen and writes `run.json`.
 pub const RUN_SCREEN_SAVE: CommandId = CommandId("run_screen.save");
+/// `layout.save` (Goal 14, D154). It never reaches the command queue:
+/// the gateway checks the layout and writes `layout.json`.
+pub const LAYOUT_SAVE: CommandId = CommandId("layout.save");
 /// `run_data.export` (Goal 12, D140). It never reaches the command
 /// queue: the gateway writes a run's CSV and JSON files.
 pub const RUN_DATA_EXPORT: CommandId = CommandId("run_data.export");
@@ -568,8 +574,13 @@ mod tests {
             let kind = s.id.kind().expect("kind.verb");
             assert!(!s.id.verb().unwrap_or("").is_empty(), "{}", s.id);
             match s.target {
-                // Saving the run screen (Goal 10), exporting a run (Goal 12).
-                Target::Tool => assert!(["run_screen", "run_data"].contains(&kind), "{}", s.id),
+                // Saving the run screen (Goal 10), exporting a run (Goal 12),
+                // saving the layout (Goal 14).
+                Target::Tool => assert!(
+                    ["run_screen", "run_data", "layout"].contains(&kind),
+                    "{}",
+                    s.id
+                ),
                 Target::Signal(_) => assert_eq!(kind, "io"),
                 Target::Device(k) => assert_eq!(Some(kind), CommandSpec::kind_name(k)),
                 Target::Interlock => assert_eq!(kind, "interlock"),
