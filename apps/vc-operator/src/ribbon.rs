@@ -46,6 +46,58 @@ pub(crate) fn entry(
     shown.response.on_disabled_hover_text(why)
 }
 
+/// An entry drawn as its icon alone, where the whole row would not fit
+/// with words (D161): the word is still its accessible name, and shows
+/// on hover.
+pub(crate) fn icon_entry(
+    ui: &mut Ui,
+    theme: &Theme,
+    icon: RibbonIcon,
+    word: &str,
+    enabled: bool,
+    why: &str,
+) -> egui::Response {
+    let salt = egui::IdSalt::new(("ribbon icon", word));
+    let button = Button::new(egui::Atom::custom(salt, Vec2::splat(theme.size.icon)));
+    let shown = ui.add_enabled_ui(enabled, |ui| button.atom_ui(ui)).inner;
+    let color = if enabled {
+        theme.color.control.text
+    } else {
+        theme.color.text.disabled
+    };
+    if let Some(r) = shown.rect(salt) {
+        crate::icons::paint_ribbon_icon(ui.painter(), r, icon, color, theme);
+    }
+    let response = shown.response;
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, word));
+    if enabled {
+        response.on_hover_text(word)
+    } else {
+        response.on_disabled_hover_text(format!("{word}: {why}"))
+    }
+}
+
+/// An entry that opens a menu of `content`: an icon and a word, or the
+/// icon alone with `short`. Greyed with `why`, it opens nothing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn menu(
+    ui: &mut Ui,
+    theme: &Theme,
+    icon: RibbonIcon,
+    word: &str,
+    short: bool,
+    enabled: bool,
+    why: &str,
+    content: impl FnOnce(&mut Ui),
+) {
+    let response = if short {
+        icon_entry(ui, theme, icon, word, enabled, why)
+    } else {
+        entry(ui, theme, icon, word, false, enabled, why, false)
+    };
+    egui::Popup::menu(&response).show(content);
+}
+
 /// The width one entry with `word` takes in the row, for deciding whether
 /// a group fits before drawing it.
 pub(crate) fn entry_width(ui: &Ui, theme: &Theme, word: &str) -> f32 {

@@ -6,17 +6,13 @@
 
 use eframe::egui::{self, Checkbox, ComboBox, DragValue, RichText, TextEdit, Ui};
 use vc_api::{DeviceCommand, DeviceKind, Direction, IoDescription, SignalKind};
-use vc_config::{
-    BehaviorDef, CommandDef, ConditionDef, DefaultDef, NodeDef, NodePath, Number, PathStep,
-};
+use vc_config::{BehaviorDef, CommandDef, ConditionDef, DefaultDef, NodeDef, NodePath, Number};
 use vc_theme::Theme;
 
 mod result_fields;
 
 use crate::editor::{
-    self, Content, Draft, WRAPPERS, add_child, has_room, in_handler, kind_label, kinds_for,
-    move_to, new_node, new_on_abort, node_at, node_at_mut, parent, remove, shift, state_users,
-    wrap,
+    self, Content, Draft, in_handler, kind_label, move_to, new_on_abort, node_at_mut, state_users,
 };
 
 /// What can be picked, for one owner.
@@ -198,28 +194,26 @@ pub struct Others<'a> {
 /// that owner.
 pub type Clipboard = Option<(String, NodeDef)>;
 
-/// The draft's panel. Returns nothing: every change is made on the draft.
-#[allow(clippy::too_many_arguments)]
+/// The draft's panel. It shows one thing (D153): the selected node's
+/// kind and fields; or with nothing selected the behavior's own fields
+/// and the owner's states. Every structural edit is on the ribbon
+/// ([`crate::behavior_ribbon`]). Returns nothing: every change is made on
+/// the draft.
 pub fn show(
     ui: &mut Ui,
     theme: &Theme,
     draft: &mut Draft,
     choices: &Choices,
     others: &Others<'_>,
-    clipboard: &mut Clipboard,
     state_text: &mut String,
     state_picked: &mut Option<String>,
 ) {
-    states(ui, theme, draft, others, state_text, state_picked);
-    ui.separator();
-    behavior_fields(ui, theme, draft, choices);
-    ui.separator();
     if let Some(path) = draft.selected_path() {
-        structure(ui, theme, draft, choices, &path, clipboard);
-        ui.separator();
         node_fields(ui, theme, draft, choices, &path);
     } else {
-        ui.label(RichText::new("Click a node to edit it.").color(theme.color.text.secondary));
+        behavior_fields(ui, theme, draft, choices);
+        ui.separator();
+        states(ui, theme, draft, others, state_text, state_picked);
     }
 }
 
@@ -335,26 +329,17 @@ fn behavior_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choi
             c.behavior.interruptible = (!can).then_some(false);
         }
     });
-    // Its own `on_abort`, drawn under the root tree (Goal 11).
-    let has = draft.content().behavior.on_abort.is_some();
-    let label = if has {
-        "Remove on_abort"
-    } else {
-        "Add on_abort"
-    };
-    if ui
-        .button(label)
+    // Its own `on_abort`, drawn under the root tree (Goal 11). Delete on
+    // its top node takes it away.
+    if draft.content().behavior.on_abort.is_some() {
+        ui.weak("Its on_abort is drawn under the tree. Delete its top node to remove it.");
+    } else if ui
+        .button("Add on_abort")
         .on_hover_text("What it does to come to rest when it is aborted or fails")
         .clicked()
     {
-        draft.edit(|c| {
-            c.behavior.on_abort = if has { None } else { Some(new_on_abort()) };
-        });
-        if has {
-            draft.selected = None;
-        } else {
-            draft.select_path(&vc_config::NodePath::on_abort());
-        }
+        draft.edit(|c| c.behavior.on_abort = Some(new_on_abort()));
+        draft.select_path(&vc_config::NodePath::on_abort());
     }
     shape(ui, &draft.content().behavior);
     if !choices.tool {
@@ -708,131 +693,11 @@ fn window_field(ui: &mut Ui, window: &mut Option<String>) {
     }
 }
 
-/// The palette and the structural edits on the selected node.
-fn structure(
-    ui: &mut Ui,
-    theme: &Theme,
-    draft: &mut Draft,
-    choices: &Choices,
-    path: &NodePath,
-    clipboard: &mut Clipboard,
-) {
-    let Some(node) = node_at(&draft.content().behavior, path).cloned() else {
-        return;
-    };
-    let states = draft.content().states.clone();
-    // A `steps` node, only where the recipe has step parameters.
-    let steps = draft
-        .content()
-        .behavior
-        .recipe
-        .as_ref()
-        .is_some_and(|s| !s.step.is_empty());
-    let room = has_room(&node);
-    // The root tree's root stays; the on_abort's root can go.
-    let root = path.steps.is_empty() && !path.on_abort;
-    let top = path.steps.is_empty();
-    let handler = in_handler(path);
-    let heading = match (node.kind.as_str(), node.child.is_none()) {
-        ("hold", true) => "Add as its child",
-        ("hold", false) => "Add as its on_hold",
-        _ => "Add as its last child",
-    };
-    ui.label(RichText::new(heading).strong());
-    ui.horizontal_wrapped(|ui| {
-        for kind in kinds_for(choices.tool, steps, handler) {
-            let label = format!("Add {}", kind_label(kind));
-            if ui.add_enabled(room, egui::Button::new(label)).clicked() {
-                let mut child = new_node(kind, &states);
-                fill_defaults(&mut child, choices);
-                if let Ok(at) = draft.edit(|c| add_child(&mut c.behavior, path, child)) {
-                    draft.select_path(&at);
-                }
-            }
-        }
-    });
-    ui.label(RichText::new("Wrap it in").strong());
-    ui.horizontal_wrapped(|ui| {
-        let wrappers = WRAPPERS
-            .into_iter()
-            .filter(|k| (*k != "steps" || steps) && !(handler && ["steps", "hold"].contains(k)));
-        for kind in wrappers {
-            let label = format!("Wrap in {}", kind_label(kind));
-            if ui.button(label).clicked() {
-                let _ = draft.edit(|c| wrap(&mut c.behavior, path, kind, &states));
-                draft.select_path(path);
-            }
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        // Only among `children`: a hold's child and on_hold keep their
-        // places.
-        let place = match path.steps.last() {
-            Some(PathStep::Child(n)) => Some(*n),
-            _ => None,
-        };
-        let first = place.is_none_or(|n| n == 0);
-        let siblings = parent(path)
-            .and_then(|up| node_at(&draft.content().behavior, &up))
-            .and_then(|p| p.children.as_ref())
-            .map_or(0, Vec::len);
-        let last = place.is_none_or(|n| n + 1 >= siblings);
-        for (label, by, enabled) in [
-            ("Move left", -1, !root && !first),
-            ("Move right", 1, !root && !last),
-        ] {
-            if ui.add_enabled(enabled, egui::Button::new(label)).clicked()
-                && let Ok(at) = draft.edit(|c| shift(&mut c.behavior, path, by))
-            {
-                draft.select_path(&at);
-            }
-        }
-        let label = if top && path.on_abort {
-            "Delete on_abort"
-        } else {
-            "Delete node"
-        };
-        let delete = ui
-            .add_enabled(!root, egui::Button::new(label))
-            .on_disabled_hover_text("A behavior keeps its root; wrap or replace its children");
-        if delete.clicked() && draft.edit(|c| remove(&mut c.behavior, path)).is_ok() {
-            draft.selected = None;
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(!top, egui::Button::new("Cut")).clicked()
-            && let Ok(cut) = draft.edit(|c| remove(&mut c.behavior, path))
-        {
-            *clipboard = Some((draft.owner_name.clone(), cut));
-            draft.selected = None;
-        }
-        if ui.button("Copy").clicked() {
-            *clipboard = Some((draft.owner_name.clone(), node.clone()));
-        }
-        let pasteable = clipboard
-            .as_ref()
-            .filter(|(owner, _)| *owner == draft.owner_name)
-            .map(|(_, n)| n.clone());
-        let paste = ui
-            .add_enabled(room && pasteable.is_some(), egui::Button::new("Paste"))
-            .on_disabled_hover_text(
-                "Paste puts what was cut or copied in this owner under a node with room",
-            );
-        if paste.clicked()
-            && let Some(n) = pasteable
-            && let Ok(at) = draft.edit(|c| add_child(&mut c.behavior, path, n))
-        {
-            draft.select_path(&at);
-        }
-    });
-    let _ = theme;
-}
-
 /// A new node names what exists, where the palette can tell, so it can
 /// be saved as it is: a `run` its first system behavior, a `command` the
 /// first device that takes one, a `check` or `wait_until` a first
 /// condition.
-fn fill_defaults(node: &mut NodeDef, choices: &Choices) {
+pub(crate) fn fill_defaults(node: &mut NodeDef, choices: &Choices) {
     match node.kind.as_str() {
         "run" => {
             if let Some((system, _, behaviors)) = choices.systems.iter().find(|s| !s.2.is_empty()) {

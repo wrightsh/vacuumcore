@@ -22,6 +22,7 @@ use vc_device::BusTime;
 use vc_gateway::{Denial, DraftProblem, Edit, EditError, Gateway, Session};
 use vc_theme::Theme;
 
+use crate::behavior_ribbon;
 use crate::edit_panel::{self, Choices, Clipboard, Others};
 use crate::editor::{self, Draft, KINDS, new_behavior, unique_name};
 use crate::setting_decls::{self, SettingDecls};
@@ -85,6 +86,9 @@ pub struct Behaviors {
     draft: Option<Draft>,
     /// Its view: a draft is drawn in a view of its own.
     draft_view: View,
+    /// A field had the keyboard at the end of the last frame: Esc that
+    /// leaves a field does not also clear the selection.
+    field_had_keys: bool,
     /// The draft's last check, and the change it was made for.
     checked: Option<(u64, Result<(), DraftProblem>)>,
     /// A node being dragged onto another, by its place in the draft.
@@ -202,6 +206,7 @@ impl Behaviors {
         if let Some(confirmed) = self.confirm_window(ui.ctx(), theme) {
             asked = Some(confirmed);
         }
+        self.field_had_keys = ui.ctx().egui_wants_keyboard_input();
         if let Some(decls) = self.decls.as_mut() {
             let failed = match &self.message {
                 Some(Err(e)) => Some(e.as_str()),
@@ -513,22 +518,19 @@ impl Behaviors {
         self.checked.as_ref().and_then(|(_, r)| r.clone().err())
     }
 
-    /// The draft's states, its own fields, and the selected node's.
+    /// The draft's panel: the selected node, or the behavior's own and
+    /// the states (D153). A problem is shown with the node it is on, or
+    /// with the behavior's own when it is on no node of the draft.
     fn draft_panel(&mut self, ui: &mut Ui, gateway: &Gateway, theme: &Theme) {
         let problem = self.problem(gateway);
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
-        let description = gateway.description();
         let saved = gateway
             .library()
             .map(|l| l.behaviors().clone())
             .unwrap_or_default();
-        let choices = Choices::new(description, draft.owner).with_settings(
-            saved
-                .owner(&draft.owner_name)
-                .map_or(&[][..], |o| o.settings.as_slice()),
-        );
+        let choices = draft_choices(gateway, draft);
         let own: Vec<BehaviorDef> = saved
             .owner(&draft.owner_name)
             .map(|o| {
@@ -544,8 +546,11 @@ impl Behaviors {
             .map(|o| o.behaviors.iter().map(|b| b.def.clone()).collect())
             .unwrap_or_default();
         if let Some(problem) = &problem {
-            ui.label(RichText::new(&problem.text).color(theme.color.error.text));
-            ui.add_space(theme.space.s);
+            let on = problem_node(draft, problem);
+            if on == draft.selected_path() {
+                ui.label(RichText::new(&problem.text).color(theme.color.error.text));
+                ui.add_space(theme.space.s);
+            }
         }
         edit_panel::show(
             ui,
@@ -556,10 +561,71 @@ impl Behaviors {
                 owner: &own,
                 tool: &tool,
             },
-            &mut self.clipboard,
             &mut self.state_text,
             &mut self.state_picked,
         );
+    }
+
+    /// The ribbon is drawn: a draft is open.
+    pub fn ribbon_shown(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    /// The draft's ribbon across the tab (D153), and its keys.
+    pub fn ribbon(
+        &mut self,
+        ui: &mut Ui,
+        gateway: &Gateway,
+        session: &Session,
+        theme: &Theme,
+    ) -> Option<Asked> {
+        let problem = self.problem(gateway);
+        let draft = self.draft.as_mut()?;
+        let choices = draft_choices(gateway, draft);
+        if self.confirm.is_none() && !self.field_had_keys {
+            behavior_ribbon::keys(ui, draft, &choices, &mut self.clipboard);
+        }
+        let name = draft.content().behavior.name.clone();
+        let check = gateway.check_edit(session, &draft.owner_name, &name, BEHAVIOR_SAVE);
+        let why = match (&problem, &check, draft.changed()) {
+            (Some(p), _, _) => Some(p.text.clone()),
+            (_, Err(d), _) => Some(d.to_string()),
+            (_, _, false) => Some("Nothing has changed".to_owned()),
+            _ => None,
+        };
+        let problems: Vec<String> = problem.iter().map(|p| p.text.clone()).collect();
+        let pressed = behavior_ribbon::show(
+            ui,
+            theme,
+            draft,
+            &choices,
+            &mut self.clipboard,
+            &problems,
+            why.as_deref(),
+        );
+        let mut asked = None;
+        if pressed.save {
+            let content = draft.content().clone();
+            asked = Some(Asked::Edit {
+                owner: draft.owner_name.clone(),
+                edit: Edit::Save {
+                    states: content.states,
+                    behavior: Box::new(content.behavior),
+                },
+            });
+        }
+        if pressed.view {
+            self.draft_view.fit = true;
+        }
+        if pressed.discard {
+            if draft.changed() {
+                self.confirm = Some(Confirm::Discard);
+            } else {
+                self.draft = None;
+                self.checked = None;
+            }
+        }
+        asked
     }
 
     /// The question before Discard, Delete, or Rename; what it asks for
@@ -666,7 +732,7 @@ impl Behaviors {
         self.subtabs(ui, description, snapshot, theme);
         ui.add_space(theme.space.s);
         if self.draft.is_some() {
-            return self.draft_canvas(ui, gateway, session, theme);
+            return self.draft_canvas(ui, gateway, theme);
         }
         let owner = description.owners.get(self.owner)?;
         let status = snapshot.owners.get(self.owner).copied().unwrap_or_default();
@@ -790,74 +856,13 @@ impl Behaviors {
         asked
     }
 
-    /// The draft's header and tree.
-    fn draft_canvas(
-        &mut self,
-        ui: &mut Ui,
-        gateway: &Gateway,
-        session: &Session,
-        theme: &Theme,
-    ) -> Option<Asked> {
+    /// The draft's name and tree; its actions are on the ribbon.
+    fn draft_canvas(&mut self, ui: &mut Ui, gateway: &Gateway, theme: &Theme) -> Option<Asked> {
         let problem = self.problem(gateway);
         let draft = self.draft.as_mut()?;
         let name = draft.content().behavior.name.clone();
-        let mut asked = None;
-        let mut discard = false;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Editing {name}")).strong());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Fit").clicked() {
-                    self.draft_view.fit = true;
-                }
-                if ui
-                    .add_enabled(draft.can_redo(), Button::new("Redo"))
-                    .clicked()
-                {
-                    draft.redo();
-                }
-                if ui
-                    .add_enabled(draft.can_undo(), Button::new("Undo"))
-                    .clicked()
-                {
-                    draft.undo();
-                }
-                if ui.button("Discard").clicked() {
-                    discard = true;
-                }
-                let check = gateway.check_edit(session, &draft.owner_name, &name, BEHAVIOR_SAVE);
-                let why = match (&problem, &check, draft.changed()) {
-                    (Some(p), _, _) => Some(p.text.clone()),
-                    (_, Err(d), _) => Some(d.to_string()),
-                    (_, _, false) => Some("Nothing has changed".to_owned()),
-                    _ => None,
-                };
-                if ui
-                    .add_enabled(why.is_none(), Button::new("Save"))
-                    .on_disabled_hover_text(why.unwrap_or_default())
-                    .clicked()
-                {
-                    let content = draft.content().clone();
-                    asked = Some(Asked::Edit {
-                        owner: draft.owner_name.clone(),
-                        edit: Edit::Save {
-                            states: content.states,
-                            behavior: Box::new(content.behavior),
-                        },
-                    });
-                }
-            });
-        });
-        if discard {
-            if draft.changed() {
-                self.confirm = Some(Confirm::Discard);
-            } else {
-                self.draft = None;
-                self.checked = None;
-            }
-            return asked;
-        }
+        ui.label(RichText::new(format!("Editing {name}")).strong());
         ui.add_space(theme.space.s);
-        let draft = self.draft.as_mut()?;
         let nodes = draft_nodes(draft, problem.as_ref());
         let label = format!("{name} draft");
         let out = draw_tree(
@@ -875,7 +880,7 @@ impl Behaviors {
         if let Some((from, to)) = out.dropped {
             edit_panel::drop_onto(draft, from, to);
         }
-        asked
+        None
     }
 
     /// The owners' subtabs, each with a mark while it runs a behavior and
@@ -1311,16 +1316,32 @@ fn saved_nodes(
 }
 
 /// A draft's boxes, as written, with its problem on its node.
+/// What the draft's owner can pick, with its settings as saved.
+fn draft_choices(gateway: &Gateway, draft: &Draft) -> Choices {
+    let settings = gateway.library().and_then(|l| {
+        l.behaviors()
+            .owner(&draft.owner_name)
+            .map(|o| o.settings.clone())
+    });
+    Choices::new(gateway.description(), draft.owner)
+        .with_settings(settings.as_deref().unwrap_or(&[]))
+}
+
+/// The node of the draft `problem` is on, if it is on one.
+fn problem_node(draft: &Draft, problem: &DraftProblem) -> Option<vc_config::NodePath> {
+    let at = problem.at.as_ref()?;
+    let ours = problem.owner.as_deref() == Some(draft.owner_name.as_str())
+        && at.behavior.as_deref() == Some(draft.content().behavior.name.as_str());
+    at.node.clone().filter(|_| ours)
+}
+
 fn draft_nodes(draft: &Draft, problem: Option<&DraftProblem>) -> Vec<DrawNode> {
     let behavior = &draft.content().behavior;
     let paths = editor::paths(behavior);
     let on = problem.and_then(|p| {
-        let at = p.at.as_ref()?;
-        let ours = p.owner.as_deref() == Some(draft.owner_name.as_str())
-            && at.behavior.as_deref() == Some(behavior.name.as_str());
-        let path = at.node.as_ref().filter(|_| ours)?;
-        let n = paths.iter().position(|p| p == path)?;
-        Some((n, at.to_string()))
+        let path = problem_node(draft, p)?;
+        let n = paths.iter().position(|q| *q == path)?;
+        Some((n, p.at.as_ref()?.to_string()))
     });
     paths
         .iter()

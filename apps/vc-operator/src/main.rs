@@ -9,6 +9,7 @@
 mod alarms;
 mod app;
 mod asked;
+mod behavior_ribbon;
 mod behaviors;
 mod canvas;
 mod chart;

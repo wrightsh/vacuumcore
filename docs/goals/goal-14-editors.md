@@ -1,6 +1,6 @@
 # Goal 14 — Editors
 
-Status: current; steps 14.1 to 14.4 done, 14.5 next. Written 2026-12-16 (D151 to D156)
+Status: current; steps 14.1 to 14.5 done, 14.6 next. Written 2026-12-16 (D151 to D156)
 from the user's description of the goal and one
 round of options in conversation the same day. The table under
 "Settled so far" says which choices are the user's and which are
@@ -431,9 +431,22 @@ Device, Rotate.
   before. Tests with no screen: each place, a system and a tool tree,
   an `on_abort` and a `hold`, never into itself, the default place,
   and undo.
-- [ ] **14.5 The Behaviors tab's ribbon:** the three groups, the keys,
+- [x] **14.5 The Behaviors tab's ribbon:** the three groups, the keys,
   the panel showing one thing; the icons.
   *Check:* the screen tests.
+  *Done (2026-12-17):* `behavior_ribbon.rs`: each action once, for its
+  entry and its key, with the reason it is greyed. Add is the Control,
+  Decorator, and Leaf menus (Command in a system's, Run in the tool's);
+  Edit is Undo, Redo, Cut, Copy, Paste, Delete, Move left, Move right,
+  and the Wrap menu; Draft has Fit. The keys of D153, but Enter, which
+  comes with arming; none while a field has the keyboard or a menu is
+  open. Ctrl+X and C also put the node on the system's clipboard as
+  JSON, so the window passes Ctrl+V on. The panel shows the selected
+  node, or the behavior's own and the states; "Add on_abort" stays
+  there, and Delete on its top node removes it. Where the row does not
+  fit, the Edit entries are icons alone (D161). New ribbon icons for
+  the Behaviors tab; the layout editor's come with step 14.9. Until
+  step 14.6 a kind and Paste go at the selected node's last place.
 - [ ] **14.6 Insert points:** arming, the marks, Enter, dragging,
   Paste; the tokens.
   *Check:* the screen tests; the user builds `chamber.vent` from an
@@ -548,6 +561,7 @@ document's, accepted by the user the same day without change.
 | 15 | What replaces the comments | An optional `note` on a place and a shape; the file's order kept | Proposed | D155 |
 | 16 | Where the layout file is | `--layout`, or beside the behaviors directory, until Goal 15 | Proposed | D155 |
 | 17 | The Run tab's buttons | In the accent colour; greyed ones plain; revisited later | Chose, 2026-12-17 | D160 |
+| 18 | A Behaviors ribbon too wide for its window | The Edit entries as icons alone, each named by its word | Chose, 2026-12-17 | D161 |
 
 ## Risks
 
