@@ -43,7 +43,7 @@ use std::sync::Arc;
 
 use vc_api::local;
 use vc_gateway::{Gateway, Session};
-use vc_host::{Backend, BuiltInTool, COMMON_USAGE, CommonArgs, Homes, Locations, Start};
+use vc_host::{COMMON_USAGE, CommonArgs, Homes, Locations, Start};
 
 use crate::app::{Host, OperatorApp};
 
@@ -76,14 +76,11 @@ fn main() -> Result<()> {
     let saved = settings::default_path()
         .map(|p| settings::Settings::load(&p))
         .unwrap_or_default();
-    // The demo tool exists only on the simulator. On the real bus the
-    // default stays the bench and its valve.
+    // `--tool`, or the demo tool on the simulator (D157). With no tool on
+    // the real bus the default stays the bench and its valve, as in 0.13.
+    let chosen = vc_host::choose_tool(&args, true)?;
     let start = Start {
-        built_in: (args.backend == Backend::Sim).then_some(BuiltInTool {
-            name: "demo-tool",
-            bus: vc_config::DEMO_BUS,
-            devices: vc_config::DEMO_DEVICES,
-        }),
+        tool: chosen.as_ref(),
         default_devices: Some((
             "tools/bench/devices.toml (built in)",
             vc_config::BENCH_DEVICES,
@@ -98,22 +95,15 @@ fn main() -> Result<()> {
     }
     let requested_theme = args.extra("--theme").and_then(|v| v.clone());
 
-    let uses_demo = locations.built_in.is_some();
-    let tool = vc_host::load_tool(&args, &locations)?;
-    // A bad behavior file stops startup, like a bad device file.
-    let demo_behaviors: &[(&str, &str)] = if uses_demo {
-        &vc_config::DEMO_BEHAVIORS
-    } else {
-        &[]
-    };
-    let behaviors = vc_host::load_behaviors(&locations, &tool, demo_behaviors)?;
+    let tool = vc_host::load_tool(&locations)?;
+    // The station's file for an owner, or the tool folder's. A bad
+    // behavior file stops startup, like a bad device file.
+    let behaviors = vc_host::load_behaviors(&locations, &tool)?;
     // Before the cyclic thread starts: a bad value stops startup (D141).
     let system_settings = vc_host::settings(&locations, &behaviors)?;
-    // The demo's own layout until one is saved (Goal 14). A problem stops
-    // startup.
-    let built_in_layout =
-        uses_demo.then_some(("demo-tool layout (built in)", vc_config::DEMO_LAYOUT));
-    let layout = vc_host::layout(&locations, &tool.devices, built_in_layout)?;
+    // The tool folder's layout until one is saved (Goal 14). A problem
+    // stops startup.
+    let layout = vc_host::layout(&locations, &tool.devices)?;
     let (backend, backend_label) = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
     let config = vc_host::runner_config(&args, &tool.bus);
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
@@ -136,17 +126,12 @@ fn main() -> Result<()> {
     gateway.set_settings(system_settings);
     let recipes_flag = locations.recipes.from == vc_host::Source::Flag("--recipes");
     let default_recipes = Some(locations.recipes_default.clone());
-    // The demo's own recipes, the first time.
-    if uses_demo
-        && let Some(note) =
-            vc_host::seed_recipes(locations.recipes_dir(), &vc_config::DEMO_RECIPES)?
-    {
-        eprintln!("note: {note}");
-    }
+    // The tool folder's recipes into an empty recipe folder, the first
+    // time.
+    vc_host::seed_tool_recipes(&locations)?;
     gateway.set_recipes(vc_host::recipes(&locations, &behaviors)?);
-    // The demo's own run screen until one is saved (Goal 10).
-    let built_in_screen = uses_demo.then_some(vc_config::DEMO_RUN_SCREEN);
-    gateway.set_run_screen(vc_host::run_screen(&locations, built_in_screen)?);
+    // The tool folder's run screen until one is saved (Goal 10).
+    gateway.set_run_screen(vc_host::run_screen(&locations)?);
     gateway.set_layout(layout);
     // Nobody is logged in at the start: the station is at Viewer (D60).
     let session = Session::nobody();
@@ -167,9 +152,13 @@ fn main() -> Result<()> {
         requested_theme.as_deref(),
     );
 
+    let title = match &locations.tool {
+        Some(t) => format!("VacuumCore — {}", t.folder.def.title),
+        None => "VacuumCore".to_owned(),
+    };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("VacuumCore")
+            .with_title(title)
             .with_inner_size([1100.0, 760.0]),
         ..Default::default()
     };

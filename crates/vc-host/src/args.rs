@@ -5,6 +5,12 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 
 pub const COMMON_USAGE: &str = "\
+  --tool <name|folder>  the tool: a built-in tool by name (simulator only:
+                        rie, test-two-systems) or a tool folder with a
+                        tool.toml (default: rie on the simulator, and
+                        /etc/vacuumcore/tool on the real bus if it exists,
+                        unless --config or --devices is given); the flags
+                        below come first, file by file
   --config <file>       bus file (default: the built-in bench description)
   --devices <file>      device file: the devices on the bus
   --catalog <dir>       extra terminal catalogue files (*.toml); may repeat
@@ -55,6 +61,8 @@ pub enum Backend {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommonArgs {
+    /// `--tool`: a built-in tool's name or a tool folder (Goal 15).
+    pub tool: Option<String>,
     pub config: Option<PathBuf>,
     pub devices: Option<PathBuf>,
     pub catalogs: Vec<PathBuf>,
@@ -99,6 +107,7 @@ impl CommonArgs {
         usage: &str,
     ) -> Result<Self> {
         let mut parsed = CommonArgs {
+            tool: None,
             config: None,
             devices: None,
             catalogs: Vec::new(),
@@ -127,6 +136,7 @@ impl CommonArgs {
                 None => bail!("{arg} needs a value\n\n{usage}"),
             };
             match arg.as_str() {
+                "--tool" => parsed.tool = Some(value()?),
                 "--config" => parsed.config = Some(value()?.into()),
                 "--devices" => parsed.devices = Some(value()?.into()),
                 "--catalog" => parsed.catalogs.push(value()?.into()),
@@ -245,6 +255,8 @@ mod tests {
     #[test]
     fn options() {
         let a = parse(&[
+            "--tool",
+            "rie",
             "--backend",
             "igh",
             "--no-loopback",
@@ -275,6 +287,7 @@ mod tests {
         ])
         .unwrap();
         assert_eq!((a.backend, a.loopback), (Backend::Igh, false));
+        assert_eq!(a.tool.as_deref(), Some("rie"));
         assert_eq!(a.config, Some("my.toml".into()));
         assert_eq!(a.devices, Some("d.toml".into()));
         assert_eq!(a.catalogs, [PathBuf::from("a"), PathBuf::from("b")]);
@@ -326,6 +339,7 @@ mod tests {
         for bad in [
             &["--backend"][..],
             &["--backend", "usb"],
+            &["--tool"],
             &["--config"],
             &["--devices"],
             &["--behaviors"],

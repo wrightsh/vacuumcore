@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::{
-    Backend, CommonArgs, TARGET_ACCESS_FILE, TARGET_BEHAVIORS_DIR, TARGET_LOG_DIR,
-    TARGET_RECIPES_DIR, TARGET_RUNS_DIR, TARGET_USERS_FILE, config_dir, data_dir,
+    Backend, ChosenTool, CommonArgs, TARGET_ACCESS_FILE, TARGET_BEHAVIORS_DIR, TARGET_LOG_DIR,
+    TARGET_RECIPES_DIR, TARGET_RUNS_DIR, TARGET_USERS_FILE, ToolPlace, config_dir, data_dir,
 };
 
 /// Why a location is where it is.
@@ -22,6 +22,8 @@ pub enum Source {
     Flag(&'static str),
     /// Compiled into the application.
     BuiltIn,
+    /// The tool folder (Goal 15).
+    ToolFolder,
     /// A setting saved on this station (the recipe folder).
     Setting,
     /// The default for this backend.
@@ -74,21 +76,11 @@ impl Location {
     }
 }
 
-/// A tool compiled into the application, used when neither `--config`
-/// nor `--devices` is given.
-#[derive(Clone, Copy, Debug)]
-pub struct BuiltInTool {
-    /// What the tool is called in the status bar.
-    pub name: &'static str,
-    pub bus: &'static str,
-    pub devices: &'static str,
-}
-
 /// What an application starts with, beyond the common arguments.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Start<'a> {
-    /// The built-in tool, when the application has one for this backend.
-    pub built_in: Option<BuiltInTool>,
+    /// The tool, from [`crate::choose_tool`].
+    pub tool: Option<&'a ChosenTool>,
     /// The device file used with the built-in bench description when no
     /// `--devices` is given, as `(name, text)`.
     pub default_devices: Option<(&'static str, &'static str)>,
@@ -125,12 +117,13 @@ impl Homes {
 /// Every location an application reads or writes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Locations {
-    /// The name of the built-in tool in use, if one is.
-    pub built_in: Option<&'static str>,
+    /// The tool, when one is run: `None` for a tool from flags alone.
+    pub tool: Option<ChosenTool>,
     pub bus: Location,
     /// [`Place::Nothing`] when the tool has no devices.
     pub devices: Location,
-    /// The `--catalog` folders, beside the built-in catalogue.
+    /// The `--catalog` folders, then the tool's own, beside the built-in
+    /// catalogue.
     pub catalogs: Vec<PathBuf>,
     pub layout: Location,
     pub behaviors: Location,
@@ -172,35 +165,46 @@ impl Locations {
                 .with_context(|| format!("no home directory for the {what}; name one with {flag}"))
         };
 
-        let built_in = start
-            .built_in
-            .filter(|_| args.config.is_none() && args.devices.is_none());
-        let (bus, devices) = match built_in {
-            Some(tool) => (
-                Location::built_in(format!("{} bus (built in)", tool.name), tool.bus),
-                Location::built_in(format!("{} devices (built in)", tool.name), tool.devices),
-            ),
-            None => {
-                let bus = match &args.config {
-                    Some(path) => Location::path(path, Source::Flag("--config")),
-                    None => Location::built_in(
-                        "tools/bench/bus.toml (built in)",
-                        vc_config::BENCH_CONFIG,
-                    ),
-                };
-                let devices = match (&args.devices, start.default_devices) {
-                    (Some(path), _) => Location::path(path, Source::Flag("--devices")),
-                    (None, Some((name, text))) if args.config.is_none() => {
-                        Location::built_in(name, text)
-                    }
-                    (None, _) => Location {
-                        place: Place::Nothing,
-                        from: Source::Default,
+        // The tool's file `rel`, from the tool folder.
+        let of_tool = |tool: &ChosenTool, rel: &str| -> Location {
+            match &tool.folder.place {
+                ToolPlace::BuiltIn(t) => match t.file(rel) {
+                    Some(text) => Location {
+                        place: Place::BuiltIn {
+                            name: format!("{} (built in)", tool.folder.path(rel).display()),
+                            text,
+                        },
+                        from: Source::ToolFolder,
                     },
-                };
-                (bus, devices)
+                    // Not compiled in: named, and refused when read.
+                    None => Location::path(tool.folder.path(rel), Source::ToolFolder),
+                },
+                ToolPlace::Folder(_) => Location::path(tool.folder.path(rel), Source::ToolFolder),
             }
         };
+        // Each flag comes first, file by file (D157).
+        let bus = match (&args.config, start.tool) {
+            (Some(path), _) => Location::path(path, Source::Flag("--config")),
+            (None, Some(tool)) => of_tool(tool, &tool.folder.def.bus),
+            (None, None) => {
+                Location::built_in("tools/bench/bus.toml (built in)", vc_config::BENCH_CONFIG)
+            }
+        };
+        let devices = match (&args.devices, start.tool, start.default_devices) {
+            (Some(path), _, _) => Location::path(path, Source::Flag("--devices")),
+            (None, Some(tool), _) => of_tool(tool, &tool.folder.def.devices),
+            (None, None, Some((name, text))) if args.config.is_none() => {
+                Location::built_in(name, text)
+            }
+            (None, None, _) => Location {
+                place: Place::Nothing,
+                from: Source::Default,
+            },
+        };
+        let mut catalogs = args.catalogs.clone();
+        if let Some(tool) = start.tool {
+            catalogs.extend(tool.folder.def.catalog.iter().map(|c| tool.folder.path(c)));
+        }
 
         let behaviors = match (&args.behaviors, igh) {
             (Some(dir), _) => Location::path(dir, Source::Flag("--behaviors")),
@@ -273,10 +277,10 @@ impl Locations {
         };
 
         Ok(Self {
-            built_in: built_in.map(|t| t.name),
+            tool: start.tool.cloned(),
             bus,
             devices,
-            catalogs: args.catalogs.clone(),
+            catalogs,
             layout,
             behaviors,
             recipes,
@@ -349,11 +353,10 @@ mod tests {
         CommonArgs::parse(list.iter().map(|s| s.to_string()), &[], "usage").unwrap()
     }
 
-    const DEMO: BuiltInTool = BuiltInTool {
-        name: "demo-tool",
-        bus: vc_config::DEMO_BUS,
-        devices: vc_config::DEMO_DEVICES,
-    };
+    /// The tool `list` runs, as the operator chooses it.
+    fn chosen(list: &[&str]) -> Option<ChosenTool> {
+        crate::choose_tool(&args(list), true).unwrap()
+    }
 
     fn path(l: &Location) -> (&Path, Source) {
         (l.as_path().expect("a path"), l.from)
@@ -361,8 +364,9 @@ mod tests {
 
     #[test]
     fn the_simulator_with_no_flags_is_as_in_0_13() {
+        let rie = chosen(&[]);
         let start = Start {
-            built_in: Some(DEMO),
+            tool: rie.as_ref(),
             ..Start::default()
         };
         let l = Locations::resolve(&args(&[]), &start, &homes()).unwrap();
@@ -371,12 +375,17 @@ mod tests {
         assert_eq!(
             l.bus.place,
             Place::BuiltIn {
-                name: "demo-tool bus (built in)".into(),
+                name: "tools/rie/bus.toml (built in)".into(),
                 text: vc_config::DEMO_BUS
             }
         );
-        assert_eq!(l.bus.from, Source::BuiltIn);
-        assert_eq!(l.built_in, Some("demo-tool"));
+        assert_eq!(l.bus.from, Source::ToolFolder);
+        assert_eq!(
+            l.tool
+                .as_ref()
+                .map(|t| (t.folder.def.name.as_str(), t.from)),
+            Some(("rie", Source::Default))
+        );
         assert!(matches!(l.devices.place, Place::BuiltIn { .. }));
         let d = Source::Default;
         assert_eq!(path(&l.behaviors), (&*config.join("behaviors"), d));
@@ -491,8 +500,10 @@ mod tests {
 
     #[test]
     fn a_config_alone_uses_no_built_in_devices() {
+        // As in 0.13: --config or --devices runs no tool unless --tool
+        // is given.
+        assert!(chosen(&["--config", "b.toml"]).is_none());
         let start = Start {
-            built_in: Some(DEMO),
             default_devices: Some(("bench devices", vc_config::BENCH_DEVICES)),
             ..Start::default()
         };
@@ -505,6 +516,63 @@ mod tests {
         // --devices alone is on the built-in bench description.
         let l = Locations::resolve(&args(&["--devices", "d.toml"]), &start, &homes()).unwrap();
         assert!(matches!(&l.bus.place, Place::BuiltIn { name, .. } if name.contains("bench")));
+    }
+
+    #[test]
+    fn a_flag_comes_before_the_tool_file_by_file() {
+        let list = ["--tool", "rie", "--config", "b.toml", "--recipes", "/tmp/r"];
+        let tool = chosen(&list);
+        let start = Start {
+            tool: tool.as_ref(),
+            ..Start::default()
+        };
+        let l = Locations::resolve(&args(&list), &start, &homes()).unwrap();
+        assert_eq!(
+            path(&l.bus),
+            (Path::new("b.toml"), Source::Flag("--config"))
+        );
+        assert!(
+            matches!(&l.devices.place, Place::BuiltIn { name, .. } if name == "tools/rie/devices.toml (built in)")
+        );
+        assert_eq!(l.devices.from, Source::ToolFolder);
+        assert_eq!(
+            path(&l.recipes),
+            (Path::new("/tmp/r"), Source::Flag("--recipes"))
+        );
+        // Everything else is as `--tool rie` has it.
+        assert_eq!(
+            path(&l.behaviors),
+            (
+                Path::new("/home/op/.config/vacuumcore/behaviors"),
+                Source::Default
+            )
+        );
+    }
+
+    #[test]
+    fn a_tool_folder_on_disk() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/bench/small-tool");
+        let list = ["--backend", "igh", "--tool", dir.to_str().unwrap()];
+        let tool = chosen(&list);
+        let start = Start {
+            tool: tool.as_ref(),
+            ..Start::default()
+        };
+        let l = Locations::resolve(&args(&list), &start, &homes()).unwrap();
+        let (bus, from) = path(&l.bus);
+        assert!(
+            bus.ends_with("tools/bench/mfc/bus.toml"),
+            "{}",
+            bus.display()
+        );
+        assert!(!bus.to_string_lossy().contains(".."), "{}", bus.display());
+        assert_eq!(from, Source::ToolFolder);
+        assert!(path(&l.devices).0.ends_with("small-tool/devices.toml"));
+        // Station data stays where 0.13 has it on the target.
+        assert_eq!(
+            path(&l.behaviors),
+            (Path::new("/var/lib/vacuumcore/behaviors"), Source::Default)
+        );
     }
 
     #[test]

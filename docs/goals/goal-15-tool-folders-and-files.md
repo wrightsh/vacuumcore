@@ -1,6 +1,6 @@
 # Goal 15 — Tool folders and files
 
-Status: current; 15.1 to 15.5 done, 15.6 next. Written 2026-12-16 (D157 to D159)
+Status: current; 15.1 to 15.5 done, 15.6 written. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -358,6 +358,25 @@ directory into the rule above, as `run.json` does.
   15.6 and 15.7.
 - [ ] **15.6 `--tool`:** by name and by folder, in both applications;
   the default on each backend.
+  *Written (2026-12-19):* `vc-host/src/tool.rs`: `ToolFolder::find`
+  (a built-in name first, refused on the real bus; then a folder,
+  refused by name without `tool.toml`), `choose_tool`, and the tool
+  folder's files read alike from the built-in list or disk.
+  `Locations` gains the tool and the source "the tool folder"; each
+  flag comes first, file by file. The tool folder's behaviors (per
+  owner), layout, run screen, and recipes (copied into an empty
+  recipe folder) are used as the demo's were; the demo's special case
+  in `vc-operator` is gone. The window's title and the status bar
+  name the tool by its title. Choices of this step: the default tool
+  is used only when none of `--tool`, `--config`, and `--devices` is
+  given, so a 0.13 command line starts as it did; `vc-bench` has no
+  default tool on the simulator (its 0.13 bench panel stays), and on
+  the real bus takes `/etc/vacuumcore/tool` like the operator; a bus
+  or device file the tool folder names and cannot be read stops
+  startup naming `tool.toml` and the key. Tried on the simulator:
+  no flags, `--tool test-two-systems`, a copied folder,
+  `--tool rie --recipes <dir>`, and each refusal. Waiting for the
+  user to see the window title.
 - [ ] **15.7 Station data per tool** on the simulator; the note for
   files left from 0.13; the recipe folder per tool.
   *Check:* the demo tool and `test-two-systems` run one after the
