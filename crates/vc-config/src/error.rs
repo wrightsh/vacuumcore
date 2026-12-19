@@ -24,6 +24,10 @@ pub enum Error {
     #[error("settings file {file}: {problem}")]
     Settings { file: String, problem: String },
 
+    /// A tool folder's `tool.toml` (Goal 15, D157).
+    #[error("tool file {file}: {problem}")]
+    Tool { file: String, problem: String },
+
     #[error("layout file {file}: {problem}")]
     Layout { file: String, problem: String },
 

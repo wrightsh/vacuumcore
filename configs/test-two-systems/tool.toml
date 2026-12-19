@@ -1,0 +1,6 @@
+# A test fixture, not a demo: the demo tool as it was before Goal 9, with
+# its gases in a second system, `gasbox` (D102). It runs on the demo's bus.
+format = 1
+name = "test-two-systems"
+title = "Two systems (test)"
+bus = "../demo-tool/bus.toml"

@@ -2586,6 +2586,17 @@ folder's and `behaviors/tool.json` the tool's behaviors as an owner.
 A tool is chosen at start, never changed while the application runs.
 Not chosen: one flat folder of files with a prefix per tool, which is
 what the bench files are today.
+*Added 2026-12-18, the user's answers at step 15.2:* `bus` and
+`devices` in `tool.toml` are paths relative to the folder and may name
+a file outside it (`bus = "../bus.toml"`), so bench set-ups that share
+a bus file keep one copy of it; not chosen: a copy in each folder,
+kept in step by hand. The bench is not a built-in tool: the built-in
+tools are `rie` and `test-two-systems`, the bench is a folder on disk
+on the target (`--tool tools/bench/small-tool`), and the bench files
+compiled in today stay only as the 0.13 default with no flags and for
+tests. The three bus files that have no device file (`sccm`, `tc-j`,
+`ao-hold`, one Goal 2 check each) are plain files in `tools/bench/`,
+used with `--config`, not tool folders.
 
 **D158 (2026-12-16) — What ships is apart from what a station writes
 (Goal 15).** The rules of today, with "built in" read as "the tool

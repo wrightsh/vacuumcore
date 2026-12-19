@@ -22,6 +22,7 @@ mod results;
 mod run_screen;
 mod scale;
 mod settings;
+mod tool;
 
 pub use behaviors::{
     BehaviorDef, BehaviorProblem, BehaviorSource, Binding, CommandDef, ConditionDef, DefaultDef,
@@ -62,6 +63,10 @@ pub use run_screen::{
 };
 pub use scale::Scale;
 pub use settings::{SettingValues, SystemValues, parse_settings};
+pub use tool::{
+    BUILT_IN_FILES, BUILT_IN_TOOLS, BuiltInTool, TOOL_FILE, TOOL_FORMAT, ToolDef, built_in_file,
+    built_in_tool, join_relative, parse_tool, valid_tool_name,
+};
 
 /// The bus file for the VacuumCore bench, used when no `--config` is given.
 pub const BENCH_CONFIG: &str = include_str!("../../../configs/bench.toml");

@@ -301,3 +301,114 @@ fn the_mfc_file_scales_both_ends_of_the_loopback_in_sccm() {
         }
     }
 }
+
+/// Where the tool folders are in the repository. `configs/` until step
+/// 15.4 moves them to `tools/` (D157).
+fn tools_dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs")
+}
+
+/// Every file under `dir`, as paths relative to `base` with `/`.
+fn files_under(base: &Path, dir: &Path, out: &mut Vec<String>) {
+    for entry in std::fs::read_dir(dir).expect("read a tool folder") {
+        let path = entry.expect("directory entry").path();
+        if path.is_dir() {
+            files_under(base, &path, out);
+        } else {
+            let rel = path.strip_prefix(base).expect("under the tools directory");
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+#[test]
+fn every_tool_folder_loads() {
+    let base = tools_dir();
+    let mut found = 0;
+    for entry in std::fs::read_dir(&base).expect("tools directory") {
+        let dir = entry.expect("directory entry").path();
+        let file = dir.join(vc_config::TOOL_FILE);
+        if !file.is_file() {
+            continue;
+        }
+        found += 1;
+        let name = file.display().to_string();
+        let text = std::fs::read_to_string(&file).expect("read tool.toml");
+        let def = vc_config::parse_tool(&name, &text).expect("tool.toml");
+        let mut catalogue = Catalogue::builtin().expect("built-in catalogue");
+        for extra in &def.catalog {
+            catalogue.add_dir(&dir.join(extra)).expect("catalog folder");
+        }
+        let read = |f: &str| {
+            std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("{name}: {f}: {e}"))
+        };
+        let bus = resolve(&def.bus, &read(&def.bus), &catalogue).expect("bus");
+        vc_config::resolve_devices(&def.devices, &read(&def.devices), &bus).expect("devices");
+    }
+    assert!(found >= 2, "{found} tool folders");
+}
+
+#[test]
+fn the_built_in_list_is_the_folders_on_disk() {
+    let base = tools_dir();
+    let mut on_disk = Vec::new();
+    for tool in vc_config::BUILT_IN_TOOLS {
+        files_under(&base, &base.join(tool.folder), &mut on_disk);
+    }
+    on_disk.sort();
+    let mut listed: Vec<String> = vc_config::BUILT_IN_FILES
+        .iter()
+        .map(|(p, _)| (*p).to_owned())
+        .collect();
+    listed.sort();
+    assert_eq!(
+        listed, on_disk,
+        "a file under a built-in tool folder is not in the list"
+    );
+    for (path, text) in vc_config::BUILT_IN_FILES {
+        let disk = std::fs::read_to_string(base.join(path)).expect("read a built-in file");
+        assert_eq!(text, disk, "{path}");
+    }
+}
+
+#[test]
+fn every_built_in_tool_is_whole() {
+    let mut names = Vec::new();
+    for tool in vc_config::BUILT_IN_TOOLS {
+        let def = tool.def().expect("tool.toml");
+        assert!(
+            def.catalog.is_empty(),
+            "{}: a built-in tool has no catalogue of its own",
+            tool.folder
+        );
+        let catalogue = Catalogue::builtin().expect("built-in catalogue");
+        let bus_text = tool.file(&def.bus).expect("its bus file is built in");
+        let bus = resolve(&def.bus, bus_text, &catalogue).expect("bus");
+        let devices_text = tool
+            .file(&def.devices)
+            .expect("its device file is built in");
+        let devices =
+            vc_config::resolve_devices(&def.devices, devices_text, &bus).expect("devices");
+        let behaviors = tool.files_in("behaviors");
+        let sources: Vec<_> = behaviors
+            .iter()
+            .map(|(file, text)| vc_config::BehaviorSource {
+                file,
+                owner: file.trim_end_matches(".json"),
+                text,
+            })
+            .collect();
+        vc_config::resolve_behaviors(&sources, &devices, &bus).expect("behaviors");
+        assert_eq!(
+            vc_config::built_in_tool(&def.name).map(|t| t.folder),
+            Some(tool.folder)
+        );
+        names.push(def.name);
+    }
+    names.sort();
+    assert_eq!(names, ["rie", "test-two-systems"]);
+    assert!(
+        vc_config::built_in_tool("bench").is_none(),
+        "the bench is not built in (D157)"
+    );
+}
