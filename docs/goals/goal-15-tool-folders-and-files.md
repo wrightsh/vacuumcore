@@ -1,7 +1,7 @@
 # Goal 15 — Tool folders and files
 
-Status: current; step 15.1 open, 15.2 written and waiting for the
-user to read the list. Written 2026-12-16 (D157 to D159)
+Status: current; step 15.1 open until the move, 15.2 done, 15.3
+next. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -303,12 +303,13 @@ directory into the rule above, as `run.json` does.
   document, D157 to D159, and the roadmap are in the repository;
   AGENTS.md's scope rule since 2026-12-17, with Goal 14's. Its
   "Layout" section changes when `configs/` moves.
-- [ ] **15.2 The list:** every file under `configs/` with its new
+- [x] **15.2 The list:** every file under `configs/` with its new
   place, and every place in code, tests, and documents that names
   one.
   *Check:* the user reads the list before anything moves.
-  *So far (2026-12-18):* the list is under "The list (step 15.2)"
-  below, with the user's answers on the bench of the same day (D157).
+  *Done (2026-12-18):* the list is under "The list (step 15.2)"
+  below, with the user's answers on the bench of the same day (D157);
+  the user read it and accepted it ("Looks right").
   Goal 14 was done first, so "If Goal 14 is not done" no longer
   applies: the layout is `layout.json` and moves as `run.json` does.
 - [ ] **15.3 `tool.toml`:** parse and check; the built-in list.
