@@ -1,5 +1,5 @@
 # A mass flow controller on the bench (Goal 4 step 4.8), for use with
-# configs/bench-mfc.toml. The loopback wire from ao.ch1 to ai.ch1 is the
+# tools/bench/mfc/bus.toml. The loopback wire from ao.ch1 to ai.ch1 is the
 # MFC: the readback follows the setpoint within a few cycles.
 
 [[device]]

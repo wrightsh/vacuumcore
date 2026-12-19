@@ -354,8 +354,8 @@ fn a_file_the_user_owns_fails_the_ownership_check() {
 
 #[test]
 fn the_example_file_loads_on_the_demo_tool() {
-    // configs/access/access.example.toml is what the target gets by default.
-    let text = include_str!("../../../configs/access/access.example.toml");
+    // docs/examples/access.example.toml is what the target gets by default.
+    let text = include_str!("../../../docs/examples/access.example.toml");
     let p = load(text).unwrap();
     assert!(p.lowerings().is_empty());
     assert_eq!(p.idle_logout(), Duration::from_secs(15 * 60));

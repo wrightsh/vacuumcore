@@ -216,9 +216,8 @@ behavior trees; devices run state machines.
   to the cyclic task.
   Plan: [docs/goals/goal-14-editors.md](docs/goals/goal-14-editors.md)
 
-- **Goal 15 — Tool folders and files.** Current; step 15.1 open until
-  AGENTS.md's "Layout" section follows the move; step 15.2, the list of
-  every file to move, written 2026-12-18 for the user to read.
+- **Goal 15 — Tool folders and files.** Current; steps 15.1 to 15.4
+  done 2026-12-18 (`configs/` is now `tools/`), 15.5 next.
   A tool is one folder, `tools/<name>/`, with its bus file, device
   file, layout, behaviors, recipes, and run screen, started with
   `--tool <name or folder>`; every flag of 0.13 still works. `configs/`

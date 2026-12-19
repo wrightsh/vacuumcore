@@ -1,9 +1,9 @@
 # The bench as a small tool, for running vc-operator on the real bus
-# (Goal 4 step 4.11). Use with configs/bench-mfc.toml, which scales the
+# (Goal 4 step 4.11). Use with tools/bench/mfc/bus.toml, which scales the
 # ao.ch1 to ai.ch1 loopback in sccm:
 #
-#   vc-operator --backend igh --rt --config configs/bench-mfc.toml \
-#       --devices configs/bench-tool-devices.toml
+#   vc-operator --backend igh --rt --config tools/bench/mfc/bus.toml \
+#       --devices tools/bench/small-tool/devices.toml
 #
 # Nothing here is real equipment. The other side of each device is played
 # from the Maintenance tab, whose outputs no device owns:
@@ -15,8 +15,8 @@
 #   turbo tmp1: relay.ch2 plays at speed, relay.ch3 accelerating
 # The RF generator is left out: it needs ao.ch1 too.
 #
-# Its behaviors are in configs/bench-behaviors/ (Goal 7); add
-# `--behaviors configs/bench-behaviors` to run them.
+# Its behaviors are in tools/bench/small-tool/behaviors/ (Goal 7); add
+# `--behaviors tools/bench/small-tool/behaviors` to run them.
 
 [[system]]
 name = "bench"

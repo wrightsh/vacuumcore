@@ -1,7 +1,6 @@
 # Goal 15 — Tool folders and files
 
-Status: current; step 15.1 open until the move, 15.2 done, 15.3
-written. Written 2026-12-16 (D157 to D159)
+Status: current; 15.1 to 15.4 done, 15.5 next. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -295,14 +294,14 @@ directory into the rule above, as `run.json` does.
 
 ## Steps
 
-- [ ] **15.1 Decisions and this document.** D157 to D159; the
+- [x] **15.1 Decisions and this document.** D157 to D159; the
   roadmap; AGENTS.md's scope rule and its "Layout" section.
   *Check:* the user has accepted or changed each proposal below, and
   this document leaves nothing open.
   *So far (2026-12-16):* the proposals accepted as written; this
   document, D157 to D159, and the roadmap are in the repository;
   AGENTS.md's scope rule since 2026-12-17, with Goal 14's. Its
-  "Layout" section changes when `configs/` moves.
+  "Layout" section followed the move (15.4), 2026-12-18.
 - [x] **15.2 The list:** every file under `configs/` with its new
   place, and every place in code, tests, and documents that names
   one.
@@ -312,8 +311,8 @@ directory into the rule above, as `run.json` does.
   the user read it and accepted it ("Looks right").
   Goal 14 was done first, so "If Goal 14 is not done" no longer
   applies: the layout is `layout.json` and moves as `run.json` does.
-- [ ] **15.3 `tool.toml`:** parse and check; the built-in list.
-  *Written (2026-12-18):* `vc-config/src/tool.rs`: `parse_tool`
+- [x] **15.3 `tool.toml`:** parse and check; the built-in list.
+  *Done (2026-12-18, PR #123):* `vc-config/src/tool.rs`: `parse_tool`
   (format 1; an unknown or missing key, another format, a name that
   cannot name a folder, an empty title, or an absolute path refused
   with the file), `BUILT_IN_TOOLS` and `BUILT_IN_FILES`, and
@@ -324,9 +323,19 @@ directory into the rule above, as `run.json` does.
   then. Tests: every tool folder loads; the built-in list is the files
   of the built-in folders, text for text; each built-in tool resolves
   whole; the bench is not built in.
-- [ ] **15.4 The move:** `tools/`, the three folders, the bench
+- [x] **15.4 The move:** `tools/`, the three folders, the bench
   set-ups.
   *Check:* `cargo xtask ci`; nothing names `configs/`.
+  *Done (2026-12-18):* every file moved as the list says; eight
+  `tool.toml` files for the bench (`bench` and its seven set-ups) and
+  `test-two-systems` on `../rie/bus.toml`. `BUILT_IN_FILES` under
+  `rie/`. The tests read `tools/`: every bus file under it resolves,
+  and every one of the ten tool folders loads. AGENTS.md "Layout",
+  the architecture, the README, the add-device skill, and the command
+  blocks of `docs/target-setup.md` name the new places, with a note
+  where the records keep the old ones. `cargo xtask ci` passes; what
+  still names `configs/` is the records and Goal 15's own text. The
+  window still calls the demo `demo-tool` until 15.6.
 - [ ] **15.5 `Locations`:** resolved once; the path functions read
   it. No location changes yet.
   *Check:* the `vc-host` tests; the 0.13 command lines give the paths
@@ -416,9 +425,9 @@ These are changed in step 15.4, with the move:
   `.claude/skills/add-device/SKILL.md` (ten: a new bench set-up is a
   folder under `tools/bench/`, the demo tool is `tools/rie/`),
   `ROADMAP.md` (one, in Goal 15's own entry).
-- `docs/target-setup.md`: every command line a person is told to run
-  (about 15 places) takes the new paths. Step 15.9 adds the `--tool`
-  forms beside them.
+- `docs/target-setup.md`: the command blocks a person copies take the
+  new paths, and a note at the top says where the old names are
+  listed. Step 15.9 adds the `--tool` forms beside them.
 
 These keep the names they were written with, as a record of what was
 run or decided then: the closed goal documents (Goals 2 to 14),

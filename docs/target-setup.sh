@@ -162,7 +162,7 @@ access() {
     if [[ -e /etc/vacuumcore/access.toml ]]; then
         echo "kept the existing file"
     else
-        command install -o root -g root -m 0644 "$REPO/configs/access/access.example.toml" \
+        command install -o root -g root -m 0644 "$REPO/docs/examples/access.example.toml" \
             /etc/vacuumcore/access.toml
         echo "installed the commented example"
     fi

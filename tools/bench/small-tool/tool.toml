@@ -1,0 +1,7 @@
+# The bench as a small tool (Goal 4 step 4.11), on the MFC set-up's
+# bus, with behaviors (Goal 7), a recipe (Goal 9), and a run screen
+# (Goal 10).
+format = 1
+name = "bench-small-tool"
+title = "Bench as a small tool"
+bus = "../mfc/bus.toml"

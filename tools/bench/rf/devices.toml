@@ -1,5 +1,5 @@
 # An RF generator on the bench (Goal 4 step 4.10), for use with
-# configs/bench-rf.toml. There is no real generator: the analog loopback
+# tools/bench/rf/bus.toml. There is no real generator: the analog loopback
 # plays forward power, ao.reflected_play plays reflected power, and the
 # relays play the status contacts. RF on (do.ch5) drives an LED only.
 

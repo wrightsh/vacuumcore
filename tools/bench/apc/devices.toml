@@ -1,5 +1,5 @@
 # A throttle valve on the bench (Goal 11 step 11.3, D124), for use with
-# configs/bench-apc.toml, which says which wire plays which part of the
+# tools/bench/apc/bus.toml, which says which wire plays which part of the
 # MKS 153E. There is no 153E on the bench yet: the three checks on a real
 # valve (the polarity of the open and close lines, what it does with every
 # output off, and which line wins) wait for one; docs/target-setup.md.

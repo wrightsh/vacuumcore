@@ -83,7 +83,7 @@ fn main() -> Result<()> {
         &args,
         demo,
         Some((
-            "configs/bench-devices.toml (built in)",
+            "tools/bench/devices.toml (built in)",
             vc_config::BENCH_DEVICES,
         )),
     )?;

@@ -7,7 +7,7 @@
 //!     -- --ignored --test-threads 1 --nocapture
 //! ```
 //!
-//! `configs/bench-interlock-devices.toml`: the oxygen valve on `do.ch2`
+//! `tools/bench/interlocks/devices.toml`: the oxygen valve on `do.ch2`
 //! and the hydrogen valve on `do.ch3` block each other; the gate valve on
 //! `do.ch5` opens only with the gauge (`ao.ch2` playing `ai.ch2`) below
 //! 0.1 mbar and closes only with the arm switch (`relay.ch4` playing

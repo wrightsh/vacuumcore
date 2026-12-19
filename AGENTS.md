@@ -378,7 +378,12 @@ Decisions D143 to D149 hold the reasons; the design is in
 apps/        binaries
 crates/      libraries
 catalog/     terminal type descriptions (data)
-configs/     bus, device, layout, behavior, and recipe files
+tools/       a folder per tool: tool.toml, bus, device, layout,
+             behavior, recipe, and run screen files (D157)
 xtask/       CI and developer tasks
-docs/        architecture, goals, setup, decisions
+docs/        architecture, goals, setup, decisions; examples/
 ```
+
+`configs/` became `tools/` in 0.15.0 (D157); closed goal documents,
+decisions up to D156, and dated results in `docs/target-setup.md` name
+the old places.

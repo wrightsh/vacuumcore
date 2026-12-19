@@ -1125,7 +1125,7 @@ mod tests {
 
     #[test]
     fn bench_config_resolves() {
-        let bus = resolve("configs/bench.toml", BENCH_CONFIG, &catalogue()).unwrap();
+        let bus = resolve("tools/bench/bus.toml", BENCH_CONFIG, &catalogue()).unwrap();
         assert_eq!(bus.cycle_ms, 10);
         let slaves: Vec<_> = bus
             .slaves

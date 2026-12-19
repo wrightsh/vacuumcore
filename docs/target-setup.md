@@ -4,6 +4,11 @@ What the target machine needs, as done on the Goal 1 bench machine. The
 commands live in [`target-setup.sh`](target-setup.sh); this file says what
 they do and records what was measured.
 
+`configs/` became `tools/` in 0.15.0 (D157). The results below name
+each file as it was when they were taken; the command blocks give the
+new places. Old and new names are in the table "The list (step 15.2)"
+of [goal 15](goals/goal-15-tool-folders-and-files.md).
+
 ## Bench machine
 
 The bench moved to Debian 13 (decision D26):
@@ -870,8 +875,8 @@ minutes.
 
 ```
 cargo run --release -p vc-operator --features igh -- --backend igh --rt \
-    --rt-cpu 2 --config configs/bench-mfc.toml \
-    --devices configs/bench-tool-devices.toml
+    --rt-cpu 2 --config tools/bench/mfc/bus.toml \
+    --devices tools/bench/small-tool/devices.toml
 ```
 
 | Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns | Bus losses |
@@ -1645,8 +1650,8 @@ In the operator, the bench file's interlock uncommented (`apc.open`
 needs `di.ch8`, played by `relay.ch4`):
 
 ```
-vc-operator --backend igh --rt --rt-cpu 5 --config configs/bench-apc.toml \
-    --devices <a copy of configs/bench-apc-devices.toml, interlock uncommented>
+vc-operator --backend igh --rt --rt-cpu 5 --config tools/bench/apc/bus.toml \
+    --devices <a copy of tools/bench/apc/devices.toml, interlock uncommented>
 ```
 
 Results, 2026-12-11, branch `goal-11/throttle-valve-bench` on main at

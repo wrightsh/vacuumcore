@@ -3,7 +3,7 @@
 # flow controller on 0-10 V, both scaled in sccm. There is no real MFC: the
 # existing loopback wire from ao.ch1 to ai.ch1 plays one that follows its
 # setpoint at once. 125 sccm is 2.5 V on the meter. Everything else is as in
-# configs/bench.toml.
+# tools/bench/bus.toml.
 
 cycle_ms = 10
 
@@ -67,7 +67,7 @@ from = "do.ch1"
 to = "di.ch1"
 
 # The two extra wires of the valve test (Goal 3 step 3.7), which play
-# v1's switches in configs/bench-tool-devices.toml.
+# v1's switches in tools/bench/small-tool/devices.toml.
 [[sim.link]]
 from = "do.ch2"
 to = "di.ch2"

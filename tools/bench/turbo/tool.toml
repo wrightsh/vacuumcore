@@ -1,0 +1,5 @@
+# A turbo pump on the bench (Goal 4 step 4.9), on the bench's bus.
+format = 1
+name = "bench-turbo"
+title = "Bench: turbo pump"
+bus = "../bus.toml"

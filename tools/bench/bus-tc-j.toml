@@ -1,9 +1,9 @@
 # The VacuumCore bench with EL3314 channel 1 set to type J, for the Goal 2
 # step 2.6 check that a parameter in the bus file reaches the terminal:
 # with this file `ethercat upload -p 5 --type uint16 0x8000 0x19` reads 1
-# (type J); with configs/bench.toml it reads 0 (type K). The type K
+# (type J); with tools/bench/bus.toml it reads 0 (type K). The type K
 # thermocouple on channel 1 reads wrong under this file. Everything else is
-# as in configs/bench.toml.
+# as in tools/bench/bus.toml.
 
 cycle_ms = 10
 

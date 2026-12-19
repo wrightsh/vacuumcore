@@ -1,5 +1,5 @@
 # A turbo pump on the bench (Goal 4 step 4.9), for use with
-# configs/bench.toml. There is no real pump: do.ch4 is its start output (an
+# tools/bench/bus.toml. There is no real pump: do.ch4 is its start output (an
 # LED), and its two status inputs are played through the relays already
 # wired to them, relay.ch2 to di.ch6 (at speed) and relay.ch3 to di.ch7
 # (accelerating).

@@ -116,8 +116,8 @@ pub fn parse_tool(file: &str, text: &str) -> Result<ToolDef, Error> {
 }
 
 /// `folder/path`, with `.` and `..` worked out by name, never on disk:
-/// `test-two-systems` and `../demo-tool/bus.toml` give
-/// `demo-tool/bus.toml`. `None` when it climbs out of the top.
+/// `test-two-systems` and `../rie/bus.toml` give
+/// `rie/bus.toml`. `None` when it climbs out of the top.
 pub fn join_relative(folder: &str, path: &str) -> Option<String> {
     let mut parts: Vec<&str> = Vec::new();
     for part in folder.split('/').chain(path.split('/')) {
@@ -172,9 +172,7 @@ impl BuiltInTool {
 /// The built-in tools, one entry per folder. A test holds this list and
 /// [`BUILT_IN_FILES`] to the folders in the repository.
 pub const BUILT_IN_TOOLS: [BuiltInTool; 2] = [
-    BuiltInTool {
-        folder: "demo-tool",
-    },
+    BuiltInTool { folder: "rie" },
     BuiltInTool {
         folder: "test-two-systems",
     },
@@ -199,32 +197,23 @@ pub fn built_in_file(path: &str) -> Option<&'static str> {
 /// directory, text)`.
 pub const BUILT_IN_FILES: [(&str, &str); 18] = [
     (
-        "demo-tool/tool.toml",
-        include_str!("../../../configs/demo-tool/tool.toml"),
+        "rie/tool.toml",
+        include_str!("../../../tools/rie/tool.toml"),
     ),
-    ("demo-tool/bus.toml", crate::DEMO_BUS),
-    ("demo-tool/devices.toml", crate::DEMO_DEVICES),
-    ("demo-tool/layout.json", crate::DEMO_LAYOUT),
-    ("demo-tool/run.json", crate::DEMO_RUN_SCREEN),
-    ("demo-tool/behaviors/tool.json", crate::DEMO_BEHAVIORS[0].1),
-    (
-        "demo-tool/behaviors/chamber.json",
-        crate::DEMO_BEHAVIORS[1].1,
-    ),
-    (
-        "demo-tool/behaviors/loadlock.json",
-        crate::DEMO_BEHAVIORS[2].1,
-    ),
-    (
-        "demo-tool/recipes/oxide_etch.json",
-        crate::DEMO_RECIPES[0].1,
-    ),
-    ("demo-tool/recipes/descum.json", crate::DEMO_RECIPES[1].1),
-    ("demo-tool/recipes/ar_points.json", crate::DEMO_RECIPES[2].1),
-    ("demo-tool/recipes/o2_points.json", crate::DEMO_RECIPES[3].1),
+    ("rie/bus.toml", crate::DEMO_BUS),
+    ("rie/devices.toml", crate::DEMO_DEVICES),
+    ("rie/layout.json", crate::DEMO_LAYOUT),
+    ("rie/run.json", crate::DEMO_RUN_SCREEN),
+    ("rie/behaviors/tool.json", crate::DEMO_BEHAVIORS[0].1),
+    ("rie/behaviors/chamber.json", crate::DEMO_BEHAVIORS[1].1),
+    ("rie/behaviors/loadlock.json", crate::DEMO_BEHAVIORS[2].1),
+    ("rie/recipes/oxide_etch.json", crate::DEMO_RECIPES[0].1),
+    ("rie/recipes/descum.json", crate::DEMO_RECIPES[1].1),
+    ("rie/recipes/ar_points.json", crate::DEMO_RECIPES[2].1),
+    ("rie/recipes/o2_points.json", crate::DEMO_RECIPES[3].1),
     (
         "test-two-systems/tool.toml",
-        include_str!("../../../configs/test-two-systems/tool.toml"),
+        include_str!("../../../tools/test-two-systems/tool.toml"),
     ),
     ("test-two-systems/devices.toml", crate::TWO_SYSTEM_DEVICES),
     ("test-two-systems/layout.json", crate::TWO_SYSTEM_LAYOUT),
@@ -340,8 +329,8 @@ mod tests {
     #[test]
     fn join_relative_works_by_name() {
         assert_eq!(
-            join_relative("test-two-systems", "../demo-tool/bus.toml").as_deref(),
-            Some("demo-tool/bus.toml")
+            join_relative("test-two-systems", "../rie/bus.toml").as_deref(),
+            Some("rie/bus.toml")
         );
         assert_eq!(
             join_relative("bench/mfc", "./bus.toml").as_deref(),

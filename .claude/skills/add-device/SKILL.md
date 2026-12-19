@@ -150,9 +150,11 @@ open, limit switches, its own unit).
 - Tests: the bench file resolves to the expected spec; a table of bad
   files, each saying which key is wrong; the new keys refused on another
   type.
-- A bench device file `configs/bench-<device>-devices.toml` (and a bus
-  file if signals need scaling), with constants in `lib.rs` and the bus
-  file in the watchdog test in `tests/configs.rs`.
+- A bench set-up `tools/bench/<device>/`: `devices.toml`, a `tool.toml`
+  (`name = "bench-<device>"`; `bus = "../bus.toml"` unless signals need
+  scaling, when the folder has its own `bus.toml`), with constants in
+  `lib.rs` and a bus file of its own in the watchdog test in
+  `tests/configs.rs`.
 
 ## 4. Description and simulator (`crates/vc-io`)
 
@@ -237,7 +239,7 @@ the lists from the answers in step 0:
   - `crates/vc-rt/tests/no_alloc.rs`: the kind's case loads its file
     through `common::with_bench_interlock` and forces the input off for a
     stretch that blocks one of its commands (see the turbo case).
-- Bench device file: end `configs/bench-<device>-devices.toml` with a
+- Bench device file: end `tools/bench/<device>/devices.toml` with a
   commented "interlock to try on the bench", in the same four lines as
   the others (`# [[device.interlock]]`, `# commands = `, `# require = `,
   `# reason = `), on a spare digital input the bench can play. The
@@ -298,7 +300,7 @@ names a kind either; these follow from the earlier steps, so check them:
   trips in step 6.
 - If the kind is in the demo tool's process, put the command that
   brings it to rest in the process's `on_hold` and `on_abort`
-  (`configs/demo-tool/behaviors/chamber.json`), each under an `all`,
+  (`tools/rie/behaviors/chamber.json`), each under an `all`,
   and add a case to `crates/vc-gateway/tests/demo_abort.rs`: its fault
   during a step holds it, and Retry resets it and runs the step for the
   time that was left; or an abort leaves it at rest.
@@ -330,9 +332,9 @@ Check it:
 Add the kind to a bench behavior:
 
 - If the bench can play the device's other side, add the device to
-  `configs/bench-tool-devices.toml` (system `bench`), with `[[sim.link]]`
-  entries in `configs/bench-mfc.toml` for the wires that play it, and a
-  behavior to `configs/bench-behaviors/bench.json`: a `command` node that
+  `tools/bench/small-tool/devices.toml` (system `bench`), with `[[sim.link]]`
+  entries in `tools/bench/mfc/bus.toml` for the wires that play it, and a
+  behavior to `tools/bench/small-tool/behaviors/bench.json`: a `command` node that
   moves it away from rest with an `until`, a `wait`, and one that brings
   it back with an `until`. `spin`, for the turbo pump, is the pattern. End
   at rest, so the next behavior and All off start from there.
@@ -374,14 +376,14 @@ Add the kind to a bench behavior:
   setting says, any other number to three figures with the device's
   unit). Check a table row of each reading on the demo's Run tab.
 
-## 9. Demo tool (`configs/demo-tool/`)
+## 9. Demo tool (`tools/rie/`)
 
 - Simulated terminals in `bus.toml` (renamed, scaled signals) and the
   model; the device in `devices.toml`; a place in `layout.json`
   (D155: JSON, one device per line, an optional `note`). Write it by
   hand, or place the device in the layout editor on the simulator, Save,
   and copy its line from the saved file (beside the behaviors directory,
-  in the per-user config directory) into `configs/demo-tool/layout.json`:
+  in the per-user config directory) into `tools/rie/layout.json`:
   the repository's file is the demo's built-in layout, which the editor
   never writes.
 - If the kind has readings: add it to the list of kinds the demo must
@@ -390,9 +392,9 @@ Add the kind to a bench behavior:
   found by its name and has a value, and give it a row in
   `the_readings_of_each_kind_match_the_goal_10_design`
   (`crates/vc-api/src/reading.rs`). A row on the demo's run screen
-  (`configs/demo-tool/run.json`) is optional. If the user wants the
+  (`tools/rie/run.json`) is optional. If the user wants the
   kind's readings in the demo's process data, add them to the `log` of
-  the behavior in `configs/demo-tool/behaviors/chamber.json` and to the
+  the behavior in `tools/rie/behaviors/chamber.json` and to the
   count in `crates/vc-config/tests/logs.rs`; the Behaviors tab's helper
   "Add the readings of the devices it commands" offers them too.
 - Then fix the counts this breaks: the layout tests in

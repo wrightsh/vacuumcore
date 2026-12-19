@@ -283,7 +283,8 @@ from (D107 to D113).
 
 - **The screen** is one file, `run.json`, beside the behaviors
   directory (`/var/lib/vacuumcore/run.json` on the target) or given
-  with `--run-screen <file>` (the bench's is `configs/bench-run.json`):
+  with `--run-screen <file>` (the bench's is
+  `tools/bench/small-tool/run.json`):
   a grid and a list of objects, each with a type, a place, and a size
   in whole cells. `vc-config` parses it (`parse_run_screen` refuses what is wrong
   in the file itself: keys, the grid, minimum sizes, overlap) and checks
@@ -493,15 +494,22 @@ crates/
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)
   vc-system/       systems and the tool at run time           (Goal 7)
-configs/
-  demo-tool/       the demo tool: bus, devices, layout.json
+tools/             a folder per tool, each with tool.toml   (Goal 15)
+  rie/             the demo tool: bus, devices, layout.json
                    (Goal 14), behaviors/, recipes/ (Goal 9),
                    run.json (Goal 10)
-  bench-*.toml     the bench's bus and device files
-  bench-behaviors/ the bench system's behaviors              (Goal 7)
+  test-two-systems/ a test fixture with two systems          (Goal 9)
+  bench/           the bench: bus.toml, devices.toml, the
+                   bus-*.toml variants of Goal 2, and a folder
+                   per set-up (gauge, turbo, interlocks, mfc,
+                   rf, apc, small-tool)
+docs/examples/     the access example
 xtask/             cargo xtask ci; layout-json, the 0.13 layout
                    converter                                  (Goal 14)
 ```
+
+`configs/` became `tools/` in 0.15.0 (D157); older documents name the
+old places.
 
 ## Two GUIs
 

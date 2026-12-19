@@ -1,0 +1,5 @@
+# A pressure gauge on the bench (Goal 4 step 4.7), on the bench's bus.
+format = 1
+name = "bench-gauge"
+title = "Bench: gauge"
+bus = "../bus.toml"
