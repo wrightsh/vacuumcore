@@ -1,6 +1,7 @@
 # Goal 15 — Tool folders and files
 
-Status: proposed; step 15.1 open. Written 2026-12-16 (D157 to D159)
+Status: current; step 15.1 open, 15.2 written and waiting for the
+user to read the list. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -306,6 +307,10 @@ directory into the rule above, as `run.json` does.
   place, and every place in code, tests, and documents that names
   one.
   *Check:* the user reads the list before anything moves.
+  *So far (2026-12-18):* the list is under "The list (step 15.2)"
+  below, with the user's answers on the bench of the same day (D157).
+  Goal 14 was done first, so "If Goal 14 is not done" no longer
+  applies: the layout is `layout.json` and moves as `run.json` does.
 - [ ] **15.3 `tool.toml`:** parse and check; the built-in list.
 - [ ] **15.4 The move:** `tools/`, the three folders, the bench
   set-ups.
@@ -328,6 +333,89 @@ directory into the rule above, as `run.json` does.
   move).
 - [ ] **15.10 On the target.** The version, 0.15.0.
   *Check:* the acceptance criteria below.
+
+## The list (step 15.2)
+
+Written 2026-12-18 at 0.14.0, with the user's three answers of that
+day added to D157: a set-up names a shared bus file in its
+`tool.toml`; the bench is not built in; the three bus files without a
+device file are plain files.
+
+### Every file under `configs/` and its new place
+
+| Now | Then |
+|---|---|
+| `configs/demo-tool/bus.toml` | `tools/rie/bus.toml` |
+| `configs/demo-tool/devices.toml` | `tools/rie/devices.toml` |
+| `configs/demo-tool/layout.json` | `tools/rie/layout.json` |
+| `configs/demo-tool/run.json` | `tools/rie/run.json` |
+| `configs/demo-tool/behaviors/{tool,chamber,loadlock}.json` | `tools/rie/behaviors/` |
+| `configs/demo-tool/recipes/{ar_points,descum,o2_points,oxide_etch}.json` | `tools/rie/recipes/` |
+| — | `tools/rie/tool.toml` (new: `name = "rie"`, `title = "RIE (demo)"`) |
+| `configs/test-two-systems/devices.toml` | `tools/test-two-systems/devices.toml` |
+| `configs/test-two-systems/layout.json` | `tools/test-two-systems/layout.json` |
+| `configs/test-two-systems/behaviors/{tool,chamber,gasbox}.json` | `tools/test-two-systems/behaviors/` |
+| — | `tools/test-two-systems/tool.toml` (new; `bus = "../rie/bus.toml"`, the bus it is tested on today, the demo's) |
+| `configs/bench.toml` | `tools/bench/bus.toml` |
+| `configs/bench-devices.toml` | `tools/bench/devices.toml` (the Goal 3 valve) |
+| — | `tools/bench/tool.toml` (new; `name = "bench"`) |
+| `configs/bench-sccm.toml` | `tools/bench/bus-sccm.toml` (plain file) |
+| `configs/bench-tc-j.toml` | `tools/bench/bus-tc-j.toml` (plain file) |
+| `configs/bench-ao-hold.toml` | `tools/bench/bus-ao-hold.toml` (plain file) |
+| `configs/bench-gauge-devices.toml` | `tools/bench/gauge/devices.toml`, `tool.toml` with `bus = "../bus.toml"` |
+| `configs/bench-turbo-devices.toml` | `tools/bench/turbo/devices.toml`, `bus = "../bus.toml"` |
+| `configs/bench-interlock-devices.toml` | `tools/bench/interlocks/devices.toml`, `bus = "../bus.toml"` |
+| `configs/bench-mfc.toml`, `bench-mfc-devices.toml` | `tools/bench/mfc/bus.toml`, `devices.toml` |
+| `configs/bench-rf.toml`, `bench-rf-devices.toml` | `tools/bench/rf/bus.toml`, `devices.toml` |
+| `configs/bench-apc.toml`, `bench-apc-devices.toml` | `tools/bench/apc/bus.toml`, `devices.toml` |
+| `configs/bench-tool-devices.toml` | `tools/bench/small-tool/devices.toml`, `bus = "../mfc/bus.toml"` |
+| `configs/bench-behaviors/bench.json` | `tools/bench/small-tool/behaviors/bench.json` |
+| `configs/bench-recipes/flow_steps.json` | `tools/bench/small-tool/recipes/flow_steps.json` |
+| `configs/bench-run.json` | `tools/bench/small-tool/run.json` |
+| `configs/access/access.example.toml` | `docs/examples/access.example.toml` |
+
+The bench's set-up names, each also its `tool.toml` `name`: `bench`,
+`bench-gauge`, `bench-turbo`, `bench-interlocks`, `bench-mfc`,
+`bench-rf`, `bench-apc`, `bench-small-tool`. A folder's `tool.toml`
+is written in step 15.3, when the format exists; the move of 15.4
+puts them in place. The comments at the top of each moved file that
+name another file are changed to the new names.
+
+### Every place in code and tests that names one
+
+| Place | What it names | Change |
+|---|---|---|
+| `crates/vc-config/src/lib.rs` | 31 `include_str!` paths (`BENCH_*`, `DEMO_*`, `TWO_SYSTEM_*`) | New paths; constant names kept. The demo and test-two-systems go into the built-in list (15.3) |
+| `crates/vc-config/tests/configs.rs` | `../../configs`, every bus file in it; `configs/demo-tool`; `configs/bench-devices.toml` | Every tool folder under `tools/` loads, and the three plain bus files resolve |
+| `crates/vc-config/src/bus.rs:1128` | the name `configs/bench.toml` in a test | `tools/bench/bus.toml` |
+| `crates/vc-host/src/load.rs:70` | `configs/bench.toml (built in)` | `tools/bench/bus.toml (built in)` |
+| `apps/vc-operator/src/main.rs:86` | `configs/bench-devices.toml (built in)`; the demo's name `demo-tool` | New path; the name becomes `rie` in 15.6 |
+| `crates/vc-gateway/tests/access.rs:357` | the access example | `docs/examples/` |
+| `xtask/src/layout.rs:185,189` | the two layout files | New paths |
+| `docs/target-setup.sh:165` | installs the access example | `docs/examples/` |
+| `apps/vc-bench/tests/bench_{behavior,interlocks,trips,throttle_valve}.rs`, `crates/vc-ethercat/tests/bench.rs` | doc comments naming bench files | New paths |
+
+### Every place in the documents
+
+These are changed in step 15.4, with the move:
+
+- `AGENTS.md`, "Layout": `configs/` becomes `tools/` (closes 15.1).
+- `README.md` (two), `docs/architecture.md` (two),
+  `.claude/skills/add-device/SKILL.md` (ten: a new bench set-up is a
+  folder under `tools/bench/`, the demo tool is `tools/rie/`),
+  `ROADMAP.md` (one, in Goal 15's own entry).
+- `docs/target-setup.md`: every command line a person is told to run
+  (about 15 places) takes the new paths. Step 15.9 adds the `--tool`
+  forms beside them.
+
+These keep the names they were written with, as a record of what was
+run or decided then: the closed goal documents (Goals 2 to 14),
+`docs/decisions.md` up to D156, and the dated results in
+`docs/target-setup.md` (a heading's "Bus file `configs/…`" on a date
+before 0.15). `docs/architecture.md` gains one line: `configs/` became
+`tools/` in 0.15.0 (D157), and older documents name the old places.
+The check of 15.4, "nothing names `configs/`", is then: nothing in
+code, tests, tool folders, or a document's current instructions.
 
 ## Acceptance criteria
 
