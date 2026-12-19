@@ -8468,6 +8468,20 @@ mod tests {
             .join("config/tools/rie/behaviors")
             .display()
             .to_string();
+        // A long temporary folder (macOS's) wraps every path, so the row
+        // is below the table's visible part: scroll to it, give the
+        // scroll a few frames to start, and click where the button stays.
+        button(&h, "Copy the path of Behaviors").scroll_to_me();
+        steps(&mut h, 4);
+        let mut at = button(&h, "Copy the path of Behaviors").rect();
+        for _ in 0..10 {
+            h.step();
+            let now = button(&h, "Copy the path of Behaviors").rect();
+            if now == at {
+                break;
+            }
+            at = now;
+        }
         button(&h, "Copy the path of Behaviors").click();
         h.step();
         let copied = h
