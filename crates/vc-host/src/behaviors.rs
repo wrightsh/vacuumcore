@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use vc_api::behavior::TOOL;
 use vc_config::{BehaviorSource, ResolvedBehaviors, ResolvedBus, ResolvedDevices};
 
-use crate::{Locations, Tool};
+use crate::{Locations, Tool, ToolFile};
 
 /// Where the behavior files live on the target. Written by the station
 /// account, like the password file, with the same limit on what that
@@ -18,11 +18,38 @@ pub const TARGET_BEHAVIORS_DIR: &str = "/var/lib/vacuumcore/behaviors";
 /// station account as the behavior files are.
 pub const TARGET_RECIPES_DIR: &str = "/var/lib/vacuumcore/recipes";
 
-/// Write `recipes` (`(name, text)`) into `dir` when it has no recipe
+/// The `*.json` files of the tool folder's `dir`, as `(stem, file)`:
+/// none for a tool from flags alone.
+fn tool_files(locations: &Locations, dir: &str) -> Result<Vec<(String, ToolFile)>> {
+    match &locations.tool {
+        Some(tool) => tool.folder.json_files(dir),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// The tool folder's file `rel`, if the tool has one.
+fn tool_file(locations: &Locations, rel: &str) -> Result<Option<ToolFile>> {
+    match &locations.tool {
+        Some(tool) => tool.folder.file(rel),
+        None => Ok(None),
+    }
+}
+
+/// Write the tool folder's recipes into the recipe folder when it has no
+/// recipe file yet (D158), and say so.
+pub fn seed_tool_recipes(locations: &Locations) -> Result<()> {
+    let recipes = tool_files(locations, "recipes")?;
+    if let Some(note) = seed_recipes(locations.recipes_dir(), &recipes)? {
+        eprintln!("note: {note}");
+    }
+    Ok(())
+}
+
+/// Write `recipes` (`(name, file)`) into `dir` when it has no recipe
 /// file yet, so a tool's own recipes are there to edit and run on its
 /// first start. A folder with any recipe is left as it is. What was
 /// written, as a note; nothing if nothing was.
-pub fn seed_recipes(dir: &Path, recipes: &[(&str, &str)]) -> Result<Option<String>> {
+pub fn seed_recipes(dir: &Path, recipes: &[(String, ToolFile)]) -> Result<Option<String>> {
     let any = std::fs::read_dir(dir).is_ok_and(|entries| {
         entries
             .flatten()
@@ -32,13 +59,13 @@ pub fn seed_recipes(dir: &Path, recipes: &[(&str, &str)]) -> Result<Option<Strin
         return Ok(None);
     }
     std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
-    for (name, text) in recipes {
+    for (name, file) in recipes {
         let path = dir.join(format!("{name}.json"));
-        std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+        std::fs::write(&path, &file.text).with_context(|| format!("writing {}", path.display()))?;
     }
-    let names: Vec<&str> = recipes.iter().map(|(n, _)| *n).collect();
+    let names: Vec<&str> = recipes.iter().map(|(n, _)| n.as_str()).collect();
     Ok(Some(format!(
-        "wrote the demo's recipes to {}: {}",
+        "wrote the tool's recipes to {}: {}",
         dir.display(),
         names.join(", ")
     )))
@@ -62,14 +89,15 @@ pub fn recipes(
     Ok(library)
 }
 
-/// The run screen as saved, or `built_in` until a file exists. A file
-/// that is refused does not stop startup: it is named on the terminal,
-/// and the Run tab says why it is empty.
-pub fn run_screen(
-    locations: &Locations,
-    built_in: Option<&str>,
-) -> Result<vc_gateway::RunScreenFile> {
-    let file = vc_gateway::RunScreenFile::load(locations.run_screen_path().to_path_buf(), built_in);
+/// The run screen as saved, or the tool folder's `run.json` until a
+/// file exists. A file that is refused does not stop startup: it is
+/// named on the terminal, and the Run tab says why it is empty.
+pub fn run_screen(locations: &Locations) -> Result<vc_gateway::RunScreenFile> {
+    let tool = tool_file(locations, "run.json")?;
+    let file = vc_gateway::RunScreenFile::load(
+        locations.run_screen_path().to_path_buf(),
+        tool.as_ref().map(|f| f.text.as_str()),
+    );
     if let Some(problem) = file.problem() {
         eprintln!(
             "note: the run screen {} is refused: {problem}",
@@ -79,16 +107,20 @@ pub fn run_screen(
     Ok(file)
 }
 
-/// The layout as saved, or `built_in` (its name and text) until a file
-/// exists, or a plain grid. A file with a problem stops startup, naming
-/// the file and every problem; a device it leaves out is a warning.
+/// The layout as saved, or the tool folder's `layout.json` until a
+/// file exists, or a plain grid. A file with a problem stops startup,
+/// naming the file and every problem; a device it leaves out is a
+/// warning.
 pub fn layout(
     locations: &Locations,
     devices: &vc_config::ResolvedDevices,
-    built_in: Option<(&str, &str)>,
 ) -> Result<vc_gateway::LayoutFile> {
-    let file =
-        vc_gateway::LayoutFile::load(locations.layout_path().to_path_buf(), built_in, devices)?;
+    let tool = tool_file(locations, "layout.json")?;
+    let file = vc_gateway::LayoutFile::load(
+        locations.layout_path().to_path_buf(),
+        tool.as_ref().map(|f| (f.name.as_str(), f.text.as_str())),
+        devices,
+    )?;
     for warning in &file.layout().warnings {
         eprintln!("warning: {warning}");
     }
@@ -108,17 +140,13 @@ pub fn settings(
     )?)
 }
 
-/// Load and check the behaviors of `tool`. `built_in` is `(owner, text)`
-/// for a tool compiled into the binary; a file in the directory replaces
-/// the built-in one for its owner. A bad file is an error, which stops
-/// startup like a bad device file.
-pub fn load_behaviors(
-    locations: &Locations,
-    tool: &Tool,
-    built_in: &[(&str, &str)],
-) -> Result<ResolvedBehaviors> {
+/// Load and check the behaviors of `tool`: the station's file for an
+/// owner, or the tool folder's (D158). A bad file is an error, which
+/// stops startup like a bad device file.
+pub fn load_behaviors(locations: &Locations, tool: &Tool) -> Result<ResolvedBehaviors> {
     let dir = locations.behaviors_dir();
-    let (behaviors, notes) = load_behaviors_from(dir, &tool.devices, &tool.bus, built_in)?;
+    let defaults = tool_files(locations, "behaviors")?;
+    let (behaviors, notes) = load_behaviors_from(dir, &tool.devices, &tool.bus, &defaults)?;
     for note in notes {
         eprintln!("note: {note}");
     }
@@ -148,7 +176,7 @@ pub fn load_behaviors_from(
     dir: &Path,
     devices: &ResolvedDevices,
     bus: &ResolvedBus,
-    built_in: &[(&str, &str)],
+    defaults: &[(String, ToolFile)],
 ) -> Result<(ResolvedBehaviors, Vec<String>)> {
     let is_owner = |name: &str| {
         name == TOOL
@@ -183,10 +211,9 @@ pub fn load_behaviors_from(
             files.push((owner.to_owned(), path.display().to_string(), text));
         }
     }
-    for (owner, text) in built_in {
+    for (owner, file) in defaults {
         if !files.iter().any(|(o, _, _)| o == owner) {
-            let name = format!("{owner}.json (built in)");
-            files.push(((*owner).to_owned(), name, (*text).to_owned()));
+            files.push((owner.clone(), file.name.clone(), file.text.clone()));
         }
     }
     let sources: Vec<BehaviorSource<'_>> = files
@@ -201,6 +228,37 @@ mod tests {
     use vc_config::{Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES};
 
     use super::*;
+
+    /// The demo's behavior files, as the tool folder gives them.
+    fn demo_files() -> Vec<(String, ToolFile)> {
+        DEMO_BEHAVIORS
+            .iter()
+            .map(|(owner, text)| {
+                (
+                    (*owner).to_owned(),
+                    ToolFile {
+                        name: format!("{owner}.json (built in)"),
+                        text: (*text).to_owned(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn recipe_files() -> Vec<(String, ToolFile)> {
+        vc_config::DEMO_RECIPES
+            .iter()
+            .map(|(name, text)| {
+                (
+                    (*name).to_owned(),
+                    ToolFile {
+                        name: format!("{name}.json"),
+                        text: (*text).to_owned(),
+                    },
+                )
+            })
+            .collect()
+    }
 
     fn demo() -> (ResolvedBus, ResolvedDevices) {
         let catalogue = Catalogue::builtin().unwrap();
@@ -220,7 +278,7 @@ mod tests {
     fn the_built_in_files_are_used_when_the_directory_is_missing() {
         let (bus, devices) = demo();
         let missing = std::env::temp_dir().join("vc-behaviors-no-such-directory");
-        let (all, notes) = load_behaviors_from(&missing, &devices, &bus, &DEMO_BEHAVIORS).unwrap();
+        let (all, notes) = load_behaviors_from(&missing, &devices, &bus, &demo_files()).unwrap();
         assert!(notes.is_empty());
         assert_eq!(all.owner("chamber").unwrap().behaviors.len(), 8);
         assert_eq!(all.owner("tool").unwrap().behaviors.len(), 3);
@@ -245,7 +303,7 @@ mod tests {
         );
         std::fs::write(dir.join("chamber.json"), text).unwrap();
         std::fs::write(dir.join("notes.txt"), "not a behavior file").unwrap();
-        let (all, notes) = load_behaviors_from(&dir, &devices, &bus, &DEMO_BEHAVIORS).unwrap();
+        let (all, notes) = load_behaviors_from(&dir, &devices, &bus, &demo_files()).unwrap();
         assert!(notes.is_empty());
         let names = |owner: &str| -> Vec<String> {
             let owner = all.owner(owner).unwrap();
@@ -282,7 +340,7 @@ mod tests {
             r#"{ "behaviors": [ { "name": "go", "root": { "kind": "command", "commands": [] } } ] }"#,
         )
         .unwrap();
-        let error = load_behaviors_from(&dir, &devices, &bus, &DEMO_BEHAVIORS).unwrap_err();
+        let error = load_behaviors_from(&dir, &devices, &bus, &demo_files()).unwrap_err();
         let message = error.to_string();
         assert!(message.contains("tool.json"), "{message}");
         assert!(
@@ -311,17 +369,14 @@ mod tests {
     fn the_demo_recipes_go_only_into_a_folder_with_none() {
         let dir = dir("seed");
         let recipes = dir.join("recipes");
-        let note = seed_recipes(&recipes, &vc_config::DEMO_RECIPES).unwrap();
+        let note = seed_recipes(&recipes, &recipe_files()).unwrap();
         assert!(note.unwrap().contains("oxide_etch, descum"));
         assert!(recipes.join("oxide_etch.json").is_file());
         assert!(recipes.join("descum.json").is_file());
         // Changed, then started again: left as it is.
         std::fs::write(recipes.join("descum.json"), "edited").unwrap();
         std::fs::remove_file(recipes.join("oxide_etch.json")).unwrap();
-        assert_eq!(
-            seed_recipes(&recipes, &vc_config::DEMO_RECIPES).unwrap(),
-            None
-        );
+        assert_eq!(seed_recipes(&recipes, &recipe_files()).unwrap(), None);
         assert!(!recipes.join("oxide_etch.json").exists());
         assert_eq!(
             std::fs::read_to_string(recipes.join("descum.json")).unwrap(),

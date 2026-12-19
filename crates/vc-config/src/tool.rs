@@ -133,7 +133,7 @@ pub fn join_relative(folder: &str, path: &str) -> Option<String> {
 }
 
 /// A tool compiled into the applications, for the simulator (D157).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuiltInTool {
     /// Its folder under the tools directory.
     pub folder: &'static str,

@@ -39,15 +39,21 @@ fn main() -> Result<()> {
         print!("{}", scan(&catalogue)?);
         return Ok(());
     }
-    // Every location, once (D159). The bench panel starts with no
-    // devices unless a file is named.
-    let locations = Locations::resolve(&args, &Start::default(), &Homes::here())?;
+    // `--tool`, or on the real bus /etc/vacuumcore/tool if it exists;
+    // otherwise the bench panel starts with no devices unless a file is
+    // named, as in 0.13. Every location, once (D159).
+    let chosen = vc_host::choose_tool(&args, false)?;
+    let start = Start {
+        tool: chosen.as_ref(),
+        ..Start::default()
+    };
+    let locations = Locations::resolve(&args, &start, &Homes::here())?;
     if vc_host::set_password_command(&args, &locations)? {
         return Ok(());
     }
-    let tool = vc_host::load_tool(&args, &locations)?;
+    let tool = vc_host::load_tool(&locations)?;
     // A bad behavior file stops startup, like a bad device file.
-    let behaviors = vc_host::load_behaviors(&locations, &tool, &[])?;
+    let behaviors = vc_host::load_behaviors(&locations, &tool)?;
     // Before the cyclic thread starts: a bad value stops startup (D141).
     let system_settings = vc_host::settings(&locations, &behaviors)?;
     let (backend, backend_label) = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
@@ -73,9 +79,13 @@ fn main() -> Result<()> {
     let users = Arc::new(vc_host::users(&locations));
     let app = BenchApp::new(gateway, users, Some(runner), backend_label, cycle_rate_hz);
 
+    let title = match &locations.tool {
+        Some(t) => format!("VacuumCore bench — {}", t.folder.def.title),
+        None => "VacuumCore bench".to_owned(),
+    };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("VacuumCore bench")
+            .with_title(title)
             .with_inner_size([880.0, 860.0]),
         ..Default::default()
     };
