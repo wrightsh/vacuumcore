@@ -43,7 +43,7 @@ use std::sync::Arc;
 
 use vc_api::local;
 use vc_gateway::{Gateway, Session};
-use vc_host::{Backend, BuiltInTool, COMMON_USAGE, CommonArgs};
+use vc_host::{Backend, BuiltInTool, COMMON_USAGE, CommonArgs, Homes, Locations, Start};
 
 use crate::app::{Host, OperatorApp};
 
@@ -66,52 +66,60 @@ fn main() -> Result<()> {
         println!("{}", usage());
         return Ok(());
     }
-    if vc_host::set_password_command(&args)? {
+    // `--layout`, which only the operator takes, and the recipe folder
+    // chosen in Settings: `--recipes` comes first.
+    let given = args
+        .extra("--layout")
+        .cloned()
+        .flatten()
+        .map(std::path::PathBuf::from);
+    let saved = settings::default_path()
+        .map(|p| settings::Settings::load(&p))
+        .unwrap_or_default();
+    // The demo tool exists only on the simulator. On the real bus the
+    // default stays the bench and its valve.
+    let start = Start {
+        built_in: (args.backend == Backend::Sim).then_some(BuiltInTool {
+            name: "demo-tool",
+            bus: vc_config::DEMO_BUS,
+            devices: vc_config::DEMO_DEVICES,
+        }),
+        default_devices: Some((
+            "tools/bench/devices.toml (built in)",
+            vc_config::BENCH_DEVICES,
+        )),
+        layout: given.as_deref(),
+        saved_recipes: saved.recipes_dir.as_deref(),
+    };
+    // Every location, once (D159).
+    let locations = Locations::resolve(&args, &start, &Homes::here())?;
+    if vc_host::set_password_command(&args, &locations)? {
         return Ok(());
     }
     let requested_theme = args.extra("--theme").and_then(|v| v.clone());
 
-    // The demo tool exists only on the simulator. On the real bus the
-    // default stays the bench and its valve.
-    let demo = (args.backend == Backend::Sim).then_some(BuiltInTool {
-        name: "demo-tool",
-        bus: vc_config::DEMO_BUS,
-        devices: vc_config::DEMO_DEVICES,
-    });
-    let uses_demo = demo.is_some() && args.config.is_none() && args.devices.is_none();
-    let tool = vc_host::load_tool(
-        &args,
-        demo,
-        Some((
-            "tools/bench/devices.toml (built in)",
-            vc_config::BENCH_DEVICES,
-        )),
-    )?;
+    let uses_demo = locations.built_in.is_some();
+    let tool = vc_host::load_tool(&args, &locations)?;
     // A bad behavior file stops startup, like a bad device file.
     let demo_behaviors: &[(&str, &str)] = if uses_demo {
         &vc_config::DEMO_BEHAVIORS
     } else {
         &[]
     };
-    let behaviors = vc_host::load_behaviors(&args, &tool, demo_behaviors)?;
+    let behaviors = vc_host::load_behaviors(&locations, &tool, demo_behaviors)?;
     // Before the cyclic thread starts: a bad value stops startup (D141).
-    let system_settings = vc_host::settings(&args, &behaviors)?;
-    // `--layout`, or `layout.json` beside the behaviors; the demo's own
-    // until one is saved (Goal 14). A problem stops startup.
-    let given = args
-        .extra("--layout")
-        .cloned()
-        .flatten()
-        .map(std::path::PathBuf::from);
+    let system_settings = vc_host::settings(&locations, &behaviors)?;
+    // The demo's own layout until one is saved (Goal 14). A problem stops
+    // startup.
     let built_in_layout =
         uses_demo.then_some(("demo-tool layout (built in)", vc_config::DEMO_LAYOUT));
-    let layout = vc_host::layout(&args, given.as_deref(), &tool.devices, built_in_layout)?;
+    let layout = vc_host::layout(&locations, &tool.devices, built_in_layout)?;
     let (backend, backend_label) = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
     let config = vc_host::runner_config(&args, &tool.bus);
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
     let description = vc_io::describe_tool(&tool.bus, &tool.devices, &behaviors);
-    let policy = vc_host::load_policy(&args, &description)?;
-    let recorder = vc_host::start_recorder(&args, &policy)?;
+    let policy = vc_host::load_policy(&args, &locations, &description)?;
+    let recorder = vc_host::start_recorder(&locations, &policy)?;
     let (client, core) = local::link(description, COMMAND_CAPACITY);
     let runner =
         vc_rt::spawn_with_behaviors(backend, &tool.bus, &tool.devices, &behaviors, core, config)
@@ -122,40 +130,27 @@ fn main() -> Result<()> {
     }
     let backend_label = format!("{backend_label}, {}", runner.rt_status());
     let mut gateway = Gateway::new(client, policy, "vc-operator", cycle_rate_hz);
-    gateway.set_log(vc_host::start_log(&args)?);
+    gateway.set_log(vc_host::start_log(&locations)?);
     gateway.set_recorder(recorder);
-    gateway.set_library(vc_host::library(&args, &tool, &behaviors)?);
+    gateway.set_library(vc_host::library(&locations, &tool, &behaviors)?);
     gateway.set_settings(system_settings);
-    // `--recipes`, then the folder chosen in Settings, then the default.
-    let saved = settings::default_path()
-        .map(|p| settings::Settings::load(&p))
-        .unwrap_or_default();
-    let recipes_flag = args.recipes.is_some();
-    let mut recipe_args = args.clone();
-    recipe_args.recipes = None;
-    let default_recipes = vc_host::recipes_dir(&recipe_args).ok();
-    if !recipes_flag {
-        recipe_args.recipes = saved.recipes_dir.clone();
-    } else {
-        recipe_args.recipes = args.recipes.clone();
-    }
+    let recipes_flag = locations.recipes.from == vc_host::Source::Flag("--recipes");
+    let default_recipes = Some(locations.recipes_default.clone());
     // The demo's own recipes, the first time.
     if uses_demo
-        && let Some(note) = vc_host::seed_recipes(
-            &vc_host::recipes_dir(&recipe_args)?,
-            &vc_config::DEMO_RECIPES,
-        )?
+        && let Some(note) =
+            vc_host::seed_recipes(locations.recipes_dir(), &vc_config::DEMO_RECIPES)?
     {
         eprintln!("note: {note}");
     }
-    gateway.set_recipes(vc_host::recipes(&recipe_args, &behaviors)?);
+    gateway.set_recipes(vc_host::recipes(&locations, &behaviors)?);
     // The demo's own run screen until one is saved (Goal 10).
     let built_in_screen = uses_demo.then_some(vc_config::DEMO_RUN_SCREEN);
-    gateway.set_run_screen(vc_host::run_screen(&args, built_in_screen)?);
+    gateway.set_run_screen(vc_host::run_screen(&locations, built_in_screen)?);
     gateway.set_layout(layout);
     // Nobody is logged in at the start: the station is at Viewer (D60).
     let session = Session::nobody();
-    let users = Arc::new(vc_host::users(&args)?);
+    let users = Arc::new(vc_host::users(&locations));
     let app = OperatorApp::new(
         gateway,
         session,

@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use vc_api::Level;
 use vc_gateway::{MIN_PASSWORD_CHARS, Users};
 
-use crate::{Backend, CommonArgs};
+use crate::{CommonArgs, Locations};
 
 /// Where the password file lives on the target.
 pub const TARGET_USERS_FILE: &str = "/var/lib/vacuumcore/users.toml";
@@ -45,39 +45,15 @@ pub fn data_dir() -> Option<PathBuf> {
     base.map(|b| b.join("vacuumcore"))
 }
 
-/// The command log's directory (D57): `--log-dir`, or on the real bus
-/// [`TARGET_LOG_DIR`], or `log` in the per-user data directory.
-pub fn log_dir(args: &CommonArgs) -> Result<PathBuf> {
-    Ok(match (&args.log_dir, args.backend) {
-        (Some(dir), _) => dir.clone(),
-        (None, Backend::Igh) => TARGET_LOG_DIR.into(),
-        (None, Backend::Sim) => data_dir()
-            .context("no home directory for the command log; name one with --log-dir")?
-            .join("log"),
-    })
-}
-
 /// Where process data lives on the target (Goal 12, D131).
 pub const TARGET_RUNS_DIR: &str = "/var/lib/vacuumcore/runs";
 
-/// The process data's directory: `--runs-dir`, or on the real bus
-/// [`TARGET_RUNS_DIR`], or `runs` in the per-user data directory.
-pub fn runs_dir(args: &CommonArgs) -> Result<PathBuf> {
-    Ok(match (&args.runs_dir, args.backend) {
-        (Some(dir), _) => dir.clone(),
-        (None, Backend::Igh) => TARGET_RUNS_DIR.into(),
-        (None, Backend::Sim) => data_dir()
-            .context("no home directory for process data; name one with --runs-dir")?
-            .join("runs"),
-    })
-}
-
-/// Start the process data recorder for `args`, and say where it writes.
+/// Start the process data recorder, and say where it writes.
 pub fn start_recorder(
-    args: &CommonArgs,
+    locations: &Locations,
     policy: &vc_gateway::Policy,
 ) -> Result<vc_gateway::Recorder> {
-    let dir = runs_dir(args)?;
+    let dir = locations.runs_dir().to_path_buf();
     eprintln!("process data: {}", dir.display());
     let limits = vc_gateway::RecorderLimits {
         min_free_bytes: policy.runs_warn_free_bytes(),
@@ -86,31 +62,24 @@ pub fn start_recorder(
     vc_gateway::Recorder::start_with(dir, limits).context("starting the process data recorder")
 }
 
-/// Start the command log for `args`, and say where it is.
-pub fn start_log(args: &CommonArgs) -> Result<vc_gateway::CommandLog> {
-    let dir = log_dir(args)?;
+/// Start the command log, and say where it is.
+pub fn start_log(locations: &Locations) -> Result<vc_gateway::CommandLog> {
+    let dir = locations.log_dir().to_path_buf();
     eprintln!("command log: {}", dir.display());
     vc_gateway::CommandLog::start(dir).context("starting the command log")
 }
 
 /// The password file: `--users`, or on the real bus
 /// [`TARGET_USERS_FILE`], or `users.toml` in the per-user configuration
-/// directory.
-pub fn users(args: &CommonArgs) -> Result<Users> {
-    let path = match (&args.users, args.backend) {
-        (Some(path), _) => path.clone(),
-        (None, Backend::Igh) => TARGET_USERS_FILE.into(),
-        (None, Backend::Sim) => config_dir()
-            .context("no home directory for the password file; name one with --users")?
-            .join("users.toml"),
-    };
-    Ok(Users::new(path))
+/// directory, as [`Locations`] has it.
+pub fn users(locations: &Locations) -> Users {
+    Users::new(locations.users_path().to_path_buf())
 }
 
 /// `--set-password <level>`: ask for a password twice on the terminal,
 /// without showing it, and store it. Returns whether the option was given,
 /// in which case the caller exits.
-pub fn set_password_command(args: &CommonArgs) -> Result<bool> {
+pub fn set_password_command(args: &CommonArgs, locations: &Locations) -> Result<bool> {
     let Some(name) = &args.set_password else {
         return Ok(false);
     };
@@ -123,7 +92,7 @@ pub fn set_password_command(args: &CommonArgs) -> Result<bool> {
                 names.join(", ")
             )
         })?;
-    let users = users(args)?;
+    let users = users(locations);
     println!("Password file: {}", users.path().display());
     let first = rpassword::prompt_password(format!("New password for {}: ", level.name()))
         .context("reading the password from the terminal")?;

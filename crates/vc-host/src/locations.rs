@@ -1,0 +1,578 @@
+//! Every file and folder an application reads or writes, resolved once
+//! at startup (Goal 15, D159).
+//!
+//! Startup reads each location from one [`Locations`] value, and the
+//! Files section of the Settings tab will show the same value, so a
+//! location cannot be shown from one place and used from another.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use crate::{
+    Backend, CommonArgs, TARGET_ACCESS_FILE, TARGET_BEHAVIORS_DIR, TARGET_LOG_DIR,
+    TARGET_RECIPES_DIR, TARGET_RUNS_DIR, TARGET_USERS_FILE, config_dir, data_dir,
+};
+
+/// Why a location is where it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// A command-line flag, by name. A file placed beside a folder given
+    /// by a flag (`run.json` beside `--behaviors`) names that flag.
+    Flag(&'static str),
+    /// Compiled into the application.
+    BuiltIn,
+    /// A setting saved on this station (the recipe folder).
+    Setting,
+    /// The default for this backend.
+    Default,
+}
+
+/// Where a location is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// A file or folder on disk, which need not exist.
+    Path(PathBuf),
+    /// A text compiled into the application, under the name it is known
+    /// by in messages.
+    BuiltIn { name: String, text: &'static str },
+    /// Nothing: no device file, or the built-in access levels.
+    Nothing,
+}
+
+/// One location and why it is there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Location {
+    pub place: Place,
+    pub from: Source,
+}
+
+impl Location {
+    fn path(path: impl Into<PathBuf>, from: Source) -> Self {
+        Self {
+            place: Place::Path(path.into()),
+            from,
+        }
+    }
+
+    fn built_in(name: impl Into<String>, text: &'static str) -> Self {
+        Self {
+            place: Place::BuiltIn {
+                name: name.into(),
+                text,
+            },
+            from: Source::BuiltIn,
+        }
+    }
+
+    /// The path, for a location on disk.
+    pub fn as_path(&self) -> Option<&Path> {
+        match &self.place {
+            Place::Path(p) => Some(p),
+            _ => None,
+        }
+    }
+}
+
+/// A tool compiled into the application, used when neither `--config`
+/// nor `--devices` is given.
+#[derive(Clone, Copy, Debug)]
+pub struct BuiltInTool {
+    /// What the tool is called in the status bar.
+    pub name: &'static str,
+    pub bus: &'static str,
+    pub devices: &'static str,
+}
+
+/// What an application starts with, beyond the common arguments.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Start<'a> {
+    /// The built-in tool, when the application has one for this backend.
+    pub built_in: Option<BuiltInTool>,
+    /// The device file used with the built-in bench description when no
+    /// `--devices` is given, as `(name, text)`.
+    pub default_devices: Option<(&'static str, &'static str)>,
+    /// `--layout`, which only the operator takes.
+    pub layout: Option<&'a Path>,
+    /// The recipe folder chosen in Settings, which only the operator
+    /// keeps.
+    pub saved_recipes: Option<&'a Path>,
+}
+
+/// The per-user folders and what is on the target, as found when the
+/// application starts. A value of its own so tests can give their own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Homes {
+    /// The per-user configuration directory, [`config_dir`].
+    pub config: Option<PathBuf>,
+    /// The per-user data directory, [`data_dir`].
+    pub data: Option<PathBuf>,
+    /// Whether [`TARGET_ACCESS_FILE`] exists.
+    pub target_access: bool,
+}
+
+impl Homes {
+    /// As found on this machine.
+    pub fn here() -> Self {
+        Self {
+            config: config_dir(),
+            data: data_dir(),
+            target_access: Path::new(TARGET_ACCESS_FILE).exists(),
+        }
+    }
+}
+
+/// Every location an application reads or writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Locations {
+    /// The name of the built-in tool in use, if one is.
+    pub built_in: Option<&'static str>,
+    pub bus: Location,
+    /// [`Place::Nothing`] when the tool has no devices.
+    pub devices: Location,
+    /// The `--catalog` folders, beside the built-in catalogue.
+    pub catalogs: Vec<PathBuf>,
+    pub layout: Location,
+    pub behaviors: Location,
+    pub recipes: Location,
+    /// Where recipes are when neither `--recipes` nor a setting names a
+    /// folder: what Settings goes back to.
+    pub recipes_default: PathBuf,
+    pub run_screen: Location,
+    pub settings: Location,
+    pub runs: Location,
+    pub log: Location,
+    pub users: Location,
+    /// [`Place::Nothing`] for the built-in levels.
+    pub access: Location,
+}
+
+/// `name` beside the folder `dir`, as 0.13 places `run.json`,
+/// `layout.json`, and `settings.json` beside the behaviors directory.
+fn beside(dir: &Path, name: &str) -> PathBuf {
+    dir.parent()
+        .map_or_else(|| PathBuf::from(name), |p| p.join(name))
+}
+
+impl Locations {
+    /// Resolve every location from `args`, what the application starts
+    /// with, and the per-user folders.
+    pub fn resolve(args: &CommonArgs, start: &Start<'_>, homes: &Homes) -> Result<Self> {
+        let igh = args.backend == Backend::Igh;
+        let config = |what: &str, flag: &str| -> Result<PathBuf> {
+            homes
+                .config
+                .clone()
+                .with_context(|| format!("no home directory for the {what}; name one with {flag}"))
+        };
+        let data = |what: &str, flag: &str| -> Result<PathBuf> {
+            homes
+                .data
+                .clone()
+                .with_context(|| format!("no home directory for the {what}; name one with {flag}"))
+        };
+
+        let built_in = start
+            .built_in
+            .filter(|_| args.config.is_none() && args.devices.is_none());
+        let (bus, devices) = match built_in {
+            Some(tool) => (
+                Location::built_in(format!("{} bus (built in)", tool.name), tool.bus),
+                Location::built_in(format!("{} devices (built in)", tool.name), tool.devices),
+            ),
+            None => {
+                let bus = match &args.config {
+                    Some(path) => Location::path(path, Source::Flag("--config")),
+                    None => Location::built_in(
+                        "tools/bench/bus.toml (built in)",
+                        vc_config::BENCH_CONFIG,
+                    ),
+                };
+                let devices = match (&args.devices, start.default_devices) {
+                    (Some(path), _) => Location::path(path, Source::Flag("--devices")),
+                    (None, Some((name, text))) if args.config.is_none() => {
+                        Location::built_in(name, text)
+                    }
+                    (None, _) => Location {
+                        place: Place::Nothing,
+                        from: Source::Default,
+                    },
+                };
+                (bus, devices)
+            }
+        };
+
+        let behaviors = match (&args.behaviors, igh) {
+            (Some(dir), _) => Location::path(dir, Source::Flag("--behaviors")),
+            (None, true) => Location::path(TARGET_BEHAVIORS_DIR, Source::Default),
+            (None, false) => Location::path(
+                config("behavior files", "--behaviors")?.join("behaviors"),
+                Source::Default,
+            ),
+        };
+        let behaviors_dir = behaviors.as_path().unwrap_or(Path::new("behaviors"));
+        let beside_behaviors = |name: &str| Location {
+            place: Place::Path(beside(behaviors_dir, name)),
+            from: behaviors.from,
+        };
+
+        let recipes_default = if igh {
+            PathBuf::from(TARGET_RECIPES_DIR)
+        } else {
+            config("recipe files", "--recipes")?.join("recipes")
+        };
+        let recipes = match (&args.recipes, start.saved_recipes) {
+            (Some(dir), _) => Location::path(dir, Source::Flag("--recipes")),
+            (None, Some(dir)) => Location::path(dir, Source::Setting),
+            (None, None) => Location::path(&recipes_default, Source::Default),
+        };
+
+        let run_screen = match &args.run_screen {
+            Some(file) => Location::path(file, Source::Flag("--run-screen")),
+            None => beside_behaviors("run.json"),
+        };
+        let layout = match start.layout {
+            Some(file) => Location::path(file, Source::Flag("--layout")),
+            None => beside_behaviors("layout.json"),
+        };
+        let settings = beside_behaviors("settings.json");
+
+        let runs = match (&args.runs_dir, igh) {
+            (Some(dir), _) => Location::path(dir, Source::Flag("--runs-dir")),
+            (None, true) => Location::path(TARGET_RUNS_DIR, Source::Default),
+            (None, false) => Location::path(
+                data("process data", "--runs-dir")?.join("runs"),
+                Source::Default,
+            ),
+        };
+        let log = match (&args.log_dir, igh) {
+            (Some(dir), _) => Location::path(dir, Source::Flag("--log-dir")),
+            (None, true) => Location::path(TARGET_LOG_DIR, Source::Default),
+            (None, false) => Location::path(
+                data("command log", "--log-dir")?.join("log"),
+                Source::Default,
+            ),
+        };
+        let users = match (&args.users, igh) {
+            (Some(file), _) => Location::path(file, Source::Flag("--users")),
+            (None, true) => Location::path(TARGET_USERS_FILE, Source::Default),
+            (None, false) => Location::path(
+                config("password file", "--users")?.join("users.toml"),
+                Source::Default,
+            ),
+        };
+        let access = match &args.access {
+            Some(file) => Location::path(file, Source::Flag("--access")),
+            None if igh && homes.target_access => {
+                Location::path(TARGET_ACCESS_FILE, Source::Default)
+            }
+            None => Location {
+                place: Place::Nothing,
+                from: Source::Default,
+            },
+        };
+
+        Ok(Self {
+            built_in: built_in.map(|t| t.name),
+            bus,
+            devices,
+            catalogs: args.catalogs.clone(),
+            layout,
+            behaviors,
+            recipes,
+            recipes_default,
+            run_screen,
+            settings,
+            runs,
+            log,
+            users,
+            access,
+        })
+    }
+
+    /// The behaviors directory.
+    pub fn behaviors_dir(&self) -> &Path {
+        self.behaviors.as_path().unwrap_or(Path::new("behaviors"))
+    }
+
+    /// The recipe folder.
+    pub fn recipes_dir(&self) -> &Path {
+        self.recipes.as_path().unwrap_or(&self.recipes_default)
+    }
+
+    /// The run screen file.
+    pub fn run_screen_path(&self) -> &Path {
+        self.run_screen.as_path().unwrap_or(Path::new("run.json"))
+    }
+
+    /// The layout file.
+    pub fn layout_path(&self) -> &Path {
+        self.layout.as_path().unwrap_or(Path::new("layout.json"))
+    }
+
+    /// The settings file.
+    pub fn settings_path(&self) -> &Path {
+        self.settings
+            .as_path()
+            .unwrap_or(Path::new("settings.json"))
+    }
+
+    /// The process data's directory.
+    pub fn runs_dir(&self) -> &Path {
+        self.runs.as_path().unwrap_or(Path::new("runs"))
+    }
+
+    /// The command log's directory.
+    pub fn log_dir(&self) -> &Path {
+        self.log.as_path().unwrap_or(Path::new("log"))
+    }
+
+    /// The password file.
+    pub fn users_path(&self) -> &Path {
+        self.users.as_path().unwrap_or(Path::new("users.toml"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn homes() -> Homes {
+        Homes {
+            config: Some("/home/op/.config/vacuumcore".into()),
+            data: Some("/home/op/.local/share/vacuumcore".into()),
+            target_access: true,
+        }
+    }
+
+    fn args(list: &[&str]) -> CommonArgs {
+        CommonArgs::parse(list.iter().map(|s| s.to_string()), &[], "usage").unwrap()
+    }
+
+    const DEMO: BuiltInTool = BuiltInTool {
+        name: "demo-tool",
+        bus: vc_config::DEMO_BUS,
+        devices: vc_config::DEMO_DEVICES,
+    };
+
+    fn path(l: &Location) -> (&Path, Source) {
+        (l.as_path().expect("a path"), l.from)
+    }
+
+    #[test]
+    fn the_simulator_with_no_flags_is_as_in_0_13() {
+        let start = Start {
+            built_in: Some(DEMO),
+            ..Start::default()
+        };
+        let l = Locations::resolve(&args(&[]), &start, &homes()).unwrap();
+        let config = Path::new("/home/op/.config/vacuumcore");
+        let data = Path::new("/home/op/.local/share/vacuumcore");
+        assert_eq!(
+            l.bus.place,
+            Place::BuiltIn {
+                name: "demo-tool bus (built in)".into(),
+                text: vc_config::DEMO_BUS
+            }
+        );
+        assert_eq!(l.bus.from, Source::BuiltIn);
+        assert_eq!(l.built_in, Some("demo-tool"));
+        assert!(matches!(l.devices.place, Place::BuiltIn { .. }));
+        let d = Source::Default;
+        assert_eq!(path(&l.behaviors), (&*config.join("behaviors"), d));
+        assert_eq!(path(&l.recipes), (&*config.join("recipes"), d));
+        assert_eq!(l.recipes_default, config.join("recipes"));
+        assert_eq!(path(&l.run_screen), (&*config.join("run.json"), d));
+        assert_eq!(path(&l.layout), (&*config.join("layout.json"), d));
+        assert_eq!(path(&l.settings), (&*config.join("settings.json"), d));
+        assert_eq!(path(&l.runs), (&*data.join("runs"), d));
+        assert_eq!(path(&l.log), (&*data.join("log"), d));
+        assert_eq!(path(&l.users), (&*config.join("users.toml"), d));
+        // The target's access file is never read on the simulator.
+        assert_eq!(l.access.place, Place::Nothing);
+    }
+
+    #[test]
+    fn the_real_bus_with_no_flags_is_as_in_0_13() {
+        let start = Start {
+            default_devices: Some(("bench devices", vc_config::BENCH_DEVICES)),
+            ..Start::default()
+        };
+        let l = Locations::resolve(&args(&["--backend", "igh"]), &start, &homes()).unwrap();
+        let d = Source::Default;
+        assert!(matches!(&l.bus.place, Place::BuiltIn { name, .. } if name.contains("bench")));
+        assert!(matches!(&l.devices.place, Place::BuiltIn { name, .. } if name == "bench devices"));
+        let lib = Path::new("/var/lib/vacuumcore");
+        assert_eq!(path(&l.behaviors), (&*lib.join("behaviors"), d));
+        assert_eq!(path(&l.recipes), (&*lib.join("recipes"), d));
+        assert_eq!(path(&l.run_screen), (&*lib.join("run.json"), d));
+        assert_eq!(path(&l.layout), (&*lib.join("layout.json"), d));
+        assert_eq!(path(&l.settings), (&*lib.join("settings.json"), d));
+        assert_eq!(path(&l.runs), (&*lib.join("runs"), d));
+        assert_eq!(path(&l.log), (Path::new("/var/log/vacuumcore"), d));
+        assert_eq!(path(&l.users), (&*lib.join("users.toml"), d));
+        assert_eq!(
+            path(&l.access),
+            (Path::new("/etc/vacuumcore/access.toml"), d)
+        );
+        let none = Homes {
+            target_access: false,
+            ..homes()
+        };
+        let l = Locations::resolve(&args(&["--backend", "igh"]), &start, &none).unwrap();
+        assert_eq!(l.access.place, Place::Nothing);
+    }
+
+    /// The bench as a small tool with its run screen, as
+    /// `docs/target-setup.md` ran it for 0.13 (Goal 10 step 10.10), with
+    /// the files' new places.
+    #[test]
+    fn the_target_command_line_of_0_13() {
+        let a = args(&[
+            "--backend",
+            "igh",
+            "--rt",
+            "--rt-cpu",
+            "5",
+            "--config",
+            "tools/bench/mfc/bus.toml",
+            "--devices",
+            "tools/bench/small-tool/devices.toml",
+            "--behaviors",
+            "tools/bench/small-tool/behaviors",
+            "--recipes",
+            "tools/bench/small-tool/recipes",
+            "--run-screen",
+            "tools/bench/small-tool/run.json",
+        ]);
+        let start = Start {
+            default_devices: Some(("bench devices", vc_config::BENCH_DEVICES)),
+            ..Start::default()
+        };
+        let l = Locations::resolve(&a, &start, &homes()).unwrap();
+        let small = Path::new("tools/bench/small-tool");
+        assert_eq!(
+            path(&l.bus),
+            (
+                Path::new("tools/bench/mfc/bus.toml"),
+                Source::Flag("--config")
+            )
+        );
+        assert_eq!(
+            path(&l.devices),
+            (&*small.join("devices.toml"), Source::Flag("--devices"))
+        );
+        let behaviors = Source::Flag("--behaviors");
+        assert_eq!(path(&l.behaviors), (&*small.join("behaviors"), behaviors));
+        assert_eq!(
+            path(&l.recipes),
+            (&*small.join("recipes"), Source::Flag("--recipes"))
+        );
+        assert_eq!(
+            path(&l.run_screen),
+            (&*small.join("run.json"), Source::Flag("--run-screen"))
+        );
+        // Beside the behaviors directory, as in 0.13.
+        assert_eq!(
+            path(&l.settings),
+            (&*small.join("settings.json"), behaviors)
+        );
+        assert_eq!(path(&l.layout), (&*small.join("layout.json"), behaviors));
+        assert_eq!(
+            path(&l.runs),
+            (Path::new("/var/lib/vacuumcore/runs"), Source::Default)
+        );
+        assert_eq!(
+            path(&l.log),
+            (Path::new("/var/log/vacuumcore"), Source::Default)
+        );
+        assert_eq!(l.recipes_default, Path::new("/var/lib/vacuumcore/recipes"));
+    }
+
+    #[test]
+    fn a_config_alone_uses_no_built_in_devices() {
+        let start = Start {
+            built_in: Some(DEMO),
+            default_devices: Some(("bench devices", vc_config::BENCH_DEVICES)),
+            ..Start::default()
+        };
+        let l = Locations::resolve(&args(&["--config", "b.toml"]), &start, &homes()).unwrap();
+        assert_eq!(
+            path(&l.bus),
+            (Path::new("b.toml"), Source::Flag("--config"))
+        );
+        assert_eq!(l.devices.place, Place::Nothing);
+        // --devices alone is on the built-in bench description.
+        let l = Locations::resolve(&args(&["--devices", "d.toml"]), &start, &homes()).unwrap();
+        assert!(matches!(&l.bus.place, Place::BuiltIn { name, .. } if name.contains("bench")));
+    }
+
+    #[test]
+    fn every_flag_is_named() {
+        let a = args(&[
+            "--users",
+            "u.toml",
+            "--log-dir",
+            "l",
+            "--runs-dir",
+            "r",
+            "--access",
+            "a.toml",
+            "--catalog",
+            "terminals",
+        ]);
+        let start = Start {
+            layout: Some(Path::new("my-layout.json")),
+            ..Start::default()
+        };
+        let l = Locations::resolve(&a, &start, &homes()).unwrap();
+        assert_eq!(
+            path(&l.users),
+            (Path::new("u.toml"), Source::Flag("--users"))
+        );
+        assert_eq!(path(&l.log), (Path::new("l"), Source::Flag("--log-dir")));
+        assert_eq!(path(&l.runs), (Path::new("r"), Source::Flag("--runs-dir")));
+        assert_eq!(
+            path(&l.access),
+            (Path::new("a.toml"), Source::Flag("--access"))
+        );
+        assert_eq!(
+            path(&l.layout),
+            (Path::new("my-layout.json"), Source::Flag("--layout"))
+        );
+        assert_eq!(l.catalogs, [PathBuf::from("terminals")]);
+    }
+
+    #[test]
+    fn the_recipe_folder_is_the_flag_then_the_setting_then_the_default() {
+        let saved = Path::new("/srv/recipes");
+        let start = Start {
+            saved_recipes: Some(saved),
+            ..Start::default()
+        };
+        let l = Locations::resolve(&args(&[]), &start, &homes()).unwrap();
+        assert_eq!(path(&l.recipes), (saved, Source::Setting));
+        assert_eq!(
+            l.recipes_default,
+            Path::new("/home/op/.config/vacuumcore/recipes")
+        );
+        let l = Locations::resolve(&args(&["--recipes", "/tmp/r"]), &start, &homes()).unwrap();
+        assert_eq!(
+            path(&l.recipes),
+            (Path::new("/tmp/r"), Source::Flag("--recipes"))
+        );
+    }
+
+    #[test]
+    fn no_home_on_the_simulator_names_the_flag() {
+        let none = Homes {
+            config: None,
+            data: None,
+            target_access: false,
+        };
+        let e = Locations::resolve(&args(&[]), &Start::default(), &none).unwrap_err();
+        assert!(e.to_string().contains("--behaviors"), "{e}");
+        // On the real bus no home is needed.
+        Locations::resolve(&args(&["--backend", "igh"]), &Start::default(), &none).unwrap();
+    }
+}
