@@ -1,7 +1,7 @@
 # Goal 15 — Tool folders and files
 
 Status: current; step 15.1 open until the move, 15.2 done, 15.3
-next. Written 2026-12-16 (D157 to D159)
+written. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -130,7 +130,7 @@ title = "RIE (demo)"
 # Optional; these are the defaults.
 bus = "bus.toml"
 devices = "devices.toml"
-catalog = []            # extra terminal files, beside the shared ones
+catalog = []            # extra catalogue folders, beside the shared one
 ```
 
 - An unknown key is an error, naming the file and the key. A `name`
@@ -313,6 +313,17 @@ directory into the rule above, as `run.json` does.
   Goal 14 was done first, so "If Goal 14 is not done" no longer
   applies: the layout is `layout.json` and moves as `run.json` does.
 - [ ] **15.3 `tool.toml`:** parse and check; the built-in list.
+  *Written (2026-12-18):* `vc-config/src/tool.rs`: `parse_tool`
+  (format 1; an unknown or missing key, another format, a name that
+  cannot name a folder, an empty title, or an absolute path refused
+  with the file), `BUILT_IN_TOOLS` and `BUILT_IN_FILES`, and
+  `built_in_tool` by the name in its `tool.toml`. `catalog` lists
+  folders, read as `--catalog` folders are. The two `tool.toml` files
+  sit in `configs/` until the move, `test-two-systems`'s with
+  `bus = "../demo-tool/bus.toml"`; the tests read `configs/` until
+  then. Tests: every tool folder loads; the built-in list is the files
+  of the built-in folders, text for text; each built-in tool resolves
+  whole; the bench is not built in.
 - [ ] **15.4 The move:** `tools/`, the three folders, the bench
   set-ups.
   *Check:* `cargo xtask ci`; nothing names `configs/`.
