@@ -1,6 +1,6 @@
 # Goal 15 — Tool folders and files
 
-Status: current; 15.1 to 15.5 done, 15.6 written. Written 2026-12-16 (D157 to D159)
+Status: current; 15.1 to 15.6 done, 15.7 next. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -356,9 +356,9 @@ directory into the rule above, as `run.json` does.
   folder. Started on the simulator, the operator names the paths of
   0.13. The source "the tool folder" and "the station" come with
   15.6 and 15.7.
-- [ ] **15.6 `--tool`:** by name and by folder, in both applications;
+- [x] **15.6 `--tool`:** by name and by folder, in both applications;
   the default on each backend.
-  *Written (2026-12-19):* `vc-host/src/tool.rs`: `ToolFolder::find`
+  *Done (2026-12-19):* `vc-host/src/tool.rs`: `ToolFolder::find`
   (a built-in name first, refused on the real bus; then a folder,
   refused by name without `tool.toml`), `choose_tool`, and the tool
   folder's files read alike from the built-in list or disk.
@@ -375,8 +375,10 @@ directory into the rule above, as `run.json` does.
   or device file the tool folder names and cannot be read stops
   startup naming `tool.toml` and the key. Tried on the simulator:
   no flags, `--tool test-two-systems`, a copied folder,
-  `--tool rie --recipes <dir>`, and each refusal. Waiting for the
-  user to see the window title.
+  `--tool rie --recipes <dir>`, and each refusal. The user saw the
+  window title and status bar name the demo by its title ("Yes, title
+  is right"). `--tool test-two-systems` on the user's station stopped
+  on the demo's saved `chamber.json`: the shared folder 15.7 ends.
 - [ ] **15.7 Station data per tool** on the simulator; the note for
   files left from 0.13; the recipe folder per tool.
   *Check:* the demo tool and `test-two-systems` run one after the
