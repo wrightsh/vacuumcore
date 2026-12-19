@@ -2700,6 +2700,33 @@ documents name; Alt still works where the window manager lets it
 through. Not chosen: Alt alone, which fails on these desktops; Ctrl,
 which egui and the editors use for shortcuts.
 
+**D164 (2026-12-19) — The recipe folder is the station's, changed on
+its Files row (Goal 15).** The user's choice, after the Files section
+(D159) left the recipe folder's controls in a category of their own.
+Since Goal 9 (D105) the chosen folder was kept in `operator.json`, the
+operator screen's own settings: a fact about a station sat in one
+person's home directory, `vc-bench` never read it, and the Files table
+showed a location that was changed somewhere else. Now the choice is
+in a station file, `station.json`, beside the behaviors directory with
+the rest of the tool's station data: `{ "format": 1, "recipes_dir":
+"…" }`, where an unknown key or another format stops startup naming
+the file. `Locations` reads it, so `vc-operator`, `vc-bench`, and
+`--where` give one answer; `--recipes` still comes first. The Recipes
+category of Settings is gone: Change… on the Recipes row of Files
+opens the folder's controls, at Admin as before, and a choice is
+written to the station file and read at once. It is the one location
+changed while the application runs, and `Locations::choose_recipes`
+is the one place that does it. This changes D158's last sentence on
+the recipe folder and D159's "keeps the controls it has". A recipe
+folder an earlier version kept in `operator.json` is named on the
+terminal while the station has no station file, never used, and
+written back as it was read; nothing is copied silently (D158). The
+change is not a gateway command and is not in the command log, as it
+was not before. Not chosen: removing the choice and leaving
+`--recipes` alone, which would put a station's recipe folder on a
+command line; keeping it per tool in `operator.json`, which `vc-bench`
+does not read.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

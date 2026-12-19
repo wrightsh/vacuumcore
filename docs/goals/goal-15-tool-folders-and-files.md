@@ -1,6 +1,7 @@
 # Goal 15 — Tool folders and files
 
-Status: current; 15.1 to 15.8 done. Written 2026-12-16 (D157 to D159)
+Status: current; 15.1 to 15.8 done, and the recipe folder's move to
+the station file (D164, 2026-12-19). Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -46,8 +47,8 @@ after this one, which a tool folder gives one place to write to.
 
 Changing tools while the application runs: a tool is chosen at start.
 Choosing a tool from a list on screen. Installing or packaging tool
-folders. Changing a location from the Files table (the recipe folder
-keeps the controls it has). Moving anything on the target. Retention
+folders. Changing a location from the Files table, but for the recipe
+folder (D164). Moving anything on the target. Retention
 and deleting files. The service split.
 
 Nothing in this goal adds to the cyclic task or changes what a file
@@ -182,6 +183,7 @@ catalog = []            # extra catalogue folders, beside the shared one
 | Run screen, layout | The tool folder's until one is saved; then the station's |
 | Settings values | The station's; the declarations' defaults otherwise |
 | Recipes | The tool folder's are copied into an empty recipe folder at the first start (as now) |
+| Station file | The station's: the recipe folder it chose (D164) |
 | Runs, command log | The station's |
 | Users, access | The station's, for every tool it runs |
 
@@ -207,8 +209,21 @@ catalog = []            # extra catalogue folders, beside the shared one
   and where they would go. The Files section names them for as long
   as they exist, and whether the tool has its own (added 2026-12-19).
   Nothing is copied silently.
-- The recipe folder chosen in Settings is kept per tool. The setting
-  of 0.13 applies to no tool and is named once on the terminal.
+- The recipe folder a station chooses is in its station file,
+  `station.json`, beside the behaviors directory, and so per tool on
+  the simulator (D164, 2026-12-19; until then it was kept per tool in
+  `operator.json`). Every application that runs the tool reads it.
+  One an earlier version kept in `operator.json` is named on the
+  terminal while the station has no station file, and never used.
+
+**`station.json`:**
+
+```json
+{ "format": 1, "recipes_dir": "/srv/recipes" }
+```
+
+An unknown key or another format stops startup, naming the file.
+Without `recipes_dir`, or with no file, the folder is the default.
 
 ### Locations and the Files section (D159)
 
@@ -256,7 +271,10 @@ never does.)
   tool folder that was updated under a saved file is seen.
 - Open to everyone to read (D61). Each row has Copy, which puts the
   whole path on the clipboard. Paths are shown whole, wrapped.
-- The recipe folder's controls stay where they are, under the table.
+- The recipe folder is changed from its row (D164): Change… at
+  Admin opens its controls under the header, greyed with why below
+  Admin and when `--recipes` names the folder. The Recipes category of
+  Settings is gone. No other location is changed from the screen.
 - **`--where`**, in both applications, prints the same table and
   exits, for a target with no screen to hand. It opens no bus and
   starts no cyclic task.
@@ -274,7 +292,8 @@ directory into the rule above, as `run.json` does.
 - **`tool.toml`** is new.
 - No other file's contents change.
 - **Where files are** changes on the simulator only, as above.
-- **`operator.json`:** the recipe folder is kept per tool.
+- **`station.json`** is new: the recipe folder a station chose.
+- **`operator.json`:** no longer holds the recipe folder (D164).
 - **In the repository:** `configs/` becomes `tools/`.
 - The release is 0.15.0.
 
@@ -441,6 +460,20 @@ directory into the rule above, as `run.json` does.
   differ from the tool folder's, and a start named the 0.13 runs
   folder, as the tool has no runs folder of its own until a run is
   recorded.
+- [x] **15.8a The recipe folder on its Files row** (D164, added
+  2026-12-19 at the user's request after reviewing 15.8).
+  *Done (2026-12-19):* `vc-host/src/station_file.rs` (`StationFile`,
+  `station.json`); `Locations` reads it in place of `Start`'s saved
+  folder, has a `station_file` location, and `choose_recipes` writes
+  it and moves the location; a Station file row in the table. In the
+  operator the Recipes category is gone, and Change… on the Recipes
+  row opens the folder's controls; `operator.json` keeps what an
+  earlier version wrote there, named at startup and not used. Tests:
+  the station file and each refusal; the folder's order (flag, station
+  file, default) and its being read at the next start; a bad station
+  file stopping startup; by label, an admin changing the folder on its
+  row with the Recipe tab following, the button greyed for a viewer
+  and under `--recipes`.
 - [ ] **15.9 Documents:** architecture; AGENTS.md (a section "Tool
   folders", and the tree under "Layout"); the README's first run;
   `docs/target-setup.md` (the tool folder, `--where`, what did not
@@ -601,6 +634,7 @@ document's, accepted by the user the same day without change.
 | 12 | Files left from 0.13 on the simulator | Named, not moved, not read | Proposed | D158 |
 | 13 | One source for every location | `Locations` in `vc-host`, read by startup and the screen | Proposed | D159 |
 | 14 | The Files section | A table open to everyone, with From, State, and Copy; `--where` | Proposed | D159 |
+| 15 | The recipe folder | In the station file, changed on its Files row; no Recipes category (2026-12-19) | Chose | D164 |
 
 ## Risks
 

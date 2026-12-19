@@ -184,6 +184,7 @@ impl Locations {
         rows.push(path_row("Recipes", &self.recipes, Kind::Folder).writes());
         rows.push(self.saved_or_tool("Run screen", &self.run_screen, "run.json"));
         rows.push(path_row("Settings", &self.settings, Kind::File).writes());
+        rows.push(path_row("Station file", &self.station_file, Kind::File).writes());
         rows.push(path_row("Process data", &self.runs, Kind::Folder).writes());
         rows.push(path_row("Command log", &self.log, Kind::Folder).writes());
         rows.push(path_row("Users", &self.users, Kind::File).writes());
@@ -520,6 +521,7 @@ mod tests {
                 "Recipes",
                 "Run screen",
                 "Settings",
+                "Station file",
                 "Process data",
                 "Command log",
                 "Users",

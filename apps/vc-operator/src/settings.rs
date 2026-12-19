@@ -56,11 +56,13 @@ pub struct Settings {
     pub mfc_reading: MfcReading,
     /// The Manual canvas draws icons and readings without device names.
     pub hide_device_names: bool,
-    /// Where the recipe files are (Goal 9) for a start with no tool, as
-    /// in 0.13; `None` for the default. `--recipes` comes first.
+    /// The recipe folder an earlier version kept here (Goal 9). Since
+    /// 0.15 it is the station's, in the station file (D158): this one
+    /// is named at startup and never used, and is written back as it
+    /// was read.
     pub recipes_dir: Option<PathBuf>,
-    /// The recipe folder chosen for each tool, by its name (Goal 15,
-    /// D158). The 0.13 `recipes_dir` applies to no tool.
+    /// The same, kept per tool by a build of 0.15 before the station
+    /// file.
     pub tool_recipes: BTreeMap<String, PathBuf>,
 }
 
@@ -95,27 +97,13 @@ impl MfcReading {
 }
 
 impl Settings {
-    /// The recipe folder chosen for `tool` (`None`: a start with no
-    /// tool), or `None` for the default.
-    pub fn recipes_dir_for(&self, tool: Option<&str>) -> Option<&Path> {
-        match tool {
-            Some(name) => self.tool_recipes.get(name).map(PathBuf::as_path),
-            None => self.recipes_dir.as_deref(),
-        }
-    }
-
-    /// Choose the recipe folder for `tool`; `None` goes back to the
-    /// default.
-    pub fn set_recipes_dir(&mut self, tool: Option<&str>, dir: Option<PathBuf>) {
-        match (tool, dir) {
-            (Some(name), Some(dir)) => {
-                self.tool_recipes.insert(name.to_owned(), dir);
-            }
-            (Some(name), None) => {
-                self.tool_recipes.remove(name);
-            }
-            (None, dir) => self.recipes_dir = dir,
-        }
+    /// The recipe folder an earlier version kept here for `tool`
+    /// (`None`: a start with no tool): the tool's own, or the one of
+    /// 0.13. To name, not to use.
+    pub fn old_recipes_dir(&self, tool: Option<&str>) -> Option<&Path> {
+        tool.and_then(|name| self.tool_recipes.get(name))
+            .or(self.recipes_dir.as_ref())
+            .map(PathBuf::as_path)
     }
 
     /// Read `path`. A missing or unreadable file gives the defaults: the
@@ -202,23 +190,18 @@ mod tests {
     }
 
     #[test]
-    fn the_recipe_folder_is_kept_per_tool() {
-        let mut s = Settings {
+    fn an_earlier_version_s_recipe_folder_is_named_and_kept() {
+        let s = Settings {
             recipes_dir: Some("/old".into()),
+            tool_recipes: BTreeMap::from([("rie".to_owned(), PathBuf::from("/srv/rie"))]),
             ..Settings::default()
         };
-        // The 0.13 setting applies to no tool.
-        assert_eq!(s.recipes_dir_for(Some("rie")), None);
-        assert_eq!(s.recipes_dir_for(None), Some(Path::new("/old")));
-        s.set_recipes_dir(Some("rie"), Some("/srv/rie".into()));
-        s.set_recipes_dir(Some("test-two-systems"), Some("/srv/two".into()));
-        assert_eq!(s.recipes_dir_for(Some("rie")), Some(Path::new("/srv/rie")));
+        assert_eq!(s.old_recipes_dir(Some("rie")), Some(Path::new("/srv/rie")));
         assert_eq!(
-            s.recipes_dir_for(Some("test-two-systems")),
-            Some(Path::new("/srv/two"))
+            s.old_recipes_dir(Some("test-two-systems")),
+            Some(Path::new("/old"))
         );
-        s.set_recipes_dir(Some("rie"), None);
-        assert_eq!(s.recipes_dir_for(Some("rie")), None);
-        assert_eq!(s.recipes_dir_for(None), Some(Path::new("/old")));
+        assert_eq!(s.old_recipes_dir(None), Some(Path::new("/old")));
+        assert_eq!(Settings::default().old_recipes_dir(Some("rie")), None);
     }
 }
