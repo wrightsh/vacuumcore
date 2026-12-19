@@ -330,7 +330,7 @@ pub fn state(row: &Row, tool_behaviors: &[(String, String)], min_free: u64) -> S
             parts.push(format!("{gb:.1} GB free"));
         }
     }
-    parts.join(", ")
+    parts.join("; ")
 }
 
 /// The files directly in `dir`.
@@ -543,8 +543,8 @@ mod tests {
             at("Run screen"),
             &format!("not saved; saves go to {}", to.display())
         );
-        assert_eq!(at("Behaviors"), "missing, writable");
-        assert_eq!(at("Settings"), "missing, writable");
+        assert_eq!(at("Behaviors"), "missing; writable");
+        assert_eq!(at("Settings"), "missing; writable");
         assert_eq!(at("Access"), "");
         assert_eq!(
             row(&rows, "Access").place,
@@ -593,7 +593,7 @@ mod tests {
         let behaviors = &states[rows.iter().position(|r| r.what == "Behaviors").unwrap()];
         assert_eq!(
             behaviors,
-            "2 of 3 owners; differs from the tool folder's: chamber, writable"
+            "2 of 3 owners; differs from the tool folder's: chamber; writable"
         );
         let _ = std::fs::remove_dir_all(&base);
     }

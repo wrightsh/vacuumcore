@@ -8452,7 +8452,7 @@ mod tests {
         let h = files_app(&base, &["--runs-dir", runs.to_str().unwrap()]);
         if !vc_host::writable(&runs) {
             assert!(
-                h.query_all_by_label_contains("0 files, read-only").count() == 1,
+                h.query_all_by_label_contains("0 files; read-only").count() == 1,
                 "the runs folder's state"
             );
         }
