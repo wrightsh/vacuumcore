@@ -1852,6 +1852,54 @@ Closing the application, `pkill -9 -x vc-operator`, and pulling the
 EtherCAT cable, each during a `flow_check`: the flow went to 0 and v2
 closed, checked by the operator.
 
+### Editors on the target (Goal 14 step 14.12)
+
+2026-12-18, the same machine. Run A on the tag `v0.13.0` (`16f30b6`),
+run B on branch `goal-14/target` at `551c335`, version 0.14.0. The
+cyclic task on the isolated core 5 (`--rt-cpu 5`), the bus file
+`target/bench-mfc-no-tc.toml`, the bench tool as in 13.15, `do.ch3` on.
+Run B adds `--layout target/bench-layout.json`: without it the layout
+would be saved beside the behaviors directory, here
+`configs/layout.json` in the repository.
+
+Timing (D82): two runs on the same day, the command line of 13.15,
+`stress-ng --cpu 5 --io 1 --vm 1 --timeout 1800` beside each, `recipe`
+on `flow_steps` repeating. Before run B's stress, at Admin, a line was
+drawn on the Manual tab's editor and saved once, which wrote
+`target/bench-layout.json`; through the run the editor stayed open and
+a line's point was dragged now and then.
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| A: 0.13, `flow_steps` | 5, isolated | 520 128 | 9876 / 10000 / 10131 | 138 µs | 0 |
+| B: 0.14, layout editor open, a line dragged | 5, isolated | 185 696 | 9877 / 10000 / 10127 | 155 µs | 0 |
+
+- Against D82: 0 overruns in both, but run B's maximum latency is 17 µs
+  above run A's, so the criterion as written is not met, as in Goal 7
+  step 7.12.
+- The runs differ in more than the editor: run A's cycles are about 87
+  minutes, so `stress-ng` was beside it for only its first 30; run B's
+  are about 31 minutes, nearly all under the stress.
+- Both are within what this machine has shown under the stress: 13.15's
+  two runs on 0.13 peaked at 185 µs and 167 µs, and all are under D49's
+  200 µs.
+
+At the screen, checked and passed by the operator on 0.14:
+
+- The light theme, with its warm grey background (`#f6f5f3`), reads
+  well on the target's screen; the seed stays `#93918c` (D156).
+- A layout saved during a run of `flow_steps` was accepted and the run
+  went on.
+- A TOML file given to `--layout` (`target/bench-dmm.toml`) stopped
+  startup with the file's name and `cargo xtask layout-json`. The same
+  with the 0.13 layout file `xtask/fixtures/demo-tool-layout-0.13.toml`
+  on the simulator. A layout file with an unknown key is the test
+  `an_unknown_key_names_its_system_and_the_key` in `vc-config`.
+
+Closing the application, `pkill -9 -x vc-operator`, and pulling the
+EtherCAT cable, each during a run: every output went off, checked by
+the operator.
+
 ### Owed: the throttle valve on a real MKS 153E
 
 When a 153E is on the bench, before anything is driven (D124, Goal 11

@@ -199,8 +199,8 @@ behavior trees; devices run state machines.
   (D141 to D150).
   Plan: [docs/goals/goal-13-system-settings-and-check-results.md](docs/goals/goal-13-system-settings-and-check-results.md)
 
-- **Goal 14 — Editors.** Current: the design accepted 2026-12-16
-  (D151 to D156); step 14.1 done 2026-12-17.
+- **Goal 14 — Editors.** Done; steps 14.1 to 14.12, checked on the
+  target 2026-12-18 (D151 to D156, D160 to D163).
   The Run tab's ribbon and its rules (D113) become the rules of every
   editor, in code they share. The Behaviors tab's draft gets that
   ribbon: Add, as three menus of node kinds, Edit, and Draft; a kind is
