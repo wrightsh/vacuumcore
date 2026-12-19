@@ -203,9 +203,10 @@ catalog = []            # extra catalogue folders, beside the shared one
 - **Files left from 0.13 on the simulator** (`behaviors/`, `recipes/`,
   `run.json`, `settings.json`, and `runs/` and `log/` directly in the
   per-user directories) are not moved and not read. When they exist
-  and the tool's own folders do not, the terminal and the Files
-  section say where they are and where they would go. Nothing is
-  copied silently.
+  and the tool's own folders do not, the terminal says where they are
+  and where they would go. The Files section names them for as long
+  as they exist, and whether the tool has its own (added 2026-12-19).
+  Nothing is copied silently.
 - The recipe folder chosen in Settings is kept per tool. The setting
   of 0.13 applies to no tool and is named once on the terminal.
 
@@ -424,8 +425,10 @@ directory into the rule above, as `run.json` does.
   not yet saved, the tool folder's file and where a save goes). A row
   for the tool file and one for the tool folder's behaviors keep
   `tool.toml` and `behaviors/tool.json` apart. Files left from 0.13
-  are rows of their own, by D158's rule: while the tool's own place
-  does not exist. `apps/vc-operator/src/files.rs`: the section, a
+  are rows of their own for as long as they exist, "not read; this
+  tool's is …" or "not read; this tool has its own, …"; the startup
+  notes name only those the tool has no own copy of
+  (`Locations::notes_from_0_13`, the user's choice, added to D158). `apps/vc-operator/src/files.rs`: the section, a
   category of Settings open to everyone, its state read off the UI
   thread when opened and on Refresh, a Copy per path; the operator's
   themes and `operator.json` are its own rows; a recipe folder chosen

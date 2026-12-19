@@ -218,7 +218,11 @@ impl Locations {
                     Kind::File
                 },
             );
-            row.note = Some(format!("not read; this tool's is {}", left.new.display()));
+            row.note = Some(if left.own {
+                format!("not read; this tool has its own, {}", left.new.display())
+            } else {
+                format!("not read; this tool's is {}", left.new.display())
+            });
             rows.push(row);
         }
         rows
@@ -630,6 +634,14 @@ mod tests {
         let states = states(&l, &rows, 0);
         let at = states.last().unwrap();
         assert!(at.starts_with("not read; this tool's is"), "{at}");
+        // Still a row once the tool has its own, saying so.
+        std::fs::create_dir_all(base.join("config/tools/rie/behaviors")).unwrap();
+        let l = resolve(&base, &[]);
+        let rows = l.rows(&[]);
+        assert_eq!(row(&rows, "Behaviors (0.13)").from, "0.13");
+        let own = super::states(&l, &rows, 0);
+        let at = own.last().unwrap();
+        assert!(at.starts_with("not read; this tool has its own,"), "{at}");
         let _ = std::fs::remove_dir_all(&base);
     }
 
