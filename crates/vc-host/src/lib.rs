@@ -10,6 +10,7 @@ mod access;
 mod args;
 mod backend;
 mod behaviors;
+mod files;
 mod load;
 mod locations;
 mod signals;
@@ -22,6 +23,10 @@ pub use backend::open_backend;
 pub use behaviors::{
     TARGET_BEHAVIORS_DIR, TARGET_RECIPES_DIR, layout, library, load_behaviors, load_behaviors_from,
     recipes, run_screen, seed_recipes, seed_tool_recipes, settings,
+};
+pub use files::{
+    Header, Kind, Row, Where, source_name, state, states, table, tool_behaviors, where_command,
+    writable,
 };
 pub use load::{Tool, load_catalogue, load_tool};
 pub use locations::{Homes, Location, Locations, Place, Source, Start};

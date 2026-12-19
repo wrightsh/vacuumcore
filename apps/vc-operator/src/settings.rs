@@ -23,6 +23,20 @@ pub struct Storage {
 }
 
 impl Storage {
+    /// The rows of the Files table that are this application's own: its
+    /// themes and this file (D159).
+    pub fn rows(&self) -> Vec<vc_host::Row> {
+        vec![
+            vc_host::Row::own("Themes", self.themes.clone(), vc_host::Kind::Folder, false),
+            vc_host::Row::own(
+                "This screen's own settings",
+                self.settings.clone(),
+                vc_host::Kind::File,
+                true,
+            ),
+        ]
+    }
+
     /// The per-user locations.
     pub fn per_user() -> Self {
         Storage {

@@ -79,7 +79,10 @@ impl ToolFolder {
         let def = vc_config::parse_tool(&file.display().to_string(), &text)?;
         Ok(Self {
             def,
-            place: ToolPlace::Folder(dir.to_path_buf()),
+            // Whole, so the Files table shows the whole path.
+            place: ToolPlace::Folder(
+                std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf()),
+            ),
         })
     }
 

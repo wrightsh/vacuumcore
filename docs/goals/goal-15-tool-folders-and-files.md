@@ -1,6 +1,6 @@
 # Goal 15 — Tool folders and files
 
-Status: current; 15.1 to 15.7 done, 15.8 next. Written 2026-12-16 (D157 to D159)
+Status: current; 15.1 to 15.7 done, 15.8 written. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -412,6 +412,28 @@ directory into the rule above, as `run.json` does.
   `test-two-systems`, run after it, has no station folder at all.
 - [ ] **15.8 The Files section** and `--where`.
   *Check:* the screen tests; the user looks at it.
+  *Written (2026-12-19):* `vc-host/src/files.rs`: `Locations::rows`
+  (with an application's own rows), `Locations::header`, `state` read
+  from disk, and `table` for `--where`. A row: what, where (a path made
+  whole, or a built-in name), from (a flag by name, `tool folder`,
+  `built in`, `station`, `setting`, `default`, `0.13`), and state
+  (missing, read, saved, the number of files, writable or read-only,
+  the runs folder's free space with the warning below its limit; for
+  behaviors how many of the tool's owners the station has a file for,
+  and which differ from the tool folder's; for a layout or run screen
+  not yet saved, the tool folder's file and where a save goes). A row
+  for the tool file and one for the tool folder's behaviors keep
+  `tool.toml` and `behaviors/tool.json` apart. Files left from 0.13
+  are rows of their own, by D158's rule: while the tool's own place
+  does not exist. `apps/vc-operator/src/files.rs`: the section, a
+  category of Settings open to everyone, its state read off the UI
+  thread when opened and on Refresh, a Copy per path; the operator's
+  themes and `operator.json` are its own rows; a recipe folder chosen
+  in Settings changes its row. `--where` in both applications prints
+  the table and exits before the bus is opened; the startup notes
+  come after it. Tests: the rows and states in `vc-host`, and by label
+  the table, a row from a flag, a read-only runs folder, and Copy (the
+  clipboard command).
 - [ ] **15.9 Documents:** architecture; AGENTS.md (a section "Tool
   folders", and the tree under "Layout"); the README's first run;
   `docs/target-setup.md` (the tool folder, `--where`, what did not
