@@ -2622,6 +2622,13 @@ Settings is kept per tool. Not chosen: copying the whole tool folder
 into the station at the first start, after which an updated tool
 folder would change nothing.
 
+*Added 2026-12-19, the user's choice at step 15.8:* the Files section
+and `--where` name a file left from 0.13 for as long as it is there,
+saying whether the tool has its own copy; the terminal names one only
+while the tool's own place does not exist, when there is something to
+do about it. Not chosen: naming them on the terminal at every start,
+which would repeat on every tool until the 0.13 files were deleted.
+
 **D159 (2026-12-16) — Every location is resolved once and shown (Goal
 15).** The user wants a real system to show where its files are. A
 `Locations` value in `vc-host` holds every file and folder the

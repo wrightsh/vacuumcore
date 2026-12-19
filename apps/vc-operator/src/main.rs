@@ -17,6 +17,7 @@ mod chart_view;
 mod datalog;
 mod edit_panel;
 mod editor;
+mod files;
 mod icons;
 mod layout_draft;
 mod layout_edit;
@@ -50,7 +51,7 @@ use crate::app::{Host, OperatorApp};
 /// Commands in flight between the application and the cyclic task.
 const COMMAND_CAPACITY: usize = 64;
 
-const USAGE: &str = "usage: vc-operator [options]\n\nOn the simulator, with no --config or --devices, runs the built-in demo tool.\n\n  --layout <file>       layout file: how each system is drawn (default:\n                        layout.json beside the behaviors directory; with\n                        none, a plain grid). A layout.toml of 0.13:\n                        cargo xtask layout-json converts it\n  --theme <name>        start in this theme (by name) instead of the\n                        saved choice\n";
+const USAGE: &str = "usage: vc-operator [options]\n\nWith no --tool, --config, or --devices, runs the demo tool, rie, on the\nsimulator.\n\n  --layout <file>       layout file: how each system is drawn (default:\n                        layout.json beside the behaviors directory; with\n                        none, a plain grid). A layout.toml of 0.13:\n                        cargo xtask layout-json converts it\n  --theme <name>        start in this theme (by name) instead of the\n                        saved choice\n";
 
 fn usage() -> String {
     format!("{USAGE}{COMMON_USAGE}")
@@ -103,9 +104,12 @@ fn main() -> Result<()> {
     };
     // Every location, once (D159).
     let locations = Locations::resolve(&args, &start, &Homes::here())?;
-    // Files of 0.13 that this tool's own folders would replace: named,
-    // never moved or read (D158).
-    for left in &locations.left_from_0_13 {
+    if vc_host::where_command(&args, &locations, &settings::Storage::per_user().rows()) {
+        return Ok(());
+    }
+    // Files of 0.13 that this tool has no own copy of yet: named, never
+    // moved or read (D158). The Files section names them all.
+    for left in locations.notes_from_0_13() {
         eprintln!("note: {left}");
     }
     if vc_host::set_password_command(&args, &locations)? {
@@ -166,6 +170,8 @@ fn main() -> Result<()> {
             recipes_flag,
             default_recipes,
             tool_key,
+            locations: Some(locations.clone()),
+            backend: args.backend,
         },
         settings::Storage::per_user(),
         requested_theme.as_deref(),

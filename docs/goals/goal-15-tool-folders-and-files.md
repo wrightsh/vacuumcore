@@ -1,6 +1,6 @@
 # Goal 15 — Tool folders and files
 
-Status: current; 15.1 to 15.7 done, 15.8 next. Written 2026-12-16 (D157 to D159)
+Status: current; 15.1 to 15.8 done. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -203,9 +203,10 @@ catalog = []            # extra catalogue folders, beside the shared one
 - **Files left from 0.13 on the simulator** (`behaviors/`, `recipes/`,
   `run.json`, `settings.json`, and `runs/` and `log/` directly in the
   per-user directories) are not moved and not read. When they exist
-  and the tool's own folders do not, the terminal and the Files
-  section say where they are and where they would go. Nothing is
-  copied silently.
+  and the tool's own folders do not, the terminal says where they are
+  and where they would go. The Files section names them for as long
+  as they exist, and whether the tool has its own (added 2026-12-19).
+  Nothing is copied silently.
 - The recipe folder chosen in Settings is kept per tool. The setting
   of 0.13 applies to no tool and is named once on the terminal.
 
@@ -410,8 +411,36 @@ directory into the rule above, as `run.json` does.
   tool behavior (`run_recipe_copy`); it was saved in
   `tools/rie/behaviors/tool.json` and there at the next start, and
   `test-two-systems`, run after it, has no station folder at all.
-- [ ] **15.8 The Files section** and `--where`.
+- [x] **15.8 The Files section** and `--where`.
   *Check:* the screen tests; the user looks at it.
+  *Done (2026-12-19):* `vc-host/src/files.rs`: `Locations::rows`
+  (with an application's own rows), `Locations::header`, `state` read
+  from disk, and `table` for `--where`. A row: what, where (a path made
+  whole, or a built-in name), from (a flag by name, `tool folder`,
+  `built in`, `station`, `setting`, `default`, `0.13`), and state
+  (missing, read, saved, the number of files, writable or read-only,
+  the runs folder's free space with the warning below its limit; for
+  behaviors how many of the tool's owners the station has a file for,
+  and which differ from the tool folder's; for a layout or run screen
+  not yet saved, the tool folder's file and where a save goes). A row
+  for the tool file and one for the tool folder's behaviors keep
+  `tool.toml` and `behaviors/tool.json` apart. Files left from 0.13
+  are rows of their own for as long as they exist, "not read; this
+  tool's is …" or "not read; this tool has its own, …"; the startup
+  notes name only those the tool has no own copy of
+  (`Locations::notes_from_0_13`, the user's choice, added to D158). `apps/vc-operator/src/files.rs`: the section, a
+  category of Settings open to everyone, its state read off the UI
+  thread when opened and on Refresh, a Copy per path; the operator's
+  themes and `operator.json` are its own rows; a recipe folder chosen
+  in Settings changes its row. `--where` in both applications prints
+  the table and exits before the bus is opened; the startup notes
+  come after it. Tests: the rows and states in `vc-host`, and by label
+  the table, a row from a flag, a read-only runs folder, and Copy (the
+  clipboard command). The user looked at the section and at `--where`
+  on their own station: the behaviors row named the three files that
+  differ from the tool folder's, and a start named the 0.13 runs
+  folder, as the tool has no runs folder of its own until a run is
+  recorded.
 - [ ] **15.9 Documents:** architecture; AGENTS.md (a section "Tool
   folders", and the tree under "Layout"); the README's first run;
   `docs/target-setup.md` (the tool folder, `--where`, what did not

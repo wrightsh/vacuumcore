@@ -592,7 +592,7 @@ impl Writer {
 /// Free space for an unprivileged writer where `dir` is, or its nearest
 /// existing parent.
 #[cfg(unix)]
-fn free_bytes(dir: &Path) -> Option<u64> {
+pub fn free_bytes(dir: &Path) -> Option<u64> {
     let mut at = Some(dir);
     while let Some(path) = at {
         if path.exists() {
@@ -605,7 +605,7 @@ fn free_bytes(dir: &Path) -> Option<u64> {
 }
 
 #[cfg(not(unix))]
-fn free_bytes(_: &Path) -> Option<u64> {
+pub fn free_bytes(_: &Path) -> Option<u64> {
     None
 }
 

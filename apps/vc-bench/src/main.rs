@@ -48,9 +48,12 @@ fn main() -> Result<()> {
         ..Start::default()
     };
     let locations = Locations::resolve(&args, &start, &Homes::here())?;
-    // Files of 0.13 that this tool's own folders would replace: named,
-    // never moved or read (D158).
-    for left in &locations.left_from_0_13 {
+    if vc_host::where_command(&args, &locations, &[]) {
+        return Ok(());
+    }
+    // Files of 0.13 that this tool has no own copy of yet: named, never
+    // moved or read (D158). The Files section names them all.
+    for left in locations.notes_from_0_13() {
         eprintln!("note: {left}");
     }
     if vc_host::set_password_command(&args, &locations)? {

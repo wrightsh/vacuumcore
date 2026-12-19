@@ -159,6 +159,10 @@ pub struct LeftOver {
     pub old: PathBuf,
     /// Where it would be for this tool.
     pub new: PathBuf,
+    /// Whether this tool has its own there already. The Files section
+    /// names a 0.13 file either way; a startup note only while the
+    /// tool has none of its own.
+    pub own: bool,
 }
 
 impl std::fmt::Display for LeftOver {
@@ -322,7 +326,8 @@ impl Locations {
             },
         };
 
-        // What 0.13 left where this tool's own would be (D158).
+        // What 0.13 left where this tool's own would be (D158, as of
+        // 2026-12-19: named for as long as it is there).
         let mut left_from_0_13 = Vec::new();
         if station_name.is_some() {
             let olds = [
@@ -366,11 +371,12 @@ impl Locations {
                 let (Some(new), Some(old)) = (location.as_path(), old) else {
                     continue;
                 };
-                if location.from == Source::Station && old.exists() && !new.exists() {
+                if location.from == Source::Station && old.exists() {
                     left_from_0_13.push(LeftOver {
                         what,
                         old,
                         new: new.to_path_buf(),
+                        own: new.exists(),
                     });
                 }
             }
@@ -397,6 +403,13 @@ impl Locations {
             station,
             left_from_0_13,
         })
+    }
+
+    /// The 0.13 files to name at startup: those this tool has no own
+    /// copy of yet, so the note is there only while it asks for
+    /// something (D158).
+    pub fn notes_from_0_13(&self) -> impl Iterator<Item = &LeftOver> {
+        self.left_from_0_13.iter().filter(|left| !left.own)
     }
 
     /// The behaviors directory.
@@ -613,12 +626,17 @@ mod tests {
             text.contains("not read") && text.contains("tools/rie/behaviors"),
             "{text}"
         );
-        // Once the tool has its own, nothing is named.
+        // While the tool has none of its own, each is a startup note.
+        assert_eq!(l.notes_from_0_13().count(), 3);
+        // Once the tool has its own, they are still named, for the Files
+        // section, but no longer at startup.
         std::fs::create_dir_all(config.join("tools/rie/behaviors")).unwrap();
         std::fs::write(config.join("tools/rie/run.json"), "{}").unwrap();
         std::fs::create_dir_all(data.join("tools/rie/runs")).unwrap();
         let l = Locations::resolve(&args(&[]), &start, &homes).unwrap();
-        assert!(l.left_from_0_13.is_empty(), "{:?}", l.left_from_0_13);
+        assert_eq!(l.left_from_0_13.len(), 3, "{:?}", l.left_from_0_13);
+        assert!(l.left_from_0_13.iter().all(|left| left.own));
+        assert_eq!(l.notes_from_0_13().count(), 0);
         // Nothing was moved.
         assert!(config.join("behaviors/chamber.json").exists());
         let _ = std::fs::remove_dir_all(&base);

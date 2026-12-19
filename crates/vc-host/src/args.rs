@@ -31,6 +31,9 @@ pub const COMMON_USAGE: &str = "\
   --runs-dir <dir>      process data, one file per run (default:
                         /var/lib/vacuumcore/runs on the real bus, else in
                         your data directory)
+  --where               print every file and folder this start would read
+                        or write, where it came from, and its state, and
+                        exit: no bus is opened
   --set-password <level>
                         set the password of operator, process, service,
                         engineer, or admin from the terminal, and exit
@@ -80,6 +83,8 @@ pub struct CommonArgs {
     pub log_dir: Option<PathBuf>,
     /// `--runs-dir`: the process data's directory (Goal 12).
     pub runs_dir: Option<PathBuf>,
+    /// `--where`: print the Files table and exit (Goal 15, D159).
+    pub where_: bool,
     /// `--set-password`: the level whose password to set, then exit.
     pub set_password: Option<String>,
     pub backend: Backend,
@@ -119,6 +124,7 @@ impl CommonArgs {
             log_dir: None,
             runs_dir: None,
             set_password: None,
+            where_: false,
             backend: Backend::Sim,
             loopback: true,
             sim_force: Vec::new(),
@@ -148,6 +154,7 @@ impl CommonArgs {
                 "--log-dir" => parsed.log_dir = Some(value()?.into()),
                 "--runs-dir" => parsed.runs_dir = Some(value()?.into()),
                 "--set-password" => parsed.set_password = Some(value()?),
+                "--where" => parsed.where_ = true,
                 "--backend" => {
                     parsed.backend = match value()?.as_str() {
                         "sim" => Backend::Sim,
@@ -319,6 +326,7 @@ mod tests {
             ]
         );
         assert!(parse(&["--help"]).unwrap().help);
+        assert!(parse(&["--where"]).unwrap().where_);
         let a = parse(&["--rt", "--rt-cpu", "2", "--rt-priority", "60"]).unwrap();
         assert_eq!((a.rt, a.rt_cpu, a.rt_priority), (true, 2, 60));
     }

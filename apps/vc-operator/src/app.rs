@@ -85,6 +85,9 @@ pub struct Host {
     /// The tool's name, which keeps its recipe folder setting apart
     /// (D158); `None` for a start with no tool.
     pub tool_key: Option<String>,
+    /// Every location, for the Files section (D159).
+    pub locations: Option<vc_host::Locations>,
+    pub backend: vc_host::Backend,
 }
 
 /// The categories of the Settings window, in the order of its side panel.
@@ -96,15 +99,18 @@ pub enum SettingsCategory {
     Recipes,
     /// Each system's settings (Goal 13).
     System,
+    /// Where every file and folder is (Goal 15, D159).
+    Files,
 }
 
 impl SettingsCategory {
-    pub const ALL: [SettingsCategory; 5] = [
+    pub const ALL: [SettingsCategory; 6] = [
         SettingsCategory::Login,
         SettingsCategory::Appearance,
         SettingsCategory::ManualCanvas,
         SettingsCategory::Recipes,
         SettingsCategory::System,
+        SettingsCategory::Files,
     ];
 
     fn title(self) -> &'static str {
@@ -114,6 +120,7 @@ impl SettingsCategory {
             SettingsCategory::ManualCanvas => "Manual canvas",
             SettingsCategory::Recipes => "Recipes",
             SettingsCategory::System => "System settings",
+            SettingsCategory::Files => "Files",
         }
     }
 }
@@ -205,6 +212,8 @@ pub struct OperatorApp {
     recipes_dir: Option<PathBuf>,
     /// The tool's name, for its recipe folder setting.
     tool_key: Option<String>,
+    /// The Files section of Settings (D159).
+    pub files: crate::files::Files,
     recipes_flag: bool,
     default_recipes: Option<PathBuf>,
     /// The Recipes settings' folder field, and what the last change did.
@@ -249,7 +258,10 @@ impl OperatorApp {
             recipes_flag,
             default_recipes,
             tool_key,
+            locations,
+            backend,
         } = host;
+        let own_rows = storage.rows();
         let Storage {
             settings: settings_path,
             themes: themes_dir,
@@ -263,7 +275,9 @@ impl OperatorApp {
         let (themes, notice) = ThemeState::new(themes_dir.as_deref(), wanted.as_deref());
         let description = gateway.description().clone();
         let snapshot = Snapshot::for_description(&description);
+        let min_free = gateway.policy().runs_warn_free_bytes();
         let mut app = OperatorApp {
+            files: crate::files::Files::new(locations, backend, own_rows, min_free),
             maintenance: Panel::new(description.clone(), cycle_rate_hz),
             manual: Manual::default(),
             behaviors: Behaviors::default(),
@@ -1237,13 +1251,19 @@ impl OperatorApp {
                             let button = Button::selectable(selected, category.title());
                             if ui.add(button).clicked() {
                                 self.settings_category = category;
+                                if category == SettingsCategory::Files {
+                                    self.files.refresh();
+                                }
                             }
                         }
                     });
                     ui.separator();
                     ui.vertical(|ui| {
                         // The settings' table is wider than a tray.
-                        let width = if self.settings_category == SettingsCategory::System {
+                        let width = if matches!(
+                            self.settings_category,
+                            SettingsCategory::System | SettingsCategory::Files
+                        ) {
                             theme.size.tray_width * 2.5
                         } else {
                             theme.size.tray_width
@@ -1263,6 +1283,7 @@ impl OperatorApp {
                                 &self.session,
                                 &theme,
                             ),
+                            SettingsCategory::Files => self.files.show(ui, &theme),
                         }
                     });
                 });
@@ -1596,6 +1617,7 @@ impl OperatorApp {
         let count = library.recipes().len();
         self.gateway.set_recipes(library);
         self.recipes = Recipes::default();
+        self.files.set_recipes(dir.clone());
         self.recipes_dir = dir;
         self.recipe_folder_text = path.display().to_string();
         self.recipe_folder_message = Some((
@@ -1816,6 +1838,8 @@ mod tests {
                 recipes_flag: false,
                 default_recipes: None,
                 tool_key: None,
+                locations: None,
+                backend: vc_host::Backend::Sim,
             },
             Storage {
                 settings,
@@ -2047,6 +2071,8 @@ mod tests {
                 recipes_flag: false,
                 default_recipes: None,
                 tool_key: None,
+                locations: None,
+                backend: vc_host::Backend::Sim,
             },
             Storage::default(),
             None,
@@ -4105,7 +4131,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_is_a_window_with_five_categories() {
+    fn settings_is_a_window_with_six_categories() {
         let mut h = demo_as(Session::nobody(), "dark");
         open_settings_at(&mut h, SettingsCategory::Login);
         for category in [
@@ -4114,6 +4140,7 @@ mod tests {
             "Manual canvas",
             "Recipes",
             "System settings",
+            "Files",
         ] {
             button(&h, category);
         }
@@ -8318,5 +8345,155 @@ mod tests {
             .shapes
             .len();
         assert_eq!(after, lines - 1);
+    }
+
+    // The Files section (Goal 15 step 15.8, D159).
+
+    /// The bench app with the Files section of `list` started on a
+    /// station whose per-user folders are under `base`, as a viewer.
+    fn files_app(base: &Path, list: &[&str]) -> Harness<'static, OperatorApp> {
+        let args =
+            vc_host::CommonArgs::parse(list.iter().map(|s| s.to_string()), &[], "usage").unwrap();
+        let chosen = vc_host::choose_tool(&args, true).unwrap();
+        let start = vc_host::Start {
+            tool: chosen.as_ref(),
+            ..vc_host::Start::default()
+        };
+        let homes = vc_host::Homes {
+            config: Some(base.join("config")),
+            data: Some(base.join("data")),
+            target_access: false,
+        };
+        let locations = vc_host::Locations::resolve(&args, &start, &homes).unwrap();
+        let mut app = app(None, None);
+        app.files = crate::files::Files::new(
+            Some(locations),
+            vc_host::Backend::Sim,
+            Storage {
+                settings: Some(base.join("config/operator.json")),
+                themes: None,
+            }
+            .rows(),
+            0,
+        );
+        app.log_in(Session::nobody());
+        let mut h = harness(app);
+        open_settings_at(&mut h, SettingsCategory::Files);
+        settle(&mut h, |app| !app.files.reading());
+        h
+    }
+
+    fn files_base(name: &str) -> PathBuf {
+        let base =
+            std::env::temp_dir().join(format!("vc-operator-files-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    #[test]
+    fn the_files_table_is_open_to_everyone() {
+        let base = files_base("table");
+        let h = files_app(&base, &[]);
+        h.get_by_label("RIE (demo)");
+        h.get_by_label("rie");
+        h.get_by_label("built in, default");
+        h.get_by_label(&format!("Version {}", env!("CARGO_PKG_VERSION")));
+        h.get_by_label("Simulator");
+        for what in [
+            "Tool file",
+            "Bus file",
+            "Device file",
+            "Layout",
+            "Behaviors",
+            "Behaviors of the tool folder",
+            "Recipes",
+            "Run screen",
+            "Settings",
+            "Process data",
+            "Command log",
+            "Users",
+            "Access",
+            "Catalogue",
+            "This screen's own settings",
+        ] {
+            // Some are also the name of a tab or a category.
+            assert!(h.query_all_by_label(what).count() >= 1, "{what}");
+        }
+        h.get_by_label("tools/rie/bus.toml (built in)");
+        h.get_by_label("built-in levels");
+        let behaviors = base.join("config/tools/rie/behaviors");
+        h.get_by_label(&behaviors.display().to_string());
+        let run = base.join("config/tools/rie/run.json");
+        h.get_by_label(&format!("not saved; saves go to {}", run.display()));
+        // A viewer reads it all: nothing here is locked.
+        assert!(!is_disabled(&button(&h, "Refresh")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_row_from_a_flag_says_so() {
+        let base = files_base("flag");
+        let r = base.join("r");
+        let h = files_app(&base, &["--recipes", r.to_str().unwrap()]);
+        h.get_by_label("--recipes");
+        h.get_by_label(&r.display().to_string());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_runs_folder_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = files_base("read-only");
+        let runs = base.join("runs");
+        std::fs::create_dir_all(&runs).unwrap();
+        std::fs::set_permissions(&runs, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let h = files_app(&base, &["--runs-dir", runs.to_str().unwrap()]);
+        if !vc_host::writable(&runs) {
+            assert!(
+                h.query_all_by_label_contains("0 files; read-only").count() == 1,
+                "the runs folder's state"
+            );
+        }
+        std::fs::set_permissions(&runs, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn copy_puts_the_whole_path_on_the_clipboard() {
+        let base = files_base("copy");
+        let mut h = files_app(&base, &[]);
+        let path = base
+            .join("config/tools/rie/behaviors")
+            .display()
+            .to_string();
+        // A long temporary folder (macOS's) wraps every path, so the row
+        // is below the table's visible part: scroll to it, give the
+        // scroll a few frames to start, and click where the button stays.
+        button(&h, "Copy the path of Behaviors").scroll_to_me();
+        steps(&mut h, 4);
+        let mut at = button(&h, "Copy the path of Behaviors").rect();
+        for _ in 0..10 {
+            h.step();
+            let now = button(&h, "Copy the path of Behaviors").rect();
+            if now == at {
+                break;
+            }
+            at = now;
+        }
+        button(&h, "Copy the path of Behaviors").click();
+        h.step();
+        let copied = h
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if *text == path));
+        steps(&mut h, 2);
+        h.get_by_label(&format!("Copied {path}"));
+        assert!(copied, "the clipboard command");
+        assert_eq!(h.state().files.copied(), Some(path.as_str()));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
