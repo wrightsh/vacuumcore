@@ -1,6 +1,6 @@
 # Goal 15 — Tool folders and files
 
-Status: current; 15.1 to 15.6 done, 15.7 written. Written 2026-12-16 (D157 to D159)
+Status: current; 15.1 to 15.7 done, 15.8 next. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -379,11 +379,11 @@ directory into the rule above, as `run.json` does.
   window title and status bar name the demo by its title ("Yes, title
   is right"). `--tool test-two-systems` on the user's station stopped
   on the demo's saved `chamber.json`: the shared folder 15.7 ends.
-- [ ] **15.7 Station data per tool** on the simulator; the note for
+- [x] **15.7 Station data per tool** on the simulator; the note for
   files left from 0.13; the recipe folder per tool.
   *Check:* the demo tool and `test-two-systems` run one after the
   other on the simulator and each keeps its own saved behaviors.
-  *Written (2026-12-19):* on the simulator a tool's behaviors,
+  *Done (2026-12-19):* on the simulator a tool's behaviors,
   recipes, run screen, layout, and settings are under
   `<config dir>/tools/<name>/`, its runs and command log under
   `<data dir>/tools/<name>/` (the source "the station"); a flag still
@@ -403,7 +403,13 @@ directory into the rule above, as `run.json` does.
   `test-two-systems` then reads none of it). Run on the simulator one
   after the other with a 0.13 `behaviors/`, `runs/`, and recipe
   setting: each named, nothing copied, each tool writing its own
-  folders. Waiting for the user's run.
+  folders. The user ran the demo and then `--tool test-two-systems` on
+  their own station: each started on its own folders with the 0.13
+  files named, where before this step `test-two-systems` stopped on
+  the demo's saved `chamber.json`. In the demo the user duplicated a
+  tool behavior (`run_recipe_copy`); it was saved in
+  `tools/rie/behaviors/tool.json` and there at the next start, and
+  `test-two-systems`, run after it, has no station folder at all.
 - [ ] **15.8 The Files section** and `--where`.
   *Check:* the screen tests; the user looks at it.
 - [ ] **15.9 Documents:** architecture; AGENTS.md (a section "Tool
