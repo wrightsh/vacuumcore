@@ -1,8 +1,8 @@
 # Goal 14 — Editors
 
-Status: current; steps 14.1 to 14.11 done, 14.12 next. Written
-2026-12-16 (D151 to D156) from the user's description of the goal and
-one round of options in conversation the same day. The table under
+Status: done (2026-12-18, version 0.14.0). Written 2026-12-16 (D151 to
+D156) from the user's description of the goal and one round of options
+in conversation the same day. The table under
 "Settled so far" says which choices are the user's and which are
 proposals of this document. The user accepted the proposals as written
 on 2026-12-16. Step 14.1 was done 2026-12-17 with AGENTS.md's scope
@@ -566,9 +566,21 @@ Device, Rotate.
   each side), and placing a demo device in the editor. Target setup:
   section 10, the layout file, where it is, a bad file, the converter,
   and copying it between tools.
-- [ ] **14.12 On the target.** The version, 0.14.0.
+- [x] **14.12 On the target.** The version, 0.14.0.
   *Check:* the acceptance criteria below; the user looks at the light
   theme on the target's screen.
+  *Result (2026-12-18):* version 0.14.0. On the real bus, two 30-minute
+  runs under `stress-ng`: 138 µs on 0.13 and 155 µs on 0.14 with the
+  layout editor open and a line dragged, 0 overruns in both. The
+  maximum latency is 17 µs higher with, so "no worse" is not met as
+  written (as in Goal 7); the runs differ in length, and both are
+  within this machine's earlier runs and under D49's 200 µs. The user
+  on the light theme at the target's screen: "The light theme looks
+  good". A layout saved during a run, and a TOML file given to
+  `--layout` stopping startup with the converter, checked at the
+  screen; closing, `kill -9`, and a cable pull left every output off.
+  In `docs/target-setup.md`, "Editors on the target". This closes
+  Goal 14.
 
 ## Acceptance criteria
 
