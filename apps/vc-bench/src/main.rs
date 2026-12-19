@@ -14,7 +14,7 @@ use anyhow::{Context, Result, anyhow};
 use vc_api::local;
 use vc_config::Catalogue;
 use vc_gateway::Gateway;
-use vc_host::{COMMON_USAGE, CommonArgs};
+use vc_host::{COMMON_USAGE, CommonArgs, Homes, Locations, Start};
 
 use crate::app::BenchApp;
 
@@ -34,26 +34,28 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    if vc_host::set_password_command(&args)? {
-        return Ok(());
-    }
     if args.extra("--scan").is_some() {
         let catalogue = vc_host::load_catalogue(&args)?;
         print!("{}", scan(&catalogue)?);
         return Ok(());
     }
-    // The bench panel starts with no devices unless a file is named.
-    let tool = vc_host::load_tool(&args, None, None)?;
+    // Every location, once (D159). The bench panel starts with no
+    // devices unless a file is named.
+    let locations = Locations::resolve(&args, &Start::default(), &Homes::here())?;
+    if vc_host::set_password_command(&args, &locations)? {
+        return Ok(());
+    }
+    let tool = vc_host::load_tool(&args, &locations)?;
     // A bad behavior file stops startup, like a bad device file.
-    let behaviors = vc_host::load_behaviors(&args, &tool, &[])?;
+    let behaviors = vc_host::load_behaviors(&locations, &tool, &[])?;
     // Before the cyclic thread starts: a bad value stops startup (D141).
-    let system_settings = vc_host::settings(&args, &behaviors)?;
+    let system_settings = vc_host::settings(&locations, &behaviors)?;
     let (backend, backend_label) = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
     let config = vc_host::runner_config(&args, &tool.bus);
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
     let description = vc_io::describe_tool(&tool.bus, &tool.devices, &behaviors);
-    let policy = vc_host::load_policy(&args, &description)?;
-    let recorder = vc_host::start_recorder(&args, &policy)?;
+    let policy = vc_host::load_policy(&args, &locations, &description)?;
+    let recorder = vc_host::start_recorder(&locations, &policy)?;
     let (client, core) = local::link(description, COMMAND_CAPACITY);
     let runner =
         vc_rt::spawn_with_behaviors(backend, &tool.bus, &tool.devices, &behaviors, core, config)
@@ -64,11 +66,11 @@ fn main() -> Result<()> {
     }
     let backend_label = format!("{backend_label}, {}", runner.rt_status());
     let mut gateway = Gateway::new(client, policy, "vc-bench", cycle_rate_hz);
-    gateway.set_log(vc_host::start_log(&args)?);
+    gateway.set_log(vc_host::start_log(&locations)?);
     gateway.set_recorder(recorder);
-    gateway.set_library(vc_host::library(&args, &tool, &behaviors)?);
+    gateway.set_library(vc_host::library(&locations, &tool, &behaviors)?);
     gateway.set_settings(system_settings);
-    let users = Arc::new(vc_host::users(&args)?);
+    let users = Arc::new(vc_host::users(&locations));
     let app = BenchApp::new(gateway, users, Some(runner), backend_label, cycle_rate_hz);
 
     let options = eframe::NativeOptions {

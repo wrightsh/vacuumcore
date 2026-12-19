@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use vc_api::behavior::TOOL;
 use vc_config::{BehaviorSource, ResolvedBehaviors, ResolvedBus, ResolvedDevices};
 
-use crate::{Backend, CommonArgs, Tool, config_dir};
+use crate::{Locations, Tool};
 
 /// Where the behavior files live on the target. Written by the station
 /// account, like the password file, with the same limit on what that
@@ -17,19 +17,6 @@ pub const TARGET_BEHAVIORS_DIR: &str = "/var/lib/vacuumcore/behaviors";
 /// Where the recipe files live on the target (Goal 9, D99), written by the
 /// station account as the behavior files are.
 pub const TARGET_RECIPES_DIR: &str = "/var/lib/vacuumcore/recipes";
-
-/// The recipes directory: `--recipes`, or on the real bus
-/// [`TARGET_RECIPES_DIR`], or `recipes` in the per-user configuration
-/// directory. It need not exist.
-pub fn recipes_dir(args: &CommonArgs) -> Result<PathBuf> {
-    Ok(match (&args.recipes, args.backend) {
-        (Some(dir), _) => dir.clone(),
-        (None, Backend::Igh) => TARGET_RECIPES_DIR.into(),
-        (None, Backend::Sim) => config_dir()
-            .context("no home directory for the recipe files; name one with --recipes")?
-            .join("recipes"),
-    })
-}
 
 /// Write `recipes` (`(name, text)`) into `dir` when it has no recipe
 /// file yet, so a tool's own recipes are there to edit and run on its
@@ -61,10 +48,10 @@ pub fn seed_recipes(dir: &Path, recipes: &[(&str, &str)]) -> Result<Option<Strin
 /// An invalid recipe does not stop startup; each is named on the
 /// terminal, and listed and marked on the Recipe tab.
 pub fn recipes(
-    args: &CommonArgs,
+    locations: &Locations,
     behaviors: &ResolvedBehaviors,
 ) -> Result<vc_gateway::RecipeLibrary> {
-    let library = vc_gateway::RecipeLibrary::load(recipes_dir(args)?, behaviors);
+    let library = vc_gateway::RecipeLibrary::load(locations.recipes_dir().to_path_buf(), behaviors);
     for file in library.recipes().iter().filter(|f| !f.is_valid()) {
         eprintln!(
             "note: recipe `{}` is invalid: {}",
@@ -75,24 +62,14 @@ pub fn recipes(
     Ok(library)
 }
 
-/// The run screen file (Goal 10, D107): `--run-screen`, or `run.json`
-/// beside the behaviors directory, so `/var/lib/vacuumcore/run.json` on
-/// the real bus. It need not exist.
-pub fn run_screen_path(args: &CommonArgs) -> Result<PathBuf> {
-    if let Some(file) = &args.run_screen {
-        return Ok(file.clone());
-    }
-    let dir = behaviors_dir(args)?;
-    Ok(dir
-        .parent()
-        .map_or_else(|| PathBuf::from("run.json"), |p| p.join("run.json")))
-}
-
 /// The run screen as saved, or `built_in` until a file exists. A file
 /// that is refused does not stop startup: it is named on the terminal,
 /// and the Run tab says why it is empty.
-pub fn run_screen(args: &CommonArgs, built_in: Option<&str>) -> Result<vc_gateway::RunScreenFile> {
-    let file = vc_gateway::RunScreenFile::load(run_screen_path(args)?, built_in);
+pub fn run_screen(
+    locations: &Locations,
+    built_in: Option<&str>,
+) -> Result<vc_gateway::RunScreenFile> {
+    let file = vc_gateway::RunScreenFile::load(locations.run_screen_path().to_path_buf(), built_in);
     if let Some(problem) = file.problem() {
         eprintln!(
             "note: the run screen {} is refused: {problem}",
@@ -102,70 +79,33 @@ pub fn run_screen(args: &CommonArgs, built_in: Option<&str>) -> Result<vc_gatewa
     Ok(file)
 }
 
-/// The layout file (Goal 14, D155): `given` (`--layout`), or
-/// `layout.json` beside the behaviors directory, so
-/// `/var/lib/vacuumcore/layout.json` on the real bus. It need not exist.
-pub fn layout_path(args: &CommonArgs, given: Option<&Path>) -> Result<PathBuf> {
-    if let Some(file) = given {
-        return Ok(file.to_path_buf());
-    }
-    let dir = behaviors_dir(args)?;
-    Ok(dir
-        .parent()
-        .map_or_else(|| PathBuf::from("layout.json"), |p| p.join("layout.json")))
-}
-
 /// The layout as saved, or `built_in` (its name and text) until a file
 /// exists, or a plain grid. A file with a problem stops startup, naming
 /// the file and every problem; a device it leaves out is a warning.
 pub fn layout(
-    args: &CommonArgs,
-    given: Option<&Path>,
+    locations: &Locations,
     devices: &vc_config::ResolvedDevices,
     built_in: Option<(&str, &str)>,
 ) -> Result<vc_gateway::LayoutFile> {
-    let file = vc_gateway::LayoutFile::load(layout_path(args, given)?, built_in, devices)?;
+    let file =
+        vc_gateway::LayoutFile::load(locations.layout_path().to_path_buf(), built_in, devices)?;
     for warning in &file.layout().warnings {
         eprintln!("warning: {warning}");
     }
     Ok(file)
 }
 
-/// The settings file (Goal 13, D141): `settings.json` beside the
-/// behaviors directory, so `/var/lib/vacuumcore/settings.json` on the
-/// real bus. It need not exist.
-pub fn settings_path(args: &CommonArgs) -> Result<PathBuf> {
-    let dir = behaviors_dir(args)?;
-    Ok(dir.parent().map_or_else(
-        || PathBuf::from("settings.json"),
-        |p| p.join("settings.json"),
-    ))
-}
-
 /// The systems' settings as saved, checked against `behaviors`. A value
 /// out of its range, or a system or setting that is not declared, stops
 /// startup with the system and the name: nothing is clamped.
 pub fn settings(
-    args: &CommonArgs,
+    locations: &Locations,
     behaviors: &ResolvedBehaviors,
 ) -> Result<vc_gateway::SettingsFile> {
     Ok(vc_gateway::SettingsFile::load(
-        settings_path(args)?,
+        locations.settings_path().to_path_buf(),
         behaviors,
     )?)
-}
-
-/// The behaviors directory: `--behaviors`, or on the real bus
-/// [`TARGET_BEHAVIORS_DIR`], or `behaviors` in the per-user configuration
-/// directory. It need not exist.
-pub fn behaviors_dir(args: &CommonArgs) -> Result<PathBuf> {
-    Ok(match (&args.behaviors, args.backend) {
-        (Some(dir), _) => dir.clone(),
-        (None, Backend::Igh) => TARGET_BEHAVIORS_DIR.into(),
-        (None, Backend::Sim) => config_dir()
-            .context("no home directory for the behavior files; name one with --behaviors")?
-            .join("behaviors"),
-    })
 }
 
 /// Load and check the behaviors of `tool`. `built_in` is `(owner, text)`
@@ -173,12 +113,12 @@ pub fn behaviors_dir(args: &CommonArgs) -> Result<PathBuf> {
 /// the built-in one for its owner. A bad file is an error, which stops
 /// startup like a bad device file.
 pub fn load_behaviors(
-    args: &CommonArgs,
+    locations: &Locations,
     tool: &Tool,
     built_in: &[(&str, &str)],
 ) -> Result<ResolvedBehaviors> {
-    let dir = behaviors_dir(args)?;
-    let (behaviors, notes) = load_behaviors_from(&dir, &tool.devices, &tool.bus, built_in)?;
+    let dir = locations.behaviors_dir();
+    let (behaviors, notes) = load_behaviors_from(dir, &tool.devices, &tool.bus, built_in)?;
     for note in notes {
         eprintln!("note: {note}");
     }
@@ -188,13 +128,12 @@ pub fn load_behaviors(
 /// The library the gateway saves behaviors to: `behaviors` as
 /// [`load_behaviors`] gave them, in the same directory.
 pub fn library(
-    args: &CommonArgs,
+    locations: &Locations,
     tool: &Tool,
     behaviors: &ResolvedBehaviors,
 ) -> Result<vc_gateway::Library> {
-    let dir = behaviors_dir(args)?;
     Ok(vc_gateway::Library::new(
-        dir,
+        locations.behaviors_dir().to_path_buf(),
         &tool.devices,
         &tool.bus,
         behaviors,

@@ -1,6 +1,6 @@
 # Goal 15 — Tool folders and files
 
-Status: current; 15.1 to 15.4 done, 15.5 next. Written 2026-12-16 (D157 to D159)
+Status: current; 15.1 to 15.5 done, 15.6 next. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -336,10 +336,26 @@ directory into the rule above, as `run.json` does.
   where the records keep the old ones. `cargo xtask ci` passes; what
   still names `configs/` is the records and Goal 15's own text. The
   window still calls the demo `demo-tool` until 15.6.
-- [ ] **15.5 `Locations`:** resolved once; the path functions read
+- [x] **15.5 `Locations`:** resolved once; the path functions read
   it. No location changes yet.
   *Check:* the `vc-host` tests; the 0.13 command lines give the paths
   they gave.
+  *Done (2026-12-19):* `vc-host/src/locations.rs`: `Locations::resolve`
+  from the arguments, a `Start` (the built-in tool, the default device
+  file, `--layout`, the recipe folder saved in Settings), and `Homes`
+  (the per-user folders and whether the target's access file exists).
+  Each `Location` is a `Place` (a path, a built-in text, or nothing)
+  and a `Source` (a flag by name, built in, a setting, the default); a
+  file beside a folder given by a flag names that flag. `load_tool`,
+  the behaviors, settings, layout, run screen, recipes, recorder,
+  command log, users, and access all read it, and the functions that
+  worked a path out from the arguments are gone. Both applications
+  resolve it once, before `--set-password`. Tests: the simulator and
+  the real bus with no flags, the bench's target command line of
+  0.13, each flag named, the recipe folder's order, and no home
+  folder. Started on the simulator, the operator names the paths of
+  0.13. The source "the tool folder" and "the station" come with
+  15.6 and 15.7.
 - [ ] **15.6 `--tool`:** by name and by folder, in both applications;
   the default on each backend.
 - [ ] **15.7 Station data per tool** on the simulator; the note for
