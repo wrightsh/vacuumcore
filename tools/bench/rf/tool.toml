@@ -1,0 +1,4 @@
+# An RF generator on the bench (Goal 4 step 4.10).
+format = 1
+name = "bench-rf"
+title = "Bench: RF generator"

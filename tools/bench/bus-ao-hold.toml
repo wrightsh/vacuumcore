@@ -4,8 +4,8 @@
 # instead of at 0 V: the terminal backstop is off for those two outputs.
 # Bench testing only. Closing the panel still sets 0 V (that is
 # VacuumCore's own shutdown). The setting stays on the terminal after
-# the program exits; the next run with configs/bench.toml puts it back to
-# 0 V on watchdog. Everything else is as in configs/bench.toml.
+# the program exits; the next run with tools/bench/bus.toml puts it back to
+# 0 V on watchdog. Everything else is as in tools/bench/bus.toml.
 
 cycle_ms = 10
 

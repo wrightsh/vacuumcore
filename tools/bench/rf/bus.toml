@@ -11,7 +11,7 @@
 # The status inputs are played through the relays already wired to them:
 # relay.ch1 to di.ch5 (RF status), relay.ch2 to di.ch6 (AC on), relay.ch3
 # to di.ch7 (overtemp), relay.ch4 to di.ch8 (at limit). RF on is do.ch5.
-# Everything else is as in configs/bench.toml.
+# Everything else is as in tools/bench/bus.toml.
 
 cycle_ms = 10
 

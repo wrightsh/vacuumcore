@@ -1,9 +1,9 @@
 # Software interlocks on the bench (Goal 6 step 6.8) and a trip (Goal 8
 # step 8.8), for use with
-# configs/bench.toml:
+# tools/bench/bus.toml:
 #
-#   vc-operator --backend igh --rt --rt-cpu 2 --config configs/bench.toml \
-#       --devices configs/bench-interlock-devices.toml
+#   vc-operator --backend igh --rt --rt-cpu 2 --config tools/bench/bus.toml \
+#       --devices tools/bench/interlocks/devices.toml
 #
 # Nothing here is real equipment, and these interlocks are equipment
 # protection, not a safety function: on a real tool, oxygen and hydrogen

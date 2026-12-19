@@ -1,7 +1,7 @@
 //! A behavior on the bench (Goal 7 step 7.10): the bench as a small tool
-//! (`configs/bench-tool-devices.toml` on `configs/bench-mfc.toml`) runs the
-//! behaviors of `configs/bench-behaviors/bench.json`, and from Goal 9 step
-//! 9.10 its recipe behavior on `configs/bench-recipes/flow_steps.json`,
+//! (`tools/bench/small-tool/devices.toml` on `tools/bench/mfc/bus.toml`) runs the
+//! behaviors of `tools/bench/small-tool/behaviors/bench.json`, and from Goal 9 step
+//! 9.10 its recipe behavior on `tools/bench/small-tool/recipes/flow_steps.json`,
 //! and from Goal 11 step 11.13 `hold_cycle`, held and retried.
 //!
 //! On the simulator it runs with every `cargo test`. On the real bus it is
@@ -16,7 +16,7 @@
 //! ```
 //!
 //! With `VC_BENCH_BUS=<bus file>`, it uses that bus file in place of
-//! `configs/bench-mfc.toml`, for a rail that differs from it.
+//! `tools/bench/mfc/bus.toml`, for a rail that differs from it.
 //!
 //! v2 has no switches and takes its travel time, so nothing has to be
 //! played while a behavior runs; v1's closed switch is held on so v1 does
@@ -54,7 +54,7 @@ struct Tool {
 fn tool() -> Tool {
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
     // `VC_BENCH_BUS` names another bus file for a rail that differs from
-    // configs/bench-mfc.toml, such as one with a terminal taken out.
+    // tools/bench/mfc/bus.toml, such as one with a terminal taken out.
     let bus = match std::env::var("VC_BENCH_BUS") {
         Ok(path) => {
             let text = std::fs::read_to_string(&path).expect("VC_BENCH_BUS");

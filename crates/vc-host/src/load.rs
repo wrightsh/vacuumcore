@@ -67,7 +67,7 @@ pub fn load_tool(
         }
         None => (
             vc_config::resolve(
-                "configs/bench.toml (built in)",
+                "tools/bench/bus.toml (built in)",
                 vc_config::BENCH_CONFIG,
                 &catalogue,
             )?,

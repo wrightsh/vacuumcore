@@ -182,11 +182,11 @@ mod tests {
     const FILES: [(&str, &str); 2] = [
         (
             include_str!("../fixtures/demo-tool-layout-0.13.toml"),
-            include_str!("../../configs/demo-tool/layout.json"),
+            include_str!("../../tools/rie/layout.json"),
         ),
         (
             include_str!("../fixtures/test-two-systems-layout-0.13.toml"),
-            include_str!("../../configs/test-two-systems/layout.json"),
+            include_str!("../../tools/test-two-systems/layout.json"),
         ),
     ];
 

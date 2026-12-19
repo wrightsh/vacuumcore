@@ -1,7 +1,7 @@
 # The VacuumCore bench with EL4002 channel 1 rescaled, for the Goal 2 step
 # 2.6 check: the panel commands it in sccm, as if it were the setpoint of a
 # 0-500 sccm mass flow controller on 0-10 V. 125 sccm is 2.5 V on the
-# meter, 250 sccm is 5 V. Everything else is as in configs/bench.toml.
+# meter, 250 sccm is 5 V. Everything else is as in tools/bench/bus.toml.
 
 cycle_ms = 10
 

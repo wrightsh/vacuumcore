@@ -1,33 +1,37 @@
-//! Every bus file in `configs/` resolves against the built-in catalogue.
+//! Every bus file and tool folder in `tools/` resolves against the
+//! built-in catalogue.
 
 use std::path::Path;
 
 use vc_config::{Catalogue, Direction, resolve};
 
+/// A bus file, by its path under `tools/`.
 fn load(name: &str) -> vc_config::ResolvedBus {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../configs")
-        .join(name);
+    let path = tools_dir().join(name);
     let text = std::fs::read_to_string(&path).expect("read the bus file");
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
     resolve(name, &text, &catalogue).expect("bus file resolves")
 }
 
+/// The files under `tools/`, as paths relative to it.
+fn every_file() -> Vec<String> {
+    let base = tools_dir();
+    let mut out = Vec::new();
+    files_under(&base, &base, &mut out);
+    out.sort();
+    out
+}
+
 #[test]
-fn every_file_resolves() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs");
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .expect("configs directory")
-        .map(|e| {
-            e.expect("directory entry")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
+fn every_bus_file_resolves() {
+    let names: Vec<String> = every_file()
+        .into_iter()
+        .filter(|n| {
+            let file = n.rsplit('/').next().unwrap_or(n);
+            file == "bus.toml" || (file.starts_with("bus-") && file.ends_with(".toml"))
         })
-        .filter(|n| n.ends_with(".toml") && !n.ends_with("-devices.toml"))
         .collect();
-    names.sort();
-    assert!(names.len() >= 2, "{names:?}");
+    assert!(names.len() >= 8, "{names:?}");
     for name in &names {
         load(name);
     }
@@ -35,7 +39,7 @@ fn every_file_resolves() {
 
 #[test]
 fn the_demo_tool_files_on_disk_resolve() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs/demo-tool");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/rie");
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).expect("read a demo file");
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
     let bus = resolve("bus.toml", &read("bus.toml"), &catalogue).expect("bus");
@@ -67,7 +71,7 @@ fn the_demo_tool_files_on_disk_resolve() {
 
 #[test]
 fn the_sccm_file_differs_from_the_bench_only_in_the_rescaled_output() {
-    let (bench, sccm) = (load("bench.toml"), load("bench-sccm.toml"));
+    let (bench, sccm) = (load("bench/bus.toml"), load("bench/bus-sccm.toml"));
     assert_eq!(bench.signals.len(), sccm.signals.len());
     let flow = sccm.signal("ao.flow").expect("ao.flow");
     assert_eq!(sccm.signal("ao.ch1.value"), None);
@@ -95,7 +99,7 @@ fn the_sccm_file_differs_from_the_bench_only_in_the_rescaled_output() {
 
 #[test]
 fn the_type_j_file_differs_from_the_bench_only_in_one_startup_write() {
-    let (bench, j) = (load("bench.toml"), load("bench-tc-j.toml"));
+    let (bench, j) = (load("bench/bus.toml"), load("bench/bus-tc-j.toml"));
     assert_eq!(bench.signals, j.signals);
     let (tc_bench, tc_j) = (&bench.slaves[5], &j.slaves[5]);
     assert_eq!(tc_j.terminal.name, "EL3314");
@@ -117,12 +121,12 @@ fn the_type_j_file_differs_from_the_bench_only_in_one_startup_write() {
 #[test]
 fn every_bench_file_sets_the_el4002_watchdog_to_zero_volts() {
     for name in [
-        "bench.toml",
-        "bench-sccm.toml",
-        "bench-mfc.toml",
-        "bench-rf.toml",
-        "bench-tc-j.toml",
-        "bench-apc.toml",
+        "bench/bus.toml",
+        "bench/bus-sccm.toml",
+        "bench/mfc/bus.toml",
+        "bench/rf/bus.toml",
+        "bench/bus-tc-j.toml",
+        "bench/apc/bus.toml",
     ] {
         let bus = load(name);
         let ao = bus
@@ -151,7 +155,7 @@ fn every_bench_file_sets_the_el4002_watchdog_to_zero_volts() {
 
 #[test]
 fn the_hold_file_differs_from_the_bench_only_in_the_el4002_watchdog_mode() {
-    let (bench, hold) = (load("bench.toml"), load("bench-ao-hold.toml"));
+    let (bench, hold) = (load("bench/bus.toml"), load("bench/bus-ao-hold.toml"));
     assert_eq!(bench.signals, hold.signals);
     for (a, b) in bench.slaves.iter().zip(&hold.slaves) {
         if a.terminal.name != "EL4002" {
@@ -173,8 +177,8 @@ fn the_hold_file_differs_from_the_bench_only_in_the_el4002_watchdog_mode() {
 
 #[test]
 fn the_bench_device_file_resolves_against_the_bench() {
-    let bus = load("bench.toml");
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs/bench-devices.toml");
+    let bus = load("bench/bus.toml");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/bench/devices.toml");
     let text = std::fs::read_to_string(path).expect("read the device file");
     let devices = vc_config::resolve_devices("bench-devices.toml", &text, &bus).expect("resolves");
     assert_eq!(devices.devices.len(), 1);
@@ -183,7 +187,7 @@ fn the_bench_device_file_resolves_against_the_bench() {
 
 #[test]
 fn the_bench_interlock_file_resolves_against_the_bench() {
-    let bus = load("bench.toml");
+    let bus = load("bench/bus.toml");
     let devices = vc_config::resolve_devices(
         "bench-interlock-devices.toml",
         vc_config::BENCH_INTERLOCK_DEVICES,
@@ -208,7 +212,7 @@ fn the_bench_interlock_file_resolves_against_the_bench() {
 
 #[test]
 fn the_bench_tool_file_resolves_on_the_mfc_bus() {
-    let bus = load("bench-mfc.toml");
+    let bus = load("bench/mfc/bus.toml");
     let devices = vc_config::resolve_devices(
         "bench-tool-devices.toml",
         vc_config::BENCH_TOOL_DEVICES,
@@ -230,7 +234,7 @@ fn the_bench_tool_file_resolves_on_the_mfc_bus() {
 
 #[test]
 fn the_bench_behaviors_resolve_against_the_bench_tool() {
-    let bus = load("bench-mfc.toml");
+    let bus = load("bench/mfc/bus.toml");
     let devices = vc_config::resolve_devices(
         "bench-tool-devices.toml",
         vc_config::BENCH_TOOL_DEVICES,
@@ -278,7 +282,7 @@ fn the_bench_behaviors_resolve_against_the_bench_tool() {
 
 #[test]
 fn the_mfc_file_scales_both_ends_of_the_loopback_in_sccm() {
-    let (bench, mfc) = (load("bench.toml"), load("bench-mfc.toml"));
+    let (bench, mfc) = (load("bench/bus.toml"), load("bench/mfc/bus.toml"));
     assert_eq!(bench.signals.len(), mfc.signals.len());
     let (out, inp) = (
         mfc.signal("ao.flow").unwrap(),
@@ -302,10 +306,9 @@ fn the_mfc_file_scales_both_ends_of_the_loopback_in_sccm() {
     }
 }
 
-/// Where the tool folders are in the repository. `configs/` until step
-/// 15.4 moves them to `tools/` (D157).
+/// Where the tool folders are in the repository (D157).
 fn tools_dir() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools")
 }
 
 /// Every file under `dir`, as paths relative to `base` with `/`.
@@ -325,12 +328,12 @@ fn files_under(base: &Path, dir: &Path, out: &mut Vec<String>) {
 fn every_tool_folder_loads() {
     let base = tools_dir();
     let mut found = 0;
-    for entry in std::fs::read_dir(&base).expect("tools directory") {
-        let dir = entry.expect("directory entry").path();
-        let file = dir.join(vc_config::TOOL_FILE);
-        if !file.is_file() {
+    for path in every_file() {
+        let Some(folder) = path.strip_suffix(vc_config::TOOL_FILE) else {
             continue;
-        }
+        };
+        let dir = base.join(folder);
+        let file = dir.join(vc_config::TOOL_FILE);
         found += 1;
         let name = file.display().to_string();
         let text = std::fs::read_to_string(&file).expect("read tool.toml");
@@ -345,7 +348,7 @@ fn every_tool_folder_loads() {
         let bus = resolve(&def.bus, &read(&def.bus), &catalogue).expect("bus");
         vc_config::resolve_devices(&def.devices, &read(&def.devices), &bus).expect("devices");
     }
-    assert!(found >= 2, "{found} tool folders");
+    assert_eq!(found, 10, "rie, test-two-systems, and the bench's eight");
 }
 
 #[test]

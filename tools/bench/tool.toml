@@ -1,0 +1,4 @@
+# The VacuumCore bench (Goal 2) with the Goal 3 valve (D157).
+format = 1
+name = "bench"
+title = "Bench"

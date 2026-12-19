@@ -1,0 +1,6 @@
+# Software interlocks and a trip on the bench (Goals 6 and 8), on the
+# bench's bus.
+format = 1
+name = "bench-interlocks"
+title = "Bench: interlocks"
+bus = "../bus.toml"

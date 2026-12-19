@@ -8,7 +8,7 @@
 //!     -- --ignored --test-threads 1 --nocapture
 //! ```
 //!
-//! `configs/bench-interlock-devices.toml`: the gate valve on `do.ch5` (an
+//! `tools/bench/interlocks/devices.toml`: the gate valve on `do.ch5` (an
 //! LED) closes by itself with the gauge (`ao.ch2` playing `ai.ch2`) above
 //! 0.1 mbar, 5 V, unless the arm switch (`relay.ch4` playing `di.ch8`) is
 //! off.

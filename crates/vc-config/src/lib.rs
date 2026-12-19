@@ -69,74 +69,74 @@ pub use tool::{
 };
 
 /// The bus file for the VacuumCore bench, used when no `--config` is given.
-pub const BENCH_CONFIG: &str = include_str!("../../../configs/bench.toml");
+pub const BENCH_CONFIG: &str = include_str!("../../../tools/bench/bus.toml");
 /// The device file for the VacuumCore bench.
-pub const BENCH_DEVICES: &str = include_str!("../../../configs/bench-devices.toml");
+pub const BENCH_DEVICES: &str = include_str!("../../../tools/bench/devices.toml");
 
 /// A pressure gauge on the bench, played through `ao.ch2`.
-pub const BENCH_GAUGE_DEVICES: &str = include_str!("../../../configs/bench-gauge-devices.toml");
+pub const BENCH_GAUGE_DEVICES: &str = include_str!("../../../tools/bench/gauge/devices.toml");
 
 /// The bench with channel 1 of the EL4002 and the EL3062 scaled in sccm.
-pub const BENCH_MFC_CONFIG: &str = include_str!("../../../configs/bench-mfc.toml");
+pub const BENCH_MFC_CONFIG: &str = include_str!("../../../tools/bench/mfc/bus.toml");
 /// An MFC on the bench, played by the `ao.ch1` to `ai.ch1` loopback wire.
-pub const BENCH_MFC_DEVICES: &str = include_str!("../../../configs/bench-mfc-devices.toml");
+pub const BENCH_MFC_DEVICES: &str = include_str!("../../../tools/bench/mfc/devices.toml");
 
 /// A turbo pump on the bench, its inputs played through `relay.ch2` and
 /// `relay.ch3`.
-pub const BENCH_TURBO_DEVICES: &str = include_str!("../../../configs/bench-turbo-devices.toml");
+pub const BENCH_TURBO_DEVICES: &str = include_str!("../../../tools/bench/turbo/devices.toml");
 
 /// The bench with its analog channels scaled in watts for the RF generator.
-pub const BENCH_RF_CONFIG: &str = include_str!("../../../configs/bench-rf.toml");
+pub const BENCH_RF_CONFIG: &str = include_str!("../../../tools/bench/rf/bus.toml");
 /// An RF generator on the bench, played by the loopback wires and relays.
-pub const BENCH_RF_DEVICES: &str = include_str!("../../../configs/bench-rf-devices.toml");
+pub const BENCH_RF_DEVICES: &str = include_str!("../../../tools/bench/rf/devices.toml");
 /// The bench for the throttle valve check (Goal 11 step 11.3, D124), as
 /// the bench is now, without the EL3314; its wires play an MKS 153E.
-pub const BENCH_APC_CONFIG: &str = include_str!("../../../configs/bench-apc.toml");
+pub const BENCH_APC_CONFIG: &str = include_str!("../../../tools/bench/apc/bus.toml");
 /// A throttle valve on [`BENCH_APC_CONFIG`].
-pub const BENCH_APC_DEVICES: &str = include_str!("../../../configs/bench-apc-devices.toml");
+pub const BENCH_APC_DEVICES: &str = include_str!("../../../tools/bench/apc/devices.toml");
 
 /// Software interlocks on the bench (Goal 6 step 6.8): two valves that
 /// block each other, and a gate valve on a played gauge and arm switch.
 pub const BENCH_INTERLOCK_DEVICES: &str =
-    include_str!("../../../configs/bench-interlock-devices.toml");
+    include_str!("../../../tools/bench/interlocks/devices.toml");
 
 /// The bench as a small tool (Goal 4 step 4.11), on [`BENCH_MFC_CONFIG`]:
 /// one system, `bench`, with two valves, a gauge, an MFC, and a turbo pump.
-pub const BENCH_TOOL_DEVICES: &str = include_str!("../../../configs/bench-tool-devices.toml");
+pub const BENCH_TOOL_DEVICES: &str = include_str!("../../../tools/bench/small-tool/devices.toml");
 /// The bench system's behaviors (Goal 7), as `(owner, text)` like
 /// [`DEMO_BEHAVIORS`].
 pub const BENCH_BEHAVIORS: [(&str, &str); 1] = [(
     "bench",
-    include_str!("../../../configs/bench-behaviors/bench.json"),
+    include_str!("../../../tools/bench/small-tool/behaviors/bench.json"),
 )];
 
 /// The bench tool's run screen (Goal 10), for `--run-screen`.
-pub const BENCH_RUN_SCREEN: &str = include_str!("../../../configs/bench-run.json");
+pub const BENCH_RUN_SCREEN: &str = include_str!("../../../tools/bench/small-tool/run.json");
 
 /// The bench system's recipes (Goal 9), as `(name, text)`.
 pub const BENCH_RECIPES: [(&str, &str); 1] = [(
     "flow_steps",
-    include_str!("../../../configs/bench-recipes/flow_steps.json"),
+    include_str!("../../../tools/bench/small-tool/recipes/flow_steps.json"),
 )];
 
 /// The demo tool, which runs on the simulator with no other files.
-pub const DEMO_BUS: &str = include_str!("../../../configs/demo-tool/bus.toml");
-pub const DEMO_DEVICES: &str = include_str!("../../../configs/demo-tool/devices.toml");
-pub const DEMO_LAYOUT: &str = include_str!("../../../configs/demo-tool/layout.json");
+pub const DEMO_BUS: &str = include_str!("../../../tools/rie/bus.toml");
+pub const DEMO_DEVICES: &str = include_str!("../../../tools/rie/devices.toml");
+pub const DEMO_LAYOUT: &str = include_str!("../../../tools/rie/layout.json");
 /// The demo tool's behavior files, as `(owner, text)`: used until a file
 /// for that owner exists in the behaviors directory (Goal 7).
 pub const DEMO_BEHAVIORS: [(&str, &str); 3] = [
     (
         "tool",
-        include_str!("../../../configs/demo-tool/behaviors/tool.json"),
+        include_str!("../../../tools/rie/behaviors/tool.json"),
     ),
     (
         "chamber",
-        include_str!("../../../configs/demo-tool/behaviors/chamber.json"),
+        include_str!("../../../tools/rie/behaviors/chamber.json"),
     ),
     (
         "loadlock",
-        include_str!("../../../configs/demo-tool/behaviors/loadlock.json"),
+        include_str!("../../../tools/rie/behaviors/loadlock.json"),
     ),
 ];
 
@@ -145,24 +145,24 @@ pub const DEMO_BEHAVIORS: [(&str, &str); 3] = [
 pub const DEMO_RECIPES: [(&str, &str); 4] = [
     (
         "oxide_etch",
-        include_str!("../../../configs/demo-tool/recipes/oxide_etch.json"),
+        include_str!("../../../tools/rie/recipes/oxide_etch.json"),
     ),
     (
         "descum",
-        include_str!("../../../configs/demo-tool/recipes/descum.json"),
+        include_str!("../../../tools/rie/recipes/descum.json"),
     ),
     (
         "ar_points",
-        include_str!("../../../configs/demo-tool/recipes/ar_points.json"),
+        include_str!("../../../tools/rie/recipes/ar_points.json"),
     ),
     (
         "o2_points",
-        include_str!("../../../configs/demo-tool/recipes/o2_points.json"),
+        include_str!("../../../tools/rie/recipes/o2_points.json"),
     ),
 ];
 
 /// The demo tool's run screen (Goal 10): used until a `run.json` exists.
-pub const DEMO_RUN_SCREEN: &str = include_str!("../../../configs/demo-tool/run.json");
+pub const DEMO_RUN_SCREEN: &str = include_str!("../../../tools/rie/run.json");
 
 /// Simulator inputs, as `(signal, raw)`, that stand the demo chamber
 /// pumped down: the chamber at 1 mTorr (3 V), the foreline at 10 mTorr
@@ -183,20 +183,20 @@ pub const DEMO_PUMPED: [(&str, i32); 5] = [
 /// A test fixture, not a demo: the demo tool as it was before Goal 9, with
 /// its gases in a second system, `gasbox` (D102). For tests about two
 /// systems; it runs on [`DEMO_BUS`]. The applications never load it.
-pub const TWO_SYSTEM_DEVICES: &str = include_str!("../../../configs/test-two-systems/devices.toml");
-pub const TWO_SYSTEM_LAYOUT: &str = include_str!("../../../configs/test-two-systems/layout.json");
+pub const TWO_SYSTEM_DEVICES: &str = include_str!("../../../tools/test-two-systems/devices.toml");
+pub const TWO_SYSTEM_LAYOUT: &str = include_str!("../../../tools/test-two-systems/layout.json");
 /// The fixture's behavior files, as `(owner, text)` like [`DEMO_BEHAVIORS`].
 pub const TWO_SYSTEM_BEHAVIORS: [(&str, &str); 3] = [
     (
         "tool",
-        include_str!("../../../configs/test-two-systems/behaviors/tool.json"),
+        include_str!("../../../tools/test-two-systems/behaviors/tool.json"),
     ),
     (
         "chamber",
-        include_str!("../../../configs/test-two-systems/behaviors/chamber.json"),
+        include_str!("../../../tools/test-two-systems/behaviors/chamber.json"),
     ),
     (
         "gasbox",
-        include_str!("../../../configs/test-two-systems/behaviors/gasbox.json"),
+        include_str!("../../../tools/test-two-systems/behaviors/gasbox.json"),
     ),
 ];

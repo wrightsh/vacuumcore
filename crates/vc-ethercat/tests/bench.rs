@@ -1,4 +1,4 @@
-//! Tests against the bench described by `configs/bench.toml`. Ignored by
+//! Tests against the bench described by `tools/bench/bus.toml`. Ignored by
 //! default; run on the target with the bench loopback wiring in place:
 //!
 //! ```text

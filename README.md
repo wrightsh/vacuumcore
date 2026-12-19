@@ -93,7 +93,7 @@ was first done on Debian 12 (bookworm); the script works on both.
 
    `cargo xtask ci` runs formatting, clippy, and every test, as the GitHub
    workflow does. The panel shows the bench bus from
-   `configs/bench.toml` with its outputs looped back to its inputs.
+   `tools/bench/bus.toml` with its outputs looped back to its inputs.
 
    On a HiDPI screen under X11, the panel takes its scale from `Xft.dpi`,
    not from XFCE's or GNOME's window scaling, which only GTK apps read.
@@ -166,7 +166,7 @@ Do the development steps first, then:
 7. **Build with EtherCAT and check against the bench.** These need the
    terminals and wiring described in the Goal 2 plan; `--scan` prints a bus
    file for whatever is on the rail if it differs from
-   `configs/bench.toml`.
+   `tools/bench/bus.toml`.
 
    ```bash
    cargo xtask ci --igh

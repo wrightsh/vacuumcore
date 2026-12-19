@@ -3,4 +3,4 @@
 format = 1
 name = "test-two-systems"
 title = "Two systems (test)"
-bus = "../demo-tool/bus.toml"
+bus = "../rie/bus.toml"

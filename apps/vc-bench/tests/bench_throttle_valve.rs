@@ -1,5 +1,5 @@
 //! A throttle valve on the real bus (Goal 11 step 11.3, D124). Ignored by
-//! default; run on the target, the bench as `configs/bench-apc.toml`
+//! default; run on the target, the bench as `tools/bench/apc/bus.toml`
 //! describes it (no EL3314), with the loopback wires `ao.ch1` to `ai.ch1`
 //! and `ao.ch2` to `ai.ch2`, the extra wires `do.ch2` to `di.ch2` and
 //! `do.ch3` to `di.ch3`, and a meter on `ao.ch1`:
