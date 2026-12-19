@@ -1,6 +1,6 @@
 # Goal 15 — Tool folders and files
 
-Status: current; 15.1 to 15.6 done, 15.7 next. Written 2026-12-16 (D157 to D159)
+Status: current; 15.1 to 15.6 done, 15.7 written. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -383,6 +383,27 @@ directory into the rule above, as `run.json` does.
   files left from 0.13; the recipe folder per tool.
   *Check:* the demo tool and `test-two-systems` run one after the
   other on the simulator and each keeps its own saved behaviors.
+  *Written (2026-12-19):* on the simulator a tool's behaviors,
+  recipes, run screen, layout, and settings are under
+  `<config dir>/tools/<name>/`, its runs and command log under
+  `<data dir>/tools/<name>/` (the source "the station"); a flag still
+  comes first, a tool from flags alone and the real bus keep the 0.13
+  places, and users stay one file for the station. `Locations` names
+  each 0.13 file or folder whose place for this tool is still empty
+  (`left_from_0_13`), and both applications print it at startup;
+  nothing is moved or read. `operator.json` keeps a recipe folder per
+  tool under `tools.<name>.recipes_dir`; its 0.13 `recipes_dir` is for
+  a start with no tool and is named on the terminal when a tool has
+  none of its own; a save keeps the other tools' entries. Tests: the
+  places per tool, two tools with a `chamber` apart, a tool from flags
+  alone as in 0.13, files left from 0.13 named and not read, the
+  recipe folder per tool, and a gateway test in
+  `vc-host/tests/station.rs` (a behavior, a recipe, the run screen,
+  and settings saved for `rie` land in its folder, and
+  `test-two-systems` then reads none of it). Run on the simulator one
+  after the other with a 0.13 `behaviors/`, `runs/`, and recipe
+  setting: each named, nothing copied, each tool writing its own
+  folders. Waiting for the user's run.
 - [ ] **15.8 The Files section** and `--where`.
   *Check:* the screen tests; the user looks at it.
 - [ ] **15.9 Documents:** architecture; AGENTS.md (a section "Tool

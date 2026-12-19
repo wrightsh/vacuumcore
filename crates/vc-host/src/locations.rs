@@ -24,6 +24,9 @@ pub enum Source {
     BuiltIn,
     /// The tool folder (Goal 15).
     ToolFolder,
+    /// What this station writes for the tool, kept per tool on the
+    /// simulator (D158).
+    Station,
     /// A setting saved on this station (the recipe folder).
     Setting,
     /// The default for this backend.
@@ -138,6 +141,37 @@ pub struct Locations {
     pub users: Location,
     /// [`Place::Nothing`] for the built-in levels.
     pub access: Location,
+    /// On the simulator, the folder of the tool's station data in the
+    /// per-user configuration directory: `tools/<name>/` (D158).
+    pub station: Option<PathBuf>,
+    /// Files and folders of 0.13 in the per-user directories that would
+    /// now be in the tool's own, which does not have them yet. They are
+    /// named, never moved or read (D158).
+    pub left_from_0_13: Vec<LeftOver>,
+}
+
+/// A file or folder left from 0.13 on the simulator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOver {
+    /// What it is: `behaviors`, `run screen`, …
+    pub what: &'static str,
+    /// Where it is.
+    pub old: PathBuf,
+    /// Where it would be for this tool.
+    pub new: PathBuf,
+}
+
+impl std::fmt::Display for LeftOver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "not read, left from 0.13: {}, {}. This tool's place for it is {}; \
+             copy it there to use it",
+            self.what,
+            self.old.display(),
+            self.new.display()
+        )
+    }
 }
 
 /// `name` beside the folder `dir`, as 0.13 places `run.json`,
@@ -206,13 +240,24 @@ impl Locations {
             catalogs.extend(tool.folder.def.catalog.iter().map(|c| tool.folder.path(c)));
         }
 
+        // On the simulator a named tool keeps what the station writes in
+        // folders of its own (D158); a tool from flags alone, and the real
+        // bus, keep the places of 0.13.
+        let station_name = start
+            .tool
+            .filter(|_| !igh)
+            .map(|t| t.folder.def.name.clone());
+        let per_tool = |base: PathBuf| match &station_name {
+            Some(name) => (base.join("tools").join(name), Source::Station),
+            None => (base, Source::Default),
+        };
         let behaviors = match (&args.behaviors, igh) {
             (Some(dir), _) => Location::path(dir, Source::Flag("--behaviors")),
             (None, true) => Location::path(TARGET_BEHAVIORS_DIR, Source::Default),
-            (None, false) => Location::path(
-                config("behavior files", "--behaviors")?.join("behaviors"),
-                Source::Default,
-            ),
+            (None, false) => {
+                let (base, from) = per_tool(config("behavior files", "--behaviors")?);
+                Location::path(base.join("behaviors"), from)
+            }
         };
         let behaviors_dir = behaviors.as_path().unwrap_or(Path::new("behaviors"));
         let beside_behaviors = |name: &str| Location {
@@ -220,15 +265,16 @@ impl Locations {
             from: behaviors.from,
         };
 
-        let recipes_default = if igh {
-            PathBuf::from(TARGET_RECIPES_DIR)
+        let (recipes_default, recipes_from) = if igh {
+            (PathBuf::from(TARGET_RECIPES_DIR), Source::Default)
         } else {
-            config("recipe files", "--recipes")?.join("recipes")
+            let (base, from) = per_tool(config("recipe files", "--recipes")?);
+            (base.join("recipes"), from)
         };
         let recipes = match (&args.recipes, start.saved_recipes) {
             (Some(dir), _) => Location::path(dir, Source::Flag("--recipes")),
             (None, Some(dir)) => Location::path(dir, Source::Setting),
-            (None, None) => Location::path(&recipes_default, Source::Default),
+            (None, None) => Location::path(&recipes_default, recipes_from),
         };
 
         let run_screen = match &args.run_screen {
@@ -244,18 +290,18 @@ impl Locations {
         let runs = match (&args.runs_dir, igh) {
             (Some(dir), _) => Location::path(dir, Source::Flag("--runs-dir")),
             (None, true) => Location::path(TARGET_RUNS_DIR, Source::Default),
-            (None, false) => Location::path(
-                data("process data", "--runs-dir")?.join("runs"),
-                Source::Default,
-            ),
+            (None, false) => {
+                let (base, from) = per_tool(data("process data", "--runs-dir")?);
+                Location::path(base.join("runs"), from)
+            }
         };
         let log = match (&args.log_dir, igh) {
             (Some(dir), _) => Location::path(dir, Source::Flag("--log-dir")),
             (None, true) => Location::path(TARGET_LOG_DIR, Source::Default),
-            (None, false) => Location::path(
-                data("command log", "--log-dir")?.join("log"),
-                Source::Default,
-            ),
+            (None, false) => {
+                let (base, from) = per_tool(data("command log", "--log-dir")?);
+                Location::path(base.join("log"), from)
+            }
         };
         let users = match (&args.users, igh) {
             (Some(file), _) => Location::path(file, Source::Flag("--users")),
@@ -276,6 +322,63 @@ impl Locations {
             },
         };
 
+        // What 0.13 left where this tool's own would be (D158).
+        let mut left_from_0_13 = Vec::new();
+        if station_name.is_some() {
+            let olds = [
+                (
+                    "behaviors",
+                    &behaviors,
+                    homes.config.as_ref().map(|c| c.join("behaviors")),
+                ),
+                (
+                    "recipes",
+                    &recipes,
+                    homes.config.as_ref().map(|c| c.join("recipes")),
+                ),
+                (
+                    "run screen",
+                    &run_screen,
+                    homes.config.as_ref().map(|c| c.join("run.json")),
+                ),
+                (
+                    "layout",
+                    &layout,
+                    homes.config.as_ref().map(|c| c.join("layout.json")),
+                ),
+                (
+                    "settings",
+                    &settings,
+                    homes.config.as_ref().map(|c| c.join("settings.json")),
+                ),
+                (
+                    "process data",
+                    &runs,
+                    homes.data.as_ref().map(|d| d.join("runs")),
+                ),
+                (
+                    "command log",
+                    &log,
+                    homes.data.as_ref().map(|d| d.join("log")),
+                ),
+            ];
+            for (what, location, old) in olds {
+                let (Some(new), Some(old)) = (location.as_path(), old) else {
+                    continue;
+                };
+                if location.from == Source::Station && old.exists() && !new.exists() {
+                    left_from_0_13.push(LeftOver {
+                        what,
+                        old,
+                        new: new.to_path_buf(),
+                    });
+                }
+            }
+        }
+        let station = station_name
+            .as_ref()
+            .and_then(|name| homes.config.as_ref().map(|c| c.join("tools").join(name)));
+
         Ok(Self {
             tool: start.tool.cloned(),
             bus,
@@ -291,6 +394,8 @@ impl Locations {
             log,
             users,
             access,
+            station,
+            left_from_0_13,
         })
     }
 
@@ -363,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn the_simulator_with_no_flags_is_as_in_0_13() {
+    fn the_simulator_with_no_flags_keeps_the_demo_s_station_data_per_tool() {
         let rie = chosen(&[]);
         let start = Start {
             tool: rie.as_ref(),
@@ -387,18 +492,136 @@ mod tests {
             Some(("rie", Source::Default))
         );
         assert!(matches!(l.devices.place, Place::BuiltIn { .. }));
+        // What the station writes is the tool's own (D158).
+        let st = Source::Station;
+        let (rie, rie_data) = (config.join("tools/rie"), data.join("tools/rie"));
+        assert_eq!(l.station.as_deref(), Some(rie.as_path()));
+        assert_eq!(path(&l.behaviors), (&*rie.join("behaviors"), st));
+        assert_eq!(path(&l.recipes), (&*rie.join("recipes"), st));
+        assert_eq!(l.recipes_default, rie.join("recipes"));
+        assert_eq!(path(&l.run_screen), (&*rie.join("run.json"), st));
+        assert_eq!(path(&l.layout), (&*rie.join("layout.json"), st));
+        assert_eq!(path(&l.settings), (&*rie.join("settings.json"), st));
+        assert_eq!(path(&l.runs), (&*rie_data.join("runs"), st));
+        assert_eq!(path(&l.log), (&*rie_data.join("log"), st));
+        // Users are the station's, for every tool it runs.
         let d = Source::Default;
+        assert_eq!(path(&l.users), (&*config.join("users.toml"), d));
+        // The target's access file is never read on the simulator.
+        assert_eq!(l.access.place, Place::Nothing);
+    }
+
+    #[test]
+    fn a_tool_from_flags_alone_on_the_simulator_is_as_in_0_13() {
+        let a = args(&["--config", "b.toml", "--devices", "d.toml"]);
+        assert!(chosen(&["--config", "b.toml", "--devices", "d.toml"]).is_none());
+        let l = Locations::resolve(&a, &Start::default(), &homes()).unwrap();
+        let config = Path::new("/home/op/.config/vacuumcore");
+        let data = Path::new("/home/op/.local/share/vacuumcore");
+        let d = Source::Default;
+        assert_eq!(l.station, None);
         assert_eq!(path(&l.behaviors), (&*config.join("behaviors"), d));
         assert_eq!(path(&l.recipes), (&*config.join("recipes"), d));
-        assert_eq!(l.recipes_default, config.join("recipes"));
         assert_eq!(path(&l.run_screen), (&*config.join("run.json"), d));
         assert_eq!(path(&l.layout), (&*config.join("layout.json"), d));
         assert_eq!(path(&l.settings), (&*config.join("settings.json"), d));
         assert_eq!(path(&l.runs), (&*data.join("runs"), d));
         assert_eq!(path(&l.log), (&*data.join("log"), d));
-        assert_eq!(path(&l.users), (&*config.join("users.toml"), d));
-        // The target's access file is never read on the simulator.
-        assert_eq!(l.access.place, Place::Nothing);
+        assert!(l.left_from_0_13.is_empty());
+    }
+
+    #[test]
+    fn two_tools_with_a_system_of_one_name_keep_separate_files() {
+        let homes = homes();
+        let resolve = |list: &[&str]| {
+            let tool = chosen(list);
+            let start = Start {
+                tool: tool.as_ref(),
+                ..Start::default()
+            };
+            Locations::resolve(&args(list), &start, &homes).unwrap()
+        };
+        let (rie, two) = (resolve(&[]), resolve(&["--tool", "test-two-systems"]));
+        // Both have a `chamber`; each has its own chamber.json.
+        assert_ne!(rie.behaviors_dir(), two.behaviors_dir());
+        assert!(
+            two.behaviors_dir()
+                .ends_with("tools/test-two-systems/behaviors")
+        );
+        for (a, b) in [
+            (rie.recipes_dir(), two.recipes_dir()),
+            (rie.run_screen_path(), two.run_screen_path()),
+            (rie.settings_path(), two.settings_path()),
+            (rie.layout_path(), two.layout_path()),
+            (rie.runs_dir(), two.runs_dir()),
+            (rie.log_dir(), two.log_dir()),
+        ] {
+            assert_ne!(a, b);
+        }
+        assert_eq!(rie.users_path(), two.users_path());
+    }
+
+    #[test]
+    fn files_left_from_0_13_are_named_and_not_read() {
+        let base = std::env::temp_dir().join(format!("vc-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (config, data) = (base.join("config"), base.join("data"));
+        std::fs::create_dir_all(config.join("behaviors")).unwrap();
+        std::fs::write(config.join("behaviors/chamber.json"), "{}").unwrap();
+        std::fs::write(config.join("run.json"), "{}").unwrap();
+        std::fs::create_dir_all(data.join("runs")).unwrap();
+        let homes = Homes {
+            config: Some(config.clone()),
+            data: Some(data.clone()),
+            target_access: false,
+        };
+        let rie = chosen(&[]);
+        let start = Start {
+            tool: rie.as_ref(),
+            ..Start::default()
+        };
+        let l = Locations::resolve(&args(&[]), &start, &homes).unwrap();
+        let named: Vec<(&str, PathBuf, PathBuf)> = l
+            .left_from_0_13
+            .iter()
+            .map(|x| (x.what, x.old.clone(), x.new.clone()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (
+                    "behaviors",
+                    config.join("behaviors"),
+                    config.join("tools/rie/behaviors")
+                ),
+                (
+                    "run screen",
+                    config.join("run.json"),
+                    config.join("tools/rie/run.json")
+                ),
+                (
+                    "process data",
+                    data.join("runs"),
+                    data.join("tools/rie/runs")
+                ),
+            ]
+        );
+        // Read from the tool's own, never from 0.13's.
+        assert_eq!(l.behaviors_dir(), config.join("tools/rie/behaviors"));
+        let text = l.left_from_0_13[0].to_string();
+        assert!(
+            text.contains("not read") && text.contains("tools/rie/behaviors"),
+            "{text}"
+        );
+        // Once the tool has its own, nothing is named.
+        std::fs::create_dir_all(config.join("tools/rie/behaviors")).unwrap();
+        std::fs::write(config.join("tools/rie/run.json"), "{}").unwrap();
+        std::fs::create_dir_all(data.join("tools/rie/runs")).unwrap();
+        let l = Locations::resolve(&args(&[]), &start, &homes).unwrap();
+        assert!(l.left_from_0_13.is_empty(), "{:?}", l.left_from_0_13);
+        // Nothing was moved.
+        assert!(config.join("behaviors/chamber.json").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -543,8 +766,8 @@ mod tests {
         assert_eq!(
             path(&l.behaviors),
             (
-                Path::new("/home/op/.config/vacuumcore/behaviors"),
-                Source::Default
+                Path::new("/home/op/.config/vacuumcore/tools/rie/behaviors"),
+                Source::Station
             )
         );
     }

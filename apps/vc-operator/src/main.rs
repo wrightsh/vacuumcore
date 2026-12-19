@@ -79,6 +79,19 @@ fn main() -> Result<()> {
     // `--tool`, or the demo tool on the simulator (D157). With no tool on
     // the real bus the default stays the bench and its valve, as in 0.13.
     let chosen = vc_host::choose_tool(&args, true)?;
+    // The recipe folder chosen in Settings is kept per tool (D158); the
+    // setting of 0.13 is for a start with no tool, and named once here.
+    let tool_key = chosen.as_ref().map(|t| t.folder.def.name.clone());
+    if let (Some(name), Some(old)) = (&tool_key, &saved.recipes_dir)
+        && saved.recipes_dir_for(Some(name)).is_none()
+        && args.recipes.is_none()
+    {
+        eprintln!(
+            "note: the recipe folder chosen in 0.13, {}, applies to no tool; \
+             choose one for `{name}` in Settings",
+            old.display()
+        );
+    }
     let start = Start {
         tool: chosen.as_ref(),
         default_devices: Some((
@@ -86,10 +99,15 @@ fn main() -> Result<()> {
             vc_config::BENCH_DEVICES,
         )),
         layout: given.as_deref(),
-        saved_recipes: saved.recipes_dir.as_deref(),
+        saved_recipes: saved.recipes_dir_for(tool_key.as_deref()),
     };
     // Every location, once (D159).
     let locations = Locations::resolve(&args, &start, &Homes::here())?;
+    // Files of 0.13 that this tool's own folders would replace: named,
+    // never moved or read (D158).
+    for left in &locations.left_from_0_13 {
+        eprintln!("note: {left}");
+    }
     if vc_host::set_password_command(&args, &locations)? {
         return Ok(());
     }
@@ -147,6 +165,7 @@ fn main() -> Result<()> {
             users,
             recipes_flag,
             default_recipes,
+            tool_key,
         },
         settings::Storage::per_user(),
         requested_theme.as_deref(),
