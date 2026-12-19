@@ -1,5 +1,6 @@
 //! What the application remembers between runs.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use vc_panel::PressureDisplay;
@@ -41,9 +42,12 @@ pub struct Settings {
     pub mfc_reading: MfcReading,
     /// The Manual canvas draws icons and readings without device names.
     pub hide_device_names: bool,
-    /// Where the recipe files are (Goal 9); `None` for the default.
-    /// `--recipes` comes first.
+    /// Where the recipe files are (Goal 9) for a start with no tool, as
+    /// in 0.13; `None` for the default. `--recipes` comes first.
     pub recipes_dir: Option<PathBuf>,
+    /// The recipe folder chosen for each tool, by its name (Goal 15,
+    /// D158). The 0.13 `recipes_dir` applies to no tool.
+    pub tool_recipes: BTreeMap<String, PathBuf>,
 }
 
 /// What an MFC's icon on the canvas shows. The tray always shows both.
@@ -77,6 +81,29 @@ impl MfcReading {
 }
 
 impl Settings {
+    /// The recipe folder chosen for `tool` (`None`: a start with no
+    /// tool), or `None` for the default.
+    pub fn recipes_dir_for(&self, tool: Option<&str>) -> Option<&Path> {
+        match tool {
+            Some(name) => self.tool_recipes.get(name).map(PathBuf::as_path),
+            None => self.recipes_dir.as_deref(),
+        }
+    }
+
+    /// Choose the recipe folder for `tool`; `None` goes back to the
+    /// default.
+    pub fn set_recipes_dir(&mut self, tool: Option<&str>, dir: Option<PathBuf>) {
+        match (tool, dir) {
+            (Some(name), Some(dir)) => {
+                self.tool_recipes.insert(name.to_owned(), dir);
+            }
+            (Some(name), None) => {
+                self.tool_recipes.remove(name);
+            }
+            (None, dir) => self.recipes_dir = dir,
+        }
+    }
+
     /// Read `path`. A missing or unreadable file gives the defaults: the
     /// application never fails to start because of its settings.
     pub fn load(path: &Path) -> Settings {
@@ -100,6 +127,19 @@ impl Settings {
             recipes_dir: text("recipes_dir")
                 .filter(|d| !d.trim().is_empty())
                 .map(PathBuf::from),
+            tool_recipes: root
+                .as_ref()
+                .and_then(|r| r.get("tools")?.as_object().cloned())
+                .map(|tools| {
+                    tools
+                        .into_iter()
+                        .filter_map(|(name, t)| {
+                            let dir = t.get("recipes_dir")?.as_str()?;
+                            (!dir.trim().is_empty()).then(|| (name, PathBuf::from(dir)))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -113,6 +153,11 @@ impl Settings {
             "mfc_reading": self.mfc_reading.key(),
             "hide_device_names": self.hide_device_names,
             "recipes_dir": self.recipes_dir,
+            "tools": self
+                .tool_recipes
+                .iter()
+                .map(|(name, dir)| (name.clone(), serde_json::json!({ "recipes_dir": dir })))
+                .collect::<serde_json::Map<_, _>>(),
         });
         std::fs::write(path, format!("{text:#}\n"))
     }
@@ -133,11 +178,33 @@ mod tests {
             mfc_reading: MfcReading::FlowOnly,
             hide_device_names: true,
             recipes_dir: Some("/srv/recipes".into()),
+            tool_recipes: BTreeMap::from([("rie".to_owned(), PathBuf::from("/srv/rie"))]),
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(Settings::load(&path), Settings::default());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_recipe_folder_is_kept_per_tool() {
+        let mut s = Settings {
+            recipes_dir: Some("/old".into()),
+            ..Settings::default()
+        };
+        // The 0.13 setting applies to no tool.
+        assert_eq!(s.recipes_dir_for(Some("rie")), None);
+        assert_eq!(s.recipes_dir_for(None), Some(Path::new("/old")));
+        s.set_recipes_dir(Some("rie"), Some("/srv/rie".into()));
+        s.set_recipes_dir(Some("test-two-systems"), Some("/srv/two".into()));
+        assert_eq!(s.recipes_dir_for(Some("rie")), Some(Path::new("/srv/rie")));
+        assert_eq!(
+            s.recipes_dir_for(Some("test-two-systems")),
+            Some(Path::new("/srv/two"))
+        );
+        s.set_recipes_dir(Some("rie"), None);
+        assert_eq!(s.recipes_dir_for(Some("rie")), None);
+        assert_eq!(s.recipes_dir_for(None), Some(Path::new("/old")));
     }
 }

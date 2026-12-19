@@ -82,6 +82,9 @@ pub struct Host {
     /// The recipe folder when neither `--recipes` nor the setting names
     /// one.
     pub default_recipes: Option<PathBuf>,
+    /// The tool's name, which keeps its recipe folder setting apart
+    /// (D158); `None` for a start with no tool.
+    pub tool_key: Option<String>,
 }
 
 /// The categories of the Settings window, in the order of its side panel.
@@ -200,6 +203,8 @@ pub struct OperatorApp {
     pub hide_device_names: bool,
     /// The recipe folder chosen in Settings; `None` for the default.
     recipes_dir: Option<PathBuf>,
+    /// The tool's name, for its recipe folder setting.
+    tool_key: Option<String>,
     recipes_flag: bool,
     default_recipes: Option<PathBuf>,
     /// The Recipes settings' folder field, and what the last change did.
@@ -243,6 +248,7 @@ impl OperatorApp {
             users,
             recipes_flag,
             default_recipes,
+            tool_key,
         } = host;
         let Storage {
             settings: settings_path,
@@ -253,7 +259,7 @@ impl OperatorApp {
             .as_deref()
             .map(Settings::load)
             .unwrap_or_default();
-        let wanted = requested_theme.map(str::to_owned).or(saved.theme);
+        let wanted = requested_theme.map(str::to_owned).or(saved.theme.clone());
         let (themes, notice) = ThemeState::new(themes_dir.as_deref(), wanted.as_deref());
         let description = gateway.description().clone();
         let snapshot = Snapshot::for_description(&description);
@@ -281,7 +287,10 @@ impl OperatorApp {
             pressure: saved.pressure,
             mfc_reading: saved.mfc_reading,
             hide_device_names: saved.hide_device_names,
-            recipes_dir: saved.recipes_dir,
+            recipes_dir: saved
+                .recipes_dir_for(tool_key.as_deref())
+                .map(Path::to_path_buf),
+            tool_key,
             recipes_flag,
             default_recipes,
             recipe_folder_text: String::new(),
@@ -389,13 +398,13 @@ impl OperatorApp {
         let Some(path) = &self.settings_path else {
             return;
         };
-        let settings = Settings {
-            theme: Some(self.themes.current_id().to_owned()),
-            pressure: self.pressure,
-            mfc_reading: self.mfc_reading,
-            hide_device_names: self.hide_device_names,
-            recipes_dir: self.recipes_dir.clone(),
-        };
+        // Read first, so another tool's recipe folder is kept.
+        let mut settings = Settings::load(path);
+        settings.theme = Some(self.themes.current_id().to_owned());
+        settings.pressure = self.pressure;
+        settings.mfc_reading = self.mfc_reading;
+        settings.hide_device_names = self.hide_device_names;
+        settings.set_recipes_dir(self.tool_key.as_deref(), self.recipes_dir.clone());
         if let Err(e) = settings.save(path) {
             self.notice = Some(format!("could not save the settings: {e}"));
         }
@@ -1806,6 +1815,7 @@ mod tests {
                 users: test_users(),
                 recipes_flag: false,
                 default_recipes: None,
+                tool_key: None,
             },
             Storage {
                 settings,
@@ -2036,6 +2046,7 @@ mod tests {
                 users: test_users(),
                 recipes_flag: false,
                 default_recipes: None,
+                tool_key: None,
             },
             Storage::default(),
             None,
