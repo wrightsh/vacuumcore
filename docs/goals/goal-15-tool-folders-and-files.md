@@ -1,6 +1,6 @@
 # Goal 15 — Tool folders and files
 
-Status: current; 15.1 to 15.7 done, 15.8 written. Written 2026-12-16 (D157 to D159)
+Status: current; 15.1 to 15.8 done. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -410,9 +410,9 @@ directory into the rule above, as `run.json` does.
   tool behavior (`run_recipe_copy`); it was saved in
   `tools/rie/behaviors/tool.json` and there at the next start, and
   `test-two-systems`, run after it, has no station folder at all.
-- [ ] **15.8 The Files section** and `--where`.
+- [x] **15.8 The Files section** and `--where`.
   *Check:* the screen tests; the user looks at it.
-  *Written (2026-12-19):* `vc-host/src/files.rs`: `Locations::rows`
+  *Done (2026-12-19):* `vc-host/src/files.rs`: `Locations::rows`
   (with an application's own rows), `Locations::header`, `state` read
   from disk, and `table` for `--where`. A row: what, where (a path made
   whole, or a built-in name), from (a flag by name, `tool folder`,
@@ -433,7 +433,11 @@ directory into the rule above, as `run.json` does.
   the table and exits before the bus is opened; the startup notes
   come after it. Tests: the rows and states in `vc-host`, and by label
   the table, a row from a flag, a read-only runs folder, and Copy (the
-  clipboard command).
+  clipboard command). The user looked at the section and at `--where`
+  on their own station: the behaviors row named the three files that
+  differ from the tool folder's, and a start named the 0.13 runs
+  folder, as the tool has no runs folder of its own until a run is
+  recorded.
 - [ ] **15.9 Documents:** architecture; AGENTS.md (a section "Tool
   folders", and the tree under "Layout"); the README's first run;
   `docs/target-setup.md` (the tool folder, `--where`, what did not
