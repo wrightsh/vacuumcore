@@ -307,6 +307,12 @@ pub fn state(row: &Row, tool_behaviors: &[(String, String)], min_free: u64) -> S
             let files = json_like_files(path);
             if row.what == "Behaviors" {
                 parts.push(behaviors_state(path, tool_behaviors));
+            } else if row.what == "Process data" {
+                // Runs are in a folder per system and month, not at the top.
+                parts.push(match runs_in(path) {
+                    1 => "1 run".to_owned(),
+                    n => format!("{n} runs"),
+                });
             } else {
                 parts.push(match files {
                     1 => "1 file".to_owned(),
@@ -341,6 +347,24 @@ pub fn state(row: &Row, tool_behaviors: &[(String, String)], min_free: u64) -> S
     parts.join("; ")
 }
 
+/// The run files under a runs folder, at any depth.
+fn runs_in(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| e.path())
+        .map(|p| {
+            if p.is_dir() {
+                runs_in(&p)
+            } else {
+                usize::from(p.extension().is_some_and(|x| x == "vcrun"))
+            }
+        })
+        .sum()
+}
+
 /// The files directly in `dir`.
 fn json_like_files(dir: &Path) -> usize {
     std::fs::read_dir(dir).map_or(0, |entries| {
@@ -363,7 +387,10 @@ fn behaviors_state(dir: &Path, tool: &[(String, String)]) -> String {
         .unwrap_or_default();
     saved.sort();
     let mut text = if tool.is_empty() {
-        format!("{} owners", saved.len())
+        match saved.len() {
+            1 => "1 owner".to_owned(),
+            n => format!("{n} owners"),
+        }
     } else {
         let of_tool = saved
             .iter()
@@ -625,6 +652,22 @@ mod tests {
         }
         assert_eq!(row(&rows, "Process data").from, "--runs-dir");
         std::fs::set_permissions(&runs, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn process_data_counts_its_runs_in_their_folders() {
+        let base = temp("runs");
+        let month = base.join("data/tools/rie/runs/chamber/2026/12");
+        std::fs::create_dir_all(&month).unwrap();
+        for f in ["a.vcrun", "b.vcrun", "index.jsonl"] {
+            std::fs::write(month.join(f), "").unwrap();
+        }
+        let l = resolve(&base, &[]);
+        let rows = l.rows(&[]);
+        let states = super::states(&l, &rows, 0);
+        let at = &states[rows.iter().position(|r| r.what == "Process data").unwrap()];
+        assert!(at.starts_with("2 runs; writable"), "{at}");
         let _ = std::fs::remove_dir_all(&base);
     }
 

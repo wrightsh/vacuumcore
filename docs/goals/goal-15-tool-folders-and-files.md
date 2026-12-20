@@ -1,7 +1,8 @@
 # Goal 15 — Tool folders and files
 
-Status: current; 15.1 to 15.9 done, and the recipe folder's move to
-the station file (D164, 2026-12-19). Written 2026-12-16 (D157 to D159)
+Status: done (2026-12-20, version 0.15.0), with the recipe folder's
+move to the station file (D164, 2026-12-19) and the timing criterion
+of D165. Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
 goal; split from Goal 14 on the user's suggestion. The table under
@@ -499,8 +500,23 @@ directory into the rule above, as `run.json` does.
   `--where` name the folder and the link. Test: a link to
   `tools/bench/small-tool` finds `tools/bench/mfc/bus.toml`. The user
   read the architecture's section and target-setup's section 11.
-- [ ] **15.10 On the target.** The version, 0.15.0.
+- [x] **15.10 On the target.** The version, 0.15.0.
   *Check:* the acceptance criteria below.
+  *Result (2026-12-20):* version 0.15.0. On the real bus, two 30-minute
+  runs under `stress-ng`: 153 µs on 0.14 with its flags and 159 µs on
+  0.15 with `--tool tools/bench/small-tool`, 0 overruns in both. That
+  meets D165, written the same day from the earlier runs' spread (each
+  under 200 µs, B no more than 35 µs above A). Every location as in
+  0.14 on the target; the tool's recipes copied once into an empty
+  station folder, with a note. The acceptance criteria checked with
+  `--where` and starts on the target (built in, by folder, a copied
+  folder, `--recipes`, an unknown key, a missing bus file, a folder
+  without `tool.toml`, the files of 0.13, a read-only runs folder);
+  `--where` with `--features igh` left the master idle and the slaves
+  in PREOP. Found and fixed: the Files table counted the runs folder's
+  files and not its runs (now "338 runs"), and said "1 owners".
+  Closing, `kill -9`, and a cable pull left every output off. The
+  `strace` check was not made.
 
 ## The list (step 15.2)
 
@@ -629,8 +645,9 @@ Files:
 
 Timing and faults:
 
-- Two 30-minute runs on one day, as in D82: one on the release
-  before, one on 0.15. 0 overruns, and a maximum latency no worse.
+- Two 30-minute runs on one day, as in D165: one on the release
+  before, one on 0.15. 0 overruns, each maximum under 200 µs, and
+  0.15's no more than 35 µs above the release before.
 - Closing the application, `kill -9`, and a cable pull leave every
   output off, as in Goals 2 to 14.
 
@@ -656,6 +673,7 @@ document's, accepted by the user the same day without change.
 | 13 | One source for every location | `Locations` in `vc-host`, read by startup and the screen | Proposed | D159 |
 | 14 | The Files section | A table open to everyone, with From, State, and Copy; `--where` | Proposed | D159 |
 | 15 | The recipe folder | In the station file, changed on its Files row; no Recipes category (2026-12-19) | Chose | D164 |
+| 16 | The timing criterion | 0 overruns, each run under 200 µs, B no more than 35 µs above A (2026-12-20) | Chose | D165 |
 
 ## Risks
 

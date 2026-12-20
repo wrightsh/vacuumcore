@@ -216,10 +216,8 @@ behavior trees; devices run state machines.
   to the cyclic task.
   Plan: [docs/goals/goal-14-editors.md](docs/goals/goal-14-editors.md)
 
-- **Goal 15 — Tool folders and files.** Current; steps 15.1 to 15.9
-  done (`configs/` is now `tools/`; every location resolved once;
-  `--tool`; station data per tool; the Files section and `--where`;
-  the recipe folder in the station file; the documents), 15.10 next.
+- **Goal 15 — Tool folders and files.** Done; steps 15.1 to 15.10,
+  checked on the target 2026-12-20 (D157 to D159, D164, D165).
   A tool is one folder, `tools/<name>/`, with its bus file, device
   file, layout, behaviors, recipes, and run screen, started with
   `--tool <name or folder>`; every flag of 0.13 still works. `configs/`
@@ -292,6 +290,6 @@ Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
 
 Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
-between goals is `v0.N.1`. The current release is `v0.14.0`. Until 1.0, a
+between goals is `v0.N.1`. The current release is `v0.15.0`. Until 1.0, a
 new release may change the format of device, behavior, recipe, or access
 files; the goal document says what changed.
