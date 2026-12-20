@@ -486,7 +486,8 @@ design is in `docs/goals/goal-15-tool-folders-and-files.md`.
   built-in tool, `--tool <folder>` one on disk. With none of `--tool`,
   `--config`, or `--devices`: on the simulator `vc-operator` runs
   `rie` and `vc-bench` the 0.13 bench; on the real bus both run
-  `/etc/vacuumcore/tool` when it is a folder, and otherwise start as
+  `/etc/vacuumcore/tool` when it is a folder (or a link to one, which
+  is followed), and otherwise start as
   0.13 does. Every 0.13 flag still works and comes first, file by
   file.
 - **Station data** (D158), what a station writes, is kept apart from

@@ -122,7 +122,10 @@ impl Locations {
             tool: self.tool.as_ref().map(|t| {
                 let from = match &t.folder.place {
                     ToolPlace::BuiltIn(_) => "built in".to_owned(),
-                    ToolPlace::Folder(dir) => dir.display().to_string(),
+                    ToolPlace::Folder(dir) => match &t.folder.link {
+                        Some(link) => format!("{} (by the link {})", dir.display(), link.display()),
+                        None => dir.display().to_string(),
+                    },
                 };
                 let from = match t.from {
                     Source::Flag(flag) => format!("{from}, {flag}"),

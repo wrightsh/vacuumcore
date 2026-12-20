@@ -361,10 +361,17 @@ bench's set-ups are folders under `tools/bench/`.
 - **The station's own tool.** With none of `--tool`, `--config`, or
   `--devices`, on the real bus both applications start the folder
   `/etc/vacuumcore/tool` if there is one, and otherwise start as 0.14
-  did. Make it a folder, not a link, holding `tool.toml` and what it
-  names. A `bus` or `devices` that `tool.toml` names outside the
-  folder (`../mfc/bus.toml`) is found from `/etc/vacuumcore/tool`
-  itself, so copy the file in and name it there, or name it by its
+  did. It may be a folder of its own or a link to one, such as a
+  set-up in the checkout, made from the checkout:
+
+  ```
+  sudo ln -s "$PWD/tools/bench/small-tool" /etc/vacuumcore/tool
+  ```
+
+  A link is followed, so a `bus` that `tool.toml` names outside the
+  folder (`../mfc/bus.toml`) is found beside the folder it points to;
+  the Files table and `--where` show that folder and the link. A copied
+  folder needs what it names outside itself copied too, or named by its
   full path. On the simulator, `vc-operator` with no flags runs the
   built-in demo, `rie`; `vc-bench` runs the bench bus as before.
 - **Where everything is.** `--where`, in either application, prints a

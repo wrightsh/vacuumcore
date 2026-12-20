@@ -32,6 +32,9 @@ pub enum ToolPlace {
 pub struct ToolFolder {
     pub def: ToolDef,
     pub place: ToolPlace,
+    /// The link it was opened by, when the folder named was a symbolic
+    /// link: `place` is then where the link points.
+    pub link: Option<PathBuf>,
 }
 
 /// One of a tool folder's files: what to call it in messages, and its
@@ -56,6 +59,7 @@ impl ToolFolder {
             return Ok(Self {
                 def: tool.def()?,
                 place: ToolPlace::BuiltIn(tool),
+                link: None,
             });
         }
         let dir = PathBuf::from(arg);
@@ -77,12 +81,22 @@ impl ToolFolder {
         let text = std::fs::read_to_string(&file)
             .with_context(|| format!("reading {}", file.display()))?;
         let def = vc_config::parse_tool(&file.display().to_string(), &text)?;
+        // Whole, so the Files table shows the whole path. A link is
+        // followed, so a path in tool.toml that leaves the folder
+        // (`../mfc/bus.toml`) is found from where the folder really is:
+        // `/etc/vacuumcore/tool` may be a link to a set-up in a checkout.
+        let whole = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let (place, link) = if dir.is_symlink() {
+            let real = std::fs::canonicalize(dir)
+                .with_context(|| format!("following the link {}", dir.display()))?;
+            (real, Some(whole))
+        } else {
+            (whole, None)
+        };
         Ok(Self {
             def,
-            // Whole, so the Files table shows the whole path.
-            place: ToolPlace::Folder(
-                std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf()),
-            ),
+            place: ToolPlace::Folder(place),
+            link,
         })
     }
 
@@ -289,6 +303,27 @@ mod tests {
         assert_eq!(t.json_files("behaviors").unwrap().len(), 1);
         assert_eq!(t.json_files("nothing").unwrap().len(), 0);
         assert!(t.file("layout.json").unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_folder_is_followed() {
+        // The target's tool as a link to a set-up whose bus is beside it.
+        let base = std::env::temp_dir().join(format!("vc-tool-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("etc")).unwrap();
+        let link = base.join("etc/tool");
+        std::os::unix::fs::symlink(repo("tools/bench/small-tool"), &link).unwrap();
+        let t = ToolFolder::open(&link).unwrap();
+        assert_eq!(t.def.name, "bench-small-tool");
+        let real = std::fs::canonicalize(repo("tools/bench")).unwrap();
+        assert_eq!(t.path(&t.def.bus), real.join("mfc/bus.toml"));
+        assert!(t.file(&t.def.bus).unwrap().is_some());
+        assert_eq!(t.link.as_deref(), Some(link.as_path()));
+        // A folder that is not a link has none.
+        let plain = ToolFolder::open(&repo("tools/bench/small-tool")).unwrap();
+        assert_eq!(plain.link, None);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

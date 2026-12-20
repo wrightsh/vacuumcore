@@ -491,6 +491,13 @@ directory into the rule above, as `run.json` does.
   what did not move, `station.json`, the files of earlier versions on
   a development machine); the simulator's places in sections 8 to 10
   per tool; the `--tool` form beside the two bench command blocks.
+  Found while writing section 11, and fixed in this step: a tool folder
+  named by a symbolic link (`/etc/vacuumcore/tool` pointing at a
+  set-up) is followed when opened (`ToolFolder::open`, its `link`
+  kept), so `bus = "../mfc/bus.toml"` is found beside the set-up and
+  not under `/etc/vacuumcore/`; the header of the Files table and
+  `--where` name the folder and the link. Test: a link to
+  `tools/bench/small-tool` finds `tools/bench/mfc/bus.toml`.
 - [ ] **15.10 On the target.** The version, 0.15.0.
   *Check:* the acceptance criteria below.
 
