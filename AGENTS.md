@@ -372,14 +372,49 @@ Decisions D143 to D149 hold the reasons; the design is in
   0.12 reader ignores; a change an older reader would misread raises
   the run file's format, as for process data.
 
+## Tool folders
+
+Decisions D157 to D159 and D164 hold the reasons; the design is in
+`docs/goals/goal-15-tool-folders-and-files.md`.
+
+- A tool is a folder under `tools/` with a `tool.toml`. A new tool, or
+  a new bench set-up, is a new folder: never a loose file, and never a
+  new flag. A set-up that shares another's bus names it in `tool.toml`
+  (`bus = "../bus.toml"`) rather than copying it.
+- A file added under a built-in tool (`tools/rie/`,
+  `tools/test-two-systems/`) is added to `BUILT_IN_FILES` in
+  `vc-config/src/tool.rs`; a test fails until it is.
+- Every place a file is read or written comes from `Locations` in
+  `vc-host`. Do not work a path out of the arguments, a home
+  directory, or a tool folder anywhere else: the Files table and
+  `--where` show `Locations`, so a path made elsewhere is used but not
+  shown. A new file the applications use is a new location, with its
+  row in the Files table.
+- What ships (the tool folder) is never written. What a station writes
+  goes to its station data: per tool on the simulator, the 0.13 places
+  on the real bus. Nothing is moved, copied, or read from another
+  tool's or another version's place without the user doing it; files
+  left from 0.13 are named, not read.
+- Every 0.13 flag keeps working and comes before the tool folder, file
+  by file. A station started with its 0.13 command line starts the
+  same.
+
 ## Layout
 
 ```
-apps/        binaries
+apps/        binaries: vc-operator, vc-bench
 crates/      libraries
-catalog/     terminal type descriptions (data)
-tools/       a folder per tool: tool.toml, bus, device, layout,
-             behavior, recipe, and run screen files (D157)
+catalog/     terminal type descriptions (data), shared by every tool
+themes/      theme files, shared
+tools/       a folder per tool (D157):
+  rie/                the demo tool, built in: tool.toml, bus.toml,
+                      devices.toml, layout.json, run.json,
+                      behaviors/, recipes/
+  test-two-systems/   a test fixture, built in, on rie's bus
+  bench/              the bench: bus.toml, devices.toml, the
+                      bus-*.toml variants, and a folder per set-up
+                      (gauge, turbo, interlocks, mfc, rf, apc,
+                      small-tool)
 xtask/       CI and developer tasks
 docs/        architecture, goals, setup, decisions; examples/
 ```

@@ -1,6 +1,6 @@
 # Architecture
 
-This describes VacuumCore as built through Goal 13, where it is heading, and
+This describes VacuumCore as built through Goal 15, where it is heading, and
 the structural rules that hold from Goal 1 onward. Each part is marked with
 the goal that brought it; the parts of later goals are marked as planned.
 
@@ -466,6 +466,59 @@ on screen (D151 to D156, D160 to D163); the design is in
   `#93918c`.
 - The cyclic task is not changed.
 
+## Tool folders and locations (Goal 15)
+
+A tool is one folder, and every file the applications read or write is
+worked out once, at startup, and shown (D157 to D159, D164); the
+design is in `docs/goals/goal-15-tool-folders-and-files.md`.
+
+- **The tool folder** (D157), `tools/<name>/`, is what ships:
+  `tool.toml` (its `name`, `title`, and optionally `bus`, `devices`,
+  and extra `catalog` folders, relative to it), the bus and device
+  files, `layout.json`, `run.json`, `behaviors/`, and `recipes/`. All
+  but `tool.toml` and the bus and device files may be missing. `vc-config`
+  parses `tool.toml` (`tool.rs`) and holds the built-in tools, `rie`
+  (the demo) and `test-two-systems`, compiled in for the simulator; a
+  test fails when a file under one of them is not in the list.
+  `tool.toml` is the folder's; `behaviors/tool.json` is the behaviors
+  of the tool as an owner.
+- **Choosing it** (`vc-host`'s `tool.rs`): `--tool <name>` is a
+  built-in tool, `--tool <folder>` one on disk. With none of `--tool`,
+  `--config`, or `--devices`: on the simulator `vc-operator` runs
+  `rie` and `vc-bench` the 0.13 bench; on the real bus both run
+  `/etc/vacuumcore/tool` when it is a folder (or a link to one, which
+  is followed), and otherwise start as
+  0.13 does. Every 0.13 flag still works and comes first, file by
+  file.
+- **Station data** (D158), what a station writes, is kept apart from
+  the tool folder. A station's file for a behavior owner is used in
+  place of the folder's; the run screen and the layout are the
+  folder's until one is saved; recipes are copied into an empty
+  recipe folder at the first start. On the simulator each tool has its
+  own, under `tools/<name>/` in the per-user config and data
+  directories; on the real bus a station is one tool and nothing moved
+  from 0.13. Users and access are the station's, for every tool. A
+  start from flags alone keeps the 0.13 places. Files 0.13 left on the
+  simulator are named, never moved or read.
+- **The station file** (D164), `station.json` beside the behaviors
+  directory, holds the recipe folder a station chose.
+- **`Locations`** (`locations.rs`, D159) is every location resolved
+  once from the arguments, the tool folder, and the station file: for
+  each, where it is (a path, a built-in file, or nothing) and why (a
+  flag by name, the tool folder, built in, the station, a setting, the
+  default). Startup, the gateway, and the screens take paths from it,
+  never working one out of the arguments themselves, so what is shown
+  is what is used. The recipe folder is the one location changed while
+  the application runs (`Locations::choose_recipes`).
+- **The Files table** (`vc-host`'s `files.rs`): a row per location,
+  with its state read from disk (missing, saved, the number of files,
+  writable or read-only, the free space for process data, the behavior
+  owners that differ from the tool folder's). The operator's Files
+  section of Settings draws it, read off the UI thread, with Copy for
+  each path and Change… on the Recipes row at Admin; `--where`, in
+  both applications, prints it and exits before any bus is opened.
+- Nothing here reaches the cyclic task or changes what a file holds.
+
 ## Workspace
 
 ```
@@ -477,6 +530,7 @@ crates/
   vc-igh-sys/      raw FFI to libethercat (ecrt.h)            (Goal 1)
   vc-ethercat/     safe wrapper, terminal definitions, domain (Goal 1)
   vc-host/         startup shared by the applications         (Goal 4)
+                   + tool folders, locations, the Files table (Goal 15)
   vc-panel/        the raw I/O and device panel               (Goal 4)
   vc-config/       terminal catalogue, bus file, resolved bus (Goal 2)
   vc-io/           process image, I/O backend trait, sim      (Goal 1)

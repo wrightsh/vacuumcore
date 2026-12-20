@@ -1,6 +1,6 @@
 # Goal 15 — Tool folders and files
 
-Status: current; 15.1 to 15.8 done, and the recipe folder's move to
+Status: current; 15.1 to 15.9 done, and the recipe folder's move to
 the station file (D164, 2026-12-19). Written 2026-12-16 (D157 to D159)
 from the user's description and one round of
 options in conversation the same day, as part of what was then one
@@ -474,10 +474,31 @@ directory into the rule above, as `run.json` does.
   file stopping startup; by label, an admin changing the folder on its
   row with the Recipe tab following, the button greyed for a viewer
   and under `--recipes`.
-- [ ] **15.9 Documents:** architecture; AGENTS.md (a section "Tool
+- [x] **15.9 Documents:** architecture; AGENTS.md (a section "Tool
   folders", and the tree under "Layout"); the README's first run;
   `docs/target-setup.md` (the tool folder, `--where`, what did not
   move).
+  *Done (2026-12-20):* `docs/architecture.md`, a section "Tool
+  folders and locations (Goal 15)" and `vc-host`'s line in the
+  workspace tree. `AGENTS.md`, a section "Tool folders" (a new tool or
+  set-up is a folder; a file in a built-in tool goes in
+  `BUILT_IN_FILES`; every path from `Locations`; the tool folder never
+  written; 0.13 flags first) and the tree under "Layout" with each
+  folder of `tools/`. The README's first run, a step 5: the operator
+  on the demo, `--tool` by name and by folder, where a tool's saved
+  files go, and `--where`. `docs/target-setup.md`: a section 11, "Tool
+  folders" (`--tool` on the target, `/etc/vacuumcore/tool`, `--where`,
+  what did not move, `station.json`, the files of earlier versions on
+  a development machine); the simulator's places in sections 8 to 10
+  per tool; the `--tool` form beside the two bench command blocks.
+  Found while writing section 11, and fixed in this step: a tool folder
+  named by a symbolic link (`/etc/vacuumcore/tool` pointing at a
+  set-up) is followed when opened (`ToolFolder::open`, its `link`
+  kept), so `bus = "../mfc/bus.toml"` is found beside the set-up and
+  not under `/etc/vacuumcore/`; the header of the Files table and
+  `--where` name the folder and the link. Test: a link to
+  `tools/bench/small-tool` finds `tools/bench/mfc/bus.toml`. The user
+  read the architecture's section and target-setup's section 11.
 - [ ] **15.10 On the target.** The version, 0.15.0.
   *Check:* the acceptance criteria below.
 

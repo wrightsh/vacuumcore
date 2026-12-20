@@ -6,7 +6,7 @@ they do and records what was measured.
 
 `configs/` became `tools/` in 0.15.0 (D157). The results below name
 each file as it was when they were taken; the command blocks give the
-new places. Old and new names are in the table "The list (step 15.2)"
+new places, with the `--tool` form of section 11 beside them. Old and new names are in the table "The list (step 15.2)"
 of [goal 15](goals/goal-15-tool-folders-and-files.md).
 
 ## Bench machine
@@ -227,8 +227,9 @@ A system behavior with a log shape records a file per run (Goal 12,
 D131). On the real bus the runs directory is
 `/var/lib/vacuumcore/runs`, under the station account's data directory
 (0700), which VacuumCore makes on first use; `--runs-dir <dir>` names
-another. With the simulator it is `runs` in the per-user data
-directory. The program prints where it writes at startup:
+another. With the simulator it is `tools/<tool>/runs` in the per-user
+data directory, one for each tool (Goal 15; 0.13 used `runs` there for
+every tool). The program prints where it writes at startup:
 
 ```
 process data: /var/lib/vacuumcore/runs
@@ -268,8 +269,9 @@ process data: /var/lib/vacuumcore/runs
 A system's settings (Goal 13, D141) are declared in its behavior file
 and valued in `settings.json`, beside the behaviors directory: on the
 real bus `/var/lib/vacuumcore/settings.json`, beside
-`/var/lib/vacuumcore/behaviors`; with the simulator in the per-user
-config directory, or beside `--behaviors <dir>` when one is named.
+`/var/lib/vacuumcore/behaviors`; with the simulator in
+`tools/<tool>/` in the per-user config directory (Goal 15), or beside
+`--behaviors <dir>` when one is named.
 
 - **The file need not exist.** A system reads each setting's default
   until an Engineer saves a value in the Settings window, "System
@@ -303,9 +305,10 @@ cargo run --release -p vc-gateway --example record_checks -- <runs dir> 20
 
 The Manual tab's drawing (Goal 14, D155) is `layout.json`, beside the
 behaviors directory: on the real bus `/var/lib/vacuumcore/layout.json`,
-beside `/var/lib/vacuumcore/behaviors`; with the simulator in the
-per-user config directory, or beside `--behaviors <dir>` when one is
-named. `vc-operator --layout <file>` names another; `vc-bench` has no
+beside `/var/lib/vacuumcore/behaviors`; with the simulator in
+`tools/<tool>/` in the per-user config directory (Goal 15), or beside
+`--behaviors <dir>` when one is named. `vc-operator --layout <file>`
+names another; `vc-bench` has no
 Manual canvas and reads none.
 
 - **The file need not exist.** The demo tool draws its own layout until
@@ -333,6 +336,77 @@ Manual canvas and reads none.
   copy it only to a tool with the same systems and device names. A
   device the other tool lacks is ignored with a warning; a system it
   lacks stops startup.
+
+## 11. Tool folders
+
+From 0.15.0 a tool is a folder with a `tool.toml` (Goal 15, D157): its
+bus and device files, and optionally its layout, run screen,
+behaviors, and recipes. The repository's are under `tools/`; the
+bench's set-ups are folders under `tools/bench/`.
+
+- **Starting one.** `--tool <folder>` in place of `--config` and
+  `--devices`. The bench as a small tool:
+
+  ```
+  cargo run --release -p vc-operator --features igh -- --backend igh --rt \
+      --rt-cpu 2 --tool tools/bench/small-tool
+  ```
+
+  This is the same bus and devices as the `--config
+  tools/bench/mfc/bus.toml --devices tools/bench/small-tool/devices.toml`
+  of 0.14, and the folder's behaviors, recipes, and run screen as well,
+  where the station has saved none of its own. Every flag of 0.14 still
+  works and comes before the folder, file by file, so a command line
+  from 0.14 starts the same.
+- **The station's own tool.** With none of `--tool`, `--config`, or
+  `--devices`, on the real bus both applications start the folder
+  `/etc/vacuumcore/tool` if there is one, and otherwise start as 0.14
+  did. It may be a folder of its own or a link to one, such as a
+  set-up in the checkout, made from the checkout:
+
+  ```
+  sudo ln -s "$PWD/tools/bench/small-tool" /etc/vacuumcore/tool
+  ```
+
+  A link is followed, so a `bus` that `tool.toml` names outside the
+  folder (`../mfc/bus.toml`) is found beside the folder it points to;
+  the Files table and `--where` show that folder and the link. A copied
+  folder needs what it names outside itself copied too, or named by its
+  full path. On the simulator, `vc-operator` with no flags runs the
+  built-in demo, `rie`; `vc-bench` runs the bench bus as before.
+- **Where everything is.** `--where`, in either application, prints a
+  table of every file and folder it would read or write, why each is
+  there (a flag by name, the tool folder, built in, the station, the
+  station file, the default), and its state (missing, saved, the
+  number of files, writable or read-only, the free space for process
+  data), then exits without opening the bus. It needs no `igh`
+  feature, so a development machine can show what the target would
+  use:
+
+  ```
+  cargo run --release -p vc-operator -- --backend igh \
+      --tool tools/bench/small-tool --where
+  ```
+
+  The operator shows the same table in Settings → Files, with Copy for
+  each path.
+- **What did not move on the target.** A station on the real bus is one
+  tool, so its data stays where 0.14 had it: behaviors, recipes,
+  `run.json`, `layout.json`, and `settings.json` under
+  `/var/lib/vacuumcore/`, runs in `/var/lib/vacuumcore/runs`, the
+  command log in `/var/log/vacuumcore/`, users in
+  `/var/lib/vacuumcore/users.toml`, and `/etc/vacuumcore/access.toml`.
+  The tool folder is read, never written. The one new file is
+  `station.json`, beside the behaviors directory, which holds the
+  recipe folder chosen on the Recipes row of Settings → Files (D164);
+  a folder chosen in 0.14, kept in the operator's `operator.json`, is
+  named at startup and not used, so choose it again there.
+- **On a development machine,** what each tool saves is kept apart,
+  under `tools/<name>/` in the per-user config and data directories.
+  Files an earlier version saved directly in those directories are
+  named at startup and in the Files table (as "0.13", the release whose
+  places they are), and never read or moved: copy them into the tool's
+  own folder to use them.
 
 ## Measurements
 
@@ -878,6 +952,9 @@ cargo run --release -p vc-operator --features igh -- --backend igh --rt \
     --rt-cpu 2 --config tools/bench/mfc/bus.toml \
     --devices tools/bench/small-tool/devices.toml
 ```
+
+From 0.15.0, `--tool tools/bench/small-tool` in place of `--config` and
+`--devices` names the same two files (section 11).
 
 | Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns | Bus losses |
 |---|---|---|---|---|---|---|
@@ -1653,6 +1730,9 @@ needs `di.ch8`, played by `relay.ch4`):
 vc-operator --backend igh --rt --rt-cpu 5 --config tools/bench/apc/bus.toml \
     --devices <a copy of tools/bench/apc/devices.toml, interlock uncommented>
 ```
+
+From 0.15.0, `--tool tools/bench/apc --devices <the copy>`: the flag
+comes before the folder's device file (section 11).
 
 Results, 2026-12-11, branch `goal-11/throttle-valve-bench` on main at
 `12bc2d7`, the bench check above: passed in 8.9 s. Every step reported
