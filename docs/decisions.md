@@ -2758,7 +2758,8 @@ also states that work's cost per cycle, as 12.14 did for a logged row
 (about 0.3 µs). Not chosen: a pair of hour-long runs, which halves the
 number of runs a day and does not change the spread of a single worst
 cycle much; the mean or a percentile instead of the maximum, which the
-timing line does not print and which is not what an overrun depends on.
+timing line does not print and which is not what an overrun depends on. Accepted by the
+user the same day.
 
 ## Open
 

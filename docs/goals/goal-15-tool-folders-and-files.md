@@ -673,7 +673,7 @@ document's, accepted by the user the same day without change.
 | 13 | One source for every location | `Locations` in `vc-host`, read by startup and the screen | Proposed | D159 |
 | 14 | The Files section | A table open to everyone, with From, State, and Copy; `--where` | Proposed | D159 |
 | 15 | The recipe folder | In the station file, changed on its Files row; no Recipes category (2026-12-19) | Chose | D164 |
-| 16 | The timing criterion | 0 overruns, each run under 200 µs, B no more than 35 µs above A (2026-12-20) | Proposed | D165 |
+| 16 | The timing criterion | 0 overruns, each run under 200 µs, B no more than 35 µs above A (2026-12-20) | Chose | D165 |
 
 ## Risks
 
