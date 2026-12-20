@@ -103,6 +103,31 @@ was first done on Debian 12 (bookworm); the script works on both.
    export WINIT_X11_SCALE_FACTOR=2
    ```
 
+5. Run the operator application on the simulator. With no flags it
+   runs the demo tool, an RIE, from `tools/rie/`:
+
+   ```bash
+   cargo run --release -p vc-operator
+   ```
+
+   A tool is a folder under `tools/`, started with `--tool` and its name
+   (a built-in tool) or its folder:
+
+   ```bash
+   cargo run --release -p vc-operator -- --tool test-two-systems
+   cargo run --release -p vc-operator -- --tool tools/bench/small-tool
+   ```
+
+   What you save (behaviors, recipes, the run screen, the layout,
+   settings) and what is recorded (runs and the command log) are kept
+   for each tool in your config and data directories; the tool folder
+   itself is never written. To see where every file is and why, open
+   Settings → Files, or print the same table without starting the tool:
+
+   ```bash
+   cargo run --release -p vc-operator -- --where
+   ```
+
 ### Bench target
 
 Do the development steps first, then:
