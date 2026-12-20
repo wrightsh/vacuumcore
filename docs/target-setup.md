@@ -1985,6 +1985,48 @@ Closing the application, `pkill -9 -x vc-operator`, and pulling the
 EtherCAT cable, each during a run: every output went off, checked by
 the operator.
 
+### Tool folders on the target (Goal 15 step 15.10)
+
+2026-12-20, the same machine. Run A on the tag `v0.14.0` (`45fbbbe`),
+with the command line of 14.12; run B on branch `goal-15/target` at
+`47a086f`, version 0.15.0, with the bench as a tool folder:
+
+```
+target/release/vc-operator --backend igh --rt --rt-cpu 5 \
+  --tool tools/bench/small-tool --config target/bench-mfc-no-tc.toml
+```
+
+`--config` comes after `--tool` and takes the bus file's place, as every
+0.14 flag does. Both on the isolated core 5, `do.ch3` on.
+
+Timing (D165): two runs on the same day, `stress-ng --cpu 5 --io 1 --vm 1
+--timeout 1800` beside each, `recipe` on `flow_steps` repeating.
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| A: 0.14, the 0.14 flags | 5, isolated | 184 691 | 9881 / 10000 / 10122 | 153 µs | 0 |
+| B: 0.15, `--tool tools/bench/small-tool` | 5, isolated | 198 506 | 9845 / 10000 / 10112 | 159 µs | 0 |
+
+- Against D165: 0 overruns in both, both under 200 µs, and run B 6 µs
+  above run A, within 35 µs. Under D82 as written it would not have
+  been met. D165 was written from this machine's earlier runs after
+  these two.
+- The tool folder is read once at startup; nothing of Goal 15 runs on
+  the cyclic core.
+- Both runs used the target's places of 0.13: `/etc/vacuumcore/access.toml`,
+  `/var/lib/vacuumcore/runs`, and `/var/log/vacuumcore`, printed at
+  startup. Run B's first start had no recipe in
+  `/var/lib/vacuumcore/recipes` (run A took `--recipes
+  configs/bench-recipes`), so it copied the tool's `flow_steps` there
+  with a note; later starts did not.
+
+Closing the application, `pkill -9 -x vc-operator`, and pulling the
+EtherCAT cable, each during a run on 0.15: every output went off,
+checked by the operator. The `strace` check of every path opened was
+not made (`strace` is not installed on the target); the paths were
+checked against `--where` and the Files table by the tests and at the
+screen.
+
 ### Owed: the throttle valve on a real MKS 153E
 
 When a 153E is on the bench, before anything is driven (D124, Goal 11

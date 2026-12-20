@@ -1116,7 +1116,8 @@ and one with a behavior repeating on the bench and the Behaviors tab
 visible. The criterion is 0 overruns and a maximum latency with the
 behavior no worse than without. The 200 µs figure stays not met from
 Goals 4 and 6 and stays on Goal 4's follow-up list. The user has also
-tried other BIOS settings on the target, without much gain.
+tried other BIOS settings on the target, without much gain. Replaced by D165
+(2026-12-20), which allows the spread between two runs.
 
 **D83 (2026-11-28) — The demo chamber starts at atmosphere.** With the
 vessel of D80 built (step 7.7), the demo tool's chamber gauge is no longer
@@ -2726,6 +2727,38 @@ was not before. Not chosen: removing the choice and leaving
 `--recipes` alone, which would put a station's recipe folder on a
 command line; keeping it per tool in `operator.json`, which `vc-bench`
 does not read.
+
+**D165 (2026-12-20) — The timing criterion allows the spread between two
+runs (Goal 15).** D82 asked that run B's maximum latency be no worse
+than run A's. Since Goal 7 the runs have been made the same way: the
+cyclic core on the isolated core 5, `stress-ng --cpu 5 --io 1 --vm 1
+--timeout 1800` beside it, about 30 minutes each. From Goal 7 to Goal 15
+there are 19 such runs. Their maximum latencies lie between 133 and 185
+µs, with a mean of 152 µs and a standard deviation of 15 µs. In nine
+same-day pairs, run B minus run A ranged from −27 to +30 µs (standard
+deviation 18 µs). Each run's maximum is one sample of its single worst
+cycle, so it moves that much between runs even when nothing differs:
+Goal 8's two runs with no trip peaked at 150 and 143 µs, and `flow_steps`
+alone peaked at 185 µs in 13.15 and at 138 µs in 14.12. Four times
+(7.12, 12.14, 14.12, 15.10) the criterion was not met by 6 to 30 µs and
+was accepted as that spread. The criterion is now:
+
+- 0 overruns in both runs;
+- each run's maximum latency under 200 µs, D49's figure, which is about
+  the mean plus three standard deviations and which no run on core 5 has
+  reached;
+- run B's maximum no more than 35 µs above run A's, about two standard
+  deviations of the difference between two runs.
+
+A run B more than 35 µs above run A is run again with run A, on the same
+day; the step passes if the second pair meets the criterion. All nine
+pairs from Goal 7 to Goal 15 meet it. Pairs of 30-minute runs cannot see a
+cost smaller than about 35 µs. A step that adds work to the cyclic core
+also states that work's cost per cycle, as 12.14 did for a logged row
+(about 0.3 µs). Not chosen: a pair of hour-long runs, which halves the
+number of runs a day and does not change the spread of a single worst
+cycle much; the mean or a percentile instead of the maximum, which the
+timing line does not print and which is not what an overrun depends on.
 
 ## Open
 
