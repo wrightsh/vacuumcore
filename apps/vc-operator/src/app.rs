@@ -76,15 +76,6 @@ pub struct Host {
     pub cycle_rate_hz: f64,
     /// The password file people log in against.
     pub users: Arc<Users>,
-    /// The recipe folder was given with `--recipes`, which comes before
-    /// the setting.
-    pub recipes_flag: bool,
-    /// The recipe folder when neither `--recipes` nor the setting names
-    /// one.
-    pub default_recipes: Option<PathBuf>,
-    /// The tool's name, which keeps its recipe folder setting apart
-    /// (D158); `None` for a start with no tool.
-    pub tool_key: Option<String>,
     /// Every location, for the Files section (D159).
     pub locations: Option<vc_host::Locations>,
     pub backend: vc_host::Backend,
@@ -96,7 +87,6 @@ pub enum SettingsCategory {
     Login,
     Appearance,
     ManualCanvas,
-    Recipes,
     /// Each system's settings (Goal 13).
     System,
     /// Where every file and folder is (Goal 15, D159).
@@ -104,11 +94,10 @@ pub enum SettingsCategory {
 }
 
 impl SettingsCategory {
-    pub const ALL: [SettingsCategory; 6] = [
+    pub const ALL: [SettingsCategory; 5] = [
         SettingsCategory::Login,
         SettingsCategory::Appearance,
         SettingsCategory::ManualCanvas,
-        SettingsCategory::Recipes,
         SettingsCategory::System,
         SettingsCategory::Files,
     ];
@@ -118,7 +107,6 @@ impl SettingsCategory {
             SettingsCategory::Login => "Login",
             SettingsCategory::Appearance => "Appearance",
             SettingsCategory::ManualCanvas => "Manual canvas",
-            SettingsCategory::Recipes => "Recipes",
             SettingsCategory::System => "System settings",
             SettingsCategory::Files => "Files",
         }
@@ -151,7 +139,7 @@ impl PasswordForm {
 /// What an open file dialog was opened for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum DialogPurpose {
-    /// The recipe folder, in Settings.
+    /// The recipe folder, in the Files section of Settings.
     RecipeFolder,
     Import,
     Export {
@@ -208,15 +196,11 @@ pub struct OperatorApp {
     pub mfc_reading: MfcReading,
     /// Whether the Manual canvas leaves out device names; saved too.
     pub hide_device_names: bool,
-    /// The recipe folder chosen in Settings; `None` for the default.
-    recipes_dir: Option<PathBuf>,
-    /// The tool's name, for its recipe folder setting.
-    tool_key: Option<String>,
     /// The Files section of Settings (D159).
     pub files: crate::files::Files,
-    recipes_flag: bool,
-    default_recipes: Option<PathBuf>,
-    /// The Recipes settings' folder field, and what the last change did.
+    /// The recipe folder's controls are open, under the Files header.
+    recipe_folder_open: bool,
+    /// Their folder field, and what the last change did.
     recipe_folder_text: String,
     recipe_folder_message: Option<(String, bool)>,
     notice: Option<String>,
@@ -255,9 +239,6 @@ impl OperatorApp {
             backend_label,
             cycle_rate_hz,
             users,
-            recipes_flag,
-            default_recipes,
-            tool_key,
             locations,
             backend,
         } = host;
@@ -301,12 +282,7 @@ impl OperatorApp {
             pressure: saved.pressure,
             mfc_reading: saved.mfc_reading,
             hide_device_names: saved.hide_device_names,
-            recipes_dir: saved
-                .recipes_dir_for(tool_key.as_deref())
-                .map(Path::to_path_buf),
-            tool_key,
-            recipes_flag,
-            default_recipes,
+            recipe_folder_open: false,
             recipe_folder_text: String::new(),
             recipe_folder_message: None,
             notice,
@@ -412,13 +388,13 @@ impl OperatorApp {
         let Some(path) = &self.settings_path else {
             return;
         };
-        // Read first, so another tool's recipe folder is kept.
+        // Read first, so what an earlier version kept here and this one
+        // only names (a recipe folder) is written back as it was.
         let mut settings = Settings::load(path);
         settings.theme = Some(self.themes.current_id().to_owned());
         settings.pressure = self.pressure;
         settings.mfc_reading = self.mfc_reading;
         settings.hide_device_names = self.hide_device_names;
-        settings.set_recipes_dir(self.tool_key.as_deref(), self.recipes_dir.clone());
         if let Err(e) = settings.save(path) {
             self.notice = Some(format!("could not save the settings: {e}"));
         }
@@ -1276,14 +1252,13 @@ impl OperatorApp {
                             SettingsCategory::Login => self.login_settings(ui),
                             SettingsCategory::Appearance => self.appearance_settings(ui),
                             SettingsCategory::ManualCanvas => self.canvas_settings(ui),
-                            SettingsCategory::Recipes => self.recipe_settings(ui),
                             SettingsCategory::System => self.system_settings.show(
                                 ui,
                                 &mut self.gateway,
                                 &self.session,
                                 &theme,
                             ),
-                            SettingsCategory::Files => self.files.show(ui, &theme),
+                            SettingsCategory::Files => self.files_settings(ui, &theme),
                         }
                     });
                 });
@@ -1522,21 +1497,12 @@ impl OperatorApp {
         }
     }
 
-    /// The folder the recipes are read from and saved to (Goal 9). Admin
-    /// changes it; it is read at once and kept for the next start.
-    fn recipe_settings(&mut self, ui: &mut Ui) {
-        let theme = self.themes.theme().clone();
-        ui.label(RichText::new("Recipe folder").strong());
-        let current = self.gateway.recipes().map(|r| r.dir().to_path_buf());
-        match &current {
-            Some(dir) => {
-                ui.label(dir.display().to_string());
-            }
-            None => {
-                ui.label("No recipe folder is open.");
-            }
+    /// The Files section (D159). Change… on its Recipes row opens the
+    /// recipe folder's controls under the header.
+    fn files_settings(&mut self, ui: &mut Ui, theme: &vc_theme::Theme) {
+        if !self.files.header(ui, theme) {
+            return;
         }
-        ui.weak("Each recipe is a file there, named after the recipe: oxide_etch.json.");
         if let Some((text, problem)) = &self.recipe_folder_message {
             let color = if *problem {
                 theme.color.error.text
@@ -1545,65 +1511,101 @@ impl OperatorApp {
             };
             ui.colored_label(color, text);
         }
-        ui.separator();
-        if self.recipes_flag {
-            ui.label("Set by --recipes for this run.");
-            return;
+        let change = self.recipe_folder_change();
+        if change.is_err() {
+            self.recipe_folder_open = false;
         }
-        if self.session.level() < vc_api::Level::Admin {
-            ui.label("Log in as admin to change the folder.");
-            return;
+        if self.recipe_folder_open {
+            self.recipe_folder_controls(ui);
         }
-        if self.recipe_folder_text.is_empty()
-            && let Some(dir) = &current
+        if self.files.table(ui, theme, &change) {
+            self.recipe_folder_open = true;
+            self.recipe_folder_message = None;
+            self.recipe_folder_text = self
+                .gateway
+                .recipes()
+                .map(|r| r.dir().display().to_string())
+                .unwrap_or_default();
+        }
+    }
+
+    /// Whether the recipe folder can be changed now, or why not: Admin
+    /// changes it, and `--recipes` comes first for its run.
+    fn recipe_folder_change(&self) -> Result<(), String> {
+        if self
+            .files
+            .locations()
+            .is_some_and(vc_host::Locations::recipes_by_flag)
         {
-            self.recipe_folder_text = dir.display().to_string();
+            Err("Set by --recipes for this run.".to_owned())
+        } else if self.session.level() < vc_api::Level::Admin {
+            Err("Log in as admin to change the folder.".to_owned())
+        } else {
+            Ok(())
         }
-        let label = ui.label("Folder");
-        ui.add(TextEdit::singleline(&mut self.recipe_folder_text).desired_width(f32::INFINITY))
-            .labelled_by(label.id);
+    }
+
+    /// The folder the recipes are read from and saved to (Goal 9). It
+    /// is read at once and kept in the station file, for every
+    /// application that runs the tool (D158).
+    fn recipe_folder_controls(&mut self, ui: &mut Ui) {
+        let current = self.gateway.recipes().map(|r| r.dir().to_path_buf());
         let mut apply = None;
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Browse…").clicked() {
-                self.open_dialog(DialogPurpose::RecipeFolder);
-            }
-            let text = self.recipe_folder_text.trim();
-            let typed = (!text.is_empty()).then(|| PathBuf::from(text));
-            let same = typed.is_some() && typed == current;
-            if ui
-                .add_enabled(typed.is_some() && !same, Button::new("Use this folder"))
-                .clicked()
-            {
-                apply = Some(typed);
-            }
-            if let Some(default) = &self.default_recipes {
-                let is_default = self.recipes_dir.is_none();
+        ui.group(|ui| {
+            ui.label(RichText::new("Recipe folder").strong());
+            ui.weak("Each recipe is a file there, named after the recipe: oxide_etch.json.");
+            let label = ui.label("Folder");
+            ui.add(TextEdit::singleline(&mut self.recipe_folder_text).desired_width(f32::INFINITY))
+                .labelled_by(label.id);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Browse…").clicked() {
+                    self.open_dialog(DialogPurpose::RecipeFolder);
+                }
+                let text = self.recipe_folder_text.trim();
+                let typed = (!text.is_empty()).then(|| PathBuf::from(text));
+                let same = typed.is_some() && typed == current;
                 if ui
-                    .add_enabled(!is_default, Button::new("Use the default"))
-                    .on_hover_text(default.display().to_string())
+                    .add_enabled(typed.is_some() && !same, Button::new("Use this folder"))
                     .clicked()
                 {
-                    apply = Some(None);
+                    apply = Some(typed);
                 }
-            }
+                if let Some(locations) = self.files.locations() {
+                    let is_default = locations.recipes_are_default();
+                    if ui
+                        .add_enabled(!is_default, Button::new("Use the default"))
+                        .on_hover_text(locations.recipes_default.display().to_string())
+                        .clicked()
+                    {
+                        apply = Some(None);
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    self.recipe_folder_open = false;
+                }
+            });
+            ui.weak(
+                "The folder is made when the first recipe is saved in it. The choice is \
+                 kept in the station file.",
+            );
         });
-        ui.weak("The folder is made when the first recipe is saved in it.");
         if let Some(dir) = apply {
             self.set_recipe_folder(dir);
         }
     }
 
-    /// Read the recipes from `dir` (`None`: the default) and keep it as
-    /// the setting. Refused while a recipe draft is open.
+    /// Read the recipes from `dir` (`None`: the default) and keep it in
+    /// the station file. Refused while a recipe draft is open.
     pub fn set_recipe_folder(&mut self, dir: Option<PathBuf>) {
         if self.recipes.editing() {
             self.recipe_folder_message =
                 Some(("Save or discard the recipe draft first.".to_owned(), true));
             return;
         }
-        let Some(path) = dir.clone().or_else(|| self.default_recipes.clone()) else {
+        let Some(default) = self.files.locations().map(|l| l.recipes_default.clone()) else {
             return;
         };
+        let path = dir.clone().unwrap_or(default);
         let Some(behaviors) = self.gateway.library().map(|l| l.behaviors().clone()) else {
             self.recipe_folder_message = Some(("Recipes cannot be read here.".to_owned(), true));
             return;
@@ -1613,18 +1615,20 @@ impl OperatorApp {
             self.recipe_folder_message = Some((text, true));
             return;
         }
+        if let Err(e) = self.files.choose_recipes(dir) {
+            self.recipe_folder_message = Some((format!("{e:#}"), true));
+            return;
+        }
         let library = vc_gateway::RecipeLibrary::load(&path, &behaviors);
         let count = library.recipes().len();
         self.gateway.set_recipes(library);
         self.recipes = Recipes::default();
-        self.files.set_recipes(dir.clone());
-        self.recipes_dir = dir;
+        self.recipe_folder_open = false;
         self.recipe_folder_text = path.display().to_string();
         self.recipe_folder_message = Some((
             format!("Reading recipes from {}: {count} found.", path.display()),
             false,
         ));
-        self.save_settings();
     }
 
     fn status_bar(&self, ui: &mut Ui) {
@@ -1835,9 +1839,6 @@ mod tests {
                 backend_label: "sim".into(),
                 cycle_rate_hz: RATE_HZ,
                 users: test_users(),
-                recipes_flag: false,
-                default_recipes: None,
-                tool_key: None,
                 locations: None,
                 backend: vc_host::Backend::Sim,
             },
@@ -2068,9 +2069,6 @@ mod tests {
                 backend_label: "sim".into(),
                 cycle_rate_hz: RATE_HZ,
                 users: test_users(),
-                recipes_flag: false,
-                default_recipes: None,
-                tool_key: None,
                 locations: None,
                 backend: vc_host::Backend::Sim,
             },
@@ -4138,7 +4136,6 @@ mod tests {
             "Login",
             "Appearance",
             "Manual canvas",
-            "Recipes",
             "System settings",
             "Files",
         ] {
@@ -4154,9 +4151,6 @@ mod tests {
         h.get_by_label("MFC on the canvas");
         h.get_by_label("Show device names");
         assert!(h.query_by_label("Reload themes").is_none());
-        open_settings_at(&mut h, SettingsCategory::Recipes);
-        h.get_by_label("Recipe folder");
-        h.get_by_label("Log in as admin to change the folder.");
     }
 
     /// The value field of the chamber's setting titled `title`.
@@ -6454,57 +6448,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn admin_moves_the_recipe_folder_in_settings_and_the_list_follows() {
-        let mut h = recipes_as(
-            Session::login(vc_api::Level::Admin),
-            "dark",
-            vc_config::DEMO_DEVICES,
-            &[("etch", ETCH)],
-        );
-        button(&h, "etch");
-        let other =
-            std::env::temp_dir().join(format!("vc-operator-other-recipes-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&other);
-        std::fs::create_dir_all(&other).unwrap();
-        std::fs::write(
-            other.join("descum.json"),
-            ETCH.replace("\"Etch\",", "\"Descum\","),
-        )
-        .unwrap();
-        open_settings_at(&mut h, SettingsCategory::Recipes);
-        let current = h
-            .state()
-            .gateway
-            .recipes()
-            .unwrap()
-            .dir()
-            .display()
-            .to_string();
-        h.get_by_label(&current);
-        let field = h.get_by_role_and_label(egui::Role::TextInput, "Folder");
-        field.focus();
-        steps(&mut h, 2);
-        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-        h.get_by_role_and_label(egui::Role::TextInput, "Folder")
-            .type_text(&other.display().to_string());
-        steps(&mut h, 2);
-        button(&h, "Use this folder").click();
-        steps(&mut h, 4);
-        h.get_by_label(&format!(
-            "Reading recipes from {}: 1 found.",
-            other.display()
-        ));
-        assert_eq!(h.state().gateway.recipes().unwrap().dir(), other.as_path());
-        assert_eq!(h.state().recipes_dir.as_deref(), Some(other.as_path()));
-        button(&h, "descum");
-        assert!(
-            h.query_by_role_and_label(egui::Role::Button, "etch")
-                .is_none()
-        );
-        let _ = std::fs::remove_dir_all(&other);
-    }
-
     // The Behaviors tab and the demo's recipes (Goal 9 step 9.8).
 
     /// The demo's `process` with short times, for a test that runs it.
@@ -8352,6 +8295,17 @@ mod tests {
     /// The bench app with the Files section of `list` started on a
     /// station whose per-user folders are under `base`, as a viewer.
     fn files_app(base: &Path, list: &[&str]) -> Harness<'static, OperatorApp> {
+        let mut app = app(None, None);
+        app.files = files_of(base, list);
+        app.log_in(Session::nobody());
+        let mut h = harness(app);
+        open_settings_at(&mut h, SettingsCategory::Files);
+        settle(&mut h, |app| !app.files.reading());
+        h
+    }
+
+    /// The Files section of `list` on a station under `base`.
+    fn files_of(base: &Path, list: &[&str]) -> crate::files::Files {
         let args =
             vc_host::CommonArgs::parse(list.iter().map(|s| s.to_string()), &[], "usage").unwrap();
         let chosen = vc_host::choose_tool(&args, true).unwrap();
@@ -8365,8 +8319,7 @@ mod tests {
             target_access: false,
         };
         let locations = vc_host::Locations::resolve(&args, &start, &homes).unwrap();
-        let mut app = app(None, None);
-        app.files = crate::files::Files::new(
+        crate::files::Files::new(
             Some(locations),
             vc_host::Backend::Sim,
             Storage {
@@ -8375,12 +8328,7 @@ mod tests {
             }
             .rows(),
             0,
-        );
-        app.log_in(Session::nobody());
-        let mut h = harness(app);
-        open_settings_at(&mut h, SettingsCategory::Files);
-        settle(&mut h, |app| !app.files.reading());
-        h
+        )
     }
 
     fn files_base(name: &str) -> PathBuf {
@@ -8410,6 +8358,7 @@ mod tests {
             "Recipes",
             "Run screen",
             "Settings",
+            "Station file",
             "Process data",
             "Command log",
             "Users",
@@ -8426,8 +8375,11 @@ mod tests {
         h.get_by_label(&behaviors.display().to_string());
         let run = base.join("config/tools/rie/run.json");
         h.get_by_label(&format!("not saved; saves go to {}", run.display()));
-        // A viewer reads it all: nothing here is locked.
+        // A viewer reads it all; only the recipe folder's Change… waits
+        // for an admin.
         assert!(!is_disabled(&button(&h, "Refresh")));
+        assert!(is_disabled(&button(&h, "Change the recipe folder")));
+        assert!(h.query_by_label("Recipe folder").is_none());
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -8438,6 +8390,90 @@ mod tests {
         let h = files_app(&base, &["--recipes", r.to_str().unwrap()]);
         h.get_by_label("--recipes");
         h.get_by_label(&r.display().to_string());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn admin_changes_the_recipe_folder_on_its_row_and_the_station_keeps_it() {
+        let base = files_base("recipes");
+        // The demo with a recipe, so there are behaviors to read recipes
+        // against.
+        let mut h = recipes_as(
+            Session::login(vc_api::Level::Admin),
+            "dark",
+            vc_config::DEMO_DEVICES,
+            &[("etch", ETCH)],
+        );
+        button(&h, "etch");
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(
+            other.join("descum.json"),
+            ETCH.replace("\"Etch\",", "\"Descum\","),
+        )
+        .unwrap();
+        h.state_mut().files = files_of(&base, &[]);
+        open_settings_at(&mut h, SettingsCategory::Files);
+        settle(&mut h, |app| !app.files.reading());
+        button(&h, "Change the recipe folder").scroll_to_me();
+        steps(&mut h, 6);
+        button(&h, "Change the recipe folder").click();
+        steps(&mut h, 4);
+        h.get_by_label("Recipe folder");
+        let field = h.get_by_role_and_label(egui::Role::TextInput, "Folder");
+        field.focus();
+        steps(&mut h, 2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.get_by_role_and_label(egui::Role::TextInput, "Folder")
+            .type_text(&other.display().to_string());
+        steps(&mut h, 2);
+        button(&h, "Use this folder").click();
+        steps(&mut h, 4);
+        settle(&mut h, |app| !app.files.reading());
+        h.get_by_label(&format!(
+            "Reading recipes from {}: 1 found.",
+            other.display()
+        ));
+        // The controls close, the recipes are read from there, and the
+        // row says where the folder came from.
+        assert!(h.query_by_label("Recipe folder").is_none());
+        assert_eq!(h.state().gateway.recipes().unwrap().dir(), other.as_path());
+        let locations = h.state().files.locations().unwrap();
+        assert_eq!(locations.recipes.from, vc_host::Source::Setting);
+        h.get_by_label("setting");
+        // In the station file, so the next start of either application
+        // reads it.
+        let file = base.join("config/tools/rie/station.json");
+        assert_eq!(
+            vc_host::StationFile::load(&file).unwrap().recipes_dir,
+            Some(other.clone())
+        );
+        // The Recipe tab's list follows.
+        h.state_mut().settings_open = false;
+        steps(&mut h, 2);
+        button(&h, "descum");
+        assert!(
+            h.query_by_role_and_label(egui::Role::Button, "etch")
+                .is_none()
+        );
+        // And back.
+        h.state_mut().set_recipe_folder(None);
+        assert_eq!(vc_host::StationFile::load(&file).unwrap().recipes_dir, None);
+        assert_eq!(
+            h.state().gateway.recipes().unwrap().dir(),
+            base.join("config/tools/rie/recipes")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_recipe_folder_from_the_flag_is_not_changed_on_screen() {
+        let base = files_base("recipes-flag");
+        let r = base.join("r");
+        let mut h = files_app(&base, &["--recipes", r.to_str().unwrap()]);
+        h.state_mut().log_in(Session::login(vc_api::Level::Admin));
+        steps(&mut h, 2);
+        assert!(is_disabled(&button(&h, "Change the recipe folder")));
         let _ = std::fs::remove_dir_all(&base);
     }
 

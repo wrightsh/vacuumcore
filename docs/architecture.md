@@ -258,7 +258,7 @@ A recipe gives a system behavior its values (D96 to D106).
   `DeviceKind::value_places`) narrows the parameter's limits. A recipe
   value outside the narrower range is refused, naming the device.
 - **Files.** One JSON file per recipe in a recipe folder (`--recipes`,
-  the setting in Settings, or the default; D99, D105), kept by
+  the station file's choice, or the default; D99, D164), kept by
   `vc-gateway`'s recipe library. Each is checked when the folder is
   read, after a behavior save, when opened, when saved, and when
   started; an invalid one is listed, marked, and cannot be started.

@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::{
-    Backend, ChosenTool, CommonArgs, TARGET_ACCESS_FILE, TARGET_BEHAVIORS_DIR, TARGET_LOG_DIR,
-    TARGET_RECIPES_DIR, TARGET_RUNS_DIR, TARGET_USERS_FILE, ToolPlace, config_dir, data_dir,
+    Backend, ChosenTool, CommonArgs, STATION_FILE, StationFile, TARGET_ACCESS_FILE,
+    TARGET_BEHAVIORS_DIR, TARGET_LOG_DIR, TARGET_RECIPES_DIR, TARGET_RUNS_DIR, TARGET_USERS_FILE,
+    ToolPlace, config_dir, data_dir,
 };
 
 /// Why a location is where it is.
@@ -27,7 +28,7 @@ pub enum Source {
     /// What this station writes for the tool, kept per tool on the
     /// simulator (D158).
     Station,
-    /// A setting saved on this station (the recipe folder).
+    /// A choice saved in the station file (the recipe folder).
     Setting,
     /// The default for this backend.
     Default,
@@ -89,9 +90,6 @@ pub struct Start<'a> {
     pub default_devices: Option<(&'static str, &'static str)>,
     /// `--layout`, which only the operator takes.
     pub layout: Option<&'a Path>,
-    /// The recipe folder chosen in Settings, which only the operator
-    /// keeps.
-    pub saved_recipes: Option<&'a Path>,
 }
 
 /// The per-user folders and what is on the target, as found when the
@@ -131,9 +129,15 @@ pub struct Locations {
     pub layout: Location,
     pub behaviors: Location,
     pub recipes: Location,
-    /// Where recipes are when neither `--recipes` nor a setting names a
-    /// folder: what Settings goes back to.
+    /// Where recipes are when neither `--recipes` nor the station file
+    /// names a folder: what Files goes back to.
     pub recipes_default: PathBuf,
+    /// Why the default is where it is: the station, or the backend's
+    /// default.
+    pub recipes_default_from: Source,
+    /// The station file, which holds the recipe folder chosen for this
+    /// station (D158). Beside the behaviors directory.
+    pub station_file: Location,
     pub run_screen: Location,
     pub settings: Location,
     pub runs: Location,
@@ -275,7 +279,14 @@ impl Locations {
             let (base, from) = per_tool(config("recipe files", "--recipes")?);
             (base.join("recipes"), from)
         };
-        let recipes = match (&args.recipes, start.saved_recipes) {
+        // The station's own choice, read by every application that runs
+        // the tool. A bad station file stops startup, naming it.
+        let station_file = beside_behaviors(STATION_FILE);
+        let chosen = match station_file.as_path() {
+            Some(path) => StationFile::load(path)?.recipes_dir,
+            None => None,
+        };
+        let recipes = match (&args.recipes, chosen) {
             (Some(dir), _) => Location::path(dir, Source::Flag("--recipes")),
             (None, Some(dir)) => Location::path(dir, Source::Setting),
             (None, None) => Location::path(&recipes_default, recipes_from),
@@ -394,6 +405,8 @@ impl Locations {
             behaviors,
             recipes,
             recipes_default,
+            recipes_default_from: recipes_from,
+            station_file,
             run_screen,
             settings,
             runs,
@@ -403,6 +416,41 @@ impl Locations {
             station,
             left_from_0_13,
         })
+    }
+
+    /// Whether the recipe folder was given with `--recipes`, which comes
+    /// before the station's choice.
+    pub fn recipes_by_flag(&self) -> bool {
+        matches!(self.recipes.from, Source::Flag(_))
+    }
+
+    /// Whether the recipe folder is the default: neither `--recipes` nor
+    /// the station file names one.
+    pub fn recipes_are_default(&self) -> bool {
+        !matches!(self.recipes.from, Source::Flag(_) | Source::Setting)
+    }
+
+    /// Choose the recipe folder for this station, or with `None` go back
+    /// to the default: written to the station file, and the location
+    /// follows. Refused when `--recipes` names the folder for this run.
+    /// The one location changed while the application runs (D159).
+    pub fn choose_recipes(&mut self, dir: Option<PathBuf>) -> Result<()> {
+        if self.recipes_by_flag() {
+            anyhow::bail!("the recipe folder is set by --recipes for this run");
+        }
+        let path = self
+            .station_file
+            .as_path()
+            .context("no station file here")?;
+        StationFile {
+            recipes_dir: dir.clone(),
+        }
+        .save(path)?;
+        self.recipes = match dir {
+            Some(dir) => Location::path(dir, Source::Setting),
+            None => Location::path(&self.recipes_default, self.recipes_default_from),
+        };
+        Ok(())
     }
 
     /// The 0.13 files to name at startup: those this tool has no own
@@ -512,6 +560,7 @@ mod tests {
         assert_eq!(path(&l.behaviors), (&*rie.join("behaviors"), st));
         assert_eq!(path(&l.recipes), (&*rie.join("recipes"), st));
         assert_eq!(l.recipes_default, rie.join("recipes"));
+        assert_eq!(path(&l.station_file), (&*rie.join("station.json"), st));
         assert_eq!(path(&l.run_screen), (&*rie.join("run.json"), st));
         assert_eq!(path(&l.layout), (&*rie.join("layout.json"), st));
         assert_eq!(path(&l.settings), (&*rie.join("settings.json"), st));
@@ -538,6 +587,7 @@ mod tests {
         assert_eq!(path(&l.run_screen), (&*config.join("run.json"), d));
         assert_eq!(path(&l.layout), (&*config.join("layout.json"), d));
         assert_eq!(path(&l.settings), (&*config.join("settings.json"), d));
+        assert_eq!(path(&l.station_file), (&*config.join("station.json"), d));
         assert_eq!(path(&l.runs), (&*data.join("runs"), d));
         assert_eq!(path(&l.log), (&*data.join("log"), d));
         assert!(l.left_from_0_13.is_empty());
@@ -658,6 +708,7 @@ mod tests {
         assert_eq!(path(&l.run_screen), (&*lib.join("run.json"), d));
         assert_eq!(path(&l.layout), (&*lib.join("layout.json"), d));
         assert_eq!(path(&l.settings), (&*lib.join("settings.json"), d));
+        assert_eq!(path(&l.station_file), (&*lib.join("station.json"), d));
         assert_eq!(path(&l.runs), (&*lib.join("runs"), d));
         assert_eq!(path(&l.log), (Path::new("/var/log/vacuumcore"), d));
         assert_eq!(path(&l.users), (&*lib.join("users.toml"), d));
@@ -853,23 +904,80 @@ mod tests {
     }
 
     #[test]
-    fn the_recipe_folder_is_the_flag_then_the_setting_then_the_default() {
-        let saved = Path::new("/srv/recipes");
-        let start = Start {
-            saved_recipes: Some(saved),
-            ..Start::default()
+    fn the_recipe_folder_is_the_flag_then_the_station_file_then_the_default() {
+        let base = std::env::temp_dir().join(format!("vc-recipes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let homes = Homes {
+            config: Some(base.join("config")),
+            data: Some(base.join("data")),
+            target_access: false,
         };
-        let l = Locations::resolve(&args(&[]), &start, &homes()).unwrap();
+        let resolve = |list: &[&str]| {
+            let tool = chosen(list);
+            let start = Start {
+                tool: tool.as_ref(),
+                ..Start::default()
+            };
+            Locations::resolve(&args(list), &start, &homes).unwrap()
+        };
+        let own = base.join("config/tools/rie/recipes");
+        let mut l = resolve(&[]);
+        assert_eq!(path(&l.recipes), (&*own, Source::Station));
+        assert!(l.recipes_are_default());
+        // Chosen: written to the station file, and there at the next
+        // start, for any application that runs the tool.
+        let saved = Path::new("/srv/recipes");
+        l.choose_recipes(Some(saved.to_path_buf())).unwrap();
         assert_eq!(path(&l.recipes), (saved, Source::Setting));
+        assert!(base.join("config/tools/rie/station.json").exists());
+        let l = resolve(&[]);
+        assert_eq!(path(&l.recipes), (saved, Source::Setting));
+        assert_eq!(l.recipes_default, own);
+        assert!(!l.recipes_are_default());
+        // Another tool has its own station file, and so its own folder.
+        let two = resolve(&["--tool", "test-two-systems"]);
+        assert_eq!(two.recipes.from, Source::Station);
+        // --recipes comes first, and the choice is refused for that run.
+        let mut flag = resolve(&["--recipes", "/tmp/r"]);
         assert_eq!(
-            l.recipes_default,
-            Path::new("/home/op/.config/vacuumcore/recipes")
-        );
-        let l = Locations::resolve(&args(&["--recipes", "/tmp/r"]), &start, &homes()).unwrap();
-        assert_eq!(
-            path(&l.recipes),
+            path(&flag.recipes),
             (Path::new("/tmp/r"), Source::Flag("--recipes"))
         );
+        assert!(flag.recipes_by_flag());
+        let e = flag.choose_recipes(None).unwrap_err().to_string();
+        assert!(e.contains("--recipes"), "{e}");
+        // Back to the default.
+        let mut l = resolve(&[]);
+        l.choose_recipes(None).unwrap();
+        assert_eq!(path(&l.recipes), (&*own, Source::Station));
+        assert_eq!(resolve(&[]).recipes.from, Source::Station);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_bad_station_file_stops_startup_naming_it() {
+        let base = std::env::temp_dir().join(format!("vc-bad-station-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let file = base.join("config/tools/rie/station.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{ "format": 1, "recipes": "/r" }"#).unwrap();
+        let homes = Homes {
+            config: Some(base.join("config")),
+            data: Some(base.join("data")),
+            target_access: false,
+        };
+        let rie = chosen(&[]);
+        let start = Start {
+            tool: rie.as_ref(),
+            ..Start::default()
+        };
+        let e = Locations::resolve(&args(&[]), &start, &homes).unwrap_err();
+        let text = format!("{e:#}");
+        assert!(
+            text.contains("station.json") && text.contains("`recipes`"),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

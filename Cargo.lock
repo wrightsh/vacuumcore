@@ -2841,6 +2841,7 @@ dependencies = [
  "anyhow",
  "rpassword",
  "rustix 1.1.6",
+ "serde_json",
  "signal-hook",
  "vc-api",
  "vc-config",

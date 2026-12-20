@@ -67,8 +67,7 @@ fn main() -> Result<()> {
         println!("{}", usage());
         return Ok(());
     }
-    // `--layout`, which only the operator takes, and the recipe folder
-    // chosen in Settings: `--recipes` comes first.
+    // `--layout`, which only the operator takes.
     let given = args
         .extra("--layout")
         .cloned()
@@ -80,19 +79,6 @@ fn main() -> Result<()> {
     // `--tool`, or the demo tool on the simulator (D157). With no tool on
     // the real bus the default stays the bench and its valve, as in 0.13.
     let chosen = vc_host::choose_tool(&args, true)?;
-    // The recipe folder chosen in Settings is kept per tool (D158); the
-    // setting of 0.13 is for a start with no tool, and named once here.
-    let tool_key = chosen.as_ref().map(|t| t.folder.def.name.clone());
-    if let (Some(name), Some(old)) = (&tool_key, &saved.recipes_dir)
-        && saved.recipes_dir_for(Some(name)).is_none()
-        && args.recipes.is_none()
-    {
-        eprintln!(
-            "note: the recipe folder chosen in 0.13, {}, applies to no tool; \
-             choose one for `{name}` in Settings",
-            old.display()
-        );
-    }
     let start = Start {
         tool: chosen.as_ref(),
         default_devices: Some((
@@ -100,7 +86,6 @@ fn main() -> Result<()> {
             vc_config::BENCH_DEVICES,
         )),
         layout: given.as_deref(),
-        saved_recipes: saved.recipes_dir_for(tool_key.as_deref()),
     };
     // Every location, once (D159).
     let locations = Locations::resolve(&args, &start, &Homes::here())?;
@@ -111,6 +96,25 @@ fn main() -> Result<()> {
     // moved or read (D158). The Files section names them all.
     for left in locations.notes_from_0_13() {
         eprintln!("note: {left}");
+    }
+    // The recipe folder is the station's, in the station file (D158).
+    // One an earlier version kept in this screen's own settings is named
+    // while the station has chosen nothing, and never used.
+    let tool_name = chosen.as_ref().map(|t| t.folder.def.name.as_str());
+    if let Some(old) = saved.old_recipes_dir(tool_name)
+        && locations.recipes_are_default()
+        && !locations
+            .station_file
+            .as_path()
+            .is_some_and(std::path::Path::exists)
+    {
+        eprintln!(
+            "note: not used: the recipe folder an earlier version kept in this screen's \
+             own settings, {}. Recipes are read from {}; to change that, log in as admin \
+             and press Change… on the Recipes row of Settings, Files",
+            old.display(),
+            locations.recipes_dir().display()
+        );
     }
     if vc_host::set_password_command(&args, &locations)? {
         return Ok(());
@@ -146,8 +150,6 @@ fn main() -> Result<()> {
     gateway.set_recorder(recorder);
     gateway.set_library(vc_host::library(&locations, &tool, &behaviors)?);
     gateway.set_settings(system_settings);
-    let recipes_flag = locations.recipes.from == vc_host::Source::Flag("--recipes");
-    let default_recipes = Some(locations.recipes_default.clone());
     // The tool folder's recipes into an empty recipe folder, the first
     // time.
     vc_host::seed_tool_recipes(&locations)?;
@@ -167,9 +169,6 @@ fn main() -> Result<()> {
             backend_label,
             cycle_rate_hz,
             users,
-            recipes_flag,
-            default_recipes,
-            tool_key,
             locations: Some(locations.clone()),
             backend: args.backend,
         },
