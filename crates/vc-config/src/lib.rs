@@ -13,6 +13,7 @@
 mod behaviors;
 mod bus;
 mod catalogue;
+mod device_keys;
 mod devices;
 mod error;
 mod interlocks;
@@ -39,6 +40,7 @@ pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, RawType, SignalDef, SignalKind,
     SyncManager, TerminalType,
 };
+pub use device_keys::{DeviceKey, KeyDefault, KeyNeed, KeyType, KeyWhen, device_keys};
 pub use devices::{
     DeviceSpec, RF_STATUS_INPUTS, ResolvedDevice, ResolvedDevices, ResolvedSystem, resolve_devices,
 };

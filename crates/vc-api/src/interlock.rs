@@ -326,16 +326,6 @@ mod tests {
     use super::*;
     use crate::registry::device_command_id;
 
-    const KINDS: [DeviceKind; 7] = [
-        DeviceKind::TwoPosition,
-        DeviceKind::Valve,
-        DeviceKind::Gauge,
-        DeviceKind::Mfc,
-        DeviceKind::TurboPump,
-        DeviceKind::RfGenerator,
-        DeviceKind::ThrottleValve,
-    ];
-
     fn interlockable_ids(kind: DeviceKind) -> Vec<&'static str> {
         kind.commands()
             .iter()
@@ -370,7 +360,7 @@ mod tests {
     /// value command must list it.
     #[test]
     fn every_value_command_is_a_value_place() {
-        for kind in KINDS {
+        for kind in DeviceKind::ALL.iter().copied() {
             let places = kind.value_places();
             for command in kind.commands() {
                 let place = ValuePlace::Command(*command);
@@ -391,7 +381,7 @@ mod tests {
     #[test]
     fn no_reset_stop_or_off_can_be_interlocked() {
         use DeviceCommand as C;
-        for kind in KINDS {
+        for kind in DeviceKind::ALL.iter().copied() {
             for command in [
                 C::Reset,
                 C::Stop,
@@ -432,7 +422,7 @@ mod tests {
 
     #[test]
     fn a_trip_is_the_kind_s_own_blocks_an_interlockable_command_and_is_never_reset() {
-        for kind in KINDS {
+        for kind in DeviceKind::ALL.iter().copied() {
             for t in kind.trips() {
                 assert!(kind.accepts(t.command), "{kind:?} {t:?}");
                 assert!(kind.interlockable(t.blocks), "{kind:?} {t:?}");
@@ -469,7 +459,7 @@ mod tests {
             assert_eq!(close.done(&valve(state)), close_done, "{state:?}");
             assert_eq!(open.done(&valve(state)), open_done, "{state:?}");
         }
-        for kind in KINDS {
+        for kind in DeviceKind::ALL.iter().copied() {
             let initial = DeviceStatus::initial(kind);
             let done: Vec<_> = kind.trips().iter().filter(|t| t.done(&initial)).collect();
             if !kind.trips().is_empty() {
@@ -530,7 +520,7 @@ mod tests {
         let pump = DeviceStatus::initial(DeviceKind::TurboPump);
         assert!(ConditionState::Stopped.holds(&pump));
         assert!(!ConditionState::Closed.holds(&pump));
-        for kind in KINDS {
+        for kind in DeviceKind::ALL.iter().copied() {
             let initial = DeviceStatus::initial(kind);
             let resting = kind.condition_states().first();
             // Each kind starts at rest: closed, rest, idle, stopped, off.
@@ -597,7 +587,7 @@ mod tests {
 
     #[test]
     fn every_command_is_found_by_its_id() {
-        for kind in KINDS {
+        for kind in DeviceKind::ALL.iter().copied() {
             for command in kind.commands() {
                 let id = device_command_id(kind, *command).unwrap();
                 let found = kind.command_with_id(id.as_str()).unwrap();

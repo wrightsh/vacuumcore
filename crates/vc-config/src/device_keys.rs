@@ -1,0 +1,270 @@
+//! The keys each device kind takes in a device file, as a table (Goal 16,
+//! D167).
+//!
+//! The parser in `devices.rs` reads this table for which keys a kind
+//! takes, the words of a choice, and every default, so a device document
+//! printed from it cannot differ from what a file may say.
+
+use vc_api::DeviceKind;
+
+use crate::devices::RF_STATUS_INPUTS;
+use crate::{Direction, SignalKind};
+
+/// One key of a device kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeviceKey {
+    pub name: &'static str,
+    pub ty: KeyType,
+    pub need: KeyNeed,
+    /// The key applies only then, and is refused otherwise.
+    pub when: Option<KeyWhen>,
+}
+
+/// What a key's value is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyType {
+    /// The name of a bus signal.
+    Signal(Direction, SignalKind),
+    /// A whole number of milliseconds.
+    Duration,
+    Number,
+    /// One of these words.
+    Choice(&'static [&'static str]),
+    /// The name of a unit.
+    Unit,
+    /// A list of these keys of the same device.
+    Keys(&'static [&'static str]),
+}
+
+/// What a file without the key means.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KeyNeed {
+    /// An error.
+    Required,
+    /// An error, unless this other key is given in its place. Both is an
+    /// error too.
+    Or(&'static str),
+    /// The device is without it.
+    Optional,
+    Default(KeyDefault),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KeyDefault {
+    Ms(u64),
+    Number(f32),
+    Word(&'static str),
+    /// The unit the device's signals are scaled in, when it is one the
+    /// kind can take, or else this one.
+    ScaleUnit(&'static str),
+}
+
+/// When a key applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyWhen {
+    /// This other key is given.
+    Given(&'static str),
+    /// This other key has this value.
+    Is(&'static str, &'static str),
+}
+
+use KeyDefault::{Ms, Number as Num, ScaleUnit, Word};
+use KeyNeed::{Default, Optional, Or, Required};
+
+const DIGITAL_IN: KeyType = KeyType::Signal(Direction::Input, SignalKind::Digital);
+const DIGITAL_OUT: KeyType = KeyType::Signal(Direction::Output, SignalKind::Digital);
+const ANALOG_IN: KeyType = KeyType::Signal(Direction::Input, SignalKind::Analog);
+const ANALOG_OUT: KeyType = KeyType::Signal(Direction::Output, SignalKind::Analog);
+const DURATION: KeyType = KeyType::Duration;
+const NUMBER: KeyType = KeyType::Number;
+
+const fn key(name: &'static str, ty: KeyType, need: KeyNeed) -> DeviceKey {
+    DeviceKey {
+        name,
+        ty,
+        need,
+        when: None,
+    }
+}
+
+const fn key_when(name: &'static str, ty: KeyType, need: KeyNeed, when: KeyWhen) -> DeviceKey {
+    DeviceKey {
+        name,
+        ty,
+        need,
+        when: Some(when),
+    }
+}
+
+const TWO_POSITION: &[DeviceKey] = &[
+    key("output", DIGITAL_OUT, Required),
+    key("actuated_input", DIGITAL_IN, Or("actuated_travel_ms")),
+    key("rest_input", DIGITAL_IN, Or("rest_travel_ms")),
+    key_when(
+        "actuate_timeout_ms",
+        DURATION,
+        Required,
+        KeyWhen::Given("actuated_input"),
+    ),
+    key_when(
+        "return_timeout_ms",
+        DURATION,
+        Required,
+        KeyWhen::Given("rest_input"),
+    ),
+    key("actuated_travel_ms", DURATION, Or("actuated_input")),
+    key("rest_travel_ms", DURATION, Or("rest_input")),
+    key("input_filter_ms", DURATION, Default(Ms(50))),
+    key(
+        "on_fault",
+        KeyType::Choice(&["off", "on", "hold"]),
+        Required,
+    ),
+];
+
+const VALVE: &[DeviceKey] = &[
+    key("normally", KeyType::Choice(&["closed", "open"]), Required),
+    key("output", DIGITAL_OUT, Required),
+    key("open_input", DIGITAL_IN, Or("open_travel_ms")),
+    key("closed_input", DIGITAL_IN, Or("close_travel_ms")),
+    key_when(
+        "open_timeout_ms",
+        DURATION,
+        Required,
+        KeyWhen::Given("open_input"),
+    ),
+    key_when(
+        "close_timeout_ms",
+        DURATION,
+        Required,
+        KeyWhen::Given("closed_input"),
+    ),
+    key("open_travel_ms", DURATION, Or("open_input")),
+    key("close_travel_ms", DURATION, Or("closed_input")),
+    key("input_filter_ms", DURATION, Default(Ms(50))),
+    key(
+        "on_fault",
+        KeyType::Choice(&["off", "on", "hold"]),
+        Required,
+    ),
+];
+
+const LOG: KeyWhen = KeyWhen::Is("conversion", "log");
+
+const GAUGE: &[DeviceKey] = &[
+    key("input", ANALOG_IN, Required),
+    key(
+        "conversion",
+        KeyType::Choice(&["linear", "log"]),
+        Default(Word("linear")),
+    ),
+    key_when("volts_per_decade", NUMBER, Required, LOG),
+    key_when("offset_v", NUMBER, Required, LOG),
+    key("min", NUMBER, Required),
+    key("max", NUMBER, Required),
+    key("unit", KeyType::Unit, Default(ScaleUnit("Torr"))),
+];
+
+const MFC: &[DeviceKey] = &[
+    key("setpoint", ANALOG_OUT, Required),
+    key("flow", ANALOG_IN, Required),
+    key("full_scale", NUMBER, Required),
+    key("tolerance_pct", NUMBER, Required),
+    key("settle_ms", DURATION, Required),
+    key("settle_timeout_ms", DURATION, Required),
+    key("deviation_ms", DURATION, Required),
+    key(
+        "on_fault",
+        KeyType::Choice(&["zero", "hold"]),
+        Default(Word("zero")),
+    ),
+    key("unit", KeyType::Unit, Default(ScaleUnit(""))),
+];
+
+const TURBO_PUMP: &[DeviceKey] = &[
+    key("output", DIGITAL_OUT, Required),
+    key("at_speed_input", DIGITAL_IN, Required),
+    key("accelerating_input", DIGITAL_IN, Optional),
+    key("accel_timeout_ms", DURATION, Required),
+    key("rundown_ms", DURATION, Required),
+    key(
+        "on_fault",
+        KeyType::Choice(&["off", "hold"]),
+        Default(Word("off")),
+    ),
+    key("input_filter_ms", DURATION, Default(Ms(50))),
+];
+
+const SELECTABLE: KeyWhen = KeyWhen::Is("regulation", "selectable");
+
+const RF_GENERATOR: &[DeviceKey] = &[
+    key("rf_on", DIGITAL_OUT, Required),
+    key("setpoint", ANALOG_OUT, Required),
+    key("forward", ANALOG_IN, Required),
+    key("reflected", ANALOG_IN, Required),
+    key("rf_status", DIGITAL_IN, Optional),
+    key("ac_on", DIGITAL_IN, Optional),
+    key("overtemp", DIGITAL_IN, Optional),
+    key("at_limit", DIGITAL_IN, Optional),
+    key("active_low", KeyType::Keys(&RF_STATUS_INPUTS), Optional),
+    key("min_power", NUMBER, Default(Num(0.0))),
+    key("max_power", NUMBER, Required),
+    key("tolerance_pct", NUMBER, Required),
+    key("min_tolerance_w", NUMBER, Required),
+    key("ramp_timeout_ms", DURATION, Required),
+    key("deviation_ms", DURATION, Required),
+    key("reflected_limit_w", NUMBER, Required),
+    key("reflected_ms", DURATION, Required),
+    key("input_filter_ms", DURATION, Default(Ms(50))),
+    key("unit", KeyType::Unit, Default(ScaleUnit("W"))),
+    key(
+        "regulation",
+        KeyType::Choice(&["forward", "load", "selectable"]),
+        Default(Word("forward")),
+    ),
+    key_when("regulation_output", DIGITAL_OUT, Required, SELECTABLE),
+    key_when(
+        "regulation_load_level",
+        KeyType::Choice(&["on", "off"]),
+        Default(Word("on")),
+        SELECTABLE,
+    ),
+];
+
+const THROTTLE_VALVE: &[DeviceKey] = &[
+    key("setpoint", ANALOG_OUT, Required),
+    key("pressure", ANALOG_IN, Required),
+    key("position", ANALOG_IN, Required),
+    key("open_output", DIGITAL_OUT, Required),
+    key("close_output", DIGITAL_OUT, Required),
+    key("open_input", DIGITAL_IN, Required),
+    key("closed_input", DIGITAL_IN, Required),
+    key("full_scale", NUMBER, Required),
+    key("tolerance_pct", NUMBER, Required),
+    key("min_tolerance", NUMBER, Required),
+    key("settle_ms", DURATION, Required),
+    key("settle_timeout_ms", DURATION, Required),
+    key("deviation_ms", DURATION, Required),
+    key("travel_timeout_ms", DURATION, Required),
+    key("input_filter_ms", DURATION, Default(Ms(50))),
+    key("on_fault", KeyType::Choice(&["off"]), Default(Word("off"))),
+];
+
+/// The keys of a `[[device]]` of `kind`, besides those every kind has:
+/// `name`, `system`, `type`, and `[[device.interlock]]`.
+pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
+    match kind {
+        DeviceKind::TwoPosition => TWO_POSITION,
+        DeviceKind::Valve => VALVE,
+        DeviceKind::Gauge => GAUGE,
+        DeviceKind::Mfc => MFC,
+        DeviceKind::TurboPump => TURBO_PUMP,
+        DeviceKind::RfGenerator => RF_GENERATOR,
+        DeviceKind::ThrottleValve => THROTTLE_VALVE,
+    }
+}
+
+/// The key of `kind` called `name`.
+pub(crate) fn device_key(kind: DeviceKind, name: &str) -> Option<&'static DeviceKey> {
+    device_keys(kind).iter().find(|k| k.name == name)
+}

@@ -108,6 +108,10 @@ open, limit switches, its own unit).
   `DeviceCommand` variants (`value()` and `with_value()` for value
   commands), and `DeviceStatus::<Device>` in `is_fault`, `is_alarm`,
   `refusal`, `initial`, and `setpoint`.
+- The lists in `crates/vc-api/src/lists.rs` (D167): the kind's word in a
+  device file, a `listed!` list of its states and one of its faults, and
+  its arms in `states`, `faults`, `state_name`, `fault_name`, `in_state`,
+  and `kind`. A settled state's name is its `ConditionState`'s.
 - `DeviceDescription.range` gives a value command's bounds to the screens.
 - `DeviceKind::value_places` (`crates/vc-api/src/interlock.rs`) lists
   where a recipe parameter can stand in for one of the kind's values:
@@ -135,13 +139,19 @@ open, limit switches, its own unit).
 - A `DeviceSpec` variant, its `signals()` roles (these become ownership:
   a raw command to an owned output is rejected), new `RawDevice` keys
   added to `given()` (bump the array length), and a `<device>_spec` that
-  starts with `d.only(cx, &[…allowed keys…])` so every other type's key is
-  refused by name.
-- Use `cx.signal` / `cx.signal_of` (they check direction, kind, and that
-  no other device claims the signal), `cx.required`, `cx.duration` (at
-  least two cycles). Linear scaling stays in the bus file; check that
+  starts with `d.only(cx)`.
+- The kind's keys in `crates/vc-config/src/device_keys.rs` (D167): each
+  with its type, whether it is needed, its default, and when it applies.
+  `d.only` refuses by name every key that is not there.
+- Use `cx.signal` (it takes the direction and kind from the table, and
+  checks that no other device claims the signal), `cx.required`,
+  `cx.duration` (at least two cycles), and for a key with a default
+  `cx.choice`, `cx.ms_or_default`, `cx.number_or_default`, or
+  `cx.default_unit`; never write a default in the `<device>_spec`. Linear scaling stays in the bus file; check that
   related analog signals share a unit.
-- Add the type to the dispatch in `build` and to the "is not …" message.
+- Add the kind to the dispatch in `build` and to the "is not …" message,
+  and a small file of it to `samples()` in the tests, which then check
+  its key table.
 - `ResolvedDevice::value_range` gives, for each place of step 2's
   `value_places`, the values the device takes there (a full scale, a
   maximum power, a gauge's span), and `unit` its unit. A recipe
@@ -198,8 +208,8 @@ the lists from the answers in step 0:
   command is sent with its off value; give it its name in `trip_label`
   (`crates/vc-api/src/device.rs`).
 - The first two lists' tests in the same file: `interlockable_commands_match_the_goal_6_table`
-  and `condition_states_match_the_goal_6_table` get the kind's row, the
-  `KINDS` list gets the kind, and `no_reset_stop_or_off_can_be_interlocked`
+  and `condition_states_match_the_goal_6_table` get the kind's row, and
+  `no_reset_stop_or_off_can_be_interlocked`
   must still pass. Then the tables in the Goal 6 document and a line in
   the kind's decision.
 - The trips' tests in the same file: the kind's row in

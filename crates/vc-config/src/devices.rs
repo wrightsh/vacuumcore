@@ -2,12 +2,14 @@
 //! behaviour, and which bus signals each is connected to.
 
 use serde::Deserialize;
+use vc_api::DeviceKind;
 use vc_device::{
     BusDuration, GaugeConfig, GaugeConversion, MfcConfig, MfcOnFault, Normally, OnFault,
     PressureUnit, Regulation, RfConfig, RfMode, ThrottleValveConfig, TurboConfig, TurboOnFault,
     TwoPositionConfig, ValveConfig,
 };
 
+use crate::device_keys::{KeyDefault, KeyNeed, KeyType, device_key};
 use crate::interlocks::{self, RawInterlock, ResolvedInterlock};
 use crate::{Direction, Error, ResolvedBus, SignalKind};
 
@@ -424,12 +426,12 @@ impl RawDevice {
         ]
     }
 
-    /// Refuse any key given that is not in `allowed`.
-    fn only(&self, cx: &Ctx<'_>, allowed: &[&str]) -> Result<(), String> {
+    /// Refuse any key given that the device's kind does not take.
+    fn only(&self, cx: &Ctx<'_>) -> Result<(), String> {
         match self
             .given()
             .into_iter()
-            .find(|(k, given)| *given && !allowed.contains(k))
+            .find(|(k, given)| *given && device_key(cx.kind, k).is_none())
         {
             Some((k, _)) => Err(cx.key(k, format!("does not apply to type `{}`", self.ty))),
             None => Ok(()),
@@ -461,6 +463,7 @@ struct Ctx<'a> {
     /// `(signal index, device name)` of every signal claimed so far.
     claimed: &'a mut Vec<(usize, String, &'static str)>,
     name: String,
+    kind: DeviceKind,
 }
 
 impl Ctx<'_> {
@@ -468,17 +471,12 @@ impl Ctx<'_> {
         format!("{}, key `{key}`: {problem}", self.at)
     }
 
-    fn signal(&mut self, key: &'static str, value: &str, dir: Direction) -> Result<usize, String> {
-        self.signal_of(key, value, dir, SignalKind::Digital)
-    }
-
-    fn signal_of(
-        &mut self,
-        key: &'static str,
-        value: &str,
-        dir: Direction,
-        kind: SignalKind,
-    ) -> Result<usize, String> {
+    /// The signal called `value`, of the direction and kind the table gives
+    /// `key`.
+    fn signal(&mut self, key: &'static str, value: &str) -> Result<usize, String> {
+        let Some(KeyType::Signal(dir, kind)) = device_key(self.kind, key).map(|k| k.ty) else {
+            return Err(self.key(key, "is not a signal of this type"));
+        };
         let idx = self
             .bus
             .signal(value)
@@ -527,11 +525,64 @@ impl Ctx<'_> {
         v.ok_or_else(|| self.key(key, format!("missing; {why}")))
     }
 
-    fn forbidden<T>(&self, key: &str, v: &Option<T>, ty: &str) -> Result<(), String> {
-        match v {
-            Some(_) => Err(self.key(key, format!("does not apply to type `{ty}`"))),
-            None => Ok(()),
+    /// The key's default in the table; `None` for a key with none.
+    fn default(&self, key: &str) -> Option<KeyDefault> {
+        match device_key(self.kind, key)?.need {
+            KeyNeed::Default(default) => Some(default),
+            KeyNeed::Required | KeyNeed::Or(_) | KeyNeed::Optional => None,
         }
+    }
+
+    /// A duration, or its default. Neither is an error, as for a required
+    /// key.
+    fn ms_or_default(&self, key: &str, given: Option<u64>) -> Result<BusDuration, String> {
+        let default = match self.default(key) {
+            Some(KeyDefault::Ms(ms)) => Some(ms),
+            _ => None,
+        };
+        self.required(key, given.or(default), "it has no default")
+            .map(BusDuration::from_millis)
+    }
+
+    fn number_or_default(&self, key: &str, given: Option<f32>) -> Result<f32, String> {
+        let default = match self.default(key) {
+            Some(KeyDefault::Number(v)) => Some(v),
+            _ => None,
+        };
+        self.required(key, given.or(default), "it has no default")
+    }
+
+    /// The unit to use when neither the file nor a scale gives one.
+    fn default_unit(&self, key: &str) -> &'static str {
+        match self.default(key) {
+            Some(KeyDefault::ScaleUnit(unit)) => unit,
+            _ => "",
+        }
+    }
+
+    /// What a choice's word means, the default's when it is not given. The
+    /// word must be in the table and known to `parse`; `expected` ends the
+    /// message when it is not.
+    fn choice<T>(
+        &self,
+        key: &str,
+        given: Option<&str>,
+        parse: impl Fn(&str) -> Option<T>,
+        expected: &str,
+    ) -> Result<T, String> {
+        let default = match self.default(key) {
+            Some(KeyDefault::Word(word)) => Some(word),
+            _ => None,
+        };
+        let word = self.required(key, given.or(default), "it has no default")?;
+        let listed = matches!(
+            device_key(self.kind, key).map(|k| k.ty),
+            Some(KeyType::Choice(words)) if words.contains(&word)
+        );
+        listed
+            .then(|| parse(word))
+            .flatten()
+            .ok_or_else(|| self.key(key, format!("`{word}` is not {expected}")))
     }
 
     /// One end position: either an input signal, with a timeout, or a travel
@@ -556,7 +607,7 @@ impl Ctx<'_> {
                 format!("missing; give `{input_key}`, or `{travel_key}` if there is no switch"),
             )),
             (Some(name), None) => {
-                let idx = self.signal(input_key, name, Direction::Input)?;
+                let idx = self.signal(input_key, name)?;
                 let ms =
                     self.required(timeout_key, timeout, &format!("needed with `{input_key}`"))?;
                 Ok((Some(idx), Some(self.duration(timeout_key, ms)?), None))
@@ -578,24 +629,13 @@ impl Ctx<'_> {
 
 /// A gauge: one analog input, a conversion, and a range.
 fn gauge_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
-    d.only(
-        cx,
-        &[
-            "input",
-            "conversion",
-            "volts_per_decade",
-            "offset_v",
-            "min",
-            "max",
-            "unit",
-        ],
-    )?;
+    d.only(cx)?;
     let name = cx.required(
         "input",
         d.input.as_deref(),
         "a gauge reads one analog input",
     )?;
-    let input = cx.signal_of("input", name, Direction::Input, SignalKind::Analog)?;
+    let input = cx.signal("input", name)?;
     let scale_unit = cx.bus.signals[input]
         .scale
         .as_ref()
@@ -611,6 +651,8 @@ fn gauge_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
         })?),
     };
 
+    let default_unit = PressureUnit::parse(cx.default_unit("unit")).unwrap_or_default();
+
     let finite = |cx: &Ctx<'_>, key: &str, v: Option<f32>| -> Result<f32, String> {
         let v = cx.required(key, v, "a gauge needs it")?;
         if v.is_finite() {
@@ -625,8 +667,17 @@ fn gauge_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
         return Err(cx.key("max", format!("{max} must be above `min` ({min})")));
     }
 
-    let (conversion, unit) = match d.conversion.as_deref().unwrap_or("linear") {
-        "linear" => {
+    let (conversion, unit) = match cx.choice(
+        "conversion",
+        d.conversion.as_deref(),
+        |w| match w {
+            "linear" => Some(false),
+            "log" => Some(true),
+            _ => None,
+        },
+        "\"linear\" or \"log\"",
+    )? {
+        false => {
             for (k, given) in [
                 ("volts_per_decade", d.volts_per_decade.is_some()),
                 ("offset_v", d.offset_v.is_some()),
@@ -639,10 +690,10 @@ fn gauge_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
             // gauge's unless the file says otherwise.
             let unit = given
                 .or_else(|| PressureUnit::parse(&scale_unit))
-                .unwrap_or_default();
+                .unwrap_or(default_unit);
             (GaugeConversion::Linear, unit)
         }
-        "log" => {
+        true => {
             if scale_unit != "V" {
                 return Err(cx.key(
                     "input",
@@ -657,7 +708,7 @@ fn gauge_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
             if min <= 0.0 {
                 return Err(cx.key("min", "must be above zero for a log conversion"));
             }
-            let unit = given.unwrap_or_default();
+            let unit = given.unwrap_or(default_unit);
             (
                 GaugeConversion::Log {
                     volts_per_decade,
@@ -665,12 +716,6 @@ fn gauge_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
                 },
                 unit,
             )
-        }
-        other => {
-            return Err(cx.key(
-                "conversion",
-                format!("`{other}` is not \"linear\" or \"log\""),
-            ));
         }
     };
     Ok(DeviceSpec::Gauge {
@@ -686,32 +731,19 @@ fn gauge_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
 
 /// A mass flow controller: an analog setpoint out, an analog flow in.
 fn mfc_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
-    d.only(
-        cx,
-        &[
-            "setpoint",
-            "flow",
-            "full_scale",
-            "tolerance_pct",
-            "settle_ms",
-            "settle_timeout_ms",
-            "deviation_ms",
-            "on_fault",
-            "unit",
-        ],
-    )?;
+    d.only(cx)?;
     let name = cx.required(
         "setpoint",
         d.setpoint.as_deref(),
         "an MFC writes its setpoint to an analog output",
     )?;
-    let setpoint = cx.signal_of("setpoint", name, Direction::Output, SignalKind::Analog)?;
+    let setpoint = cx.signal("setpoint", name)?;
     let name = cx.required(
         "flow",
         d.flow.as_deref(),
         "an MFC reads its flow from an analog input",
     )?;
-    let flow = cx.signal_of("flow", name, Direction::Input, SignalKind::Analog)?;
+    let flow = cx.signal("flow", name)?;
     let unit_of = |signal: usize| {
         cx.bus.signals[signal]
             .scale
@@ -730,7 +762,7 @@ fn mfc_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
         .unit
         .clone()
         .or_else(|| [out_unit, in_unit].into_iter().find(|u| !u.is_empty()))
-        .unwrap_or_default();
+        .unwrap_or_else(|| cx.default_unit("unit").to_owned());
 
     let full_scale = cx.required("full_scale", d.full_scale, "the largest setpoint")?;
     if !(full_scale.is_finite() && full_scale > 0.0) {
@@ -768,13 +800,16 @@ fn mfc_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
         d.deviation_ms,
         "how long the flow may be out of tolerance once settled",
     )?;
-    let on_fault = match d.on_fault.as_deref() {
-        None | Some("zero") => MfcOnFault::Zero,
-        Some("hold") => MfcOnFault::Hold,
-        Some(other) => {
-            return Err(cx.key("on_fault", format!("`{other}` is not \"zero\" or \"hold\"")));
-        }
-    };
+    let on_fault = cx.choice(
+        "on_fault",
+        d.on_fault.as_deref(),
+        |w| match w {
+            "zero" => Some(MfcOnFault::Zero),
+            "hold" => Some(MfcOnFault::Hold),
+            _ => None,
+        },
+        "\"zero\" or \"hold\"",
+    )?;
     Ok(DeviceSpec::Mfc {
         config: MfcConfig {
             full_scale,
@@ -794,82 +829,36 @@ fn mfc_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
 /// a pressure set point out, pressure and position in, the open and close
 /// lines out, and the two limit switches in, all required.
 fn throttle_valve_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
-    d.only(
-        cx,
-        &[
-            "setpoint",
-            "pressure",
-            "position",
-            "open_output",
-            "close_output",
-            "open_input",
-            "closed_input",
-            "full_scale",
-            "tolerance_pct",
-            "min_tolerance",
-            "settle_ms",
-            "settle_timeout_ms",
-            "deviation_ms",
-            "travel_timeout_ms",
-            "input_filter_ms",
-            "on_fault",
-        ],
-    )?;
-    let analog = |cx: &mut Ctx<'_>, key: &'static str, v: &Option<String>, dir, why: &str| {
+    d.only(cx)?;
+    let wired = |cx: &mut Ctx<'_>, key: &'static str, v: &Option<String>, why: &str| {
         let name = cx.required(key, v.as_deref(), why)?;
-        cx.signal_of(key, name, dir, SignalKind::Analog)
+        cx.signal(key, name)
     };
-    let digital = |cx: &mut Ctx<'_>, key: &'static str, v: &Option<String>, dir, why: &str| {
-        let name = cx.required(key, v.as_deref(), why)?;
-        cx.signal(key, name, dir)
-    };
-    let setpoint = analog(
+    let setpoint = wired(
         cx,
         "setpoint",
         &d.setpoint,
-        Direction::Output,
         "the pressure set point, an analog output",
     )?;
-    let pressure = analog(
+    let pressure = wired(
         cx,
         "pressure",
         &d.pressure,
-        Direction::Input,
         "the valve's pressure output, an analog input",
     )?;
-    let position = analog(
+    let position = wired(
         cx,
         "position",
         &d.position,
-        Direction::Input,
         "the valve's position output, an analog input",
     )?;
-    let open_output = digital(
-        cx,
-        "open_output",
-        &d.open_output,
-        Direction::Output,
-        "the manual open line",
-    )?;
-    let close_output = digital(
-        cx,
-        "close_output",
-        &d.close_output,
-        Direction::Output,
-        "the manual close line",
-    )?;
-    let open_input = digital(
-        cx,
-        "open_input",
-        &d.open_input,
-        Direction::Input,
-        "the open limit switch",
-    )?;
-    let closed_input = digital(
+    let open_output = wired(cx, "open_output", &d.open_output, "the manual open line")?;
+    let close_output = wired(cx, "close_output", &d.close_output, "the manual close line")?;
+    let open_input = wired(cx, "open_input", &d.open_input, "the open limit switch")?;
+    let closed_input = wired(
         cx,
         "closed_input",
         &d.closed_input,
-        Direction::Input,
         "the closed limit switch",
     )?;
     let unit_of = |signal: usize| {
@@ -975,18 +964,15 @@ fn throttle_valve_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, St
         "how long the valve may take to reach a limit switch",
     )?;
     let input_filter = match d.input_filter_ms {
-        None => BusDuration::from_millis(50),
+        None => cx.ms_or_default("input_filter_ms", None)?,
         Some(ms) => cx.duration("input_filter_ms", ms)?,
     };
-    match d.on_fault.as_deref() {
-        None | Some("off") => {}
-        Some(other) => {
-            return Err(cx.key(
-                "on_fault",
-                format!("`{other}` is not \"off\": a throttle valve's outputs go off in a fault"),
-            ));
-        }
-    }
+    cx.choice(
+        "on_fault",
+        d.on_fault.as_deref(),
+        |w| (w == "off").then_some(()),
+        "\"off\": a throttle valve's outputs go off in a fault",
+    )?;
     Ok(DeviceSpec::ThrottleValve {
         config: ThrottleValveConfig {
             full_scale,
@@ -1012,28 +998,17 @@ fn throttle_valve_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, St
 /// A turbo pump: a start output, an at-speed input, and an optional
 /// accelerating input.
 fn turbo_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
-    d.only(
-        cx,
-        &[
-            "output",
-            "at_speed_input",
-            "accelerating_input",
-            "accel_timeout_ms",
-            "rundown_ms",
-            "on_fault",
-            "input_filter_ms",
-        ],
-    )?;
+    d.only(cx)?;
     let name = cx.required("output", d.output.as_deref(), "the start output")?;
-    let output = cx.signal("output", name, Direction::Output)?;
+    let output = cx.signal("output", name)?;
     let name = cx.required(
         "at_speed_input",
         d.at_speed_input.as_deref(),
         "a turbo pump says when it is at speed",
     )?;
-    let at_speed_input = cx.signal("at_speed_input", name, Direction::Input)?;
+    let at_speed_input = cx.signal("at_speed_input", name)?;
     let accelerating_input = match d.accelerating_input.as_deref() {
-        Some(name) => Some(cx.signal("accelerating_input", name, Direction::Input)?),
+        Some(name) => Some(cx.signal("accelerating_input", name)?),
         None => None,
     };
     let accel_timeout = cx
@@ -1050,18 +1025,21 @@ fn turbo_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
             "how long the pump takes to stop; there is no input for it",
         )
         .and_then(|ms| cx.duration("rundown_ms", ms))?;
-    let on_fault = match d.on_fault.as_deref() {
-        None | Some("off") => TurboOnFault::Off,
-        Some("hold") => TurboOnFault::Hold,
-        Some(other) => {
-            return Err(cx.key("on_fault", format!("`{other}` is not \"off\" or \"hold\"")));
-        }
-    };
+    let on_fault = cx.choice(
+        "on_fault",
+        d.on_fault.as_deref(),
+        |w| match w {
+            "off" => Some(TurboOnFault::Off),
+            "hold" => Some(TurboOnFault::Hold),
+            _ => None,
+        },
+        "\"off\" or \"hold\"",
+    )?;
     Ok(DeviceSpec::TurboPump {
         config: TurboConfig {
             accel_timeout,
             rundown,
-            input_filter: BusDuration::from_millis(d.input_filter_ms.unwrap_or(50)),
+            input_filter: cx.ms_or_default("input_filter_ms", d.input_filter_ms)?,
             on_fault,
         },
         output,
@@ -1073,54 +1051,16 @@ fn turbo_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
 /// An RF generator: RF on and an analog setpoint out, forward and
 /// reflected power in, and optional status inputs.
 fn rf_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
-    d.only(
-        cx,
-        &[
-            "rf_on",
-            "setpoint",
-            "forward",
-            "reflected",
-            "rf_status",
-            "ac_on",
-            "overtemp",
-            "at_limit",
-            "active_low",
-            "min_power",
-            "max_power",
-            "tolerance_pct",
-            "min_tolerance_w",
-            "ramp_timeout_ms",
-            "deviation_ms",
-            "reflected_limit_w",
-            "reflected_ms",
-            "input_filter_ms",
-            "unit",
-            "regulation",
-            "regulation_output",
-            "regulation_load_level",
-        ],
-    )?;
+    d.only(cx)?;
     let name = cx.required("rf_on", d.rf_on.as_deref(), "the RF on output")?;
-    let rf_on = cx.signal("rf_on", name, Direction::Output)?;
-    let analog = |cx: &mut Ctx<'_>, key: &'static str, v: &Option<String>, dir, why: &str| {
+    let rf_on = cx.signal("rf_on", name)?;
+    let wired = |cx: &mut Ctx<'_>, key: &'static str, v: &Option<String>, why: &str| {
         let name = cx.required(key, v.as_deref(), why)?;
-        cx.signal_of(key, name, dir, SignalKind::Analog)
+        cx.signal(key, name)
     };
-    let setpoint = analog(
-        cx,
-        "setpoint",
-        &d.setpoint,
-        Direction::Output,
-        "the power setpoint",
-    )?;
-    let forward = analog(cx, "forward", &d.forward, Direction::Input, "forward power")?;
-    let reflected = analog(
-        cx,
-        "reflected",
-        &d.reflected,
-        Direction::Input,
-        "reflected power",
-    )?;
+    let setpoint = wired(cx, "setpoint", &d.setpoint, "the power setpoint")?;
+    let forward = wired(cx, "forward", &d.forward, "forward power")?;
+    let reflected = wired(cx, "reflected", &d.reflected, "reflected power")?;
     let unit_of = |signal: usize| {
         cx.bus.signals[signal]
             .scale
@@ -1146,13 +1086,13 @@ fn rf_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
         .unit
         .clone()
         .or_else(|| units.first().cloned())
-        .unwrap_or_else(|| "W".to_owned());
+        .unwrap_or_else(|| cx.default_unit("unit").to_owned());
 
     let raw_status = [&d.rf_status, &d.ac_on, &d.overtemp, &d.at_limit];
     let mut status = [None; 4];
     for ((slot, key), name) in status.iter_mut().zip(RF_STATUS_INPUTS).zip(raw_status) {
         if let Some(name) = name {
-            *slot = Some(cx.signal(key, name, Direction::Input)?);
+            *slot = Some(cx.signal(key, name)?);
         }
     }
     let mut active_low = [false; 4];
@@ -1178,7 +1118,7 @@ fn rf_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
         }
     };
     let max_power = positive(cx, "max_power", d.max_power, "the largest setpoint, in W")?;
-    let min_power = d.min_power.unwrap_or(0.0);
+    let min_power = cx.number_or_default("min_power", d.min_power)?;
     if !(min_power.is_finite() && min_power >= 0.0 && min_power < max_power) {
         return Err(cx.key("min_power", "must be at least zero and below `max_power`"));
     }
@@ -1200,30 +1140,30 @@ fn rf_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
         d.reflected_limit_w,
         "the highest reflected power allowed, in W",
     )?;
-    let regulation = match d.regulation.as_deref() {
-        None | Some("forward") => Regulation::Fixed(RfMode::Forward),
-        Some("load") => Regulation::Fixed(RfMode::Load),
-        Some("selectable") => Regulation::Selectable,
-        Some(other) => {
-            return Err(cx.key(
-                "regulation",
-                format!("`{other}` is not \"forward\", \"load\", or \"selectable\""),
-            ));
-        }
-    };
+    let regulation = cx.choice(
+        "regulation",
+        d.regulation.as_deref(),
+        |w| match w {
+            "forward" => Some(Regulation::Fixed(RfMode::Forward)),
+            "load" => Some(Regulation::Fixed(RfMode::Load)),
+            "selectable" => Some(Regulation::Selectable),
+            _ => None,
+        },
+        "\"forward\", \"load\", or \"selectable\"",
+    )?;
     let mode_output = match (regulation, d.regulation_output.as_deref()) {
         (Regulation::Selectable, Some(name)) => {
-            let signal = cx.signal("regulation_output", name, Direction::Output)?;
-            let load_when_off = match d.regulation_load_level.as_deref() {
-                None | Some("on") => false,
-                Some("off") => true,
-                Some(other) => {
-                    return Err(cx.key(
-                        "regulation_load_level",
-                        format!("`{other}` is not \"on\" or \"off\""),
-                    ));
-                }
-            };
+            let signal = cx.signal("regulation_output", name)?;
+            let load_when_off = cx.choice(
+                "regulation_load_level",
+                d.regulation_load_level.as_deref(),
+                |w| match w {
+                    "on" => Some(false),
+                    "off" => Some(true),
+                    _ => None,
+                },
+                "\"on\" or \"off\"",
+            )?;
             Some((signal, load_when_off))
         }
         (Regulation::Selectable, None) => {
@@ -1275,7 +1215,7 @@ fn rf_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
             deviation,
             reflected_limit,
             reflected_time,
-            input_filter: BusDuration::from_millis(d.input_filter_ms.unwrap_or(50)),
+            input_filter: cx.ms_or_default("input_filter_ms", d.input_filter_ms)?,
             regulation,
         },
         rf_on,
@@ -1286,6 +1226,115 @@ fn rf_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
         active_low,
         mode_output,
         unit,
+    })
+}
+
+/// What a valve and a two-position device have in common: the output, what
+/// it does in a fault, and the input filter.
+fn two_ended(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<(usize, OnFault, BusDuration), String> {
+    let name = cx.required("output", d.output.as_deref(), "every device has an output")?;
+    let output = cx.signal("output", name)?;
+    let on_fault = cx.required(
+        "on_fault",
+        d.on_fault.as_deref(),
+        "say what the output does in a fault",
+    )?;
+    let on_fault = cx.choice(
+        "on_fault",
+        Some(on_fault),
+        |w| match w {
+            "off" => Some(OnFault::Off),
+            "on" => Some(OnFault::On),
+            "hold" => Some(OnFault::Hold),
+            _ => None,
+        },
+        "one of \"off\", \"on\", \"hold\"",
+    )?;
+    let input_filter = cx.ms_or_default("input_filter_ms", d.input_filter_ms)?;
+    Ok((output, on_fault, input_filter))
+}
+
+/// A valve: one output, and at each end a switch or a travel time.
+fn valve_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
+    d.only(cx)?;
+    let (output, on_fault, input_filter) = two_ended(cx, d)?;
+    let normally = cx.choice(
+        "normally",
+        Some(cx.required("normally", d.normally.as_deref(), "\"closed\" or \"open\"")?),
+        |w| match w {
+            "closed" => Some(Normally::Closed),
+            "open" => Some(Normally::Open),
+            _ => None,
+        },
+        "\"closed\" or \"open\"",
+    )?;
+    let (open_input, open_timeout, open_travel) = cx.end(
+        "open_input",
+        &d.open_input,
+        "open_timeout_ms",
+        d.open_timeout_ms,
+        "open_travel_ms",
+        d.open_travel_ms,
+    )?;
+    let (closed_input, close_timeout, close_travel) = cx.end(
+        "closed_input",
+        &d.closed_input,
+        "close_timeout_ms",
+        d.close_timeout_ms,
+        "close_travel_ms",
+        d.close_travel_ms,
+    )?;
+    // A timeout that never applies is never read; any value will do.
+    let unused = BusDuration::from_millis(1);
+    Ok(DeviceSpec::Valve {
+        config: ValveConfig {
+            normally,
+            open_timeout: open_timeout.unwrap_or(unused),
+            close_timeout: close_timeout.unwrap_or(unused),
+            input_filter,
+            on_fault,
+            open_travel,
+            close_travel,
+        },
+        output,
+        open_input,
+        closed_input,
+    })
+}
+
+/// A two-position device: as a valve, with its own words.
+fn two_position_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
+    d.only(cx)?;
+    let (output, on_fault, input_filter) = two_ended(cx, d)?;
+    let (actuated_input, actuate_timeout, actuated_travel) = cx.end(
+        "actuated_input",
+        &d.actuated_input,
+        "actuate_timeout_ms",
+        d.actuate_timeout_ms,
+        "actuated_travel_ms",
+        d.actuated_travel_ms,
+    )?;
+    let (rest_input, return_timeout, rest_travel) = cx.end(
+        "rest_input",
+        &d.rest_input,
+        "return_timeout_ms",
+        d.return_timeout_ms,
+        "rest_travel_ms",
+        d.rest_travel_ms,
+    )?;
+    let unused = BusDuration::from_millis(1);
+    Ok(DeviceSpec::TwoPosition {
+        config: TwoPositionConfig {
+            actuate_timeout: actuate_timeout.unwrap_or(unused),
+            return_timeout: return_timeout.unwrap_or(unused),
+            input_filter,
+            on_fault,
+            actuated_travel,
+            rest_travel,
+        },
+        output,
+        rest_input,
+        actuated_input,
     })
 }
 
@@ -1367,173 +1416,30 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
                 None => format!("device `{full}`: the name is used by another device"),
             });
         }
+        let at = format!("device `{full}`");
+        let Some(kind) = DeviceKind::from_word(&d.ty) else {
+            return Err(format!(
+                "{at}, key `type`: `{}` is not \"valve\", \"two_position\", \"gauge\", \"mfc\", \
+                 \"turbo_pump\", \"rf_generator\", or \"throttle_valve\"",
+                d.ty
+            ));
+        };
         let mut cx = Ctx {
             bus,
-            at: format!("device `{full}`"),
+            kind,
+            at,
             claimed: &mut claimed,
             name: full,
         };
 
-        let spec = if d.ty == "gauge" {
-            gauge_spec(&mut cx, &d)?
-        } else if d.ty == "mfc" {
-            mfc_spec(&mut cx, &d)?
-        } else if d.ty == "turbo_pump" {
-            turbo_spec(&mut cx, &d)?
-        } else if d.ty == "rf_generator" {
-            rf_spec(&mut cx, &d)?
-        } else if d.ty == "throttle_valve" {
-            throttle_valve_spec(&mut cx, &d)?
-        } else {
-            // The keys from `input` on belong to the other types.
-            for (k, given) in d.given().into_iter().skip(16) {
-                if given {
-                    return Err(cx.key(k, format!("does not apply to type `{}`", d.ty)));
-                }
-            }
-            let output_name =
-                cx.required("output", d.output.as_deref(), "every device has an output")?;
-            let output = cx.signal("output", output_name, Direction::Output)?;
-            let on_fault = match cx.required(
-                "on_fault",
-                d.on_fault.as_deref(),
-                "say what the output does in a fault",
-            )? {
-                "off" => OnFault::Off,
-                "on" => OnFault::On,
-                "hold" => OnFault::Hold,
-                other => {
-                    return Err(cx.key(
-                        "on_fault",
-                        format!("`{other}` is not one of \"off\", \"on\", \"hold\""),
-                    ));
-                }
-            };
-            let input_filter = match d.input_filter_ms {
-                None => BusDuration::from_millis(50),
-                Some(ms) => BusDuration::from_millis(ms),
-            };
-
-            match d.ty.as_str() {
-                "valve" => {
-                    for (k, v) in [
-                        ("rest_input", &d.rest_input),
-                        ("actuated_input", &d.actuated_input),
-                    ] {
-                        cx.forbidden(k, v, "valve")?;
-                    }
-                    for (k, v) in [
-                        ("actuate_timeout_ms", &d.actuate_timeout_ms),
-                        ("return_timeout_ms", &d.return_timeout_ms),
-                        ("actuated_travel_ms", &d.actuated_travel_ms),
-                        ("rest_travel_ms", &d.rest_travel_ms),
-                    ] {
-                        cx.forbidden(k, v, "valve")?;
-                    }
-                    let normally = match cx.required(
-                        "normally",
-                        d.normally.as_deref(),
-                        "\"closed\" or \"open\"",
-                    )? {
-                        "closed" => Normally::Closed,
-                        "open" => Normally::Open,
-                        other => {
-                            return Err(cx.key(
-                                "normally",
-                                format!("`{other}` is not \"closed\" or \"open\""),
-                            ));
-                        }
-                    };
-                    let (open_input, open_timeout, open_travel) = cx.end(
-                        "open_input",
-                        &d.open_input,
-                        "open_timeout_ms",
-                        d.open_timeout_ms,
-                        "open_travel_ms",
-                        d.open_travel_ms,
-                    )?;
-                    let (closed_input, close_timeout, close_travel) = cx.end(
-                        "closed_input",
-                        &d.closed_input,
-                        "close_timeout_ms",
-                        d.close_timeout_ms,
-                        "close_travel_ms",
-                        d.close_travel_ms,
-                    )?;
-                    // A timeout that never applies is never read; any value will do.
-                    let unused = BusDuration::from_millis(1);
-                    DeviceSpec::Valve {
-                        config: ValveConfig {
-                            normally,
-                            open_timeout: open_timeout.unwrap_or(unused),
-                            close_timeout: close_timeout.unwrap_or(unused),
-                            input_filter,
-                            on_fault,
-                            open_travel,
-                            close_travel,
-                        },
-                        output,
-                        open_input,
-                        closed_input,
-                    }
-                }
-                "two_position" => {
-                    for (k, v) in [
-                        ("open_input", &d.open_input),
-                        ("closed_input", &d.closed_input),
-                        ("normally", &d.normally),
-                    ] {
-                        cx.forbidden(k, v, "two_position")?;
-                    }
-                    for (k, v) in [
-                        ("open_timeout_ms", &d.open_timeout_ms),
-                        ("close_timeout_ms", &d.close_timeout_ms),
-                        ("open_travel_ms", &d.open_travel_ms),
-                        ("close_travel_ms", &d.close_travel_ms),
-                    ] {
-                        cx.forbidden(k, v, "two_position")?;
-                    }
-                    let (actuated_input, actuate_timeout, actuated_travel) = cx.end(
-                        "actuated_input",
-                        &d.actuated_input,
-                        "actuate_timeout_ms",
-                        d.actuate_timeout_ms,
-                        "actuated_travel_ms",
-                        d.actuated_travel_ms,
-                    )?;
-                    let (rest_input, return_timeout, rest_travel) = cx.end(
-                        "rest_input",
-                        &d.rest_input,
-                        "return_timeout_ms",
-                        d.return_timeout_ms,
-                        "rest_travel_ms",
-                        d.rest_travel_ms,
-                    )?;
-                    let unused = BusDuration::from_millis(1);
-                    DeviceSpec::TwoPosition {
-                        config: TwoPositionConfig {
-                            actuate_timeout: actuate_timeout.unwrap_or(unused),
-                            return_timeout: return_timeout.unwrap_or(unused),
-                            input_filter,
-                            on_fault,
-                            actuated_travel,
-                            rest_travel,
-                        },
-                        output,
-                        rest_input,
-                        actuated_input,
-                    }
-                }
-                other => {
-                    return Err(cx.key(
-                        "type",
-                        format!(
-                            "`{other}` is not \"valve\", \"two_position\", \"gauge\", \"mfc\", \
-                             \"turbo_pump\", \"rf_generator\", or \"throttle_valve\""
-                        ),
-                    ));
-                }
-            }
+        let spec = match kind {
+            DeviceKind::TwoPosition => two_position_spec(&mut cx, &d)?,
+            DeviceKind::Valve => valve_spec(&mut cx, &d)?,
+            DeviceKind::Gauge => gauge_spec(&mut cx, &d)?,
+            DeviceKind::Mfc => mfc_spec(&mut cx, &d)?,
+            DeviceKind::TurboPump => turbo_spec(&mut cx, &d)?,
+            DeviceKind::RfGenerator => rf_spec(&mut cx, &d)?,
+            DeviceKind::ThrottleValve => throttle_valve_spec(&mut cx, &d)?,
         };
         // Join the system, creating it if the file declares none.
         let group = d.system.clone().unwrap_or_default();
@@ -1568,6 +1474,7 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device_keys::{DeviceKey, KeyWhen, device_keys};
     use crate::{BENCH_CONFIG, BENCH_DEVICES, Catalogue, resolve};
 
     fn bus() -> ResolvedBus {
@@ -2738,5 +2645,297 @@ travel_timeout_ms = 3000
         assert!(apc.interlocks.is_empty(), "commented out");
         // No EL3314: the bench as it is now.
         assert!(bus.slaves.iter().all(|s| s.terminal.name != "EL3314"));
+    }
+
+    /// A small file of each kind on a bus with signals to spare. A kind
+    /// with two forms is here in both.
+    fn samples() -> Vec<(DeviceKind, ResolvedBus, String)> {
+        let device = |kind: DeviceKind, keys: &str| {
+            format!(
+                "[[device]]\nname = \"d1\"\ntype = \"{}\"\n{keys}",
+                kind.word()
+            )
+        };
+        let bare = |text: &str| {
+            let lines: Vec<&str> = text
+                .lines()
+                .map(|l| l.split('#').next().unwrap().trim())
+                .filter(|l| !l.is_empty())
+                .collect();
+            lines.join("\n") + "\n"
+        };
+        use DeviceKind as K;
+        vec![
+            (K::Valve, bus(), bare(VALVE)),
+            (
+                K::Valve,
+                bus(),
+                device(
+                    K::Valve,
+                    "normally = \"open\"\noutput = \"do.ch1\"\nopen_travel_ms = 200\n\
+                     close_travel_ms = 200\non_fault = \"off\"\n",
+                ),
+            ),
+            (
+                K::TwoPosition,
+                bus(),
+                device(
+                    K::TwoPosition,
+                    "output = \"do.ch1\"\nrest_input = \"di.ch2\"\n\
+                     actuated_input = \"di.ch3\"\nactuate_timeout_ms = 2000\n\
+                     return_timeout_ms = 2000\non_fault = \"hold\"\n",
+                ),
+            ),
+            (
+                K::TwoPosition,
+                bus(),
+                device(
+                    K::TwoPosition,
+                    "output = \"do.ch1\"\nrest_travel_ms = 200\nactuated_travel_ms = 200\n\
+                     on_fault = \"hold\"\n",
+                ),
+            ),
+            (K::Gauge, bus(), bare(GAUGE)),
+            (
+                K::Gauge,
+                bus(),
+                device(K::Gauge, "input = \"ai.ch1.value\"\nmin = 0\nmax = 10\n"),
+            ),
+            (K::Mfc, mfc_bus(), bare(crate::BENCH_MFC_DEVICES)),
+            (K::TurboPump, bus(), bare(crate::BENCH_TURBO_DEVICES)),
+            (K::RfGenerator, rf_bus(), bare(crate::BENCH_RF_DEVICES)),
+            (K::ThrottleValve, demo_bus(), bare(APC)),
+        ]
+    }
+
+    fn line_of<'t>(text: &'t str, key: &str) -> Option<&'t str> {
+        text.lines()
+            .find(|l| l.split('=').next().unwrap().trim() == key)
+    }
+
+    fn without(text: &str, key: &str) -> String {
+        match line_of(text, key) {
+            Some(line) => text.replace(&format!("{line}\n"), ""),
+            None => text.to_owned(),
+        }
+    }
+
+    fn with(text: &str, key: &str, value: &str) -> String {
+        format!("{}{key} = {value}\n", without(text, key))
+    }
+
+    /// `Ok` with the devices, or the problem.
+    fn load(text: &str, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
+        resolve_devices("d.toml", text, bus).map_err(|e| e.to_string())
+    }
+
+    /// A key applies in this sample: its `when` holds, and the key it can
+    /// stand in for is not given.
+    fn applies(key: &DeviceKey, text: &str) -> bool {
+        let when = match key.when {
+            None => true,
+            Some(KeyWhen::Given(other)) => line_of(text, other).is_some(),
+            Some(KeyWhen::Is(other, word)) => {
+                line_of(text, other).is_some_and(|l| l.ends_with(&format!("\"{word}\"")))
+            }
+        };
+        let instead = matches!(key.need, KeyNeed::Or(other) if line_of(text, other).is_some());
+        when && !instead
+    }
+
+    /// The table and the file's structure have the same keys, so a key
+    /// cannot be read and left out of the table.
+    #[test]
+    fn the_key_table_and_the_file_have_the_same_keys() {
+        let raw: RawFile = toml::from_str(VALVE).unwrap();
+        let read: Vec<&str> = raw.device[0].given().iter().map(|(k, _)| *k).collect();
+        for kind in DeviceKind::ALL.iter().copied() {
+            let keys = device_keys(kind);
+            for (n, key) in keys.iter().enumerate() {
+                assert!(read.contains(&key.name), "{kind:?} {}", key.name);
+                assert!(!keys[..n].iter().any(|k| k.name == key.name), "{key:?}");
+                let others = [
+                    match key.need {
+                        KeyNeed::Or(other) => Some(other),
+                        _ => None,
+                    },
+                    match key.when {
+                        Some(KeyWhen::Given(other) | KeyWhen::Is(other, _)) => Some(other),
+                        None => None,
+                    },
+                ];
+                for other in others.into_iter().flatten() {
+                    assert!(device_key(kind, other).is_some(), "{key:?}");
+                }
+                if let (KeyType::Choice(words), KeyNeed::Default(KeyDefault::Word(word))) =
+                    (key.ty, key.need)
+                {
+                    assert!(words.contains(&word), "{key:?}");
+                }
+            }
+        }
+        for key in read {
+            assert!(
+                DeviceKind::ALL
+                    .iter()
+                    .any(|k| device_key(*k, key).is_some()),
+                "`{key}` is no kind's"
+            );
+        }
+    }
+
+    /// Every key of another kind is refused by name.
+    #[test]
+    fn a_key_not_in_the_table_is_refused() {
+        for (kind, bus, text) in samples() {
+            load(&text, &bus).unwrap();
+            for other in DeviceKind::ALL.iter().flat_map(|k| device_keys(*k)) {
+                if device_key(kind, other.name).is_some() {
+                    continue;
+                }
+                let value = match other.ty {
+                    KeyType::Duration => "1000",
+                    KeyType::Number => "1.0",
+                    KeyType::Keys(_) => "[]",
+                    KeyType::Signal(..) | KeyType::Choice(_) | KeyType::Unit => "\"x\"",
+                };
+                let p = load(&with(&text, other.name, value), &bus).unwrap_err();
+                assert!(
+                    p.contains(&format!("key `{}`: does not apply to type", other.name)),
+                    "{kind:?}: {p}"
+                );
+            }
+        }
+    }
+
+    /// What the table says a file without a key means is what it means.
+    #[test]
+    fn a_missing_key_is_an_error_or_its_default() {
+        for (kind, bus, text) in samples() {
+            for key in device_keys(kind).iter().filter(|k| applies(k, &text)) {
+                let name = key.name;
+                let less = without(&text, name);
+                let loaded = load(&less, &bus);
+                match key.need {
+                    KeyNeed::Required => {
+                        let p = loaded.unwrap_err();
+                        assert!(p.contains(&format!("key `{name}`: missing")), "{p}");
+                    }
+                    // One message for the pair, at the input, naming both.
+                    KeyNeed::Or(other) => {
+                        let p = loaded.unwrap_err();
+                        assert!(p.contains(": missing; give"), "{p}");
+                        for k in [name, other] {
+                            assert!(p.contains(&format!("`{k}`")), "{p}");
+                        }
+                    }
+                    KeyNeed::Optional => {
+                        // `active_low` names the inputs, so it is not here
+                        // to be wrong when one of them goes.
+                        let less = without(&less, "active_low");
+                        load(&less, &bus).unwrap();
+                    }
+                    KeyNeed::Default(default) => {
+                        let value = match default {
+                            KeyDefault::Ms(ms) => ms.to_string(),
+                            KeyDefault::Number(v) => format!("{v:?}"),
+                            KeyDefault::Word(word) => format!("\"{word}\""),
+                            // Tested by itself below.
+                            KeyDefault::ScaleUnit(_) => continue,
+                        };
+                        // A default that makes other keys of the sample not
+                        // apply is seen in the kind's other sample.
+                        let Ok(loaded) = loaded else {
+                            assert!(line_of(&text, name).is_some(), "{kind:?} {name}");
+                            continue;
+                        };
+                        let given = load(&with(&less, name, &value), &bus).unwrap();
+                        assert_eq!(loaded, given, "{kind:?} {name}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A key given when it does not apply is refused by name.
+    #[test]
+    fn a_key_that_does_not_apply_is_refused() {
+        let mut seen = 0;
+        for (kind, bus, text) in samples() {
+            for key in device_keys(kind).iter().filter(|k| !applies(k, &text)) {
+                if line_of(&text, key.name).is_some() {
+                    panic!("{kind:?}: the sample gives `{}`", key.name);
+                }
+                let value = match key.ty {
+                    KeyType::Duration => "1000".to_owned(),
+                    KeyType::Number => "1.0".to_owned(),
+                    KeyType::Choice(words) => format!("\"{}\"", words[0]),
+                    _ => format!("\"{}\"", spare(&bus, &text, key)),
+                };
+                let p = load(&with(&text, key.name, &value), &bus).unwrap_err();
+                // Of two keys that exclude each other, either may be named.
+                assert!(p.contains(&format!("`{}`", key.name)), "{kind:?}: {p}");
+                seen += 1;
+            }
+        }
+        assert!(seen > 10, "{seen}");
+    }
+
+    /// A signal of `key`'s direction and kind that `text` does not use.
+    fn spare(bus: &ResolvedBus, text: &str, key: &DeviceKey) -> String {
+        let KeyType::Signal(dir, kind) = key.ty else {
+            panic!("{key:?} is not a signal");
+        };
+        bus.signals
+            .iter()
+            .find(|s| {
+                s.direction == dir && s.kind() == kind && !text.contains(&format!("\"{}\"", s.name))
+            })
+            .unwrap_or_else(|| panic!("no spare signal for {key:?}"))
+            .name
+            .clone()
+    }
+
+    /// Every word of a choice is taken, and no other.
+    #[test]
+    fn the_words_of_a_choice_are_the_tables() {
+        for (kind, bus, text) in samples() {
+            for key in device_keys(kind).iter().filter(|k| applies(k, &text)) {
+                let KeyType::Choice(words) = key.ty else {
+                    continue;
+                };
+                for word in words {
+                    if let Err(p) = load(&with(&text, key.name, &format!("\"{word}\"")), &bus) {
+                        // Only because another key now applies, or does not.
+                        assert!(!p.contains(&format!("key `{}`", key.name)), "{kind:?}: {p}");
+                    }
+                }
+                let p = load(&with(&text, key.name, "\"nonsense\""), &bus).unwrap_err();
+                assert!(
+                    p.contains(&format!("key `{}`: `nonsense` is not", key.name)),
+                    "{p}"
+                );
+            }
+        }
+    }
+
+    /// The unit with none in the file, on signals with no scale.
+    #[test]
+    fn the_unit_falls_back_to_the_tables() {
+        for (kind, mut bus, text) in samples() {
+            let Some(KeyNeed::Default(KeyDefault::ScaleUnit(unit))) =
+                device_key(kind, "unit").map(|k| k.need)
+            else {
+                continue;
+            };
+            // A log gauge needs its input in volts.
+            if !text.contains("\"log\"") {
+                for signal in &mut bus.signals {
+                    signal.scale = None;
+                }
+            }
+            let d = load(&without(&text, "unit"), &bus).unwrap();
+            assert_eq!(d.devices[0].unit(), Some(unit), "{kind:?}");
+        }
     }
 }
