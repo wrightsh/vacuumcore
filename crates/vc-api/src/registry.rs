@@ -551,16 +551,6 @@ mod tests {
     use super::*;
     use crate::{DeviceDescription, DeviceId, SignalId};
 
-    const KINDS: [DeviceKind; 7] = [
-        K::TwoPosition,
-        K::Valve,
-        K::Gauge,
-        K::Mfc,
-        K::TurboPump,
-        K::RfGenerator,
-        K::ThrottleValve,
-    ];
-
     #[test]
     fn ids_are_unique_and_well_formed() {
         let mut seen = HashSet::new();
@@ -597,7 +587,7 @@ mod tests {
     #[test]
     fn every_device_command_has_exactly_one_spec_and_no_spec_is_orphaned() {
         let mut used = HashSet::new();
-        for kind in KINDS {
+        for kind in DeviceKind::ALL.iter().copied() {
             for &command in kind.commands() {
                 let s = device_spec(kind, command)
                     .unwrap_or_else(|| panic!("{kind:?} {command:?} has no spec"));
@@ -632,7 +622,7 @@ mod tests {
     #[test]
     fn id_of_covers_every_command() {
         let description = IoDescription {
-            devices: KINDS
+            devices: DeviceKind::ALL
                 .iter()
                 .map(|&kind| DeviceDescription {
                     name: format!("{kind:?}"),
@@ -693,7 +683,7 @@ mod tests {
             }),
             None
         );
-        for (n, kind) in KINDS.iter().enumerate() {
+        for (n, kind) in DeviceKind::ALL.iter().enumerate() {
             for &command in kind.commands() {
                 let device = DeviceId(u16::try_from(n).unwrap());
                 assert!(id(Command::Device { device, command }).is_some());

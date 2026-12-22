@@ -162,28 +162,18 @@ impl IoDescription {
 mod tests {
     use super::*;
 
-    const KINDS: [DeviceKind; 7] = [
-        DeviceKind::TwoPosition,
-        DeviceKind::Valve,
-        DeviceKind::Gauge,
-        DeviceKind::Mfc,
-        DeviceKind::TurboPump,
-        DeviceKind::RfGenerator,
-        DeviceKind::ThrottleValve,
-    ];
-
     #[test]
     fn every_reading_belongs_to_a_kind_and_names_are_unique() {
         for r in Reading::ALL {
             assert!(
-                KINDS.iter().any(|k| k.readings().contains(&r)),
+                DeviceKind::ALL.iter().any(|k| k.readings().contains(&r)),
                 "{} is no kind's",
                 r.name()
             );
             assert_eq!(Reading::of_name(r.name()), Some(r));
             assert!(!r.name().contains('.'), "a name has no dot");
         }
-        for k in KINDS {
+        for k in DeviceKind::ALL.iter().copied() {
             let readings = k.readings();
             for (n, r) in readings.iter().enumerate() {
                 assert!(!readings[..n].contains(r), "{k:?} lists {r:?} twice");
