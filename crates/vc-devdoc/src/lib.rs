@@ -1,5 +1,6 @@
 //! Device documents (Goal 16, D166): what a device kind does, printed
-//! from the tables the applications read.
+//! from the tables the applications read, and recorded from its state
+//! machine by running named scenarios.
 //!
 //! Everything here is a function of data. Nothing reads a clock, a bus,
 //! or a file, so the same code gives the same bytes.
@@ -8,7 +9,11 @@
 
 mod facts;
 mod markdown;
+mod run;
+mod scenario;
 mod template;
 
 pub use facts::{CommandFacts, Facts, RefusalTable, StateFacts, TripFacts, ValuePlaceFacts};
-pub use template::fact_sections;
+pub use run::{Edge, Reaction, Row, Runs, Timeline, Transition, run};
+pub use scenario::{CYCLE_MS, Scenario, parse_scenarios};
+pub use template::sections;
