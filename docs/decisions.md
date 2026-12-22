@@ -2761,6 +2761,82 @@ cycle much; the mean or a percentile instead of the maximum, which the
 timing line does not print and which is not what an overrun depends on. Accepted by the
 user the same day.
 
+**D166 (2026-12-21) — Every device kind has a built document (Goal 16).**
+The user wants what a device does, is meant to do, and assumes written
+in one place, the same way for every kind, and made by a command rather
+than by asking an AI. `cargo xtask device-docs` builds
+`docs/devices/<kind>.md` for the seven kinds and `docs/tools/<name>.md`
+for each tool folder, from three layers: facts printed from the tables
+the applications use, timelines recorded from the kind's own `step`, and
+an authored file for what a program cannot print. The template is fixed
+and in code, in a crate `vc-devdoc` that `xtask` calls. The same code
+gives the same bytes: no date, clock, host, or outside path. Built files
+are Markdown kept in the repository, so a change to a device shows its
+change to the document in the same diff. Where the code and the intent
+disagree, the document says what the code does and the finding is
+listed; a fix is a change of its own. A document is not a safety case,
+and says so. Not chosen: documents written by an AI from a prompt, which
+differ each time and cannot be checked; documents built on demand and
+not kept, which no reviewer sees change.
+
+**D167 (2026-12-21) — A kind's lists are data the code itself reads (Goal
+16).** The kinds, the kind's word in a device file, its states, its
+faults, and its device-file keys with their types and defaults become
+lists. A list of variants and the `match` that names them are written
+once, by one macro, so a new variant does not compile until it is
+listed. The device-file parser reads which keys a kind takes, a choice's
+words, and every default from the key table, so a key cannot be accepted
+and left out of the document, nor documented with a default the code
+does not use. No file changes its meaning. Not chosen: a second list
+kept for the documents and compared by a test, which is one more thing
+to keep.
+
+**D168 (2026-12-21) — Behaviour is recorded from scenarios (Goal 16).**
+Chosen by the user. A scenario is a named list of inputs and commands at
+given times, in the words of a device file and the registry, run through
+the real `step` every 10 ms of bus time, with no bus, simulator, or
+clock. It is written into the document as a timeline, a row for each
+cycle in which something changed, and the state diagram is drawn from
+the transitions the timelines show, with the words that an edge not
+drawn is not shown, and not proved impossible. Every state, fault,
+command, and `on_fault` choice of a kind is reached by a scenario, and
+every kind has one for a lost bus, for All off, and, where it has
+faults, for Reset. Not chosen: a diagram drawn by hand, which drifts;
+scenarios through the simulator, which would document its models as well
+as the device.
+
+**D169 (2026-12-21) — Intent and assumptions are authored, checked, and
+approved (Goal 16).** The user chose that an agent drafts them and the
+user approves each kind's assumptions. `docs/devices/<kind>.toml` has a
+line for every state, fault, key, command, and reading the facts list,
+and none for one that is gone. An assumption has an id kept for good, a
+source that exists (a decision, a goal, a public manual, a bench
+result), and the test or scenario that checks it, or `not_checked` with
+the reason, which the document shows in plain words. `cargo xtask
+device-docs --approve <kind>`, run by the user and never by an agent,
+writes the date and a digest of the assumptions; the check fails while
+they differ. Not chosen: assumptions in the code's comments, which
+nothing can require or approve.
+
+**D170 (2026-12-21) — A sheet per tool folder (Goal 16).** Chosen by the
+user. `docs/tools/<name>.md` lists a tool's devices by system with their
+settings, signals, ranges, and interlocks, the devices whose interlocks
+name them, and the behaviors, log shapes, and results that use them.
+It is built from the tool folder alone by the code that loads it;
+nothing in it is authored, and the comments of `devices.toml` stay
+there. A folder outside the repository gets its sheet with `--tool` and
+`--out`; nothing is written into a tool folder (D158).
+
+**D171 (2026-12-21) — CI keeps the documents true, and a skill writes the
+authored part (Goal 16).** The user chose that `cargo xtask ci` fails on
+a stale or incomplete document. It runs `device-docs --check`, whose
+messages name the kind or tool, the file, and what to add. The skill
+`document-device`, beside add-device, is the one place an AI writes, into
+the authored file and under those checks. The MFC is done first, end to
+end, and read by the user before the skill is written and the other six
+kinds follow, so that the template is changed once. Not chosen: a
+warning, which nobody would act on.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

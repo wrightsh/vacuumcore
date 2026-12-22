@@ -230,6 +230,19 @@ behavior trees; devices run state machines.
   PECVD tool, a track coater) are later goals.
   Plan: [docs/goals/goal-15-tool-folders-and-files.md](docs/goals/goal-15-tool-folders-and-files.md)
 
+- **Goal 16 — Device documents.** Current; steps 16.1 to 16.3 done.
+  Every device kind gets one document that says how it works, how it is
+  meant to work, and what it assumes, and every tool folder a sheet of
+  its devices. `cargo xtask device-docs` builds them, the same bytes
+  each time: commands, states, refusals, faults, and keys printed from
+  the tables the code reads; behaviour recorded by running named
+  scenarios through the real state machine; and intent and assumptions
+  from an authored file that is checked for completeness and approved by
+  the user. CI fails on a stale or incomplete document. No device
+  changes what it does, and nothing is added to the cyclic task (D166 to
+  D171).
+  Plan: [docs/goals/goal-16-device-documents.md](docs/goals/goal-16-device-documents.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).

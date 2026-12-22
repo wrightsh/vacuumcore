@@ -32,7 +32,12 @@ Read this before changing anything. Then read the current goal document in
   is tool folders and files (D157 to D159): a tool is one folder,
   station data is kept per tool on the simulator, and every location is
   shown on the Settings tab; it moves files and adds nothing to
-  control. Whole-tool configuration (with the device and I/O editor),
+  control. Goal 16 is device documents (D166 to D171): a document per
+  device kind and a sheet per tool folder, built by `cargo xtask
+  device-docs`. No device changes what it does; where the code and the
+  intent disagree the finding is listed, and a fix is its own change.
+  No kind is added, and nothing is shown in the applications.
+  Whole-tool configuration (with the device and I/O editor),
   alarms, retention, and the service split are future goals with no
   number yet (D130, D151).
 - When a decision changes, update `docs/decisions.md` in the same change.
