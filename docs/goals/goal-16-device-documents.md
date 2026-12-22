@@ -1,6 +1,6 @@
 # Goal 16 — Device documents
 
-Status: current; steps 16.1 to 16.3 done, 16.4 next. Written 2026-12-21
+Status: current; steps 16.1 to 16.4 done, 16.5 next. Written 2026-12-21
 (D166 to D171) from the user's description of the goal and one round of
 options in conversation the same day. The table under "Settled so far"
 says which choices are the user's and which are proposals of this
@@ -435,9 +435,17 @@ check pass.
   two-position device with a key of another type and no `output` or
   `on_fault` now names the wrong key. An unknown `type` is now named
   before any other mistake of that device.
-- [ ] **16.4 `vc-devdoc`, the facts:** a kind's facts as one value, and
+- [x] **16.4 `vc-devdoc`, the facts:** a kind's facts as one value, and
   the fact sections of the template.
   *Check:* the MFC's fact sections; the user reads them.
+  *Result (read by the user 2026-12-21):* `Facts::of(kind)` and the fact sections, for all
+  seven kinds, printed by `cargo run -p vc-devdoc --example facts --
+  mfc` until `device-docs` (16.7). The columns for the authored lines
+  come with 16.6. The keys that bound a value are data too
+  (`value_range_keys`), checked against `value_range`. Found: no tool in
+  the repository has a two-position device, so its document has no
+  example; and an interlock's gauge threshold is not checked against the
+  gauge's range, as a recipe's is.
 - [ ] **16.5 Scenarios:** the file, the runner, the MFC's adapter, the
   timeline, coverage, the diagram.
   *Check:* the runner's tests; the MFC's scenarios pass coverage.

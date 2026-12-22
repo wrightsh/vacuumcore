@@ -1474,7 +1474,7 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device_keys::{DeviceKey, KeyWhen, device_keys};
+    use crate::device_keys::{DeviceKey, KeyWhen, RangeEnd, device_keys, value_range_keys};
     use crate::{BENCH_CONFIG, BENCH_DEVICES, Catalogue, resolve};
 
     fn bus() -> ResolvedBus {
@@ -2936,6 +2936,29 @@ travel_timeout_ms = 3000
             }
             let d = load(&without(&text, "unit"), &bus).unwrap();
             assert_eq!(d.devices[0].unit(), Some(unit), "{kind:?}");
+        }
+    }
+
+    /// The keys said to bound a value are the ones that do.
+    #[test]
+    fn a_values_range_comes_from_the_keys_named_for_it() {
+        for (kind, bus, text) in samples() {
+            let d = load(&text, &bus).unwrap();
+            let end = |end: RangeEnd| match end {
+                RangeEnd::Zero => 0.0,
+                RangeEnd::Key(key) => {
+                    let line = line_of(&text, key).unwrap();
+                    line.split('=').nth(1).unwrap().trim().parse().unwrap()
+                }
+            };
+            for place in kind.value_places() {
+                let (low, high) = value_range_keys(kind, *place).unwrap();
+                assert_eq!(
+                    d.devices[0].value_range(*place),
+                    Some((end(low), end(high))),
+                    "{kind:?}"
+                );
+            }
         }
     }
 }

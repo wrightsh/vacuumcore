@@ -5,7 +5,7 @@
 //! takes, the words of a choice, and every default, so a device document
 //! printed from it cannot differ from what a file may say.
 
-use vc_api::DeviceKind;
+use vc_api::{DeviceCommand, DeviceKind, ValuePlace};
 
 use crate::devices::RF_STATUS_INPUTS;
 use crate::{Direction, SignalKind};
@@ -267,4 +267,32 @@ pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
 /// The key of `kind` called `name`.
 pub(crate) fn device_key(kind: DeviceKind, name: &str) -> Option<&'static DeviceKey> {
     device_keys(kind).iter().find(|k| k.name == name)
+}
+
+/// One end of the values a device takes at a [`ValuePlace`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeEnd {
+    Zero,
+    /// What this key of the device says.
+    Key(&'static str),
+}
+
+/// Where [`ResolvedDevice::value_range`] gets its two ends for a device of
+/// `kind`. `None` for a place the kind does not have.
+///
+/// [`ResolvedDevice::value_range`]: crate::ResolvedDevice::value_range
+pub fn value_range_keys(kind: DeviceKind, place: ValuePlace) -> Option<(RangeEnd, RangeEnd)> {
+    use DeviceCommand as C;
+    use RangeEnd::{Key, Zero};
+    match (kind, place) {
+        (DeviceKind::Mfc, ValuePlace::Command(C::SetFlow(_))) => Some((Zero, Key("full_scale"))),
+        (DeviceKind::RfGenerator, ValuePlace::Command(C::SetPower(_))) => {
+            Some((Zero, Key("max_power")))
+        }
+        (DeviceKind::Gauge, ValuePlace::Threshold) => Some((Key("min"), Key("max"))),
+        (DeviceKind::ThrottleValve, ValuePlace::Command(C::SetPressure(_))) => {
+            Some((Zero, Key("full_scale")))
+        }
+        _ => None,
+    }
 }

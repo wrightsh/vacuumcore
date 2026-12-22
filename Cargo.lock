@@ -2799,6 +2799,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vc-devdoc"
+version = "0.15.0"
+dependencies = [
+ "vc-api",
+ "vc-config",
+]
+
+[[package]]
 name = "vc-device"
 version = "0.15.0"
 
