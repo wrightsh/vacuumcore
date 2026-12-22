@@ -2027,6 +2027,88 @@ not made (`strace` is not installed on the target); the paths were
 checked against `--where` and the Files table by the tests and at the
 screen.
 
+### Kernel 6.12.122 and the native igb driver (2026-12-21)
+
+After the update to `6.12.122+deb13-rt-amd64` and the module rebuild
+([After a kernel update](#after-a-kernel-update)), a quick timing check on
+the generic driver, then the same on IgH's native `igb` driver. IgH
+1.6.13, `vc-operator` 0.15.0:
+
+```
+target/release/vc-operator --backend igh --rt --rt-cpu 5 \
+  --tool tools/bench/small-tool --config target/bench-mfc-no-tc.toml
+```
+
+`stress-ng --cpu 5 --io 1 --vm 1 --timeout 600` beside each.
+
+| Driver | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns | Lost frames |
+|---|---|---|---|---|---|---|
+| `ec_generic` over `igb` | 5, isolated | 59 999 | 9868 / 9999 / 10152 | 163 µs | 0 | 0 |
+| `ec_igb` | 5, isolated | 59 996 | 9889 / 9999 / 10129 | 155 µs | 0 | 0 |
+
+- These are not a D165 pair: 10 minutes each, not 30, with no recipe
+  running and no output commanded.
+- No sign of a timing regression from the kernel: both are under 200 µs
+  and close to step 15.10's 153 and 159 µs.
+- The 8 µs between the drivers is within the spread of two runs that
+  differ in nothing (D165), so no gain from `ec_igb` was measured. The
+  machine is back on the generic driver, as D5 says.
+- The latency is how late the cyclic thread wakes, not how long a reply
+  takes. So this does not settle whether `ec_igb` would prevent the late
+  replies suspected in step 4.11's bus losses.
+
+To try `ec_igb` again: add `--enable-igb` to the `configure` line, build
+and install the modules as after a kernel update, then stop the service
+**before** changing `DEVICE_MODULES` to `"igb"` in `/etc/ethercat.conf`,
+and start it again. A `restart` after the change tries to unload the wrong
+driver and fails. The same order goes back to `"generic"`. `enp1s0` is gone
+from the network interfaces while `ec_igb` runs. The usual rebuild after a
+kernel update does not build `ec_igb`, so a machine left on `"igb"` would
+come up without a bus.
+
+### Where the wake-up latency comes from (2026-12-21)
+
+A quick look at why the worst case is about 150 µs, with short
+`cyclictest` runs on the isolated core 5, without VacuumCore or the bus.
+Kernel 6.12.122 and the command line of 2026-12-01. **Nothing tried
+helped, and every setting was put back.**
+
+```
+cyclictest -m -q -p 80 -a 5 -t 1 -i 10000 -D 60 -h 400
+```
+
+"Full load" is `stress-ng --cpu 5 --io 1 --vm 1`. All at a 10 ms interval:
+
+| Run | Length | Average | Maximum |
+|---|---|---|---|
+| Quiet | 15 s | 37 µs | 111 µs |
+| `stress-ng --cpu 5` only | 15 s | 39 µs | 162 µs |
+| Full load | 60 s | 41 µs | 135 µs |
+| Full load, core 5 kept from idling by a `SCHED_IDLE` loop | 15 s | 56 µs | 167 µs |
+| Full load, a second thread waking core 5 every 1 ms | 15 s | 38 µs | 110 µs |
+| Quiet, `kernel.timer_migration=0` | 15 s | 39 µs | 130 µs |
+| Full load, `kernel.timer_migration=0` | 60 s | 54 µs | 155 µs |
+| Quiet, uncore minimum 4.3 GHz (default 800 MHz) | 15 s | 36 µs | 121 µs |
+| Full load, uncore minimum 4.3 GHz | 60 s | 47 µs | 132 µs |
+
+- **Not the load, and not idle states:** a quiet machine is about as late
+  as a loaded one, and keeping core 5 awake does not help.
+- **Not timer migration:** by default, 10 ms timers of core 5 fire on
+  other cores (2 timer interrupts on core 5 for 800 wake-ups). With
+  migration off they fire on core 5, and the latency is no better.
+- **Use a 10 ms interval to compare with VacuumCore.** At 1 ms the average
+  was 2 to 22 µs from run to run, so the 1 ms baseline in this file reads
+  better than the cyclic task can do. The average rises to about 40 µs by
+  4 to 5 ms and then stays level.
+- **Kernel tracers, 15 s each, quiet:** `timerlat` at 10 ms had the timer
+  interrupt up to 46 µs late and the thread up to 94 µs late, with a median
+  of 2.3 µs. `osnoise` counted no interrupt, softirq, or thread on core 5,
+  so the isolation works. It counted about 1300 short stalls a second that
+  it puts down to hardware, the longest 26 µs.
+- What is left is most likely this machine's hardware or firmware. That is
+  an inference: the cause was not found. For tighter timing, run the
+  command above on another machine before tuning this one further.
+
 ### Owed: the throttle valve on a real MKS 153E
 
 When a 153E is on the bench, before anything is driven (D124, Goal 11
