@@ -6,6 +6,7 @@ members = [
     "crates/vc-api",
     "crates/vc-bt",
     "crates/vc-config",
+    "crates/vc-devdoc",
     "crates/vc-device",
     "crates/vc-ethercat",
     "crates/vc-gateway",

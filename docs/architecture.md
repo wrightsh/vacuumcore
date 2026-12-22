@@ -545,6 +545,7 @@ crates/
                    + settings.save, results                   (Goal 13)
                    + the layout file, layout.save             (Goal 14)
   vc-device/       device state machines, no I/O              (Goal 3)
+  vc-devdoc/       device documents from the code's tables    (Goal 16)
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)
   vc-system/       systems and the tool at run time           (Goal 7)

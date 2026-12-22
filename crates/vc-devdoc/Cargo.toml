@@ -1,0 +1,15 @@
+[package]
+name = "vc-devdoc"
+version.workspace = true
+description = "Device documents: a kind's facts read from the code, and the template that writes them"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+vc-api.workspace = true
+vc-config.workspace = true
+
+[lints]
+workspace = true
