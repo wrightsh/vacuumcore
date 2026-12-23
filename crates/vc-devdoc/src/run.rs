@@ -9,7 +9,9 @@ use std::collections::BTreeSet;
 
 use vc_api::{DeviceCommand, DeviceKind, DeviceStatus, registry};
 use vc_config::{DeviceSpec, KeyType, device_keys};
-use vc_device::{BusDuration, BusTime, Mfc, MfcCommand, MfcInputs};
+use vc_device::{
+    BusDuration, BusTime, Mfc, MfcCommand, MfcInputs, Valve, ValveCommand, ValveInputs,
+};
 
 use crate::markdown::{code, number};
 use crate::scenario::{Action, CYCLE_MS, Input, Scenario};
@@ -24,6 +26,8 @@ pub struct Timeline {
     pub outputs: Vec<&'static str>,
     pub rows: Vec<Row>,
     pub transitions: Vec<Transition>,
+    /// The state before the first cycle.
+    initial: &'static str,
     accepted: Vec<&'static str>,
     all_off: bool,
     bus_lost: bool,
@@ -89,6 +93,12 @@ impl Inputs {
         value.map_or(f32::NAN, |(_, v)| *v)
     }
 
+    /// A digital input, asserted or not; off when it is not wired, as in
+    /// the cyclic task.
+    fn digital(&self, role: &str) -> bool {
+        self.values.iter().any(|(r, v)| *r == role && *v != 0.0)
+    }
+
     /// As in the cyclic task, no input is valid while the bus is lost.
     fn valid(&self) -> bool {
         self.valid && !self.bus_lost
@@ -99,20 +109,21 @@ impl Inputs {
 /// one place here that a new kind is added to.
 enum Machine {
     Mfc(Mfc),
+    Valve(Valve),
 }
 
 impl Machine {
     fn new(spec: &DeviceSpec) -> Result<Self, String> {
         match spec {
             DeviceSpec::Mfc { config, .. } => Ok(Machine::Mfc(Mfc::new(*config))),
+            DeviceSpec::Valve { config, .. } => Ok(Machine::Valve(Valve::new(*config))),
             DeviceSpec::TwoPosition { .. }
-            | DeviceSpec::Valve { .. }
             | DeviceSpec::Gauge { .. }
             | DeviceSpec::TurboPump { .. }
             | DeviceSpec::RfGenerator { .. }
-            | DeviceSpec::ThrottleValve { .. } => Err(
-                "scenarios cannot be run for this type yet (Goal 16 steps 16.8 and 16.9)".into(),
-            ),
+            | DeviceSpec::ThrottleValve { .. } => {
+                Err("scenarios cannot be run for this type yet (Goal 16 step 16.9)".into())
+            }
         }
     }
 
@@ -120,6 +131,7 @@ impl Machine {
     fn outputs(&self) -> Vec<&'static str> {
         match self {
             Machine::Mfc(_) => vec!["setpoint"],
+            Machine::Valve(_) => vec!["output"],
         }
     }
 
@@ -148,14 +160,39 @@ impl Machine {
                 };
                 vec![number(m.step(now, inputs, command).output)]
             }
+            Machine::Valve(m) => {
+                let command = match action {
+                    Some(Action::AllOff) => {
+                        m.clear_output();
+                        Some(m.rest_command())
+                    }
+                    Some(Action::Command(DeviceCommand::Open)) => Some(ValveCommand::Open),
+                    Some(Action::Command(DeviceCommand::Close)) => Some(ValveCommand::Close),
+                    Some(Action::Command(DeviceCommand::Reset)) => Some(ValveCommand::Reset),
+                    Some(Action::Command(_)) | None => None,
+                };
+                let inputs = ValveInputs {
+                    open: inputs.digital("open_input"),
+                    closed: inputs.digital("closed_input"),
+                    valid: inputs.valid(),
+                    bus_lost: inputs.bus_lost,
+                };
+                vec![on_off(m.step(now, inputs, command).output)]
+            }
         }
     }
 
     fn status(&self, now: BusTime) -> DeviceStatus {
         match self {
             Machine::Mfc(m) => DeviceStatus::Mfc(m.status(now)),
+            Machine::Valve(m) => DeviceStatus::Valve(m.status(now)),
         }
     }
+}
+
+/// A digital output's level in a timeline.
+fn on_off(on: bool) -> String {
+    if on { "on" } else { "off" }.into()
 }
 
 fn command_text(kind: DeviceKind, action: Action) -> String {
@@ -219,6 +256,7 @@ pub fn run(kind: DeviceKind, scenario: &Scenario) -> Result<Timeline, String> {
         valid: true,
         bus_lost: false,
     };
+    let mut before = machine.status(BusTime::default());
     let mut out = Timeline {
         name: scenario.name.clone(),
         title: scenario.title.clone(),
@@ -226,6 +264,7 @@ pub fn run(kind: DeviceKind, scenario: &Scenario) -> Result<Timeline, String> {
         outputs: machine.outputs(),
         rows: Vec::new(),
         transitions: Vec::new(),
+        initial: before.state_name(),
         accepted: Vec::new(),
         all_off: false,
         bus_lost: false,
@@ -233,7 +272,6 @@ pub fn run(kind: DeviceKind, scenario: &Scenario) -> Result<Timeline, String> {
     };
     let mut steps = scenario.steps.iter().peekable();
     let mut last: Option<(&'static str, Option<&'static str>, Vec<String>)> = None;
-    let mut before = machine.status(BusTime::default());
     for cycle in 0..=scenario.until_ms / CYCLE_MS {
         let t_ms = cycle * CYCLE_MS;
         let now = BusTime(BusDuration::from_millis(t_ms).as_nanos());
@@ -291,8 +329,6 @@ pub fn run(kind: DeviceKind, scenario: &Scenario) -> Result<Timeline, String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Runs {
     pub kind: DeviceKind,
-    /// The state a device starts in.
-    pub initial: &'static str,
     pub timelines: Vec<Timeline>,
     pub reactions: Vec<Reaction>,
 }
@@ -333,10 +369,21 @@ impl Runs {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Runs {
             kind,
-            initial: DeviceStatus::initial(kind).state_name(),
             reactions: reactions(kind, scenarios, &timelines)?,
             timelines,
         })
+    }
+
+    /// The states the machine starts in, before its first cycle. It may
+    /// depend on how the device is set up.
+    pub fn initial(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = Vec::new();
+        for t in &self.timelines {
+            if !out.contains(&t.initial) {
+                out.push(t.initial);
+            }
+        }
+        out
     }
 
     /// Every transition shown, in the order of the kind's states.
@@ -500,6 +547,36 @@ mod tests {
                 (5000, "fault", "0", deviation)
             ]
         );
+    }
+
+    const VALVE: &str = include_str!("../../../docs/devices/valve.scenarios.toml");
+
+    fn valve_runs() -> Runs {
+        let scenarios = parse_scenarios(DeviceKind::Valve, VALVE).unwrap();
+        Runs::of(DeviceKind::Valve, &scenarios).unwrap()
+    }
+
+    #[test]
+    fn the_valves_scenarios_reach_everything() {
+        assert_eq!(valve_runs().uncovered(), Vec::<String>::new());
+    }
+
+    /// A valve starts on its way to the end it rests at.
+    #[test]
+    fn a_kind_starts_where_its_machine_does() {
+        assert_eq!(runs(MFC).initial(), ["idle"]);
+        assert_eq!(valve_runs().initial(), ["closing", "opening"]);
+    }
+
+    /// All off is the command that takes a valve to rest, as in the cyclic
+    /// task: it closes one that is normally closed and opens the other.
+    #[test]
+    fn all_off_takes_a_valve_to_rest() {
+        let runs = valve_runs();
+        for (name, state) in [("all_off", "closing"), ("normally_open", "opening")] {
+            let row = rows(&runs, name).into_iter().find(|r| r.0 == 2000);
+            assert_eq!(row, Some((2000, state, "off", None)), "{name}");
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Goal 16 — Device documents
 
-Status: current; steps 16.1 to 16.7 done, 16.8 next. Written 2026-12-21
+Status: current; steps 16.1 to 16.8 done, 16.9 next. Written 2026-12-21
 (D166 to D171) from the user's description of the goal and one round of
 options in conversation the same day. The table under "Settled so far"
 says which choices are the user's and which are proposals of this
@@ -488,8 +488,25 @@ check pass.
   after approval, from this step; 16.11 adds the kinds with no files.
   `--tool` and the index, `docs/devices/README.md`, come with the tool
   sheets (16.10).
-- [ ] **16.8 The skill,** written from what steps 16.5 to 16.7 took.
+- [x] **16.8 The skill,** written from what steps 16.5 to 16.7 took.
   *Check:* the valve's document is made with the skill alone.
+  *Result (the valve's assumptions approved by the user 2026-12-22):*
+  `.claude/skills/document-device`. It starts a kind
+  with two short files, so that the command can say what is missing.
+  Added to the scenario file: `<key> = false` takes away a key that
+  `[device]` gives, which a valve with a travel time in place of a switch
+  needs. A new session made the valve's document with the skill alone,
+  now 19 scenarios and 12 assumptions; the skill was then corrected
+  where that session had to guess. The diagram now starts where the state
+  machine does: a valve starts `closing`, or `opening`.
+  Found, and fixed as a change of its own before the assumptions were
+  approved (D172): a valve or a two-position device in a fault with its
+  output held on kept it on through a lost bus, and drove it again when
+  the bus was back; and `on_fault = "on"`, which could switch an output
+  on with no command, is removed. Found, and not changed: a device file
+  is accepted with its switches swapped, with a wrong `normally`, and
+  with any `input_filter_ms`. For later, in the roadmap: a seating time
+  for valves.
 - [ ] **16.9 The other kinds:** two-position, gauge, turbo pump, RF
   generator, throttle valve, each with the skill.
   *Check:* for each, the user approves the assumptions; what was found

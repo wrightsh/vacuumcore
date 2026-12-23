@@ -1,0 +1,219 @@
+# What the valve is for, what its words mean, and what it takes to be true
+# (Goal 16, D169). `cargo xtask device-docs` builds docs/devices/valve.md
+# from this file, the code, and valve.scenarios.toml.
+#
+# An assumption's id is kept for good: the id of one that is removed is
+# not used again. The two `approved` keys are written by `cargo xtask
+# device-docs --approve valve`, which the user runs, and never by hand.
+
+format = 1
+approved = "2026-12-22"
+approved_digest = "1a1f80b72f0e530df6596818674bb9f97363bae606582f27b46a7baa58c995d8"
+
+summary = "A valve that is open or closed, moved by one digital output, with a position switch or a travel time at each end. VacuumCore switches the output, waits for the valve to arrive, and faults when a switch says that it did not arrive or did not stay."
+models = [
+  "A valve that one output moves and that goes back by itself when the output is off, such as a pneumatic valve with a spring return and a single solenoid pilot, normally closed or normally open.",
+  "The same with a switch at both ends, at one end, or at neither.",
+]
+
+[state.open]
+text = "The valve arrived at its open end, by its open switch or by `open_travel_ms`. Only the switches it has are watched."
+
+[state.closed]
+text = "The valve arrived at its closed end, by its closed switch or by `close_travel_ms`. Only the switches it has are watched."
+
+[state.opening]
+text = "The valve was sent to open and has not arrived. A normally open valve also starts here, unless its open switch is on in the first cycle."
+
+[state.closing]
+text = "The valve was sent to close and has not arrived. A normally closed valve also starts here, unless its closed switch is on in the first cycle."
+
+[state.fault]
+text = "The valve did not arrive, did not stay, or its switches cannot be believed. The output is as `on_fault` says and the position is not known. Only Reset is taken."
+
+[fault.open_timeout]
+text = "The open switch did not come on within `open_timeout_ms`: no air, a stuck valve, or a switch out of place. A valve with `open_travel_ms` never has it."
+
+[fault.close_timeout]
+text = "The closed switch did not come on within `close_timeout_ms`: a stuck valve, air that does not vent, or a switch out of place. A valve with `close_travel_ms` never has it."
+
+[fault.both_inputs]
+text = "Both switches were on for longer than `input_filter_ms`, moving or at rest: a stuck switch, or a short in the wiring. Only a valve with both switches has it."
+
+[fault.position_lost]
+text = "The switch of the end the valve was at went off for longer than `input_filter_ms`, with no command: the valve moved, the air failed, or the switch or its wire did."
+
+[fault.io_invalid]
+text = "A terminal flagged one of its switches as invalid, or the bus was lost. It faults at once, in any state, with no filter. The EL1008, the one digital input terminal in the catalogue, flags nothing: with it this is always a lost bus."
+
+[key.normally]
+text = "Where the valve is with its output off. It decides which command switches the output on, and nothing compares it with the valve."
+
+[key.output]
+text = "The digital output that moves the valve. On opens a normally closed valve and closes a normally open one."
+
+[key.open_input]
+text = "The switch that is on when the valve is open. Leave it out, and give `open_travel_ms`, if there is none."
+
+[key.closed_input]
+text = "The switch that is on when the valve is closed. Leave it out, and give `close_travel_ms`, if there is none."
+
+[key.open_timeout_ms]
+text = "How long opening may take, counted from the command; at the `normally` end also from the first cycle, and from a Reset. Turning round starts it again; a second Open does not. At least two cycles."
+
+[key.close_timeout_ms]
+text = "How long closing may take, counted from the command; at the `normally` end also from the first cycle, and from a Reset. Turning round starts it again; a second Close does not. At least two cycles."
+
+[key.open_travel_ms]
+text = "How long after the command the valve counts as open, with nothing to see that it is. Turning round counts the whole time again. At least two cycles."
+
+[key.close_travel_ms]
+text = "How long after the command the valve counts as closed, with nothing to see that it is. Turning round counts the whole time again. At least two cycles."
+
+[key.input_filter_ms]
+text = "How long both switches may be on, or the switch of the end it is at off, before it is a fault. It does not delay arrival or an invalid input. Any value is taken, also 0 and one longer than the time-outs."
+
+[key.on_fault]
+text = "What a fault does to the output, not to the valve: `off` sends the valve to its `normally` end, `hold` leaves the output as it was. A fault never switches it on, and a lost bus switches it off either way."
+
+[command."valve.open"]
+text = "Sends the valve to open, also while it is closing. When it is open or opening it is taken and changes nothing."
+
+[command."valve.close"]
+text = "Sends the valve to close, also while it is opening. When it is closed or closing it is taken and changes nothing."
+
+[command."valve.reset"]
+text = "Clears a fault and leaves the output as it is; the valve is then on its way to the end that output drives it to, or there. If an input is still invalid it faults again in the same cycle."
+
+[[assumption]]
+id = "VALVE-A1"
+about = "hardware"
+text = "The valve goes to its `normally` end by itself when the output is off, and stays there. A valve that stays where it was left, such as one with two solenoids, does not close or open when VacuumCore says so."
+source = ["goal-03"]
+not_checked = "Only a switch at the `normally` end shows it, as a time-out. Without that switch nothing does."
+
+[[assumption]]
+id = "VALVE-A2"
+about = "wiring"
+text = "`normally` is that of the valve, and each switch is wired to its own key. The device file takes either mistake; a valve with both switches then never arrives at its `normally` end, and faults on that time-out the first time the program runs."
+source = ["goal-03"]
+checked_by = ["scenario: wrong_way_round"]
+
+[[assumption]]
+id = "VALVE-A3"
+about = "hardware"
+text = "With no switch at an end, the valve is there when the travel time is over. One that is slower, stuck, without air, or given the wrong `normally` counts as there all the same, and an interlock that requires that state is met."
+source = ["D31", "goal-03"]
+not_checked = "The travel time is a number in the device file; there is no input to compare it with."
+
+[[assumption]]
+id = "VALVE-A4"
+about = "wiring"
+text = "The switch at one end is not used to judge the other. A valve with an open switch and `close_travel_ms` counts as closed after that time, also with its open switch still on."
+source = ["D31", "goal-03"]
+checked_by = ["scenario: one_switch_stays_on"]
+
+[[assumption]]
+id = "VALVE-A5"
+about = "hardware"
+text = "A switch that is on means the valve is at that end. It does not mean that the valve seals, or that gas can pass."
+source = ["goal-03"]
+not_checked = "The switches are all the device reads. A leak past a closed valve shows only in a pressure."
+
+[[assumption]]
+id = "VALVE-A6"
+about = "wiring"
+text = "A switch input that is off means the valve is not at that end. A broken wire or a switch without its supply reads the same, so it shows as `position_lost` or a time-out, and for the end the valve is not at only when it next goes there."
+source = ["goal-03"]
+not_checked = "A digital input is on or off, and the terminals catalogued for switches report no broken wire."
+
+[[assumption]]
+id = "VALVE-A7"
+about = "process"
+text = "The `normally` end is the right place to be when the program starts, on All off, and when the bus is lost: a normally open valve opens. No interlock stops it."
+source = ["D24", "D33", "D68"]
+checked_by = [
+  "scenario: normally_open",
+  "scenario: starts_open",
+  "scenario: bus_lost",
+  "test: crates/vc-rt/tests/devices.rs::bus_loss_faults_the_device_with_its_output_off",
+]
+
+[[assumption]]
+id = "VALVE-A8"
+about = "process"
+text = "Switching the output off is right whenever the bus is lost, also for a tool that chose `hold` and a valve held in a fault; it stays off until Reset and a new command."
+source = ["D24", "D70", "D172"]
+checked_by = [
+  "test: crates/vc-device/src/two_position.rs::bus_loss_switches_off_an_output_held_in_a_fault",
+  "test: crates/vc-rt/tests/devices.rs::an_output_held_in_a_fault_stays_off_after_a_lost_bus",
+  "scenario: bus_lost",
+  "scenario: held_fault_then_bus_lost",
+]
+
+[[assumption]]
+id = "VALVE-A9"
+about = "process"
+text = "An invalid switch input is a fault also for a valve at rest, so a terminal that flags its inputs for a moment leaves its valves in fault until each is reset."
+source = ["goal-03"]
+checked_by = [
+  "scenario: invalid_input",
+  "test: crates/vc-device/src/two_position.rs::io_invalid_faults_from_any_state",
+]
+
+[[assumption]]
+id = "VALVE-A10"
+about = "wiring"
+text = "The output's terminal switches off by itself when process data stops, so a crash of the program sends the valve to its `normally` end."
+source = ["D24", "bench: docs/target-setup.md, Fault and shutdown checks (step 1.8) and Bench valve (Goal 3 step 3.7)"]
+not_checked = "It is the terminal's own watchdog, which the device file does not look at. The bench showed it for an EL2008."
+
+[[assumption]]
+id = "VALVE-A11"
+about = "wiring"
+text = "`input_filter_ms` is longer than the bounce of the switches and shorter than any loss of position that matters. A long one hides both `position_lost` and `both_inputs`."
+source = ["D31", "goal-03"]
+not_checked = "It is not compared with anything: a device file with 0 or with 60000 is taken."
+
+[[assumption]]
+id = "VALVE-A12"
+about = "wiring"
+text = "`normally` and the two switches are not both wrong. Together the two mistakes hide each other: the valve works without a fault, shows open as closed, and opens when it is told to close."
+source = ["goal-03"]
+not_checked = "The switches then agree with the output. Only looking at the valve, or at a pressure, shows it."
+
+[[does_not]]
+text = "It does not drive a valve with an output for each direction, or one that stays where it was left."
+
+[[does_not]]
+text = "It has no position between open and closed, and no speed. For a valve that controls pressure see the throttle valve."
+
+[[does_not]]
+text = "It does not look at pressure, flow, or the air supply. What must be true before it moves is an interlock's to say."
+
+[[does_not]]
+text = "It does not try again after a time-out, and it does not go back to where it was."
+
+[[does_not]]
+text = "It has no readings: its state and its travel times cannot be put in a log shape or on the run screen as a value."
+
+[[does_not]]
+text = "It does not count cycles or warn of a valve that is getting slower."
+
+[[builder]]
+text = "Find out where the valve goes with its solenoid off, and give that as `normally`. Without switches, look at the valve itself: nothing else will show it."
+
+[[builder]]
+text = "Fit a switch at the end that matters most to an interlock. A travel time says how long ago the valve was told, not where it is."
+
+[[builder]]
+text = "Set `on_fault` from what the output does to this valve, not from the word. `hold` keeps an open valve open through a bad switch; what must open when things go wrong is a normally open valve."
+
+[[builder]]
+text = "Take the time-outs and travel times from the slowest move seen on the tool, at the lowest air pressure it runs on, with room. Leave `input_filter_ms` out unless a switch bounces for longer."
+
+[[builder]]
+text = "Where closing or opening could hit something, interlock that command, and protect against All off, a fault, and a lost bus with hardware."
+
+[[builder]]
+text = "At the bench, open and close it and compare each switch with the valve; then hold a switch off to see the time-out, and pull the bus cable with the valve open."

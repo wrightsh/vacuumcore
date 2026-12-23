@@ -230,7 +230,7 @@ behavior trees; devices run state machines.
   PECVD tool, a track coater) are later goals.
   Plan: [docs/goals/goal-15-tool-folders-and-files.md](docs/goals/goal-15-tool-folders-and-files.md)
 
-- **Goal 16 — Device documents.** Current; steps 16.1 to 16.7 done.
+- **Goal 16 — Device documents.** Current; steps 16.1 to 16.8 done.
   Every device kind gets one document that says how it works, how it is
   meant to work, and what it assumes, and every tool folder a sheet of
   its devices. `cargo xtask device-docs` builds them, the same bytes
@@ -263,6 +263,17 @@ Future goals have no number until one becomes current (D130).
   each connects to on screen, in a mode with the cyclic task stopped
   and no live I/O (raised 2026-12-16; left out of Goals 14 and 15). It
   writes into the tool folder of Goal 15.
+- **A seating time for valves.** An optional key, such as
+  `close_seat_ms`: how long after the closed switch comes on a valve is
+  still `closing`, so that it has fully seated before an interlock or a
+  behavior takes it as closed (raised 2026-12-22, while documenting the
+  valve; left out of Goal 16, in which no device changes what it does).
+  Without the key a valve does what it does today. To settle first:
+  whether the switch going off again in that time starts it again;
+  whether the time counts towards `close_timeout_ms`; what a valve that
+  is closed when the program starts, or after Reset, does; and whether
+  the open end and the two-position device have one too. Until then a
+  `wait` after the close gives a behavior the time, but not an interlock.
 - **Simulated tools.** An evaporator, a PECVD tool, an RIE beyond the
   demo, and a track coater, each a tool folder (Goal 15) with the
   device kinds and the simulator model it needs (raised 2026-12-16).

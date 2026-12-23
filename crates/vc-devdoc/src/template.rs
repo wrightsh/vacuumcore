@@ -403,10 +403,10 @@ fn shown_by(names: &[String]) -> String {
 /// The transitions the scenarios show, drawn and listed.
 fn diagram(runs: &Runs) -> String {
     let edges = runs.edges();
-    let mut out = format!(
-        "\n```mermaid\nstateDiagram-v2\n    [*] --> {}\n",
-        runs.initial
-    );
+    let mut out = String::from("\n```mermaid\nstateDiagram-v2\n");
+    for state in runs.initial() {
+        out.push_str(&format!("    [*] --> {state}\n"));
+    }
     for e in &edges {
         out.push_str(&format!("    {} --> {} : {}\n", e.from, e.to, e.on));
     }
@@ -575,9 +575,17 @@ fn scenarios(runs: &Runs) -> String {
             let with: Vec<String> = t
                 .changes
                 .iter()
-                .map(|(k, v)| code(&format!("{k} = {v}")))
+                .map(|(k, v)| match v.as_str() {
+                    "true" => format!("with {}", code(k)),
+                    "false" => format!("without {}", code(k)),
+                    _ => format!("with {}", code(&format!("{k} = {v}"))),
+                })
                 .collect();
-            out.push_str(&format!("\nWith {}.\n", with.join(", ")));
+            let mut with = with.join(", ");
+            if let Some(first) = with.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            out.push_str(&format!("\n{with}.\n"));
         }
         let outputs: Vec<String> = t
             .outputs

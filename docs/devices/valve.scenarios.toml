@@ -1,0 +1,247 @@
+# What a valve does, as named scenarios (Goal 16, D168). Each is run
+# through the real state machine of crates/vc-device/src/valve.rs, and the
+# two_position.rs it is built on, every 10 ms, and its timeline is written
+# into docs/devices/valve.md. Times are bus time from 0; the inputs are off
+# and valid until a step changes them, so a valve that starts closed is
+# given its closed switch at 0 ms.
+
+[device]
+normally = "closed"
+open_timeout_ms = 2000
+close_timeout_ms = 3000
+input_filter_ms = 100
+on_fault = "off"
+
+[[scenario]]
+name = "open_and_close"
+title = "The valve is opened and closed, and each switch comes on in time"
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 100, command = "valve.open" },
+  { at_ms = 200, input = { closed_input = false } },
+  { at_ms = 600, input = { open_input = true } },
+  { at_ms = 2000, command = "valve.close" },
+  { at_ms = 2100, input = { open_input = false } },
+  { at_ms = 2500, input = { closed_input = true } },
+  { until_ms = 2600 },
+]
+
+[[scenario]]
+name = "normally_open"
+title = "A normally open valve is closed by its output, and All off opens it"
+device = { normally = "open" }
+steps = [
+  { at_ms = 0, input = { open_input = true } },
+  { at_ms = 100, command = "valve.close" },
+  { at_ms = 200, input = { open_input = false } },
+  { at_ms = 600, input = { closed_input = true } },
+  { at_ms = 2000, command = "all_off" },
+  { at_ms = 2100, input = { closed_input = false } },
+  { at_ms = 2500, input = { open_input = true } },
+  { until_ms = 2600 },
+]
+
+[[scenario]]
+name = "reversed"
+title = "The valve is told to close while opening and to open while closing; each time it turns round, with a full time-out again"
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 100, command = "valve.open" },
+  { at_ms = 200, input = { closed_input = false } },
+  { at_ms = 1000, command = "valve.close" },
+  { at_ms = 1500, command = "valve.open" },
+  { at_ms = 3400, input = { open_input = true } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "open_timeout"
+title = "The open switch never comes on; a second Open does not start the time-out again, and Reset leaves the valve closed"
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 100, command = "valve.open" },
+  { at_ms = 200, input = { closed_input = false } },
+  { at_ms = 1500, command = "valve.open" },
+  { at_ms = 2500, input = { closed_input = true } },
+  { at_ms = 3000, command = "valve.reset" },
+  { until_ms = 3100 },
+]
+
+[[scenario]]
+name = "close_timeout"
+title = "The valve is told to close and stays open"
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 100, command = "valve.open" },
+  { at_ms = 200, input = { closed_input = false } },
+  { at_ms = 600, input = { open_input = true } },
+  { at_ms = 1000, command = "valve.close" },
+  { until_ms = 4500 },
+]
+
+[[scenario]]
+name = "both_inputs"
+title = "The closed switch sticks on while the valve opens: both switches are on, and it never counts as open"
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 100, command = "valve.open" },
+  { at_ms = 500, input = { open_input = true } },
+  { until_ms = 1000 },
+]
+
+[[scenario]]
+name = "short_loss"
+title = "A switch drops out for no longer than the filter, twice, and nothing happens"
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 1000, input = { closed_input = false } },
+  { at_ms = 1100, input = { closed_input = true } },
+  { at_ms = 1200, input = { closed_input = false } },
+  { at_ms = 1300, input = { closed_input = true } },
+  { until_ms = 2000 },
+]
+
+[[scenario]]
+name = "position_lost"
+title = "The open switch of an open valve goes off for longer than the filter"
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 100, command = "valve.open" },
+  { at_ms = 200, input = { closed_input = false } },
+  { at_ms = 600, input = { open_input = true } },
+  { at_ms = 2000, input = { open_input = false } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "invalid_input"
+title = "An invalid input is a fault at once, also for a closed valve that nobody has asked to move"
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 1000, input = { valid = false } },
+  { at_ms = 1500, input = { valid = true } },
+  { at_ms = 2000, command = "valve.reset" },
+  { until_ms = 2100 },
+]
+
+[[scenario]]
+name = "bus_lost"
+title = "The bus is lost with the valve open and comes back; the valve closes and stays closed until it is told to open"
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 100, command = "valve.open" },
+  { at_ms = 200, input = { closed_input = false } },
+  { at_ms = 600, input = { open_input = true } },
+  { at_ms = 2000, input = { bus_lost = true } },
+  { at_ms = 2500, input = { bus_lost = false, open_input = false, closed_input = true } },
+  { at_ms = 3000, command = "valve.reset" },
+  { until_ms = 3100 },
+]
+
+[[scenario]]
+name = "held_fault_then_bus_lost"
+title = "With `on_fault = \"hold\"` a fault leaves the output on; losing the bus switches it off, and it stays off when the bus is back"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 100, command = "valve.open" },
+  { at_ms = 200, input = { closed_input = false } },
+  { at_ms = 600, input = { open_input = true } },
+  { at_ms = 1000, input = { open_input = false } },
+  { at_ms = 3000, input = { bus_lost = true } },
+  { at_ms = 4000, input = { bus_lost = false } },
+  { until_ms = 4500 },
+]
+
+[[scenario]]
+name = "all_off"
+title = "All off with the valve open"
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 100, command = "valve.open" },
+  { at_ms = 200, input = { closed_input = false } },
+  { at_ms = 600, input = { open_input = true } },
+  { at_ms = 2000, command = "all_off" },
+  { at_ms = 2100, input = { open_input = false } },
+  { at_ms = 2500, input = { closed_input = true } },
+  { until_ms = 2600 },
+]
+
+[[scenario]]
+name = "all_off_in_a_held_fault"
+title = "All off in a held fault switches the output off; the fault stays until Reset"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 100, command = "valve.open" },
+  { at_ms = 200, input = { closed_input = false } },
+  { at_ms = 3000, command = "all_off" },
+  { at_ms = 3500, input = { closed_input = true } },
+  { at_ms = 4000, command = "valve.reset" },
+  { until_ms = 4100 },
+]
+
+[[scenario]]
+name = "reset_with_the_output_on"
+title = "With `on_fault = \"hold\"` the output is still on in the fault, and Reset leaves it on: the valve goes on opening, with a full time-out again"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 100, command = "valve.open" },
+  { at_ms = 200, input = { closed_input = false } },
+  { at_ms = 3000, command = "valve.reset" },
+  { at_ms = 3400, input = { open_input = true } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "starts_open"
+title = "The program starts with the valve still open: it closes, without a command"
+steps = [
+  { at_ms = 0, input = { open_input = true } },
+  { at_ms = 200, input = { open_input = false } },
+  { at_ms = 700, input = { closed_input = true } },
+  { until_ms = 1000 },
+]
+
+[[scenario]]
+name = "wrong_way_round"
+title = "A normally open valve is given as normally closed: it faults the first time the program runs"
+steps = [
+  { at_ms = 0, input = { open_input = true } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "no_switches"
+title = "With no switches the position is counted from the travel times, at the start as well"
+device = { open_timeout_ms = false, close_timeout_ms = false, open_travel_ms = 500, close_travel_ms = 800 }
+steps = [
+  { at_ms = 1000, command = "valve.open" },
+  { at_ms = 2000, command = "valve.close" },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "one_switch_stays_on"
+title = "With no closed switch, a valve that does not close counts as closed after its travel time, with its open switch still on"
+device = { close_timeout_ms = false, close_travel_ms = 800 }
+steps = [
+  { at_ms = 1000, command = "valve.open" },
+  { at_ms = 1400, input = { open_input = true } },
+  { at_ms = 2000, command = "valve.close" },
+  { until_ms = 4000 },
+]
+
+[[scenario]]
+name = "refused"
+title = "What is refused changes nothing, and neither does a command to go where the valve is"
+steps = [
+  { at_ms = 0, input = { closed_input = true } },
+  { at_ms = 100, command = "valve.reset" },
+  { at_ms = 200, command = "valve.close" },
+  { at_ms = 1000, input = { closed_input = false } },
+  { at_ms = 2000, command = "valve.open" },
+  { at_ms = 2100, command = "valve.close" },
+  { until_ms = 2500 },
+]
