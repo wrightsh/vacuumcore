@@ -1,25 +1,80 @@
 //! The sections of a device document, in the one order every kind has.
-//! So far it has what is printed from facts, with the authored line of
-//! each, and what is recorded from scenarios; the authored sections join
-//! them (step 16.7).
+//! What is printed from facts has the authored line of each beside it;
+//! what is recorded from scenarios and what is only authored have sections
+//! of their own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use vc_api::{DeviceKind, registry::Param};
 use vc_config::{Direction, KeyDefault, KeyNeed, KeyType, KeyWhen, RangeEnd, SignalKind};
 
-use crate::authored::{Authored, Entry};
+use crate::authored::{About, Assumption, Authored, Entry, References, authored_path};
 use crate::facts::Facts;
 use crate::markdown::{code, codes, line, number, table};
 use crate::run::Runs;
-use crate::scenario::CYCLE_MS;
+use crate::scenario::{CYCLE_MS, scenarios_path};
+
+/// A kind's document, whole.
+pub fn document(facts: &Facts, runs: &Runs, authored: &Authored, refs: &References<'_>) -> String {
+    let kind = facts.kind;
+    let mut out = format!(
+        "<!-- Built by `cargo xtask device-docs` from the code, {}, and {}. \
+         Do not edit it: change those and build again. -->\n\n",
+        authored_path(kind),
+        scenarios_path(kind)
+    );
+    out.push_str(&sections(facts, Some(runs), Some(authored)));
+    for section in [
+        assumptions(authored, refs),
+        list("What it does not do", &authored.does_not),
+        list("For the tool builder", &authored.builder),
+        decided(authored, refs),
+    ] {
+        out.push('\n');
+        out.push_str(&section);
+    }
+    out
+}
+
+/// The headings under which two documents differ, each once, in order; the
+/// text before the first heading is "the header".
+pub fn changed_sections(old: &str, new: &str) -> Vec<String> {
+    let split = |text: &str| {
+        let mut out: Vec<(String, String)> = vec![("the header".to_owned(), String::new())];
+        for line in text.lines() {
+            match line.strip_prefix("## ").or(line.strip_prefix("### ")) {
+                Some(heading) => out.push((heading.to_owned(), String::new())),
+                None => {
+                    if let Some((_, body)) = out.last_mut() {
+                        body.push_str(line);
+                        body.push('\n');
+                    }
+                }
+            }
+        }
+        out
+    };
+    let (old, new) = (split(old), split(new));
+    let mut out: Vec<String> = Vec::new();
+    let only = |of: &[(String, String)], other: &[(String, String)], out: &mut Vec<String>| {
+        for section in of {
+            if !other.contains(section) && !out.contains(&section.0) {
+                out.push(section.0.clone());
+            }
+        }
+    };
+    only(&new, &old, &mut out);
+    only(&old, &new, &mut out);
+    out
+}
 
 /// The document's built sections, as Markdown: from the facts, from the
 /// runs of the kind's scenarios when it has them, and with the lines of its
 /// authored file when it has one.
-pub fn sections(facts: &Facts, runs: Option<&Runs>, authored: Option<&Authored>) -> String {
-    let mut sections = vec![
-        header(facts),
+fn sections(facts: &Facts, runs: Option<&Runs>, authored: Option<&Authored>) -> String {
+    let mut sections = vec![header(facts, authored)];
+    sections.extend(authored.map(what_it_is));
+    sections.extend([
         SAFETY.to_owned(),
         signals(facts, authored),
         keys(facts, authored),
@@ -29,7 +84,7 @@ pub fn sections(facts: &Facts, runs: Option<&Runs>, authored: Option<&Authored>)
         readings(facts, authored),
         interlocks(facts),
         behaviors(facts),
-    ];
+    ]);
     sections.extend(runs.map(scenarios));
     sections.join("\n")
 }
@@ -75,25 +130,135 @@ fn title(kind: DeviceKind) -> &'static str {
     }
 }
 
-fn header(f: &Facts) -> String {
-    format!(
-        "# {}\n\n{}",
-        title(f.kind),
-        table(
-            &["", ""],
-            &[
-                vec![
-                    "In a device file".into(),
-                    code(&format!("type = \"{}\"", f.kind.word()))
-                ],
-                vec![
-                    "State machine".into(),
-                    format!("[{0}](../../{0})", f.source)
-                ],
-                vec!["VacuumCore".into(), env!("CARGO_PKG_VERSION").into()],
-            ],
-        )
-    )
+fn header(f: &Facts, authored: Option<&Authored>) -> String {
+    let mut rows = vec![
+        vec![
+            "In a device file".into(),
+            code(&format!("type = \"{}\"", f.kind.word())),
+        ],
+        vec![
+            "State machine".into(),
+            format!("[{0}](../../{0})", f.source),
+        ],
+        vec!["VacuumCore".into(), env!("CARGO_PKG_VERSION").into()],
+    ];
+    if let Some(a) = authored {
+        let approved = match (&a.approved, a.not_approved(f.kind)) {
+            (Some(date), None) => format!("approved {date}"),
+            (Some(date), Some(_)) => format!("**not approved**: changed since {date}"),
+            (None, _) => "**not approved**".to_owned(),
+        };
+        rows.push(vec!["[Assumptions](#assumptions)".into(), approved]);
+    }
+    format!("# {}\n\n{}", title(f.kind), table(&["", ""], &rows))
+}
+
+fn what_it_is(a: &Authored) -> String {
+    let mut out = format!(
+        "## What it is\n\n{}\n\nIt stands for:\n\n",
+        line(&a.summary)
+    );
+    for model in &a.models {
+        out.push_str(&format!("- {}\n", line(model)));
+    }
+    out
+}
+
+fn list(title: &str, entries: &[Entry]) -> String {
+    let mut out = format!("## {title}\n\n");
+    for entry in entries {
+        out.push_str(&format!("- {}\n", line(&entry.text)));
+    }
+    out
+}
+
+fn assumptions(a: &Authored, refs: &References<'_>) -> String {
+    let row = |a: &Assumption| {
+        let sources: Vec<String> = a.source.iter().map(|s| source_link(s, refs)).collect();
+        let checked = match &a.not_checked {
+            Some(why) => format!("**not checked.** {}", line(why)),
+            None => {
+                let checks: Vec<String> = a.checked_by.iter().map(|c| check_link(c)).collect();
+                checks.join(", ")
+            }
+        };
+        vec![a.id.clone(), line(&a.text), sources.join(", "), checked]
+    };
+    let mut out = String::from(
+        "## Assumptions\n\nWhat it takes to be true and cannot see for itself. An id is kept for \
+         good. One that is not\nchecked rests on the hardware, the wiring, or the process alone.\n",
+    );
+    for about in [
+        About::Hardware,
+        About::Wiring,
+        About::Process,
+        About::Software,
+    ] {
+        let rows: Vec<Vec<String>> = a
+            .assumption
+            .iter()
+            .filter(|a| a.about == about)
+            .map(row)
+            .collect();
+        if !rows.is_empty() {
+            out.push_str(&format!(
+                "\nAbout the {}:\n\n{}",
+                about.word(),
+                table(&["Id", "Assumption", "Source", "Checked by"], &rows)
+            ));
+        }
+    }
+    out
+}
+
+/// A decision or a goal as a link; a manual or a bench result as it is.
+fn source_link(source: &str, refs: &References<'_>) -> String {
+    match refs.goal(source) {
+        Some(goal) => format!("[{source}](../goals/{})", goal.file),
+        None if refs.decision(source).is_some() => format!("[{source}](../decisions.md)"),
+        None => line(source),
+    }
+}
+
+/// A scenario as a link to its timeline, a test as its name with a link to
+/// its file.
+fn check_link(check: &str) -> String {
+    if let Some(name) = check.strip_prefix("scenario: ") {
+        return format!("scenario [{}](#{name})", code(name));
+    }
+    match check
+        .strip_prefix("test: ")
+        .and_then(|t| t.split_once("::"))
+    {
+        Some((file, name)) => format!("test [{}](../../{file})", code(name)),
+        None => line(check),
+    }
+}
+
+/// The decisions and the goals the assumptions name, with their titles.
+fn decided(a: &Authored, refs: &References<'_>) -> String {
+    let named: BTreeSet<&str> = a
+        .assumption
+        .iter()
+        .flat_map(|a| a.source.iter().map(String::as_str))
+        .collect();
+    let mut decisions: Vec<(u32, String)> = named
+        .iter()
+        .filter_map(|s| {
+            let number = s.strip_prefix('D')?.parse().ok()?;
+            Some((
+                number,
+                format!("- {}: {}\n", source_link(s, refs), refs.decision(s)?),
+            ))
+        })
+        .collect();
+    decisions.sort();
+    let mut out = String::from("## Where it was decided\n\n");
+    out.extend(decisions.into_iter().map(|(_, line)| line));
+    for goal in named.iter().filter_map(|s| refs.goal(s)) {
+        out.push_str(&format!("- [{}](../goals/{})\n", goal.title, goal.file));
+    }
+    out
 }
 
 /// Whether a file must have a key.
@@ -661,5 +826,19 @@ mod tests {
             });
             assert!(beside, "{name}");
         }
+    }
+
+    #[test]
+    fn a_change_is_named_by_its_heading() {
+        let old = "# A\n\n## States\n\nx\n\n### `one`\n\n1\n\n### `two`\n\n2\n";
+        assert_eq!(changed_sections(old, old), Vec::<String>::new());
+        let new = old.replace("2\n", "3\n");
+        assert_eq!(changed_sections(old, &new), ["`two`"]);
+        assert_eq!(changed_sections(old, &old.replace("# A", "# B")).len(), 1);
+        // One taken away, and one added.
+        assert_eq!(
+            changed_sections(old, &old.replace("`two`", "`2`")),
+            ["`2`", "`two`"]
+        );
     }
 }

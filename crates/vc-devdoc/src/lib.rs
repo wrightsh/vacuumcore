@@ -16,9 +16,9 @@ mod scenario;
 mod template;
 
 pub use authored::{
-    About, Assumption, Authored, Entry, References, approve, authored_path, parse_authored,
+    About, Assumption, Authored, Entry, Goal, References, approve, authored_path, parse_authored,
 };
 pub use facts::{CommandFacts, Facts, RefusalTable, StateFacts, TripFacts, ValuePlaceFacts};
 pub use run::{Edge, Reaction, Row, Runs, Timeline, Transition, run};
-pub use scenario::{CYCLE_MS, Scenario, parse_scenarios};
-pub use template::sections;
+pub use scenario::{CYCLE_MS, Scenario, parse_scenarios, scenarios_path};
+pub use template::{changed_sections, document};
