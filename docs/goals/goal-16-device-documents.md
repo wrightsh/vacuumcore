@@ -1,6 +1,6 @@
 # Goal 16 — Device documents
 
-Status: current; steps 16.1 to 16.5 done, 16.6 next. Written 2026-12-21
+Status: current; steps 16.1 to 16.6 done, 16.7 next. Written 2026-12-21
 (D166 to D171) from the user's description of the goal and one round of
 options in conversation the same day. The table under "Settled so far"
 says which choices are the user's and which are proposals of this
@@ -459,8 +459,20 @@ check pass.
   `on_fault`, for a table of what the fault leaves on the outputs. No
   timeline was a surprise. Only the MFC can be run so far; the other
   kinds' adapters come with 16.8 and 16.9.
-- [ ] **16.6 The authored file:** its shape, its checks, `--approve`;
+- [x] **16.6 The authored file:** its shape, its checks, `--approve`;
   the MFC's, written by hand in this step, before there is a skill.
+  *Result (the MFC's assumptions approved by the user 2026-12-22):* `docs/devices/mfc.toml`, with ten assumptions, five of
+  them not checked by anything; the authored line of each fact is a
+  "Meaning" column in the document. Added to the design: a `test:` must
+  name a function marked `#[test]`; an assumption has `checked_by` or
+  `not_checked`, not both; and `--approve` refuses a file with any other
+  problem. That a removed id is not used again is a rule and not a check:
+  the file does not list the removed ones. Added to the MFC's scenarios:
+  `setpoint_inside_the_tolerance`. Found, and not changed: a setpoint no
+  larger than the tolerance is `controlling` with no flow; `full_scale`
+  is not compared with the scale of either signal; `unit` is not compared
+  with the signals' unit; and a setpoint terminal that holds its last
+  value when process data stops is accepted.
 - [ ] **16.7 The MFC's document, whole;** `device-docs` and `--check`.
   *Check:* the user reads `docs/devices/mfc.md` and says what the
   template lacks or has too much of. The template is changed here,

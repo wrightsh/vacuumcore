@@ -1,0 +1,183 @@
+# What the MFC is for, what its words mean, and what it takes to be true
+# (Goal 16, D169). `cargo xtask device-docs` builds docs/devices/mfc.md
+# from this file, the code, and mfc.scenarios.toml.
+#
+# An assumption's id is kept for good: the id of one that is removed is
+# not used again. The two `approved` keys are written by `cargo xtask
+# device-docs --approve mfc`, which the user runs, and never by hand.
+
+format = 1
+approved = "2026-12-22"
+approved_digest = "652977e8ca0affdf56f2cb7ad146baca78e60298f2030551fafbd547a0fd0bc4"
+
+summary = "A mass flow controller with an analog setpoint and an analog flow readback. VacuumCore gives the setpoint, waits for the flow to settle on it, and faults when it does not get there or does not stay."
+models = [
+  "An MFC that controls the flow itself, takes its setpoint as a voltage and gives its flow as one, such as 0 to 5 V or 0 to 10 V.",
+]
+
+[state.idle]
+text = "The setpoint is zero: off. The flow is shown and not watched."
+
+[state.settling]
+text = "A setpoint above zero was given, and the flow has not yet stayed within tolerance for `settle_ms`."
+
+[state.controlling]
+text = "The flow settled on the setpoint, and has not been out of tolerance for as long as `deviation_ms` since."
+
+[state.fault]
+text = "The flow did not settle, did not stay, or could not be read. Only Reset is taken, and it leaves the MFC idle at zero."
+
+[fault.settle_timeout]
+text = "The flow did not settle within `settle_timeout_ms` of the setpoint: no gas, a closed valve upstream, or an MFC that is off."
+
+[fault.deviation]
+text = "Once settled, the flow was out of tolerance for `deviation_ms` without a break."
+
+[fault.io_invalid]
+text = "The readback was invalid while settling or controlling, or the bus was lost then. It faults at once, with no delay."
+
+[key.setpoint]
+text = "The analog output the MFC takes its setpoint from, scaled in flow units in the bus file."
+
+[key.flow]
+text = "The analog input that reads the MFC's flow, scaled in the same unit as the setpoint."
+
+[key.full_scale]
+text = "The largest setpoint, in the flow unit. A larger one is held to it; a recipe with a larger one is refused."
+
+[key.tolerance_pct]
+text = "How far the flow may be from the setpoint and still count as on it, in % of `full_scale`, not of the setpoint. Exactly on the limit is within."
+
+[key.settle_ms]
+text = "How long the flow must stay within tolerance to have settled. Leaving the tolerance starts it again."
+
+[key.settle_timeout_ms]
+text = "How long settling may take, counted from the last setpoint. Must be longer than `settle_ms`."
+
+[key.deviation_ms]
+text = "How long the flow may be out of tolerance once settled. Coming back within tolerance starts it again."
+
+[key.on_fault]
+text = "What a fault does to the setpoint: `zero` stops the gas, `hold` leaves the setpoint as it was. A lost bus zeroes it either way."
+
+[key.unit]
+text = "The flow unit to show. It converts nothing, and it is not compared with the unit of the signals."
+
+[command."mfc.set_flow"]
+text = "Gives the setpoint. Zero, or less, is off. Any other value starts settling, also when the MFC is already controlling."
+
+[command."mfc.reset"]
+text = "Clears a fault and leaves the MFC idle at zero. It does not bring the old setpoint back."
+
+[reading.setpoint]
+text = "The setpoint asked for. In a fault it still shows what was asked, also when the output is zero."
+
+[reading.flow]
+text = "The flow the MFC reports, in every state; none while the readback is invalid."
+
+[[assumption]]
+id = "MFC-A1"
+about = "hardware"
+text = "The MFC holds the flow with its own control loop. VacuumCore writes the setpoint and never corrects it from the readback; an MFC that does not reach it or keep it faults."
+source = ["goal-04", "D43"]
+checked_by = ["scenario: settle_timeout", "scenario: deviation"]
+
+[[assumption]]
+id = "MFC-A2"
+about = "hardware"
+text = "The readback is the flow that is delivered. An MFC that reads right and delivers wrong looks healthy."
+source = ["goal-13", "D150"]
+not_checked = "The device has no second measurement of the flow. A flow check by rate of rise, as the demo tool has, is what finds it."
+
+[[assumption]]
+id = "MFC-A3"
+about = "hardware"
+text = "A setpoint of zero stops the flow. Gas that passes an idle MFC is not a fault."
+source = ["goal-13", "D43"]
+not_checked = "The flow is not watched in `idle`, and an MFC that lets gas by may read zero."
+
+[[assumption]]
+id = "MFC-A4"
+about = "hardware"
+text = "Setpoint and readback are linear in flow, so two points in the bus file scale each."
+source = ["D21", "D43"]
+not_checked = "A curve in either shows only as an error of the flow, and only when it is larger than the tolerance."
+
+[[assumption]]
+id = "MFC-A5"
+about = "wiring"
+text = "Setpoint and readback are scaled in the same unit. A device file whose two signals have different units is refused."
+source = ["D43"]
+checked_by = ["test: crates/vc-config/src/devices.rs::bad_mfcs_say_what_is_wrong"]
+
+[[assumption]]
+id = "MFC-A6"
+about = "wiring"
+text = "The two scales and `full_scale` are those of the MFC on the line, for the gas it carries."
+source = ["D21", "D43"]
+not_checked = "Nothing reads the MFC's range or its gas, and `full_scale` is not compared with the scale of either signal."
+
+[[assumption]]
+id = "MFC-A7"
+about = "wiring"
+text = "The setpoint's terminal drives zero by itself when process data stops, so a crash of the program stops the gas."
+source = ["goal-02", "D24"]
+not_checked = "It is a setting of the terminal in the bus file, which the device file does not look at."
+
+[[assumption]]
+id = "MFC-A8"
+about = "process"
+text = "A setpoint smaller than the tolerance is accepted, and counts as reached with no flow at all."
+source = ["D43"]
+checked_by = ["scenario: setpoint_inside_the_tolerance"]
+
+[[assumption]]
+id = "MFC-A9"
+about = "process"
+text = "An MFC at rest needs no readback, so an invalid one is not a fault until gas is asked for."
+source = ["D43"]
+checked_by = [
+  "test: crates/vc-device/src/mfc.rs::an_invalid_readback_faults_only_while_flowing",
+  "scenario: invalid_readback",
+]
+
+[[assumption]]
+id = "MFC-A10"
+about = "process"
+text = "Stopping the gas is right whenever the bus is lost, also for a tool that chose `hold`; an MFC that was flowing stays off until Reset and a new setpoint."
+source = ["D43", "D70"]
+checked_by = [
+  "test: crates/vc-device/src/mfc.rs::bus_loss_zeroes_the_setpoint_even_when_holding",
+  "test: crates/vc-rt/tests/mfc.rs::bus_loss_zeroes_the_setpoint_and_faults_a_flowing_mfc",
+  "scenario: bus_lost",
+]
+
+[[does_not]]
+text = "It has no digital interface to the MFC: no gas selection, no zeroing, no alarm or status input."
+
+[[does_not]]
+text = "It does not ramp. The setpoint goes to its new value in one cycle."
+
+[[does_not]]
+text = "It applies no gas correction factor. The numbers are in the unit the bus file scales them in."
+
+[[does_not]]
+text = "It does not switch the valves of its gas line, and does not know whether they are open."
+
+[[does_not]]
+text = "It has no command to drive the MFC's own valve fully open or shut."
+
+[[builder]]
+text = "Scale both signals in flow units in the bus file, from the MFC's data sheet, and give `full_scale` in the same unit."
+
+[[builder]]
+text = "Set the setpoint's channel to drive zero when process data stops, as tools/bench/mfc/bus.toml does."
+
+[[builder]]
+text = "Take `settle_timeout_ms` from the slowest settling seen on the tool, with room, and `deviation_ms` from the longest dip that does no harm."
+
+[[builder]]
+text = "Where a setpoint has to be no larger than `tolerance_pct` of `full_scale`, do not take `controlling` as a sign that gas flows."
+
+[[builder]]
+text = "At the bench, set three flows and measure the setpoint with a meter; then close the gas supply and see the fault."

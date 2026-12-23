@@ -2,7 +2,7 @@
 //! `cargo run -p vc-devdoc --example sections -- mfc`. `cargo xtask
 //! device-docs` takes its place (step 16.7).
 
-use vc_devdoc::{Facts, Runs, parse_scenarios, sections};
+use vc_devdoc::{Facts, Runs, authored_path, parse_authored, parse_scenarios, sections};
 
 fn main() -> Result<(), String> {
     let word = std::env::args().nth(1).unwrap_or_default();
@@ -15,7 +15,15 @@ fn main() -> Result<(), String> {
         }
         Err(_) => None,
     };
-    print!("{}", sections(&Facts::of(kind), runs.as_ref()));
+    let file = authored_path(kind);
+    let authored = match std::fs::read_to_string(&file) {
+        Ok(text) => Some(parse_authored(&text).map_err(|e| format!("{file}: {e}"))?),
+        Err(_) => None,
+    };
+    print!(
+        "{}",
+        sections(&Facts::of(kind), runs.as_ref(), authored.as_ref())
+    );
     for problem in runs.iter().flat_map(Runs::uncovered) {
         eprintln!("{problem}");
     }
