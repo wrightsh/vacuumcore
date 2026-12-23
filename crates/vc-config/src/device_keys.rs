@@ -115,11 +115,7 @@ const TWO_POSITION: &[DeviceKey] = &[
     key("actuated_travel_ms", DURATION, Or("actuated_input")),
     key("rest_travel_ms", DURATION, Or("rest_input")),
     key("input_filter_ms", DURATION, Default(Ms(50))),
-    key(
-        "on_fault",
-        KeyType::Choice(&["off", "on", "hold"]),
-        Required,
-    ),
+    key("on_fault", KeyType::Choice(&["off", "hold"]), Required),
 ];
 
 const VALVE: &[DeviceKey] = &[
@@ -142,11 +138,7 @@ const VALVE: &[DeviceKey] = &[
     key("open_travel_ms", DURATION, Or("open_input")),
     key("close_travel_ms", DURATION, Or("closed_input")),
     key("input_filter_ms", DURATION, Default(Ms(50))),
-    key(
-        "on_fault",
-        KeyType::Choice(&["off", "on", "hold"]),
-        Required,
-    ),
+    key("on_fault", KeyType::Choice(&["off", "hold"]), Required),
 ];
 
 const LOG: KeyWhen = KeyWhen::Is("conversion", "log");

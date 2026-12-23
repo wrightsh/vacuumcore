@@ -215,7 +215,7 @@ fn a_valve_opens_and_closes_and_reports_the_simulated_travel_time() {
 
 #[test]
 fn a_held_input_gives_the_timeout_and_the_configured_output() {
-    for (on_fault, expect) in [("off", 0), ("on", 1), ("hold", 1)] {
+    for (on_fault, expect) in [("off", 0), ("hold", 1)] {
         let mut r = rig(on_fault);
         r.steps(2);
         r.force("di.ch2", Some(0));
@@ -236,6 +236,28 @@ fn a_held_input_gives_the_timeout_and_the_configured_output() {
         r.steps(1);
         assert_eq!(r.wire("do.ch1"), expect, "{on_fault}: on the wire");
     }
+}
+
+/// The valve is in a fault with its output held on when the cable is
+/// pulled: plugged back in, nothing drives it (D24).
+#[test]
+fn an_output_held_in_a_fault_stays_off_after_a_lost_bus() {
+    let mut r = rig("hold");
+    r.steps(2);
+    r.force("di.ch2", Some(0));
+    r.command(DeviceCommand::Open);
+    r.steps(201);
+    assert_eq!(r.valve().fault, Some(ValveFault::OpenTimeout));
+    assert_eq!(r.wire("do.ch1"), 1, "held");
+    r.pull();
+    r.steps(5);
+    assert_eq!(r.raw("do.ch1"), 0);
+    r.replug();
+    for _ in 0..10 {
+        r.steps(1);
+        assert_eq!((r.raw("do.ch1"), r.wire("do.ch1")), (0, 0));
+    }
+    assert_eq!(r.valve().state, ValveState::Fault);
 }
 
 #[test]
@@ -330,7 +352,7 @@ fn bad_device_commands_are_rejected() {
 
 #[test]
 fn bus_loss_faults_the_device_with_its_output_off() {
-    for on_fault in ["off", "on", "hold"] {
+    for on_fault in ["off", "hold"] {
         let mut r = rig(on_fault);
         r.open_to_completion();
         assert_eq!(r.raw("do.ch1"), 1);
@@ -414,29 +436,27 @@ fn all_off_leaves_every_output_off_and_the_valve_closing() {
 
 #[test]
 fn all_off_clears_the_output_of_a_faulted_device() {
-    for on_fault in ["on", "hold"] {
-        let mut r = rig(on_fault);
-        r.force("di.ch2", Some(0));
-        r.command(DeviceCommand::Open);
-        r.steps(200);
-        assert_eq!(r.valve().state, ValveState::Fault);
-        assert_eq!(r.raw("do.ch1"), 1, "{on_fault}");
-        let rejected = r.snap.rejected_commands;
-        r.step(&[Command::AllOff]);
-        assert_eq!(r.raw("do.ch1"), 0, "{on_fault}");
-        assert_eq!(r.valve().state, ValveState::Fault);
-        assert_eq!(
-            r.snap.rejected_commands, rejected,
-            "all off is not a mistake"
-        );
-        r.steps(2);
-        assert_eq!(r.wire("do.ch1"), 0, "{on_fault}");
-    }
+    let mut r = rig("hold");
+    r.force("di.ch2", Some(0));
+    r.command(DeviceCommand::Open);
+    r.steps(200);
+    assert_eq!(r.valve().state, ValveState::Fault);
+    assert_eq!(r.raw("do.ch1"), 1);
+    let rejected = r.snap.rejected_commands;
+    r.step(&[Command::AllOff]);
+    assert_eq!(r.raw("do.ch1"), 0);
+    assert_eq!(r.valve().state, ValveState::Fault);
+    assert_eq!(
+        r.snap.rejected_commands, rejected,
+        "all off is not a mistake"
+    );
+    r.steps(2);
+    assert_eq!(r.wire("do.ch1"), 0);
 }
 
 #[test]
 fn shutdown_and_drop_leave_every_output_off() {
-    for on_fault in ["off", "on", "hold"] {
+    for on_fault in ["off", "hold"] {
         let mut r = rig(on_fault);
         r.force("di.ch2", Some(0));
         r.command(DeviceCommand::Open);
@@ -673,7 +693,7 @@ require = [{{ signal = "di.ch8", on = true }}]
 /// any other device and stay off until Reset and a new command.
 #[test]
 fn bus_loss_faults_a_valve_with_no_switches_and_its_output_stays_off() {
-    for on_fault in ["off", "on", "hold"] {
+    for on_fault in ["off", "hold"] {
         let mut r = rig_text(&format!(
             r#"
 [[device]]

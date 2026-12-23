@@ -157,11 +157,12 @@ Output in `Fault`, from the configuration:
 | `on_fault` | Output |
 |---|---|
 | `"off"` | off |
-| `"on"` | on |
 | `"hold"` | left as it was when the fault was detected |
 
-`IoInvalid` from a lost bus is the exception: the output goes off whatever
-`on_fault` says, because the cyclic task already switches every output to
+(`"on"` was a third choice until D172.)
+
+A lost bus is the exception: the output goes off whatever `on_fault` says,
+also when the device was already in `Fault` with its output held on (D172), because the cyclic task already switches every output to
 its safe value when the bus is lost (D24) and the device must agree with
 what is on the wire.
 
@@ -182,7 +183,7 @@ pub struct TwoPositionConfig {
     pub actuate_timeout: BusDuration,
     pub return_timeout: BusDuration,
     pub input_filter: BusDuration,
-    pub on_fault: OnFault,            // Off | On | Hold
+    pub on_fault: OnFault,            // Off | Hold
 }
 
 pub struct TwoPositionInputs {
@@ -270,7 +271,7 @@ open_input = "di.ch2"
 closed_input = "di.ch3"
 open_timeout_ms = 2000
 close_timeout_ms = 2000
-on_fault = "off"             # "off" | "on" | "hold"
+on_fault = "off"             # "off" | "hold"
 # input_filter_ms = 50       # optional, default 50
 
 # The generic type, for comparison. Not in the bench file.
@@ -333,7 +334,7 @@ Rules:
 - A device command is refused while process data is not being exchanged,
   like any other command that sets an output.
 - Shutdown and `Drop` write safe values for every output, owned or not, as
-  today. `on_fault = "on"` and `"hold"` never apply on the way out.
+  today. `on_fault = "hold"` never applies on the way out.
 - Devices are built at startup and stored in a fixed slice. The
   no-allocation test covers a task with devices.
 
@@ -478,7 +479,7 @@ On the simulator:
   match the simulated travel time to within two cycles.
 - Holding a limit switch off gives `OpenTimeout` or `CloseTimeout` after
   the configured time, to within one cycle. The output then matches
-  `on_fault`, for each of its three settings.
+  `on_fault`, for each of its settings.
 - `Reset` returns the valve to service once the cause is gone. Open and
   Close do nothing while it is faulted.
 - A device file that names a missing signal, or uses one signal twice, is
@@ -509,7 +510,7 @@ Timing:
 
 | Risk | Mitigation |
 |---|---|
-| `on_fault = "on"` or `"hold"` reads like a safety function | It is equipment protection only. Shutdown, bus loss, and the terminal watchdog still switch the output off, and the document says so |
+| `on_fault = "hold"` reads like a safety function | It is equipment protection only. Shutdown, bus loss, and the terminal watchdog still switch the output off, and the document says so |
 | The two-position interface does not fit the Goal 4 devices | It is not meant to. Each device type has its own inputs and status; only `BusTime`, the command path, and the status enum are shared |
 | `PositionLost` trips on switch bounce | `input_filter_ms`, default 50 ms; measured on the bench in 3.7 |
 | Bus time counted from cycles drifts from real time when cycles overrun | Overruns are already counted and have been zero in every soak; a reported time is "bus cycles", and the document says so. Distributed clocks (Q6) are the fix if it ever matters |

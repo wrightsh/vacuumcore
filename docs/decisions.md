@@ -348,7 +348,7 @@ error, because a theme never affects control. Details in
   position already reached, and a reversed move, record no transition time.
 - A `Reset` whose cause is still present faults again in the same step,
   applying `on_fault` (or bus loss) afresh, so output may change on a step
-  that stays in `Fault`.
+  that stays in `Fault`. (Since D172 only a lost bus changes it, to off.)
 
 **D32 (2026-11-23) — Device file resolution (Goal 3 step 3.4).**
 `vc_config::resolve_devices(file, text, &ResolvedBus)` returns
@@ -2837,6 +2837,26 @@ the authored file and under those checks. The MFC is done first, end to
 end, and read by the user before the skill is written and the other six
 kinds follow, so that the template is changed once. Not chosen: a
 warning, which nobody would act on.
+
+**D172 (2026-12-22) — A fault never switches an output on, and a lost bus
+switches off one that was held.** For valves and two-position devices;
+found while documenting the valve (Goal 16 step 16.8), and fixed as a
+change of its own.
+- **Fixed:** a device already in `Fault` with its output held on kept it on
+  when the bus was then lost, and drove it again when the bus came back,
+  with no command. That was against D24, D33, and D70. A lost bus now
+  switches the output off in every state, as for the MFC and the turbo
+  pump. The first fault stays the one shown, and Reset finds the output
+  off.
+- **Removed:** `on_fault = "on"` (the user's choice). It differed from
+  `"hold"` only when the output was off at the fault: it then moved a
+  device at rest or on its way there with no command, past its interlocks,
+  and a Reset could do it again. What must be open when things go wrong is
+  a normally open valve, which is right on a power cut too; what must stay
+  open through a bad switch is `"hold"`. With it gone, Reset switches
+  nothing on, as Goal 6 says.
+- A device file with `"on"` is refused by name, from 0.16.0. No tool in the
+  repository had it.
 
 ## Open
 
