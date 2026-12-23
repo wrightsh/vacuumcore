@@ -224,8 +224,9 @@ impl DeviceKind {
             DeviceKind::TwoPosition => matches!(command, C::Actuate | C::Return),
             DeviceKind::Mfc => matches!(command, C::SetFlow(_)),
             DeviceKind::TurboPump => matches!(command, C::Start),
-            // Set power only stores a setpoint, and the regulation mode
-            // changes only while RF is off: RF on is the gate.
+            // The regulation mode changes only while RF is off. Set power
+            // reaches the output while RF is on, and is still not here:
+            // `on_lost` on the interlock of RF on switches RF off (D175).
             DeviceKind::RfGenerator => matches!(command, C::RfOn),
             // Two-way, and a set point moves it too (D124).
             DeviceKind::ThrottleValve => matches!(command, C::Open | C::Close | C::SetPressure(_)),

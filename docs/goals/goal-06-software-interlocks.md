@@ -194,7 +194,7 @@ nothing, so it is never interlocked.
 | Two-position | `two_position.actuate`, `two_position.return` | `two_position.reset` |
 | MFC | `mfc.set_flow` with a value above zero | `mfc.set_flow` with zero, `mfc.reset` |
 | Turbo pump | `turbo.start` | `turbo.stop`, `turbo.reset` |
-| RF generator | `rf.on` | `rf.off`, `rf.set_power` (only stores a setpoint), `rf.regulate_forward` and `rf.regulate_load` (only while off), `rf.reset` |
+| RF generator | `rf.on` | `rf.off`, `rf.set_power` (D175), `rf.regulate_forward` and `rf.regulate_load` (only while off), `rf.reset` |
 | Throttle valve (Goal 11, D124) | `apc.open`, `apc.close`, `apc.set_pressure` (any value: zero opens it) | `apc.reset` |
 | Gauge | (no commands) | |
 

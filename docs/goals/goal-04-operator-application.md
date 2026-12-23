@@ -574,7 +574,8 @@ the table at the top).
   the generator is wired for one, or `"selectable"` with a
   `regulation_output` that selects load, as on an Advanced Energy
   Paramount. A selectable mode switches only with RF off, starts at
-  forward, and returns to forward after a fault or Reset. In load mode the
+  forward, and returns to forward after a fault, a Reset, All off, or a
+  lost bus (the last two since D175). In load mode the
   power monitor input reads delivered power, so the same input is compared
   with the setpoint and the reading is labelled `load`.
 - `at_limit` is shown, not acted on. `Overtemp` faults in any state;
