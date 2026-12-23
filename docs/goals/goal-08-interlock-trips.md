@@ -152,8 +152,10 @@ cycle after All off.
 | Gauge | (no commands) | | |
 
 - Reset is never a trip command.
-- A device in Fault is left alone: its own fault reaction has already
-  acted, and it takes no commands until it is reset.
+- A device in Fault takes no commands until it is reset, so none is sent.
+  If its fault left an output on (`on_fault = "hold"`), the trip switches
+  that output off instead, and the device stays in Fault (D173; until then
+  it was left alone).
 - The table is data in `vc-api`, `DeviceKind::trips()`: each entry has
   the command, the command it blocks, and whether a status needs nothing
   done. The device file, the task, the gateway, and the tests read that
@@ -173,15 +175,16 @@ cycle after All off.
      same, so the delay starts again at the release. Done.
   3. Start its timer if it is not running. If the delay has not passed:
      done.
-  4. The device is in Fault, already where the trip would take it, or
-     has that same command pending: done.
+  4. The device is already where the trip would take it, or has that same
+     command pending, or is in Fault with no output on: done.
   5. All off is pending: done; All off wins.
   6. Another interlock of the device blocks the trip command (D93): set
      `held`, report it if the bit was clear, and try again next cycle.
   7. Otherwise the trip command becomes the device's pending command.
      A command that was pending, from a person or a tree, is refused
      with `Interlocked` and this interlock's number. Set `tripped`,
-     clear `held`, report it.
+     clear `held`, report it. A device in Fault gets no command: its
+     output is switched off (D173).
 - The device then takes the command like any other, in the same cycle.
   Once it is closing, step 4 ends the matter until someone opens it again.
 - `tripped` is cleared when the device next takes a command from a person

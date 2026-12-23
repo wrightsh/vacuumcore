@@ -263,12 +263,9 @@ impl Device {
         }
     }
 
-    /// The outputs go off now; the machine follows at its next step.
-    fn all_off(&mut self) {
-        self.pending = Pending::AllOff;
-        self.from_tree = false;
-        self.overridden = false;
-        self.forget_trips();
+    /// Switch the machine's outputs off. In fault that is all it takes: the
+    /// state stays, and the next step writes them.
+    fn clear_output(&mut self) {
         match &mut self.machine {
             Machine::TwoPosition(m) => m.clear_output(),
             Machine::Valve(m) => m.clear_output(),
@@ -278,6 +275,15 @@ impl Device {
             Machine::Rf(m) => m.clear_output(),
             Machine::ThrottleValve(m) => m.clear_output(),
         }
+    }
+
+    /// The outputs go off now; the machine follows at its next step.
+    fn all_off(&mut self) {
+        self.pending = Pending::AllOff;
+        self.from_tree = false;
+        self.overridden = false;
+        self.forget_trips();
+        self.clear_output();
         self.raw = [0; OUTPUTS];
         if let Machine::Mfc(_) | Machine::ThrottleValve(_) = self.machine {
             self.raw[0] = self.to_raw(0, 0.0);
@@ -1624,6 +1630,9 @@ fn blocked(
 /// device's step that follow in the same cycle. `event` is called once
 /// when a trip sends its command and once when it is first held.
 ///
+/// A device in fault takes no command. If its fault left an output on
+/// (`on_fault = "hold"`), the trip switches the output off instead (D173).
+///
 /// Returns `Some` when a pending command was displaced: its request's
 /// number if a person sent it, `None` inside if a tree did (which then
 /// finds `Interlocked` in `taken`).
@@ -1657,11 +1666,18 @@ fn trip(
         if now.since(since) < delay {
             continue;
         }
-        // A device in fault has had its own reaction and takes no
-        // commands; one already there, or on its way, needs none.
+        // A device in fault takes no commands: there is only an output to
+        // switch off, if the fault held it on. One already where the
+        // command leads, or on its way, needs none.
         let status = device.status(now);
-        let done = device.kind.trip(command).is_none_or(|t| t.done(&status));
-        if status.is_fault() || done || device.pending == Pending::Command(command) {
+        let fault = status.is_fault();
+        let nothing_to_do = if fault {
+            !status.is_driving()
+        } else {
+            device.kind.trip(command).is_none_or(|t| t.done(&status))
+                || device.pending == Pending::Command(command)
+        };
+        if nothing_to_do {
             device.held &= !bit;
             continue;
         }
@@ -1686,6 +1702,9 @@ fn trip(
         }
         let device = &mut devices[n];
         let displaced = match device.pending {
+            // What is pending goes on to the device, which refuses all but
+            // Reset, and Reset finds the output off.
+            _ if fault => None,
             Pending::Command(_) => {
                 if std::mem::take(&mut device.from_tree) {
                     device.taken = Some(Taken::Rejected {
@@ -1697,9 +1716,15 @@ fn trip(
             }
             _ => None,
         };
-        device.pending = Pending::Command(command);
-        device.pending_seq = None;
-        device.from_tree = false;
+        if fault {
+            // A trip's command never drives an output on (D95), so off is
+            // where it leads. The step in this cycle writes it.
+            device.clear_output();
+        } else {
+            device.pending = Pending::Command(command);
+            device.pending_seq = None;
+            device.from_tree = false;
+        }
         device.tripped |= bit;
         device.held &= !bit;
         event(EventKind::Trip {

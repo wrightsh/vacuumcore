@@ -167,8 +167,8 @@ What an interlock of this device can block:
 What an interlock of another device can require of this one: the states `idle`, `controlling`.
 
 What an interlock of this device can send when its conditions are lost (`on_lost`).
-The device file refuses one that would switch an output on, and a device in `fault`
-is left alone.
+The device file refuses one that would switch an output on. A device in `fault` takes no
+command; an output its fault left on is switched off instead.
 
 | Sends | Undoes | Nothing to send in |
 | --- | --- | --- |

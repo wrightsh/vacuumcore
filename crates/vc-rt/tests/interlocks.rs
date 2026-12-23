@@ -700,6 +700,75 @@ fn a_device_in_fault_is_left_alone() {
     assert_eq!(r.snap.rejected_commands, 0);
 }
 
+/// The gate valve open, with `on_fault = "hold"`, in a fault that holds its
+/// output on: both switches at once, for longer than the input filter.
+fn gate_held_in_fault() -> Rig {
+    let at = DEMO_DEVICES.find("name = \"v_gate\"").unwrap();
+    let (before, gate) = DEMO_DEVICES.split_at(at);
+    let gate = gate.replacen("on_fault = \"off\"", "on_fault = \"hold\"", 1);
+    let mut r = rig_with(&format!("{before}{gate}"));
+    assert_eq!(r.one(GATE, DeviceCommand::Open), Applied);
+    r.settle(GATE, ValveState::Open);
+    r.force("di.ch3", Some(1));
+    r.force("di.ch4", Some(1));
+    r.steps(30);
+    assert_eq!(r.valve(GATE), ValveState::Fault);
+    assert_eq!(r.gate_output(), 1, "held");
+    assert_eq!(r.tripped(GATE), 0);
+    r
+}
+
+impl Rig {
+    fn gate_output(&self) -> i32 {
+        self.snap.raw[self.bus.signal("do.ch2").unwrap()]
+    }
+}
+
+/// D173: a fault that holds the output on has not done what the trip is
+/// for, so the trip switches the output off. The fault stays.
+#[test]
+fn a_trip_switches_off_an_output_held_on_in_a_fault() {
+    use vc_api::behavior::EventKind;
+    let mut r = gate_held_in_fault();
+    let (mut client, mut core) = vc_api::local::link(r.description.clone(), 16);
+    r.task.set_events(core.take_events().unwrap());
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(10);
+    assert_eq!((r.valve(GATE), r.gate_output()), (ValveState::Fault, 0));
+    assert_eq!((r.tripped(GATE), r.held(GATE)), (0b1, 0));
+    assert_eq!(r.snap.rejected_commands, 0);
+    let trips = client.events().map(|e| e.kind);
+    let trips = trips.filter(|k| matches!(k, EventKind::Trip { .. }));
+    assert_eq!(trips.count(), 1, "reported once");
+
+    // The pressure returns: it stays off, and Reset finds it closing.
+    r.force(GAUGE, Some(gauge_raw(3.0)));
+    r.steps(10);
+    assert_eq!((r.valve(GATE), r.gate_output()), (ValveState::Fault, 0));
+    r.force("di.ch3", None);
+    r.force("di.ch4", None);
+    assert_eq!(r.one(GATE, DeviceCommand::Reset), Applied);
+    assert_eq!(r.tripped(GATE), 0);
+    r.settle(GATE, ValveState::Closed);
+}
+
+/// The override and the device's other interlocks hold for it too (D93).
+#[test]
+fn an_override_or_another_interlock_keeps_a_held_output_on() {
+    let mut r = gate_held_in_fault();
+    assert_eq!(r.latch(GATE, InterlockAction::Override), Applied);
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(10);
+    assert_eq!((r.gate_output(), r.tripped(GATE)), (1, 0));
+    r.force("di_rf.arm_home", Some(0));
+    assert_eq!(r.latch(GATE, InterlockAction::Release), Applied);
+    r.steps(5);
+    assert_eq!((r.gate_output(), r.held(GATE)), (1, 0b1));
+    r.force("di_rf.arm_home", Some(1));
+    r.steps(2);
+    assert_eq!((r.gate_output(), r.held(GATE)), (0, 0));
+}
+
 #[test]
 fn an_override_suspends_a_trip_and_its_release_trips() {
     let mut r = gate_open("on_lost_delay_ms = 50\n");

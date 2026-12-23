@@ -614,6 +614,11 @@ mod tests {
                 (TurboState::Fault, Some(TurboFault::IoInvalid))
             );
             assert_eq!(r.output, output, "{on_fault:?}");
+            // Switched off in the fault, by All off or a trip, it stays off.
+            pump.clear_output();
+            assert!(!pump.step(ms(320), invalid, None).output);
+            assert!(!pump.step(ms(330), inputs(true, false), None).output);
+            assert_eq!(pump.status(ms(330)).state, TurboState::Fault);
         }
         // A rundown is timed, so it carries on without inputs.
         let mut pump = at_speed(CONFIG);
