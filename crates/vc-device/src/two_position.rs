@@ -5,12 +5,13 @@ use crate::time::{BusDuration, BusTime};
 
 /// The output level in `Fault`, from the configuration.
 ///
-/// `On` and `Hold` are equipment protection only. Bus loss always forces the
-/// output off, and the cyclic task writes safe values on shutdown.
+/// A fault never switches an output on (D172). `Hold` is equipment
+/// protection only: bus loss always forces the output off, also when the
+/// device was in `Fault` before it, and the cyclic task writes safe values
+/// on shutdown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnFault {
     Off,
-    On,
     /// Left as it was when the fault was detected.
     Hold,
 }
@@ -188,9 +189,14 @@ impl TwoPosition {
             }
         }
 
+        // A lost bus switches the output off in every state. In `Fault` too,
+        // or an output held on there is driven again when the bus is back.
+        if inputs.bus_lost {
+            self.output = false;
+        }
         // Invalid inputs fault the device before anything else is looked at.
         if !inputs.valid && self.state != S::Fault {
-            self.enter_fault(now, FaultCause::IoInvalid, inputs.bus_lost);
+            self.enter_fault(now, FaultCause::IoInvalid);
         }
 
         let rejected = command.is_some_and(|c| self.state.refusal(c).is_some());
@@ -211,7 +217,7 @@ impl TwoPosition {
 
         // Again, so a `Reset` with the cause still present faults at once.
         if !inputs.valid && self.state != S::Fault {
-            self.enter_fault(now, FaultCause::IoInvalid, inputs.bus_lost);
+            self.enter_fault(now, FaultCause::IoInvalid);
         }
 
         if self.state != S::Fault {
@@ -225,7 +231,7 @@ impl TwoPosition {
     }
 
     /// Switch the output off without changing the state. For "all off": a
-    /// device in `Fault` with `on_fault` on or hold must not keep driving.
+    /// device in `Fault` with its output held on must not keep driving.
     /// `Reset` afterwards takes the state from the (now off) output.
     pub fn clear_output(&mut self) {
         if self.state == TwoPositionState::Fault {
@@ -304,7 +310,7 @@ impl TwoPosition {
         self.anomaly_since = None;
     }
 
-    fn enter_fault(&mut self, now: BusTime, cause: FaultCause, bus_lost: bool) {
+    fn enter_fault(&mut self, now: BusTime, cause: FaultCause) {
         self.frozen = match cause {
             FaultCause::ActuateTimeout => {
                 Some((now.since(self.start), self.config.actuate_timeout))
@@ -315,15 +321,10 @@ impl TwoPosition {
         self.state = TwoPositionState::Fault;
         self.fault = Some(cause);
         self.anomaly_since = None;
-        self.output = if bus_lost {
-            false
-        } else {
-            match self.config.on_fault {
-                OnFault::Off => false,
-                OnFault::On => true,
-                OnFault::Hold => self.output,
-            }
-        };
+        match self.config.on_fault {
+            OnFault::Off => self.output = false,
+            OnFault::Hold => {}
+        }
     }
 
     /// Arrival, timeouts, and the filtered input checks for the current state.
@@ -346,7 +347,7 @@ impl TwoPosition {
                 } else if self.config.actuated_travel.is_none()
                     && elapsed >= self.config.actuate_timeout
                 {
-                    self.enter_fault(now, FaultCause::ActuateTimeout, false);
+                    self.enter_fault(now, FaultCause::ActuateTimeout);
                     return;
                 }
             }
@@ -363,7 +364,7 @@ impl TwoPosition {
                     }
                 } else if self.config.rest_travel.is_none() && elapsed >= self.config.return_timeout
                 {
-                    self.enter_fault(now, FaultCause::ReturnTimeout, false);
+                    self.enter_fault(now, FaultCause::ReturnTimeout);
                     return;
                 }
             }
@@ -390,7 +391,7 @@ impl TwoPosition {
             Some(cause) => {
                 let since = *self.anomaly_since.get_or_insert(now);
                 if now.since(since) > self.config.input_filter {
-                    self.enter_fault(now, cause, false);
+                    self.enter_fault(now, cause);
                 }
             }
         }
@@ -755,11 +756,9 @@ mod tests {
     #[test]
     fn on_fault_output_for_each_setting_and_timed_state() {
         // (setting, output when faulted from Actuating, from Returning)
-        for (on_fault, from_act, from_ret) in [
-            (OnFault::Off, false, false),
-            (OnFault::On, true, true),
-            (OnFault::Hold, true, false),
-        ] {
+        for (on_fault, from_act, from_ret) in
+            [(OnFault::Off, false, false), (OnFault::Hold, true, false)]
+        {
             let d = faulted(FaultCause::ActuateTimeout, on_fault);
             assert_eq!(d.status(t(300)).output, from_act, "{on_fault:?} actuating");
             let d = faulted(FaultCause::ReturnTimeout, on_fault);
@@ -779,7 +778,7 @@ mod tests {
 
     #[test]
     fn bus_loss_forces_output_off_whatever_on_fault_says() {
-        for on_fault in [OnFault::Off, OnFault::On, OnFault::Hold] {
+        for on_fault in [OnFault::Off, OnFault::Hold] {
             let mut d = actuated(on_fault);
             let lost = TwoPositionInputs {
                 rest: false,
@@ -793,9 +792,30 @@ mod tests {
         }
     }
 
+    /// A device already in a fault, its output held on, when the bus goes:
+    /// nothing drives it when the bus is back (D24).
+    #[test]
+    fn bus_loss_switches_off_an_output_held_in_a_fault() {
+        let mut d = faulted(FaultCause::ActuateTimeout, OnFault::Hold);
+        assert!(d.status(t(300)).output);
+        let lost = TwoPositionInputs {
+            rest: false,
+            actuated: false,
+            valid: false,
+            bus_lost: true,
+        };
+        assert!(!d.step(t(310), lost, None).output);
+        assert!(!d.step(t(320), mid(), None).output, "the bus is back");
+        // The fault is still the one that came first.
+        assert_eq!(d.status(t(320)).fault, Some(FaultCause::ActuateTimeout));
+        // And Reset leaves the output off.
+        assert!(!d.step(t(330), mid(), Some(Cmd::Reset)).output);
+        assert_eq!(d.status(t(330)).state, S::Returning);
+    }
+
     #[test]
     fn flagged_input_follows_on_fault() {
-        let mut d = actuated(OnFault::On);
+        let mut d = actuated(OnFault::Hold);
         let bad = TwoPositionInputs {
             rest: false,
             actuated: true,
@@ -849,7 +869,7 @@ mod tests {
         assert_eq!((s.state, s.elapsed), (S::Returning, Some(MS(0))));
 
         // Output on, actuated input not on: Actuating with a fresh timer.
-        let mut d = faulted(FaultCause::ActuateTimeout, OnFault::On);
+        let mut d = faulted(FaultCause::ActuateTimeout, OnFault::Hold);
         d.step(t(1000), mid(), Some(Cmd::Reset));
         let s = d.status(t(1000));
         assert_eq!(
@@ -860,7 +880,7 @@ mod tests {
 
     #[test]
     fn reset_with_cause_present_faults_again() {
-        let mut d = faulted(FaultCause::ActuateTimeout, OnFault::On);
+        let mut d = faulted(FaultCause::ActuateTimeout, OnFault::Hold);
         d.step(t(1000), mid(), Some(Cmd::Reset));
         d.step(t(1200), mid(), None);
         assert_eq!(d.status(t(1200)).fault, Some(FaultCause::ActuateTimeout));
@@ -951,7 +971,7 @@ mod tests {
                 bus_lost: !valid && rest,
             });
         }
-        for on_fault in [OnFault::Off, OnFault::On, OnFault::Hold] {
+        for on_fault in [OnFault::Off, OnFault::Hold] {
             let makers: Vec<Box<dyn Fn() -> TwoPosition>> = vec![
                 Box::new(move || at_rest(on_fault)),
                 Box::new(move || actuated(on_fault)),
@@ -982,19 +1002,20 @@ mod tests {
                             let r = d.step(t(now), *i, cmd);
                             let after = d.status(t(now));
                             assert_eq!(r.output, after.output);
+                            assert!(!(i.bus_lost && r.output), "on with the bus lost");
                             if i.valid {
                                 let refused =
                                     cmd.is_some_and(|c| before.state.refusal(c).is_some());
                                 assert_eq!(r.command_rejected, refused, "the rule and step agree");
                             }
                             if r.output != before.output {
-                                // Either a transition, or a Reset that faulted again
-                                // and applied `on_fault` (or bus loss) afresh.
-                                let refault = before.state == S::Fault && cmd == Some(Cmd::Reset);
+                                // Either a transition, or a lost bus switching
+                                // off what a fault held on. Never on in `Fault`.
                                 assert!(
-                                    before.state != after.state || refault,
+                                    before.state != after.state || i.bus_lost,
                                     "output changed without a transition"
                                 );
+                                assert!(!(r.output && after.state == S::Fault));
                             }
                             if before.state == S::Fault && cmd != Some(Cmd::Reset) {
                                 assert_eq!(after.state, S::Fault, "left Fault without Reset");

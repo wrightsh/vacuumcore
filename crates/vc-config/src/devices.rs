@@ -1244,11 +1244,10 @@ fn two_ended(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<(usize, OnFault, BusDura
         Some(on_fault),
         |w| match w {
             "off" => Some(OnFault::Off),
-            "on" => Some(OnFault::On),
             "hold" => Some(OnFault::Hold),
             _ => None,
         },
-        "one of \"off\", \"on\", \"hold\"",
+        "\"off\" or \"hold\"",
     )?;
     let input_filter = cx.ms_or_default("input_filter_ms", d.input_filter_ms)?;
     Ok((output, on_fault, input_filter))
@@ -1558,7 +1557,7 @@ mod tests {
             output = "relay.ch2"
             open_travel_ms = 400
             close_travel_ms = 300
-            on_fault = "on"
+            on_fault = "hold"
             input_filter_ms = 20
         "#;
         let d = resolve_devices("d.toml", text, &bus()).unwrap();
@@ -1573,7 +1572,7 @@ mod tests {
         };
         assert_eq!((*open_input, *closed_input), (None, None));
         assert_eq!(config.open_travel, Some(BusDuration::from_millis(400)));
-        assert_eq!(config.on_fault, OnFault::On);
+        assert_eq!(config.on_fault, OnFault::Hold);
         assert_eq!(config.input_filter, BusDuration::from_millis(20));
     }
 
@@ -1958,7 +1957,14 @@ mod tests {
 
     #[test]
     fn bad_values_and_wrong_type_keys() {
-        assert!(problem(&valve_with("\"off\"", "\"maybe\"")).contains("key `on_fault`"));
+        // `on` was a choice until D172.
+        for word in ["maybe", "on"] {
+            let p = problem(&valve_with("\"off\"", &format!("\"{word}\"")));
+            assert!(
+                p.contains(&format!("`{word}` is not \"off\" or \"hold\"")),
+                "{p}"
+            );
+        }
         assert!(problem(&valve_with("\"closed\"", "\"ajar\"")).contains("key `normally`"));
         assert!(problem(&valve_with("\"valve\"", "\"pump\"")).contains("key `type`"));
         assert!(problem(&valve_with("on_fault = \"off\"", "")).contains("key `on_fault`"));
