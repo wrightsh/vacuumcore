@@ -2876,6 +2876,25 @@ the two-position device (Goal 16 step 16.9), and changed on its own.
 - An interlock without `on_lost` still only blocks commands, and leaves a
   held output on.
 
+**D174 (2026-12-23) — A turbo pump begins with a rundown, and a command in
+the cycle of a fault switches nothing on.** Chosen by the user. Both were
+found while documenting the turbo pump (Goal 16 step 16.9), and are changed
+on their own.
+- **The rundown.** After a program start the pump was `stopped` in the first
+  cycle, also while it still turned from the last run, so an interlock or a
+  behavior that waits for `stopped` went on at once: the demo tool's `vent`
+  would have opened the vent valve. It now begins `decelerating` for the
+  whole `rundown_ms`, for the reason that Reset does (D46): no input says
+  that it has stopped. Start is taken in the rundown, so nothing else waits.
+- **The command.** With `on_fault = "hold"`, a Start in a cycle in which an
+  input was invalid switched the output on and then held it on in the fault,
+  against D172; an MFC did the same with its setpoint. A fault now leaves
+  the output no higher than it was before that cycle, or than was asked for
+  in it. `"hold"` keeps an output that was on, as before.
+- Valves and two-position devices look at their inputs before the command,
+  and the RF generator and the throttle valve clear their outputs in every
+  fault, so none of them did this.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

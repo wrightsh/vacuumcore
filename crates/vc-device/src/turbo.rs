@@ -4,7 +4,9 @@
 //! Start runs it `Accelerating` until at speed is on, or faults it after
 //! the acceleration timeout. There is no input for "stopped", so stopping
 //! is `Decelerating` for the configured rundown, as a valve with no switch
-//! travels. The accelerating input is shown and checked against at speed,
+//! travels. For the same reason a program start counts a rundown before
+//! `Stopped`: the pump may still turn from the last run (D174). The
+//! accelerating input is shown and checked against at speed,
 //! but only at speed ends `Accelerating`.
 
 use crate::{BusDuration, BusTime};
@@ -15,7 +17,8 @@ use crate::{BusDuration, BusTime};
 pub enum TurboOnFault {
     #[default]
     Off,
-    /// Left as it was when the fault was detected.
+    /// Left as it was before the cycle of the fault: a Start in that cycle
+    /// does not switch it on (D174).
     Hold,
 }
 
@@ -120,6 +123,8 @@ pub struct Turbo {
     output: bool,
     at_speed: Option<bool>,
     accelerating: Option<bool>,
+    /// False until the first step, which begins the first rundown.
+    stepped: bool,
     /// When the current timed state began.
     started: BusTime,
     /// Since when at speed has been off (`AtSpeed`).
@@ -131,14 +136,17 @@ pub struct Turbo {
 }
 
 impl Turbo {
+    /// A pump that begins with a rundown: it may still turn from the last
+    /// run, and no input says that it has stopped.
     pub fn new(config: TurboConfig) -> Self {
         Turbo {
             config,
-            state: TurboState::Stopped,
+            state: TurboState::Decelerating,
             fault: None,
             output: false,
             at_speed: None,
             accelerating: None,
+            stepped: false,
             started: BusTime::default(),
             dropped: None,
             conflict: None,
@@ -176,6 +184,12 @@ impl Turbo {
         inputs: TurboInputs,
         command: Option<TurboCommand>,
     ) -> TurboStep {
+        if !self.stepped {
+            self.stepped = true;
+            self.started = now;
+        }
+        let before = self.output;
+        let was_fault = self.state == TurboState::Fault;
         let mut rejected = false;
         if let Some(command) = command {
             if self.state.refusal(command).is_some() {
@@ -217,6 +231,10 @@ impl Turbo {
             }
         } else {
             self.follow(now, inputs);
+        }
+        if self.state == TurboState::Fault && !was_fault {
+            // A Start in the cycle of the fault switches nothing on.
+            self.output &= before;
         }
         // A rundown is timed, so it ends whatever the inputs say.
         if self.state == TurboState::Decelerating && now.since(self.started) >= self.config.rundown
@@ -347,13 +365,65 @@ mod tests {
         pump
     }
 
+    /// A pump at rest at 0 ms: its first rundown is over.
+    fn stopped(config: TurboConfig) -> Turbo {
+        let mut pump = Turbo::new(config);
+        pump.enter(TurboState::Stopped, ms(0));
+        pump.stepped = true;
+        pump
+    }
+
     #[test]
-    fn starts_stopped_with_the_output_off() {
+    fn begins_with_a_whole_rundown_and_the_output_off() {
+        // Bus time need not be zero at the first step. The pump still
+        // turns from the last run, with its at-speed input on at first.
         let mut pump = Turbo::new(CONFIG);
-        let r = pump.step(ms(0), inputs(false, false), None);
-        let s = pump.status(ms(0));
-        assert_eq!((s.state, r.output), (TurboState::Stopped, false));
+        let r = run(&mut pump, 2000, 2490, |t| inputs(t < 2200, false), None);
+        let s = pump.status(ms(2490));
+        assert_eq!((s.state, r.output), (TurboState::Decelerating, false));
         assert_eq!((s.at_speed, s.accelerating), (Some(false), Some(false)));
+        assert_eq!(s.elapsed, Some(BusDuration::from_millis(490)));
+        let r = run(&mut pump, 2500, 2500, |_| inputs(false, false), None);
+        let s = pump.status(ms(2500));
+        assert_eq!((s.state, r.output), (TurboState::Stopped, false));
+    }
+
+    #[test]
+    fn may_be_started_in_the_first_cycle() {
+        let mut pump = Turbo::new(CONFIG);
+        let r = pump.step(ms(2000), inputs(false, false), Some(TurboCommand::Start));
+        let s = pump.status(ms(2000));
+        assert_eq!((s.state, r.output), (TurboState::Accelerating, true));
+        assert_eq!(s.elapsed, Some(BusDuration::ZERO));
+    }
+
+    #[test]
+    fn a_start_in_the_cycle_of_a_fault_does_not_switch_the_output_on() {
+        let invalid = TurboInputs {
+            valid: false,
+            ..inputs(false, false)
+        };
+        for on_fault in [TurboOnFault::Off, TurboOnFault::Hold] {
+            let mut pump = stopped(TurboConfig { on_fault, ..CONFIG });
+            let r = pump.step(ms(10), invalid, Some(TurboCommand::Start));
+            let s = pump.status(ms(10));
+            assert_eq!(
+                (s.state, s.fault, r.output),
+                (TurboState::Fault, Some(TurboFault::IoInvalid), false),
+                "{on_fault:?}"
+            );
+            assert!(!pump.step(ms(20), inputs(true, false), None).output);
+            // A conflict whose filter ends with the Start.
+            let mut pump = stopped(TurboConfig { on_fault, ..CONFIG });
+            run(&mut pump, 0, 40, |_| inputs(true, true), None);
+            let r = pump.step(ms(50), inputs(true, true), Some(TurboCommand::Start));
+            assert_eq!(
+                pump.status(ms(50)).fault,
+                Some(TurboFault::InputConflict),
+                "{on_fault:?}"
+            );
+            assert!(!r.output, "{on_fault:?}");
+        }
     }
 
     #[test]
@@ -439,7 +509,7 @@ mod tests {
     #[test]
     fn both_inputs_on_is_an_input_conflict_in_any_state() {
         // Stopped.
-        let mut pump = Turbo::new(CONFIG);
+        let mut pump = stopped(CONFIG);
         run(&mut pump, 0, 40, |_| inputs(true, true), None);
         assert_eq!(pump.status(ms(40)).state, TurboState::Stopped, "filtered");
         run(&mut pump, 50, 50, |_| inputs(true, true), None);
@@ -539,7 +609,7 @@ mod tests {
         );
         assert!(!r.command_rejected);
         assert_eq!(pump.status(ms(310)).state, TurboState::AtSpeed);
-        let mut pump = Turbo::new(CONFIG);
+        let mut pump = stopped(CONFIG);
         let r = run(
             &mut pump,
             0,
@@ -597,7 +667,7 @@ mod tests {
             valid: false,
             bus_lost: false,
         };
-        let mut pump = Turbo::new(CONFIG);
+        let mut pump = stopped(CONFIG);
         pump.step(ms(0), invalid, None);
         let s = pump.status(ms(0));
         assert_eq!(

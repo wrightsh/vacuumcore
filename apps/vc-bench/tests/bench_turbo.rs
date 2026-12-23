@@ -168,7 +168,10 @@ impl Drop for Rig {
 #[ignore = "needs the bench hardware"]
 fn the_turbo_pump_through_every_state_and_fault() {
     let mut rig = Rig::open();
-    assert_eq!(rig.pump().state, TurboState::Stopped);
+    // The rundown a program start begins with (D174).
+    rig.until(Duration::from_secs(3), "first rundown", |p| {
+        p.state == TurboState::Stopped
+    });
 
     // Start, accelerate for a second, reach speed.
     rig.send(DeviceCommand::Start);

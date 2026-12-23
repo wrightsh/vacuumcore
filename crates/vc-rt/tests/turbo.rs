@@ -126,6 +126,9 @@ impl Rig {
 #[test]
 fn start_accelerates_reaches_speed_and_stop_runs_down() {
     let mut r = rig("off");
+    // It may still turn from the last run: a 2 s rundown first (D174).
+    r.steps(200);
+    assert_eq!(r.pump().state, TurboState::Decelerating);
     r.steps(3);
     assert_eq!(r.pump().state, TurboState::Stopped);
     r.send(DeviceCommand::Start);
@@ -202,6 +205,52 @@ fn losing_speed_faults_and_hold_keeps_it_running_until_reset() {
     r.step(&[]);
     assert_eq!(r.pump().state, TurboState::Decelerating);
     assert!(!r.start_on(), "reset switches it off");
+}
+
+/// A restarted program finds the pump still turning: a device interlocked
+/// on `stopped` waits for the rundown (D174).
+#[test]
+fn after_a_program_start_stopped_is_not_met_before_the_rundown() {
+    let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
+    let text = BENCH_TURBO_DEVICES.to_owned()
+        + r#"
+[[device]]
+name = "vent"
+type = "valve"
+output = "do.ch1"
+open_travel_ms = 100
+close_travel_ms = 100
+normally = "closed"
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [{ device = "tmp1", state = "stopped" }]
+reason = "the turbo pump must be stopped"
+"#;
+    let devices = resolve_devices("turbo.toml", &text, &bus).unwrap();
+    let mut snap = Snapshot::for_description(&describe_with_devices(&bus, &devices));
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let vent = bus.signal("do.ch1").unwrap();
+    let mut opened = Vec::new();
+    for cycle in 0..260 {
+        // Asked for every half second; only the last one is after 2 s.
+        let open = Command::Device {
+            device: DeviceId(1),
+            command: DeviceCommand::Open,
+        };
+        let command = (cycle % 50 == 30).then_some(vc_api::Request::from(open));
+        task.step(
+            command,
+            CycleStats::default(),
+            &mut snap,
+            &mut vc_api::Discard,
+        );
+        if command.is_some() {
+            opened.push(task.backend().bus_output(vent) != 0);
+        }
+    }
+    assert_eq!(opened, [false, false, false, false, true]);
 }
 
 #[test]

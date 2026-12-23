@@ -2404,11 +2404,15 @@ mod tests {
     #[test]
     fn a_turbo_pump_starts_and_stops_from_the_tray() {
         use vc_device::TurboState;
+        // A program start begins with a rundown (D174): a shorter one, so
+        // that the test need not wait 5 s for it.
+        let devices = vc_config::DEMO_DEVICES.replace("rundown_ms = 5000", "rundown_ms = 2000");
         for theme in ["dark", "light"] {
-            let mut a = demo_app(vc_config::DEMO_DEVICES);
+            let mut a = demo_app(&devices);
             a.select_theme(theme);
             let mut h = harness(a);
             settle(&mut h, all_closed);
+            settle(&mut h, |a| turbo(a) == Some(TurboState::Stopped));
             h.get_by_label("chamber.tmp Stopped").click();
             h.step();
             h.step();
@@ -2424,7 +2428,7 @@ mod tests {
             h.get_by_label_contains("/ 15.00 s");
             button(&h, "Stop").click();
             settle(&mut h, |a| turbo(a) == Some(TurboState::Decelerating));
-            h.get_by_label_contains("/ 5.00 s");
+            h.get_by_label_contains("/ 2.00 s");
             // Start again during the rundown.
             button(&h, "Start").click();
             settle(&mut h, |a| turbo(a) == Some(TurboState::Accelerating));
