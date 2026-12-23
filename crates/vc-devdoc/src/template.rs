@@ -706,8 +706,8 @@ fn interlocks(f: &Facts) -> String {
         .collect();
     out.push_str(&format!(
         "\nWhat an interlock of this device can send when its conditions are lost (`on_lost`).\n\
-         The device file refuses one that would switch an output on, and a device in `fault`\n\
-         is left alone.\n\n{}",
+         The device file refuses one that would switch an output on. A device in `fault` takes no\n\
+         command; an output its fault left on is switched off instead.\n\n{}",
         table(&["Sends", "Undoes", "Nothing to send in"], &rows)
     ));
     out

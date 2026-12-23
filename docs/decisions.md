@@ -1301,7 +1301,7 @@ device: valve close or open, two-position return or actuate (narrowed by
 D95), MFC flow zero, turbo stop, RF off; never Reset. The list is data in `vc-api`
 beside D66's. The cyclic task sends the command when the conditions have
 failed for `on_lost_delay_ms` (default 0, at most 60 s) and the device is not already
-there or in Fault. It follows the level, not the edge: while the
+there or in Fault. (In Fault: D173.) It follows the level, not the edge: while the
 conditions fail, the command the trip undoes is blocked as well, whether
 or not `commands` lists it, so `commands` becomes optional. Nothing moves
 back when the conditions return. Because a condition holds only when
@@ -2857,6 +2857,24 @@ change of its own.
   nothing on, as Goal 6 says.
 - A device file with `"on"` is refused by name, from 0.16.0. No tool in the
   repository had it.
+
+**D173 (2026-12-22) — A trip switches off an output that a fault held on.**
+Chosen by the user; narrows D92, which left a device in `Fault` alone
+because its own fault reaction had acted. With `on_fault = "hold"` that
+reaction leaves the output on, so an MFC held in a fault went on flowing
+after the interlock that should stop it was lost. Found while documenting
+the two-position device (Goal 16 step 16.9), and changed on its own.
+- When an interlock with `on_lost` is lost and the device is in `Fault`
+  with an output on, the output goes off. No command is sent, the fault
+  stays until Reset, and Reset finds the output off. It is reported and
+  shown as any trip (D94).
+- The delay, the override, and the device's other interlocks count as for
+  any trip (D92, D93). A trip never drives an output on (D95), so off is
+  where every trip leads.
+- It reaches every kind with `"hold"`: valve, two-position, MFC, and turbo
+  pump. No tool in the repository has `"hold"` on a device with `on_lost`.
+- An interlock without `on_lost` still only blocks commands, and leaves a
+  held output on.
 
 ## Open
 

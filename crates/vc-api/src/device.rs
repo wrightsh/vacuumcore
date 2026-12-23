@@ -270,6 +270,19 @@ impl DeviceStatus {
         }
     }
 
+    /// It has an output on, or an analog one above zero.
+    pub fn is_driving(&self) -> bool {
+        match self {
+            DeviceStatus::TwoPosition(s) => s.output,
+            DeviceStatus::Valve(s) => s.output,
+            DeviceStatus::Gauge(_) => false,
+            DeviceStatus::Mfc(s) => s.output != 0.0,
+            DeviceStatus::TurboPump(s) => s.output,
+            DeviceStatus::RfGenerator(s) => s.rf_on,
+            DeviceStatus::ThrottleValve(s) => s.open_output || s.close_output || s.output != 0.0,
+        }
+    }
+
     /// The device needs the operator's attention: it is in fault, or it is
     /// a gauge with no valid reading. A fault stays until Reset; an invalid
     /// gauge clears by itself when its input is valid again.

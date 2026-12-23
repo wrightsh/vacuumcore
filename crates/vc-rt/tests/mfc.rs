@@ -259,3 +259,42 @@ fn the_bench_mfc_flow_goes_to_zero_when_its_interlock_is_lost() {
         DeviceCommand::SetFlow(100.0),
     );
 }
+
+/// D173: a flow held on in a fault goes to zero with the interlock.
+#[test]
+fn a_flow_held_in_a_fault_goes_to_zero_when_its_interlock_is_lost() {
+    let text = common::with_bench_interlock(BENCH_MFC_DEVICES) + "on_lost = \"mfc.set_flow\"\n";
+    let bus = resolve("bus.toml", BENCH_MFC_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
+    let devices = resolve_devices("mfc.toml", &text.replace("\"zero\"", "\"hold\""), &bus).unwrap();
+    let mut snap = Snapshot::for_description(&describe_with_devices(&bus, &devices));
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let [setpoint, flow, ok] = ["ao.flow", "ai.flow", "di.ch8"].map(|n| bus.signal(n).unwrap());
+    let mut steps = |task: &mut CyclicTask<SimBackend>, commands: &[Command], n: u32| {
+        for i in 0..n {
+            let now = if i == 0 { commands } else { &[] };
+            task.step(
+                now.iter().copied().map(vc_api::Request::from),
+                CycleStats::default(),
+                &mut snap,
+                &mut vc_api::Discard,
+            );
+        }
+        let DeviceStatus::Mfc(m) = snap.devices[0] else {
+            panic!("not an MFC");
+        };
+        (m, snap.raw[setpoint])
+    };
+    task.backend_mut().force_input(ok, Some(1));
+    steps(&mut task, &[], 3);
+    let set = Command::Device {
+        device: DeviceId(0),
+        command: DeviceCommand::SetFlow(250.0),
+    };
+    assert_eq!(steps(&mut task, &[set], 30).0.state, MfcState::Controlling);
+    task.backend_mut().force_input(flow, Some(0));
+    let (m, raw) = steps(&mut task, &[], 110);
+    assert_eq!((m.fault, raw), (Some(MfcFault::Deviation), 16384), "held");
+    task.backend_mut().force_input(ok, Some(0));
+    let (m, raw) = steps(&mut task, &[], 3);
+    assert_eq!((m.state, m.output, raw), (MfcState::Fault, 0.0, 0));
+}
