@@ -298,3 +298,30 @@ fn a_flow_held_in_a_fault_goes_to_zero_when_its_interlock_is_lost() {
     let (m, raw) = steps(&mut task, &[], 3);
     assert_eq!((m.state, m.output, raw), (MfcState::Fault, 0.0, 0));
 }
+
+/// A setpoint sent while the terminal flags the readback faults the MFC and
+/// never reaches the output, also with `hold` (D174).
+#[test]
+fn a_setpoint_sent_with_a_flagged_readback_does_not_reach_the_output() {
+    for on_fault in ["zero", "hold"] {
+        let mut r = rig(0, on_fault);
+        let bus = resolve(
+            "bench-mfc.toml",
+            BENCH_MFC_CONFIG,
+            &Catalogue::builtin().unwrap(),
+        )
+        .unwrap();
+        let error = bus.signal("ai.ch1.error").unwrap();
+        r.steps(3);
+        r.task.backend_mut().sim.force_input(error, Some(1));
+        r.send(DeviceCommand::SetFlow(250.0));
+        r.steps(3);
+        let m = r.mfc();
+        assert_eq!(
+            (m.state, m.fault, m.output),
+            (MfcState::Fault, Some(MfcFault::IoInvalid), 0.0),
+            "{on_fault}"
+        );
+        assert_eq!(r.task.backend().sim.bus_output(r.setpoint), 0, "{on_fault}");
+    }
+}

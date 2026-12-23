@@ -486,7 +486,8 @@ accelerating).
   only shown and checked for conflicts, so only at speed ends
   `Accelerating`; Stop while accelerating still waits the whole rundown;
   Start during the rundown accelerates again with a fresh timeout; Reset
-  switches the output off and runs down before `Stopped`.
+  switches the output off and runs down before `Stopped`. Since D174 it
+  begins with a rundown after a program start too.
 
 ```toml
 [[device]]

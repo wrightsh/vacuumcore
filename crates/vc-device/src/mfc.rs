@@ -14,7 +14,8 @@ use crate::{BusDuration, BusTime};
 pub enum MfcOnFault {
     #[default]
     Zero,
-    /// The setpoint stays as it was when the fault was detected.
+    /// The setpoint output stays as it was before the cycle of the fault: a
+    /// higher one sent in that cycle does not reach it (D174).
     Hold,
 }
 
@@ -175,6 +176,8 @@ impl Mfc {
         inputs: MfcInputs,
         command: Option<MfcCommand>,
     ) -> MfcStep {
+        let before = self.output;
+        let was_fault = self.state == MfcState::Fault;
         let mut rejected = false;
         if let Some(command) = command {
             if self.state.refusal(command).is_some() {
@@ -244,6 +247,11 @@ impl Mfc {
                 }
                 MfcState::Idle | MfcState::Fault => {}
             }
+        }
+        if self.state == MfcState::Fault && !was_fault {
+            // A setpoint sent in the cycle of the fault does not raise the
+            // output, also with `Hold` (D174).
+            self.output = self.output.min(before);
         }
         MfcStep {
             output: self.output,
@@ -554,6 +562,33 @@ mod tests {
             };
             assert_eq!(r.output, held, "{on_fault:?}");
         }
+    }
+
+    #[test]
+    fn a_setpoint_in_the_cycle_of_a_fault_does_not_raise_the_output() {
+        let invalid = MfcInputs {
+            flow: 0.0,
+            valid: false,
+            bus_lost: false,
+        };
+        let hold = MfcConfig {
+            on_fault: MfcOnFault::Hold,
+            ..CONFIG
+        };
+        let faulted = |mfc: &mut Mfc, t, flow| {
+            let r = mfc.step(ms(t), invalid, Some(MfcCommand::SetFlow(flow)));
+            assert_eq!(mfc.status(ms(t)).fault, Some(MfcFault::IoInvalid));
+            let after = mfc.step(ms(t + 10), invalid, None);
+            assert_eq!(after.output, r.output, "it stays there");
+            r.output
+        };
+        for config in [CONFIG, hold] {
+            assert_eq!(faulted(&mut Mfc::new(config), 0, 250.0), 0.0);
+        }
+        // From 100: no higher than it was, or than was asked for.
+        assert_eq!(faulted(&mut controlling(hold), 310, 250.0), 100.0);
+        assert_eq!(faulted(&mut controlling(hold), 310, 50.0), 50.0);
+        assert_eq!(faulted(&mut controlling(CONFIG), 310, 250.0), 0.0);
     }
 
     #[test]
