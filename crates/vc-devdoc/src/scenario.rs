@@ -28,7 +28,7 @@ pub struct Scenario {
     pub title: String,
     /// The device's keys, the file's with this scenario's over them.
     pub(crate) keys: Table,
-    /// The keys this scenario changes.
+    /// The keys this scenario changes; `false` for one it takes away.
     pub changes: Vec<(String, String)>,
     pub(crate) spec: DeviceSpec,
     pub(crate) inputs: Wired,
@@ -110,6 +110,14 @@ pub fn parse_scenarios(kind: DeviceKind, text: &str) -> Result<Vec<Scenario>, St
         }
         let mut keys = raw.device.clone();
         keys.extend(s.device.clone());
+        // `false` takes away a key the file gives. A signal keeps it: that
+        // says it is not wired.
+        for key in device_keys(kind) {
+            let taken = keys.get(key.name) == Some(&Value::Boolean(false));
+            if taken && !matches!(key.ty, KeyType::Signal(..)) {
+                keys.remove(key.name);
+            }
+        }
         let (spec, inputs) = resolve(kind, &keys).map_err(bad)?;
         let (steps, until_ms) = steps(kind, &inputs, &s.steps).map_err(bad)?;
         out.push(Scenario {
@@ -410,6 +418,28 @@ mod tests {
             [Input::Analog("flow", 1.5), Input::Valid(false)]
         );
         assert_eq!(s[0].until_ms, 200);
+    }
+
+    /// A valve with a travel time in place of its open switch: the time-out
+    /// that went with the switch has to go too.
+    #[test]
+    fn a_scenario_takes_a_key_away() {
+        let valve = |device: &str| {
+            parse_scenarios(
+                DeviceKind::Valve,
+                &format!(
+                    "[device]\nnormally = \"closed\"\nopen_timeout_ms = 1000\n\
+                     close_timeout_ms = 1000\non_fault = \"off\"\n[[scenario]]\nname = \"a\"\n\
+                     title = \"A\"\ndevice = {{ {device} }}\nsteps = [{{ until_ms = 100 }}]\n"
+                ),
+            )
+        };
+        let wired = |s: &[Scenario]| -> Vec<&str> { s[0].inputs.iter().map(|i| i.0).collect() };
+        assert_eq!(wired(&valve("").unwrap()), ["open_input", "closed_input"]);
+        let why = valve("open_travel_ms = 500").unwrap_err();
+        assert!(why.contains("open_timeout_ms"), "{why}");
+        let travel = valve("open_travel_ms = 500, open_timeout_ms = false").unwrap();
+        assert_eq!(wired(&travel), ["closed_input"]);
     }
 
     #[test]

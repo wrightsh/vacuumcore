@@ -386,6 +386,29 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    /// The two files the document-device skill starts a kind with: enough
+    /// to build a document, and to be told everything that is missing.
+    #[test]
+    fn a_kind_starts_with_two_short_files() {
+        let root = copy("start");
+        let repo = Repo::open(root.clone()).unwrap();
+        let kind = DeviceKind::Mfc;
+        let authored = "format = 1\nsummary = \"to do\"\nmodels = []\n";
+        repo.write(&authored_path(kind), authored).unwrap();
+        repo.write(&scenarios_path(kind), "[device]\n").unwrap();
+        let built = build(&repo, kind).unwrap();
+        assert!(built.text.contains("**not approved**"));
+        for says in [
+            "mfc: state `idle` has no entry in docs/devices/mfc.toml",
+            "mfc: no scenario reaches `controlling`",
+            "mfc: docs/devices/mfc.toml has no assumption",
+            "not approved until the user runs",
+        ] {
+            assert!(built.problems.iter().any(|p| p.contains(says)), "{says}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn an_unknown_kind_or_option_is_refused() {
         let run = |args: &[&str]| {
