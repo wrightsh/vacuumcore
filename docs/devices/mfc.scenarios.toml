@@ -1,0 +1,146 @@
+# What the MFC does, as named scenarios (Goal 16, D168). Each is run
+# through the real state machine of crates/vc-device/src/mfc.rs every
+# 10 ms, and its timeline is written into docs/devices/mfc.md. Times are
+# bus time from 0; the inputs are 0 and valid until a step changes them.
+
+[device]
+full_scale = 200.0
+tolerance_pct = 2.0         # 4 either side of the setpoint
+settle_ms = 1000
+settle_timeout_ms = 5000
+deviation_ms = 2000
+
+[[scenario]]
+name = "settle"
+title = "A setpoint is given, the flow settles on it, and a setpoint of zero switches it off"
+steps = [
+  { at_ms = 100, command = "mfc.set_flow", value = 100.0 },
+  { at_ms = 300, input = { flow = 60.0 } },
+  { at_ms = 500, input = { flow = 98.0 } },
+  { at_ms = 3000, command = "mfc.set_flow", value = 0.0 },
+  { until_ms = 3100 },
+]
+
+[[scenario]]
+name = "settle_starts_again"
+title = "The flow leaves the tolerance while settling, and the settle time starts again"
+steps = [
+  { at_ms = 0, command = "mfc.set_flow", value = 100.0 },
+  { at_ms = 200, input = { flow = 100.0 } },
+  { at_ms = 1000, input = { flow = 110.0 } },
+  { at_ms = 1200, input = { flow = 101.0 } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "settle_timeout"
+title = "The flow never reaches the setpoint; Reset leaves the MFC idle at zero"
+steps = [
+  { at_ms = 0, command = "mfc.set_flow", value = 100.0 },
+  { at_ms = 200, input = { flow = 60.0 } },
+  { at_ms = 6000, command = "mfc.reset" },
+  { until_ms = 6100 },
+]
+
+[[scenario]]
+name = "short_deviation"
+title = "The flow is out of tolerance for less than the deviation time, twice, and nothing happens"
+steps = [
+  { at_ms = 0, command = "mfc.set_flow", value = 100.0 },
+  { at_ms = 0, input = { flow = 100.0 } },
+  { at_ms = 2000, input = { flow = 80.0 } },
+  { at_ms = 3900, input = { flow = 100.0 } },
+  { at_ms = 4000, input = { flow = 80.0 } },
+  { at_ms = 5900, input = { flow = 100.0 } },
+  { until_ms = 7000 },
+]
+
+[[scenario]]
+name = "deviation"
+title = "The flow stays out of tolerance for the deviation time"
+steps = [
+  { at_ms = 0, command = "mfc.set_flow", value = 100.0 },
+  { at_ms = 0, input = { flow = 100.0 } },
+  { at_ms = 2000, input = { flow = 80.0 } },
+  { until_ms = 4500 },
+]
+
+[[scenario]]
+name = "deviation_held_then_bus_lost"
+title = "With `on_fault = \"hold\"` a deviation leaves the setpoint on; losing the bus zeroes it"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, command = "mfc.set_flow", value = 100.0 },
+  { at_ms = 0, input = { flow = 100.0 } },
+  { at_ms = 2000, input = { flow = 80.0 } },
+  { at_ms = 5000, input = { bus_lost = true } },
+  { at_ms = 6000, input = { bus_lost = false } },
+  { until_ms = 6500 },
+]
+
+[[scenario]]
+name = "invalid_readback"
+title = "An invalid readback is nothing at rest, and a fault at once while flowing"
+steps = [
+  { at_ms = 0, input = { valid = false } },
+  { at_ms = 500, input = { valid = true, flow = 100.0 } },
+  { at_ms = 600, command = "mfc.set_flow", value = 100.0 },
+  { at_ms = 2000, input = { valid = false } },
+  { at_ms = 2500, input = { valid = true } },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "bus_lost"
+title = "The bus is lost while flowing and comes back; the flow stays off until a new setpoint"
+steps = [
+  { at_ms = 0, command = "mfc.set_flow", value = 100.0 },
+  { at_ms = 0, input = { flow = 100.0 } },
+  { at_ms = 2000, input = { bus_lost = true } },
+  { at_ms = 2500, input = { bus_lost = false } },
+  { at_ms = 3000, command = "mfc.reset" },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "all_off"
+title = "All off while flowing"
+steps = [
+  { at_ms = 0, command = "mfc.set_flow", value = 100.0 },
+  { at_ms = 0, input = { flow = 100.0 } },
+  { at_ms = 2000, command = "all_off" },
+  { until_ms = 2100 },
+]
+
+[[scenario]]
+name = "all_off_in_a_held_fault"
+title = "All off in a held fault zeroes the setpoint; the fault stays until Reset"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, command = "mfc.set_flow", value = 100.0 },
+  { at_ms = 5500, command = "all_off" },
+  { at_ms = 6000, command = "mfc.reset" },
+  { until_ms = 6100 },
+]
+
+[[scenario]]
+name = "setpoint_changes"
+title = "A new setpoint while controlling settles again, and one above full scale is held to it"
+steps = [
+  { at_ms = 0, command = "mfc.set_flow", value = 100.0 },
+  { at_ms = 0, input = { flow = 100.0 } },
+  { at_ms = 2000, command = "mfc.set_flow", value = 500.0 },
+  { at_ms = 2100, input = { flow = 200.0 } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "refused"
+title = "What is refused changes nothing"
+steps = [
+  { at_ms = 0, command = "mfc.reset" },
+  { at_ms = 100, command = "mfc.set_flow", value = nan },
+  { at_ms = 200, command = "mfc.set_flow", value = 100.0 },
+  { at_ms = 6000, command = "mfc.set_flow", value = 50.0 },
+  { until_ms = 6100 },
+]

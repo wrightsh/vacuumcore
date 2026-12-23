@@ -1,27 +1,31 @@
 //! The sections of a device document, in the one order every kind has.
-//! This step has the sections printed from facts; the authored lines and
-//! the scenarios join them.
+//! So far it has what is printed from facts and recorded from scenarios;
+//! the authored lines join them.
 
 use vc_api::{DeviceKind, registry::Param};
 use vc_config::{Direction, KeyDefault, KeyNeed, KeyType, KeyWhen, RangeEnd, SignalKind};
 
 use crate::facts::Facts;
 use crate::markdown::{code, codes, number, table};
+use crate::run::Runs;
+use crate::scenario::CYCLE_MS;
 
-/// The sections that are printed from the code, as Markdown.
-pub fn fact_sections(facts: &Facts) -> String {
-    let sections = [
+/// The document's built sections, as Markdown: from the facts, and from
+/// the runs of the kind's scenarios when it has them.
+pub fn sections(facts: &Facts, runs: Option<&Runs>) -> String {
+    let mut sections = vec![
         header(facts),
         SAFETY.to_owned(),
         signals(facts),
         keys(facts),
-        states(facts),
+        states(facts, runs),
         commands(facts),
-        faults(facts),
+        faults(facts, runs),
         readings(facts),
         interlocks(facts),
         behaviors(facts),
     ];
+    sections.extend(runs.map(scenarios));
     sections.join("\n")
 }
 
@@ -172,7 +176,7 @@ fn keys(f: &Facts) -> String {
     )
 }
 
-fn states(f: &Facts) -> String {
+fn states(f: &Facts, runs: Option<&Runs>) -> String {
     let rows: Vec<Vec<String>> = f
         .states
         .iter()
@@ -184,9 +188,51 @@ fn states(f: &Facts) -> String {
         "An interlock's condition or a behavior can require a settled state, and no other."
     };
     format!(
-        "## States\n\n{about}\n\n{}",
-        table(&["State", "Settled"], &rows)
+        "## States\n\n{about}\n\n{}{}",
+        table(&["State", "Settled"], &rows),
+        runs.map_or_else(String::new, diagram)
     )
+}
+
+/// The first few scenarios, and how many more.
+fn shown_by(names: &[String]) -> String {
+    const FEW: usize = 3;
+    let few = codes(names.iter().take(FEW).map(String::as_str));
+    match names.len().saturating_sub(FEW) {
+        0 => few,
+        more => format!("{few}, and {more} more"),
+    }
+}
+
+/// The transitions the scenarios show, drawn and listed.
+fn diagram(runs: &Runs) -> String {
+    let edges = runs.edges();
+    let mut out = format!(
+        "\n```mermaid\nstateDiagram-v2\n    [*] --> {}\n",
+        runs.initial
+    );
+    for e in &edges {
+        out.push_str(&format!("    {} --> {} : {}\n", e.from, e.to, e.on));
+    }
+    let rows: Vec<Vec<String>> = edges
+        .iter()
+        .map(|e| {
+            vec![
+                code(e.from),
+                code(e.to),
+                e.on.clone(),
+                shown_by(&e.shown_by),
+            ]
+        })
+        .collect();
+    out.push_str(&format!(
+        "```\n\nDrawn from the scenarios below. An edge that is not drawn is not shown by a \
+         scenario; it is\nnot proved impossible. An edge names the command given or the input \
+         that changed in the\ncycle the state changed, or \"time\" when neither did, and the \
+         fault it leads to.\n\n{}",
+        table(&["From", "To", "On", "Shown by"], &rows)
+    ));
+    out
 }
 
 fn yes_no(yes: bool) -> String {
@@ -265,7 +311,7 @@ fn commands(f: &Facts) -> String {
     out
 }
 
-fn faults(f: &Facts) -> String {
+fn faults(f: &Facts, runs: Option<&Runs>) -> String {
     if f.faults.is_empty() {
         return "## Faults\n\nNone: it has no state that needs a Reset.\n".to_owned();
     }
@@ -275,9 +321,93 @@ fn faults(f: &Facts) -> String {
         .map(|n| format!("- {}\n", code(n)))
         .collect();
     format!(
-        "## Faults\n\nEach takes the device to `fault`.\n\n{}",
-        list.concat()
+        "## Faults\n\nEach takes the device to `fault`.\n\n{}{}",
+        list.concat(),
+        runs.map_or_else(String::new, reactions)
     )
+}
+
+/// What each fault leaves on the outputs.
+fn reactions(runs: &Runs) -> String {
+    let words: Vec<String> = runs.reactions.first().map_or_else(Vec::new, |r| {
+        r.outputs
+            .iter()
+            .map(|(word, ..)| match word {
+                Some(word) => code(&format!("on_fault = \"{word}\"")),
+                None => "Outputs".to_owned(),
+            })
+            .collect()
+    });
+    let names = runs.timelines.first().map_or(&[][..], |t| &t.outputs[..]);
+    let rows: Vec<Vec<String>> = runs
+        .reactions
+        .iter()
+        .map(|r| {
+            let mut row = vec![code(r.fault), r.on.clone()];
+            row.extend(r.outputs.iter().map(|(_, before, after)| {
+                let each: Vec<String> = names
+                    .iter()
+                    .zip(before.iter().zip(after))
+                    .map(|(name, (before, after))| format!("{} {after}, was {before}", code(name)))
+                    .collect();
+                each.join("; ")
+            }));
+            row.push(code(&r.scenario));
+            row
+        })
+        .collect();
+    let mut head = vec!["Fault", "On"];
+    head.extend(words.iter().map(String::as_str));
+    head.push("Scenario");
+    format!(
+        "\nWhat each leaves on the outputs, from the scenario named, run with each `on_fault`:\n\n{}",
+        table(&head, &rows)
+    )
+}
+
+fn scenarios(runs: &Runs) -> String {
+    let mut out = format!(
+        "## Scenarios\n\nEach is run through the state machine alone, every {CYCLE_MS} ms of \
+         bus time: no bus, no\nsimulator, and none of the scaling and interlocks the cyclic task \
+         adds. There is a row for\neach cycle in which something changed, and one for the last. \
+         The inputs start at 0, or off,\nand valid.\n"
+    );
+    for t in &runs.timelines {
+        out.push_str(&format!("\n### `{}`\n\n{}.\n", t.name, t.title));
+        if !t.changes.is_empty() {
+            let with: Vec<String> = t
+                .changes
+                .iter()
+                .map(|(k, v)| code(&format!("{k} = {v}")))
+                .collect();
+            out.push_str(&format!("\nWith {}.\n", with.join(", ")));
+        }
+        let outputs: Vec<String> = t
+            .outputs
+            .iter()
+            .map(|o| format!("{} out", code(o)))
+            .collect();
+        let mut head = vec!["t (ms)", "Input", "Command", "State"];
+        head.extend(outputs.iter().map(String::as_str));
+        head.push("Fault");
+        let rows: Vec<Vec<String>> = t
+            .rows
+            .iter()
+            .map(|r| {
+                let mut row = vec![
+                    r.t_ms.to_string(),
+                    r.input.clone(),
+                    r.command.clone(),
+                    code(r.state),
+                ];
+                row.extend(r.outputs.iter().cloned());
+                row.push(r.fault.map_or_else(String::new, code));
+                row
+            })
+            .collect();
+        out.push_str(&format!("\n{}", table(&head, &rows)));
+    }
+    out
 }
 
 fn readings(f: &Facts) -> String {
@@ -420,8 +550,8 @@ mod tests {
     fn every_kind_has_the_sections_in_one_order() {
         for kind in DeviceKind::ALL.iter().copied() {
             let facts = Facts::of(kind);
-            let text = fact_sections(&facts);
-            assert_eq!(text, fact_sections(&Facts::of(kind)), "{kind:?}");
+            let text = sections(&facts, None);
+            assert_eq!(text, sections(&Facts::of(kind), None), "{kind:?}");
             let heads: Vec<&str> = text.lines().filter(|l| l.starts_with("## ")).collect();
             assert_eq!(
                 heads,
@@ -449,5 +579,27 @@ mod tests {
                 width = columns;
             }
         }
+    }
+
+    /// With its scenarios a kind has the diagram, what a fault leaves on
+    /// the outputs, and the timelines, and no absolute path or date.
+    #[test]
+    fn the_scenarios_join_the_sections() {
+        let kind = DeviceKind::Mfc;
+        let file = include_str!("../../../docs/devices/mfc.scenarios.toml");
+        let scenarios = crate::parse_scenarios(kind, file).unwrap();
+        let runs = Runs::of(kind, &scenarios).unwrap();
+        let text = sections(&Facts::of(kind), Some(&runs));
+        for has in [
+            "```mermaid\nstateDiagram-v2\n    [*] --> idle\n",
+            "    controlling --> fault : time, deviation\n",
+            "not proved impossible",
+            "| `deviation` | time | `setpoint` 0, was 100 | `setpoint` 100, was 100 |",
+            "\n### `deviation`\n",
+        ] {
+            assert!(text.contains(has), "{has}");
+        }
+        assert!(!text.contains("\n\n\n"));
+        assert!(text.ends_with('\n') && !text.ends_with("\n\n"));
     }
 }

@@ -2802,8 +2802,11 @@ dependencies = [
 name = "vc-devdoc"
 version = "0.15.0"
 dependencies = [
+ "serde",
+ "toml",
  "vc-api",
  "vc-config",
+ "vc-device",
 ]
 
 [[package]]
