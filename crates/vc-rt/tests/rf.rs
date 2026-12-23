@@ -311,6 +311,46 @@ fn all_off_switches_rf_off() {
     assert_eq!(r.rf().state, RfState::Off);
 }
 
+/// Every output goes to its safe value and stays there until it is
+/// commanded again (D24), the regulation output too (D175).
+#[test]
+fn all_off_and_a_lost_bus_switch_the_regulation_output_off() {
+    let mode = |r: &Rig| r.task.backend().sim.bus_output(r.mode) != 0;
+    let mut r = rig();
+    r.send(DeviceCommand::SetMode(vc_device::RfMode::Load));
+    assert!(mode(&r));
+    r.step(&[Command::AllOff]);
+    assert!(!mode(&r), "in the same cycle");
+    r.steps(3);
+    assert!(!mode(&r));
+
+    r.send(DeviceCommand::SetMode(vc_device::RfMode::Load));
+    assert!(mode(&r));
+    r.plugged.store(false, Ordering::Relaxed);
+    r.steps(3);
+    assert!(!mode(&r), "the bus is lost");
+    r.plugged.store(true, Ordering::Relaxed);
+    r.steps(5);
+    assert!(!mode(&r), "and back");
+    assert_eq!(r.rf().state, RfState::Off);
+}
+
+/// Setting the power again does not put the fault off (D175).
+#[test]
+fn high_reflected_power_faults_while_the_power_is_set_again() {
+    let mut r = rig();
+    r.on_at_500();
+    r.reflect(150.0);
+    // Every 200 ms; the time is 500 ms.
+    for _ in 0..2 {
+        r.steps(19);
+        r.send(DeviceCommand::SetPower(500.0));
+        assert_eq!(r.rf().state, RfState::On);
+    }
+    r.steps(15);
+    r.assert_off_in(RfFault::ReflectedHigh);
+}
+
 #[test]
 fn bus_loss_faults_it_with_rf_off() {
     let mut r = rig();

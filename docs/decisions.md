@@ -917,8 +917,8 @@ off, and Reset cannot. Valves and two-position devices are the exception:
 both directions can be the dangerous one (a gate valve must not close on
 a robot arm), so open and close, actuate and return can all be
 interlocked. MFC: set flow above zero. Turbo: start. RF: RF on only;
-set power only stores a setpoint, and the regulation mode changes only
-while off. Conditions name settled states only: valve open or closed,
+set power only stores a setpoint (only while RF is off: corrected in
+D175), and the regulation mode changes only while off. Conditions name settled states only: valve open or closed,
 two-position actuated or rest, MFC idle or controlling, turbo stopped or
 at speed, RF off or on; a gauge through `below` and `above`; a digital
 input through `on`. Signal conditions stand in for a robot's home switch
@@ -2894,6 +2894,29 @@ on their own.
 - Valves and two-position devices look at their inputs before the command,
   and the RF generator and the throttle valve clear their outputs in every
   fault, so none of them did this.
+
+**D175 (2026-12-23) — RF generator: regulation goes back to forward on All
+off and a lost bus, the time of reflected power is not put off, and why set
+power has no interlock.** Chosen by the user. Found while documenting the
+RF generator (Goal 16 step 16.9), and changed on its own.
+- **Regulation.** With load regulation selected and RF off, All off and a
+  lost bus left `regulation_output` on, or drove it again when the bus came
+  back, against D24. A selectable regulation now goes back to forward, as
+  it does on a fault and Reset (D48). RF off alone still keeps it. With
+  `regulation_load_level = "off"` forward is the output on, so it is on at
+  rest, by the choice of whoever wired it.
+- **Reflected power.** The time of `reflected_high` started again when the
+  ramp ended and at each `SetPower`, also one of the same power, so the
+  fault could be put off. It now runs for as long as RF is on and reflected
+  power is above the limit, as Goal 4 says. The other times that a new
+  setpoint starts again are as they were.
+- **Set power and interlocks: corrects D66,** which left `rf.set_power` out
+  because it "only stores a setpoint". That is so only while RF is off:
+  with RF on it goes to the output, so power can be raised while an
+  interlock of `rf.on` that has no `on_lost` is not met. It stays out: with
+  `on_lost = "rf.off"`, as the demo tool has, RF goes off when the interlock
+  is lost and there is no power to raise. A tool that would keep RF on, and
+  only refuse more power, would need it; none does today.
 
 ## Open
 

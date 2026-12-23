@@ -242,15 +242,19 @@ impl RfGenerator {
         self.setpoint > 0.0
     }
 
-    /// Switch RF off now, as "All off" does; the state follows at the next
-    /// step through [`RfCommand::RfOff`].
+    /// Switch RF off now, as "All off" does, and a selectable regulation
+    /// back to its start (D175); the state follows at the next step through
+    /// [`RfCommand::RfOff`].
     pub fn clear_output(&mut self) {
         self.rf_on = false;
+        self.mode = Self::start_mode(self.config);
     }
 
+    /// Start the times that a new setpoint starts again. That of
+    /// `reflected_high` is not one of them: it runs on for as long as RF is
+    /// on and the power is above its limit (D175).
     fn clear_filters(&mut self) {
         self.out_of_band = Since::default();
-        self.reflected_high = Since::default();
         self.status_lost = Since::default();
         self.no_ac = Since::default();
     }
@@ -266,6 +270,7 @@ impl RfGenerator {
     fn off(&mut self) {
         self.state = RfState::Off;
         self.rf_on = false;
+        self.reflected_high = Since::default();
         self.clear_filters();
     }
 
@@ -276,6 +281,7 @@ impl RfGenerator {
         self.rf_on = false;
         self.setpoint = 0.0;
         self.mode = Self::start_mode(self.config);
+        self.reflected_high = Since::default();
         self.clear_filters();
     }
 
@@ -323,6 +329,10 @@ impl RfGenerator {
             && inputs.forward.is_finite()
             && inputs.reflected.is_finite();
         self.inputs = readable.then_some(inputs);
+        if inputs.bus_lost {
+            // Every output goes to its safe value and stays there (D24).
+            self.mode = Self::start_mode(self.config);
+        }
         if !readable {
             if self.state.rf() {
                 self.fail(RfFault::IoInvalid);
@@ -662,6 +672,45 @@ mod tests {
     }
 
     #[test]
+    fn the_time_of_reflected_power_runs_on_through_the_ramp_and_new_setpoints() {
+        let reflecting = |input: RfInputs| RfInputs {
+            reflected: 150.0,
+            ..input
+        };
+        // From 100 ms, half way up the ramp that ends at 200 ms.
+        let mut rf = RfGenerator::new(CONFIG);
+        rf.step(ms(0), healthy(0.0, false), Some(RfCommand::SetPower(500.0)));
+        run(&mut rf, 0, 90, ramp_up, Some(RfCommand::RfOn));
+        run(&mut rf, 100, 290, |t| reflecting(ramp_up(t)), None);
+        assert_eq!(rf.status(ms(290)).state, RfState::On);
+        let r = run(&mut rf, 300, 300, |t| reflecting(ramp_up(t)), None);
+        assert_fault(&rf, r, RfFault::ReflectedHigh);
+
+        // A power set every 50 ms does not put it off.
+        let mut rf = on_at_500();
+        let on = |_| reflecting(healthy(500.0, true));
+        for t in [210, 260, 310, 360] {
+            let set = Some(RfCommand::SetPower(500.0));
+            run(&mut rf, t, t + 40, on, set);
+            assert_eq!(rf.status(ms(t)).state, RfState::On, "{t}");
+        }
+        let r = run(&mut rf, 410, 410, on, Some(RfCommand::SetPower(500.0)));
+        assert_fault(&rf, r, RfFault::ReflectedHigh);
+
+        // Falling back to the limit starts it again, and so does RF off.
+        let mut rf = on_at_500();
+        run(&mut rf, 210, 350, on, None);
+        run(&mut rf, 360, 360, |_| healthy(500.0, true), None);
+        run(&mut rf, 370, 560, on, None);
+        assert_eq!(rf.status(ms(560)).state, RfState::On);
+        rf.step(ms(565), on(565), Some(RfCommand::RfOff));
+        run(&mut rf, 570, 760, on, Some(RfCommand::RfOn));
+        assert_eq!(rf.status(ms(760)).state, RfState::On);
+        let r = run(&mut rf, 770, 770, on, None);
+        assert_fault(&rf, r, RfFault::ReflectedHigh);
+    }
+
+    #[test]
     fn rf_status_released_while_on_is_rf_lost() {
         let mut rf = on_at_500();
         run(&mut rf, 210, 250, |_| healthy(500.0, false), None);
@@ -827,6 +876,36 @@ mod tests {
         assert_eq!(rf.status(ms(100)).state, RfState::Fault);
         assert!(!r.load_mode);
         assert_eq!(rf.status(ms(100)).mode, RfMode::Forward);
+    }
+
+    #[test]
+    fn all_off_and_a_lost_bus_return_the_mode_to_forward() {
+        let load = Some(RfCommand::SetMode(RfMode::Load));
+        let mut rf = RfGenerator::new(SELECTABLE);
+        assert!(rf.step(ms(0), healthy(0.0, false), load).load_mode);
+        rf.clear_output();
+        let off = Some(RfCommand::RfOff);
+        assert!(!rf.step(ms(10), healthy(0.0, false), off).load_mode);
+
+        assert!(rf.step(ms(20), healthy(0.0, false), load).load_mode);
+        // An input that is only invalid changes nothing with RF off.
+        let invalid = RfInputs {
+            valid: false,
+            ..healthy(0.0, false)
+        };
+        assert!(rf.step(ms(30), invalid, None).load_mode);
+        let lost = RfInputs {
+            bus_lost: true,
+            ..invalid
+        };
+        assert!(!rf.step(ms(40), lost, None).load_mode);
+        let r = rf.step(ms(50), healthy(0.0, false), None);
+        assert!(!r.load_mode, "and it stays there when the bus is back");
+        let s = rf.status(ms(50));
+        assert_eq!((s.state, s.mode), (RfState::Off, RfMode::Forward));
+        // RF off alone keeps it.
+        rf.step(ms(60), healthy(0.0, false), load);
+        assert!(rf.step(ms(70), healthy(0.0, false), off).load_mode);
     }
 
     #[test]
