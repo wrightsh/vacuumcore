@@ -99,12 +99,54 @@ pub struct Assumption {
 pub struct References<'a> {
     /// The text of `docs/decisions.md`.
     pub decisions: &'a str,
-    /// The names of the files in `docs/goals/`.
-    pub goals: &'a [String],
+    /// The documents in `docs/goals/`.
+    pub goals: &'a [Goal],
     /// The names of the kind's scenarios.
     pub scenarios: &'a [&'a str],
     /// The text of a file of the repository, by its path from the root.
     pub file: &'a dyn Fn(&str) -> Option<String>,
+}
+
+/// A document in `docs/goals/`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Goal {
+    pub file: String,
+    /// Its first heading.
+    pub title: String,
+}
+
+impl Goal {
+    pub fn new(file: String, text: &str) -> Self {
+        let title = text.lines().find_map(|l| l.strip_prefix("# "));
+        Goal {
+            title: title.unwrap_or(&file).to_owned(),
+            file,
+        }
+    }
+}
+
+impl References<'_> {
+    /// The goal a source like `goal-04` names.
+    pub(crate) fn goal(&self, source: &str) -> Option<&Goal> {
+        source.strip_prefix("goal-").filter(|n| is_number(n))?;
+        let start = format!("{source}-");
+        self.goals.iter().find(|g| g.file.starts_with(&start))
+    }
+
+    /// What the decision `D43` is called, without its date.
+    pub(crate) fn decision(&self, source: &str) -> Option<String> {
+        source.strip_prefix('D').filter(|n| is_number(n))?;
+        let heading = format!("**{source} (");
+        let start = self
+            .decisions
+            .lines()
+            .position(|l| l.starts_with(&heading))?;
+        let text: Vec<&str> = self.decisions.lines().skip(start).take(8).collect();
+        let text = text.join(" ");
+        let (_, rest) = text.split_once(") — ")?;
+        let (title, _) = rest.split_once("**")?;
+        Some(title.trim_end_matches('.').to_owned())
+    }
 }
 
 /// Read a kind's authored file. What it says is for [`Authored::problems`].
@@ -328,13 +370,11 @@ fn source_problem(source: &str, refs: &References<'_>) -> Option<String> {
         };
     }
     if source.strip_prefix('D').is_some_and(is_number) {
-        let heading = format!("**{source} (");
-        let there = refs.decisions.lines().any(|l| l.starts_with(&heading));
+        let there = refs.decision(source).is_some();
         return (!there).then(|| format!("source `{source}`: not in docs/decisions.md"));
     }
     if source.strip_prefix("goal-").is_some_and(is_number) {
-        let file = format!("{source}-");
-        let there = refs.goals.iter().any(|g| g.starts_with(&file));
+        let there = refs.goal(source).is_some();
         return (!there).then(|| format!("source `{source}`: not in docs/goals/"));
     }
     Some(format!(
@@ -430,9 +470,9 @@ mod tests {
     fn problems(text: &str) -> Vec<String> {
         let kind = DeviceKind::Mfc;
         let read = |file: &str| std::fs::read_to_string(root().join(file)).ok();
-        let goals: Vec<String> = std::fs::read_dir(root().join("docs/goals"))
+        let goals: Vec<Goal> = std::fs::read_dir(root().join("docs/goals"))
             .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .map(|e| Goal::new(e.unwrap().file_name().into_string().unwrap(), ""))
             .collect();
         let scenarios =
             parse_scenarios(kind, &read("docs/devices/mfc.scenarios.toml").unwrap()).unwrap();

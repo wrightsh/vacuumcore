@@ -13,6 +13,11 @@ use vc_config::{
 /// The runner's cycle, in ms of bus time.
 pub const CYCLE_MS: u64 = 10;
 
+/// Where a kind's scenario file is in the repository.
+pub fn scenarios_path(kind: DeviceKind) -> String {
+    format!("docs/devices/{}.scenarios.toml", kind.word())
+}
+
 /// The input signals a device has, digital or analog.
 pub(crate) type Wired = Vec<(&'static str, SignalKind)>;
 

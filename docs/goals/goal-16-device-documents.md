@@ -1,6 +1,6 @@
 # Goal 16 — Device documents
 
-Status: current; steps 16.1 to 16.6 done, 16.7 next. Written 2026-12-21
+Status: current; steps 16.1 to 16.7 done, 16.8 next. Written 2026-12-21
 (D166 to D171) from the user's description of the goal and one round of
 options in conversation the same day. The table under "Settled so far"
 says which choices are the user's and which are proposals of this
@@ -140,7 +140,7 @@ template (in vc-devdoc) ──────────────────�
 - `cargo xtask device-docs` writes every document. `--check` writes
   nothing and fails, naming each file that would change and each
   problem. `--kind <kind>` and `--tool <name or folder>` do one.
-- **The same bytes every time.** No date, no clock, no host name, no
+- **The same bytes every time.** No date but the approval's, no clock, no host name, no
   path outside the repository in a document. Lists are in the code's
   order. A number is written by one rule (the shortest text that reads
   back to the same `f32`). Line ends are `\n`. The document names the
@@ -473,10 +473,21 @@ check pass.
   is not compared with the scale of either signal; `unit` is not compared
   with the signals' unit; and a setpoint terminal that holds its last
   value when process data stops is accepted.
-- [ ] **16.7 The MFC's document, whole;** `device-docs` and `--check`.
+- [x] **16.7 The MFC's document, whole;** `device-docs` and `--check`.
   *Check:* the user reads `docs/devices/mfc.md` and says what the
   template lacks or has too much of. The template is changed here,
   before six more are built on it.
+  *Result (the user kept the template as it is, 2026-12-22):*
+  `docs/devices/mfc.md`, built by `cargo xtask device-docs`. `--check`
+  names the sections in which a document differs, and names the six kinds
+  that have no files yet. Without `--check` the document is written also
+  when something is still missing, and what is missing is printed.
+  `--approve` builds the document too, since its header gives the
+  approval. A test builds the document of each kind that has files and
+  compares it, so CI fails on a stale one, or on assumptions changed
+  after approval, from this step; 16.11 adds the kinds with no files.
+  `--tool` and the index, `docs/devices/README.md`, come with the tool
+  sheets (16.10).
 - [ ] **16.8 The skill,** written from what steps 16.5 to 16.7 took.
   *Check:* the valve's document is made with the skill alone.
 - [ ] **16.9 The other kinds:** two-position, gauge, turbo pump, RF
@@ -497,7 +508,9 @@ The same output:
 
 - `cargo xtask device-docs` run twice changes no file. Run on the
   development machine and on the target, it writes the same bytes.
-- A built document has no date, clock time, or absolute path in it.
+- A built document has no date, clock time, or absolute path in it, but
+  for the day its assumptions were approved, which the authored file
+  gives.
 
 The documents:
 
