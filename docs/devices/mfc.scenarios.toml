@@ -144,3 +144,11 @@ steps = [
   { at_ms = 6000, command = "mfc.set_flow", value = 50.0 },
   { until_ms = 6100 },
 ]
+
+[[scenario]]
+name = "setpoint_inside_the_tolerance"
+title = "A setpoint no larger than the tolerance counts as reached with no flow at all"
+steps = [
+  { at_ms = 0, command = "mfc.set_flow", value = 3.0 },
+  { until_ms = 6000 },
+]

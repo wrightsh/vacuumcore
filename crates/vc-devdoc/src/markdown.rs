@@ -11,6 +11,11 @@ pub(crate) fn codes<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     names.join(", ")
 }
 
+/// An authored text on one line, however the file breaks it.
+pub(crate) fn line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The shortest text that reads back to the same number.
 pub(crate) fn number(value: f32) -> String {
     format!("{value}")

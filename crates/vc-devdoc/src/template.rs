@@ -1,27 +1,32 @@
 //! The sections of a device document, in the one order every kind has.
-//! So far it has what is printed from facts and recorded from scenarios;
-//! the authored lines join them.
+//! So far it has what is printed from facts, with the authored line of
+//! each, and what is recorded from scenarios; the authored sections join
+//! them (step 16.7).
+
+use std::collections::BTreeMap;
 
 use vc_api::{DeviceKind, registry::Param};
 use vc_config::{Direction, KeyDefault, KeyNeed, KeyType, KeyWhen, RangeEnd, SignalKind};
 
+use crate::authored::{Authored, Entry};
 use crate::facts::Facts;
-use crate::markdown::{code, codes, number, table};
+use crate::markdown::{code, codes, line, number, table};
 use crate::run::Runs;
 use crate::scenario::CYCLE_MS;
 
-/// The document's built sections, as Markdown: from the facts, and from
-/// the runs of the kind's scenarios when it has them.
-pub fn sections(facts: &Facts, runs: Option<&Runs>) -> String {
+/// The document's built sections, as Markdown: from the facts, from the
+/// runs of the kind's scenarios when it has them, and with the lines of its
+/// authored file when it has one.
+pub fn sections(facts: &Facts, runs: Option<&Runs>, authored: Option<&Authored>) -> String {
     let mut sections = vec![
         header(facts),
         SAFETY.to_owned(),
-        signals(facts),
-        keys(facts),
-        states(facts, runs),
-        commands(facts),
-        faults(facts, runs),
-        readings(facts),
+        signals(facts, authored),
+        keys(facts, authored),
+        states(facts, runs, authored),
+        commands(facts, authored),
+        faults(facts, runs, authored),
+        readings(facts, authored),
         interlocks(facts),
         behaviors(facts),
     ];
@@ -36,6 +41,27 @@ This document describes equipment protection and process correctness. It is
 not a safety case. Nothing here protects people: that belongs in hardwired
 interlocks and safety relays.
 ";
+
+/// `rows` as a table, each named by its first cell's entry in `lines`: with
+/// a last column for what the authored file says of it.
+fn meant<'a>(
+    head: &[&str],
+    rows: Vec<(&'a str, Vec<String>)>,
+    lines: Option<&'a BTreeMap<String, Entry>>,
+) -> String {
+    let Some(lines) = lines else {
+        let rows: Vec<Vec<String>> = rows.into_iter().map(|(_, row)| row).collect();
+        return table(head, &rows);
+    };
+    let rows: Vec<Vec<String>> = rows
+        .into_iter()
+        .map(|(name, mut row)| {
+            row.push(lines.get(name).map_or_else(String::new, |e| line(&e.text)));
+            row
+        })
+        .collect();
+    table(&[head, &["Meaning"]].concat(), &rows)
+}
 
 fn title(kind: DeviceKind) -> &'static str {
     match kind {
@@ -107,15 +133,15 @@ fn default(need: KeyNeed) -> String {
     }
 }
 
-fn signals(f: &Facts) -> String {
-    let rows: Vec<Vec<String>> = f
+fn signals(f: &Facts, authored: Option<&Authored>) -> String {
+    let rows: Vec<(&str, Vec<String>)> = f
         .keys
         .iter()
         .filter_map(|k| {
             let KeyType::Signal(direction, kind) = k.ty else {
                 return None;
             };
-            Some(vec![
+            let row = vec![
                 code(k.name),
                 match direction {
                     Direction::Input => "input",
@@ -128,18 +154,23 @@ fn signals(f: &Facts) -> String {
                 }
                 .to_owned(),
                 needed(k.need, k.when),
-            ])
+            ];
+            Some((k.name, row))
         })
         .collect();
     format!(
         "## Signals\n\nEach is a key of the device file that names a signal of the bus file. \
          Input and output\nare as VacuumCore sees them. One signal belongs to one device.\n\n{}",
-        table(&["Key", "Direction", "Kind", "Required"], &rows)
+        meant(
+            &["Key", "Direction", "Kind", "Required"],
+            rows,
+            authored.map(|a| &a.key)
+        )
     )
 }
 
-fn keys(f: &Facts) -> String {
-    let rows: Vec<Vec<String>> = f
+fn keys(f: &Facts, authored: Option<&Authored>) -> String {
+    let rows: Vec<(&str, Vec<String>)> = f
         .keys
         .iter()
         .filter_map(|k| {
@@ -155,12 +186,8 @@ fn keys(f: &Facts) -> String {
                 }
                 KeyType::Keys(names) => format!("a list of {}", codes(names.iter().copied())),
             };
-            Some(vec![
-                code(k.name),
-                ty,
-                needed(k.need, k.when),
-                default(k.need),
-            ])
+            let row = vec![code(k.name), ty, needed(k.need, k.when), default(k.need)];
+            Some((k.name, row))
         })
         .collect();
     let example = match &f.example {
@@ -172,15 +199,19 @@ fn keys(f: &Facts) -> String {
     format!(
         "## Device-file keys\n\nBeside the signals above, and the keys of every device: `name`, \
          `system`, `type`, and\n`[[device.interlock]]`.\n\n{}\n{example}",
-        table(&["Key", "Value", "Required", "Default"], &rows)
+        meant(
+            &["Key", "Value", "Required", "Default"],
+            rows,
+            authored.map(|a| &a.key)
+        )
     )
 }
 
-fn states(f: &Facts, runs: Option<&Runs>) -> String {
-    let rows: Vec<Vec<String>> = f
+fn states(f: &Facts, runs: Option<&Runs>, authored: Option<&Authored>) -> String {
+    let rows: Vec<(&str, Vec<String>)> = f
         .states
         .iter()
-        .map(|s| vec![code(s.name), yes_no(s.settled)])
+        .map(|s| (s.name, vec![code(s.name), yes_no(s.settled)]))
         .collect();
     let about = if is_compared(f) {
         "None is settled: an interlock's condition or a behavior compares its reading instead."
@@ -189,7 +220,7 @@ fn states(f: &Facts, runs: Option<&Runs>) -> String {
     };
     format!(
         "## States\n\n{about}\n\n{}{}",
-        table(&["State", "Settled"], &rows),
+        meant(&["State", "Settled"], rows, authored.map(|a| &a.state)),
         runs.map_or_else(String::new, diagram)
     )
 }
@@ -250,11 +281,11 @@ fn range(range: Option<(RangeEnd, RangeEnd)>) -> String {
     })
 }
 
-fn commands(f: &Facts) -> String {
+fn commands(f: &Facts, authored: Option<&Authored>) -> String {
     if f.commands.is_empty() {
         return "## Commands\n\nNone: it only reads.\n".to_owned();
     }
-    let rows: Vec<Vec<String>> = f
+    let rows: Vec<(&str, Vec<String>)> = f
         .commands
         .iter()
         .map(|c| {
@@ -266,18 +297,23 @@ fn commands(f: &Facts) -> String {
                     range(place.and_then(|p| p.range))
                 }
             };
-            vec![
+            let row = vec![
                 code(id),
                 c.spec.label.to_owned(),
                 value,
                 c.spec.default_level.label().to_owned(),
-            ]
+            ];
+            (id, row)
         })
         .collect();
     let mut out = format!(
         "## Commands\n\nThe level is the lowest that may send it when `access.toml` says nothing \
          about it.\n\n{}\n### What each state refuses\n",
-        table(&["Command", "Button", "Value", "Level"], &rows)
+        meant(
+            &["Command", "Button", "Value", "Level"],
+            rows,
+            authored.map(|a| &a.command)
+        )
     );
     let mut head = vec!["State".to_owned()];
     head.extend(f.commands.iter().map(|c| code(c.spec.id.as_str())));
@@ -311,18 +347,14 @@ fn commands(f: &Facts) -> String {
     out
 }
 
-fn faults(f: &Facts, runs: Option<&Runs>) -> String {
+fn faults(f: &Facts, runs: Option<&Runs>, authored: Option<&Authored>) -> String {
     if f.faults.is_empty() {
         return "## Faults\n\nNone: it has no state that needs a Reset.\n".to_owned();
     }
-    let list: Vec<String> = f
-        .faults
-        .iter()
-        .map(|n| format!("- {}\n", code(n)))
-        .collect();
+    let rows = f.faults.iter().map(|n| (*n, vec![code(n)])).collect();
     format!(
         "## Faults\n\nEach takes the device to `fault`.\n\n{}{}",
-        list.concat(),
+        meant(&["Fault"], rows, authored.map(|a| &a.fault)),
         runs.map_or_else(String::new, reactions)
     )
 }
@@ -410,15 +442,15 @@ fn scenarios(runs: &Runs) -> String {
     out
 }
 
-fn readings(f: &Facts) -> String {
+fn readings(f: &Facts, authored: Option<&Authored>) -> String {
     if f.readings.is_empty() {
         return "## Readings\n\nNone.\n".to_owned();
     }
-    let rows: Vec<Vec<String>> = f
+    let rows: Vec<(&str, Vec<String>)> = f
         .readings
         .iter()
         .map(|r| {
-            vec![
+            let row = vec![
                 code(r.name()),
                 r.title().to_owned(),
                 r.unit().unwrap_or("the device's").to_owned(),
@@ -428,13 +460,18 @@ fn readings(f: &Facts) -> String {
                     "measurement"
                 }
                 .to_owned(),
-            ]
+            ];
+            (r.name(), row)
         })
         .collect();
     format!(
         "## Readings\n\nFor the run screen, a log shape, and a result, as \
          `system.device.reading`.\n\n{}",
-        table(&["Reading", "Title", "Unit", "What it is"], &rows)
+        meant(
+            &["Reading", "Title", "Unit", "What it is"],
+            rows,
+            authored.map(|a| &a.reading)
+        )
     )
 }
 
@@ -550,8 +587,8 @@ mod tests {
     fn every_kind_has_the_sections_in_one_order() {
         for kind in DeviceKind::ALL.iter().copied() {
             let facts = Facts::of(kind);
-            let text = sections(&facts, None);
-            assert_eq!(text, sections(&Facts::of(kind), None), "{kind:?}");
+            let text = sections(&facts, None, None);
+            assert_eq!(text, sections(&Facts::of(kind), None, None), "{kind:?}");
             let heads: Vec<&str> = text.lines().filter(|l| l.starts_with("## ")).collect();
             assert_eq!(
                 heads,
@@ -589,7 +626,7 @@ mod tests {
         let file = include_str!("../../../docs/devices/mfc.scenarios.toml");
         let scenarios = crate::parse_scenarios(kind, file).unwrap();
         let runs = Runs::of(kind, &scenarios).unwrap();
-        let text = sections(&Facts::of(kind), Some(&runs));
+        let text = sections(&Facts::of(kind), Some(&runs), None);
         for has in [
             "```mermaid\nstateDiagram-v2\n    [*] --> idle\n",
             "    controlling --> fault : time, deviation\n",
@@ -601,5 +638,28 @@ mod tests {
         }
         assert!(!text.contains("\n\n\n"));
         assert!(text.ends_with('\n') && !text.ends_with("\n\n"));
+    }
+
+    /// Each fact has its line from the authored file beside it.
+    #[test]
+    fn the_authored_lines_join_the_facts() {
+        let facts = Facts::of(DeviceKind::Mfc);
+        let file = include_str!("../../../docs/devices/mfc.toml");
+        let authored = crate::parse_authored(file).unwrap();
+        let text = sections(&facts, None, Some(&authored));
+        let tables = [
+            &authored.state,
+            &authored.fault,
+            &authored.key,
+            &authored.command,
+            &authored.reading,
+        ];
+        for (name, entry) in tables.into_iter().flatten() {
+            let beside = text.lines().any(|l| {
+                l.starts_with(&format!("| `{name}` |"))
+                    && l.ends_with(&format!("| {} |", entry.text))
+            });
+            assert!(beside, "{name}");
+        }
     }
 }

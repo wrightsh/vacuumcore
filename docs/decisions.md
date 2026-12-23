@@ -2815,7 +2815,8 @@ result), and the test or scenario that checks it, or `not_checked` with
 the reason, which the document shows in plain words. `cargo xtask
 device-docs --approve <kind>`, run by the user and never by an agent,
 writes the date and a digest of the assumptions; the check fails while
-they differ. Not chosen: assumptions in the code's comments, which
+they differ. It refuses a file with any other problem, so what is approved
+is whole (step 16.6). Not chosen: assumptions in the code's comments, which
 nothing can require or approve.
 
 **D170 (2026-12-21) — A sheet per tool folder (Goal 16).** Chosen by the

@@ -2802,6 +2802,7 @@ dependencies = [
 name = "vc-devdoc"
 version = "0.15.0"
 dependencies = [
+ "blake2",
  "serde",
  "toml",
  "vc-api",
@@ -3627,9 +3628,12 @@ name = "xtask"
 version = "0.15.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "serde",
  "toml",
+ "vc-api",
  "vc-config",
+ "vc-devdoc",
 ]
 
 [[package]]

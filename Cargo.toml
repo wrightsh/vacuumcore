@@ -29,6 +29,7 @@ rust-version = "1.86"
 vc-api = { path = "crates/vc-api" }
 vc-bt = { path = "crates/vc-bt" }
 vc-config = { path = "crates/vc-config" }
+vc-devdoc = { path = "crates/vc-devdoc" }
 vc-device = { path = "crates/vc-device" }
 vc-ethercat = { path = "crates/vc-ethercat" }
 vc-gateway = { path = "crates/vc-gateway" }
