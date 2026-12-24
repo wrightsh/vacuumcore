@@ -2,6 +2,7 @@ use vc_config::{Direction, ResolvedBus, Scale};
 use vc_io::{BusState, BusTime, IoBackend, SlaveState};
 
 use crate::fault::{FAULTS, Fault, FaultError, FaultKind, FaultRow, Model, Target};
+use crate::link::{COMMAND_CAPACITY, SimCommand, SimEnd};
 use crate::sim_port::{SimInstrument, SimPort};
 
 mod plant;
@@ -534,6 +535,9 @@ pub struct SimBackend {
     watched: Box<[bool]>,
     air_lost: bool,
     in_force: [Option<FaultInForce>; MAX_FAULTS],
+    refused: u32,
+    /// Its end of a [`crate::link`], if it was made by one.
+    end: Option<SimEnd>,
 }
 
 impl SimBackend {
@@ -774,6 +778,8 @@ impl SimBackend {
                 .collect(),
             air_lost: false,
             in_force: [None; MAX_FAULTS],
+            refused: 0,
+            end: None,
         }
     }
 
@@ -901,17 +907,53 @@ impl SimBackend {
 
     /// Take every fault away, and release every forced input.
     pub fn clear_faults(&mut self) {
-        self.in_force = [None; MAX_FAULTS];
-        let targets = (0..self.range.len()).map(Target::Signal);
-        let instruments =
-            (0..self.ports.iter().map(|p| p.instruments.len()).sum()).map(Target::Instrument);
-        let whole = [Target::Bus, Target::Plant];
-        for target in targets.chain(instruments).chain(whole) {
-            for row in FAULTS {
-                if self.names(target, row.model) {
-                    self.put(target, row.kind, None);
+        let in_force = std::mem::replace(&mut self.in_force, [None; MAX_FAULTS]);
+        for FaultInForce { fault, .. } in in_force.into_iter().flatten() {
+            self.put(fault.target, fault.kind, None);
+        }
+        // Those `force_input` held with no slot left.
+        for signal in 0..self.forced.len() {
+            if self.forced[signal].is_some() {
+                self.hold_input(signal, None);
+            }
+        }
+    }
+
+    pub(crate) fn attach(&mut self, end: SimEnd) {
+        self.end = Some(end);
+    }
+
+    /// Do what the handle has asked since the last cycle; at most a ring
+    /// full.
+    fn take_commands(&mut self) {
+        for _ in 0..COMMAND_CAPACITY {
+            let next = self.end.as_mut().and_then(|e| e.commands.pop().ok());
+            let Some(command) = next else { return };
+            match command {
+                SimCommand::Set(fault) => {
+                    if self.set_fault(fault).is_err() {
+                        self.refused = self.refused.saturating_add(1);
+                    }
+                }
+                // The handle has checked it.
+                SimCommand::Clear(target, kind) => {
+                    let _ = self.clear_fault(target, kind);
+                }
+                SimCommand::ClearAll => self.clear_faults(),
+                SimCommand::PowerCycle(n) => {
+                    self.power_cycle_instrument(n);
                 }
             }
+        }
+    }
+
+    /// Give the handle the plant as it is now.
+    fn publish(&mut self) {
+        // Out of `self` for the time, so that `plant` can read the rest.
+        if let Some(mut end) = self.end.take() {
+            self.plant(end.plant.input_buffer_mut());
+            end.plant.publish();
+            self.end = Some(end);
         }
     }
 
@@ -1218,6 +1260,7 @@ impl SimBackend {
 
 impl IoBackend for SimBackend {
     fn receive(&mut self) {
+        self.take_commands();
         self.exchanges += 1;
         if self.lost {
             self.silent_ms = self.silent_ms.saturating_add(self.cycle_ms);
@@ -1238,6 +1281,7 @@ impl IoBackend for SimBackend {
         if !self.lost {
             self.received.copy_from_slice(&self.inputs);
         }
+        self.publish();
     }
 
     fn read_inputs(&self, image: &mut [i32]) {
@@ -2281,6 +2325,24 @@ mod tests {
         }
         let kinds: Vec<FaultKind> = left.iter().map(|row| row.kind).collect();
         assert_eq!(kinds, [FaultKind::Force]);
+    }
+
+    #[test]
+    fn an_instrument_is_power_cycled_through_the_handle() {
+        let text = include_str!("../../../tools/bench/heater/bus.toml");
+        let bus = resolve("bus.toml", text, &Catalogue::builtin().unwrap()).unwrap();
+        let (mut handle, mut sim) = crate::link(&bus, true);
+        // Bit 9 of its status: it takes writes, until it loses its power.
+        let writing = |sim: &SimBackend| {
+            let status = sim.ports[0].instruments[0].value(0x2407).unwrap();
+            status & 1 << 9 != 0
+        };
+        sim.ports[0].instruments[0].write(0, 1).unwrap();
+        sim.receive();
+        assert!(writing(&sim));
+        handle.send(SimCommand::PowerCycle(0)).unwrap();
+        sim.receive();
+        assert!(!writing(&sim));
     }
 
     #[test]

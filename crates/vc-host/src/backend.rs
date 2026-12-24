@@ -1,19 +1,25 @@
 use anyhow::{Context, Result, bail};
 use vc_config::{Catalogue, ResolvedBus};
 use vc_io::IoBackend;
-use vc_sim::{Fault, FaultKind, SimBackend};
+use vc_sim::{Fault, FaultKind, SimHandle};
 
 use crate::{Backend, CommonArgs};
 
-/// The backend the arguments ask for, and a label for the status bar.
-pub fn open_backend(
-    args: &CommonArgs,
-    bus: &ResolvedBus,
-    catalogue: &Catalogue,
-) -> Result<(Box<dyn IoBackend + Send>, String)> {
+/// What [`open_backend`] opens.
+pub struct Opened {
+    pub backend: Box<dyn IoBackend + Send>,
+    /// For the status bar.
+    pub label: String,
+    /// The way into the simulator, when that is the backend. On the real bus
+    /// there is none, so no fault can be set there.
+    pub sim: Option<SimHandle>,
+}
+
+/// The backend the arguments ask for.
+pub fn open_backend(args: &CommonArgs, bus: &ResolvedBus, catalogue: &Catalogue) -> Result<Opened> {
     match args.backend {
         Backend::Sim => {
-            let mut sim = SimBackend::new(bus, args.loopback);
+            let (handle, mut sim) = vc_sim::link(bus, args.loopback);
             for (name, raw) in &args.sim_force {
                 let signal = bus
                     .signal(name)
@@ -55,9 +61,20 @@ pub fn open_backend(
             } else {
                 "sim"
             };
-            Ok((Box::new(sim), label.to_owned()))
+            Ok(Opened {
+                backend: Box::new(sim),
+                label: label.to_owned(),
+                sim: Some(handle),
+            })
         }
-        Backend::Igh => open_igh(bus, catalogue),
+        Backend::Igh => {
+            let (backend, label) = open_igh(bus, catalogue)?;
+            Ok(Opened {
+                backend,
+                label,
+                sim: None,
+            })
+        }
     }
 }
 
@@ -93,13 +110,24 @@ mod tests {
         let bus = vc_config::resolve("bus.toml", bus, &catalogue).unwrap();
         let flags = flags.iter().map(|f| (*f).to_owned());
         let args = CommonArgs::parse(flags, &[], "usage").unwrap();
-        let (mut backend, _) =
-            open_backend(&args, &bus, &catalogue).map_err(|e| format!("{e:#}"))?;
+        let opened = open_backend(&args, &bus, &catalogue).map_err(|e| format!("{e:#}"))?;
+        let mut backend = opened.backend;
         let mut image = vec![0; bus.signals.len()];
         for _ in 0..500 {
             backend.receive();
             backend.read_inputs(&mut image);
         }
+        // A flag's fault is in force from the first cycle, and in the
+        // handle's snapshot.
+        let mut sim = opened.sim.unwrap();
+        let faults = sim.plant().faults.iter().flatten();
+        assert!(faults.clone().all(|f| f.since == 0));
+        assert_eq!(
+            faults.count(),
+            usize::from(!args.sim_force.is_empty())
+                + args.sim_gas.len()
+                + usize::from(!args.sim_instrument.is_empty())
+        );
         Ok(image[bus.signal(signal).unwrap()])
     }
 

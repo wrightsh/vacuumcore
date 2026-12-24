@@ -68,7 +68,7 @@ fn a_cycle_does_not_allocate() {
 #[test]
 fn a_simulator_fault_does_not_allocate() {
     use vc_io::IoBackend;
-    use vc_sim::{Fault, FaultValue, Target};
+    use vc_sim::{Fault, FaultValue, SimCommand, Target};
 
     let heater = include_str!("../../../tools/bench/heater/bus.toml");
     for text in [vc_config::DEMO_BUS, heater] {
@@ -109,6 +109,27 @@ fn a_simulator_fault_does_not_allocate() {
             sim.clear_faults();
         });
         assert_eq!(violation_count(), before, "a fault allocated");
+
+        // The same through a handle: taking a command, whatever it is, and
+        // publishing the plant.
+        let (mut handle, mut sim) = vc_sim::link(&bus, true);
+        for fault in &faults {
+            handle.send(SimCommand::Set(*fault)).unwrap();
+            handle
+                .send(SimCommand::Clear(fault.target, fault.kind))
+                .unwrap();
+            handle.send(SimCommand::Set(*fault)).unwrap();
+            if bus.instruments().count() > 0 {
+                handle.send(SimCommand::PowerCycle(0)).unwrap();
+            }
+            handle.send(SimCommand::ClearAll).unwrap();
+            assert_no_alloc(|| {
+                sim.receive();
+                sim.send();
+            });
+            assert_eq!(handle.plant().refused, 0);
+        }
+        assert_eq!(violation_count(), before, "a command allocated");
     }
 }
 

@@ -2955,7 +2955,9 @@ dependencies = [
 name = "vc-sim"
 version = "0.16.0"
 dependencies = [
+ "rtrb",
  "thiserror 2.0.21",
+ "triple_buffer",
  "vc-api",
  "vc-config",
  "vc-io",

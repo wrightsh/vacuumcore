@@ -21,7 +21,7 @@ mod users;
 
 pub use access::{TARGET_ACCESS_FILE, load_policy};
 pub use args::{Backend, COMMON_USAGE, CommonArgs};
-pub use backend::open_backend;
+pub use backend::{Opened, open_backend};
 pub use behaviors::{
     TARGET_BEHAVIORS_DIR, TARGET_RECIPES_DIR, layout, library, load_behaviors, load_behaviors_from,
     recipes, run_screen, seed_recipes, seed_tool_recipes, settings,
