@@ -16,10 +16,31 @@ pub struct InstrumentChange {
     pub status: InstrumentStatus,
 }
 
+/// Whether an output register is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    /// Its slot's value is what the instrument is told.
+    Told,
+    /// `at_start = "adopt"`: nothing is written until the instrument's own
+    /// value is known, or somebody gives one.
+    Waiting,
+    /// Nothing more is written: the program is ending, and the instrument
+    /// goes on as it is.
+    LetGo,
+}
+
+#[derive(Debug)]
+struct Written {
+    link: OutputLink,
+    hold: Hold,
+    /// The signals that say its readback cannot be believed.
+    doubts: Box<[usize]>,
+}
+
 #[derive(Debug)]
 struct Registers {
     inputs: Box<[InputLink]>,
-    outputs: Box<[OutputLink]>,
+    outputs: Box<[Written]>,
     /// For each read, the signal that is on while it is stale.
     stale: Box<[usize]>,
     /// It was reported lost, and not yet back.
@@ -51,28 +72,67 @@ pub struct Ports {
 impl Ports {
     pub fn new(bus: &ResolvedBus) -> Self {
         Self {
-            ports: bus.ports.iter().map(PortSignals::new).collect(),
+            ports: bus.ports.iter().map(|p| PortSignals::new(bus, p)).collect(),
         }
     }
 
     /// Start every port again after a lost bus. What was read is stale, and
-    /// every instrument gets its set-up and its outputs again.
+    /// every instrument gets its set-up and its outputs again, but for those
+    /// it is to be asked for.
     pub fn reset(&mut self) {
         for port in self.ports.iter_mut().filter_map(|p| p.port.as_mut()) {
             port.reset();
+        }
+        self.hold(Hold::Waiting);
+    }
+
+    /// Somebody gave output `signal` a value, or every output with `None`:
+    /// it is sent, and the instrument is no longer asked for its own.
+    pub fn commanded(&mut self, signal: Option<usize>) {
+        let registers = self.ports.iter_mut().flat_map(|p| &mut p.instruments);
+        for w in registers.flat_map(|r| &mut r.outputs) {
+            if w.hold == Hold::Waiting && signal.is_none_or(|s| s == w.link.signal) {
+                w.hold = Hold::Told;
+            }
+        }
+    }
+
+    /// The program is ending. An instrument whose outputs were adopted is
+    /// told nothing more, so that it goes on as it is.
+    pub fn let_go(&mut self) {
+        self.hold(Hold::LetGo);
+    }
+
+    /// Stop writing the outputs that are adopted.
+    fn hold(&mut self, hold: Hold) {
+        for p in &mut self.ports {
+            for (n, registers) in p.instruments.iter_mut().enumerate() {
+                for (k, w) in registers.outputs.iter_mut().enumerate() {
+                    if w.link.readback.is_none() || w.hold == Hold::LetGo {
+                        continue;
+                    }
+                    w.hold = hold;
+                    if let Some(port) = &mut p.port {
+                        port.master.withdraw_output(n, k);
+                    }
+                }
+            }
         }
     }
 
     /// Take what the terminals received, and write every input register's
     /// slot of `image`, with those that say it is stale. `exchanging` is
     /// that process data came back complete in this cycle; without it the
-    /// ports stand still and only the staleness goes on.
+    /// ports stand still and only the staleness goes on. `adopt` is given
+    /// each output signal that takes its instrument's own value in this
+    /// cycle, and that value; the caller must keep it as the signal's.
     pub fn receive(
         &mut self,
         now: BusTime,
         exchanging: bool,
         image: &mut [i32],
         mut change: impl FnMut(InstrumentChange),
+        mut adopt: impl FnMut(usize, i32),
     ) {
         let mut first = 0;
         for p in &mut self.ports {
@@ -84,6 +144,9 @@ impl Ports {
             }
             for (n, registers) in p.instruments.iter_mut().enumerate() {
                 registers.read(now, n, p.port.as_ref(), image);
+                if exchanging {
+                    registers.adopt(image, &mut adopt);
+                }
                 let status = p.port.as_ref().map(|port| port.master.status(n));
                 let Some(status) = status else { continue };
                 let lost = match status.link {
@@ -110,9 +173,11 @@ impl Ports {
         for p in &mut self.ports {
             let Some(port) = &mut p.port else { continue };
             for (n, registers) in p.instruments.iter().enumerate() {
-                for (k, output) in registers.outputs.iter().enumerate() {
-                    if let Some(slot) = image.get(output.signal) {
-                        port.master.set_output(n, k, output.word(*slot));
+                for (k, w) in registers.outputs.iter().enumerate() {
+                    if w.hold == Hold::Told
+                        && let Some(slot) = image.get(w.link.signal)
+                    {
+                        port.master.set_output(n, k, w.link.word(*slot));
                     }
                 }
             }
@@ -150,7 +215,7 @@ impl Ports {
 }
 
 impl PortSignals {
-    fn new(port: &ResolvedPort) -> Self {
+    fn new(bus: &ResolvedBus, port: &ResolvedPort) -> Self {
         // A slot past the end of the image reads 0 and is not written.
         let slots = |signals: &[usize]| {
             std::array::from_fn(|n| signals.get(n).copied().unwrap_or(usize::MAX))
@@ -166,7 +231,7 @@ impl PortSignals {
                 .iter()
                 .map(|i| Registers {
                     inputs: i.inputs.clone().into(),
-                    outputs: i.outputs.clone().into(),
+                    outputs: i.outputs.iter().map(|o| Written::new(bus, *o)).collect(),
                     stale: i.stale.clone().into(),
                     lost: false,
                 })
@@ -175,7 +240,41 @@ impl PortSignals {
     }
 }
 
+impl Written {
+    fn new(bus: &ResolvedBus, link: OutputLink) -> Self {
+        // Those of the readback, and what makes them doubtful in turn: a
+        // fault bit that has not been read yet is off.
+        let faults = |signal: usize| bus.signals.get(signal).map_or(&[][..], |s| &s.fault);
+        let own = link.readback.map_or(&[][..], faults);
+        let doubts = own
+            .iter()
+            .flat_map(|f| std::iter::once(f).chain(faults(*f)));
+        Self {
+            link,
+            hold: if link.readback.is_some() {
+                Hold::Waiting
+            } else {
+                Hold::Told
+            },
+            doubts: doubts.copied().collect(),
+        }
+    }
+}
+
 impl Registers {
+    /// Take the instrument's own value for each output that waits for it.
+    fn adopt(&mut self, image: &[i32], adopt: &mut impl FnMut(usize, i32)) {
+        for w in self.outputs.iter_mut().filter(|w| w.hold == Hold::Waiting) {
+            if w.doubts.iter().any(|d| image.get(*d) != Some(&0)) {
+                continue;
+            }
+            if let Some(value) = w.link.readback.and_then(|r| image.get(r)) {
+                adopt(w.link.signal, *value);
+                w.hold = Hold::Told;
+            }
+        }
+    }
+
     /// The slots of instrument `n` of `port`.
     fn read(&self, now: BusTime, n: usize, port: Option<&Port>, image: &mut [i32]) {
         for (read, signal) in self.stale.iter().enumerate() {

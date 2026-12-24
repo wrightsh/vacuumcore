@@ -51,7 +51,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let now = sim.bus_time();
         sim.read_inputs(&mut image);
         let began = Instant::now();
-        steps.receive(now, true, &mut image, |_| {});
+        steps.receive(now, true, &mut image, |_| {}, |_, _| {});
         steps.send(now, true, &mut image);
         times.push(began.elapsed());
         let began = Instant::now();

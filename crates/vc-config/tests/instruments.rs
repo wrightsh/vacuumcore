@@ -541,6 +541,60 @@ function = "coils"
     assert_eq!(t.signals[2].raw_type, RawType::Bool);
 }
 
+/// `at_start = "adopt"` (Goal 17 step 17.13).
+#[test]
+fn an_output_can_start_from_what_the_instrument_has() {
+    let adopts = "\nat_start = \"adopt\"\nreadback = \"internal_sp\"";
+    let sp = "register = 0x2103";
+    let mut catalogue = catalogue();
+    let text = E5CC.replacen(sp, &format!("{sp}{adopts}"), 1);
+    catalogue.add_str("mine.toml", &text).expect("it parses");
+    let bus = resolve("bus.toml", BUS, &catalogue).expect("resolves");
+    let (sp_slot, run) = (index(&bus, "tc_lid.sp"), index(&bus, "tc_lid.run"));
+    assert!(bus.adopts(sp_slot) && !bus.adopts(run));
+    let lid = &bus.ports[0].instruments[1];
+    let link = lid.outputs.iter().find(|o| o.signal == sp_slot).unwrap();
+    assert_eq!(link.readback, Some(index(&bus, "tc_lid.internal_sp")));
+    // No kind of device starts in its instrument's state yet.
+    let device = "[[device]]\nname = \"tc\"\ntype = \"temperature_controller\"\n\
+                  setpoint = \"tc_lid.sp\"\ntemperature = \"tc_lid.pv\"\n\
+                  run_output = \"tc_lid.run\"\nmin = 20.0\nmax = 150.0\ntolerance = 2.0\n\
+                  settle_ms = 10000\nsettle_timeout_ms = 1800000\ndeviation_ms = 30000\n";
+    let e = resolve_devices("devices.toml", device, &bus).expect_err("refused");
+    let e = e.to_string();
+    assert!(e.contains("`tc_lid.sp` is adopted at the start"), "{e}");
+
+    let needs = "`at_start = \"adopt\"` and `readback` need each other";
+    for (keys, expected) in [
+        ("at_start = \"adopt\"", needs.to_owned()),
+        ("readback = \"pv\"", needs.to_owned()),
+        ("at_start = \"send\"\nreadback = \"pv\"", needs.to_owned()),
+        (
+            "at_start = \"adopt\"\nreadback = \"x\"",
+            "`readback`: `x` is not a signal of this instrument".to_owned(),
+        ),
+        (
+            "at_start = \"adopt\"\nreadback = \"run\"",
+            "`readback`: `run` must be an input".to_owned(),
+        ),
+        (
+            "at_start = \"adopt\"\nreadback = \"mv\"",
+            "`readback`: `mv` must have the type and the scale of this signal".to_owned(),
+        ),
+    ] {
+        let found = file_problem(sp, &format!("{sp}\n{keys}"));
+        assert_eq!(found, format!("signal `sp`: {expected}"));
+    }
+    let input = file_problem(
+        "register = 0x2002",
+        "register = 0x2002\nat_start = \"send\"",
+    );
+    assert_eq!(
+        input,
+        "signal `internal_sp`: `at_start` applies to outputs only"
+    );
+}
+
 #[test]
 fn a_users_instrument_file_replaces_the_built_in_one() {
     let mut catalogue = catalogue();

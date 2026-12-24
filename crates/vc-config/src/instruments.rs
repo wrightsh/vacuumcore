@@ -59,6 +59,10 @@ pub enum Register {
         /// The words written for on and off. `None` writes the value.
         words: Option<(u16, u16)>,
         refresh_ms: u32,
+        /// `at_start = "adopt"`: the input, an index into
+        /// [`InstrumentType::signals`], that says what the instrument has.
+        /// `None` sends the slot's value at the start.
+        readback: Option<usize>,
     },
 }
 
@@ -160,6 +164,18 @@ struct RawRegister {
     on: Option<u16>,
     off: Option<u16>,
     refresh_ms: Option<u32>,
+    at_start: Option<AtStart>,
+    readback: Option<String>,
+}
+
+/// What an output register does when its instrument first answers.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum AtStart {
+    /// It is told the slot's value, which is off or 0.
+    Send,
+    /// The slot takes the instrument's own value.
+    Adopt,
 }
 
 #[derive(Deserialize)]
@@ -221,9 +237,13 @@ fn build(raw: RawInstrument) -> Result<InstrumentType, String> {
     let mut params = BTreeSet::new();
     let mut signals = Vec::new();
     let mut fault_names = Vec::new();
+    let mut readbacks = Vec::new();
     for (name, mut s) in raw.signal {
         fault_names.push(std::mem::take(&mut s.fault));
-        let def = register(name.clone(), s, &reads).map_err(|p| format!("signal `{name}`: {p}"))?;
+        readbacks.push(s.readback.take());
+        let has_readback = readbacks.last().is_some_and(Option::is_some);
+        let def = register(name.clone(), s, has_readback, &reads)
+            .map_err(|p| format!("signal `{name}`: {p}"))?;
         if let Some(RegisterScale::Decimals { param, .. }) = &def.scale {
             params.insert(param.clone());
         }
@@ -246,6 +266,14 @@ fn build(raw: RawInstrument) -> Result<InstrumentType, String> {
             signals[n].fault.push(target);
         }
     }
+    for (n, name) in readbacks.into_iter().enumerate() {
+        let Some(name) = name else { continue };
+        let found = readback(&signals, n, &name)
+            .map_err(|p| format!("signal `{}`: `readback`: `{name}` {p}", signals[n].name))?;
+        if let Register::Output { readback, .. } = &mut signals[n].register {
+            *readback = Some(found);
+        }
+    }
     Ok(InstrumentType {
         name: raw.name,
         description: raw.description,
@@ -264,8 +292,29 @@ fn build(raw: RawInstrument) -> Result<InstrumentType, String> {
     })
 }
 
-/// Check one signal's table. Its faults are resolved by the caller.
-fn register(name: String, s: RawRegister, reads: &[Read]) -> Result<RegisterDef, String> {
+/// The input called `name`, which says what the instrument has for output
+/// `n`. Its slot is taken as the output's as it is.
+fn readback(signals: &[RegisterDef], n: usize, name: &str) -> Result<usize, &'static str> {
+    let found = signals.iter().position(|s| s.name == name);
+    let found = found.ok_or("is not a signal of this instrument")?;
+    let (output, input) = (&signals[n], &signals[found]);
+    if !matches!(input.register, Register::Input { .. }) {
+        return Err("must be an input");
+    }
+    if (input.raw_type, &input.scale) != (output.raw_type, &output.scale) {
+        return Err("must have the type and the scale of this signal");
+    }
+    Ok(found)
+}
+
+/// Check one signal's table. Its faults and its readback are resolved by
+/// the caller, which has taken them out.
+fn register(
+    name: String,
+    s: RawRegister,
+    has_readback: bool,
+    reads: &[Read],
+) -> Result<RegisterDef, String> {
     if name.is_empty() {
         return Err("the name is empty".into());
     }
@@ -288,6 +337,10 @@ fn register(name: String, s: RawRegister, reads: &[Read]) -> Result<RegisterDef,
         if refresh_ms == 0 {
             return Err("`refresh_ms` must be at least 1".into());
         }
+        let adopts = s.at_start == Some(AtStart::Adopt);
+        if adopts != has_readback {
+            return Err("`at_start = \"adopt\"` and `readback` need each other".into());
+        }
         let (raw_type, words) = match (s.on, s.off, s.ty) {
             (Some(on), Some(off), None | Some(RawType::Bool)) if on != off => {
                 (RawType::Bool, Some((on, off)))
@@ -305,6 +358,7 @@ fn register(name: String, s: RawRegister, reads: &[Read]) -> Result<RegisterDef,
             register: s.register,
             words,
             refresh_ms,
+            readback: None,
         };
         (raw_type, register)
     } else {
@@ -312,6 +366,8 @@ fn register(name: String, s: RawRegister, reads: &[Read]) -> Result<RegisterDef,
         refuse(s.on.is_some(), "on", outputs_only)?;
         refuse(s.off.is_some(), "off", outputs_only)?;
         refuse(s.refresh_ms.is_some(), "refresh_ms", outputs_only)?;
+        refuse(s.at_start.is_some(), "at_start", outputs_only)?;
+        refuse(has_readback, "readback", outputs_only)?;
         let function: Function = s.function.unwrap_or_default().into();
         let covers =
             |r: &Read| r.function == function && s.register.checked_sub(r.register) < Some(r.count);
@@ -496,6 +552,9 @@ pub struct OutputLink {
     pub register: u16,
     pub words: Option<(u16, u16)>,
     pub refresh_ms: u32,
+    /// The input signal whose slot this one takes at the start, for
+    /// `at_start = "adopt"`: the instrument goes on as it is.
+    pub readback: Option<usize>,
 }
 
 impl OutputLink {
@@ -752,6 +811,7 @@ pub(crate) fn resolve_instrument(
                 register,
                 words,
                 refresh_ms,
+                readback,
             } => {
                 let signal = push(
                     &def.name,
@@ -765,6 +825,7 @@ pub(crate) fn resolve_instrument(
                     register,
                     words,
                     refresh_ms,
+                    readback: readback.map(|r| registers + r),
                 });
             }
         }

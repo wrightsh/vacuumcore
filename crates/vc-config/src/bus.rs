@@ -347,6 +347,14 @@ impl ResolvedBus {
         })
     }
 
+    /// The signal is an output register that takes its instrument's own
+    /// value at the start (`at_start = "adopt"`).
+    pub fn adopts(&self, signal: usize) -> bool {
+        self.instruments()
+            .flat_map(|i| &i.outputs)
+            .any(|o| o.signal == signal && o.readback.is_some())
+    }
+
     /// Index of the signal called `name`.
     pub fn signal(&self, name: &str) -> Option<usize> {
         self.signals.iter().position(|s| s.name == name)

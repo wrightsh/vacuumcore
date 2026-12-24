@@ -267,6 +267,10 @@ impl SimInstrument {
         }
     }
 
+    pub(crate) fn set_register(&mut self, register: u16, value: u16) -> bool {
+        matches!(self.model, Model::Registers(_)) && self.write(register, value).is_ok()
+    }
+
     /// Answer `request` into `out`; 0 when it says nothing.
     fn answer(&mut self, request: &[u8], out: &mut [u8; ANSWER]) -> usize {
         let [address, function, a1, a0, b1, b0, _, _] = *request else {

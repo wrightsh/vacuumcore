@@ -58,6 +58,87 @@ max_c = 400.0
 time_constant_s = 60.0
 "#;
 
+/// A second line, with an instrument at an address that the first line has
+/// too.
+const SECOND_PORT: &str = r#"
+[[slave]]
+position = 3
+type = "EL6021"
+name = "com2"
+
+[slave.port]
+protocol = "modbus-rtu"
+baud = 9600
+frame = "8E1"
+
+[[instrument]]
+name = "tc_wall"
+port = "com2"
+address = 1
+type = "E5CC"
+param = { decimals = 1 }
+"#;
+
+/// An instrument that keeps running when the program stops, as a chiller
+/// does (D178). It is made up: it is no real one's registers.
+const COOLER: &str = r#"
+name = "COOLER"
+protocol = ["modbus-rtu"]
+
+[[read]]
+register = 0x0010
+count = 3
+every_ms = 100
+
+[signal.running]
+register = 0x0010
+bit = 0
+
+[signal.setting]
+register = 0x0011
+type = "i16"
+scale = { raw = [0, 1000], eng = [0.0, 100.0], unit = "°C" }
+fault = ["failed"]
+
+[signal.failed]
+register = 0x0012
+bit = 0
+
+[signal.run]
+direction = "output"
+register = 0x0010
+on = 1
+off = 0
+at_start = "adopt"
+readback = "running"
+
+[signal.sp]
+direction = "output"
+register = 0x0011
+type = "i16"
+scale = { raw = [0, 1000], eng = [0.0, 100.0], unit = "°C" }
+at_start = "adopt"
+readback = "setting"
+"#;
+
+const COOLER_BUS: &str = r#"
+[[slave]]
+position = 0
+type = "EL6021"
+name = "com"
+
+[slave.port]
+protocol = "modbus-rtu"
+baud = 9600
+frame = "8E1"
+
+[[instrument]]
+name = "ch"
+port = "com"
+address = 1
+type = "COOLER"
+"#;
+
 /// The simulator, with process data that can be cut.
 struct Line {
     sim: SimBackend,
@@ -100,7 +181,14 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
-        let bus = resolve("bus.toml", BUS, &Catalogue::builtin().unwrap()).unwrap();
+        Self::with_bus(BUS)
+    }
+
+    /// On the bus file `text`, which may have a [`COOLER`].
+    fn with_bus(text: &str) -> Self {
+        let mut catalogue = Catalogue::builtin().unwrap();
+        catalogue.add_str("cooler.toml", COOLER).unwrap();
+        let bus = resolve("bus.toml", text, &catalogue).unwrap();
         let (client, mut core) = local::link(describe(&bus), 64);
         let sim = SimBackend::new(&bus, true);
         let mut task = CyclicTask::new(Line { sim, cut: false }, &bus, 100.0);
@@ -446,4 +534,206 @@ fn all_off_tells_the_instruments_to_stop() {
     r.client.send(Command::AllOff).unwrap();
     r.run(300);
     assert!(r.on("tc_chuck.status.stopped") && r.on("tc_lid.status.stopped"));
+}
+
+/// Goal 17 step 17.13: the timeouts of a lost instrument leave its
+/// neighbour as much of the line as it had, and another port does not see
+/// them.
+#[test]
+fn a_lost_instrument_does_not_slow_the_others() {
+    let mut r = Rig::with_bus(&format!("{BUS}{SECOND_PORT}"));
+    r.run(400);
+    let names = r.client.description().instruments.clone();
+    let names: Vec<_> = names.iter().map(|i| (i.name.as_str(), i.port)).collect();
+    assert_eq!(names, [("tc_chuck", 0), ("tc_lid", 0), ("tc_wall", 1)]);
+
+    // The same bus with nothing lost, to compare with. Both are exact.
+    let mut well = Rig::with_bus(&format!("{BUS}{SECOND_PORT}"));
+    well.run(400);
+    r.fault(0, SILENT);
+    for r in [&mut r, &mut well] {
+        for _ in 0..2300 {
+            r.run(1);
+            assert!(r.valid("tc_lid.pv") && r.valid("tc_wall.pv"));
+        }
+    }
+    assert_eq!(r.changes(), [(0, true)]);
+    assert_eq!(well.changes(), []);
+    let (lid, lid_well) = (r.status(1).polls, well.status(1).polls);
+    assert!(
+        lid >= lid_well,
+        "{lid} requests, {lid_well} with nothing lost"
+    );
+    assert_eq!(r.status(2), well.status(2));
+}
+
+/// Two ports, each with an instrument at address 1.
+#[test]
+fn each_port_has_its_own_line() {
+    let mut r = Rig::with_bus(&format!("{BUS}{SECOND_PORT}"));
+    r.set("tc_chuck.sp", 80.0);
+    r.set("tc_wall.sp", 45.0);
+    r.switch("tc_wall.run", true);
+    r.run(500);
+    assert_eq!(r.eng("tc_chuck.internal_sp"), 80.0);
+    assert_eq!(r.eng("tc_wall.internal_sp"), 45.0);
+    assert!(r.on("tc_chuck.status.stopped") && !r.on("tc_wall.status.stopped"));
+    assert_eq!(r.snap().ports.len(), 2);
+    assert_eq!(r.snap().ports[1].inits, 1);
+    // The third instrument is the second port's first.
+    r.fault(2, SILENT);
+    r.run(300);
+    assert_eq!(r.changes(), [(2, true)]);
+    assert!(r.valid("tc_chuck.pv") && !r.valid("tc_wall.pv"));
+}
+
+/// A cooler that was left running at 18 °C.
+fn cooler() -> Rig {
+    let mut r = Rig::with_bus(COOLER_BUS);
+    r.leave(1, 180);
+    r
+}
+
+impl Rig {
+    /// Set the cooler's registers from its own panel.
+    fn leave(&mut self, running: u16, setting: u16) {
+        let sim = &mut self.task.backend_mut().sim;
+        assert!(sim.set_instrument_register(0, 0x10, running));
+        assert!(sim.set_instrument_register(0, 0x11, setting));
+    }
+
+    /// Run, and check in each cycle that what the cooler says has not
+    /// changed once it is known.
+    fn run_undisturbed(&mut self, cycles: u32) {
+        for _ in 0..cycles {
+            self.run(1);
+            if self.valid("ch.running") {
+                assert!(self.on("ch.running"));
+                assert_eq!(self.eng("ch.setting"), 18.0);
+            }
+        }
+        assert!(self.valid("ch.running"));
+    }
+}
+
+/// `at_start = "adopt"` (D178): the outputs take the values the instrument
+/// has, and are commanded from there.
+#[test]
+fn an_adopted_output_starts_from_what_the_instrument_has() {
+    let mut r = cooler();
+    r.run(1);
+    assert!(!r.on("ch.run"));
+    // Past a refresh, which sends what was adopted.
+    r.run_undisturbed(800);
+    assert!(r.on("ch.run"));
+    assert_eq!(r.eng("ch.sp"), 18.0);
+
+    r.set("ch.sp", 21.0);
+    r.run(100);
+    assert_eq!(r.eng("ch.setting"), 21.0);
+    assert!(r.on("ch.running"));
+    // All off is a command, and is sent as to any other output.
+    r.client.send(Command::AllOff).unwrap();
+    r.run(100);
+    assert!(!r.on("ch.running") && !r.on("ch.run"));
+}
+
+#[test]
+fn a_command_before_the_first_answer_is_not_taken_back() {
+    let mut r = cooler();
+    r.run(1);
+    r.switch("ch.run", false);
+    r.run(300);
+    assert!(r.valid("ch.running"));
+    assert!(!r.on("ch.running") && !r.on("ch.run"));
+    // The other output had no command.
+    assert_eq!(r.eng("ch.sp"), 18.0);
+}
+
+/// Its outputs went to 0 with the bus. It was not told, and is asked again.
+#[test]
+fn a_lost_bus_leaves_an_adopted_instrument_as_it_is() {
+    let mut r = cooler();
+    r.run_undisturbed(300);
+    r.task.backend_mut().cut = true;
+    r.run(50);
+    assert!(!r.on("ch.run"));
+    r.task.backend_mut().cut = false;
+    r.run_undisturbed(300);
+    assert!(r.on("ch.run"));
+    assert_eq!(r.eng("ch.sp"), 18.0);
+}
+
+/// A value the instrument itself calls bad is not adopted.
+#[test]
+fn a_doubtful_readback_is_waited_for() {
+    let mut r = cooler();
+    let failed = |r: &mut Rig, on| {
+        let sim = &mut r.task.backend_mut().sim;
+        assert!(sim.set_instrument_register(0, 0x12, on));
+    };
+    failed(&mut r, 1);
+    r.run(300);
+    assert!(r.on("ch.run"));
+    assert_eq!(r.eng("ch.sp"), 0.0);
+    failed(&mut r, 0);
+    r.run(100);
+    assert_eq!(r.eng("ch.sp"), 18.0);
+}
+
+/// The program's own All off on the way out does not stop it, while it
+/// stops an instrument whose outputs are sent.
+#[test]
+fn an_adopted_instrument_runs_on_when_the_program_ends() {
+    let mut r = Rig::with_bus(&format!(
+        "{COOLER_BUS}\n[[instrument]]\nname = \"tc\"\nport = \"com\"\naddress = 2\n\
+         type = \"E5CC\"\nparam = {{ decimals = 1 }}\n"
+    ));
+    r.leave(1, 180);
+    r.switch("tc.run", true);
+    r.run(400);
+    assert!(r.on("ch.run") && !r.on("tc.status.stopped"));
+    // Many more shutdown cycles than there are, for the line to carry them.
+    for _ in 0..800 {
+        r.core.exchange(|_, snapshot, _| {
+            r.task.shutdown_step(CycleStats::default(), snapshot);
+        });
+    }
+    assert!(r.valid("ch.running") && r.on("ch.running"));
+    assert_eq!(r.eng("ch.setting"), 18.0);
+    assert!(r.on("tc.status.stopped"));
+}
+
+/// `count` E5CCs on one line.
+fn full_line(count: u32, stale_ms: u32) -> Rig {
+    let mut text = "[[slave]]\nposition = 0\ntype = \"EL6021\"\nname = \"com\"\nport = { \
+                    protocol = \"modbus-rtu\", baud = 9600, frame = \"8E1\" }\n"
+        .to_owned();
+    for n in 1..=count {
+        text.push_str(&format!(
+            "[[instrument]]\nname = \"tc{n}\"\nport = \"com\"\naddress = {n}\ntype = \
+             \"E5CC\"\nstale_ms = {stale_ms}\nparam = {{ decimals = 1 }}\n"
+        ));
+    }
+    Rig::with_bus(&text)
+}
+
+/// How many E5CCs a line at 9600 baud carries with nothing stale, neither
+/// the temperature nor what is read less often: three with the limit as it
+/// comes, and four with one of 2 s (Goal 17 step 17.13).
+#[test]
+fn three_instruments_fit_on_a_line_and_four_with_a_longer_limit() {
+    for (count, stale_ms, longest_ms) in [(2, 1000, 700), (3, 1000, 700), (4, 2000, 1200)] {
+        let mut r = full_line(count, stale_ms);
+        r.run(1500);
+        for _ in 0..6000 {
+            r.run(1);
+            let s = r.snap();
+            assert!(s.valid.iter().all(|v| *v), "{count} at {}", s.cycle);
+            for i in &s.instruments {
+                let ms = i.round.as_nanos() / 1_000_000;
+                assert!(ms <= longest_ms, "{count}: {ms} ms");
+            }
+        }
+    }
 }

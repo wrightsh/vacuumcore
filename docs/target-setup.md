@@ -408,6 +408,63 @@ bench's set-ups are folders under `tools/bench/`.
   places they are), and never read or moved: copy them into the tool's
   own folder to use them.
 
+## 12. A chiller by contact
+
+A chiller with contact inputs and outputs, such as an SMC HRZ in its DIO
+REMOTE mode, needs no serial line and no kind of its own (Goal 17): it is a
+two-position device on a digital output. The set point stays on the
+chiller's panel, and there is no temperature in VacuumCore. **An example,
+not tried on a chiller;** the contacts, their ratings, and which way each
+one switches are in its manual.
+
+| Chiller | VacuumCore |
+|---|---|
+| Run/stop contact input | An output, `do.ch5`, through a relay if the input wants a dry contact |
+| Running, a contact output | An input, `di.ch3` |
+| Alarm, a contact output | An input, `di.ch4`, set or wired so that it is **on while there is no alarm**: a cut wire then reads as an alarm |
+
+```toml
+[[system]]
+name = "bench"
+title = "Bench"
+
+[[device]]
+name = "chiller"
+system = "bench"
+type = "two_position"
+output = "do.ch5"
+actuated_input = "di.ch3"     # it says that it runs
+actuate_timeout_ms = 30000
+rest_travel_ms = 5000
+on_fault = "hold"             # a lost running signal does not stop it
+
+# What needs cooling, here a turbo pump, needs it running and well.
+[[device]]
+name = "turbo"
+system = "bench"
+type = "turbo_pump"
+output = "do.ch6"
+at_speed_input = "di.ch5"
+accel_timeout_ms = 600000
+rundown_ms = 600000
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["turbo.start"]
+require = [
+  { device = "chiller", state = "actuated" },
+  { signal = "di.ch4", on = true },
+]
+reason = "the chiller must run and have no alarm"
+```
+
+- **It stops with the output:** on All off, on a lost bus, and when the
+  program ends or the terminal's watchdog drops it. Where the coolant must
+  go on, wire run/stop to something else and keep only the two inputs, or
+  wait for the serial kind, which leaves a chiller running (D178).
+- The interlock is equipment protection, not a safety function. What must
+  not run without coolant has a flow switch of its own, in hardware.
+
 ## Measurements
 
 Filled in by Goal 1 step 1.1.

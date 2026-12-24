@@ -6,12 +6,17 @@
 //!   writes, then every output register, then is read.
 //! - An output register is written when its value differs from the last one
 //!   the instrument was given, and again every `refresh`.
+//! - A new value, of any instrument, goes before every refresh.
 //! - A write goes before the next read, but not twice in a row while a read
 //!   is due: a value that changes all the time cannot stop the reads.
 //! - Reads, and writes, go round the instruments in turn, one read at a
 //!   time: an instrument that does not answer cannot hold the line until the
 //!   others are stale. Of its reads that are due, the one asked for longest
 //!   ago goes first.
+//! - The first read of an instrument is the one that matters. When it has
+//!   waited for half of the instrument's stale limit it goes before the
+//!   other reads and the refreshes, of which one still gets a turn after
+//!   each round of first reads. A new value is not held up by this.
 //! - A request with no good answer is sent once more, unless the one before
 //!   it to that instrument had none either. Then that instrument rests for
 //!   one timeout, which leaves the line to the others.
@@ -229,6 +234,10 @@ pub struct Master {
     next_read: usize,
     /// The last request was an output's write: a read that is due is next.
     wrote: bool,
+    /// First reads sent since the last refresh or other read.
+    firsts: usize,
+    /// The last of those two was a refresh: the other has its turn.
+    refreshed: bool,
 }
 
 impl Master {
@@ -306,6 +315,8 @@ impl Master {
             next_write: 0,
             next_read: 0,
             wrote: false,
+            firsts: 0,
+            refreshed: false,
         })
     }
 
@@ -430,6 +441,15 @@ impl Master {
         }
     }
 
+    /// Forget output `output`'s value: it is not written again until it is
+    /// given one.
+    pub fn withdraw_output(&mut self, instrument: usize, output: usize) {
+        let outputs = self.instruments.get_mut(instrument).map(|i| &mut i.outputs);
+        if let Some(o) = outputs.and_then(|o| o.get_mut(output)) {
+            o.wanted = None;
+        }
+    }
+
     /// The values of the last good answer to `read` of `instrument`, 0
     /// before the first: registers, or bits as 0 and 1.
     pub fn values(&self, instrument: usize, read: usize) -> &[u16] {
@@ -483,14 +503,34 @@ impl Master {
 
     /// Choose the next poll and move the turns on.
     fn next(&mut self, now: BusTime) -> Option<Poll> {
-        let write = self.next_write(now);
-        let read = self.next_read(now);
+        let count = self.instruments.len();
+        let mut write = self.next_write(now);
+        let mut read = self.next_read(now);
+        let mut refresh = write.is_some_and(|(n, job)| self.is_refresh(n, job));
+        if let Some(waiting) = self.waiting_first(now) {
+            // Until there has been a round of first reads, nothing but
+            // them and news. Then one refresh or other read, by turns.
+            let only_firsts = self.firsts < count;
+            read = if only_firsts || (refresh && !self.refreshed) {
+                Some(waiting)
+            } else {
+                self.overdue_other(now).or(Some(waiting))
+            };
+            if refresh && (only_firsts || self.refreshed) {
+                (write, refresh) = (None, false);
+            }
+        }
         let (instrument, job) = match (write, read) {
             (Some((_, Job::Output { .. })), Some(read)) if self.wrote => read,
             (Some(write), _) => write,
             (None, read) => read?,
         };
-        let count = self.instruments.len();
+        match job {
+            Job::Read(0) => self.firsts = self.firsts.saturating_add(1),
+            Job::Read(_) => (self.firsts, self.refreshed) = (0, false),
+            Job::Output { .. } if refresh => (self.firsts, self.refreshed) = (0, true),
+            Job::Output { .. } | Job::Setup(_) => {}
+        }
         let i = &mut self.instruments[instrument];
         if i.status.link == Link::Lost {
             i.tried = Some(now);
@@ -535,16 +575,62 @@ impl Master {
         })
     }
 
+    /// The first read that has waited longest, if one has waited too long.
+    fn waiting_first(&self, now: BusTime) -> Option<(usize, Job)> {
+        let instruments = self.instruments.iter().enumerate();
+        let waiting = instruments.filter(|(_, i)| {
+            let asked = i.reads.first().map(|r| r.asked);
+            let long = |at| now.since(at).0 >= i.stale.0 / 2;
+            i.status.link != Link::Lost
+                && i.may_try(now)
+                && i.setup_done == i.setup.len()
+                && asked.is_some_and(|at| at.is_none_or(long))
+        });
+        waiting
+            .min_by_key(|(_, i)| i.reads[0].asked)
+            .map(|(n, _)| (n, Job::Read(0)))
+    }
+
+    /// Of the reads that are due and not an instrument's first, the one
+    /// that has been due longest: on a full line the turns of the
+    /// instruments alone could pass over one for good.
+    fn overdue_other(&self, now: BusTime) -> Option<(usize, Job)> {
+        let instruments = self.instruments.iter().enumerate();
+        let ready = instruments.filter(|(_, i)| {
+            i.status.link != Link::Lost && i.may_try(now) && i.setup_done == i.setup.len()
+        });
+        let others = ready.flat_map(|(n, i)| {
+            let reads = i.reads.iter().enumerate().skip(1);
+            reads.map(move |(k, r)| (n, k, r))
+        });
+        let due = |r: &ReadState| r.asked.map(|at| at.0.saturating_add(r.read.every.0));
+        others
+            .filter(|(_, _, r)| due(r).is_none_or(|at| at <= now.0))
+            .min_by_key(|(_, _, r)| due(r))
+            .map(|(n, k, _)| (n, Job::Read(k)))
+    }
+
+    /// `job` writes an output that has not changed.
+    fn is_refresh(&self, instrument: usize, job: Job) -> bool {
+        let Job::Output { index, value } = job else {
+            return false;
+        };
+        let given = self.instruments[instrument].outputs[index].given;
+        given.is_some_and(|(given, _)| given == value)
+    }
+
+    /// The set-up or new value whose turn it is, of any instrument, and only
+    /// without one a refresh.
     fn next_write(&self, now: BusTime) -> Option<(usize, Job)> {
         let count = self.instruments.len();
-        (0..count).find_map(|n| {
-            let n = (self.next_write + n) % count;
-            let i = &self.instruments[n];
-            (i.may_try(now))
-                .then(|| i.next_write(now))
-                .flatten()
-                .map(|job| (n, job))
-        })
+        let find = |job: &dyn Fn(&State) -> Option<Job>| {
+            (0..count).find_map(|n| {
+                let n = (self.next_write + n) % count;
+                let i = &self.instruments[n];
+                i.may_try(now).then(|| job(i)).flatten().map(|job| (n, job))
+            })
+        };
+        find(&State::next_news).or_else(|| find(&|i| i.next_refresh(now)))
     }
 
     fn next_read(&self, now: BusTime) -> Option<(usize, Job)> {
@@ -580,25 +666,32 @@ impl State {
         }
     }
 
-    fn next_write(&self, now: BusTime) -> Option<Job> {
+    /// What the instrument has yet to be told: its set-up, then each output
+    /// that has a new value.
+    fn next_news(&self) -> Option<Job> {
         if self.setup_done < self.setup.len() {
             return Some(Job::Setup(self.setup_done));
         }
+        self.next_output(|o, value| o.given.is_none_or(|(given, _)| given != value))
+    }
+
+    /// An output that is to be written again. Only for an instrument that
+    /// has been told everything.
+    fn next_refresh(&self, now: BusTime) -> Option<Job> {
+        self.next_output(|o, _| {
+            o.given
+                .is_some_and(|(_, at)| now.since(at) >= o.output.refresh)
+        })
+    }
+
+    /// The output whose turn it is, of those that are `due`.
+    fn next_output(&self, due: impl Fn(&OutputState, u16) -> bool) -> Option<Job> {
         let outputs = self.outputs.len();
-        let find = |due: &dyn Fn(&OutputState, u16) -> bool| {
-            (0..outputs).find_map(|n| {
-                let index = (self.next_output + n) % outputs;
-                let o = &self.outputs[index];
-                let value = o.wanted?;
-                due(o, value).then_some(Job::Output { index, value })
-            })
-        };
-        // A new value goes before the refresh of an old one.
-        find(&|o, value| o.given.is_none_or(|(given, _)| given != value)).or_else(|| {
-            find(&|o, _| {
-                o.given
-                    .is_some_and(|(_, at)| now.since(at) >= o.output.refresh)
-            })
+        (0..outputs).find_map(|n| {
+            let index = (self.next_output + n) % outputs;
+            let o = &self.outputs[index];
+            let value = o.wanted?;
+            due(o, value).then_some(Job::Output { index, value })
         })
     }
 
