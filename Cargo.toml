@@ -40,6 +40,7 @@ vc-io = { path = "crates/vc-io" }
 vc-theme = { path = "crates/vc-theme" }
 vc-panel = { path = "crates/vc-panel" }
 vc-rt = { path = "crates/vc-rt" }
+vc-serial = { path = "crates/vc-serial" }
 vc-system = { path = "crates/vc-system" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

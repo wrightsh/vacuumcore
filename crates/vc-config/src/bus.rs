@@ -6,7 +6,11 @@ use std::ops::Range;
 use serde::Deserialize;
 
 use crate::catalogue::RawScale;
-use crate::{Catalogue, Direction, Error, ParamType, RawType, Scale, SignalKind, TerminalType};
+use crate::instruments::{RawBusInstrument, RawPort, resolve_instrument, resolve_port};
+use crate::{
+    Catalogue, Direction, Error, ParamType, RawType, ResolvedInstrument, ResolvedPort, Scale,
+    SignalKind, TerminalType,
+};
 
 /// A CoE object to write before the bus is activated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,14 +34,25 @@ pub struct ResolvedSlave {
     pub signals: Range<usize>,
 }
 
+/// An instrument on a port: `ports[port].instruments[instrument]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InstrumentRef {
+    pub port: usize,
+    pub instrument: usize,
+}
+
 /// One signal of the configured bus, with the bus file's overrides
 /// applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedSignal {
-    /// `<slave name>.<signal name>`, unique on the bus.
+    /// `<slave name>.<signal name>`, unique on the bus; for a register,
+    /// `<instrument name>.<signal name>`.
     pub name: String,
-    /// Index into [`ResolvedBus::slaves`].
+    /// Index into [`ResolvedBus::slaves`]; for a register, its port's.
     pub slave: usize,
+    /// Set when the signal is an instrument's register (Goal 17) and not
+    /// process data of the slave.
+    pub instrument: Option<InstrumentRef>,
     pub direction: Direction,
     pub raw_type: RawType,
     pub scale: Option<Scale>,
@@ -258,8 +273,13 @@ pub struct ResolvedBus {
     pub cycle_ms: u32,
     /// In position order; `slaves[n].position == n`.
     pub slaves: Vec<ResolvedSlave>,
-    /// Every signal on the bus, slave by slave.
+    /// Every signal on the bus, slave by slave; then the registers,
+    /// instrument by instrument.
     pub signals: Vec<ResolvedSignal>,
+    /// The slaves that carry a serial line, in bus order.
+    pub ports: Vec<ResolvedPort>,
+    /// What is allowed and looks like a mistake.
+    pub warnings: Vec<String>,
     pub sim_links: Vec<SimLink>,
     pub sim_actuators: Vec<SimActuator>,
     pub sim_pumps: Vec<SimPump>,
@@ -293,6 +313,22 @@ impl ResolvedBus {
             })
     }
 
+    /// Every instrument, port by port.
+    pub fn instruments(&self) -> impl Iterator<Item = &ResolvedInstrument> {
+        self.ports.iter().flat_map(|p| &p.instruments)
+    }
+
+    /// The port whose handshake `signal` is, when it is one: such a signal
+    /// belongs to the port and to nothing else.
+    pub fn port_of(&self, signal: usize) -> Option<&ResolvedPort> {
+        self.ports.iter().find(|p| {
+            p.control == signal
+                || p.status == signal
+                || p.output.contains(&signal)
+                || p.input.contains(&signal)
+        })
+    }
+
     /// Index of the signal called `name`.
     pub fn signal(&self, name: &str) -> Option<usize> {
         self.signals.iter().position(|s| s.name == name)
@@ -306,6 +342,8 @@ struct RawBus {
     cycle_ms: u32,
     #[serde(default)]
     slave: Vec<RawSlave>,
+    #[serde(default)]
+    instrument: Vec<RawBusInstrument>,
     #[serde(default)]
     sim: RawSim,
 }
@@ -325,6 +363,7 @@ struct RawSlave {
     signal: BTreeMap<String, RawOverride>,
     #[serde(default)]
     param: BTreeMap<String, toml::Value>,
+    port: Option<RawPort>,
 }
 
 #[derive(Deserialize)]
@@ -529,6 +568,8 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         cycle_ms: raw.cycle_ms,
         slaves: Vec::new(),
         signals: Vec::new(),
+        ports: Vec::new(),
+        warnings: Vec::new(),
         sim_links: Vec::new(),
         sim_actuators: Vec::new(),
         sim_pumps: Vec::new(),
@@ -539,8 +580,13 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
 
     for (n, s) in raw.slave.into_iter().enumerate() {
         let terminal = catalogue.get(&s.ty).ok_or_else(|| {
+            let problem = if catalogue.instrument(&s.ty).is_some() {
+                "is an instrument, for an [[instrument]]"
+            } else {
+                "is not in the catalogue"
+            };
             format!(
-                "slave at position {}: type `{}` is not in the catalogue",
+                "slave at position {}: type `{}` {problem}",
                 s.position, s.ty
             )
         })?;
@@ -593,6 +639,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
             bus.signals.push(ResolvedSignal {
                 name: full,
                 slave: n,
+                instrument: None,
                 direction: def.direction,
                 raw_type: def.raw_type,
                 scale,
@@ -643,6 +690,10 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
             });
         }
 
+        if let Some(port) = s.port {
+            let port = resolve_port(&at, port, terminal, n, first)?;
+            bus.ports.push(port);
+        }
         bus.slaves.push(ResolvedSlave {
             position: s.position,
             name,
@@ -650,6 +701,19 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
             sdos,
             signals: first..bus.signals.len(),
         });
+    }
+
+    for instrument in raw.instrument {
+        resolve_instrument(&mut bus, instrument, catalogue)?;
+    }
+    for port in &bus.ports {
+        let name = &bus.slaves[port.slave].name;
+        // Each part was checked above; this is what makes sure of it.
+        port.master().map_err(|e| format!("port `{name}`: {e}"))?;
+        if port.instruments.is_empty() {
+            let warning = format!("port `{name}` has no [[instrument]]");
+            bus.warnings.push(warning);
+        }
     }
 
     for link in raw.sim.link {
@@ -855,6 +919,19 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
             return Err(format!("{at}: the signal already has a source"));
         }
         bus.sim_inputs.push(SimInput { signal, raw: i.raw });
+    }
+
+    // What the port and its instruments fill in, no model may.
+    let taken = (0..bus.signals.len()).find(|n| {
+        let port = bus.signals[*n].instrument.is_some() || bus.port_of(*n).is_some();
+        port && (bus.driven(*n) || bus.sim_inputs.iter().any(|i| i.signal == *n))
+    });
+    if let Some(n) = taken {
+        let port = &bus.slaves[bus.signals[n].slave].name;
+        return Err(format!(
+            "[sim]: `{}` comes from port `{port}` and cannot have another source",
+            bus.signals[n].name
+        ));
     }
 
     Ok(bus)

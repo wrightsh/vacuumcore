@@ -221,6 +221,7 @@ fn resolve(kind: DeviceKind, keys: &Table) -> Result<(DeviceSpec, Wired), String
         signals.push(ResolvedSignal {
             name: format!("s.{}", key.name),
             slave: 0,
+            instrument: None,
             direction,
             raw_type: match signal_kind {
                 SignalKind::Digital => RawType::Bool,
@@ -248,6 +249,8 @@ fn resolve(kind: DeviceKind, keys: &Table) -> Result<(DeviceSpec, Wired), String
         cycle_ms: CYCLE_MS as u32,
         slaves: Vec::new(),
         signals,
+        ports: Vec::new(),
+        warnings: Vec::new(),
         sim_links: Vec::new(),
         sim_actuators: Vec::new(),
         sim_pumps: Vec::new(),

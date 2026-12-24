@@ -30,6 +30,9 @@ pub fn load_tool(locations: &Locations) -> Result<Tool> {
     }
     let (bus_name, bus_text) = read(locations, &locations.bus, "bus")?;
     let bus = vc_config::resolve(&bus_name, &bus_text, &catalogue)?;
+    for warning in &bus.warnings {
+        eprintln!("warning: {bus_name}: {warning}");
+    }
     let devices = match &locations.devices.place {
         Place::Nothing => ResolvedDevices::default(),
         _ => {

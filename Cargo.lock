@@ -2796,6 +2796,7 @@ dependencies = [
  "vc-api",
  "vc-bt",
  "vc-device",
+ "vc-serial",
 ]
 
 [[package]]

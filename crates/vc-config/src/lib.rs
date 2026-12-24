@@ -16,6 +16,7 @@ mod catalogue;
 mod device_keys;
 mod devices;
 mod error;
+mod instruments;
 mod interlocks;
 mod layout;
 mod recipes;
@@ -33,8 +34,9 @@ pub use behaviors::{
     ShapeParamDef, parse_behavior_file, resolve_behaviors,
 };
 pub use bus::{
-    ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimChamber, SimForeline, SimGas,
-    SimInput, SimLine, SimLinearGauge, SimLink, SimLogGauge, SimThrottle, SimTurbo, resolve,
+    InstrumentRef, ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimChamber,
+    SimForeline, SimGas, SimInput, SimLine, SimLinearGauge, SimLink, SimLogGauge, SimThrottle,
+    SimTurbo, resolve,
 };
 pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, PortDef, RawType, SignalDef,
@@ -47,6 +49,10 @@ pub use devices::{
     DeviceSpec, RF_STATUS_INPUTS, ResolvedDevice, ResolvedDevices, ResolvedSystem, resolve_devices,
 };
 pub use error::Error;
+pub use instruments::{
+    InputLink, InstrumentType, MODBUS_RTU, OutputLink, Register, RegisterDef, RegisterScale,
+    ResolvedInstrument, ResolvedPort, StoredSetting,
+};
 pub use interlocks::{Condition, ResolvedInterlock};
 pub use layout::{
     Cell, LAYOUT_CONVERTER, LAYOUT_FORMAT, LayoutDef, LayoutItem, LayoutPlace, LayoutProblem,

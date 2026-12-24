@@ -201,12 +201,23 @@ fn signals(tool: &Tool<'_>, d: &ResolvedDevice) -> String {
                 .and_then(|n| slave.terminal.signals.get(n))
                 .map_or("", |s| s.name.as_str());
             row.push(code(&signal.name));
-            row.push(format!(
-                "{} at position {}, {}",
-                slave.terminal.name,
-                slave.position,
-                code(channel)
-            ));
+            let instrument = signal
+                .instrument
+                .and_then(|r| tool.bus.ports.get(r.port)?.instruments.get(r.instrument));
+            row.push(match instrument {
+                Some(i) => format!(
+                    "{} at address {} on port {}",
+                    i.ty.name,
+                    i.address,
+                    code(&slave.name)
+                ),
+                None => format!(
+                    "{} at position {}, {}",
+                    slave.terminal.name,
+                    slave.position,
+                    code(channel)
+                ),
+            });
             row.push(signal.scale.as_ref().map_or_else(String::new, |s| {
                 format!(
                     "{} to {} {} for raw {} to {}",

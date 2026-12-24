@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::{Error, Scale};
+use crate::{Error, InstrumentType, Scale};
 
 /// Direction of a sync manager and of the signals in it, seen from the
 /// master.
@@ -283,10 +283,10 @@ struct RawSignal {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawScale {
-    raw: [i32; 2],
-    eng: [f32; 2],
+    pub(crate) raw: [i32; 2],
+    pub(crate) eng: [f32; 2],
     #[serde(default)]
-    unit: String,
+    pub(crate) unit: String,
 }
 
 impl RawScale {
@@ -570,8 +570,8 @@ fn signal(
     ))
 }
 
-/// The terminal types compiled into the binary.
-const BUILTIN: [(&str, &str); 10] = [
+/// The terminal and instrument types compiled into the binary.
+const BUILTIN: [(&str, &str); 11] = [
     (
         "catalog/beckhoff/ek1100.toml",
         include_str!("../../../catalog/beckhoff/ek1100.toml"),
@@ -612,12 +612,18 @@ const BUILTIN: [(&str, &str); 10] = [
         "catalog/beckhoff/el6021.toml",
         include_str!("../../../catalog/beckhoff/el6021.toml"),
     ),
+    (
+        "catalog/omron/e5cc.toml",
+        include_str!("../../../catalog/omron/e5cc.toml"),
+    ),
 ];
 
-/// A set of terminal types, looked up by name or by identity.
+/// A set of terminal types, looked up by name or by identity, and of the
+/// instrument types that go on a serial port, by name.
 #[derive(Clone, Debug, Default)]
 pub struct Catalogue {
     types: Vec<TerminalType>,
+    instruments: Vec<InstrumentType>,
 }
 
 impl Catalogue {
@@ -632,8 +638,18 @@ impl Catalogue {
 
     /// Add one catalogue file. A type with the same name as an existing
     /// one replaces it; two different names with the same vendor ID and
-    /// product code are an error.
+    /// product code are an error. A file with a `protocol` is an
+    /// instrument's.
     pub fn add_str(&mut self, file: &str, text: &str) -> Result<(), Error> {
+        let instrument = text
+            .parse::<toml::Table>()
+            .is_ok_and(|t| t.contains_key("protocol"));
+        if instrument {
+            let ty = InstrumentType::parse(file, text)?;
+            self.instruments.retain(|t| t.name != ty.name);
+            self.instruments.push(ty);
+            return Ok(());
+        }
         let ty = TerminalType::parse(file, text)?;
         self.types.retain(|t| t.name != ty.name);
         if let Some(other) = self.find(ty.vendor_id, ty.product_code) {
@@ -680,6 +696,12 @@ impl Catalogue {
             .find(|t| t.vendor_id == vendor_id && t.product_code == product_code)
     }
 
+    /// The instrument type called `name`.
+    pub fn instrument(&self, name: &str) -> Option<&InstrumentType> {
+        self.instruments.iter().find(|t| t.name == name)
+    }
+
+    /// The terminal types.
     pub fn iter(&self) -> impl Iterator<Item = &TerminalType> {
         self.types.iter()
     }

@@ -482,6 +482,9 @@ impl Ctx<'_> {
             .signal(value)
             .ok_or_else(|| self.key(key, format!("there is no signal `{value}` on the bus")))?;
         let sig = &self.bus.signals[idx];
+        if self.bus.port_of(idx).is_some() {
+            return Err(self.key(key, format!("`{value}` belongs to its serial port")));
+        }
         if sig.kind() != kind {
             let problem = match kind {
                 SignalKind::Digital => format!("`{value}` is analog; this needs a digital signal"),
