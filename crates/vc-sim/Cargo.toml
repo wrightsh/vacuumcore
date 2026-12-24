@@ -1,0 +1,17 @@
+[package]
+name = "vc-sim"
+version.workspace = true
+description = "The simulated backend: a plant behind the terminals"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+vc-api.workspace = true
+vc-config.workspace = true
+vc-io.workspace = true
+vc-serial.workspace = true
+
+[lints]
+workspace = true

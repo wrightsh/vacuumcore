@@ -12,8 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use vc_api::{BusState, Command, CycleStats, DeviceCommand, DeviceId, DeviceStatus, Snapshot};
 use vc_config::{BENCH_MFC_CONFIG, BENCH_MFC_DEVICES, Catalogue, resolve, resolve_devices};
 use vc_device::{BusDuration, BusTime, MfcFault, MfcState, MfcStatus};
-use vc_io::{IoBackend, SimBackend, describe_with_devices};
+use vc_io::{IoBackend, describe_with_devices};
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 struct Pullable {
     sim: SimBackend,

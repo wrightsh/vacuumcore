@@ -11,8 +11,9 @@ use vc_api::{
 };
 use vc_config::{BENCH_CONFIG, BENCH_GAUGE_DEVICES, Catalogue, resolve, resolve_devices};
 use vc_device::{BusTime, GaugeState, GaugeStatus};
-use vc_io::{IoBackend, SimBackend, describe_with_devices};
+use vc_io::{IoBackend, describe_with_devices};
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 struct Pullable {
     sim: SimBackend,

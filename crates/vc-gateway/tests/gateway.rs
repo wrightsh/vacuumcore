@@ -12,8 +12,9 @@ use vc_config::{BENCH_CONFIG, BENCH_DEVICES, Catalogue, resolve, resolve_devices
 use vc_gateway::{
     Denial, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, Policy, RecordResult, Session, Tab,
 };
-use vc_io::{SimBackend, describe_with_devices};
+use vc_io::describe_with_devices;
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 const V1: DeviceId = DeviceId(0);
 

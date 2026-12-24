@@ -318,7 +318,8 @@ mod tests {
 
     use vc_api::{Command, OutputMode, SignalId, Snapshot, local};
     use vc_config::{BENCH_CONFIG, Catalogue, resolve};
-    use vc_io::{SimBackend, describe};
+    use vc_io::describe;
+    use vc_sim::SimBackend;
 
     use super::*;
 

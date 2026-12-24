@@ -18,8 +18,9 @@ use vc_config::{
     parse_behavior_file, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_gateway::{Denial, Edit, EditError, Gateway, Library, Policy, RecordResult, Session, Tab};
-use vc_io::{SimBackend, describe_tool};
+use vc_io::describe_tool;
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 struct Rig {
     gateway: Gateway,

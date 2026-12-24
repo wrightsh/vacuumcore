@@ -232,6 +232,7 @@ Do the development steps first, then:
 | [docs/goals/goal-15-tool-folders-and-files.md](docs/goals/goal-15-tool-folders-and-files.md) | Goal 15: a folder per tool, and where every file is |
 | [docs/goals/goal-16-device-documents.md](docs/goals/goal-16-device-documents.md) | Goal 16: the device documents and tool sheets |
 | [docs/goals/goal-17-serial-instruments.md](docs/goals/goal-17-serial-instruments.md) | Goal 17: serial instruments, Modbus on an EL6021 (current) |
+| [docs/goals/goal-18-simulated-plant-and-faults.md](docs/goals/goal-18-simulated-plant-and-faults.md) | Goal 18: the simulated plant, and faults at run time (current) |
 | [docs/target-setup.md](docs/target-setup.md) | Debian, PREEMPT_RT, and IgH master setup |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and questions still open |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and coding agents |

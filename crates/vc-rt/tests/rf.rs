@@ -20,8 +20,9 @@ use vc_api::{
 };
 use vc_config::{BENCH_RF_CONFIG, BENCH_RF_DEVICES, Catalogue, resolve, resolve_devices};
 use vc_device::{BusTime, RfFault, RfState, RfStatus};
-use vc_io::{IoBackend, SimBackend, describe_with_devices};
+use vc_io::{IoBackend, describe_with_devices};
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 struct Pullable {
     sim: SimBackend,

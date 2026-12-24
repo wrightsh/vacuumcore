@@ -7,8 +7,9 @@ use vc_api::{
     Command, CommandResult, CycleStats, DeviceCommand, DeviceId, RejectReason, Request, Snapshot,
 };
 use vc_config::{Catalogue, resolve, resolve_devices};
-use vc_io::{SimBackend, describe_with_devices};
+use vc_io::describe_with_devices;
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 /// `text` with its commented "interlock to try on the bench" uncommented.
 pub fn with_bench_interlock(text: &str) -> String {

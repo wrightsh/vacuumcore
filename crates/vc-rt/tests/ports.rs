@@ -10,8 +10,9 @@ use vc_api::{
     Request, SignalId, Snapshot, local,
 };
 use vc_config::{Catalogue, ResolvedBus, resolve};
-use vc_io::{BusTime, InstrumentFault, IoBackend, SimBackend, describe};
+use vc_io::{BusTime, IoBackend, describe};
 use vc_rt::CyclicTask;
+use vc_sim::{InstrumentFault, SimBackend};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;

@@ -21,8 +21,9 @@ use vc_gateway::{
     Denial, Edit, EditError, Gateway, Library, NOT_HELD, NOT_INTERRUPTIBLE, NOT_ON_RUN_SCREEN,
     NOT_RUNNING, Policy, RecipeLibrary, RecordResult, RunScreenFile, Session, Tab,
 };
-use vc_io::{SimBackend, describe_tool};
+use vc_io::describe_tool;
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 struct Rig {
     gateway: Gateway,

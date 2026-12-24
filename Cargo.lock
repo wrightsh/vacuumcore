@@ -2775,6 +2775,7 @@ dependencies = [
  "vc-io",
  "vc-panel",
  "vc-rt",
+ "vc-sim",
 ]
 
 [[package]]
@@ -2847,6 +2848,7 @@ dependencies = [
  "vc-device",
  "vc-io",
  "vc-rt",
+ "vc-sim",
 ]
 
 [[package]]
@@ -2864,6 +2866,7 @@ dependencies = [
  "vc-gateway",
  "vc-io",
  "vc-rt",
+ "vc-sim",
 ]
 
 [[package]]
@@ -2905,6 +2908,7 @@ dependencies = [
  "vc-io",
  "vc-panel",
  "vc-rt",
+ "vc-sim",
  "vc-theme",
 ]
 
@@ -2920,6 +2924,7 @@ dependencies = [
  "vc-gateway",
  "vc-io",
  "vc-rt",
+ "vc-sim",
 ]
 
 [[package]]
@@ -2933,6 +2938,7 @@ dependencies = [
  "vc-config",
  "vc-device",
  "vc-io",
+ "vc-sim",
  "vc-system",
 ]
 
@@ -2943,6 +2949,16 @@ dependencies = [
  "assert_no_alloc",
  "thiserror 2.0.21",
  "vc-device",
+]
+
+[[package]]
+name = "vc-sim"
+version = "0.16.0"
+dependencies = [
+ "vc-api",
+ "vc-config",
+ "vc-io",
+ "vc-serial",
 ]
 
 [[package]]

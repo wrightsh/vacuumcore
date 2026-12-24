@@ -23,8 +23,9 @@ use vc_gateway::run_file::{self, ResultRecord, RunFile, Verdict};
 use vc_gateway::{
     CommandLog, Gateway, Library, Policy, RecipeLibrary, Recorder, Session, SettingsFile, Tab,
 };
-use vc_io::{GasFault, SimBackend, describe_tool};
+use vc_io::describe_tool;
 use vc_rt::CyclicTask;
+use vc_sim::{GasFault, SimBackend};
 
 const HZ: u32 = 100;
 

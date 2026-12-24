@@ -26,6 +26,7 @@ vc-rt.workspace = true
 [dev-dependencies]
 vc-bt.workspace = true
 vc-device.workspace = true
+vc-sim.workspace = true
 
 [lints]
 workspace = true

@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 
 use vc_api::{Command, CycleStats, OutputMode, local};
 use vc_config::{BENCH_CONFIG, Catalogue, resolve};
-use vc_io::{SimBackend, describe};
+use vc_io::describe;
 use vc_rt::{RtConfig, RunnerConfig};
+use vc_sim::SimBackend;
 
 const USAGE: &str = "usage: soak [--seconds N] [--rt] [--cpu N] [--priority N] \
                      [--period-ms N] [--max-latency-us N]";

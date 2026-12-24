@@ -21,8 +21,9 @@ use vc_gateway::{
     Denial, Edit, EditError, Gateway, Library, NO_OUTCOME_CYCLES, Policy, RECIPE_BY_NAME,
     RecipeEdit, RecipeLibrary, RecordResult, Session, Tab, file_hash,
 };
-use vc_io::{SimBackend, describe_tool};
+use vc_io::describe_tool;
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 /// A recipe behavior on the demo chamber that runs on the simulator in a
 /// second or two: per step a flow, a power, and a time. Behavior 0 is

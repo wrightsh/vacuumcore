@@ -15,8 +15,9 @@ use vc_config::{
     ResolvedBus, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_device::{BusTime, TemperatureFault, TemperatureState, TemperatureStatus};
-use vc_io::{InstrumentFault, IoBackend, SimBackend, describe_tool};
+use vc_io::{IoBackend, describe_tool};
 use vc_rt::CyclicTask;
+use vc_sim::{InstrumentFault, SimBackend};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;

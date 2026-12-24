@@ -26,8 +26,9 @@ use vc_config::{
     TWO_SYSTEM_BEHAVIORS, TWO_SYSTEM_DEVICES, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_device::{BusTime, MfcState, TurboState, ValveState};
-use vc_io::{IoBackend, SimBackend, describe_tool};
+use vc_io::{IoBackend, describe_tool};
 use vc_rt::{BUS_LOSS_CYCLES, CyclicTask};
+use vc_sim::SimBackend;
 
 /// The simulator with the working counter under the test's control.
 struct Pullable {

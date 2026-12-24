@@ -42,7 +42,13 @@ Read this before changing anything. Then read the current goal document in
   controller and the contactor (D182).
   A register is not an output: what must be off is switched by a real
   output (D177). A chiller, Modbus ASCII, and a serial port on the host
-  are not in it.
+  are not in it. Goal 18 is the simulated plant (D186 to D191): the
+  simulator in `vc-sim`, in three layers, with faults set while the task
+  runs and the plant's true values readable. No run is judged, no kind is
+  added, and nothing a device, a behavior, or an interlock does changes:
+  what a fault shows is listed as a finding, and a fix is its own change.
+  Nothing in control reads the plant's truth, and no fault can be set on
+  the real bus.
   Whole-tool configuration (with the device and I/O editor),
   alarms, retention, and the service split are future goals with no
   number yet (D130, D151).

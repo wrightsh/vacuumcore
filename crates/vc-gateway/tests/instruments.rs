@@ -8,8 +8,9 @@ use vc_api::{CycleStats, local};
 use vc_config::{Catalogue, resolve};
 use vc_gateway::log::Body;
 use vc_gateway::{Gateway, Policy};
-use vc_io::{InstrumentFault, SimBackend, describe};
+use vc_io::describe;
 use vc_rt::CyclicTask;
+use vc_sim::{InstrumentFault, SimBackend};
 
 const BUS: &str = r#"
 [[slave]]

@@ -14,8 +14,9 @@ use vc_api::{Command, CycleStats, DeviceCommand, DeviceId, Discard, Level, Outpu
 use vc_config::{BENCH_CONFIG, BENCH_DEVICES, Catalogue, resolve, resolve_devices};
 use vc_gateway::log::{Body, Entry, Limits, day_file};
 use vc_gateway::{CommandLog, Gateway, Policy, Session, SessionEvent, Tab};
-use vc_io::{SimBackend, describe_with_devices};
+use vc_io::describe_with_devices;
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("vc-log-{name}-{}", std::process::id()));

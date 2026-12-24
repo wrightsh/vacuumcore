@@ -1783,8 +1783,8 @@ mod tests {
     use vc_api::{DeviceStatus, local};
     use vc_config::{BENCH_CONFIG, BENCH_DEVICES, Catalogue, resolve, resolve_devices};
     use vc_device::ValveState;
-    use vc_io::SimBackend;
     use vc_rt::RunnerConfig;
+    use vc_sim::SimBackend;
 
     use super::*;
 

@@ -16,6 +16,7 @@ members = [
     "crates/vc-panel",
     "crates/vc-rt",
     "crates/vc-serial",
+    "crates/vc-sim",
     "crates/vc-system",
     "crates/vc-theme",
     "xtask",
@@ -41,6 +42,7 @@ vc-theme = { path = "crates/vc-theme" }
 vc-panel = { path = "crates/vc-panel" }
 vc-rt = { path = "crates/vc-rt" }
 vc-serial = { path = "crates/vc-serial" }
+vc-sim = { path = "crates/vc-sim" }
 vc-system = { path = "crates/vc-system" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
