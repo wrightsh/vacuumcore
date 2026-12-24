@@ -8,8 +8,9 @@
 
 #![forbid(unsafe_code)]
 
+mod fault;
 mod sim;
 mod sim_port;
 
-pub use sim::{GasFault, SimBackend};
-pub use sim_port::InstrumentFault;
+pub use fault::{FAULTS, Fault, FaultError, FaultKind, FaultRow, FaultValue, Layer, Model, Target};
+pub use sim::SimBackend;

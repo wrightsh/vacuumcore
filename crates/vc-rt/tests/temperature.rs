@@ -17,7 +17,7 @@ use vc_config::{
 use vc_device::{BusTime, TemperatureFault, TemperatureState, TemperatureStatus};
 use vc_io::{IoBackend, describe_tool};
 use vc_rt::CyclicTask;
-use vc_sim::{InstrumentFault, SimBackend};
+use vc_sim::{Fault, FaultKind, SimBackend};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -207,19 +207,17 @@ impl Rig {
         assert_eq!(self.tc().state, TemperatureState::AtTemperature);
     }
 
-    fn fault(&mut self, fault: InstrumentFault) {
+    fn fault(&mut self, kind: FaultKind) {
         let sim = &mut self.task.backend_mut().sim;
-        assert!(sim.set_instrument_fault(0, fault));
+        sim.set_fault(Fault::on_instrument(0, kind, None)).unwrap();
+    }
+
+    fn clear_faults(&mut self) {
+        self.task.backend_mut().sim.clear_faults();
     }
 }
 
-const SILENT: InstrumentFault = InstrumentFault {
-    silent: true,
-    bad_crc: false,
-    exception: None,
-    late_ms: 0,
-    input_error: false,
-};
+const SILENT: FaultKind = FaultKind::Silent;
 
 #[test]
 fn heats_settles_and_goes_off() {
@@ -280,7 +278,7 @@ fn a_silent_instrument_is_a_fault_and_opens_the_contactor() {
     assert_eq!(r.snap.interlocks[0].tripped, 1);
     assert_eq!(r.send(CONTACTOR, DeviceCommand::SwitchOn), INTERLOCKED);
     // When it answers again it hears of it. Nothing closes by itself.
-    r.fault(InstrumentFault::default());
+    r.clear_faults();
     r.steps(400);
     assert_eq!(r.raw("e5cc.status.stopped"), 1);
     assert_eq!(r.tc().state, TemperatureState::Fault);
@@ -387,10 +385,7 @@ fn a_silent_instrument_ends_the_behavior_with_the_heat_off() {
 fn an_open_sensor_is_a_fault() {
     let mut r = rig("");
     r.heat();
-    r.fault(InstrumentFault {
-        input_error: true,
-        ..InstrumentFault::default()
-    });
+    r.fault(FaultKind::InputError);
     r.steps(50);
     assert_eq!(r.tc().fault, Some(TemperatureFault::IoInvalid));
     // Its power has no fault of its own, and is shown.

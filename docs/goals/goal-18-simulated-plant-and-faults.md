@@ -1,6 +1,6 @@
 # Goal 18 — A simulated plant, and faults at run time
 
-Status: current; steps 18.1 to 18.3 done. Written 2026-12-24 from the
+Status: current; steps 18.1 to 18.4 done. Written 2026-12-24 from the
 user's description of the aim (below); accepted by the user the same day,
 row by row under "Settled" (D186 to D191).
 
@@ -12,8 +12,9 @@ was written Goal 17 reached step 17.14 (PR #157); what is left of it
 ## Where this stands (for whoever picks it up)
 
 - The simulator is in `vc-sim` (step 18.2) and its cycle is three layers
-  (step 18.3). Next is step 18.4, whose table the user reads before any
-  fault is built.
+  (step 18.3). The fault table is `crates/vc-sim/src/fault.rs`, with set
+  and clear on `SimBackend` (step 18.4). Next is step 18.5, `lost` and
+  `air_lost`.
 - **Goal 17's steps 17.2a, 17.8, and 17.15 wait for the E5CC.** Step 17.8
   may change the simulated controller in `sim_port.rs`; that change is now
   made in `vc-sim`.
@@ -214,33 +215,36 @@ ai_mfc.ar_flow=0` no longer stops the gas (D190). `max_sccm=0` does.
 
 ### Faults as data
 
-One table in `vc-sim`, read by everything that names a fault. A sketch
-of the first set; step 18.4 settles each row with the user.
+One table in `vc-sim`, read by everything that names a fault, accepted by
+the user 2026-12-24 (step 18.4). `bus:lost` and `plant:air_lost` are
+step 18.5's.
 
-| Model | Fault | Layer | Value | What it does |
+| Model, and its target | Fault | Layer | Value | What it does |
 |---|---|---|---|---|
-| Actuator | `stuck` | actuation | | It stays where it is, whatever its output |
-| Actuator | `slow` | actuation | factor | Its travel takes that many times as long |
-| Actuator | `leaks_by` | physics | % | On its seat, it passes that share of its conductance |
-| Pump | `stalled` | actuation | | It does not spin up, and runs down if it was turning |
-| Foreline | `pump_off` | actuation | | The roughing pump stops pumping |
-| Chamber | `leak` | physics | Torr·l/s | In place of the bus file's leak |
-| Gas line | `delivers_pct`, `passing_sccm` | physics | | As today (Goal 13) |
-| Gauge | `dead` | sensing | | 0 V on its input |
-| Gauge | `frozen` | sensing | | It keeps the reading it has |
-| Gauge | `offset_v` | sensing | V | Its reading is that much off |
-| MFC | `max_sccm` | physics | sccm | Its flow gets no higher: a weak supply, or with 0 no gas, no power, or no setpoint signal |
-| MFC | `stuck` | actuation | | Its valve stays where it is, whatever the setpoint |
-| MFC | `wide_open` | actuation | | Its valve is fully open, whatever the setpoint |
-| MFC | `leaks_sccm` | physics | sccm | Its flow gets no lower, also at a setpoint of 0 |
-| MFC | `dead`, `frozen`, `offset_v` | sensing | V for the last | Its reading, as for a gauge; the flow is right |
-| Link | `frozen` | actuation | | The input no longer follows the output |
-| RF | `no_forward` | actuation | | RF on gives no forward power |
-| RF | `reflected_pct` | physics | % | In place of the bus file's share |
-| Instrument | `silent`, `bad_crc`, `exception`, `late_ms`, `input_error` | sensing | | As today (Goal 17) |
+| Actuator, by its output: a `[[sim.actuator]]`, a valve a chamber names, a heater's contactor | `stuck` | actuation | | It stays where it is, whatever its output |
+| Actuator with a travel time | `slow` | actuation | 1 to 100 times | Its travel takes that many times as long |
+| Valve a chamber names | `leaks_by` | physics | 0 to 100 % | Shut, it still passes that share of its flow |
+| Pump, by its start output | `stalled` | actuation | | It does not spin up, and runs down if it was turning |
+| Throttle valve, by its position input | `stuck` | actuation | | It stays where it is |
+| MFC, by its flow input | `stuck` | actuation | | Its flow stays as it is, whatever the setpoint |
+| MFC | `wide_open` | actuation | | Its full flow, the top of its reading, whatever the setpoint |
+| MFC | `max_sccm` | physics | 0 to 100,000 | Its flow gets no higher: a weak supply, or with 0 no gas, no power, or no setpoint signal |
+| MFC | `leaks_sccm` | physics | 0 to 100,000 | Its flow gets no lower, also at a setpoint of 0; it enters through the gas valve |
+| Gas line, by its flow input | `delivers_pct` | physics | 0 to 1,000 % | The share of the flow the MFC measures that enters |
+| Gas line | `passing_sccm` | physics | 0 to 100,000 | Gas that enters whatever the MFC and the valve do |
+| RF, by its forward input | `no_forward` | actuation | | RF on gives no power; the RF status input still says on |
+| RF, by its reflected input | `reflected_pct` | physics | 0 to 100 % | In place of the bus file's share |
+| Chamber, by its log gauge's input | `leak` | physics | 0 to 1,000 Torr·l/s | In place of the bus file's leak |
+| Chamber | `pump_off` | actuation | | The pump behind its foreline stops |
+| Gauge or MFC, by its input | `dead` | sensing | | It reads 0 V |
+| Gauge, MFC, or plain link, by its input | `frozen` | sensing | | It keeps the reading it has |
+| Gauge or MFC | `offset_v` | sensing | -10 to 10 V | It reads that much off |
+| Instrument, by its name | `silent`, `bad_crc`, `input_error` | sensing | | As before (Goal 17) |
+| Instrument | `exception` | sensing | 1 to 255 | As before |
+| Instrument | `late_ms` | sensing | 0 to 60,000 ms | As before |
+| Any input not from a serial port | `force` | sensing | raw, within its type | As before |
 | Bus | `lost` | | | As with the cable pulled: the working counter is wrong, inputs keep their last values, nothing sent arrives, and every output is off after 100 ms |
-| Plant | `air_lost` | actuation | | Every valve goes to rest, whatever its output, with or without a `[[sim.actuator]]` entry; the throttle valve is motor driven and does not |
-| Any input | `force` | sensing | raw | As today |
+| Plant | `air_lost` | actuation | | Every valve goes to rest, whatever its output, with or without a `[[sim.actuator]]` entry; the throttle valve is motor driven and does not, and a contactor is no valve |
 
 - An MFC is a link that drives a gas line's flow. `delivers_pct` is its
   calibration: what enters over what it measures, so its reading looks
@@ -250,14 +254,17 @@ of the first set; step 18.4 settles each row with the user.
 - The 100 ms of `lost` are the terminals' watchdogs. One set to hold its
   last value (`watchdog = "hold_last"`) is not modelled, and `--sim-list`
   says so.
-- To put to the user with the table in step 18.4: `stuck` for the throttle
-  valve; a contactor that welds or does not close, and a heater that
-  follows it; what an MFC's `wide_open` takes as its full flow; and the targets
-  that are not one signal's. One signal can name two models (`ai.ch1.value`
-  is the demo's chamber and its gauge), so a target and a fault together
-  name one; `pump_off` is set on the chamber, since a foreline need not
-  have a gauge (the load lock's has none); and `lost` and `air_lost` need
-  the words `bus` and `plant`.
+- A contactor needs no fault of its own: `stuck` set while it is on is a
+  weld, and set while it is off is one that does not close. A heater
+  follows its contactor and not the output.
+- A target and a fault together name one model: `ai.ch1.value` is the
+  demo's chamber to `leak` and its gauge to `dead`. A foreline need not
+  have a gauge (the load lock's has none), so `pump_off` is the chamber's.
+- Two at once on one part: a stuck valve or MFC stays where it is whatever
+  else is wrong with it; no gas (`max_sccm`) beats a leak; `force` beats
+  `frozen`, which beats `dead`, which beats `offset_v`.
+- A raw value that `--sim-force` cannot give an input is refused with the
+  range; before, it was cut to fit without a word.
 - A switch that fails is `force` on its input; it needs no row of its
   own.
 - A fault is a `Copy` value: a target, a kind, a value. Setting one
@@ -417,10 +424,20 @@ after_s = 40.0              # optional: from the first cycle
   `sense`, since what they are is seen only over the line; so a heater's
   power still follows its contactor's *output*, and a welded contactor
   cannot be shown yet. That is one more row to settle in step 18.4.
-- [ ] **18.4 The fault table,** and set and clear on `SimBackend`; the
+- [x] **18.4 The fault table,** and set and clear on `SimBackend`; the
   three setters of today as entries.
   *Check:* the user reads the table before the faults are built; then
   a test for each.
+  *Result, 2026-12-24:* read and accepted by the user, with the points
+  above. `FAULTS` is the table; `SimBackend` has `faults_of`, `set_fault`,
+  `clear_fault`, and `clear_faults`. `set_gas_fault`,
+  `set_instrument_fault`, and their types are gone; `force_input` stays for
+  tests, and the three old flags set entries of the table. Every fault has
+  a test of what it does and of what is left when it is cleared; one test
+  goes through the table and fails on a row that nothing reaches; none
+  allocates in a cycle. With no fault set it is the simulator of step
+  18.3: the two were run beside each other as there, 1,000,000 cycles for
+  each bus file, with no difference.
 - [ ] **18.5 Bus loss and `air_lost`.**
   *Check:* the wrapped simulators in the tests of Goals 7 and 8 can be
   replaced by the fault; whether they are is the user's choice.

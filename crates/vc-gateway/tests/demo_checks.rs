@@ -25,7 +25,7 @@ use vc_gateway::{
 };
 use vc_io::describe_tool;
 use vc_rt::CyclicTask;
-use vc_sim::{GasFault, SimBackend};
+use vc_sim::{Fault, FaultKind, SimBackend};
 
 const HZ: u32 = 100;
 
@@ -259,9 +259,10 @@ impl Rig {
         self.cycles(2);
     }
 
-    fn gas_fault(&mut self, fault: GasFault) {
+    fn gas_fault(&mut self, kind: FaultKind, value: f64) {
         let flow = self.bus.signal("ai_mfc.ar_flow").unwrap();
-        assert!(self.task.backend_mut().set_gas_fault(flow, fault));
+        let fault = Fault::on(flow, kind, Some(value));
+        self.task.backend_mut().set_fault(fault).unwrap();
     }
 
     /// Every run file, oldest first; the recorder is closed.
@@ -454,10 +455,7 @@ fn a_volume_10_percent_high_reads_10_percent_high() {
 fn an_mfc_delivering_95_percent_records_minus_5_out_of_limit() {
     let recipe = one_point(100.0, 7.0, 20.0);
     let mut r = rig("delivers", Some(SHORT), &[("point", &recipe)]);
-    r.gas_fault(GasFault {
-        delivers_pct: Some(95.0),
-        passing_sccm: None,
-    });
+    r.gas_fault(FaultKind::DeliversPct, 95.0);
     assert_eq!(r.flow_check("point", 300), RunStatus::Succeeded);
     let (error, verdict) = one_error(&mut r);
     assert!((error + 5.0).abs() < 0.5, "{error}");
@@ -491,10 +489,7 @@ fn a_gas_line_passing_gas_in_the_hold_records_a_rising_rate_out_of_limit() {
     let recipe = one_point(100.0, 7.0, 20.0);
     let mut r = rig("passing", Some(SHORT), &[("point", &recipe)]);
     // 0.3 sccm: 12 mTorr/min more than the leak's 7.5.
-    r.gas_fault(GasFault {
-        delivers_pct: None,
-        passing_sccm: Some(0.3),
-    });
+    r.gas_fault(FaultKind::PassingSccm, 0.3);
     assert_eq!(r.flow_check("point", 300), RunStatus::Succeeded);
     let files = r.run_files();
     let check = files

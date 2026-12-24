@@ -6,6 +6,8 @@ use vc_config::{InstrumentRef, Register, ResolvedBus, ResolvedPort, SIM_CONTROLL
 use vc_serial::CHUNK;
 use vc_serial::rtu::{ANSWER, crc};
 
+use crate::fault::FaultKind;
+
 /// Cycles from an output of the task to the terminal's answer to it, as
 /// measured on the bench (step 17.2).
 const TERMINAL_CYCLES: usize = 4;
@@ -24,7 +26,7 @@ const NOT_NOW: u8 = 4;
 
 /// What a simulated instrument does wrong. The default is nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct InstrumentFault {
+pub(crate) struct InstrumentFault {
     /// It does not answer: unplugged, or without power.
     pub silent: bool,
     /// Its answers have a wrong check.
@@ -35,6 +37,21 @@ pub struct InstrumentFault {
     pub late_ms: u32,
     /// A temperature controller's sensor is open.
     pub input_error: bool,
+}
+
+impl InstrumentFault {
+    /// Set `kind` to `to`, or take it away. Others than an instrument's
+    /// change nothing.
+    pub(crate) fn put(&mut self, kind: FaultKind, to: Option<f64>) {
+        match kind {
+            FaultKind::Silent => self.silent = to.is_some(),
+            FaultKind::BadCrc => self.bad_crc = to.is_some(),
+            FaultKind::InputError => self.input_error = to.is_some(),
+            FaultKind::Exception => self.exception = to.map(|code| code as u8),
+            FaultKind::LateMs => self.late_ms = to.map_or(0, |ms| ms as u32),
+            _ => {}
+        }
+    }
 }
 
 /// A port's terminal, line, and instruments.
@@ -50,7 +67,14 @@ pub(crate) struct SimPort {
 }
 
 impl SimPort {
-    pub(crate) fn new(bus: &ResolvedBus, index: usize, port: &ResolvedPort, heat: bool) -> Self {
+    /// `contactor` gives the actuator of an output, by its index.
+    pub(crate) fn new(
+        bus: &ResolvedBus,
+        index: usize,
+        port: &ResolvedPort,
+        heat: bool,
+        contactor: &mut impl FnMut(usize) -> usize,
+    ) -> Self {
         let instruments = port.instruments.iter().enumerate().map(|(instrument, i)| {
             let place = InstrumentRef {
                 port: index,
@@ -58,6 +82,7 @@ impl SimPort {
             };
             let heater = bus.sim_heaters.iter().filter(|_| heat);
             let heater = heater.copied().find(|h| h.instrument == place);
+            let heater = heater.map(|h| (h, contactor(h.enable)));
             let model = if i.ty.name == SIM_CONTROLLER {
                 let pv = bus.signals[i.signals.clone()]
                     .iter()
@@ -84,12 +109,19 @@ impl SimPort {
         }
     }
 
-    /// One cycle of `cycle_ms`, with the outputs as sent.
-    pub(crate) fn step(&mut self, cycle_ms: u32, on_bus: &[i32], inputs: &mut [i32]) {
+    /// One cycle of `cycle_ms`, with the outputs as sent. `powered` says
+    /// whether the contactor of that index lets power through.
+    pub(crate) fn step(
+        &mut self,
+        cycle_ms: u32,
+        on_bus: &[i32],
+        powered: impl Fn(usize) -> bool,
+        inputs: &mut [i32],
+    ) {
         self.line.now_us += u64::from(cycle_ms) * 1000;
         for i in &mut self.instruments {
             if let Model::Controller(c) = &mut i.model {
-                c.step(f64::from(cycle_ms) / 1000.0, on_bus);
+                c.step(f64::from(cycle_ms) / 1000.0, &powered);
             }
         }
         let mut data = [0; CHUNK];
@@ -332,7 +364,7 @@ impl SimInstrument {
         Ok(3 + bytes)
     }
 
-    fn value(&self, register: u16) -> Option<u16> {
+    pub(crate) fn value(&self, register: u16) -> Option<u16> {
         match &self.model {
             Model::Controller(c) => c.value(register, self.fault.input_error),
             Model::Registers(all) => {
@@ -342,7 +374,7 @@ impl SimInstrument {
         }
     }
 
-    fn write(&mut self, register: u16, value: u16) -> Result<(), u8> {
+    pub(crate) fn write(&mut self, register: u16, value: u16) -> Result<(), u8> {
         match &mut self.model {
             Model::Controller(c) => c.write(register, value),
             Model::Registers(all) => {
@@ -362,7 +394,8 @@ const GAIN: f64 = 20.0;
 /// addresses and bits are those of that file, from manual H175.
 #[derive(Debug)]
 struct Controller {
-    heater: Option<vc_config::SimHeater>,
+    /// What it heats, and the index of the contactor that powers it.
+    heater: Option<(vc_config::SimHeater, usize)>,
     /// Raw steps in 1 °C, and the decimal places that makes.
     steps: f64,
     places: u16,
@@ -378,7 +411,7 @@ struct Controller {
 }
 
 impl Controller {
-    fn new(scale: Option<&Scale>, heater: Option<vc_config::SimHeater>) -> Self {
+    fn new(scale: Option<&Scale>, heater: Option<(vc_config::SimHeater, usize)>) -> Self {
         let steps = scale.map_or(1.0, |s| {
             f64::from(s.raw[1] - s.raw[0]) / f64::from(s.eng[1] - s.eng[0])
         });
@@ -386,7 +419,7 @@ impl Controller {
             heater,
             steps,
             places: steps.log10().round().clamp(0.0, 4.0) as u16,
-            celsius: heater.map_or(AMBIENT_C, |h| h.ambient_c.into()),
+            celsius: heater.map_or(AMBIENT_C, |(h, _)| h.ambient_c.into()),
             output: 0.0,
             sp: 0,
             running: false,
@@ -403,8 +436,10 @@ impl Controller {
 
     /// First order: the power it asks for, when the contactor lets it
     /// through, against the loss to the room.
-    fn step(&mut self, dt: f64, on_bus: &[i32]) {
-        let Some(h) = &self.heater else { return };
+    fn step(&mut self, dt: f64, powered: impl Fn(usize) -> bool) {
+        let Some((h, contactor)) = &self.heater else {
+            return;
+        };
         let ambient = f64::from(h.ambient_c);
         let span = f64::from(h.max_c) - ambient;
         let sp = f64::from(self.sp) / self.steps;
@@ -414,8 +449,11 @@ impl Controller {
         } else {
             0.0
         };
-        let powered = on_bus[h.enable] != 0;
-        let power = if powered { self.output } else { 0.0 };
+        let power = if powered(*contactor) {
+            self.output
+        } else {
+            0.0
+        };
         let target = ambient + span * power;
         let tau = f64::from(h.time_constant_s);
         self.celsius += dt / (tau + dt) * (target - self.celsius);

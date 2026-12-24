@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
+use vc_sim::FaultKind;
 
 pub const COMMON_USAGE: &str = "\
   --tool <name|folder>  the tool: a built-in tool by name (simulator only:
@@ -42,8 +43,8 @@ pub const COMMON_USAGE: &str = "\
   --no-loopback         simulator only: ignore the bus file's sim links and
                         actuators
   --sim-force <signal>=<raw>
-                        simulator only: hold an input at a raw value, e.g.
-                        tc.ch3.error=1; may repeat
+                        simulator only: hold an input at a raw value that its
+                        type can carry, e.g. tc.ch3.error=1; may repeat
   --sim-gas <flow>:<fault>=<value>
                         simulator only: a gas line's fault, by its MFC
                         readback: delivers_pct (the share of the readback
@@ -96,10 +97,10 @@ pub struct CommonArgs {
     pub loopback: bool,
     /// (signal name, raw value) pairs for the simulator.
     pub sim_force: Vec<(String, i32)>,
-    /// (MFC readback signal, fault) pairs for the simulator (Goal 13).
-    pub sim_gas: Vec<(String, vc_sim::GasFault)>,
-    /// (instrument, fault) pairs for the simulator (Goal 17).
-    pub sim_instrument: Vec<(String, vc_sim::InstrumentFault)>,
+    /// (MFC readback signal, fault, value) for the simulator (Goal 13).
+    pub sim_gas: Vec<(String, FaultKind, f64)>,
+    /// (instrument, fault, value) for the simulator (Goal 17).
+    pub sim_instrument: Vec<(String, FaultKind, Option<f64>)>,
     pub rt: bool,
     pub rt_cpu: usize,
     pub rt_priority: u8,
@@ -189,28 +190,22 @@ impl CommonArgs {
                     let Some((key, number)) = fault.split_once('=') else {
                         bail!("--sim-gas expects <flow>:<fault>=<value>, got `{v}`\n\n{usage}");
                     };
-                    let number: f32 = number
+                    let number: f64 = number
                         .parse()
                         .ok()
-                        .filter(|n: &f32| n.is_finite() && *n >= 0.0)
+                        .filter(|n: &f64| n.is_finite() && *n >= 0.0)
                         .with_context(|| {
                             format!("--sim-gas {v}: `{number}` is not a number of 0 or more")
                         })?;
                     let fault = match key {
-                        "delivers_pct" => vc_sim::GasFault {
-                            delivers_pct: Some(number),
-                            ..vc_sim::GasFault::default()
-                        },
-                        "passing_sccm" => vc_sim::GasFault {
-                            passing_sccm: Some(number),
-                            ..vc_sim::GasFault::default()
-                        },
+                        "delivers_pct" => FaultKind::DeliversPct,
+                        "passing_sccm" => FaultKind::PassingSccm,
                         other => bail!(
                             "--sim-gas {v}: `{other}` is not a fault; \
                              delivers_pct or passing_sccm\n\n{usage}"
                         ),
                     };
-                    parsed.sim_gas.push((signal.to_owned(), fault));
+                    parsed.sim_gas.push((signal.to_owned(), fault, number));
                 }
                 "--sim-instrument" => {
                     let v = value()?;
@@ -221,19 +216,17 @@ impl CommonArgs {
                         Some((fault, number)) => (fault, Some(number)),
                         None => (fault, None),
                     };
-                    let mut set = vc_sim::InstrumentFault::default();
                     let wrong = || format!("--sim-instrument {v}: not a fault\n\n{usage}");
-                    match (fault, number) {
-                        ("silent", None) => set.silent = true,
-                        ("bad_crc", None) => set.bad_crc = true,
-                        ("input_error", None) => set.input_error = true,
-                        ("exception", Some(n)) => {
-                            set.exception = Some(n.parse().with_context(wrong)?);
-                        }
-                        ("late_ms", Some(n)) => set.late_ms = n.parse().with_context(wrong)?,
+                    let (kind, number) = match (fault, number) {
+                        ("silent", None) => (FaultKind::Silent, None),
+                        ("bad_crc", None) => (FaultKind::BadCrc, None),
+                        ("input_error", None) => (FaultKind::InputError, None),
+                        ("exception", Some(n)) => (FaultKind::Exception, Some(n)),
+                        ("late_ms", Some(n)) => (FaultKind::LateMs, Some(n)),
                         _ => bail!(wrong()),
-                    }
-                    parsed.sim_instrument.push((name.to_owned(), set));
+                    };
+                    let number = number.map(|n| n.parse().with_context(wrong)).transpose()?;
+                    parsed.sim_instrument.push((name.to_owned(), kind, number));
                 }
                 "--rt" => parsed.rt = true,
                 "--rt-cpu" => {
@@ -299,17 +292,14 @@ mod tests {
             "tc_lid:exception=4",
         ])
         .unwrap();
-        let none = vc_sim::InstrumentFault::default();
-        let silent = vc_sim::InstrumentFault {
-            silent: true,
-            ..none
-        };
-        let refuses = vc_sim::InstrumentFault {
-            exception: Some(4),
-            ..none
-        };
-        let expected = [("tc_chuck", silent), ("tc_lid", refuses)];
-        assert_eq!(a.sim_instrument, expected.map(|(n, f)| (n.to_owned(), f)));
+        let expected = [
+            ("tc_chuck", FaultKind::Silent, None),
+            ("tc_lid", FaultKind::Exception, Some(4.0)),
+        ];
+        assert_eq!(
+            a.sim_instrument,
+            expected.map(|(n, f, v)| (n.to_owned(), f, v))
+        );
     }
 
     #[test]
@@ -362,20 +352,8 @@ mod tests {
         assert_eq!(
             a.sim_gas,
             [
-                (
-                    "ai_mfc.ar_flow".to_owned(),
-                    vc_sim::GasFault {
-                        delivers_pct: Some(95.0),
-                        passing_sccm: None
-                    }
-                ),
-                (
-                    "ai_mfc.o2_flow".to_owned(),
-                    vc_sim::GasFault {
-                        delivers_pct: None,
-                        passing_sccm: Some(0.5)
-                    }
-                )
+                ("ai_mfc.ar_flow".to_owned(), FaultKind::DeliversPct, 95.0),
+                ("ai_mfc.o2_flow".to_owned(), FaultKind::PassingSccm, 0.5)
             ]
         );
         assert!(parse(&["--help"]).unwrap().help);

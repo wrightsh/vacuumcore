@@ -2095,11 +2095,8 @@ mod tests {
         "#;
         let bus = resolve("test.toml", text, &Catalogue::builtin().unwrap()).unwrap();
         let mut sim = SimBackend::new(&bus, true);
-        let silent = vc_sim::InstrumentFault {
-            silent: true,
-            ..Default::default()
-        };
-        assert!(sim.set_instrument_fault(1, silent));
+        let silent = vc_sim::Fault::on_instrument(1, vc_sim::FaultKind::Silent, None);
+        sim.set_fault(silent).unwrap();
         let mut h = harness_on(sim, &bus);
         h.set_size(Vec2::new(1000.0, 1200.0));
         settle(&mut h, |s| {

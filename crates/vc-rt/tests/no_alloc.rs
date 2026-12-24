@@ -63,6 +63,52 @@ fn a_cycle_does_not_allocate() {
     assert!(violation_count() > before);
 }
 
+/// Every simulator fault set and cleared in a running cycle (Goal 18), on
+/// the demo tool and on the bench heater with its instrument.
+#[test]
+fn a_simulator_fault_does_not_allocate() {
+    use vc_io::IoBackend;
+    use vc_sim::{Fault, FaultValue, Target};
+
+    let heater = include_str!("../../../tools/bench/heater/bus.toml");
+    for text in [vc_config::DEMO_BUS, heater] {
+        let bus = resolve("bus.toml", text, &Catalogue::builtin().unwrap()).unwrap();
+        let mut sim = SimBackend::new(&bus, true);
+        let instruments = (0..bus.instruments().count()).map(Target::Instrument);
+        let targets = (0..bus.signals.len()).map(Target::Signal);
+        let faults: Vec<Fault> = targets
+            .chain(instruments)
+            .flat_map(|target| sim.faults_of(target).map(move |row| (target, row)))
+            .map(|(target, row)| Fault {
+                target,
+                kind: row.kind,
+                value: match row.value {
+                    FaultValue::None => None,
+                    FaultValue::Number { min, .. } => Some(min),
+                    FaultValue::Raw => Some(1.0),
+                },
+            })
+            .collect();
+        assert!(faults.len() > 10, "{}", faults.len());
+        let before = violation_count();
+        assert_no_alloc(|| {
+            for fault in &faults {
+                assert!(sim.set_fault(*fault).is_ok());
+                sim.receive();
+                sim.send();
+                assert!(sim.clear_fault(fault.target, fault.kind).is_ok());
+                sim.receive();
+                sim.send();
+                // Refused: no other target has it.
+                let nowhere = Target::Signal(usize::MAX);
+                assert!(sim.clear_fault(nowhere, fault.kind).is_err());
+            }
+            sim.clear_faults();
+        });
+        assert_eq!(violation_count(), before, "a fault allocated");
+    }
+}
+
 /// The same, with the bench valve in the cycle: commands, timeouts, a held
 /// input, reset, and "all off".
 #[test]

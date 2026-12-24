@@ -12,6 +12,7 @@ vc-api.workspace = true
 vc-config.workspace = true
 vc-io.workspace = true
 vc-serial.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

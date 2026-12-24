@@ -10,7 +10,7 @@ use vc_gateway::log::Body;
 use vc_gateway::{Gateway, Policy};
 use vc_io::describe;
 use vc_rt::CyclicTask;
-use vc_sim::{InstrumentFault, SimBackend};
+use vc_sim::{Fault, FaultKind, SimBackend};
 
 const BUS: &str = r#"
 [[slave]]
@@ -47,15 +47,11 @@ fn an_instrument_lost_and_back_is_logged() {
             .map(|e| serde_json::from_str(&e.to_json()).unwrap())
             .collect::<Vec<Value>>()
     };
-    let silent = InstrumentFault {
-        silent: true,
-        ..InstrumentFault::default()
-    };
+    let silent = Fault::on_instrument(0, FaultKind::Silent, None);
     assert_eq!(run(&mut task, 300).len(), 0);
-    task.backend_mut().set_instrument_fault(0, silent);
+    task.backend_mut().set_fault(silent).unwrap();
     assert_eq!(run(&mut task, 300).len(), 1);
-    task.backend_mut()
-        .set_instrument_fault(0, InstrumentFault::default());
+    task.backend_mut().clear_faults();
     let lines = run(&mut task, 300);
     assert_eq!(lines.len(), 2);
     for (line, event) in lines.iter().zip(["lost", "back"]) {
