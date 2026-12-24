@@ -15,6 +15,7 @@ members = [
     "crates/vc-io",
     "crates/vc-panel",
     "crates/vc-rt",
+    "crates/vc-serial",
     "crates/vc-system",
     "crates/vc-theme",
     "xtask",

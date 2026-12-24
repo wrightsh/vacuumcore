@@ -406,63 +406,6 @@ pub fn paint_hover(painter: &Painter, rect: Rect, theme: &Theme) {
     ));
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quarter_turns_are_exact() {
-        let v = Vec2::new(1.0, 0.0);
-        assert_eq!(turn(v, 0), v);
-        assert_eq!(turn(v, 90), Vec2::new(0.0, 1.0));
-        assert_eq!(turn(v, 180), Vec2::new(-1.0, 0.0));
-        assert_eq!(turn(v, 270), Vec2::new(0.0, -1.0));
-    }
-
-    #[test]
-    fn the_vane_turns_with_the_position() {
-        let DeviceStatus::ThrottleValve(idle) =
-            DeviceStatus::initial(vc_api::DeviceKind::ThrottleValve)
-        else {
-            unreachable!()
-        };
-        let at = |position: Option<f32>, state| {
-            vane(&ThrottleValveStatus {
-                position,
-                state,
-                ..idle
-            })
-        };
-        let near = |a: Vec2, b: Vec2| (a - b).length() < 1e-6;
-        let s = ThrottleValveState::Controlling;
-        assert!(near(at(Some(0.0), s), Vec2::new(0.0, 1.0)), "shut: across");
-        assert!(near(at(Some(100.0), s), Vec2::new(1.0, 0.0)), "open: along");
-        let half = at(Some(50.0), s);
-        assert!((half.x - half.y).abs() < 1e-6 && half.x > 0.0, "{half:?}");
-        assert!(near(at(Some(150.0), s), Vec2::new(1.0, 0.0)), "clamped");
-        // A third open is 30 degrees from shut.
-        let third = at(Some(100.0 / 3.0), s);
-        assert!((third.x - 0.5).abs() < 1e-6, "{third:?}");
-        // No reading: the state says.
-        assert!(near(
-            at(None, ThrottleValveState::Open),
-            Vec2::new(1.0, 0.0)
-        ));
-        assert!(near(
-            at(None, ThrottleValveState::Idle),
-            Vec2::new(0.0, 1.0)
-        ));
-        assert!(near(
-            at(Some(f32::NAN), ThrottleValveState::Closed),
-            Vec2::new(0.0, 1.0)
-        ));
-        // Turned a quarter, as in the demo's vertical line: shut is
-        // horizontal on screen, open vertical.
-        assert!(near(turn(at(Some(0.0), s), 90), Vec2::new(-1.0, 0.0)));
-        assert!(near(turn(at(Some(100.0), s), 90), Vec2::new(0.0, 1.0)));
-    }
-}
-
 /// The interlock mark on a device's icon (Goal 6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Badge {
@@ -778,9 +721,8 @@ pub fn paint_ribbon_icon(
         RibbonIcon::Device => {
             // A valve: two triangles tip to tip.
             for (a, b) in [(0.1, 0.5), (0.9, 0.5)] {
-                painter.add(Shape::convex_polygon(
+                painter.add(Shape::closed_line(
                     vec![share(r, a, 0.25), share(r, b, 0.5), share(r, a, 0.75)],
-                    eframe::egui::Color32::TRANSPARENT,
                     stroke,
                 ));
             }
@@ -822,3 +764,60 @@ const LEAF: f32 = 0.32;
 const CORNER: f32 = 0.25;
 /// Rotate's circle.
 const TURN: f32 = 0.32;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quarter_turns_are_exact() {
+        let v = Vec2::new(1.0, 0.0);
+        assert_eq!(turn(v, 0), v);
+        assert_eq!(turn(v, 90), Vec2::new(0.0, 1.0));
+        assert_eq!(turn(v, 180), Vec2::new(-1.0, 0.0));
+        assert_eq!(turn(v, 270), Vec2::new(0.0, -1.0));
+    }
+
+    #[test]
+    fn the_vane_turns_with_the_position() {
+        let DeviceStatus::ThrottleValve(idle) =
+            DeviceStatus::initial(vc_api::DeviceKind::ThrottleValve)
+        else {
+            unreachable!()
+        };
+        let at = |position: Option<f32>, state| {
+            vane(&ThrottleValveStatus {
+                position,
+                state,
+                ..idle
+            })
+        };
+        let near = |a: Vec2, b: Vec2| (a - b).length() < 1e-6;
+        let s = ThrottleValveState::Controlling;
+        assert!(near(at(Some(0.0), s), Vec2::new(0.0, 1.0)), "shut: across");
+        assert!(near(at(Some(100.0), s), Vec2::new(1.0, 0.0)), "open: along");
+        let half = at(Some(50.0), s);
+        assert!((half.x - half.y).abs() < 1e-6 && half.x > 0.0, "{half:?}");
+        assert!(near(at(Some(150.0), s), Vec2::new(1.0, 0.0)), "clamped");
+        // A third open is 30 degrees from shut.
+        let third = at(Some(100.0 / 3.0), s);
+        assert!((third.x - 0.5).abs() < 1e-6, "{third:?}");
+        // No reading: the state says.
+        assert!(near(
+            at(None, ThrottleValveState::Open),
+            Vec2::new(1.0, 0.0)
+        ));
+        assert!(near(
+            at(None, ThrottleValveState::Idle),
+            Vec2::new(0.0, 1.0)
+        ));
+        assert!(near(
+            at(Some(f32::NAN), ThrottleValveState::Closed),
+            Vec2::new(0.0, 1.0)
+        ));
+        // Turned a quarter, as in the demo's vertical line: shut is
+        // horizontal on screen, open vertical.
+        assert!(near(turn(at(Some(0.0), s), 90), Vec2::new(-1.0, 0.0)));
+        assert!(near(turn(at(Some(100.0), s), 90), Vec2::new(0.0, 1.0)));
+    }
+}

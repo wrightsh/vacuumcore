@@ -1,0 +1,237 @@
+# Written from Beckhoff public documentation (EL600x/EL602x, "Control and
+# status word", "Communication features", "Objects for commissioning") and
+# `ethercat pdos` and `ethercat sdos` on the bench
+# (docs/goals/goal-17-serial-instruments.md).
+#
+# The bench terminal is hardware 01, revision 0: one control and one status
+# word, and its settings on 0x4073 to 0x4075. Newer ones have 0x8000 and an
+# image with single bits as well.
+
+name = "EL6021"
+vendor_id = 0x00000002
+product_code = 0x17853052
+description = "1-channel serial interface, RS-422/RS-485"
+
+# No watchdog: nothing here is an output that must go off, and bytes are
+# sent only when the control word changes.
+[[sync]]
+index = 2
+direction = "output"
+
+[[sync.pdo]]
+index = 0x1602
+entries = [
+    { index = 0x3003, sub = 0x01, bits = 16, signal = "ctrl" },
+    { index = 0x3003, sub = 0x02, bits = 8, signal = "out.0" },
+    { index = 0x3003, sub = 0x03, bits = 8, signal = "out.1" },
+    { index = 0x3003, sub = 0x04, bits = 8, signal = "out.2" },
+    { index = 0x3003, sub = 0x05, bits = 8, signal = "out.3" },
+    { index = 0x3003, sub = 0x06, bits = 8, signal = "out.4" },
+    { index = 0x3003, sub = 0x07, bits = 8, signal = "out.5" },
+    { index = 0x3003, sub = 0x08, bits = 8, signal = "out.6" },
+    { index = 0x3003, sub = 0x09, bits = 8, signal = "out.7" },
+    { index = 0x3003, sub = 0x0a, bits = 8, signal = "out.8" },
+    { index = 0x3003, sub = 0x0b, bits = 8, signal = "out.9" },
+    { index = 0x3003, sub = 0x0c, bits = 8, signal = "out.10" },
+    { index = 0x3003, sub = 0x0d, bits = 8, signal = "out.11" },
+    { index = 0x3003, sub = 0x0e, bits = 8, signal = "out.12" },
+    { index = 0x3003, sub = 0x0f, bits = 8, signal = "out.13" },
+    { index = 0x3003, sub = 0x10, bits = 8, signal = "out.14" },
+    { index = 0x3003, sub = 0x11, bits = 8, signal = "out.15" },
+    { index = 0x3003, sub = 0x12, bits = 8, signal = "out.16" },
+    { index = 0x3003, sub = 0x13, bits = 8, signal = "out.17" },
+    { index = 0x3003, sub = 0x14, bits = 8, signal = "out.18" },
+    { index = 0x3003, sub = 0x15, bits = 8, signal = "out.19" },
+    { index = 0x3003, sub = 0x16, bits = 8, signal = "out.20" },
+    { index = 0x3003, sub = 0x17, bits = 8, signal = "out.21" },
+]
+
+[[sync]]
+index = 3
+direction = "input"
+
+[[sync.pdo]]
+index = 0x1a02
+entries = [
+    { index = 0x3103, sub = 0x01, bits = 16, signal = "status" },
+    { index = 0x3103, sub = 0x02, bits = 8, signal = "in.0" },
+    { index = 0x3103, sub = 0x03, bits = 8, signal = "in.1" },
+    { index = 0x3103, sub = 0x04, bits = 8, signal = "in.2" },
+    { index = 0x3103, sub = 0x05, bits = 8, signal = "in.3" },
+    { index = 0x3103, sub = 0x06, bits = 8, signal = "in.4" },
+    { index = 0x3103, sub = 0x07, bits = 8, signal = "in.5" },
+    { index = 0x3103, sub = 0x08, bits = 8, signal = "in.6" },
+    { index = 0x3103, sub = 0x09, bits = 8, signal = "in.7" },
+    { index = 0x3103, sub = 0x0a, bits = 8, signal = "in.8" },
+    { index = 0x3103, sub = 0x0b, bits = 8, signal = "in.9" },
+    { index = 0x3103, sub = 0x0c, bits = 8, signal = "in.10" },
+    { index = 0x3103, sub = 0x0d, bits = 8, signal = "in.11" },
+    { index = 0x3103, sub = 0x0e, bits = 8, signal = "in.12" },
+    { index = 0x3103, sub = 0x0f, bits = 8, signal = "in.13" },
+    { index = 0x3103, sub = 0x10, bits = 8, signal = "in.14" },
+    { index = 0x3103, sub = 0x11, bits = 8, signal = "in.15" },
+    { index = 0x3103, sub = 0x12, bits = 8, signal = "in.16" },
+    { index = 0x3103, sub = 0x13, bits = 8, signal = "in.17" },
+    { index = 0x3103, sub = 0x14, bits = 8, signal = "in.18" },
+    { index = 0x3103, sub = 0x15, bits = 8, signal = "in.19" },
+    { index = 0x3103, sub = 0x16, bits = 8, signal = "in.20" },
+    { index = 0x3103, sub = 0x17, bits = 8, signal = "in.21" },
+]
+
+# This terminal can be a port. Its settings are stored in the terminal and
+# compared with the bus file at start, never written (D179).
+[port]
+control = "ctrl"
+status = "status"
+output = "out"
+input = "in"
+
+[port.baud]
+index = 0x4073
+sub = 0x00
+type = "u16"
+values = { 2400 = 4, 4800 = 5, 9600 = 6, 19200 = 7, 38400 = 8, 57600 = 9, 115200 = 10 }
+
+[port.frame]
+index = 0x4074
+sub = 0x00
+type = "u16"
+values = { 7E1 = 1, 7O1 = 2, 8N1 = 3, 8E1 = 4, 8O1 = 5, 7N2 = 8, 7E2 = 9, 7O2 = 10, 8N2 = 11, 8E2 = 12, 8O2 = 13 }
+
+[signal.ctrl]
+type = "u16"
+
+[signal.status]
+type = "u16"
+
+[signal."out.0"]
+type = "u8"
+
+[signal."out.1"]
+type = "u8"
+
+[signal."out.2"]
+type = "u8"
+
+[signal."out.3"]
+type = "u8"
+
+[signal."out.4"]
+type = "u8"
+
+[signal."out.5"]
+type = "u8"
+
+[signal."out.6"]
+type = "u8"
+
+[signal."out.7"]
+type = "u8"
+
+[signal."out.8"]
+type = "u8"
+
+[signal."out.9"]
+type = "u8"
+
+[signal."out.10"]
+type = "u8"
+
+[signal."out.11"]
+type = "u8"
+
+[signal."out.12"]
+type = "u8"
+
+[signal."out.13"]
+type = "u8"
+
+[signal."out.14"]
+type = "u8"
+
+[signal."out.15"]
+type = "u8"
+
+[signal."out.16"]
+type = "u8"
+
+[signal."out.17"]
+type = "u8"
+
+[signal."out.18"]
+type = "u8"
+
+[signal."out.19"]
+type = "u8"
+
+[signal."out.20"]
+type = "u8"
+
+[signal."out.21"]
+type = "u8"
+
+[signal."in.0"]
+type = "u8"
+
+[signal."in.1"]
+type = "u8"
+
+[signal."in.2"]
+type = "u8"
+
+[signal."in.3"]
+type = "u8"
+
+[signal."in.4"]
+type = "u8"
+
+[signal."in.5"]
+type = "u8"
+
+[signal."in.6"]
+type = "u8"
+
+[signal."in.7"]
+type = "u8"
+
+[signal."in.8"]
+type = "u8"
+
+[signal."in.9"]
+type = "u8"
+
+[signal."in.10"]
+type = "u8"
+
+[signal."in.11"]
+type = "u8"
+
+[signal."in.12"]
+type = "u8"
+
+[signal."in.13"]
+type = "u8"
+
+[signal."in.14"]
+type = "u8"
+
+[signal."in.15"]
+type = "u8"
+
+[signal."in.16"]
+type = "u8"
+
+[signal."in.17"]
+type = "u8"
+
+[signal."in.18"]
+type = "u8"
+
+[signal."in.19"]
+type = "u8"
+
+[signal."in.20"]
+type = "u8"
+
+[signal."in.21"]
+type = "u8"

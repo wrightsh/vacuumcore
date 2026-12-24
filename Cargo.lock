@@ -2933,6 +2933,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vc-serial"
+version = "0.16.0"
+dependencies = [
+ "assert_no_alloc",
+ "thiserror 2.0.21",
+ "vc-device",
+]
+
+[[package]]
 name = "vc-system"
 version = "0.16.0"
 dependencies = [
