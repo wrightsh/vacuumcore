@@ -2960,7 +2960,10 @@ the cyclic thread starts, and refuses to start when they differ from the bus
 file, naming both values; a person sets the terminal once, with a command
 the setup notes give. So a start never writes the terminal's stored memory,
 and a wrong terminal is seen. Not chosen: writing only what differs, or
-writing at every start as other catalogue parameters are.
+writing at every start as other catalogue parameters are. Added the same day, at
+the user's word: half duplex is checked too, whatever the bus file says.
+Without it the terminal hears its own requests, and a Modbus write, which is
+answered by its own repetition, looks taken with no instrument there.
 
 **D180 (2026-12-24) — A temperature controller kind and a temperature
 condition (Goal 17).** Accepted by the user as the starting point; the

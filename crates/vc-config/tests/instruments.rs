@@ -253,6 +253,13 @@ fn a_port_knows_its_terminal_and_makes_its_master() {
         port.baud.problem(99).as_deref(),
         Some("its stored baud is the unknown value 99, and the bus file asks for 9600")
     );
+    let duplex = port.duplex.as_ref().expect("the EL6021 has it");
+    assert_eq!(duplex.problem(1), None);
+    assert_eq!(
+        duplex.problem(0).as_deref(),
+        Some("its stored duplex is full, and Modbus RTU needs half")
+    );
+    assert_eq!(port.stored().count(), 3);
 }
 
 #[test]

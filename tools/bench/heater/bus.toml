@@ -5,7 +5,9 @@
 #   shipped, but for its protocol, which is set to Modbus on its panel.
 # - The heater's contactor is EL2008 output 6. The E5CC's own output
 #   switches the heater through an SSR, behind the contactor.
-# - `decimals` is the E5CC's input type: 1 for a K thermocouple in 0.1 °C.
+# - `decimals` follows the E5CC's input type: 1 for its type 6, a K
+#   thermocouple in 0.1 °C. It is shipped as type 5, in whole degrees, which
+#   would be 0. Setting it up: docs/target-setup.md, section 13.
 
 cycle_ms = 10
 

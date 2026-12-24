@@ -1,6 +1,6 @@
 # Goal 17 — Serial instruments
 
-Status: current; steps 17.1 to 17.7 and 17.9 to 17.13 done (D176 to D185, 2026-12-24). The user
+Status: current; steps 17.1 to 17.7 and 17.9 to 17.14 done (D176 to D185, 2026-12-24). The user
 answered the first round of questions on 2026-12-23: a heater is two
 devices, a contactor and a controller; a chiller keeps running; a
 chiller is a kind of its own, in a later goal; this goal only keeps
@@ -37,8 +37,8 @@ As of 2026-12-24.
   0x4074 0 3 --type uint16`.
 - **The E5CC is not on hand** for a couple of days. Nothing about it
   has been checked at the bench.
-- **Next:** 17.8, which needs the E5CC; 17.14 can go before it
-  on the simulator. The loopback wires are off the terminal
+- **Next:** 17.2a and 17.8, which need the E5CC, then 17.15, all
+  at the bench. The loopback wires are off the terminal
   (2026-12-24). The terminal works under IgH (17.2), so pathway C is not
   needed. The port's code has not yet run against the real terminal.
 - **Not verified, and written here as if likely:** the E5CC's
@@ -174,8 +174,8 @@ instrument (17.8):
   to backup mode. The manual does not say in which write mode it powers
   up.
 
-To check, with its step: the front-panel defaults; the RS-485 terminal
-numbers.
+The front-panel defaults and the RS-485 terminal numbers were read in
+17.14 (`docs/target-setup.md`, section 13).
 
 ### Beckhoff EL6021
 
@@ -1053,11 +1053,24 @@ Not built in this goal. What is decided here so that it fits later:
   "Now" is with the `stale_ms` of its row. With four at 1 000 ms the temperatures stay fresh, but the status bits
   that are read once a second do not. A request takes about 100 ms, most of
   it the terminal's handshake, so a faster baud rate would help little.
-- [ ] **17.14 Documents:** architecture (a section "Serial
+- [x] **17.14 Documents:** architecture (a section "Serial
   instruments" and the two steps in the task's list); AGENTS.md (the
   rule on registers and outputs; the scope rule); the add-device
   skill (a kind on register signals); `docs/target-setup.md` (wiring,
   the terminal's settings, the E5CC's front-panel parameters).
+  *Done 2026-12-24.* The wiring and the panel's settings are from Omron's
+  H175-E1-17 and Beckhoff's 6.2.0, read that day, and not yet tried
+  (`docs/target-setup.md`, section 13). The isolated CPU there is now the
+  one the bench has, 5. Found while reading:
+  - **The E5CC is shipped with input type 5,** K in whole degrees, where the
+    bench's bus file has `decimals = 1`: it must be set to type 6 first.
+  - **Half duplex was not checked at the start.** The terminal's object
+    `0x4075:01` is off by Beckhoff's default. When it is off the terminal
+    hears its own requests, and a Modbus write is answered by its own
+    repetition: every write would look taken, a stop too, with no instrument
+    on the line. The bench terminal has it on. At the user's word it is now
+    checked with the baud rate and the frame (D179). Tested without the
+    terminal; the first start at the bench shows it (17.2a).
 - [ ] **17.15 On the target.** The version, 0.17.0.
   *Check:* the acceptance criteria below.
 

@@ -154,6 +154,9 @@ pub struct ParamDef {
     pub values: BTreeMap<String, u32>,
 }
 
+/// The name of the value of [`PortDef::duplex`] that Modbus needs.
+pub(crate) const HALF_DUPLEX: &str = "half";
+
 /// What makes a terminal type a serial port (Goal 17): the signals of its
 /// handshake and the stored settings a bus file is checked against (D179).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,6 +173,9 @@ pub struct PortDef {
     pub baud: ParamDef,
     /// The stored data frame, its values named as in `8E1`.
     pub frame: ParamDef,
+    /// Whether it hears what it sends itself: `half` when it does not, and
+    /// `full`. `None` for a terminal without the setting.
+    pub duplex: Option<ParamDef>,
 }
 
 /// Everything VacuumCore knows about one terminal type.
@@ -236,6 +242,7 @@ struct RawPort {
     input: String,
     baud: RawParam,
     frame: RawParam,
+    duplex: Option<RawParam>,
 }
 
 #[derive(Deserialize)]
@@ -484,6 +491,13 @@ fn port(raw: RawPort, signals: &[SignalDef]) -> Result<PortDef, String> {
     if let Some(rate) = raw.baud.values.keys().find(|k| k.parse::<u32>().is_err()) {
         return Err(format!("port: `baud`: `{rate}` is not a number"));
     }
+    let duplex = raw.duplex.map(|p| setting("duplex", p)).transpose()?;
+    if duplex
+        .as_ref()
+        .is_some_and(|d| !d.values.contains_key(HALF_DUPLEX))
+    {
+        return Err(format!("port: `duplex` has no value `{HALF_DUPLEX}`"));
+    }
     Ok(PortDef {
         control: word("control", &raw.control, Direction::Output)?,
         status: word("status", &raw.status, Direction::Input)?,
@@ -491,6 +505,7 @@ fn port(raw: RawPort, signals: &[SignalDef]) -> Result<PortDef, String> {
         input: bytes("input", &raw.input, Direction::Input)?,
         baud: setting("baud", raw.baud)?,
         frame: setting("frame", raw.frame)?,
+        duplex,
     })
 }
 
@@ -979,6 +994,8 @@ mod tests {
         assert_eq!((port.frame.index, port.frame.subindex), (0x4074, 0));
         assert_eq!(port.baud.values["9600"], 6);
         assert_eq!((port.frame.values["8N1"], port.frame.values["8E1"]), (3, 4));
+        let duplex = port.duplex.as_ref().unwrap();
+        assert_eq!((duplex.index, duplex.subindex), (0x4075, 1));
         // The stored settings are not parameters a bus file could write
         // at every start (D179).
         assert!(t.params.is_empty());

@@ -1,6 +1,6 @@
 ---
 name: add-device
-description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12; its device document from Goal 16.
+description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12; its device document from Goal 16; a kind on the registers of a serial instrument from Goal 17 (temperature controller).
 ---
 
 # Adding a device type
@@ -72,12 +72,48 @@ open, limit switches, its own unit).
     a turbo's at-speed is a state, and it has no reading. The same list
     is what a behavior's log shape can record (Goal 12, D133), so ask
     too which of them the demo's process should log.
+  - **An instrument on a serial line (Goal 17, D177).** Are its signals
+    registers? Then ask what must be off when the line is cut, the bus is
+    lost, or the program ends, and which real output switches it: that
+    output is another device, and the two are tied by interlocks. Ask what
+    the instrument does by itself when it hears nothing, and whether it is
+    to stop or to run on when VacuumCore starts and stops (D178). See "A
+    kind on register signals" below.
 - Ask whether the user's icon set has one: `gh api
   repos/OpenToolController/OTC_Icons/contents/device_icons`. The user owns
   that repository, so following its icons is within the clean-room rule;
   note that in the decision.
 - Smaller choices you make yourself: say so in the reply and in the
   decision.
+
+### A kind on register signals (Goal 17)
+
+The temperature controller (`temperature.rs`, D181) is the example. The
+device sees signals and does not know of the line, so every step below is
+the same. What differs:
+
+- **The instrument's file comes first,** `catalog/<maker>/<type>.toml`, from
+  a public manual named in it. The first `[[read]]` holds what the device
+  must know soonest: its measurement, its alarm. What it needs to judge
+  itself is not in a slower read.
+- **An output is a message.** It takes about a tenth of a second, can be
+  lost, and is not undone by a lost bus. The state machine must not count
+  on it: `off` is "told to stop". What did not happen shows in a time-out or
+  a measurement, never in the output.
+- **An invalid input is also a silent instrument,** but only after its
+  `stale_ms`, 1 s by default. A fault that must come sooner needs a wire.
+- **Its assumptions** (step 10) say that the instrument keeps its last
+  command, and what removes the power.
+- **Simulator** (step 4): without a model an instrument is only its
+  registers, which read back what was written. A model goes in
+  `crates/vc-io/src/sim_port.rs`, and its faults are played with
+  `--sim-instrument`, not `--sim-force`.
+- **Tests** (step 5): the line needs seconds of bus time for its first
+  answers. Beside the usual faults: the instrument silent, back, and
+  power-cycled; see `crates/vc-rt/tests/temperature.rs`.
+- **One that runs on** by itself (`at_start = "adopt"`, D184) needs what no
+  kind has yet: to begin in the state the instrument is in. Plan it with the
+  user; the device file refuses such a register until then.
 
 ## 1. State machine (`crates/vc-device/src/<device>.rs`)
 

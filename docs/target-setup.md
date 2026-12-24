@@ -18,10 +18,10 @@ The bench moved to Debian 13 (decision D26):
 | CPU | Intel Core i5-10505, 6 cores, 12 threads |
 | RAM | 8 GB |
 | OS | Debian 13 (trixie) |
-| Kernel | `6.12.117+deb13-rt-amd64` (`linux-image-rt-amd64`, `PREEMPT_RT`) |
+| Kernel | `6.12.122+deb13-rt-amd64` (`linux-image-rt-amd64`, `PREEMPT_RT`) |
 | EtherCAT port | `enp1s0`, Intel I210, driver `igb` |
 | Second port | `enp0s31f6`, Intel I219-LM, normal network |
-| Kernel command line | `isolcpus=2,8` (CPUs 2 and 8 are the two threads of one physical core) |
+| Kernel command line | `isolcpus=managed_irq,domain,5 nohz_full=5 rcu_nocbs=5 irqaffinity=0-4` and more (`cat /proc/cmdline`). The cyclic task runs with `--rt --rt-cpu 5`. Until 2026-11-30 it was `isolcpus=2,8` with `--rt-cpu 2`, as older sections say |
 | Firmware | Secure Boot off |
 
 Except for the second cyclictest baseline, the measurements in this file
@@ -59,8 +59,9 @@ were taken on the Goal 1 machine below, running Debian 12.
 - Hyper-threading: isolate both threads of a physical core, or the
   sibling thread runs other work on the same core as the cyclic task.
   `/sys/devices/system/cpu/cpuN/topology/thread_siblings_list` names the
-  pair. On the Debian 13 machine that is `isolcpus=2,8`, with the cyclic
-  task on core 2 (`vc-bench --rt-cpu 2`, `RT_CPU=2` for the baseline).
+  pair. On the Debian 13 machine the isolated CPU is now 5, with the cyclic
+  task on it (`--rt-cpu 5`, `RT_CPU=5` for the baseline); plain `--rt` uses
+  core 3, which is not isolated there.
 - Kernel command line: cores 2 and 3 are isolated with `isolcpus=2,3`. The
   cyclic task is pinned to core 3 (`vc-bench --rt`). The Debian RT kernel is
   built with `CONFIG_NO_HZ_FULL` and `CONFIG_RCU_NOCB_CPU`, so `nohz_full=3
@@ -349,7 +350,7 @@ bench's set-ups are folders under `tools/bench/`.
 
   ```
   cargo run --release -p vc-operator --features igh -- --backend igh --rt \
-      --rt-cpu 2 --tool tools/bench/small-tool
+      --rt-cpu 5 --tool tools/bench/small-tool
   ```
 
   This is the same bus and devices as the `--config
@@ -464,6 +465,112 @@ reason = "the chiller must run and have no alarm"
   wait for the serial kind, which leaves a chiller running (D178).
 - The interlock is equipment protection, not a safety function. What must
   not run without coolant has a flow switch of its own, in hardware.
+
+## 13. An E5CC on an EL6021
+
+For the bench heater (`tools/bench/heater`, Goal 17) and any Omron E5CC on a
+serial line. **From the manuals, and not yet done with a real E5CC** (steps
+17.2a and 17.8). Sources: Omron H175-E1-17, sections 1-1 and 5-1; Beckhoff
+EL600x/EL602x documentation 6.2.0, sections "Level interfaces", "LEDs and
+connector assignments", and "Object description" (`0x4073` to `0x4075`).
+
+### The line
+
+| EL6021 | E5CC | |
+|---|---|---|
+| 1 (TxD+) and 2 (RxD+), joined | 13, B (+) | |
+| 5 (TxD-) and 6 (RxD-), joined | 14, A (-) | |
+| 4 or 8 (shield) | not connected | Shield at one end |
+
+- 13 and 14 are the numbers of the E5CC with screw terminals. An E5CC-B has
+  B (+) on 17 and 18, and A (-) on 19 and 20.
+- **The loopback wires of step 17.2 must be off.** They joined 1 to 2 and 5
+  to 6 as above, but with the terminal in another mode and nothing else on
+  it.
+- **Terminate both ends,** and only the ends: 120 Ω, 1/2 W, between the
+  joined + and the joined - at the EL6021, which has none inside, and between
+  13 and 14 of the last E5CC. The EL6021 has bias resistors inside; two
+  EL6021 on one line are not planned for.
+- Shielded twisted pair, one line from instrument to instrument with short
+  branches, 500 m at most, and up to 32 units counting the EL6021. Away from the
+  heater's and the RF generator's cables.
+- **One master.** No configuration tool on the line while VacuumCore runs.
+
+### The terminal
+
+VacuumCore reads the stored baud rate, frame, and duplex at the start and
+refuses to run when the first two are not the bus file's or the last is not
+half, printing the commands that set them (D179). Run what it prints once,
+and start it again: it makes the terminal load its settings.
+
+- **Why half duplex:** without it the terminal hears its own requests. A
+  write is answered by its own repetition, so every write would look taken, a
+  stop too, with no instrument there. Beckhoff gives full as the default; the
+  bench terminal had half when it was tested (17.2).
+- **Point to point is not looked at.** It must be 0, which is the default.
+  The loopback example of 17.2 changes it and puts it back, unless it is
+  killed with `kill -9`. To look, with nothing else using the master:
+  `ethercat upload -p 6 0x4075 4 --type bool`.
+
+### The E5CC's front panel
+
+Settings are changed with the up and down keys; the mode key goes to the
+next one.
+
+1. Hold the level key for 3 s: the initial setting level. **Its control
+   output is off from here until you leave.** The first setting is the input
+   type:
+
+   | Setting | Shipped | Set to |
+   |---|---|---|
+   | `in-t`, input type | 5: K, whole degrees, -200 to 1300 °C | **6: K in 0.1 °C, -20.0 to 500.0 °C** |
+
+   It must agree with `decimals` in the bus file: type 6 is `decimals = 1`,
+   type 5 is `decimals = 0`. With type 5 and `decimals = 1`, 80.0 °C is sent
+   as 800 °C. Compare `e5cc.decimal_point` on the Maintenance tab with
+   `decimals`; VacuumCore does not.
+2. Press the level key briefly: the communications setting level.
+
+   | Setting | Shipped | Set to |
+   |---|---|---|
+   | `psel`, protocol | `cwf`, CompoWay/F | **`mod`, Modbus** |
+   | `u-no`, unit number | 1 | the bus file's `address`, 1 to 99, each one once |
+   | `bps`, baud rate in kbit/s | 9.6 | 9.6 |
+   | `prty`, parity | even | even: with Modbus this is 8E1 |
+   | `sdwt`, wait before answering | 20 ms | 20 ms |
+
+   Data length and stop bits are not shown with Modbus: always 8, and 1 stop
+   bit with parity or 2 without.
+3. Press the level key briefly, back to the initial setting level, and hold
+   it for 1 s to leave. Then turn the E5CC off and on: the
+   communications settings count only after a reset.
+
+Communications writing (`cmwt`) and RAM write mode need no setting:
+VacuumCore turns both on at the start and whenever the instrument is back.
+
+### The first start
+
+Before the heater has power, with the bus file alone
+(`--config tools/bench/heater/bus.toml`), so that no device owns the
+registers and they can be set by hand on the Maintenance tab:
+
+1. The instrument is Answering, the port's errors are 0,
+   and the poll time is about 100 ms.
+2. `e5cc.pv` is what the E5CC shows, to the decimal point, and
+   `e5cc.decimal_point` is 1.
+3. A set point of 30.0 °C shows as 30.0 on the E5CC. Only then go on to run,
+   the contactor, and power.
+
+What to look at first when it does not answer:
+
+| On the Maintenance tab | Likely |
+|---|---|
+| No answer, and nothing else | + and - swapped; point to point on, above; the wrong unit number; the protocol still CompoWay/F; no reset after a change |
+| Bad check, malformed, parity, framing | Another baud rate or parity; no termination; a second master; noise |
+| Refused | Communications writing off; a register that the model does not have |
+
+This is process control. What protects against over-temperature is a cut-out
+of its own on the heater, in hardware, outside the E5CC and VacuumCore.
 
 ## Measurements
 
