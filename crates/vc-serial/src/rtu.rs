@@ -203,12 +203,12 @@ mod tests {
             read(holding, 0x6b, 3).encode(0x11),
             [0x11, 0x03, 0x00, 0x6b, 0x00, 0x03, 0x76, 0x87]
         );
-        // STOP for an E5CC at unit 1: `01 06 00 00 01 01` and its CRC.
+        // The example of Omron's manual H175, section 4-4-3: STOP, unit 1.
         let stop = Request::Write {
             register: 0,
             value: 0x0101,
         };
-        assert_eq!(stop.encode(1)[..6], [0x01, 0x06, 0x00, 0x00, 0x01, 0x01]);
+        assert_eq!(stop.encode(1), [1, 6, 0, 0, 1, 1, 0x49, 0x9a]);
         assert_eq!(crc(&stop.encode(1)), 0, "a message with its CRC gives 0");
         for (function, code) in [
             (Function::Coils, 1),

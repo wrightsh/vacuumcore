@@ -1,6 +1,6 @@
 # Goal 17 — Serial instruments
 
-Status: current; steps 17.1 to 17.5 done (D176 to D180, 2026-12-24). The user
+Status: current; steps 17.1 to 17.6 done (D176 to D180, 2026-12-24). The user
 answered the first round of questions on 2026-12-23: a heater is two
 devices, a contactor and a controller; a chiller keeps running; a
 chiller is a kind of its own, in a later goal; this goal only keeps
@@ -37,10 +37,10 @@ As of 2026-12-24.
   0x4074 0 3 --type uint16`.
 - **The E5CC is not on hand** for a couple of days. Nothing about it
   has been checked at the bench.
-- **Next:** 17.6 and 17.7, which need no instrument. The terminal works
+- **Next:** 17.7, which needs no instrument. The terminal works
   under IgH (17.2), so pathway C is not needed.
-- **Not verified, and written here as if likely:** the E5CC's status bits, its decimal
-  point, its defaults, and that it has no host timeout; the time of a
+- **Not verified, and written here as if likely:** the E5CC's
+  defaults, and that it has no host timeout; the time of a
   poll (about 100 ms is an estimate); the EL2624 relay's rating against
   the contactor's coil; everything about the HRZ's serial side beyond
   "Modicon Modbus".
@@ -157,10 +157,23 @@ Communications (H175):
 - The sections read name no host timeout: an E5CC that hears nothing
   goes on controlling at its last setpoint. To check at the bench.
 
-To check, with its step: the status word's bits in two-byte mode
-(input error, heater burnout, RUN/STOP, alarms); where the decimal
-point of PV and SP is for the chosen input type; the front-panel
-defaults; the RS-485 terminal numbers.
+Read in H175 on 2026-12-24 (step 17.6), still to be seen on an
+instrument (17.8):
+
+- **Status** (section 3-2). `2001` is its lower half: bit 2 A/D converter
+  error, 6 input error, 8 control output, 10 heater burnout, 12 and 13
+  alarms 1 and 2. `2407` is its upper half: bit 4 RAM write mode, 8
+  stopped, 9 communications writing on.
+- **Decimal point** (5-1). PV and the set points are whole numbers
+  without their decimal point; `2410` holds the number of places, 0 to 3.
+- **RAM write mode** needs communications writing on, and set values
+  return to those in non-volatile memory at each power-up. Turning
+  communications writing off saves the present values, as does going back
+  to backup mode. The manual does not say in which write mode it powers
+  up.
+
+To check, with its step: the front-panel defaults; the RS-485 terminal
+numbers.
 
 ### Beckhoff EL6021
 
@@ -557,64 +570,24 @@ decimals = 1            # as the input type is set on the front panel
 
 ### The instrument file
 
-A sketch of the form; step 17.6 settles the keys.
+`catalog/omron/e5cc.toml` is the example. The keys, settled in 17.6:
 
-```toml
-# catalog/omron/e5cc.toml
-# Written from Omron's communications manual H175 (two-byte mode).
-name = "E5CC"
-description = "Omron E5CC digital temperature controller, Modbus RTU"
-protocol = ["modbus-rtu"]
+| Table | Keys |
+|---|---|
+| (top) | `name`, `description`, `protocol` (a list; `modbus-rtu`). A catalogue file with `protocol` is an instrument's |
+| `[[setup]]` | `register`, `value`: written in order at the start and when it comes back |
+| `[[read]]` | `register`, `count` (at most 29 registers), `every_ms`, `function`: `holding` (default), `input`, `coils`, `discrete` |
+| `[signal.<name>]`, an input | `register`, `type` (`i16`, `u16`) or `bit`, `function`, `scale`, `fault` |
+| `[signal.<name>]`, an output | `direction = "output"`, `register`, `type` or `on` and `off`, `scale`, `refresh_ms` (5 000) |
 
-[[setup]]                       # sent at start and when it comes back
-write = { address = 0x0000, value = 0x0001 }   # communications writing on
-[[setup]]
-write = { address = 0x0000, value = 0x0401 }   # RAM write mode
+`scale` is `{ raw, eng, unit }`, as a terminal's, or `{ decimals, unit }`,
+where `decimals` names a parameter that the bus file must give.
+`at_start` and `readback` come with 17.13.
 
-[[read]]                        # one request
-address = 0x2000
-count = 5
-every_ms = 100
-
-[signal.pv]
-register = 0x2000
-type = "i16"
-scale = { decimals = "decimals", unit = "°C" }
-fault = ["status.input_error"]
-
-[signal.internal_sp]
-register = 0x2002
-type = "i16"
-scale = { decimals = "decimals", unit = "°C" }
-
-[signal.heater_current]
-register = 0x2003
-type = "u16"
-scale = { raw = [0, 10], eng = [0.0, 1.0], unit = "A" }
-
-[signal.mv]
-register = 0x2004
-type = "i16"
-scale = { raw = [0, 10], eng = [0.0, 1.0], unit = "%" }
-
-[signal."status.input_error"]
-register = 0x2001
-bit = 0                         # to check: the bits are from the manual's status table
-
-[signal.sp]
-direction = "output"
-register = 0x2103
-type = "i16"
-scale = { decimals = "decimals", unit = "°C" }
-refresh_ms = 5000
-
-[signal.run]
-direction = "output"
-type = "bool"
-write = { address = 0x0000, on = 0x0100, off = 0x0101 }
-refresh_ms = 5000
-```
-
+- **Each read has a signal of its own,** `stale` (`stale.1`, `stale.2`
+  when there are several), on while it has no recent good answer. Every
+  input of that read has it among its faults, so the rule for a
+  terminal's faulted input covers a stale one with no new code.
 - **An input register signal** takes its value from the last good
   answer. It is in fault, as a terminal signal with a `fault` list is,
   while it is stale: no good answer for `stale_ms` (1 000 by default,
@@ -924,8 +897,14 @@ Not built in this goal. What is decided here so that it fits later:
   - When the terminal itself takes no request, every instrument on the
     port becomes lost.
   - `at_start = "adopt"` is left to 17.13, whose test it is.
-- [ ] **17.6 Instrument files and the bus file:** parse, check,
+- [x] **17.6 Instrument files and the bus file:** parse, check,
   resolve to signals.
+  *Done 2026-12-24:* the E5CC's file, written from H175;
+  `[slave.port]` and `[[instrument]]`; registers as signals after those
+  of the terminals, so every index of 0.16 stays. A port's own signals
+  cannot be bound to a device or played by a simulator model. Until 17.7
+  the applications refuse to run a bus with a port: nothing would poll
+  it, and its registers would read 0 and look valid.
 - [ ] **17.7 Ports in the task and the simulator:** the two port
   steps, stale signals, the snapshot, the events; the simulated port,
   instrument, and heater.
@@ -935,9 +914,11 @@ Not built in this goal. What is decided here so that it fits later:
   and its thermal cut-out, before power; PV read, SP written, RUN and
   STOP, the set-up writes after a power cycle. Also whether an E5CC
   that loses power for less than the stale limit comes back in backup
-  write mode with communications writing still on: nothing would then be
-  refused, RAM mode would not be sent again, and every refresh would
-  write its non-volatile memory. If so, RAM mode is refreshed as well.
+  write mode with nothing refused: every refresh would then write its
+  non-volatile memory. `status.ram_mode` shows it; if so, the set-up is
+  sent again when that bit goes off. And that `decimal_point` agrees
+  with the bus file's `decimals`, which could then be checked at run
+  time.
   *Check:* from the raw panel, with no device yet.
 - [ ] **17.9 The kind: state machine, device file, simulator.** The
   add-device skill, as far as the cyclic task.

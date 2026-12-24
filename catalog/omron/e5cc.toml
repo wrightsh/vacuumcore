@@ -1,0 +1,114 @@
+# Omron E5CC, from the public manual "E5[]C Digital Temperature Controllers
+# Communications Manual", Cat. No. H175: section 5-1 (addresses, two-byte
+# mode), 3-2 (the bits of the status), and 4-4-3 (operation commands). Not
+# yet checked against an instrument (Goal 17 step 17.8).
+#
+# An operation command is a write to register 0: its code in the high byte,
+# its setting in the low one.
+
+name = "E5CC"
+description = "Omron E5CC digital temperature controller, Modbus RTU"
+protocol = ["modbus-rtu"]
+
+# Sent at the start and when the instrument comes back, in this order.
+[[setup]]
+register = 0x0000
+value = 0x0001 # communications writing on; taken also while it is off
+
+[[setup]]
+register = 0x0000
+value = 0x0401 # RAM write mode, which spares the non-volatile memory
+
+[[read]] # PV, status (lower half), internal set point, heater current, MV
+register = 0x2000
+count = 5
+every_ms = 100
+
+[[read]] # status (upper half)
+register = 0x2407
+count = 1
+every_ms = 1000
+
+# PV and the set points are whole numbers without their decimal point, which
+# depends on the input type set on the front panel. `decimals` is that number
+# of places, given in the bus file; `decimal_point` is what the instrument
+# says it is.
+[[read]]
+register = 0x2410
+count = 1
+every_ms = 5000
+
+[signal.pv]
+register = 0x2000
+type = "i16"
+scale = { decimals = "decimals", unit = "°C" }
+fault = ["status.input_error", "status.ad_error"]
+
+[signal.internal_sp] # after the instrument's own ramp
+register = 0x2002
+type = "i16"
+scale = { decimals = "decimals", unit = "°C" }
+
+[signal.heater_current]
+register = 0x2003
+type = "u16"
+scale = { raw = [0, 10], eng = [0.0, 1.0], unit = "A" }
+
+[signal.mv]
+register = 0x2004
+type = "i16"
+scale = { raw = [0, 10], eng = [0.0, 1.0], unit = "%" }
+
+[signal.decimal_point]
+register = 0x2410
+type = "u16"
+
+[signal."status.ad_error"]
+register = 0x2001
+bit = 2
+
+[signal."status.input_error"]
+register = 0x2001
+bit = 6
+
+[signal."status.output_on"]
+register = 0x2001
+bit = 8
+
+[signal."status.heater_burnout"]
+register = 0x2001
+bit = 10
+
+[signal."status.alarm_1"]
+register = 0x2001
+bit = 12
+
+[signal."status.alarm_2"]
+register = 0x2001
+bit = 13
+
+[signal."status.ram_mode"]
+register = 0x2407
+bit = 4
+
+[signal."status.stopped"]
+register = 0x2407
+bit = 8
+
+[signal."status.writing_on"]
+register = 0x2407
+bit = 9
+
+[signal.sp]
+direction = "output"
+register = 0x2103
+type = "i16"
+scale = { decimals = "decimals", unit = "°C" }
+refresh_ms = 5000
+
+[signal.run] # an operation command
+direction = "output"
+register = 0x0000
+on = 0x0100
+off = 0x0101
+refresh_ms = 5000

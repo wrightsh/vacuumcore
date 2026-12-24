@@ -10,6 +10,15 @@ pub fn open_backend(
     bus: &ResolvedBus,
     catalogue: &Catalogue,
 ) -> Result<(Box<dyn IoBackend + Send>, String)> {
+    // Nothing steps a port yet (Goal 17 step 17.7): its registers would
+    // all read 0 and look valid.
+    if let Some(port) = bus.ports.first() {
+        bail!(
+            "slave `{}` is a serial port, which this version reads from the bus file but \
+             cannot run yet",
+            bus.slaves[port.slave].name
+        );
+    }
     match args.backend {
         Backend::Sim => {
             let mut sim = SimBackend::new(bus, args.loopback);
