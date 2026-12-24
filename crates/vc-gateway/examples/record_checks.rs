@@ -30,7 +30,7 @@ use vc_gateway::{
 };
 use vc_io::describe_tool;
 use vc_rt::CyclicTask;
-use vc_sim::{GasFault, SimBackend};
+use vc_sim::{Fault, FaultKind, SimBackend};
 
 const HZ: u32 = 100;
 
@@ -183,12 +183,11 @@ impl Rig {
         Ok(())
     }
 
-    fn gas(&mut self, fault: GasFault) -> Result<()> {
+    fn gas(&mut self, kind: FaultKind, value: f64) -> Result<()> {
         let flow = self.bus.signal("ai_mfc.ar_flow").context("no argon flow")?;
-        if !self.task.backend_mut().set_gas_fault(flow, fault) {
-            bail!("no gas line reads ai_mfc.ar_flow");
-        }
-        Ok(())
+        let sim = self.task.backend_mut();
+        sim.set_fault(Fault::on(flow, kind, Some(value)))
+            .context("ai_mfc.ar_flow")
     }
 }
 
@@ -298,10 +297,8 @@ fn main() -> Result<()> {
     for n in 0..count {
         let delivers = if n == 6 { 95.0 } else { 100.0 + drift() };
         let passing = if n == 13 { 0.3 } else { 0.0 };
-        rig.gas(GasFault {
-            delivers_pct: Some(delivers as f32),
-            passing_sccm: Some(passing),
-        })?;
+        rig.gas(FaultKind::DeliversPct, delivers)?;
+        rig.gas(FaultKind::PassingSccm, passing)?;
         if n == count / 2 {
             rig.tolerance(1.5)?;
         }

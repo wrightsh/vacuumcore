@@ -12,7 +12,7 @@ use vc_api::{
 use vc_config::{Catalogue, ResolvedBus, resolve};
 use vc_io::{BusTime, IoBackend, describe};
 use vc_rt::CyclicTask;
-use vc_sim::{InstrumentFault, SimBackend};
+use vc_sim::{Fault, FaultKind, SimBackend};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -260,9 +260,14 @@ impl Rig {
             .unwrap();
     }
 
-    fn fault(&mut self, instrument: usize, fault: InstrumentFault) {
+    fn fault(&mut self, instrument: usize, (kind, value): (FaultKind, Option<f64>)) {
         let sim = &mut self.task.backend_mut().sim;
-        assert!(sim.set_instrument_fault(instrument, fault));
+        let fault = Fault::on_instrument(instrument, kind, value);
+        sim.set_fault(fault).unwrap();
+    }
+
+    fn clear_faults(&mut self) {
+        self.task.backend_mut().sim.clear_faults();
     }
 
     /// `(instrument, lost)` of each event since the last call.
@@ -277,13 +282,7 @@ impl Rig {
     }
 }
 
-const SILENT: InstrumentFault = InstrumentFault {
-    silent: true,
-    bad_crc: false,
-    exception: None,
-    late_ms: 0,
-    input_error: false,
-};
+const SILENT: (FaultKind, Option<f64>) = (FaultKind::Silent, None);
 
 #[test]
 fn registers_are_signals() {
@@ -375,7 +374,7 @@ fn a_silent_instrument_is_stale_and_lost_then_back() {
 
     // It lost its power: it gets its set-up and its outputs again.
     r.task.backend_mut().sim.power_cycle_instrument(0);
-    r.fault(0, InstrumentFault::default());
+    r.clear_faults();
     r.run(400);
     assert_eq!(r.changes(), [(0, false)]);
     assert!(r.valid("tc_chuck.pv"));
@@ -411,19 +410,13 @@ fn bad_answers_are_counted_and_nothing_is_taken_from_them() {
         r.status(0)
     };
     let mut r = Rig::new();
-    let bad_crc = InstrumentFault {
-        bad_crc: true,
-        ..InstrumentFault::default()
-    };
+    let bad_crc = (FaultKind::BadCrc, None);
     let s = of(bad_crc, &mut r);
     assert!(s.crc_errors >= 2 && s.link == InstrumentLink::Lost, "{s:?}");
 
     // One that refuses is there, and its values are stale all the same.
     let mut r = Rig::new();
-    let refuses = InstrumentFault {
-        exception: Some(2),
-        ..InstrumentFault::default()
-    };
+    let refuses = (FaultKind::Exception, Some(2.0));
     let s = of(refuses, &mut r);
     assert!(s.exceptions[1] >= 2, "{s:?}");
     assert_eq!(s.link, InstrumentLink::Answering);
@@ -435,14 +428,11 @@ fn bad_answers_are_counted_and_nothing_is_taken_from_them() {
 fn a_late_answer_is_not_taken_for_another() {
     let mut r = Rig::new();
     r.run(400);
-    let late = InstrumentFault {
-        late_ms: 300,
-        ..InstrumentFault::default()
-    };
+    let late = (FaultKind::LateMs, Some(300.0));
     r.fault(0, late);
     r.run(600);
     assert_eq!(r.eng("tc_lid.pv"), 22.0);
-    r.fault(0, InstrumentFault::default());
+    r.clear_faults();
     r.run(400);
     assert!(r.valid("tc_chuck.pv") && r.valid("tc_lid.pv"));
     assert_eq!(r.eng("tc_chuck.pv"), 22.0);
@@ -451,10 +441,7 @@ fn a_late_answer_is_not_taken_for_another() {
 #[test]
 fn an_open_sensor_makes_the_temperature_invalid() {
     let mut r = Rig::new();
-    let open = InstrumentFault {
-        input_error: true,
-        ..InstrumentFault::default()
-    };
+    let open = (FaultKind::InputError, None);
     r.fault(0, open);
     r.run(400);
     assert!(r.on("tc_chuck.status.input_error"));

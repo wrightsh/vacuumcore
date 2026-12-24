@@ -1,7 +1,8 @@
 use vc_config::{Direction, ResolvedBus, Scale};
 use vc_io::{BusState, BusTime, IoBackend, SlaveState};
 
-use crate::sim_port::{InstrumentFault, SimInstrument, SimPort};
+use crate::fault::{FAULTS, Fault, FaultError, FaultKind, FaultRow, Model, Target};
+use crate::sim_port::{SimInstrument, SimPort};
 
 /// How a linked input follows its output.
 #[derive(Clone, Debug)]
@@ -25,44 +26,162 @@ struct Link {
     /// Where the lagging input is, in the output's electrical units (raw
     /// for a copied link).
     value: f32,
-    /// `value` as the input's raw value, before anything forces the input.
+    /// `value` as the input's raw value, within the MFC's limits and before
+    /// anything goes wrong with the reading: an MFC's real flow.
     raw: i32,
+    mfc: MfcFaults,
+}
+
+/// An MFC's faults, in raw values of its flow input. A link that is not an
+/// MFC never has one.
+#[derive(Clone, Copy, Debug, Default)]
+struct MfcFaults {
+    stuck: bool,
+    /// Its full flow, while it is wide open.
+    wide_open: Option<i32>,
+    max: Option<i32>,
+    leaks: Option<i32>,
 }
 
 impl Link {
     /// One cycle towards the output at `out`; `range` is the input's.
     fn step(&mut self, out: i32, (lo, hi): (i32, i32)) {
-        let raw = match &self.convert {
-            Convert::Copy if self.alpha >= 1.0 => out,
-            Convert::Copy => {
-                self.value += self.alpha * (out as f32 - self.value);
-                self.value.round() as i32
+        if !self.mfc.stuck {
+            let target = match (&self.convert, self.mfc.wide_open) {
+                (Convert::Copy, None) => out as f32,
+                (Convert::Copy, Some(full)) => full as f32,
+                (Convert::Scaled { from, .. }, None) => from.to_eng(out),
+                (Convert::Scaled { to, .. }, Some(full)) => to.to_eng(full),
+            };
+            self.value += self.alpha * (target - self.value);
+        }
+        let mut raw = match &self.convert {
+            // Exact also for a value that an `f32` cannot carry.
+            Convert::Copy
+                if self.alpha >= 1.0 && !self.mfc.stuck && self.mfc.wide_open.is_none() =>
+            {
+                out
             }
-            Convert::Scaled { from, to } => {
-                self.value += self.alpha * (from.to_eng(out) - self.value);
-                to.to_raw(self.value)
-            }
+            Convert::Copy => self.value.round() as i32,
+            Convert::Scaled { to, .. } => to.to_raw(self.value),
         };
+        // With no gas there is none to leak, so the upper limit goes last.
+        if let Some(leaks) = self.mfc.leaks {
+            raw = raw.max(leaks);
+        }
+        if let Some(max) = self.mfc.max {
+            raw = raw.min(max);
+        }
         self.raw = raw.clamp(lo, hi);
     }
 }
 
-/// Where an actuator is, in milliseconds of travel from rest.
+/// An analog or linked input, and what is wrong with its reading. The plant
+/// behind it does not know.
+#[derive(Clone, Debug)]
+struct Sensor {
+    input: usize,
+    /// Its electrical scale (volts to raw); with `None` the raw value is
+    /// taken for volts.
+    scale: Option<Scale>,
+    dead: bool,
+    /// The raw value it had when it froze.
+    frozen: Option<i32>,
+    offset_v: Option<f32>,
+}
+
+impl Sensor {
+    fn read(&self, raw: i32) -> i32 {
+        let volts = |v: f32| match &self.scale {
+            Some(scale) => scale.to_raw(v),
+            None => v.round() as i32,
+        };
+        match (self.frozen, self.dead, self.offset_v) {
+            (Some(held), ..) => held,
+            (None, true, _) => volts(0.0),
+            (None, false, Some(off)) => {
+                volts(self.scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw)) + off)
+            }
+            (None, false, None) => raw,
+        }
+    }
+}
+
+/// A number of the plant, and what a fault has put in its place.
+#[derive(Clone, Copy, Debug)]
+struct Rule {
+    healthy: f64,
+    fault: Option<f64>,
+}
+
+impl Rule {
+    fn new(healthy: f64) -> Self {
+        Self {
+            healthy,
+            fault: None,
+        }
+    }
+
+    fn get(self) -> f64 {
+        self.fault.unwrap_or(self.healthy)
+    }
+}
+
+/// Where an actuator is, in microseconds of travel from rest.
 #[derive(Clone, Copy, Debug)]
 struct Actuator {
     output: usize,
-    /// Its switches: actuated, then at rest. `None` for a valve that a
-    /// chamber names and the bus file gives no `[[sim.actuator]]`.
+    /// Its switches: actuated, then at rest. `None` for one that a chamber
+    /// or a heater names and the bus file gives no `[[sim.actuator]]`.
     switches: Option<(usize, usize)>,
-    travel_ms: u32,
-    position_ms: u32,
+    /// A chamber names it.
+    valve: bool,
+    travel_us: u64,
+    position_us: u64,
+    stuck: bool,
+    /// Its travel takes this many times as long.
+    slow: Option<f64>,
+    /// The share of its flow it passes on its seat, 0 to 1.
+    leaks_by: f64,
 }
 
 impl Actuator {
-    /// A valve lets gas through while it is off its seat, not in proportion
-    /// to its position (D187).
+    fn new(output: usize, switches: Option<(usize, usize)>, travel_ms: u32) -> Self {
+        Self {
+            output,
+            switches,
+            valve: false,
+            travel_us: u64::from(travel_ms) * 1000,
+            position_us: 0,
+            stuck: false,
+            slow: None,
+            leaks_by: 0.0,
+        }
+    }
+
+    /// One cycle towards actuated or rest.
+    fn step(&mut self, on: bool, cycle_us: u64) {
+        if self.stuck {
+            return;
+        }
+        let step = self.slow.map_or(cycle_us, |times| {
+            ((cycle_us as f64 / times).round() as u64).max(1)
+        });
+        self.position_us = if on {
+            self.position_us.saturating_add(step).min(self.travel_us)
+        } else {
+            self.position_us.saturating_sub(step)
+        };
+    }
+
     fn off_seat(&self) -> bool {
-        self.position_ms > 0
+        self.position_us > 0
+    }
+
+    /// The share of its flow a valve lets through: all of it while it is off
+    /// its seat, not in proportion to its position (D187).
+    fn open(&self) -> f64 {
+        if self.off_seat() { 1.0 } else { self.leaks_by }
     }
 }
 
@@ -71,13 +190,8 @@ impl Actuator {
 fn actuator_of(actuators: &mut Vec<Actuator>, output: usize) -> usize {
     let found = actuators.iter().position(|a| a.output == output);
     found.unwrap_or_else(|| {
-        actuators.push(Actuator {
-            output,
-            switches: None,
-            // Less than a cycle, so it is at one end or the other.
-            travel_ms: 1,
-            position_ms: 0,
-        });
+        // Less than a cycle, so it is at one end or the other.
+        actuators.push(Actuator::new(output, None, 1));
         actuators.len() - 1
     })
 }
@@ -95,6 +209,7 @@ struct Pump {
     /// Spin-down per cycle, in µs of spin-up.
     down_us: u64,
     speed_us: u64,
+    stalled: bool,
 }
 
 /// An RF generator: forward power, in the setpoint's electrical units
@@ -110,6 +225,9 @@ struct Rf {
     /// (volts to raw). `None` copies raw values instead.
     scales: Option<(Scale, Scale, Option<Scale>)>,
     reflected_share: f32,
+    /// The share a fault has put in its place.
+    reflected_fault: Option<f32>,
+    no_forward: bool,
     alpha: f32,
     value: f32,
 }
@@ -145,7 +263,7 @@ impl LinearGauge {
     }
 }
 
-/// A gas line into a chamber, with its two simulator faults (Goal 13).
+/// A gas line into a chamber.
 #[derive(Clone, Debug)]
 struct GasLine {
     /// The MFC's readback and its scale to sccm.
@@ -160,19 +278,9 @@ struct GasLine {
     /// gas is in the chamber the cycle after the MFC lets it through.
     measured: i32,
     /// The share of what the MFC measures that enters, 0 to 1.
-    delivers: f64,
+    delivers: Rule,
     /// sccm that enter whatever the MFC and the valve do.
-    passing_sccm: f64,
-}
-
-/// A gas line's two simulator faults (Goal 13, D150), as the bus file or
-/// the command line sets them: `None` leaves one as it is.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct GasFault {
-    /// The share of what the MFC reads back that enters, in %.
-    pub delivers_pct: Option<f32>,
-    /// sccm that enter whatever the MFC and the valve do.
-    pub passing_sccm: Option<f32>,
+    passing_sccm: Rule,
 }
 
 /// One standard cubic centimetre per minute in Torr·l/s, at 0 °C.
@@ -205,11 +313,12 @@ struct Chamber {
     volume: f64,
     fore_volume: f64,
     atmosphere: f64,
-    leak: f64,
+    leak: Rule,
     vent: (usize, f64),
     rough: (usize, f64),
     pump_speed: f64,
     pump_base: f64,
+    pump_off: bool,
     turbo: Option<Turbo>,
     throttle: Option<Throttle>,
     gas: Box<[GasLine]>,
@@ -236,6 +345,26 @@ struct Throttle {
     closed_share: f64,
     /// % open.
     at: f64,
+    stuck: bool,
+}
+
+impl Chamber {
+    /// The inputs of its gauges and its foreline's.
+    fn gauges(&self) -> impl Iterator<Item = usize> {
+        let fore = self.fore_gauge.as_ref().map(|g| g.input);
+        let linear = self.linear_gauge.as_ref().map(|g| g.input);
+        std::iter::once(self.gauge.input).chain(fore).chain(linear)
+    }
+
+    /// Its throttle valve, when `position` is that one's input.
+    fn throttle_at(&self, position: usize) -> Option<&Throttle> {
+        self.throttle.as_ref().filter(|t| t.position.0 == position)
+    }
+}
+
+/// `sccm` in the raw values of a flow input.
+fn raw_flow(scale: Option<&Scale>, sccm: f64) -> i32 {
+    scale.map_or(sccm.round() as i32, |s| s.to_raw(sccm as f32))
 }
 
 /// How fast the simulated valve's own loop moves it, in % a second for a
@@ -249,6 +378,9 @@ impl Throttle {
     /// on hold it where it is), otherwise its own loop moves it towards
     /// its set point. A set point of 0 opens it.
     fn step(&mut self, on_bus: &[i32], pressure: f64, dt: f64) {
+        if self.stuck {
+            return;
+        }
         let volts = |(signal, scale): &(usize, Option<Scale>)| {
             let raw = on_bus[*signal];
             f64::from(scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw)))
@@ -336,9 +468,12 @@ impl LogGauge {
 #[derive(Debug)]
 pub struct SimBackend {
     is_input: Box<[bool]>,
+    /// The inputs that come from a serial port or an instrument on one.
+    serial: Box<[bool]>,
     /// Lowest and highest raw value each signal's type can carry.
     range: Box<[(i32, i32)]>,
     links: Box<[Link]>,
+    sensors: Box<[Sensor]>,
     forced: Box<[Option<i32>]>,
     /// What each input reads with nothing driving it.
     presets: Box<[i32]>,
@@ -386,6 +521,7 @@ impl SimBackend {
                 alpha: cycle / (cycle + l.lag_ms as f32),
                 value: 0.0,
                 raw: 0,
+                mfc: MfcFaults::default(),
             }
         });
         let links: Box<[Link]> = links.collect();
@@ -393,11 +529,9 @@ impl SimBackend {
             .sim_actuators
             .iter()
             .filter(|_| loopback)
-            .map(|a| Actuator {
-                output: a.output,
-                switches: Some((a.actuated_input, a.rest_input)),
-                travel_ms: a.travel_ms,
-                position_ms: 0,
+            .map(|a| {
+                let switches = Some((a.actuated_input, a.rest_input));
+                Actuator::new(a.output, switches, a.travel_ms)
             })
             .collect();
         let mut presets = vec![0; n];
@@ -406,12 +540,16 @@ impl SimBackend {
                 presets[input.signal] = input.raw;
             }
         }
-        let chambers = bus
+        let chambers: Box<[Chamber]> = bus
             .sim_chambers
             .iter()
             .filter(|_| loopback)
             .map(|c| {
-                let mut valve = |output| actuator_of(&mut actuators, output);
+                let mut valve = |output| {
+                    let n = actuator_of(&mut actuators, output);
+                    actuators[n].valve = true;
+                    n
+                };
                 let gauge = |g: &vc_config::SimLogGauge| LogGauge {
                     input: g.input,
                     offset_v: f64::from(g.offset_v),
@@ -434,6 +572,7 @@ impl SimBackend {
                         step: 100.0 * dt * 1000.0 / f64::from(t.travel_ms.max(1)),
                         closed_share: f64::from(t.closed_pct) / 100.0,
                         at: 0.0,
+                        stuck: false,
                     }
                 });
                 Chamber {
@@ -448,11 +587,12 @@ impl SimBackend {
                     volume: f64::from(c.volume_l),
                     fore_volume: f64::from(c.foreline.volume_l),
                     atmosphere: f64::from(c.atmosphere),
-                    leak: f64::from(c.leak),
+                    leak: Rule::new(f64::from(c.leak)),
                     vent: (valve(c.vent.valve), f64::from(c.vent.conductance)),
                     rough: (valve(c.rough.valve), f64::from(c.rough.conductance)),
                     pump_speed: f64::from(c.foreline.pump_speed),
                     pump_base: f64::from(c.foreline.pump_base),
+                    pump_off: false,
                     turbo: c.turbo.map(|t| Turbo {
                         pump: t.pump,
                         gate: valve(t.gate),
@@ -471,8 +611,8 @@ impl SimBackend {
                             mfc: links.iter().position(|l| l.to == g.flow),
                             valve: valve(g.valve),
                             measured: 0,
-                            delivers: f64::from(g.delivers_pct) / 100.0,
-                            passing_sccm: f64::from(g.passing_sccm),
+                            delivers: Rule::new(f64::from(g.delivers_pct) / 100.0),
+                            passing_sccm: Rule::new(f64::from(g.passing_sccm)),
                         })
                         .collect(),
                     dt: f64::from(bus.cycle_ms.max(1)) / 1000.0,
@@ -481,11 +621,33 @@ impl SimBackend {
                 }
             })
             .collect();
+        let mut contactor = |output| actuator_of(&mut actuators, output);
+        let ports = bus
+            .ports
+            .iter()
+            .enumerate()
+            .map(|(n, p)| SimPort::new(bus, n, p, loopback, &mut contactor))
+            .collect();
+        let sensors = chambers
+            .iter()
+            .flat_map(Chamber::gauges)
+            .chain(links.iter().map(|l| l.to))
+            .map(|input| Sensor {
+                input,
+                scale: electrical(input).cloned(),
+                dead: false,
+                frozen: None,
+                offset_v: None,
+            })
+            .collect();
         Self {
             is_input: bus
                 .signals
                 .iter()
                 .map(|s| s.direction == Direction::Input)
+                .collect(),
+            serial: (0..n)
+                .map(|s| bus.signals[s].instrument.is_some() || bus.port_of(s).is_some())
                 .collect(),
             range: bus.signals.iter().map(|s| s.raw_type.range()).collect(),
             forced: vec![None; n].into(),
@@ -507,6 +669,7 @@ impl SimBackend {
                         full_us,
                         down_us: (cycle_us * full_us / (u64::from(p.rundown_ms) * 1000)).max(1),
                         speed_us: 0,
+                        stalled: false,
                     }
                 })
                 .collect(),
@@ -532,6 +695,8 @@ impl SimBackend {
                         rf_status: g.rf_status,
                         scales,
                         reflected_share: g.reflected_pct / 100.0,
+                        reflected_fault: None,
+                        no_forward: false,
                         alpha: cycle / (cycle + g.lag_ms as f32),
                         value: 0.0,
                     }
@@ -540,12 +705,8 @@ impl SimBackend {
             chambers,
             links,
             actuators: actuators.into(),
-            ports: bus
-                .ports
-                .iter()
-                .enumerate()
-                .map(|(n, p)| SimPort::new(bus, n, p, loopback))
-                .collect(),
+            ports,
+            sensors,
             slaves: u16::try_from(bus.slaves.len()).unwrap_or(u16::MAX),
             cycle_ms: bus.cycle_ms,
             exchanges: 0,
@@ -567,33 +728,187 @@ impl SimBackend {
         }
     }
 
-    /// Set the faults of the gas line whose MFC readback is input `flow`,
-    /// in every chamber (Goal 13, D150). False when no line reads it.
-    pub fn set_gas_fault(&mut self, flow: usize, fault: GasFault) -> bool {
-        let mut found = false;
-        for line in self
-            .chambers
-            .iter_mut()
-            .flat_map(|c| c.gas.iter_mut())
-            .filter(|g| g.flow == flow)
-        {
-            if let Some(pct) = fault.delivers_pct {
-                line.delivers = f64::from(pct.max(0.0)) / 100.0;
+    /// Whether `target` names a `model`.
+    fn names(&self, target: Target, model: Model) -> bool {
+        let s = match target {
+            Target::Signal(s) => s,
+            Target::Instrument(n) => {
+                let count: usize = self.ports.iter().map(|p| p.instruments.len()).sum();
+                return model == Model::Instrument && n < count;
             }
-            if let Some(sccm) = fault.passing_sccm {
-                line.passing_sccm = f64::from(sccm.max(0.0));
-            }
-            found = true;
+        };
+        let actuator = |is: fn(&Actuator) -> bool| {
+            let mut all = self.actuators.iter();
+            all.any(|a| a.output == s && is(a))
+        };
+        let mut chambers = self.chambers.iter();
+        let mut lines = self.chambers.iter().flat_map(|c| c.gas.iter());
+        match model {
+            Model::Actuator => actuator(|_| true),
+            Model::TimedActuator => actuator(|a| a.switches.is_some()),
+            Model::Valve => actuator(|a| a.valve),
+            Model::Pump => self.pumps.iter().any(|p| p.output == s),
+            Model::Throttle => chambers.any(|c| c.throttle_at(s).is_some()),
+            Model::Mfc => lines.any(|g| g.flow == s && g.mfc.is_some()),
+            Model::GasLine => lines.any(|g| g.flow == s),
+            Model::Rf => self.rf.iter().any(|g| g.forward == s),
+            Model::RfReflected => self.rf.iter().any(|g| g.reflected == Some(s)),
+            Model::Chamber => chambers.any(|c| c.gauge.input == s),
+            Model::Gauge => chambers.any(|c| c.gauges().any(|g| g == s)),
+            Model::Link => self.links.iter().any(|l| l.to == s) && !lines.any(|g| g.flow == s),
+            Model::Instrument => false,
+            Model::Input => self.is_input.get(s) == Some(&true) && !self.serial[s],
         }
-        found
     }
 
-    /// Make instrument `instrument` of
-    /// [`ResolvedBus::instruments`] do `fault` from now on. False when there
-    /// is no such instrument.
-    pub fn set_instrument_fault(&mut self, instrument: usize, fault: InstrumentFault) -> bool {
-        let found = self.instrument(instrument);
-        found.map(|i| i.fault = fault).is_some()
+    /// The faults `target` can have.
+    pub fn faults_of(&self, target: Target) -> impl Iterator<Item = &'static FaultRow> {
+        FAULTS.iter().filter(move |r| self.names(target, r.model))
+    }
+
+    /// Set `fault`, from the next `receive` on. Set again, it takes its new
+    /// value. Several may be in force at once, also on one model. Allocates
+    /// nothing.
+    pub fn set_fault(&mut self, fault: Fault) -> Result<(), FaultError> {
+        let row = self.row(fault.target, fault.kind)?;
+        let raw = match fault.target {
+            Target::Signal(s) => self.range[s],
+            Target::Instrument(_) => (0, 0),
+        };
+        row.check(fault.value, raw)?;
+        self.put(fault.target, fault.kind, Some(fault.value.unwrap_or(1.0)));
+        Ok(())
+    }
+
+    /// Take that fault away: the model goes on by its healthy rule from
+    /// where it is now. Nothing happens when it was not set.
+    pub fn clear_fault(&mut self, target: Target, kind: FaultKind) -> Result<(), FaultError> {
+        self.row(target, kind)?;
+        self.put(target, kind, None);
+        Ok(())
+    }
+
+    /// Take every fault away, and release every forced input.
+    pub fn clear_faults(&mut self) {
+        let targets = (0..self.range.len()).map(Target::Signal);
+        let instruments =
+            (0..self.ports.iter().map(|p| p.instruments.len()).sum()).map(Target::Instrument);
+        for target in targets.chain(instruments) {
+            for row in FAULTS {
+                if self.names(target, row.model) {
+                    self.put(target, row.kind, None);
+                }
+            }
+        }
+    }
+
+    fn row(&self, target: Target, kind: FaultKind) -> Result<&'static FaultRow, FaultError> {
+        let mut rows = self.faults_of(target);
+        rows.find(|r| r.kind == kind)
+            .ok_or(FaultError::NotHere(kind))
+    }
+
+    /// Put `to` in place of what `kind` changes, or the healthy rule back.
+    /// The table has allowed it.
+    fn put(&mut self, target: Target, kind: FaultKind, to: Option<f64>) {
+        let s = match target {
+            Target::Signal(s) => s,
+            Target::Instrument(n) => {
+                if let Some(i) = self.instrument(n) {
+                    i.fault.put(kind, to);
+                }
+                return;
+            }
+        };
+        let on = to.is_some();
+        let actuators = self.actuators.iter_mut().filter(|a| a.output == s);
+        let sensor = self.sensors.iter_mut().find(|x| x.input == s);
+        match kind {
+            FaultKind::Stuck => {
+                actuators.for_each(|a| a.stuck = on);
+                for t in self.chambers.iter_mut().filter_map(|c| c.throttle.as_mut()) {
+                    if t.position.0 == s {
+                        t.stuck = on;
+                    }
+                }
+                self.put_mfc(s, |mfc, _| mfc.stuck = on);
+            }
+            FaultKind::Slow => actuators.for_each(|a| a.slow = to),
+            FaultKind::LeaksBy => {
+                actuators.for_each(|a| a.leaks_by = to.unwrap_or(0.0) / 100.0);
+            }
+            FaultKind::Stalled => {
+                let pumps = self.pumps.iter_mut().filter(|p| p.output == s);
+                pumps.for_each(|p| p.stalled = on);
+            }
+            FaultKind::WideOpen => {
+                let top = self.range[s].1;
+                self.put_mfc(s, |mfc, scale| {
+                    // The raw end of the scale with the larger flow.
+                    let full = scale.map_or(top, |s| s.raw[usize::from(s.eng[1] > s.eng[0])]);
+                    mfc.wide_open = to.map(|_| full);
+                });
+            }
+            FaultKind::MaxSccm => self.put_mfc(s, |mfc, scale| {
+                mfc.max = to.map(|sccm| raw_flow(scale, sccm));
+            }),
+            FaultKind::LeaksSccm => self.put_mfc(s, |mfc, scale| {
+                mfc.leaks = to.map(|sccm| raw_flow(scale, sccm));
+            }),
+            FaultKind::DeliversPct | FaultKind::PassingSccm => {
+                let lines = self.chambers.iter_mut().flat_map(|c| c.gas.iter_mut());
+                for line in lines.filter(|g| g.flow == s) {
+                    if kind == FaultKind::DeliversPct {
+                        line.delivers.fault = to.map(|pct| pct / 100.0);
+                    } else {
+                        line.passing_sccm.fault = to;
+                    }
+                }
+            }
+            FaultKind::NoForward => {
+                let rf = self.rf.iter_mut().filter(|g| g.forward == s);
+                rf.for_each(|g| g.no_forward = on);
+            }
+            FaultKind::ReflectedPct => {
+                let rf = self.rf.iter_mut().filter(|g| g.reflected == Some(s));
+                rf.for_each(|g| g.reflected_fault = to.map(|pct| pct as f32 / 100.0));
+            }
+            FaultKind::Leak | FaultKind::PumpOff => {
+                for c in self.chambers.iter_mut().filter(|c| c.gauge.input == s) {
+                    if kind == FaultKind::Leak {
+                        c.leak.fault = to;
+                    } else {
+                        c.pump_off = on;
+                    }
+                }
+            }
+            FaultKind::Dead | FaultKind::Frozen | FaultKind::OffsetV => {
+                let Some(sensor) = sensor else { return };
+                match kind {
+                    FaultKind::Dead => sensor.dead = on,
+                    FaultKind::Frozen => sensor.frozen = to.map(|_| self.inputs[s]),
+                    _ => sensor.offset_v = to.map(|v| v as f32),
+                }
+            }
+            FaultKind::Force => self.force_input(s, to.map(|raw| raw as i32)),
+            FaultKind::Silent
+            | FaultKind::BadCrc
+            | FaultKind::InputError
+            | FaultKind::Exception
+            | FaultKind::LateMs => {}
+        }
+    }
+
+    /// Change the faults of the MFC of flow input `flow`, given the flow's
+    /// scale to sccm.
+    fn put_mfc(&mut self, flow: usize, change: impl Fn(&mut MfcFaults, Option<&Scale>)) {
+        let mut lines = self.chambers.iter().flat_map(|c| c.gas.iter());
+        let Some(line) = lines.find(|g| g.flow == flow) else {
+            return;
+        };
+        if let Some(mfc) = line.mfc {
+            change(&mut self.links[mfc].mfc, line.scale.as_ref());
+        }
     }
 
     /// Leave `value` in `register` of an instrument that is only its
@@ -624,17 +939,13 @@ impl SimBackend {
     /// The first layer: each thing an output drives moves one cycle towards
     /// where the output sent last cycle points it.
     fn actuate(&mut self) {
+        let cycle_us = u64::from(self.cycle_ms) * 1000;
         for a in &mut self.actuators {
-            a.position_ms = if self.on_bus[a.output] != 0 {
-                a.position_ms.saturating_add(self.cycle_ms).min(a.travel_ms)
-            } else {
-                a.position_ms.saturating_sub(self.cycle_ms)
-            };
+            a.step(self.on_bus[a.output] != 0, cycle_us);
         }
         // A pump spins up while its start output is on, down while off.
-        let cycle_us = u64::from(self.cycle_ms) * 1000;
         for p in &mut self.pumps {
-            p.speed_us = if self.on_bus[p.output] != 0 {
+            p.speed_us = if self.on_bus[p.output] != 0 && !p.stalled {
                 (p.speed_us + cycle_us).min(p.full_us)
             } else {
                 p.speed_us.saturating_sub(p.down_us)
@@ -644,7 +955,7 @@ impl SimBackend {
         // on.
         for g in &mut self.rf {
             let out = self.on_bus[g.setpoint];
-            let target = match (&g.scales, self.on_bus[g.rf_on] != 0) {
+            let target = match (&g.scales, self.on_bus[g.rf_on] != 0 && !g.no_forward) {
                 (_, false) => 0.0,
                 (Some((from, _, _)), true) => from.to_eng(out),
                 (None, true) => out as f32,
@@ -672,19 +983,20 @@ impl SimBackend {
     /// chamber, from where its valves and its pump are.
     fn step_physics(&mut self) {
         for c in &mut self.chambers {
-            let open = |valve: usize| self.actuators[valve].off_seat();
-            let conductance = |(valve, c): (usize, f64)| if open(valve) { c } else { 0.0 };
-            let vent = conductance(c.vent);
-            let rough = conductance(c.rough);
+            let open = |valve: usize| self.actuators[valve].open();
+            let vent = c.vent.1 * open(c.vent.0);
+            let rough = c.rough.1 * open(c.rough.0);
+            let pump_speed = if c.pump_off { 0.0 } else { c.pump_speed };
             // How much of the turbo's speed reaches the chamber.
             let share = c.throttle.as_ref().map_or(1.0, Throttle::share);
             // Its speed, held to its throughput at last cycle's pressure.
             let turbo = match c.turbo {
-                Some(t) if open(t.gate) && open(t.fore) && c.fore_pressure < t.max_foreline => {
+                Some(t) if c.fore_pressure < t.max_foreline => {
                     let spin = self
                         .pumps
                         .get(t.pump)
                         .map_or(0.0, |p| p.speed_us as f64 / p.full_us.max(1) as f64);
+                    let share = share * open(t.gate) * open(t.fore);
                     (t.speed * spin * share).min(t.max_throughput / c.pressure.max(1e-15))
                 }
                 _ => 0.0,
@@ -692,21 +1004,19 @@ impl SimBackend {
             // sccm, taken at 0 °C, enter at the chamber's temperature.
             let mut sccm = 0.0;
             for line in &c.gas {
-                if open(line.valve) {
-                    let raw = line.measured;
-                    let flow = line.scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw));
-                    sccm += f64::from(flow.max(0.0)) * line.delivers;
-                }
-                sccm += line.passing_sccm;
+                let raw = line.measured;
+                let flow = line.scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw));
+                sccm += f64::from(flow.max(0.0)) * line.delivers.get() * open(line.valve);
+                sccm += line.passing_sccm.get();
             }
             let gas = sccm * TORR_L_PER_S_PER_SCCM * c.warmth;
             let (kc, kf) = (c.dt / c.volume, c.dt / c.fore_volume);
             let a11 = 1.0 + kc * (vent + rough + turbo);
             let a12 = -kc * rough;
             let a21 = -kf * (rough + turbo);
-            let a22 = 1.0 + kf * (rough + c.pump_speed);
-            let b1 = c.pressure + kc * (c.leak + gas + vent * c.atmosphere);
-            let b2 = c.fore_pressure + kf * c.pump_speed * c.pump_base;
+            let a22 = 1.0 + kf * (rough + pump_speed);
+            let b1 = c.pressure + kc * (c.leak.get() + gas + vent * c.atmosphere);
+            let b2 = c.fore_pressure + kf * pump_speed * c.pump_base;
             let det = a11 * a22 - a12 * a21;
             c.pressure = (b1 * a22 - a12 * b2) / det;
             c.fore_pressure = (a11 * b2 - a21 * b1) / det;
@@ -722,8 +1032,8 @@ impl SimBackend {
         for a in &self.actuators {
             // On only at the ends of travel.
             if let Some((actuated, rest)) = a.switches {
-                self.inputs[actuated] = i32::from(a.position_ms == a.travel_ms);
-                self.inputs[rest] = i32::from(a.position_ms == 0);
+                self.inputs[actuated] = i32::from(a.position_us == a.travel_us);
+                self.inputs[rest] = i32::from(a.position_us == 0);
             }
         }
         for p in &self.pumps {
@@ -734,7 +1044,7 @@ impl SimBackend {
             }
         }
         for g in &self.rf {
-            let reflected = g.value * g.reflected_share;
+            let reflected = g.value * g.reflected_fault.unwrap_or(g.reflected_share);
             let (forward_raw, reflected_raw) = match &g.scales {
                 Some((_, to, refl)) => (
                     to.to_raw(g.value),
@@ -766,8 +1076,13 @@ impl SimBackend {
         for link in &self.links {
             self.inputs[link.to] = link.raw;
         }
+        for sensor in &self.sensors {
+            let input = sensor.input;
+            self.inputs[input] = clamp(input, sensor.read(self.inputs[input]));
+        }
+        let powered = |contactor: usize| self.actuators[contactor].off_seat();
         for port in &mut self.ports {
-            port.step(self.cycle_ms, &self.on_bus, &mut self.inputs);
+            port.step(self.cycle_ms, &self.on_bus, powered, &mut self.inputs);
         }
         for (input, forced) in self.inputs.iter_mut().zip(&self.forced) {
             if let Some(raw) = forced {
@@ -1096,28 +1411,18 @@ mod tests {
 
         // Delivering 95 % of what it reads: 95 sccm enter.
         let flow = rig.id("ai_mfc.ar_flow");
-        let delivers = |pct| GasFault {
-            delivers_pct: Some(pct),
-            ..GasFault::default()
-        };
-        assert!(rig.sim.set_gas_fault(flow, delivers(95.0)));
-        assert!(
-            !rig.sim
-                .set_gas_fault(rig.id("ai.ch1.value"), delivers(95.0))
-        );
+        let delivers = Fault::on(flow, FaultKind::DeliversPct, Some(95.0));
+        rig.sim.set_fault(delivers).unwrap();
         // Pumped out between, so the gauge stays in its range.
         run(&mut rig, &[(GATE, 1)], 5.0);
         let short = rise(&mut rig, &argon, 2.0, 3.0);
         assert!((short / rise_of(95.0) - 1.0).abs() < 0.01, "{short}");
 
         // Passing 2 sccm with the MFC at zero and its valve shut.
-        assert!(rig.sim.set_gas_fault(
-            flow,
-            GasFault {
-                delivers_pct: Some(100.0),
-                passing_sccm: Some(2.0),
-            }
-        ));
+        let (line, delivers) = (Target::Signal(flow), FaultKind::DeliversPct);
+        rig.sim.clear_fault(line, delivers).unwrap();
+        let passing = Fault::on(flow, FaultKind::PassingSccm, Some(2.0));
+        rig.sim.set_fault(passing).unwrap();
         run(
             &mut rig,
             &[(GATE, 1), ("ao.ar_setpoint", 0), ("do.ch3", 0)],
@@ -1173,7 +1478,7 @@ mod tests {
         let rough = rig.sim.chambers[0].rough.0;
         rig.cycle(&[(ROUGH, 1)]);
         for _ in 0..500 {
-            rig.sim.actuators[rough].position_ms = 0;
+            rig.sim.actuators[rough].position_us = 0;
             rig.sim.step_physics();
         }
         assert!(rig.sim.chambers[0].pressure > 759.0);
@@ -1243,6 +1548,435 @@ mod tests {
         let mut rig = Rig::new(bus, false);
         rig.cycle(&[]);
         assert_eq!((rig.get("ai.ch1.value"), rig.get("ai.ch2.value")), (0, 0));
+    }
+
+    impl Rig {
+        fn fault(&mut self, name: &str, kind: FaultKind, value: Option<f64>) {
+            let fault = Fault::on(self.id(name), kind, value);
+            self.sim.set_fault(fault).unwrap();
+        }
+
+        fn clear(&mut self, name: &str, kind: FaultKind) {
+            let target = Target::Signal(self.id(name));
+            self.sim.clear_fault(target, kind).unwrap();
+        }
+
+        fn pressure(&self) -> f64 {
+            self.sim.chambers[0].pressure
+        }
+
+        /// What the argon MFC lets through, in sccm.
+        fn argon(&self) -> f64 {
+            let line = &self.sim.chambers[0].gas[0];
+            let raw = self.sim.links[line.mfc.unwrap()].raw;
+            line.scale.as_ref().unwrap().to_eng(raw).into()
+        }
+
+        fn argon_reads(&self) -> f64 {
+            f64::from(self.get("ai_mfc.ar_flow")) / 32767.0 * 200.0
+        }
+    }
+
+    #[test]
+    fn a_stuck_valve_stays_where_it_is_and_moves_on_from_there() {
+        // Stuck shut: its output on, and nothing is roughed.
+        let mut rig = demo();
+        rig.fault(ROUGH, FaultKind::Stuck, None);
+        run(&mut rig, &[(ROUGH, 1)], 5.0);
+        assert!(rig.pressure() > 759.0);
+        assert_eq!((rig.get("di.ch1"), rig.get("di.ch2")), (0, 1));
+        rig.clear(ROUGH, FaultKind::Stuck);
+        run(&mut rig, &[], 5.0);
+        assert!(rig.pressure() < 400.0);
+        // Stuck half way back: neither switch, and still conducting.
+        run(&mut rig, &[(ROUGH, 0)], 0.21);
+        rig.fault(ROUGH, FaultKind::Stuck, None);
+        let before = rig.pressure();
+        run(&mut rig, &[], 5.0);
+        assert_eq!((rig.get("di.ch1"), rig.get("di.ch2")), (0, 0));
+        assert!(rig.pressure() < before / 2.0);
+        // Released, it has the other half to go.
+        rig.clear(ROUGH, FaultKind::Stuck);
+        let took = seconds_until(&mut rig, &[], 1.0, |r| r.get("di.ch2") == 1);
+        assert!((0.15..0.25).contains(&took), "{took}");
+        // A valve with no switches sticks too: the vent, open.
+        run(&mut rig, &[(VENT, 1)], 0.1);
+        rig.fault(VENT, FaultKind::Stuck, None);
+        run(&mut rig, &[(VENT, 0)], 60.0);
+        assert!(rig.pressure() > 700.0);
+    }
+
+    #[test]
+    fn a_slow_valve_takes_that_many_times_as_long() {
+        let mut rig = demo();
+        rig.fault(ROUGH, FaultKind::Slow, Some(2.5));
+        rig.cycle(&[(ROUGH, 1)]);
+        let took = seconds_until(&mut rig, &[], 5.0, |r| r.get("di.ch1") == 1);
+        assert!((took - 1.0).abs() < 0.011, "{took}");
+        rig.clear(ROUGH, FaultKind::Slow);
+        rig.cycle(&[(ROUGH, 0)]);
+        let took = seconds_until(&mut rig, &[], 5.0, |r| r.get("di.ch2") == 1);
+        assert!((took - 0.4).abs() < 0.011, "{took}");
+    }
+
+    #[test]
+    fn a_shut_valve_that_leaks_by_passes_its_share() {
+        // The vent: 4 l/s from atmosphere, so 1 % is 30 Torr·l/s.
+        let mut rig = demo();
+        pump_down(&mut rig);
+        run(&mut rig, &[(GATE, 0)], 1.0);
+        rig.fault(VENT, FaultKind::LeaksBy, Some(1.0));
+        let from = rig.pressure();
+        run(&mut rig, &[], 1.0);
+        let risen = rig.pressure() - from;
+        assert!((risen / (30.4 / 20.0) - 1.0).abs() < 0.01, "{risen}");
+        rig.clear(VENT, FaultKind::LeaksBy);
+        run(&mut rig, &[], 0.02);
+        let from = rig.pressure();
+        run(&mut rig, &[], 1.0);
+        assert!(rig.pressure() - from < 2e-4);
+
+        // The gate, half: the turbo's 250 l/s are 125, twice the base.
+        let mut rig = demo();
+        pump_down(&mut rig);
+        let base = rig.pressure();
+        rig.fault(GATE, FaultKind::LeaksBy, Some(50.0));
+        run(&mut rig, &[(GATE, 0)], 5.0);
+        let half = rig.pressure();
+        assert!((half / base - 2.0).abs() < 0.01, "{half} on {base}");
+
+        // A gas valve: a tenth of what its MFC gives.
+        let mut rig = demo();
+        pump_down(&mut rig);
+        rig.fault("do.ch3", FaultKind::LeaksBy, Some(10.0));
+        let argon = [(GATE, 0), ("ao.ar_setpoint", 16384)];
+        let tenth = rise(&mut rig, &argon, 2.0, 3.0);
+        assert!((tenth / rise_of(10.0) - 1.0).abs() < 0.02, "{tenth}");
+    }
+
+    #[test]
+    fn a_stalled_turbo_runs_down_and_does_not_start() {
+        let mut rig = demo();
+        pump_down(&mut rig);
+        assert_eq!(rig.get("di.ch7"), 1);
+        rig.fault(TURBO, FaultKind::Stalled, None);
+        run(&mut rig, &[], 10.0);
+        // Told to run and below speed, it says it is accelerating.
+        assert_eq!((rig.get("di.ch7"), rig.get("di.ch8")), (0, 1));
+        assert!(rig.pressure() > 5e-4);
+        rig.clear(TURBO, FaultKind::Stalled);
+        let took = seconds_until(&mut rig, &[], 20.0, |r| r.get("di.ch7") == 1);
+        assert!((took - 6.0).abs() < 0.05, "{took}");
+    }
+
+    #[test]
+    fn a_stuck_throttle_valve_stays_where_it_is() {
+        let mut rig = demo();
+        let open = [("do_h2.apc_open", 1)];
+        run(&mut rig, &open, 0.76);
+        rig.fault("ai_apc.position", FaultKind::Stuck, None);
+        run(&mut rig, &open, 3.0);
+        let at = rig.sim.chambers[0].throttle.as_ref().unwrap().at;
+        assert!((at - 50.0).abs() < 1.0, "{at}");
+        assert_eq!(
+            (rig.get("di_rf.apc_open"), rig.get("di_rf.apc_closed")),
+            (0, 0)
+        );
+        rig.clear("ai_apc.position", FaultKind::Stuck);
+        run(&mut rig, &open, 0.8);
+        assert_eq!(rig.get("di_rf.apc_open"), 1);
+    }
+
+    #[test]
+    fn an_mfcs_flow_faults_change_the_gas_and_what_it_reads() {
+        const FLOW: &str = "ai_mfc.ar_flow";
+        const SET: &str = "ao.ar_setpoint";
+        let near = |a: f64, b: f64| (a - b).abs() < 0.05;
+        let mut rig = demo();
+        run(&mut rig, &[(SET, 16384)], 5.0);
+        assert!(near(rig.argon(), 100.0) && near(rig.argon_reads(), 100.0));
+        // Stuck: the setpoint does nothing.
+        rig.fault(FLOW, FaultKind::Stuck, None);
+        run(&mut rig, &[(SET, 0)], 5.0);
+        assert!(near(rig.argon(), 100.0) && near(rig.argon_reads(), 100.0));
+        // Stuck and out of gas: none, and it is stuck still when gas is back.
+        rig.fault(FLOW, FaultKind::MaxSccm, Some(0.0));
+        run(&mut rig, &[], 0.1);
+        assert_eq!((rig.argon(), rig.argon_reads()), (0.0, 0.0));
+        rig.clear(FLOW, FaultKind::MaxSccm);
+        run(&mut rig, &[], 0.1);
+        assert!(near(rig.argon(), 100.0));
+        rig.clear(FLOW, FaultKind::Stuck);
+        run(&mut rig, &[], 5.0);
+        assert!(near(rig.argon(), 0.0));
+        // Wide open: the top of its scale, with nothing set.
+        rig.fault(FLOW, FaultKind::WideOpen, None);
+        run(&mut rig, &[], 5.0);
+        assert!(near(rig.argon(), 200.0) && near(rig.argon_reads(), 200.0));
+        rig.clear(FLOW, FaultKind::WideOpen);
+        // Leaking through: no lower, and the setpoint above it as ever.
+        rig.fault(FLOW, FaultKind::LeaksSccm, Some(3.0));
+        run(&mut rig, &[], 5.0);
+        assert!(near(rig.argon(), 3.0) && near(rig.argon_reads(), 3.0));
+        run(&mut rig, &[(SET, 16384)], 5.0);
+        assert!(near(rig.argon(), 100.0));
+        rig.clear(FLOW, FaultKind::LeaksSccm);
+        // A weak supply: no higher.
+        rig.fault(FLOW, FaultKind::MaxSccm, Some(60.0));
+        run(&mut rig, &[], 5.0);
+        assert!(near(rig.argon(), 60.0) && near(rig.argon_reads(), 60.0));
+        // It enters only through its valve.
+        assert!(rig.pressure() > 759.0);
+    }
+
+    #[test]
+    fn an_mfcs_reading_faults_leave_its_flow_right() {
+        const FLOW: &str = "ai_mfc.ar_flow";
+        let mut rig = demo();
+        run(&mut rig, &[("ao.ar_setpoint", 16384)], 5.0);
+        let near = |a: f64, b: f64| (a - b).abs() < 0.05;
+        rig.fault(FLOW, FaultKind::OffsetV, Some(-0.5));
+        run(&mut rig, &[], 0.1);
+        assert!(near(rig.argon_reads(), 90.0) && near(rig.argon(), 100.0));
+        rig.clear(FLOW, FaultKind::OffsetV);
+        rig.fault(FLOW, FaultKind::Dead, None);
+        run(&mut rig, &[], 0.1);
+        assert!(near(rig.argon_reads(), 0.0) && near(rig.argon(), 100.0));
+        rig.clear(FLOW, FaultKind::Dead);
+        run(&mut rig, &[], 0.1);
+        rig.fault(FLOW, FaultKind::Frozen, None);
+        run(&mut rig, &[("ao.ar_setpoint", 0)], 5.0);
+        assert!(near(rig.argon_reads(), 100.0) && near(rig.argon(), 0.0));
+        rig.clear(FLOW, FaultKind::Frozen);
+        run(&mut rig, &[], 0.1);
+        assert!(near(rig.argon_reads(), 0.0));
+    }
+
+    #[test]
+    fn a_gauges_faults_hide_the_chamber_behind_it() {
+        const GAUGE: &str = "ai.ch1.value";
+        let mut rig = demo();
+        pump_down(&mut rig);
+        let volts = |r: &Rig| f64::from(r.get(GAUGE)) / 3276.7;
+        let true_volts = volts(&rig);
+        rig.fault(GAUGE, FaultKind::OffsetV, Some(2.0));
+        run(&mut rig, &[], 0.1);
+        assert!((volts(&rig) - true_volts - 2.0).abs() < 0.01);
+        rig.clear(GAUGE, FaultKind::OffsetV);
+        run(&mut rig, &[], 0.1);
+        // Frozen, or dead, while the chamber is vented; the other gauge
+        // sees it.
+        rig.fault(GAUGE, FaultKind::Frozen, None);
+        run(&mut rig, &[(GATE, 0), (VENT, 1)], 30.0);
+        assert!((volts(&rig) - true_volts).abs() < 0.01);
+        assert!(rig.pressure() > 700.0 && baratron(&rig) > 0.99);
+        rig.fault(GAUGE, FaultKind::Dead, None);
+        rig.clear(GAUGE, FaultKind::Frozen);
+        run(&mut rig, &[], 0.1);
+        assert_eq!(rig.get(GAUGE), 0);
+        rig.clear(GAUGE, FaultKind::Dead);
+        run(&mut rig, &[], 0.1);
+        assert!(chamber(&rig) > 700.0);
+        // The foreline's and the linear one are gauges as well.
+        for gauge in ["ai.ch2.value", "ai_ll.ch2.value"] {
+            rig.fault(gauge, FaultKind::Dead, None);
+            run(&mut rig, &[], 0.1);
+            assert_eq!(rig.get(gauge), 0);
+        }
+    }
+
+    #[test]
+    fn a_leak_and_a_roughing_pump_that_stops() {
+        let mut rig = demo();
+        pump_down(&mut rig);
+        run(&mut rig, &[(GATE, 0)], 1.0);
+        rig.fault("ai.ch1.value", FaultKind::Leak, Some(5.0));
+        let from = rig.pressure();
+        run(&mut rig, &[], 1.0);
+        let risen = rig.pressure() - from;
+        assert!((risen / 0.25 - 1.0).abs() < 0.01, "{risen}");
+        // Cleared, the bus file's leak is back.
+        rig.clear("ai.ch1.value", FaultKind::Leak);
+        let from = rig.pressure();
+        run(&mut rig, &[], 1.0);
+        assert!(rig.pressure() - from < 2e-4);
+
+        // The load lock's foreline has no gauge; its pump is the chamber's.
+        let mut rig = demo();
+        rig.fault("ai_ll.ch1.value", FaultKind::PumpOff, None);
+        run(&mut rig, &[("do_h2.ch5", 1)], 30.0);
+        assert!(torr(&rig, "ai_ll.ch1.value") > 700.0);
+        rig.clear("ai_ll.ch1.value", FaultKind::PumpOff);
+        run(&mut rig, &[], 30.0);
+        assert!(torr(&rig, "ai_ll.ch1.value") < 0.1);
+    }
+
+    #[test]
+    fn a_generator_with_no_forward_power_or_too_much_reflected() {
+        let mut rig = demo();
+        let on = [("ao_rf.setpoint", 16384), ("do.ch6", 1)];
+        run(&mut rig, &on, 2.0);
+        let forward = rig.get("ai_rf.forward");
+        rig.fault("ai_rf.reflected", FaultKind::ReflectedPct, Some(40.0));
+        run(&mut rig, &on, 0.1);
+        let share = f64::from(rig.get("ai_rf.reflected")) / f64::from(forward);
+        assert!((share - 0.4).abs() < 0.01, "{share}");
+        rig.fault("ai_rf.forward", FaultKind::NoForward, None);
+        run(&mut rig, &on, 2.0);
+        assert!(rig.get("ai_rf.forward") <= 1);
+        assert_eq!(rig.get("di_rf.ch1"), 1);
+        rig.sim.clear_faults();
+        run(&mut rig, &on, 2.0);
+        assert_eq!(rig.get("ai_rf.forward"), forward);
+        let share = f64::from(rig.get("ai_rf.reflected")) / f64::from(forward);
+        assert!((share - 0.03).abs() < 0.01, "{share}");
+    }
+
+    /// The bench heater's contactor, on `do.ch6`, sticks like a valve: that
+    /// is a weld when it is on. The controller is told to run and to heat.
+    #[test]
+    fn a_welded_contactor_powers_the_heater_with_its_output_off() {
+        let text = include_str!("../../../tools/bench/heater/bus.toml");
+        let bus = resolve("bus.toml", text, &Catalogue::builtin().unwrap()).unwrap();
+        let mut rig = Rig::new(bus, true);
+        for (register, value) in [(0, 0x0001), (0, 0x0100), (0x2103, 1000)] {
+            rig.sim.ports[0].instruments[0]
+                .write(register, value)
+                .unwrap();
+        }
+        let celsius = |r: &Rig| {
+            let steps = r.sim.ports[0].instruments[0].value(0x2000).unwrap();
+            f64::from(steps as i16) / 10.0
+        };
+        rig.fault("do.ch6", FaultKind::Stuck, None);
+        run(&mut rig, &[("do.ch6", 1)], 20.0);
+        assert_eq!(celsius(&rig), 22.0, "it does not close");
+        rig.clear("do.ch6", FaultKind::Stuck);
+        run(&mut rig, &[], 1.0);
+        rig.fault("do.ch6", FaultKind::Stuck, None);
+        run(&mut rig, &[("do.ch6", 0)], 20.0);
+        let welded = celsius(&rig);
+        assert!(welded > 60.0, "{welded}");
+        rig.clear("do.ch6", FaultKind::Stuck);
+        run(&mut rig, &[], 20.0);
+        assert!(celsius(&rig) < welded);
+        // It is no valve and has no travel time.
+        let kinds: Vec<_> = rig
+            .sim
+            .faults_of(Target::Signal(rig.id("do.ch6")))
+            .collect();
+        assert_eq!(kinds.len(), 1);
+    }
+
+    #[test]
+    fn a_fault_is_refused_where_it_is_not_and_out_of_its_range() {
+        use FaultKind::*;
+        let mut rig = demo();
+        let mut set = |name: &str, kind, value| {
+            let fault = Fault::on(rig.id(name), kind, value);
+            rig.sim.set_fault(fault).map_err(|e| e.to_string())
+        };
+        let refused = [
+            (
+                "ai.ch1.value",
+                Stuck,
+                None,
+                "there is no `stuck` fault here",
+            ),
+            // The oxygen valve has no travel time; a pump is no valve.
+            ("do.ch4", Slow, Some(2.0), "there is no `slow` fault here"),
+            (TURBO, Stuck, None, "there is no `stuck` fault here"),
+            // A forced output, and an MFC's `frozen` is not a second one.
+            (ROUGH, Force, Some(1.0), "there is no `force` fault here"),
+            ("ai.ch1.value", Leak, None, "`leak` needs a value"),
+            (ROUGH, Stuck, Some(1.0), "`stuck` takes no value"),
+            (
+                "ai.ch1.value",
+                Leak,
+                Some(-1.0),
+                "`leak` must be 0 to 1000 Torr·l/s",
+            ),
+            (
+                "ai.ch1.value",
+                Leak,
+                Some(f64::NAN),
+                "`leak` must be 0 to 1000 Torr·l/s",
+            ),
+            (ROUGH, Slow, Some(0.5), "`slow` must be 1 to 100 times"),
+            ("di.ch1", Force, Some(2.0), "`force` must be 0 to 1"),
+            (
+                "ai.ch1.value",
+                Force,
+                Some(0.5),
+                "`force` must be a whole number",
+            ),
+        ];
+        for (name, kind, value, why) in refused {
+            assert_eq!(set(name, kind, value), Err(why.to_owned()), "{name}");
+        }
+        let far = Fault::on(usize::MAX, Force, Some(1.0));
+        assert_eq!(rig.sim.set_fault(far), Err(FaultError::NotHere(Force)));
+        let none = Fault {
+            target: Target::Instrument(0),
+            kind: Silent,
+            value: None,
+        };
+        assert_eq!(rig.sim.set_fault(none), Err(FaultError::NotHere(Silent)));
+    }
+
+    /// Each row of the table is reached by some target, has a name that
+    /// finds it, and is the only one of its kind on that target.
+    #[test]
+    fn every_row_of_the_table_has_a_target() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let heater = include_str!("../../../tools/bench/heater/bus.toml");
+        let buses = [vc_config::DEMO_BUS, BENCH_CONFIG, heater];
+        let mut seen = vec![false; FAULTS.len()];
+        for text in buses {
+            let bus = resolve("bus.toml", text, &catalogue).unwrap();
+            let sim = SimBackend::new(&bus, true);
+            let signals = (0..bus.signals.len()).map(Target::Signal);
+            for target in signals.chain([Target::Instrument(0)]) {
+                let rows: Vec<&FaultRow> = sim.faults_of(target).collect();
+                for row in &rows {
+                    let same = rows.iter().filter(|r| r.kind == row.kind);
+                    assert_eq!(same.count(), 1, "{target:?} {row:?}");
+                    let n = FAULTS.iter().position(|r| r == *row).unwrap();
+                    seen[n] = true;
+                }
+            }
+        }
+        for (row, seen) in FAULTS.iter().zip(seen) {
+            assert!(seen, "{row:?}");
+            assert_eq!(FaultKind::named(row.kind.name()), Some(row.kind));
+        }
+        assert_eq!(FaultKind::named("asleep"), None);
+    }
+
+    /// Two runs with the same faults in the same cycles are equal, and once
+    /// they are cleared a chamber is where a healthy one is.
+    #[test]
+    fn the_same_faults_give_the_same_run() {
+        let trace = || {
+            let mut rig = demo();
+            let mut seen = Vec::new();
+            pump_down(&mut rig);
+            for n in 0..2000 {
+                match n {
+                    100 => rig.fault("ai.ch1.value", FaultKind::Leak, Some(1.0)),
+                    200 => rig.fault(GATE, FaultKind::Stuck, None),
+                    300 => rig.fault("ai.ch1.value", FaultKind::Frozen, None),
+                    1000 => rig.sim.clear_faults(),
+                    _ => {}
+                }
+                rig.cycle(&[(GATE, i32::from(!(250..900).contains(&n)))]);
+                seen.push(rig.image.clone());
+            }
+            (seen, rig.pressure())
+        };
+        let (one, two) = (trace(), trace());
+        assert!(one == two);
+        assert!(one.1 < 2e-5, "{}", one.1);
     }
 
     #[test]
