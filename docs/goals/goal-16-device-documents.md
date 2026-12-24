@@ -1,6 +1,6 @@
 # Goal 16 — Device documents
 
-Status: current; steps 16.1 to 16.10 done, 16.11 next. Written 2026-12-21
+Status: current; steps 16.1 to 16.11 done, 16.12 next. Written 2026-12-21
 (D166 to D171) from the user's description of the goal and one round of
 options in conversation the same day. The table under "Settled so far"
 says which choices are the user's and which are proposals of this
@@ -380,7 +380,7 @@ is written into a tool folder (D158).
 adapter, scenarios, and authored file, through this skill. Its step 0
 gains a question: what does the kind assume of the hardware?
 
-**CI.** `cargo xtask ci` runs `device-docs --check` after the tests. A
+**CI.** `cargo xtask ci` runs `device-docs --check` before the tests. A
 failure names the kind or the tool, the file, and what is wrong, in
 words a person can act on: "mfc: fault `deviation` has no entry in
 docs/devices/mfc.toml", "valve: no scenario reaches `Closing`",
@@ -605,9 +605,17 @@ check pass.
   separate script compared every key, interlock, command, condition, log
   entry, and result in the tools' files with the sheets and found no
   difference.
-- [ ] **16.11 CI and documents:** `--check` in `cargo xtask ci`;
+- [x] **16.11 CI and documents:** `--check` in `cargo xtask ci`;
   architecture (a section "Device documents"); AGENTS.md; add-device;
   the README's pointer to `docs/devices/`.
+  *Result:* the check runs before the tests, not after them as first
+  planned: a test finds a stale document too, and would stop CI with
+  less said of what to do. Tried by breaking each on purpose: `mfc.md`
+  edited by hand, a source `D999`, a `checked_by` with no such test, an
+  assumption reworded, a fault with no entry, a changed timeout in
+  `tools/rie`, and `deviation_ms` counted from the setpoint; each is
+  named, and a new `MfcFault` does not compile until it is listed. The
+  README's table also gains Goals 12 to 16.
 - [ ] **16.12 The version, 0.16.0.**
   *Check:* the acceptance criteria below.
 

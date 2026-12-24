@@ -296,12 +296,11 @@ is what to wire, set, and measure, in the order it is done.
 1. `cargo xtask device-docs --kind <kind>`. Nothing may be left to do but
    the approval. Read the whole document as someone who has not seen the
    code.
-2. `cargo fmt --all`, and `cargo xtask ci`. The one failure allowed is
-   `the_documents_in_the_repository_are_what_is_built`, on the approval.
-   `cargo test` stops at the first crate that fails, so run
-   `cargo test --workspace --no-fail-fast` as well to see the rest, and
-   `cargo xtask ci` stops there too, before it builds the bench tests: the
-   whole run is step 5's.
+2. `cargo fmt --all`, and `cargo xtask ci`. It stops at the device
+   documents, before the tests, and the one thing it may name is the
+   approval. So run `cargo test --workspace --no-fail-fast` as well: the
+   one failure allowed is `the_documents_in_the_repository_are_what_is_built`,
+   on the approval too. The whole CI is step 5's.
 3. Show the user, in your answer: the assumptions as a table (id, text,
    checked or not), what the kind does not do, and **what you found**:
    each surprise, each disagreement, each mistake nothing refuses, with
@@ -325,4 +324,6 @@ is what to wire, set, and measure, in the order it is done.
 The change, its scenarios, its lines, and the built document go in one
 commit. `--check` names the timelines that changed: each is either what
 you meant, or a finding. An assumption is never removed to make a check
-pass.
+pass. Build with `cargo xtask device-docs` and no `--kind`: a changed key or
+default is in the tool sheets too (`docs/tools/`), and a kind's summary in
+the index.

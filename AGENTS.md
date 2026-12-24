@@ -106,7 +106,8 @@ These apply to everything that runs inside the cyclic task.
   saying why it is sound.
 - Everything except the IgH backend must build and test on macOS and
   non-RT Linux. Hardware-dependent code sits behind the `igh` feature.
-- One CI entry point: `cargo xtask ci` (fmt, clippy, tests, feature matrix).
+- One CI entry point: `cargo xtask ci` (fmt, clippy, device documents,
+  tests, feature matrix).
 - Errors: `thiserror` in libraries, `anyhow` in binaries. No `unwrap` outside
   tests and startup code.
 - One version for the whole workspace: `version` under `[workspace.package]`
@@ -404,6 +405,32 @@ Decisions D157 to D159 and D164 hold the reasons; the design is in
   by file. A station started with its 0.13 command line starts the
   same.
 
+## Device documents
+
+Decisions D166 to D171 hold the reasons; the design is in
+`docs/goals/goal-16-device-documents.md`, and the way to write one in the
+`document-device` skill.
+
+- `docs/devices/<kind>.md`, `docs/tools/<name>.md`, and
+  `docs/devices/README.md` are built by `cargo xtask device-docs`. Never
+  edit one: change the code, the kind's `.toml` or `.scenarios.toml`, or
+  the tool's files, and build again.
+- A change to a kind (its state machine, a device-file key, a command, a
+  fault, a reading) changes its scenarios and its authored file in the
+  same commit, and so does a change to a tool folder its sheet. `cargo
+  xtask ci` fails on a document that is stale or incomplete.
+- A timeline that changed and was not meant to is a finding. Do not
+  change a scenario to hide it.
+- An assumption is never removed or reworded to make a check pass, and an
+  id is never used again. Only the user approves assumptions, with
+  `--approve`; an agent never runs it and never writes the two `approved`
+  keys.
+- What can be printed from the code is not written by hand. A list the
+  documents need is data that the code itself reads (`device_keys.rs`,
+  `DeviceKind::ALL`), so the two cannot differ.
+- A device document describes equipment protection and process
+  correctness. It is not a safety case.
+
 ## Layout
 
 ```
@@ -421,7 +448,9 @@ tools/       a folder per tool (D157):
                       (gauge, turbo, interlocks, mfc, rf, apc,
                       small-tool)
 xtask/       CI and developer tasks
-docs/        architecture, goals, setup, decisions; examples/
+docs/        architecture, goals, setup, decisions; examples/;
+             devices/ (a document per device kind) and tools/ (a
+             sheet per tool folder), both built
 ```
 
 `configs/` became `tools/` in 0.15.0 (D157); closed goal documents,

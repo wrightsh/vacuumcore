@@ -29,7 +29,8 @@ tasks:
                record that the user has approved the assumptions in
                docs/devices/<kind>.toml (D169). Run by the user, never by
                an agent.
-  ci [--igh]   fmt check, clippy, tests, and the feature matrix.
+  ci [--igh]   fmt check, clippy, the device documents, tests, and the
+               feature matrix.
                When the IgH master is installed, also compiles (never runs)
                the real-bus bench tests in apps/vc-bench/tests.
                --igh adds the `igh` feature (Linux with libethercat only).";
@@ -73,6 +74,13 @@ fn ci(args: &[String]) -> Result<()> {
         clippy.extend_from_slice(features);
         clippy.extend_from_slice(&["--", "-D", "warnings"]);
         cargo(&clippy)?;
+
+        // Before the tests, which would stop at a stale document too, but
+        // say less of what to do about it (Goal 16, D171).
+        if features.is_empty() {
+            println!("$ cargo xtask device-docs --check");
+            device_docs::device_docs(&["--check".to_owned()])?;
+        }
 
         let mut test = vec!["test", "--workspace", "--locked"];
         test.extend_from_slice(features);
