@@ -433,3 +433,16 @@ fn every_built_in_tool_is_whole() {
         "the bench is not built in (D157)"
     );
 }
+
+/// The chiller by contact of docs/target-setup.md, section 12 (Goal 17).
+#[test]
+fn the_chiller_example_loads_on_the_bench_bus() {
+    let doc = include_str!("../../../docs/target-setup.md");
+    let section = doc.split("## 12. A chiller by contact").nth(1).unwrap();
+    let example = section.split("```toml\n").nth(1).unwrap();
+    let example = example.split("```").next().unwrap();
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bus.toml", vc_config::BENCH_CONFIG, &catalogue).unwrap();
+    let devices = vc_config::resolve_devices("the example", example, &bus).unwrap();
+    assert_eq!(devices.devices[1].interlocks.len(), 1);
+}

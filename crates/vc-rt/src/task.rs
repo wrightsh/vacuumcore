@@ -641,6 +641,15 @@ impl Signal {
             Role::AnalogOutput { raw } => *raw = self.safe,
         }
     }
+
+    /// Go on from the value an instrument has.
+    fn adopt(&mut self, value: i32) {
+        match &mut self.role {
+            Role::Input => {}
+            Role::DigitalOutput { mode, .. } => *mode = OutputMode::Manual { on: value != 0 },
+            Role::AnalogOutput { raw } => *raw = value,
+        }
+    }
 }
 
 /// Consecutive cycles without complete process data after which the bus
@@ -1129,8 +1138,10 @@ impl<B: IoBackend> CyclicTask<B> {
 
     /// A cycle that ignores requests and forces every output to its safe
     /// value. Used on the way out so the final frames carry it. Its All off
-    /// is the task's own and has no outcome.
+    /// is the task's own and has no outcome. An instrument whose outputs
+    /// were adopted is not told of it (D178).
     pub fn shutdown_step(&mut self, timing: CycleStats, snapshot: &mut Snapshot) {
+        self.ports.let_go();
         self.step([Command::AllOff.into()], timing, snapshot, &mut Discard);
     }
 
@@ -1158,6 +1169,7 @@ impl<B: IoBackend> CyclicTask<B> {
                 }
                 self.signals.iter_mut().for_each(Signal::all_off);
                 self.devices.iter_mut().for_each(Device::all_off);
+                self.ports.commanded(None);
                 // Every behavior stops and every system goes to Manual
                 // (D75).
                 self.release(HaltCause::AllOff);
@@ -1379,8 +1391,9 @@ impl<B: IoBackend> CyclicTask<B> {
         self.rows = Some(rows);
     }
 
-    /// Step the serial ports with this cycle's inputs, and report each
-    /// instrument lost or back.
+    /// Step the serial ports with this cycle's inputs, report each
+    /// instrument lost or back, and take over what each output that is
+    /// adopted was left at.
     fn receive_ports(&mut self, now: BusTime, exchanging: bool) {
         let cycle = self.cycle;
         let (ring, lost) = (&mut self.events, &mut self.events_lost);
@@ -1399,7 +1412,14 @@ impl<B: IoBackend> CyclicTask<B> {
                 *lost += 1;
             }
         };
-        self.ports.receive(now, exchanging, &mut self.image, report);
+        let signals = &mut self.signals;
+        let adopt = |signal: usize, raw| {
+            if let Some(signal) = signals.get_mut(signal) {
+                signal.adopt(raw);
+            }
+        };
+        self.ports
+            .receive(now, exchanging, &mut self.image, report, adopt);
     }
 
     /// Hand what the owners did this cycle to the event ring: the tool's,
@@ -1598,6 +1618,7 @@ impl<B: IoBackend> CyclicTask<B> {
             },
         };
         *phase_origin = cycle;
+        self.ports.commanded(Some(signal.index()));
         Ok(())
     }
 
@@ -1632,6 +1653,7 @@ impl<B: IoBackend> CyclicTask<B> {
             None => value.round() as i32,
         }
         .clamp(*lo, *hi);
+        self.ports.commanded(Some(signal.index()));
         Ok(())
     }
 }

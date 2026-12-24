@@ -1,6 +1,6 @@
 # Goal 17 — Serial instruments
 
-Status: current; steps 17.1 to 17.7 and 17.9 to 17.12 done (D176 to D183, 2026-12-24). The user
+Status: current; steps 17.1 to 17.7 and 17.9 to 17.13 done (D176 to D185, 2026-12-24). The user
 answered the first round of questions on 2026-12-23: a heater is two
 devices, a contactor and a controller; a chiller keeps running; a
 chiller is a kind of its own, in a later goal; this goal only keeps
@@ -37,7 +37,7 @@ As of 2026-12-24.
   0x4074 0 3 --type uint16`.
 - **The E5CC is not on hand** for a couple of days. Nothing about it
   has been checked at the bench.
-- **Next:** 17.8, which needs the E5CC; 17.13 can go before it
+- **Next:** 17.8, which needs the E5CC; 17.14 can go before it
   on the simulator. The loopback wires are off the terminal
   (2026-12-24). The terminal works under IgH (17.2), so pathway C is not
   needed. The port's code has not yet run against the real terminal.
@@ -512,8 +512,10 @@ few dozen lines.
 - **Order.** A pending write goes before the next read, but no two
   output writes in a row hold off a read that is due: a setpoint that
   changes every cycle would otherwise stop the reads, and the
-  temperature would go stale. Reads go
-  round the instruments in turn, one read at a time. An instrument with
+  temperature would go stale. A new value goes before any instrument's
+  refresh. Reads go round the instruments in turn, one read at a time;
+  an instrument's first read goes ahead once it has waited for half the
+  stale limit (D185). An instrument with
   no good answer rests for one timeout, so that the others are not
   starved. One that has not answered
   for the stale limit is lost, and is then tried once a second, not
@@ -580,13 +582,12 @@ decimals = 1            # as the input type is set on the front panel
 |---|---|
 | (top) | `name`, `description`, `protocol` (a list; `modbus-rtu`). A catalogue file with `protocol` is an instrument's |
 | `[[setup]]` | `register`, `value`: written in order at the start and when it comes back |
-| `[[read]]` | `register`, `count` (at most 29 registers), `every_ms`, `function`: `holding` (default), `input`, `coils`, `discrete` |
+| `[[read]]` | The first is the one that matters, and goes first on a full line (D185). `register`, `count` (at most 29 registers), `every_ms`, `function`: `holding` (default), `input`, `coils`, `discrete` |
 | `[signal.<name>]`, an input | `register`, `type` (`i16`, `u16`) or `bit`, `function`, `scale`, `fault` |
-| `[signal.<name>]`, an output | `direction = "output"`, `register`, `type` or `on` and `off`, `scale`, `refresh_ms` (5 000) |
+| `[signal.<name>]`, an output | `direction = "output"`, `register`, `type` or `on` and `off`, `scale`, `refresh_ms` (5 000), `at_start` (`send`, `adopt`), `readback` (an input, with `adopt`) |
 
 `scale` is `{ raw, eng, unit }`, as a terminal's, or `{ decimals, unit }`,
 where `decimals` names a parameter that the bus file must give.
-`at_start` and `readback` come with 17.13.
 
 - **Each read has a signal of its own,** `stale` (`stale.1`, `stale.2`
   when there are several), on while it has no recent good answer. Every
@@ -1020,13 +1021,38 @@ Not built in this goal. What is decided here so that it fits later:
   written to it first, and a table of its registers with the devices that
   use them. A tool with no port has the sheet it had. The E5CC's registers
   are from its manual and have not been read from a real one (17.8).
-- [ ] **17.13 Two instruments, and the room for a chiller.** On the
+- [x] **17.13 Two instruments, and the room for a chiller.** On the
   simulator: two E5CCs on one port, and a second port; an output
   register with `at_start = "adopt"`, in the port's tests only. The
   contact example for a chiller in `docs/target-setup.md`; a note in
   the roadmap's "Later" for the chiller's goal.
   *Check:* the task tests; one simulated instrument lost does not
   slow the other.
+  *Done 2026-12-24, on the simulator:* with one of two lost, the other
+  gets no fewer requests than with both well, and an instrument on
+  another port is polled exactly as before. `at_start = "adopt"` and
+  `readback` are in the instrument file and the port, used by a made-up
+  instrument in the tests and by no real one; no kind of device can be
+  given such a register yet (D184). The contact example is section 12 of
+  `docs/target-setup.md`.
+  *Found, and changed (D185): a line with three E5CCs let temperatures go
+  stale.* The slow reads and the refreshes of all the instruments fell
+  together ahead of the temperature, and a stale temperature faults a
+  controller that is running. The user chose to put the temperature first.
+  The longest time between two readings of it, all instruments well, in
+  60 s on the simulator:
+
+  | E5CCs on the line | Before | Now | Everything fresh, with `stale_ms` |
+  |---|---|---|---|
+  | 1 | 460 ms | 460 ms | 1 000 (the default) |
+  | 2 | 840 ms | 570 ms | 1 000 |
+  | 3 | 1 030 ms, stale | 580 ms | 1 000 |
+  | 4 | 1 390 ms, stale | 1 060 ms | 2 000 |
+  | 5 | 1 670 ms, stale | 1 590 ms | 3 000; better a second port |
+
+  "Now" is with the `stale_ms` of its row. With four at 1 000 ms the temperatures stay fresh, but the status bits
+  that are read once a second do not. A request takes about 100 ms, most of
+  it the terminal's handshake, so a faster baud rate would help little.
 - [ ] **17.14 Documents:** architecture (a section "Serial
   instruments" and the two steps in the task's list); AGENTS.md (the
   rule on registers and outputs; the scope rule); the add-device

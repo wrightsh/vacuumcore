@@ -346,6 +346,10 @@ fn instrument(tool: &Tool<'_>, i: &ResolvedInstrument) -> String {
         if let Some((on, off)) = l.words {
             how.push_str(&format!(", {} for on and {} for off", hex(on), hex(off)));
         }
+        if let Some(readback) = l.readback {
+            let from = code(&tool.bus.signals[readback].name);
+            how.push_str(&format!("; at the start it takes the value of {from}"));
+        }
         (l.signal, hex(l.register), how)
     });
     let rows: Vec<Vec<String>> = outputs

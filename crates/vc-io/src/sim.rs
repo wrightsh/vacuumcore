@@ -531,6 +531,19 @@ impl SimBackend {
         found.map(|i| i.fault = fault).is_some()
     }
 
+    /// Leave `value` in `register` of an instrument that is only its
+    /// registers, as one that was set up before the program started. False
+    /// when it has no such register, or the instrument has a model.
+    pub fn set_instrument_register(
+        &mut self,
+        instrument: usize,
+        register: u16,
+        value: u16,
+    ) -> bool {
+        let found = self.instrument(instrument);
+        found.is_some_and(|i| i.set_register(register, value))
+    }
+
     /// Turn that instrument off and on: what it holds in RAM is gone. False
     /// when there is no such instrument.
     pub fn power_cycle_instrument(&mut self, instrument: usize) -> bool {

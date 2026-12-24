@@ -557,6 +557,14 @@ impl Ctx<'_> {
         if self.bus.port_of(idx).is_some() {
             return Err(self.key(key, format!("`{value}` belongs to its serial port")));
         }
+        // Every kind starts in its state at rest and would tell the
+        // instrument so. The first kind that starts in the instrument's
+        // state (a chiller, D178) changes this.
+        if self.bus.adopts(idx) {
+            let problem =
+                format!("`{value}` is adopted at the start, which no type of device does");
+            return Err(self.key(key, problem));
+        }
         if sig.kind() != kind {
             let problem = match kind {
                 SignalKind::Digital => format!("`{value}` is analog; this needs a digital signal"),

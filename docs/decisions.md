@@ -3016,6 +3016,33 @@ overridden, since without the contactor there is no heat. As for every
 interlock, this is a setting of the device file and not a rule of the kind.
 It is equipment protection, not a safety function.
 
+**D184 (2026-12-24) — What `at_start = "adopt"` does (Goal 17).** It
+carries out D178, and is used only in tests. An output register with it
+names an input as its `readback`, of the same type and scale. Nothing is
+written to it until that input is valid; then the output takes its value
+and goes on from there. Made in the work: it does so again after a lost
+bus, whose safe values are not sent to it; after the instrument alone was
+lost it is told the last value again, as any output is. The program's own
+All off on the way out is not sent to it, so the instrument runs on. An All
+off or a command from a person is sent, also when it comes before the first
+answer. A device file that gives such a register to a device is refused:
+every kind of today starts at rest and would say so. The kind that needs it
+is the chiller's.
+
+**D185 (2026-12-24) — The first read of an instrument goes first (Goal
+17).** Chosen by the user, after the simulator showed that three healthy
+E5CCs on one line let temperatures go stale, which faults a controller. The
+first `[[read]]` of an instrument file is the one that matters, for the E5CC
+the temperature with its status. When it has waited for half of `stale_ms`
+it goes before the slower reads and the refreshes; after each round of first
+reads one of those still gets its turn, the reads by which is most
+overdue on the whole line, so a stop that is sent again gets
+later on a full line and never ends. A new value goes before the refreshes
+of every instrument; until now it could wait for another's. The default
+`stale_ms` stays 1 000: the user would accept a longer one, but it is also
+how long a cut line goes unnoticed before the contactor opens. Three E5CCs
+fit on a line with it, and four with 2 000.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

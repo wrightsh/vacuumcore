@@ -573,3 +573,60 @@ fn a_silent_instrument_does_not_starve_its_neighbours() {
         assert_eq!(rig.link(0), Link::Lost);
     }
 }
+
+/// Six instruments ask for more than the line can carry. Their first reads
+/// stay fresh, a stop goes out ahead of every refresh, and the refreshes
+/// and the other reads get slower but never stop.
+#[test]
+fn on_a_full_line_the_first_reads_and_news_go_first() {
+    let slow = Read {
+        function: Function::HoldingRegisters,
+        register: 0x2407,
+        count: 1,
+        every: ms(1000),
+    };
+    // Its values are fresh for three periods: 45 s.
+    let slower = Read {
+        register: 0x2410,
+        every: ms(15_000),
+        ..slow
+    };
+    let instruments = (1..=6).map(|address| {
+        let mut i = controller(address);
+        i.reads.extend([slow, slower]);
+        i
+    });
+    let mut rig = Rig::new(instruments.collect());
+    for n in 0..6 {
+        rig.set(n, 800, RUN);
+    }
+    // Everything has been read once.
+    rig.run(3000);
+    for _ in 0..12_000 {
+        rig.run(1);
+        for n in 0..6 {
+            assert!(rig.fresh(n), "{n} at {}", rig.cycle);
+            assert!(rig.port.master.is_fresh(at(rig.cycle), n, 2), "{n}");
+        }
+    }
+    for slave in &rig.slaves {
+        for register in [SP, COMMAND] {
+            let writes = slave.writes.iter().filter(|w| w.1 == register);
+            let at: Vec<u64> = writes.map(|w| w.0).collect();
+            let longest = at.windows(2).map(|w| w[1] - w[0]).max();
+            assert!(longest.is_some_and(|l| l <= 2000), "{longest:?} cycles");
+            assert!(at.last().is_some_and(|l| rig.cycle - l <= 2000));
+        }
+    }
+    // A stop, for each instrument and at any point of the round.
+    for n in 0..24 {
+        rig.run(7 * n as u64 % 60);
+        let instrument = n % 6;
+        let command = if n / 6 % 2 == 0 { STOP } else { RUN };
+        rig.slaves[instrument].writes.clear();
+        rig.set(instrument, 800, command);
+        rig.run(40);
+        let values = rig.slaves[instrument].values();
+        assert!(values.contains(&(COMMAND, command)), "{n}: {values:?}");
+    }
+}
