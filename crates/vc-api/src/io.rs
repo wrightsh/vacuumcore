@@ -6,6 +6,7 @@ use crate::{
     SlaveState, SystemDescription, interlock::InterlockStatus,
 };
 use vc_device::BusTime;
+use vc_serial::{Counters as PortCounters, InstrumentStatus};
 
 /// A signal on the bus: an index into [`IoDescription::signals`] and into
 /// the per-signal slices of a [`Snapshot`].
@@ -55,6 +56,28 @@ pub struct SignalDescription {
     /// The device that owns this signal. Only the device writes an owned
     /// output; a client shows it read-only.
     pub owner: Option<DeviceId>,
+    /// Part of a serial port's handshake (Goal 17): only the port writes
+    /// it, and a client shows it read-only.
+    pub port: bool,
+}
+
+/// A terminal that carries a serial line (Goal 17).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PortDescription {
+    /// Index into [`IoDescription::slaves`].
+    pub slave: usize,
+}
+
+/// An instrument on a port.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstrumentDescription {
+    pub name: String,
+    /// Its type in the catalogue, e.g. `E5CC`.
+    pub instrument_type: String,
+    /// Index into [`IoDescription::ports`].
+    pub port: usize,
+    /// Its address on the line.
+    pub address: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +95,9 @@ pub struct SlaveDescription {
 pub struct IoDescription {
     pub slaves: Vec<SlaveDescription>,
     pub signals: Vec<SignalDescription>,
+    pub ports: Vec<PortDescription>,
+    /// Port by port.
+    pub instruments: Vec<InstrumentDescription>,
     pub devices: Vec<DeviceDescription>,
     pub systems: Vec<SystemDescription>,
     /// Who can have behaviors (Goal 7): the tool, then each declared
@@ -201,6 +227,11 @@ pub struct Snapshot {
     /// One element per slave, indexed like [`IoDescription::slaves`].
     /// A backend may refresh these less often than every cycle.
     pub slaves: Box<[SlaveState]>,
+    /// What has gone wrong on each serial port, indexed like
+    /// [`IoDescription::ports`].
+    pub ports: Box<[PortCounters]>,
+    /// One per instrument, indexed like [`IoDescription::instruments`].
+    pub instruments: Box<[InstrumentStatus]>,
     pub timing: CycleStats,
 }
 
@@ -229,6 +260,8 @@ impl Snapshot {
             .collect();
         s.interlocks = vec![InterlockStatus::default(); description.devices.len()].into();
         s.owners = vec![OwnerStatus::default(); description.owners.len()].into();
+        s.ports = vec![PortCounters::default(); description.ports.len()].into();
+        s.instruments = vec![InstrumentStatus::default(); description.instruments.len()].into();
         s
     }
 

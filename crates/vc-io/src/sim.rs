@@ -1,6 +1,7 @@
 use vc_api::{BusState, SlaveState};
 use vc_config::{Direction, ResolvedBus, Scale};
 
+use crate::sim_port::{InstrumentFault, SimInstrument, SimPort};
 use crate::{BusTime, IoBackend};
 
 /// How a linked input follows its output.
@@ -271,7 +272,8 @@ impl LogGauge {
 /// Inputs follow outputs through the bus file's `[[sim.link]]` entries.
 /// Like the real bus, outputs written in one cycle's `send` become visible
 /// at linked inputs at the next cycle's `receive`. Unlinked inputs read
-/// their `[[sim.input]]` value, or 0, unless forced.
+/// their `[[sim.input]]` value, or 0, unless forced. A serial port has its
+/// terminal's side of the handshake and simulated instruments behind it.
 #[derive(Debug)]
 pub struct SimBackend {
     is_input: Box<[bool]>,
@@ -288,6 +290,7 @@ pub struct SimBackend {
     pumps: Box<[Pump]>,
     rf: Box<[Rf]>,
     chambers: Box<[Chamber]>,
+    ports: Box<[SimPort]>,
     slaves: u16,
     cycle_ms: u32,
     /// Process-data exchanges so far (`receive` calls).
@@ -472,6 +475,12 @@ impl SimBackend {
                     }
                 })
                 .collect(),
+            ports: bus
+                .ports
+                .iter()
+                .enumerate()
+                .map(|(n, p)| SimPort::new(bus, n, p, loopback))
+                .collect(),
             slaves: u16::try_from(bus.slaves.len()).unwrap_or(u16::MAX),
             cycle_ms: bus.cycle_ms,
             exchanges: 0,
@@ -512,6 +521,26 @@ impl SimBackend {
             found = true;
         }
         found
+    }
+
+    /// Make instrument `instrument` of
+    /// [`ResolvedBus::instruments`] do `fault` from now on. False when there
+    /// is no such instrument.
+    pub fn set_instrument_fault(&mut self, instrument: usize, fault: InstrumentFault) -> bool {
+        let found = self.instrument(instrument);
+        found.map(|i| i.fault = fault).is_some()
+    }
+
+    /// Turn that instrument off and on: what it holds in RAM is gone. False
+    /// when there is no such instrument.
+    pub fn power_cycle_instrument(&mut self, instrument: usize) -> bool {
+        let found = self.instrument(instrument);
+        found.map(SimInstrument::power_cycle).is_some()
+    }
+
+    fn instrument(&mut self, n: usize) -> Option<&mut SimInstrument> {
+        let mut all = self.ports.iter_mut().flat_map(|p| p.instruments.iter_mut());
+        all.nth(n)
     }
 
     /// The raw value of output `signal` as last sent onto the simulated
@@ -656,6 +685,9 @@ impl IoBackend for SimBackend {
                 }
             };
             self.inputs[link.to] = value.clamp(lo, hi);
+        }
+        for port in &mut self.ports {
+            port.step(self.cycle_ms, &self.on_bus, &mut self.inputs);
         }
         for (input, forced) in self.inputs.iter_mut().zip(&self.forced) {
             if let Some(raw) = forced {

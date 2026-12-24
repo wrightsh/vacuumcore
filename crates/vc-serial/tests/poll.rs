@@ -541,3 +541,35 @@ fn nothing_allocates() {
     assert!(b.malformed > 0, "{b:?}");
     assert_eq!(violation_count(), before, "the port allocated");
 }
+
+/// An instrument with several reads goes silent: the others on the line are
+/// neither lost nor stale at any time.
+#[test]
+fn a_silent_instrument_does_not_starve_its_neighbours() {
+    let several = |address| {
+        let mut i = controller(address);
+        for (register, every) in [(0x2407, 1000), (0x2410, 5000)] {
+            i.reads.push(Read {
+                function: Function::HoldingRegisters,
+                register,
+                count: 1,
+                every: ms(every),
+            });
+        }
+        i
+    };
+    // Cut at every place in the round.
+    for cut in (0..40).map(|n| 400 + n * 3) {
+        let mut rig = Rig::new(vec![several(1), several(2)]);
+        rig.set(0, 800, RUN);
+        rig.set(1, 800, RUN);
+        rig.run(cut);
+        rig.slaves[0].powered = false;
+        for n in 0..300 {
+            rig.step();
+            assert_eq!(rig.link(1), Link::Answering, "cut {cut}, cycle {n}");
+            assert!(rig.fresh(1), "cut {cut}, stale at cycle {n}");
+        }
+        assert_eq!(rig.link(0), Link::Lost);
+    }
+}

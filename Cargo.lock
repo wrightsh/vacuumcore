@@ -2756,6 +2756,7 @@ dependencies = [
  "triple_buffer",
  "vc-bt",
  "vc-device",
+ "vc-serial",
 ]
 
 [[package]]
@@ -2879,6 +2880,7 @@ dependencies = [
  "vc-api",
  "vc-config",
  "vc-device",
+ "vc-serial",
 ]
 
 [[package]]

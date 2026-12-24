@@ -163,6 +163,18 @@ pub enum Body {
         cause: String,
         cycle: u64,
     },
+    /// An instrument on a serial port stopped answering, or answers again
+    /// (Goal 17).
+    Instrument {
+        /// `lost` or `back`.
+        event: &'static str,
+        instrument: String,
+        /// The port's slave.
+        port: String,
+        /// Its counters since the start.
+        status: vc_api::InstrumentStatus,
+        cycle: u64,
+    },
     /// The application closed.
     Shutdown,
     /// Entries that could not be kept.
@@ -519,6 +531,25 @@ impl Entry {
                 put("command", json!(command.map(CommandId::as_str)));
                 put("result", json!(result));
                 put("cause", json!(cause));
+                put("cycle", json!(cycle));
+            }
+            Body::Instrument {
+                event,
+                instrument,
+                port,
+                status,
+                cycle,
+            } => {
+                put("kind", json!("instrument"));
+                put("source", json!(self.source));
+                put("event", json!(event));
+                put("target", json!(instrument));
+                put("port", json!(port));
+                put("polls", json!(status.polls));
+                put("timeouts", json!(status.timeouts));
+                put("crc_errors", json!(status.crc_errors));
+                put("malformed", json!(status.malformed));
+                put("exceptions", json!(status.exceptions.iter().sum::<u32>()));
                 put("cycle", json!(cycle));
             }
             Body::Shutdown => {

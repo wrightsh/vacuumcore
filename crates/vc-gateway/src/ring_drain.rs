@@ -249,13 +249,7 @@ mod tests {
     use super::*;
 
     fn description() -> IoDescription {
-        IoDescription {
-            slaves: Vec::new(),
-            devices: Vec::new(),
-            systems: Vec::new(),
-            owners: Vec::new(),
-            signals: Vec::new(),
-        }
+        IoDescription::default()
     }
 
     /// Run cycle `cycle`, reporting `events` events and `lost` dropped.

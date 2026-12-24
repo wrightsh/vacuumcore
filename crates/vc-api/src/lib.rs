@@ -26,12 +26,13 @@ pub use device::{
 };
 pub use interlock::{ConditionState, InterlockStatus, Trip, ValuePlace};
 pub use io::{
-    Command, Direction, InterlockAction, IoDescription, SignalDescription, SignalId, SignalKind,
-    SlaveDescription, Snapshot,
+    Command, Direction, InstrumentDescription, InterlockAction, IoDescription, PortDescription,
+    SignalDescription, SignalId, SignalKind, SlaveDescription, Snapshot,
 };
 pub use outcome::{CommandResult, Discard, Outcome, OutcomeSink, RejectReason, Request};
 pub use reading::{Reading, Variable};
 pub use registry::{CommandId, CommandSpec, Level, id_of, spec, specs};
+pub use vc_serial::{Counters as PortCounters, InstrumentStatus, Link as InstrumentLink};
 
 /// How the cyclic task drives one output channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

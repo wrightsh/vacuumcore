@@ -8,7 +8,13 @@
 //!   the instrument was given, and again every `refresh`.
 //! - A write goes before the next read, but not twice in a row while a read
 //!   is due: a value that changes all the time cannot stop the reads.
-//! - Reads, and writes, go round the instruments in turn.
+//! - Reads, and writes, go round the instruments in turn, one read at a
+//!   time: an instrument that does not answer cannot hold the line until the
+//!   others are stale. Of its reads that are due, the one asked for longest
+//!   ago goes first.
+//! - A request with no good answer is sent once more, unless the one before
+//!   it to that instrument had none either. Then that instrument rests for
+//!   one timeout, which leaves the line to the others.
 //! - A lost instrument is tried once a second, without a retry, so that it
 //!   does not slow the others.
 
@@ -165,6 +171,8 @@ struct State {
     unanswered: Option<BusTime>,
     /// When it was last tried while lost.
     tried: Option<BusTime>,
+    /// It is not asked before this, after a request with no good answer.
+    rests: BusTime,
     status: InstrumentStatus,
 }
 
@@ -195,8 +203,8 @@ struct Poll {
 enum Phase {
     /// The line is free from this time on.
     Free(BusTime),
-    /// The terminal has not yet taken the request.
-    Sending(Poll),
+    /// The terminal has not yet taken the request it was given at this time.
+    Sending(Poll, BusTime),
     /// Waiting for the answer since this time.
     Waiting(Poll, BusTime),
     /// The answer was bad: what is left of it is thrown away until this
@@ -217,8 +225,8 @@ pub struct Master {
     length: usize,
     /// The instrument whose writes are looked at first.
     next_write: usize,
-    /// The instrument, and its read, that is looked at first.
-    next_read: (usize, usize),
+    /// The instrument whose reads are looked at first.
+    next_read: usize,
     /// The last request was an output's write: a read that is due is next.
     wrote: bool,
 }
@@ -285,6 +293,7 @@ impl Master {
                 stale: i.stale,
                 unanswered: None,
                 tried: None,
+                rests: BusTime(0),
                 status: InstrumentStatus::default(),
             })
             .collect();
@@ -295,7 +304,7 @@ impl Master {
             answer: [0; ANSWER],
             length: 0,
             next_write: 0,
-            next_read: (0, 0),
+            next_read: 0,
             wrote: false,
         })
     }
@@ -310,6 +319,7 @@ impl Master {
             i.start_again();
             i.unanswered = None;
             i.tried = None;
+            i.rests = BusTime(0);
             i.status.link = Link::Starting;
             for read in &mut i.reads {
                 read.asked = None;
@@ -325,7 +335,7 @@ impl Master {
         // An answer can come in the cycle in which the terminal is seen to
         // have taken the request, or before it.
         let poll = match self.phase {
-            Phase::Sending(poll) | Phase::Waiting(poll, _) => poll,
+            Phase::Sending(poll, _) | Phase::Waiting(poll, _) => poll,
             Phase::Draining(poll, until) => {
                 if now >= until {
                     self.phase = match poll {
@@ -339,12 +349,12 @@ impl Master {
             Phase::Free(_) | Phase::Again(_) => return,
         };
         match self.phase {
-            Phase::Sending(_) if accepted => self.phase = Phase::Waiting(poll, now),
+            Phase::Sending(..) if accepted => self.phase = Phase::Waiting(poll, now),
             // The terminal does not take the request: nobody on the line
             // can be heard, whoever it is for.
-            Phase::Sending(_) if now.since(poll.asked) >= self.timing.timeout => {
+            Phase::Sending(_, since) if now.since(since) >= self.timing.timeout => {
                 for i in &mut self.instruments {
-                    i.unanswered.get_or_insert(poll.asked);
+                    i.unanswered.get_or_insert(since);
                 }
             }
             Phase::Waiting(_, since) if bytes.is_none() => {
@@ -355,7 +365,7 @@ impl Master {
                     } else {
                         &mut status.malformed
                     });
-                    self.phase = match self.failed(poll) {
+                    self.phase = match self.failed(now, poll) {
                         Some(poll) => Phase::Again(poll),
                         None => Phase::Free(now),
                     };
@@ -388,7 +398,7 @@ impl Master {
                 } else {
                     &mut instrument.status.malformed
                 });
-                let again = self.failed(poll);
+                let again = self.failed(now, poll);
                 let until = BusTime(now.0.saturating_add(self.timing.timeout.0));
                 self.phase = Phase::Draining(again, until);
                 return;
@@ -408,7 +418,7 @@ impl Master {
         let instrument = &mut self.instruments[poll.instrument];
         count(&mut instrument.status.polls);
         self.length = 0;
-        self.phase = Phase::Sending(poll);
+        self.phase = Phase::Sending(poll, now);
         Some(poll.request.encode(instrument.address))
     }
 
@@ -447,12 +457,13 @@ impl Master {
     }
 
     /// The poll had no good answer. Returns it if it is to be sent again.
-    fn failed(&mut self, poll: Poll) -> Option<Poll> {
+    fn failed(&mut self, now: BusTime, poll: Poll) -> Option<Poll> {
         let i = &mut self.instruments[poll.instrument];
         i.unanswered.get_or_insert(poll.asked);
         if !poll.last && i.status.link != Link::Lost {
             return Some(poll);
         }
+        i.rests = BusTime(now.0.saturating_add(self.timing.timeout.0));
         if self.next_write == poll.instrument {
             self.next_write = (poll.instrument + 1) % self.instruments.len();
         }
@@ -481,8 +492,7 @@ impl Master {
         };
         let count = self.instruments.len();
         let i = &mut self.instruments[instrument];
-        let lost = i.status.link == Link::Lost;
-        if lost {
+        if i.status.link == Link::Lost {
             i.tried = Some(now);
         }
         self.wrote = matches!(job, Job::Output { .. });
@@ -501,11 +511,7 @@ impl Master {
                 Request::Write { register, value }
             }
             Job::Read(n) => {
-                self.next_read = if n + 1 < i.reads.len() {
-                    (instrument, n + 1)
-                } else {
-                    ((instrument + 1) % count, 0)
-                };
+                self.next_read = (instrument + 1) % count;
                 i.reads[n].asked = Some(now);
                 let Read {
                     function,
@@ -525,7 +531,7 @@ impl Master {
             job,
             request,
             asked: now,
-            last: lost,
+            last: i.unanswered.is_some(),
         })
     }
 
@@ -543,19 +549,16 @@ impl Master {
 
     fn next_read(&self, now: BusTime) -> Option<(usize, Job)> {
         let count = self.instruments.len();
-        let (first, from) = self.next_read;
-        // The first instrument is looked at twice: from its turn on, and at
-        // the end for the reads before it.
-        (0..=count).find_map(|k| {
-            let n = (first + k) % count.max(1);
-            let i = self.instruments.get(n)?;
+        (0..count).find_map(|k| {
+            let n = (self.next_read + k) % count;
+            let i = &self.instruments[n];
             if !i.may_try(now) || i.setup_done < i.setup.len() {
                 return None;
             }
-            let from = if k == 0 { from } else { 0 };
             let due = |r: &ReadState| r.asked.is_none_or(|at| now.since(at) >= r.read.every);
-            (from..i.reads.len())
-                .find(|r| i.status.link == Link::Lost || due(&i.reads[*r]))
+            (0..i.reads.len())
+                .filter(|r| i.status.link == Link::Lost || due(&i.reads[*r]))
+                .min_by_key(|r| i.reads[*r].asked)
                 .map(|r| (n, Job::Read(r)))
         })
     }
@@ -563,7 +566,10 @@ impl Master {
 
 impl State {
     fn may_try(&self, now: BusTime) -> bool {
-        self.status.link != Link::Lost || self.tried.is_none_or(|at| now.since(at) >= LOST_RETRY)
+        if self.status.link != Link::Lost {
+            return now >= self.rests;
+        }
+        self.tried.is_none_or(|at| now.since(at) >= LOST_RETRY)
     }
 
     /// The instrument has to be told everything again.

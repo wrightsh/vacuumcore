@@ -20,7 +20,7 @@ use std::mem::MaybeUninit;
 use std::ptr::NonNull;
 
 use vc_api::SlaveState;
-use vc_config::{Direction, ParamType, Sdo, TerminalType};
+use vc_config::{Direction, ParamDef, ParamType, Sdo, TerminalType};
 use vc_igh_sys as ec;
 
 use crate::check::SlaveIdentity;
@@ -132,6 +132,45 @@ impl Master {
         let count = u16::try_from(count)
             .map_err(|_| Error::Layout(format!("{count} slaves is more than EtherCAT allows")))?;
         (0..count).map(|position| self.slave(position)).collect()
+    }
+
+    /// Read an object of the slave at `position` by CoE. Blocks until the
+    /// slave has answered: at startup only.
+    pub fn upload(&self, position: u16, def: &ParamDef) -> Result<u32, Error> {
+        let what = || {
+            format!(
+                "reading {:#06x}:{:02x} of the slave at position {position}",
+                def.index, def.subindex
+            )
+        };
+        let expected = match def.ty {
+            ParamType::U8 => 1,
+            ParamType::U16 => 2,
+            ParamType::U32 => 4,
+        };
+        let (mut data, mut size, mut abort) = ([0u8; 4], 0usize, 0u32);
+        // SAFETY: valid master; every pointer is to a live local, and the
+        // buffer's size is passed with it.
+        let code = unsafe {
+            ec::ecrt_master_sdo_upload(
+                self.raw.as_ptr(),
+                position,
+                def.index,
+                def.subindex,
+                data.as_mut_ptr(),
+                data.len(),
+                &raw mut size,
+                &raw mut abort,
+            )
+        };
+        check(what, code)?;
+        if size != expected {
+            return Err(Error::Layout(format!(
+                "{}: {size} bytes came, not {expected}",
+                what()
+            )));
+        }
+        Ok(u32::from_le_bytes(data))
     }
 
     pub fn create_domain(&mut self) -> Result<DomainId, Error> {

@@ -34,9 +34,9 @@ pub use behaviors::{
     ShapeParamDef, parse_behavior_file, resolve_behaviors,
 };
 pub use bus::{
-    InstrumentRef, ResolvedBus, ResolvedSignal, ResolvedSlave, Sdo, SimActuator, SimChamber,
-    SimForeline, SimGas, SimInput, SimLine, SimLinearGauge, SimLink, SimLogGauge, SimThrottle,
-    SimTurbo, resolve,
+    InstrumentRef, ResolvedBus, ResolvedSignal, ResolvedSlave, SIM_CONTROLLER, Sdo, SimActuator,
+    SimChamber, SimForeline, SimGas, SimHeater, SimInput, SimLine, SimLinearGauge, SimLink,
+    SimLogGauge, SimThrottle, SimTurbo, resolve,
 };
 pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, PortDef, RawType, SignalDef,

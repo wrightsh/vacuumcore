@@ -50,6 +50,11 @@ pub const COMMON_USAGE: &str = "\
                         that enters) or passing_sccm (gas that enters
                         whatever the MFC and valve do), e.g.
                         ai_mfc.ar_flow:delivers_pct=95; may repeat
+  --sim-instrument <name>:<fault>
+                        simulator only: a serial instrument's fault: silent,
+                        bad_crc, input_error, exception=<code>, or
+                        late_ms=<ms>, e.g. tc_chuck:silent; may repeat, the
+                        last one for an instrument counts
   --rt                  run the cyclic thread real-time: SCHED_FIFO, pinned
                         to one CPU, memory locked (target machine only)
   --rt-cpu <n>          CPU for --rt (default 3, the isolated core)
@@ -93,6 +98,8 @@ pub struct CommonArgs {
     pub sim_force: Vec<(String, i32)>,
     /// (MFC readback signal, fault) pairs for the simulator (Goal 13).
     pub sim_gas: Vec<(String, vc_io::GasFault)>,
+    /// (instrument, fault) pairs for the simulator (Goal 17).
+    pub sim_instrument: Vec<(String, vc_io::InstrumentFault)>,
     pub rt: bool,
     pub rt_cpu: usize,
     pub rt_priority: u8,
@@ -129,6 +136,7 @@ impl CommonArgs {
             loopback: true,
             sim_force: Vec::new(),
             sim_gas: Vec::new(),
+            sim_instrument: Vec::new(),
             rt: false,
             rt_cpu: 3,
             rt_priority: vc_rt::RtConfig::TARGET_PRIORITY,
@@ -204,6 +212,29 @@ impl CommonArgs {
                     };
                     parsed.sim_gas.push((signal.to_owned(), fault));
                 }
+                "--sim-instrument" => {
+                    let v = value()?;
+                    let Some((name, fault)) = v.split_once(':') else {
+                        bail!("--sim-instrument expects <name>:<fault>, got `{v}`\n\n{usage}");
+                    };
+                    let (fault, number) = match fault.split_once('=') {
+                        Some((fault, number)) => (fault, Some(number)),
+                        None => (fault, None),
+                    };
+                    let mut set = vc_io::InstrumentFault::default();
+                    let wrong = || format!("--sim-instrument {v}: not a fault\n\n{usage}");
+                    match (fault, number) {
+                        ("silent", None) => set.silent = true,
+                        ("bad_crc", None) => set.bad_crc = true,
+                        ("input_error", None) => set.input_error = true,
+                        ("exception", Some(n)) => {
+                            set.exception = Some(n.parse().with_context(wrong)?);
+                        }
+                        ("late_ms", Some(n)) => set.late_ms = n.parse().with_context(wrong)?,
+                        _ => bail!(wrong()),
+                    }
+                    parsed.sim_instrument.push((name.to_owned(), set));
+                }
                 "--rt" => parsed.rt = true,
                 "--rt-cpu" => {
                     let v = value()?;
@@ -257,6 +288,28 @@ mod tests {
         assert_eq!((a.config, a.devices), (None, None));
         assert!(a.catalogs.is_empty() && a.sim_force.is_empty() && a.extra.is_empty());
         assert_eq!((a.rt, a.rt_cpu, a.rt_priority), (false, 3, 80));
+    }
+
+    #[test]
+    fn faults_of_simulated_instruments() {
+        let a = parse(&[
+            "--sim-instrument",
+            "tc_chuck:silent",
+            "--sim-instrument",
+            "tc_lid:exception=4",
+        ])
+        .unwrap();
+        let none = vc_io::InstrumentFault::default();
+        let silent = vc_io::InstrumentFault {
+            silent: true,
+            ..none
+        };
+        let refuses = vc_io::InstrumentFault {
+            exception: Some(4),
+            ..none
+        };
+        let expected = [("tc_chuck", silent), ("tc_lid", refuses)];
+        assert_eq!(a.sim_instrument, expected.map(|(n, f)| (n.to_owned(), f)));
     }
 
     #[test]
@@ -356,6 +409,9 @@ mod tests {
             &["--sim-force", "nope"],
             &["--sim-force", "a=b"],
             &["--sim-gas", "ai_mfc.ar_flow"],
+            &["--sim-instrument", "tc_chuck"],
+            &["--sim-instrument", "tc_chuck:asleep"],
+            &["--sim-instrument", "tc_chuck:late_ms"],
             &["--sim-gas", "ai_mfc.ar_flow:delivers_pct"],
             &["--sim-gas", "ai_mfc.ar_flow:delivers_pct=x"],
             &["--sim-gas", "ai_mfc.ar_flow:delivers_pct=-1"],

@@ -1,6 +1,6 @@
 # Goal 17 — Serial instruments
 
-Status: current; steps 17.1 to 17.6 done (D176 to D180, 2026-12-24). The user
+Status: current; steps 17.1 to 17.7 done (D176 to D180, 2026-12-24). The user
 answered the first round of questions on 2026-12-23: a heater is two
 devices, a contactor and a controller; a chiller keeps running; a
 chiller is a kind of its own, in a later goal; this goal only keeps
@@ -37,8 +37,9 @@ As of 2026-12-24.
   0x4074 0 3 --type uint16`.
 - **The E5CC is not on hand** for a couple of days. Nothing about it
   has been checked at the bench.
-- **Next:** 17.7, which needs no instrument. The terminal works
-  under IgH (17.2), so pathway C is not needed.
+- **Next:** 17.8, which needs the E5CC; 17.9 (the kind) can go before it
+  on the simulator. The terminal works under IgH (17.2), so pathway C is
+  not needed. The port's code has not yet run against the real terminal.
 - **Not verified, and written here as if likely:** the E5CC's
   defaults, and that it has no host timeout; the time of a
   poll (about 100 ms is an estimate); the EL2624 relay's rating against
@@ -511,7 +512,9 @@ few dozen lines.
   output writes in a row hold off a read that is due: a setpoint that
   changes every cycle would otherwise stop the reads, and the
   temperature would go stale. Reads go
-  round the instruments in turn. An instrument that has not answered
+  round the instruments in turn, one read at a time. An instrument with
+  no good answer rests for one timeout, so that the others are not
+  starved. One that has not answered
   for the stale limit is lost, and is then tried once a second, not
   every round, so that it does not slow the others.
 - **Counters,** per instrument, in the snapshot: polls, timeouts, CRC
@@ -905,10 +908,46 @@ Not built in this goal. What is decided here so that it fits later:
   cannot be bound to a device or played by a simulator model. Until 17.7
   the applications refuse to run a bus with a port: nothing would poll
   it, and its registers would read 0 and look valid.
-- [ ] **17.7 Ports in the task and the simulator:** the two port
+- [x] **17.7 Ports in the task and the simulator:** the two port
   steps, stale signals, the snapshot, the events; the simulated port,
   instrument, and heater.
   *Check:* the task tests on the simulator.
+  *Done 2026-12-24:* `vc_io::Ports`, stepped by the cyclic task after the
+  inputs are read and before the outputs are written; the simulated
+  terminal, line, and E5CC (`sim_port.rs`), with `[[sim.heater]]`; the
+  events, logged as `instrument` with `lost` or `back`; the check of the
+  stored settings (D179), which asks a terminal for up to 5 s, since one
+  just let go by another program refuses at first. `--sim-instrument`
+  plays the faults from the command line. The applications run a bus with
+  a port. What was found and settled:
+
+  - Two faults in 17.5's master, found by the task tests with two E5CCs on
+    a port and one of them silent. A retry was taken for a request that
+    the terminal had refused, which made every instrument on the port
+    lost for a moment. And an instrument kept the line for all of its
+    reads, so a silent one with three made its neighbour stale. Now the
+    turn passes with each read, and an instrument with no good answer
+    rests for one timeout.
+  - The port's outputs are refused to everyone else (`owned by a serial
+    port`), and the raw panel shows them read-only.
+  - When the program ends, stop is not sent: the 3 shutdown cycles are
+    30 ms, and a write takes about 100 ms. The contactor drops, as D177
+    wants. An E5CC left in RUN is told to stop at the next start.
+  - An instrument type other than the E5CC is simulated as registers that
+    keep what is written.
+  - **Cost** of the two port steps, with
+    `cargo run --release -p vc-io --example port_cost`, on the isolated
+    core, without real-time priority, against the simulator:
+
+    | Ports × E5CCs | One cycle after another, median | Every 10 ms, median | 99 % | Longest |
+    |---|---|---|---|---|
+    | 1 × 1 | 0.16 µs | 12 µs | 54 µs | 75 µs |
+    | 4 × 4 | 1.6 µs | 82 µs | 170 µs | 209 µs |
+
+    Nearly all of it is the cold caches of a core that has slept. One port
+    takes less than 1 % of a 10 ms cycle.
+  - Not checked: the port's code and the settings check on the real
+    terminal.
 - [ ] **17.8 The E5CC's file, on the bench:** the status bits and the
   decimal point from the manual and the bench; the heater's wiring
   and its thermal cut-out, before power; PV read, SP written, RUN and

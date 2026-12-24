@@ -27,7 +27,7 @@ mod backend;
 #[allow(unsafe_code, reason = "FFI boundary to libethercat (decision D18)")]
 mod master;
 
-pub use check::{SlaveIdentity, check_bus, starter_file};
+pub use check::{SlaveIdentity, check_bus, check_ports, starter_file};
 pub use error::Error;
 pub use state::{MasterState, WcState, bus_state};
 

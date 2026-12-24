@@ -267,6 +267,23 @@ pub struct SimInput {
     pub raw: i32,
 }
 
+/// The instrument type whose temperature control the simulator plays. Any
+/// other is simulated as registers that keep what is written to them.
+pub const SIM_CONTROLLER: &str = "E5CC";
+
+/// Simulator only: what a simulated temperature controller heats (Goal 17).
+/// With none, its temperature stays at 22 °C.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimHeater {
+    pub instrument: InstrumentRef,
+    /// The output that gives the heater its power: a contactor's.
+    pub enable: usize,
+    pub ambient_c: f32,
+    /// Where it settles at full power.
+    pub max_c: f32,
+    pub time_constant_s: f32,
+}
+
 /// A bus file checked against a catalogue.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedBus {
@@ -286,6 +303,7 @@ pub struct ResolvedBus {
     pub sim_rf: Vec<SimRf>,
     pub sim_chambers: Vec<SimChamber>,
     pub sim_inputs: Vec<SimInput>,
+    pub sim_heaters: Vec<SimHeater>,
 }
 
 impl ResolvedBus {
@@ -388,6 +406,18 @@ struct RawSim {
     chamber: Vec<RawChamber>,
     #[serde(default)]
     input: Vec<RawSimInput>,
+    #[serde(default)]
+    heater: Vec<RawHeater>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawHeater {
+    instrument: String,
+    enable: String,
+    ambient_c: f32,
+    max_c: f32,
+    time_constant_s: f32,
 }
 
 #[derive(Deserialize)]
@@ -576,6 +606,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         sim_rf: Vec::new(),
         sim_chambers: Vec::new(),
         sim_inputs: Vec::new(),
+        sim_heaters: Vec::new(),
     };
 
     for (n, s) in raw.slave.into_iter().enumerate() {
@@ -921,6 +952,11 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         bus.sim_inputs.push(SimInput { signal, raw: i.raw });
     }
 
+    for h in raw.sim.heater {
+        let heater = resolve_heater(&bus, h)?;
+        bus.sim_heaters.push(heater);
+    }
+
     // What the port and its instruments fill in, no model may.
     let taken = (0..bus.signals.len()).find(|n| {
         let port = bus.signals[*n].instrument.is_some() || bus.port_of(*n).is_some();
@@ -935,6 +971,54 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
     }
 
     Ok(bus)
+}
+
+/// One `[[sim.heater]]`, checked against the bus as resolved so far.
+fn resolve_heater(bus: &ResolvedBus, h: RawHeater) -> Result<SimHeater, String> {
+    let at = format!("sim heater on `{}`", h.instrument);
+    let (instrument, found) = bus
+        .ports
+        .iter()
+        .enumerate()
+        .flat_map(|(port, p)| {
+            let place = move |instrument| InstrumentRef { port, instrument };
+            let all = p.instruments.iter().enumerate();
+            all.map(move |(n, i)| (place(n), i))
+        })
+        .find(|(_, i)| i.name == h.instrument)
+        .ok_or_else(|| format!("{at}: there is no such instrument"))?;
+    if found.ty.name != SIM_CONTROLLER {
+        return Err(format!(
+            "{at}: the simulator has no temperature control for {}, only for {SIM_CONTROLLER}",
+            found.ty.name
+        ));
+    }
+    if bus.sim_heaters.iter().any(|o| o.instrument == instrument) {
+        return Err(format!("{at}: the instrument has a heater already"));
+    }
+    let enable = bus
+        .signal(&h.enable)
+        .ok_or_else(|| format!("{at}: `enable`: there is no signal `{}`", h.enable))?;
+    let signal = &bus.signals[enable];
+    if signal.direction != Direction::Output || signal.kind() != SignalKind::Digital {
+        return Err(format!(
+            "{at}: `enable`: `{}` must be a digital output",
+            h.enable
+        ));
+    }
+    if !h.ambient_c.is_finite() || !h.max_c.is_finite() || h.max_c <= h.ambient_c {
+        return Err(format!("{at}: `max_c` must be more than `ambient_c`"));
+    }
+    if !h.time_constant_s.is_finite() || h.time_constant_s <= 0.0 {
+        return Err(format!("{at}: `time_constant_s` must be more than 0"));
+    }
+    Ok(SimHeater {
+        instrument,
+        enable,
+        ambient_c: h.ambient_c,
+        max_c: h.max_c,
+        time_constant_s: h.time_constant_s,
+    })
 }
 
 /// One `[[sim.chamber]]`, checked against the bus as resolved so far.

@@ -1,0 +1,194 @@
+//! The serial ports of a bus, between its backend and the process image
+//! (Goal 17, D176): the handshake's signals on one side, the instruments'
+//! registers as signals on the other.
+
+use vc_api::{InstrumentLink, InstrumentStatus, PortCounters};
+use vc_config::{InputLink, OutputLink, ResolvedBus, ResolvedPort};
+use vc_device::BusTime;
+use vc_serial::{CHUNK, Port};
+
+/// An instrument that has stopped answering, or answers again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InstrumentChange {
+    /// Its place in [`ResolvedBus::instruments`].
+    pub instrument: usize,
+    pub lost: bool,
+    pub status: InstrumentStatus,
+}
+
+#[derive(Debug)]
+struct Registers {
+    inputs: Box<[InputLink]>,
+    outputs: Box<[OutputLink]>,
+    /// For each read, the signal that is on while it is stale.
+    stale: Box<[usize]>,
+    /// It was reported lost, and not yet back.
+    lost: bool,
+}
+
+#[derive(Debug)]
+struct PortSignals {
+    /// `None` only for a list of instruments that cannot be polled, which
+    /// [`vc_config::resolve`] refuses: every read is then stale.
+    port: Option<Port>,
+    control: usize,
+    status: usize,
+    output: [usize; CHUNK],
+    input: [usize; CHUNK],
+    instruments: Box<[Registers]>,
+}
+
+/// Every serial port of a bus. In each cycle the task calls
+/// [`receive`](Self::receive) after the inputs are read into the image and
+/// [`send`](Self::send) before the outputs are taken from it. Neither
+/// allocates or waits, and each does a bounded amount for each port: at most
+/// [`CHUNK`] bytes each way and one step of one request.
+#[derive(Debug)]
+pub struct Ports {
+    ports: Box<[PortSignals]>,
+}
+
+impl Ports {
+    pub fn new(bus: &ResolvedBus) -> Self {
+        Self {
+            ports: bus.ports.iter().map(PortSignals::new).collect(),
+        }
+    }
+
+    /// Start every port again after a lost bus. What was read is stale, and
+    /// every instrument gets its set-up and its outputs again.
+    pub fn reset(&mut self) {
+        for port in self.ports.iter_mut().filter_map(|p| p.port.as_mut()) {
+            port.reset();
+        }
+    }
+
+    /// Take what the terminals received, and write every input register's
+    /// slot of `image`, with those that say it is stale. `exchanging` is
+    /// that process data came back complete in this cycle; without it the
+    /// ports stand still and only the staleness goes on.
+    pub fn receive(
+        &mut self,
+        now: BusTime,
+        exchanging: bool,
+        image: &mut [i32],
+        mut change: impl FnMut(InstrumentChange),
+    ) {
+        let mut first = 0;
+        for p in &mut self.ports {
+            let word = |slot: usize| image.get(slot).copied().unwrap_or(0);
+            if exchanging && let Some(port) = &mut p.port {
+                // A slot holds its signal's own width.
+                let input = p.input.map(|slot| word(slot) as u8);
+                port.receive(now, word(p.status) as u16, &input);
+            }
+            for (n, registers) in p.instruments.iter_mut().enumerate() {
+                registers.read(now, n, p.port.as_ref(), image);
+                let status = p.port.as_ref().map(|port| port.master.status(n));
+                let Some(status) = status else { continue };
+                let lost = match status.link {
+                    InstrumentLink::Lost => true,
+                    InstrumentLink::Answering => false,
+                    InstrumentLink::Starting => registers.lost,
+                };
+                if lost != registers.lost {
+                    registers.lost = lost;
+                    change(InstrumentChange {
+                        instrument: first + n,
+                        lost,
+                        status,
+                    });
+                }
+            }
+            first += p.instruments.len();
+        }
+    }
+
+    /// Give the instruments the output registers' slots of `image`, and
+    /// write the terminals' outputs into it.
+    pub fn send(&mut self, now: BusTime, exchanging: bool, image: &mut [i32]) {
+        for p in &mut self.ports {
+            let Some(port) = &mut p.port else { continue };
+            for (n, registers) in p.instruments.iter().enumerate() {
+                for (k, output) in registers.outputs.iter().enumerate() {
+                    if let Some(slot) = image.get(output.signal) {
+                        port.master.set_output(n, k, output.word(*slot));
+                    }
+                }
+            }
+            if exchanging {
+                port.send(now);
+            }
+            let mut put = |slot: usize, value: i32| {
+                if let Some(slot) = image.get_mut(slot) {
+                    *slot = value;
+                }
+            };
+            put(p.control, port.handshake().control().into());
+            for (slot, byte) in p.output.iter().zip(port.handshake().data()) {
+                put(*slot, (*byte).into());
+            }
+        }
+    }
+
+    /// The counters of each port and the state of each instrument, for a
+    /// snapshot.
+    pub fn fill(&self, ports: &mut [PortCounters], instruments: &mut [InstrumentStatus]) {
+        for (out, p) in ports.iter_mut().zip(&self.ports) {
+            if let Some(port) = &p.port {
+                *out = port.handshake().counters();
+            }
+        }
+        let all = self.ports.iter().flat_map(|p| {
+            let statuses = (0..p.instruments.len()).map(|n| p.port.as_ref().map(|q| (q, n)));
+            statuses.map(|q| q.map_or_else(Default::default, |(q, n)| q.master.status(n)))
+        });
+        for (out, status) in instruments.iter_mut().zip(all) {
+            *out = status;
+        }
+    }
+}
+
+impl PortSignals {
+    fn new(port: &ResolvedPort) -> Self {
+        // A slot past the end of the image reads 0 and is not written.
+        let slots = |signals: &[usize]| {
+            std::array::from_fn(|n| signals.get(n).copied().unwrap_or(usize::MAX))
+        };
+        Self {
+            port: port.master().ok().map(Port::new),
+            control: port.control,
+            status: port.status,
+            output: slots(&port.output),
+            input: slots(&port.input),
+            instruments: port
+                .instruments
+                .iter()
+                .map(|i| Registers {
+                    inputs: i.inputs.clone().into(),
+                    outputs: i.outputs.clone().into(),
+                    stale: i.stale.clone().into(),
+                    lost: false,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Registers {
+    /// The slots of instrument `n` of `port`.
+    fn read(&self, now: BusTime, n: usize, port: Option<&Port>, image: &mut [i32]) {
+        for (read, signal) in self.stale.iter().enumerate() {
+            let fresh = port.is_some_and(|p| p.master.is_fresh(now, n, read));
+            if let Some(slot) = image.get_mut(*signal) {
+                *slot = i32::from(!fresh);
+            }
+        }
+        for input in &self.inputs {
+            let values = port.map_or(&[][..], |p| p.master.values(n, input.read));
+            if let Some(slot) = image.get_mut(input.signal) {
+                *slot = input.slot(values);
+            }
+        }
+    }
+}

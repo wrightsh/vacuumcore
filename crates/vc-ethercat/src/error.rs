@@ -25,6 +25,18 @@ pub enum Error {
     )]
     BusMismatch { differences: usize, table: String },
 
+    #[error(
+        "serial port `{port}` (position {position}): {problems}. VacuumCore does not \
+         write these settings; with the program stopped, set the terminal once:\n{commands}\n\
+         or correct the bus file"
+    )]
+    PortSettings {
+        port: String,
+        position: u16,
+        problems: String,
+        commands: String,
+    },
+
     #[error("{call} failed: {}", std::io::Error::from_raw_os_error(-code))]
     Call { call: String, code: i32 },
 
