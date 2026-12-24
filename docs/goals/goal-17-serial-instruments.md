@@ -1,6 +1,6 @@
 # Goal 17 — Serial instruments
 
-Status: current; steps 17.1 to 17.4 done (D176 to D180, 2026-12-24). The user
+Status: current; steps 17.1 to 17.5 done (D176 to D180, 2026-12-24). The user
 answered the first round of questions on 2026-12-23: a heater is two
 devices, a contactor and a controller; a chiller keeps running; a
 chiller is a kind of its own, in a later goal; this goal only keeps
@@ -37,7 +37,7 @@ As of 2026-12-24.
   0x4074 0 3 --type uint16`.
 - **The E5CC is not on hand** for a couple of days. Nothing about it
   has been checked at the bench.
-- **Next:** 17.5 to 17.7, which need no instrument. The terminal works
+- **Next:** 17.6 and 17.7, which need no instrument. The terminal works
   under IgH (17.2), so pathway C is not needed.
 - **Not verified, and written here as if likely:** the E5CC's status bits, its decimal
   point, its defaults, and that it has no host timeout; the time of a
@@ -494,7 +494,10 @@ few dozen lines.
 - **Timeouts and retries.** `timeout_ms` (200 by default) from the
   send being accepted; one retry; then the next poll. `gap_ms` (5 by
   default) after an answer before the next request.
-- **Order.** A pending write goes before the next read. Reads go
+- **Order.** A pending write goes before the next read, but no two
+  output writes in a row hold off a read that is due: a setpoint that
+  changes every cycle would otherwise stop the reads, and the
+  temperature would go stale. Reads go
   round the instruments in turn. An instrument that has not answered
   for the stale limit is lost, and is then tried once a second, not
   every round, so that it does not slow the others.
@@ -819,7 +822,7 @@ Not built in this goal. What is decided here so that it fits later:
   terminal, each toggle and Init; CRC-16 against the standard's
   examples; a read, a write, an exception, a short answer, a bad CRC,
   a timeout and its retry; a write before a read; the round with one
-  instrument lost; a request longer than 22 bytes refused when the
+  instrument lost; a read whose answer would not fit refused when the
   poll list is built; `no_alloc`.
 - `vc-config`: the EL6021's file; an instrument file and each
   refusal; a bus file with a port and instruments, each refusal with
@@ -898,9 +901,29 @@ Not built in this goal. What is decided here so that it fits later:
   of the handshake has no answer for 1 s. Tested against a scripted
   terminal that answers after 1 and after 4 cycles; not yet run against
   the real one, which comes with 17.7.
-- [ ] **17.5 `vc-serial`, Modbus RTU:** frames, the transaction, the
+- [x] **17.5 `vc-serial`, Modbus RTU:** frames, the transaction, the
   poll list, counters.
   *Check:* its tests, `no_alloc` included.
+  *Done 2026-12-24:* `rtu` (messages), `Master` (the poll list), and
+  `Port` (the handshake and the master, stepped twice a cycle). Tested
+  against scripted instruments behind the scripted terminal; not yet in
+  the cyclic task or on the bench. What was settled in writing it:
+
+  - Every request is 8 bytes: reads (functions 1 to 4) and write single
+    register. No instrument of this goal needs a write of several. A read
+    is at most 29 registers, so that an answer is at most 64 bytes.
+  - The timeout runs again from each piece of an answer, so a long answer
+    at a low baud rate is not cut off. After a bad answer the line is
+    left for one timeout before the retry, and what comes is thrown away.
+  - Reads and output writes take turns when both are due (see "The
+    port"). Within an instrument the outputs take turns too, so a ramp of
+    the setpoint does not hold off a stop: under half a second in the
+    test.
+  - A refused output write makes the instrument's set-up be sent again:
+    it may have been power-cycled too briefly to be lost.
+  - When the terminal itself takes no request, every instrument on the
+    port becomes lost.
+  - `at_start = "adopt"` is left to 17.13, whose test it is.
 - [ ] **17.6 Instrument files and the bus file:** parse, check,
   resolve to signals.
 - [ ] **17.7 Ports in the task and the simulator:** the two port
@@ -910,7 +933,11 @@ Not built in this goal. What is decided here so that it fits later:
 - [ ] **17.8 The E5CC's file, on the bench:** the status bits and the
   decimal point from the manual and the bench; the heater's wiring
   and its thermal cut-out, before power; PV read, SP written, RUN and
-  STOP, the set-up writes after a power cycle.
+  STOP, the set-up writes after a power cycle. Also whether an E5CC
+  that loses power for less than the stale limit comes back in backup
+  write mode with communications writing still on: nothing would then be
+  refused, RAM mode would not be sent again, and every refresh would
+  write its non-volatile memory. If so, RAM mode is refreshed as well.
   *Check:* from the raw panel, with no device yet.
 - [ ] **17.9 The kind: state machine, device file, simulator.** The
   add-device skill, as far as the cyclic task.
