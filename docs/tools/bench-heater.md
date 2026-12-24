@@ -19,29 +19,27 @@ hardwired interlocks and safety relays.
 
 | Device | Kind | Interlocks |
 | --- | --- | --- |
-| [`k_heater`](#k_heater) | [Two-position device](../devices/two_position.md) |  |
+| [`k_heater`](#k_heater) | [Contactor](../devices/contactor.md) |  |
 | [`tc_heater`](#tc_heater) | [Temperature controller](../devices/temperature_controller.md) | 1 |
 
 ### `k_heater`
 
-[Two-position device](../devices/two_position.md).
+[Contactor](../devices/contactor.md).
 
 | Signal | Is a | On the bus | Terminal | Scale |
 | --- | --- | --- | --- | --- |
 | `output` | digital output | `do.ch6` | EL2008 at position 1, `ch6` |  |
-| `actuated_input` | digital input | not wired |  |  |
-| `rest_input` | digital input | not wired |  |  |
+| `contact_input` | digital input | not wired |  |  |
 
 | Setting | Value |
 | --- | --- |
-| `actuated_travel_ms` | 100 |
-| `rest_travel_ms` | 100 |
+| `switch_ms` | 100 |
 | `input_filter_ms` | 50 (default) |
-| `on_fault` | `"off"` |
+| `on_fault` | `"off"` (default) |
 
 Named by the interlocks of:
 
-- [`tc_heater`](#tc_heater), interlock 1: [`k_heater`](#k_heater) is `actuated`
+- [`tc_heater`](#tc_heater), interlock 1: [`k_heater`](#k_heater) is `on`
 
 ### `tc_heater`
 
@@ -72,4 +70,4 @@ Its interlocks. All that one requires must hold, or it blocks.
 
 |  | Blocks | Requires | Reason shown | When lost | Can be overridden |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `temp.set` | [`k_heater`](#k_heater) is `actuated` | the heater's contactor must be closed | sends `temp.off` | yes |
+| 1 | `temp.set` | [`k_heater`](#k_heater) is `on` | the heater's contactor must be on | sends `temp.off` | yes |

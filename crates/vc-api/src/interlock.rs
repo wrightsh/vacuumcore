@@ -7,8 +7,8 @@
 //! three (the add-device skill says how).
 
 use vc_device::{
-    GaugeState, GaugeStatus, MfcState, RfState, TemperatureState, ThrottleValveState, TurboState,
-    TwoPositionState, ValveState,
+    ContactorState, GaugeState, GaugeStatus, MfcState, RfState, TemperatureState,
+    ThrottleValveState, TurboState, TwoPositionState, ValveState,
 };
 
 use crate::{DeviceCommand, DeviceKind, DeviceStatus};
@@ -62,6 +62,9 @@ impl Trip {
             (C::TempOff, DeviceStatus::TemperatureController(s)) => {
                 s.state == TemperatureState::Off
             }
+            (C::SwitchOff, DeviceStatus::Contactor(s)) => {
+                matches!(s.state, ContactorState::Off | ContactorState::SwitchingOff)
+            }
             _ => false,
         }
     }
@@ -110,10 +113,10 @@ pub enum ConditionState {
     Stopped,
     /// Turbo pump.
     AtSpeed,
-    /// RF generator; temperature controller, which is told to stop and may
-    /// still be hot.
+    /// RF generator; contactor; temperature controller, which is told to
+    /// stop and may still be hot.
     Off,
-    /// RF generator.
+    /// RF generator; contactor.
     On,
     /// Temperature controller at its set point.
     AtTemperature,
@@ -175,6 +178,8 @@ impl ConditionState {
                 s.state == ThrottleValveState::Controlling
             }
             (S::Off, DeviceStatus::TemperatureController(s)) => s.state == TemperatureState::Off,
+            (S::Off, DeviceStatus::Contactor(s)) => s.state == ContactorState::Off,
+            (S::On, DeviceStatus::Contactor(s)) => s.state == ContactorState::On,
             (S::AtTemperature, DeviceStatus::TemperatureController(s)) => {
                 s.state == TemperatureState::AtTemperature
             }
@@ -242,6 +247,8 @@ impl DeviceKind {
             // Two-way, and a set point moves it too (D124).
             DeviceKind::ThrottleValve => matches!(command, C::Open | C::Close | C::SetPressure(_)),
             DeviceKind::TemperatureController => matches!(command, C::SetTemperature(_)),
+            // Off cuts the power, so nothing keeps it from that (D182).
+            DeviceKind::Contactor => matches!(command, C::SwitchOn),
             DeviceKind::Gauge => false,
         }
     }
@@ -266,6 +273,7 @@ impl DeviceKind {
         const TURBO: [Trip; 1] = [trip(C::Stop, C::Start)];
         const RF: [Trip; 1] = [trip(C::RfOff, C::RfOn)];
         const TEMPERATURE: [Trip; 1] = [trip(C::TempOff, C::SetTemperature(0.0))];
+        const CONTACTOR: [Trip; 1] = [trip(C::SwitchOff, C::SwitchOn)];
         match self {
             DeviceKind::Valve => &VALVE,
             DeviceKind::TwoPosition => &TWO_POSITION,
@@ -273,6 +281,7 @@ impl DeviceKind {
             DeviceKind::TurboPump => &TURBO,
             DeviceKind::RfGenerator => &RF,
             DeviceKind::TemperatureController => &TEMPERATURE,
+            DeviceKind::Contactor => &CONTACTOR,
             // Open and close both drive an output on (D95, D124).
             DeviceKind::ThrottleValve | DeviceKind::Gauge => &[],
         }
@@ -299,6 +308,7 @@ impl DeviceKind {
             DeviceKind::RfGenerator => &[S::Off, S::On],
             DeviceKind::ThrottleValve => &[S::Open, S::Closed, S::Controlling],
             DeviceKind::TemperatureController => &[S::Off, S::AtTemperature],
+            DeviceKind::Contactor => &[S::Off, S::On],
             DeviceKind::Gauge => &[],
         }
     }
@@ -323,7 +333,10 @@ impl DeviceKind {
             DeviceKind::ThrottleValve => &[ValuePlace::Command(C::SetPressure(0.0))],
             DeviceKind::TemperatureController => &[ValuePlace::Command(C::SetTemperature(0.0))],
             DeviceKind::Gauge => &[ValuePlace::Threshold],
-            DeviceKind::Valve | DeviceKind::TwoPosition | DeviceKind::TurboPump => &[],
+            DeviceKind::Valve
+            | DeviceKind::TwoPosition
+            | DeviceKind::TurboPump
+            | DeviceKind::Contactor => &[],
         }
     }
 
@@ -374,6 +387,7 @@ mod tests {
             interlockable_ids(DeviceKind::TemperatureController),
             ["temp.set"]
         );
+        assert_eq!(interlockable_ids(DeviceKind::Contactor), ["contactor.on"]);
         assert!(interlockable_ids(DeviceKind::Gauge).is_empty());
     }
 
@@ -409,6 +423,7 @@ mod tests {
                 C::Stop,
                 C::RfOff,
                 C::TempOff,
+                C::SwitchOff,
                 C::SetPower(1.0),
                 C::SetMode(RfMode::Forward),
                 C::SetMode(RfMode::Load),
@@ -442,6 +457,10 @@ mod tests {
         assert_eq!(
             ids(DeviceKind::TemperatureController),
             [("temp.off", "temp.set")]
+        );
+        assert_eq!(
+            ids(DeviceKind::Contactor),
+            [("contactor.off", "contactor.on")]
         );
         assert!(ids(DeviceKind::ThrottleValve).is_empty());
         assert!(ids(DeviceKind::Gauge).is_empty());
@@ -520,6 +539,7 @@ mod tests {
             names(DeviceKind::TemperatureController),
             ["off", "at_temperature"]
         );
+        assert_eq!(names(DeviceKind::Contactor), ["off", "on"]);
         assert!(names(DeviceKind::Gauge).is_empty());
         assert_eq!(
             DeviceKind::Valve.condition_state("closed"),

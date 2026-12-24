@@ -1,0 +1,124 @@
+# What the contactor does, as named scenarios (Goal 16, D168). Each is run
+# through the real state machine of crates/vc-device/src/contactor.rs every
+# 10 ms, and its timeline is written into docs/devices/contactor.md. Times
+# are bus time from 0; the inputs are off and valid until a step changes
+# them.
+
+[device]
+contact_input = true
+timeout_ms = 500
+input_filter_ms = 50
+
+[[scenario]]
+name = "on_and_off"
+title = "The contactor is switched on and off, and its contact follows each time"
+steps = [
+  { at_ms = 100, command = "contactor.on" },
+  { at_ms = 130, input = { contact_input = true } },
+  { at_ms = 1000, command = "contactor.off" },
+  { at_ms = 1030, input = { contact_input = false } },
+  { until_ms = 1200 },
+]
+
+[[scenario]]
+name = "does_not_close"
+title = "The contact does not close: a coil that failed, or no supply to it"
+steps = [
+  { at_ms = 100, command = "contactor.on" },
+  { at_ms = 1000, command = "contactor.reset" },
+  { until_ms = 1100 },
+]
+
+[[scenario]]
+name = "welded"
+title = "The contact does not open: the output is off, the fault comes again after Reset, and the power may still be on"
+steps = [
+  { at_ms = 100, command = "contactor.on" },
+  { at_ms = 130, input = { contact_input = true } },
+  { at_ms = 1000, command = "contactor.off" },
+  { at_ms = 2000, command = "contactor.reset" },
+  { until_ms = 2700 },
+]
+
+[[scenario]]
+name = "welded_at_the_start"
+title = "The program starts with the contact closed, and it does not open"
+steps = [
+  { at_ms = 0, input = { contact_input = true } },
+  { until_ms = 700 },
+]
+
+[[scenario]]
+name = "contact_lost"
+title = "The contact opens by itself: a bounce is nothing, and one that stays open is a fault"
+steps = [
+  { at_ms = 100, command = "contactor.on" },
+  { at_ms = 130, input = { contact_input = true } },
+  { at_ms = 1000, input = { contact_input = false } },
+  { at_ms = 1040, input = { contact_input = true } },
+  { at_ms = 2000, input = { contact_input = false } },
+  { until_ms = 2200 },
+]
+
+[[scenario]]
+name = "closed_by_hand"
+title = "The contact closes while the contactor is off"
+steps = [
+  { at_ms = 1000, input = { contact_input = true } },
+  { until_ms = 1200 },
+]
+
+[[scenario]]
+name = "invalid_input"
+title = "An invalid input is a fault at once, also while off"
+steps = [
+  { at_ms = 1000, input = { valid = false } },
+  { at_ms = 1500, input = { valid = true } },
+  { at_ms = 2000, command = "contactor.reset" },
+  { until_ms = 2100 },
+]
+
+[[scenario]]
+name = "bus_lost"
+title = "The bus is lost while on and comes back; the contactor stays off until it is switched on again"
+steps = [
+  { at_ms = 100, command = "contactor.on" },
+  { at_ms = 130, input = { contact_input = true } },
+  { at_ms = 1000, input = { bus_lost = true } },
+  { at_ms = 1500, input = { bus_lost = false, contact_input = false } },
+  { at_ms = 2000, command = "contactor.reset" },
+  { until_ms = 2100 },
+]
+
+[[scenario]]
+name = "all_off"
+title = "All off while on"
+steps = [
+  { at_ms = 100, command = "contactor.on" },
+  { at_ms = 130, input = { contact_input = true } },
+  { at_ms = 1000, command = "all_off" },
+  { at_ms = 1030, input = { contact_input = false } },
+  { until_ms = 1200 },
+]
+
+[[scenario]]
+name = "no_contact"
+title = "With no auxiliary contact, on and off are assumed after `switch_ms`, at the start as well"
+device = { contact_input = false, timeout_ms = false, switch_ms = 100 }
+steps = [
+  { at_ms = 500, command = "contactor.on" },
+  { at_ms = 1000, command = "contactor.off" },
+  { until_ms = 1300 },
+]
+
+[[scenario]]
+name = "refused"
+title = "What is refused changes nothing, and neither does a command to go where the contactor is"
+steps = [
+  { at_ms = 0, command = "contactor.reset" },
+  { at_ms = 100, command = "contactor.off" },
+  { at_ms = 200, command = "contactor.on" },
+  { at_ms = 1000, command = "contactor.on" },
+  { at_ms = 1100, command = "contactor.off" },
+  { until_ms = 1200 },
+]

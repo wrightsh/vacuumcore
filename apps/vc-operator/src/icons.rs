@@ -4,8 +4,8 @@
 use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use vc_api::{DeviceDescription, DeviceKind, DeviceStatus, InterlockStatus};
 use vc_device::{
-    GaugeState, MfcState, RfState, TemperatureState, TemperatureStatus, ThrottleValveState,
-    ThrottleValveStatus, TurboState, TwoPositionState, ValveState,
+    ContactorState, GaugeState, MfcState, RfState, TemperatureState, TemperatureStatus,
+    ThrottleValveState, ThrottleValveStatus, TurboState, TwoPositionState, ValveState,
 };
 use vc_theme::Theme;
 
@@ -26,8 +26,8 @@ pub enum Look {
 
 /// The look of a device in `status`.
 ///
-/// A gauge, an MFC, a turbo pump, an RF generator, a throttle valve, and a
-/// temperature controller have their own icons and never reach this.
+/// A gauge, an MFC, a turbo pump, an RF generator, a throttle valve, a
+/// temperature controller, and a contactor have their own icons and never reach this.
 pub fn look(status: &DeviceStatus) -> Look {
     match status {
         DeviceStatus::Gauge(_)
@@ -35,7 +35,8 @@ pub fn look(status: &DeviceStatus) -> Look {
         | DeviceStatus::TurboPump(_)
         | DeviceStatus::RfGenerator(_)
         | DeviceStatus::ThrottleValve(_)
-        | DeviceStatus::TemperatureController(_) => Look::Inactive,
+        | DeviceStatus::TemperatureController(_)
+        | DeviceStatus::Contactor(_) => Look::Inactive,
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -53,12 +54,14 @@ pub fn look(status: &DeviceStatus) -> Look {
     }
 }
 
-/// A valve missing a position switch: its position is assumed, not sensed.
+/// A valve missing a position switch, or a contactor with no auxiliary
+/// contact: its position is assumed, not sensed.
 pub fn position_assumed(info: &DeviceDescription) -> bool {
     let has = |role: &str| info.signals.iter().any(|(r, _)| r == role);
     match info.kind {
         DeviceKind::Valve => !(has("open_input") && has("closed_input")),
         DeviceKind::TwoPosition => !(has("rest_input") && has("actuated_input")),
+        DeviceKind::Contactor => !has("contact_input"),
         DeviceKind::Gauge
         | DeviceKind::Mfc
         | DeviceKind::TurboPump
@@ -121,13 +124,68 @@ pub fn paint(
         painter.line_segment([at(-CROSS, CROSS), at(CROSS, -CROSS)], stroke);
     }
     if assumed {
-        // Not rotated: it marks the icon, not the flow.
-        let ring = center + Vec2::new(h, -h);
-        painter.circle_stroke(
-            ring,
-            size * MARKER,
-            Stroke::new(theme.size.border_width, device.outline),
-        );
+        paint_assumed(painter, center, size, theme);
+    }
+}
+
+/// The ring that marks a position nothing senses. Not rotated: it marks the
+/// icon, not the flow.
+fn paint_assumed(painter: &Painter, center: Pos2, size: f32, theme: &Theme) {
+    let h = size / 2.0;
+    let outline = theme.color.viewport.device.outline;
+    painter.circle_stroke(
+        center + Vec2::new(h, -h),
+        size * MARKER,
+        Stroke::new(theme.size.border_width, outline),
+    );
+}
+
+/// A contactor's two terminals, as far from the centre as this, its lines
+/// out to the edge, and how high its blade stands when open, as shares of
+/// half the size. The proportions are those of the user's own switch.
+const TERMINAL: f32 = 0.4;
+const TERMINAL_DOT: f32 = 0.1;
+const BLADE_OPEN: f32 = 0.55;
+
+/// Paint a contactor (D182): a switch in a square, its blade across when on
+/// and raised when off. On has the active fill, off the inactive one;
+/// switching has the outline in the moving colour and the blade half way;
+/// fault a cross. With no auxiliary contact it has the "assumed" ring.
+pub fn paint_contactor(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    state: ContactorState,
+    assumed: bool,
+    theme: &Theme,
+) {
+    use ContactorState as S;
+    let device = &theme.color.viewport.device;
+    let h = size / 2.0;
+    let at = |x: f32, y: f32| center + turn(Vec2::new(x * h, y * h), rotate);
+    let (outline, fill, raised) = match state {
+        S::Off => (device.outline, device.inactive, BLADE_OPEN),
+        S::SwitchingOn | S::SwitchingOff => (device.moving, device.inactive, BLADE_OPEN / 2.0),
+        S::On => (device.outline, device.active, 0.0),
+        S::Fault => (device.fault, device.inactive, BLADE_OPEN),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    let body = Rect::from_center_size(center, Vec2::splat(size * BODY_SQUARE));
+    painter.rect(body, theme.radius.s, fill, stroke, StrokeKind::Middle);
+    painter.line_segment([at(-1.0, 0.0), at(-TERMINAL, 0.0)], stroke);
+    painter.line_segment([at(TERMINAL, 0.0), at(1.0, 0.0)], stroke);
+    painter.line_segment([at(TERMINAL, 0.0), at(-TERMINAL, -raised)], stroke);
+    for x in [-TERMINAL, TERMINAL] {
+        painter.circle_filled(at(x, 0.0), h * TERMINAL_DOT, outline);
+    }
+    if state == S::Fault {
+        let cross = CROSS * BODY_SQUARE;
+        painter.line_segment([at(-cross, -cross), at(cross, cross)], stroke);
+        painter.line_segment([at(-cross, cross), at(cross, -cross)], stroke);
+    }
+    if assumed {
+        paint_assumed(painter, center, size, theme);
     }
 }
 

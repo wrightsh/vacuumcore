@@ -10,10 +10,11 @@ use std::collections::BTreeSet;
 use vc_api::{DeviceCommand, DeviceKind, DeviceStatus, registry};
 use vc_config::{DeviceSpec, KeyType, device_keys};
 use vc_device::{
-    BusDuration, BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator,
-    RfInputs, TemperatureCommand, TemperatureController, TemperatureInputs, ThrottleValve,
-    ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition,
-    TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
+    BusDuration, BusTime, Contactor, ContactorCommand, ContactorInputs, Gauge, GaugeInputs, Mfc,
+    MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs, TemperatureCommand,
+    TemperatureController, TemperatureInputs, ThrottleValve, ThrottleValveCommand,
+    ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand,
+    TwoPositionInputs, Valve, ValveCommand, ValveInputs,
 };
 
 use crate::markdown::{code, number};
@@ -135,6 +136,7 @@ enum Machine {
         /// The set point's slot, which keeps what it has until one is given.
         slot: f32,
     },
+    Contactor(Contactor),
     Valve(Valve),
 }
 
@@ -163,6 +165,7 @@ impl Machine {
                 machine: TemperatureController::new(*config),
                 slot: 0.0,
             }),
+            DeviceSpec::Contactor { config, .. } => Ok(Machine::Contactor(Contactor::new(*config))),
         }
     }
 
@@ -171,7 +174,10 @@ impl Machine {
         match self {
             Machine::Gauge(_) => Vec::new(),
             Machine::Mfc(_) => vec!["setpoint"],
-            Machine::TwoPosition(_) | Machine::Turbo(_) | Machine::Valve(_) => vec!["output"],
+            Machine::TwoPosition(_)
+            | Machine::Turbo(_)
+            | Machine::Valve(_)
+            | Machine::Contactor(_) => vec!["output"],
             Machine::Rf { load_when_off, .. } => {
                 let mut outputs = vec!["rf_on", "setpoint"];
                 outputs.extend(load_when_off.map(|_| "regulation_output"));
@@ -329,6 +335,24 @@ impl Machine {
                 let r = m.step(now, inputs, command);
                 vec![number(r.setpoint), on_off(r.open), on_off(r.close)]
             }
+            Machine::Contactor(m) => {
+                let command = match action {
+                    Some(Action::AllOff) => {
+                        m.clear_output();
+                        Some(ContactorCommand::Off)
+                    }
+                    Some(Action::Command(DeviceCommand::SwitchOn)) => Some(ContactorCommand::On),
+                    Some(Action::Command(DeviceCommand::SwitchOff)) => Some(ContactorCommand::Off),
+                    Some(Action::Command(DeviceCommand::Reset)) => Some(ContactorCommand::Reset),
+                    Some(Action::Command(_)) | None => None,
+                };
+                let inputs = ContactorInputs {
+                    contact: inputs.digital("contact_input"),
+                    valid: inputs.valid(),
+                    bus_lost: inputs.bus_lost,
+                };
+                vec![on_off(m.step(now, inputs, command).output)]
+            }
             Machine::Temperature { machine: m, slot } => {
                 let command = match action {
                     Some(Action::AllOff) => {
@@ -386,6 +410,7 @@ impl Machine {
             Machine::Turbo(m) => DeviceStatus::TurboPump(m.status(now)),
             Machine::Rf { machine, .. } => DeviceStatus::RfGenerator(machine.status(now)),
             Machine::ThrottleValve(m) => DeviceStatus::ThrottleValve(m.status(now)),
+            Machine::Contactor(m) => DeviceStatus::Contactor(m.status(now)),
             Machine::Temperature { machine, .. } => {
                 DeviceStatus::TemperatureController(machine.status(now))
             }
@@ -1015,6 +1040,19 @@ mod tests {
         let fault = |run| ("fault", vec!["80", run], Some("io_invalid"));
         assert_eq!(row_at(&runs, held, 2000), fault("on"));
         assert_eq!(row_at(&runs, held, 3000), fault("off"));
+    }
+
+    const CONTACTOR: &str = include_str!("../../../docs/devices/contactor.scenarios.toml");
+
+    /// All off opens a contactor in the same cycle.
+    #[test]
+    fn the_contactors_scenarios_reach_everything() {
+        let kind = DeviceKind::Contactor;
+        let scenarios = parse_scenarios(kind, CONTACTOR).unwrap();
+        let runs = Runs::of(kind, &scenarios).unwrap();
+        assert_eq!(runs.uncovered(), Vec::<String>::new());
+        let opening = ("switching_off", vec!["off"], None);
+        assert_eq!(row_at(&runs, "all_off", 1000), opening);
     }
 
     #[test]

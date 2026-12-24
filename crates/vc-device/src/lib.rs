@@ -11,6 +11,7 @@
 
 #![forbid(unsafe_code)]
 
+mod contactor;
 mod gauge;
 mod mfc;
 mod pressure;
@@ -22,6 +23,10 @@ mod turbo;
 mod two_position;
 mod valve;
 
+pub use contactor::{
+    Contactor, ContactorCommand, ContactorConfig, ContactorFault, ContactorInputs,
+    ContactorSensing, ContactorState, ContactorStatus, ContactorStep,
+};
 pub use gauge::{Gauge, GaugeConfig, GaugeConversion, GaugeInputs, GaugeState, GaugeStatus};
 pub use mfc::{
     Mfc, MfcCommand, MfcConfig, MfcFault, MfcInputs, MfcOnFault, MfcState, MfcStatus, MfcStep,

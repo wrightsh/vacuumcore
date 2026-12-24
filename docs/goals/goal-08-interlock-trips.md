@@ -149,6 +149,7 @@ cycle after All off.
 | Turbo pump | `turbo.stop` | `turbo.start` | stopped, decelerating |
 | RF generator | `rf.off` | `rf.on` | off |
 | Temperature controller (Goal 17, D181) | `temp.off` | `temp.set` | off |
+| Contactor (Goal 17, D182) | `contactor.off` | `contactor.on` | off, switching off |
 | Throttle valve (Goal 11, D124) | none: open and close both drive a line on | | |
 | Gauge | (no commands) | | |
 

@@ -463,8 +463,8 @@ About the process:
 
 ## For the tool builder
 
-- Put the heater's power through a contactor on a digital output of a terminal with a watchdog, and make it a `two_position` device. Protect the heater with a thermal cut-out.
-- Tie the two with an interlock on `temp.set` that requires the contactor `actuated`, with `on_lost = "temp.off"`, as tools/bench/heater/devices.toml does.
+- Put the heater's power through a contactor on a digital output of a terminal with a watchdog, and make it a `contactor` device. Protect the heater with a thermal cut-out.
+- Tie the two with an interlock on `temp.set` that requires the contactor `on`, with `on_lost = "temp.off"`, as tools/bench/heater/devices.toml does.
 - Set the input type on the instrument, and give the same decimal places in the bus file. Compare the temperature on the screen with the instrument's own display before the heater has power.
 - Take `settle_timeout_ms` from the longest heating and the longest cooling down the process asks for, with room, and `deviation_ms` from the longest disturbance that does no harm.
 - With the heater on, open the contactor and see the controller go off; pull the serial line and see the fault.

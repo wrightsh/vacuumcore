@@ -25,11 +25,15 @@ port = "com"
 address = 1
 type = "E5CC"
 param = { decimals = 1 }
+[[slave]]
+position = 13
+type = "EL2008"
+name = "do_k"
 "#;
 
 /// One device of every kind with commands, and a gauge, as
 /// `(full name, block)`.
-const DEVICES: [(&str, &str); 10] = [
+const DEVICES: [(&str, &str); 11] = [
     (
         "chamber.v_gate",
         r#"
@@ -192,6 +196,17 @@ settle_timeout_ms = 60000
 deviation_ms = 5000
 "#,
     ),
+    (
+        "chamber.k",
+        r#"
+[[device]]
+name = "k"
+system = "chamber"
+type = "contactor"
+output = "do_k.ch1"
+switch_ms = 100
+"#,
+    ),
 ];
 
 /// The devices above, each followed by the interlock text given for it.
@@ -338,7 +353,7 @@ fn every_interlockable_command_of_every_kind_loads() {
         (
             "chamber.pins",
             r#"commands = ["two_position.actuate", "two_position.return"]
-require = [{ device = "v_gate", state = "open" }]"#,
+require = [{ device = "v_gate", state = "open" }, { device = "k", state = "off" }]"#,
         ),
         (
             "chamber.tmp",
@@ -375,7 +390,12 @@ require = [{ device = "apc", state = "open" }, { device = "apc", state = "closed
         (
             "chamber.tc",
             r#"commands = ["temp.set"]
-require = [{ device = "pins", state = "actuated" }]"#,
+require = [{ device = "k", state = "on" }]"#,
+        ),
+        (
+            "chamber.k",
+            r#"commands = ["contactor.on"]
+require = [{ device = "pins", state = "rest" }]"#,
         ),
         (
             "gasbox.v_h2",
@@ -502,6 +522,12 @@ fn bad_interlocks_say_what_is_wrong() {
             "commands = [\"temp.off\"]\nrequire = [{ device = \"v_gate\", state = \"open\" }]"
                 .into(),
             "`temp.off` cannot be interlocked",
+        ),
+        (
+            "chamber.k",
+            "commands = [\"contactor.off\"]\nrequire = [{ device = \"v_gate\", state = \"open\" }]"
+                .into(),
+            "`contactor.off` cannot be interlocked",
         ),
         (
             o2,
@@ -770,6 +796,12 @@ fn every_trip_of_every_kind_loads() {
             DeviceCommand::TempOff,
             DeviceCommand::SetTemperature(0.0),
         ),
+        (
+            "chamber.k",
+            "contactor.off",
+            DeviceCommand::SwitchOff,
+            DeviceCommand::SwitchOn,
+        ),
     ];
     for (device, on_lost, sent, blocked) in cases {
         let d = load(&[(device, &with(on_lost))]);
@@ -915,6 +947,11 @@ fn a_trip_that_switches_an_output_on_is_refused() {
         "two_position.return",
     );
     refused(&with("chamber.rf", "rf.on"), "rf.on", "rf.off");
+    refused(
+        &with("chamber.k", "contactor.on"),
+        "contactor.on",
+        "contactor.off",
+    );
 
     // A normally-open valve, the other way round.
     let open = |sent| with(gate, sent).replacen("normally = \"closed\"", "normally = \"open\"", 1);

@@ -104,6 +104,7 @@ pub(crate) fn kind_of(spec: &DeviceSpec) -> DeviceKind {
         DeviceSpec::RfGenerator { .. } => DeviceKind::RfGenerator,
         DeviceSpec::ThrottleValve { .. } => DeviceKind::ThrottleValve,
         DeviceSpec::TemperatureController { .. } => DeviceKind::TemperatureController,
+        DeviceSpec::Contactor { .. } => DeviceKind::Contactor,
     }
 }
 
@@ -316,6 +317,7 @@ fn switches_on(spec: &DeviceSpec, command: DeviceCommand) -> bool {
             Normally::Open => command == C::Close,
         },
         DeviceSpec::TwoPosition { .. } => command == C::Actuate,
+        DeviceSpec::Contactor { .. } => command == C::SwitchOn,
         DeviceSpec::TurboPump { .. } => command == C::Start,
         DeviceSpec::RfGenerator { .. } => command == C::RfOn,
         // Each drives its own line on (D124).

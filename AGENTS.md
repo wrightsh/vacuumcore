@@ -37,8 +37,9 @@ Read this before changing anything. Then read the current goal document in
   device-docs`. No device changes what it does; where the code and the
   intent disagree the finding is listed, and a fix is its own change.
   No kind is added, and nothing is shown in the applications. Goal 17
-  is serial instruments (D176 to D181): Modbus RTU on an EL6021, stepped
-  in the cyclic task, and one device kind, the temperature controller.
+  is serial instruments (D176 to D182): Modbus RTU on an EL6021, stepped
+  in the cyclic task, and two device kinds, the temperature
+  controller and the contactor (D182).
   A register is not an output: what must be off is switched by a real
   output (D177). A chiller, Modbus ASCII, and a serial port on the host
   are not in it.

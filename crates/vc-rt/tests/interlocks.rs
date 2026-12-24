@@ -1046,7 +1046,7 @@ fn no_trip_switches_an_output_on() {
     };
     let travel = "open_travel_ms = 100\nclose_travel_ms = 100";
     use DeviceCommand as C;
-    let cases: [(&str, String, &str, &[C]); 6] = [
+    let cases: [(&str, String, &str, &[C]); 7] = [
         (
             BENCH_CONFIG,
             own(
@@ -1076,6 +1076,12 @@ fn no_trip_switches_an_output_on() {
             ),
             "di.ch8",
             &[C::Actuate],
+        ),
+        (
+            BENCH_CONFIG,
+            own("contactor", "switch_ms = 100", "contactor.off"),
+            "di.ch8",
+            &[C::SwitchOn],
         ),
         (
             BENCH_CONFIG,

@@ -242,6 +242,20 @@ const THROTTLE_VALVE: &[DeviceKey] = &[
     key("on_fault", KeyType::Choice(&["off"]), Default(Word("off"))),
 ];
 
+const CONTACTOR: &[DeviceKey] = &[
+    key("output", DIGITAL_OUT, Required),
+    key("contact_input", DIGITAL_IN, Or("switch_ms")),
+    key_when(
+        "timeout_ms",
+        DURATION,
+        Required,
+        KeyWhen::Given("contact_input"),
+    ),
+    key("switch_ms", DURATION, Or("contact_input")),
+    key("input_filter_ms", DURATION, Default(Ms(50))),
+    key("on_fault", KeyType::Choice(&["off"]), Default(Word("off"))),
+];
+
 const TEMPERATURE_CONTROLLER: &[DeviceKey] = &[
     key("setpoint", ANALOG_OUT, Required),
     key("temperature", ANALOG_IN, Required),
@@ -274,6 +288,7 @@ pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
         DeviceKind::RfGenerator => RF_GENERATOR,
         DeviceKind::ThrottleValve => THROTTLE_VALVE,
         DeviceKind::TemperatureController => TEMPERATURE_CONTROLLER,
+        DeviceKind::Contactor => CONTACTOR,
     }
 }
 

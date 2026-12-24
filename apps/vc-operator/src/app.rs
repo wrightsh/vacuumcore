@@ -2595,17 +2595,17 @@ mod tests {
             let set = "Set temperature";
             assert!(button(&h, set).accesskit_node().is_disabled());
 
-            let actuate = Command::Device {
-                device: vc_api::DeviceId(0),
-                command: DeviceCommand::Actuate,
-            };
-            let service = Session::login(vc_api::Level::Service);
-            let gateway = &mut h.state_mut().gateway;
-            gateway.submit(&service, None, actuate).unwrap();
+            // The contactor, On and Off from its own tray (D182).
+            h.get_by_label("k_heater Off").click();
+            steps(&mut h, 2);
+            h.get_by_label("Contactor");
+            button(&h, "On").click();
             settle(&mut h, |a| {
-                matches!(a.snapshot.devices[0], DeviceStatus::TwoPosition(s)
-                    if s.state == vc_device::TwoPositionState::Actuated)
+                matches!(a.snapshot.devices[0], DeviceStatus::Contactor(s)
+                    if s.state == vc_device::ContactorState::On)
             });
+            h.get_by_label("k_heater On");
+            h.get_by_label("tc_heater Off").click();
             steps(&mut h, 2);
             h.get_by_role_and_label(egui::Role::SpinButton, "Setpoint")
                 .focus();

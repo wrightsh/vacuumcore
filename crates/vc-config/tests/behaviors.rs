@@ -1152,8 +1152,8 @@ fn a_system_cannot_be_named_tool() {
     );
 }
 
-/// The demo tool has no temperature controller (Goal 17, D180): the demo bus
-/// with a port and an instrument for one, and the device.
+/// The demo tool has no temperature controller and no contactor (Goal 17):
+/// the demo bus with what they need, and the two devices.
 fn with_a_heater(devices: &str) -> (vc_config::ResolvedBus, String) {
     let port = r#"
 [[slave]]
@@ -1167,6 +1167,10 @@ port = "com"
 address = 1
 type = "E5CC"
 param = { decimals = 1 }
+[[slave]]
+position = 13
+type = "EL2008"
+name = "do_k"
 "#;
     let device = r#"
 [[device]]
@@ -1182,6 +1186,13 @@ tolerance = 2.0
 settle_ms = 1000
 settle_timeout_ms = 60000
 deviation_ms = 5000
+
+[[device]]
+name = "k"
+system = "chamber"
+type = "contactor"
+output = "do_k.ch1"
+switch_ms = 100
 "#;
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
     let bus = resolve("bus.toml", &format!("{DEMO_BUS}{port}"), &catalogue).expect("demo bus");
@@ -1202,6 +1213,7 @@ fn kind_index(kind: vc_api::DeviceKind) -> usize {
         K::RfGenerator => 5,
         K::ThrottleValve => 6,
         K::TemperatureController => 7,
+        K::Contactor => 8,
     }
 }
 
@@ -1230,7 +1242,7 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
     );
     let (bus, text) = with_a_heater(&text);
     let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
-    let mut seen = [false; 8];
+    let mut seen = [false; 9];
     // Per system: the nodes, and what each command node must compile to.
     let mut nodes: Vec<(String, Vec<String>, Vec<vc_api::behavior::NodeCommand>)> = Vec::new();
     for (n, d) in devices.devices.iter().enumerate() {
@@ -1356,7 +1368,7 @@ fn every_value_of_every_kind_reaches_a_recipe_with_its_devices_range() {
     use vc_api::ValuePlace;
     let (bus, text) = with_a_heater(DEMO_DEVICES);
     let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
-    let mut seen = [false; 8];
+    let mut seen = [false; 9];
     for d in &devices.devices {
         let kind = d.kind();
         let places = kind.value_places();
