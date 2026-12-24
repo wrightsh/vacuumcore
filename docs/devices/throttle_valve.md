@@ -6,7 +6,7 @@
 | --- | --- |
 | In a device file | `type = "throttle_valve"` |
 | State machine | [crates/vc-device/src/throttle_valve.rs](../../crates/vc-device/src/throttle_valve.rs) |
-| VacuumCore | 0.15.0 |
+| VacuumCore | 0.16.0 |
 | [Assumptions](#assumptions) | approved 2026-12-23 |
 
 ## What it is

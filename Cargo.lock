@@ -2749,7 +2749,7 @@ checksum = "2ef6dac1e96601b4fb3acccccff2139741fcb757cb9a36089bf5be91cfb285ce"
 
 [[package]]
 name = "vc-api"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "rtrb",
  "thiserror 2.0.21",
@@ -2760,7 +2760,7 @@ dependencies = [
 
 [[package]]
 name = "vc-bench"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -2778,7 +2778,7 @@ dependencies = [
 
 [[package]]
 name = "vc-bt"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "assert_no_alloc",
  "thiserror 2.0.21",
@@ -2787,7 +2787,7 @@ dependencies = [
 
 [[package]]
 name = "vc-config"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2800,7 +2800,7 @@ dependencies = [
 
 [[package]]
 name = "vc-devdoc"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "blake2",
  "serde",
@@ -2812,11 +2812,11 @@ dependencies = [
 
 [[package]]
 name = "vc-device"
-version = "0.15.0"
+version = "0.16.0"
 
 [[package]]
 name = "vc-ethercat"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "thiserror 2.0.21",
  "vc-api",
@@ -2827,7 +2827,7 @@ dependencies = [
 
 [[package]]
 name = "vc-gateway"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2848,7 +2848,7 @@ dependencies = [
 
 [[package]]
 name = "vc-host"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "rpassword",
@@ -2865,7 +2865,7 @@ dependencies = [
 
 [[package]]
 name = "vc-igh-sys"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "bindgen",
  "libc",
@@ -2873,7 +2873,7 @@ dependencies = [
 
 [[package]]
 name = "vc-io"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "vc-api",
  "vc-config",
@@ -2882,7 +2882,7 @@ dependencies = [
 
 [[package]]
 name = "vc-operator"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2906,7 +2906,7 @@ dependencies = [
 
 [[package]]
 name = "vc-panel"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "egui",
  "egui_kittest",
@@ -2920,7 +2920,7 @@ dependencies = [
 
 [[package]]
 name = "vc-rt"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "assert_no_alloc",
  "libc",
@@ -2934,7 +2934,7 @@ dependencies = [
 
 [[package]]
 name = "vc-system"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "vc-api",
  "vc-bt",
@@ -2943,7 +2943,7 @@ dependencies = [
 
 [[package]]
 name = "vc-theme"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "egui",
  "serde_json",
@@ -3625,7 +3625,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "chrono",

@@ -6,6 +6,10 @@
 //!     -- --ignored --test-threads 1 --nocapture
 //! ```
 //!
+//! `VC_BENCH_BUS` names another bus file, for a bench whose terminals are not
+//! those of `tools/bench/bus.toml` (the EL3314 is off the rail since Goal
+//! 8).
+//!
 //! There is no real pump: `do.ch4` is its start output (an LED), and the
 //! test plays its status contacts through `relay.ch2` (at speed, wired to
 //! `di.ch6`) and `relay.ch3` (accelerating, wired to `di.ch7`).
@@ -38,7 +42,13 @@ struct Rig {
 impl Rig {
     fn open() -> Self {
         let catalogue = Catalogue::builtin().expect("built-in catalogue");
-        let bus = resolve("bench.toml", BENCH_CONFIG, &catalogue).expect("bench file");
+        let bus = match std::env::var("VC_BENCH_BUS") {
+            Ok(path) => {
+                let text = std::fs::read_to_string(&path).expect("the bus file");
+                resolve(&path, &text, &catalogue).expect("bus file")
+            }
+            Err(_) => resolve("bench.toml", BENCH_CONFIG, &catalogue).expect("bench file"),
+        };
         let devices = resolve_devices("turbo", BENCH_TURBO_DEVICES, &bus).expect("devices");
         let igh = IghBackend::open(0, &bus, &catalogue).expect("open the bus");
         let description = describe_with_devices(&bus, &devices);

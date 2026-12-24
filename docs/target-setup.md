@@ -888,6 +888,19 @@ Eight runs:
 If the bus loss in run 2 comes back, capture `sudo dmesg | grep -i ethercat`
 straight after, and note whether it coincides with a relay switching.
 
+2026-12-23, version 0.16.0, after the pump was made to begin with a
+rundown (D174): one run, passed. The first rundown ended in `stopped`,
+at speed after 1.050 s, a 2.00 s rundown, then the three faults as
+above. The EL3314 is off the rail, so the test now takes another bus
+file from `VC_BENCH_BUS`, as `bench_behavior` does; without it, it stops
+at the terminals that differ, before anything is driven:
+
+```
+VC_BENCH_BUS="$PWD/target/bench-mfc-no-tc.toml" cargo test --release \
+    -p vc-bench --features igh --test bench_turbo \
+    -- --ignored --test-threads 1 --nocapture
+```
+
 ### RF generator (Goal 4 step 4.10)
 
 Date 2026-11-25, Debian 13 machine. Bus file `configs/bench-rf.toml` (both
@@ -2065,6 +2078,38 @@ driver and fails. The same order goes back to `"generic"`. `enp1s0` is gone
 from the network interfaces while `ec_igb` runs. The usual rebuild after a
 kernel update does not build `ec_igb`, so a machine left on `"igb"` would
 come up without a bus.
+
+### Device documents on the target (Goal 16 step 16.12)
+
+2026-12-23, the same machine, kernel 6.12.122. Run A on the tag `v0.15.0`
+(`e82247c`); run B on version 0.16.0, branch `goal-16/version` on
+`7080935`:
+
+```
+target/release/vc-operator --backend igh --rt --rt-cpu 5 \
+  --tool tools/bench/small-tool --config target/bench-mfc-no-tc.toml
+```
+
+Timing (D165): two runs on the same evening, `stress-ng --cpu 5 --io 1
+--vm 1 --timeout 1800` beside each, `do.ch3` on, `recipe` on
+`flow_steps` repeating.
+
+| Run | Cyclic core | Cycles | Period min / mean / max (µs) | Max latency | Overruns |
+|---|---|---|---|---|---|
+| A: 0.15 | 5, isolated | 168 713 | 9866 / 10000 / 10130 | 161 µs | 0 |
+| B: 0.16 | 5, isolated | 186 978 | 9859 / 10000 / 10136 | 167 µs | 0 |
+
+- Against D165: 0 overruns in both, both under 200 µs, and run B 6 µs
+  above run A, within 35 µs.
+- Run A is 28 minutes, not 30: it was closed before its load ended. The
+  user kept it. A shorter run A has less time to reach a high latency, so
+  it does not make B look better.
+- `ethercat master` showed 0 lost frames after both.
+
+Closing the application, pulling the EtherCAT cable, and `pkill -9 -f
+vc-operator-0.16`, each on 0.16 with `do.ch3` on and `recipe` running:
+every output went off, checked by the operator. The turbo pump's test
+was run the same evening; see "Turbo pump" above.
 
 ### Where the wake-up latency comes from (2026-12-21)
 

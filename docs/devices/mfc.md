@@ -6,7 +6,7 @@
 | --- | --- |
 | In a device file | `type = "mfc"` |
 | State machine | [crates/vc-device/src/mfc.rs](../../crates/vc-device/src/mfc.rs) |
-| VacuumCore | 0.15.0 |
+| VacuumCore | 0.16.0 |
 | [Assumptions](#assumptions) | approved 2026-12-22 |
 
 ## What it is

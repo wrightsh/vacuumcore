@@ -230,8 +230,10 @@ behavior trees; devices run state machines.
   PECVD tool, a track coater) are later goals.
   Plan: [docs/goals/goal-15-tool-folders-and-files.md](docs/goals/goal-15-tool-folders-and-files.md)
 
-- **Goal 16 — Device documents.** Current; steps 16.1 to 16.11 done.
-  Every device kind gets one document that says how it works, how it is
+- **Goal 16 — Device documents.** Done; steps 16.1 to 16.12, checked on
+  the target 2026-12-23 (D166 to D171). What was found on the way was
+  fixed on its own (D172 to D175).
+  Every device kind has one document that says how it works, how it is
   meant to work, and what it assumes, and every tool folder a sheet of
   its devices. `cargo xtask device-docs` builds them, the same bytes
   each time: commands, states, refusals, faults, and keys printed from
@@ -274,6 +276,17 @@ Future goals have no number until one becomes current (D130).
   is closed when the program starts, or after Reset, does; and whether
   the open end and the two-position device have one too. Until then a
   `wait` after the close gives a behavior the time, but not an interlock.
+- **An MFC purge.** A command that opens an MFC fully to pump out an
+  empty gas line, for hours if need be (raised 2026-12-23, in the cold
+  read of the MFC's document). Today a normal setpoint faults with
+  `deviation` or `settle_timeout` once the gas is gone, and the setpoint
+  goes to zero unless `on_fault` is `"hold"`; a setpoint inside the
+  tolerance does not fault, but many MFCs shut their valve at so small a
+  one. To settle first: whether it is a full-scale setpoint or the MFC's
+  own valve-open input; that the flow is not judged; what ends it (a
+  time, a pressure, a person); what an interlock, a trip, All off, and a
+  lost bus do to it; and how it is kept from being left on when gas
+  comes back.
 - **Pressure gauges in more depth.** Look at the various types of gauge
   and what each gives a tool: its curve, its range, what its output does
   with no supply, a broken wire, or an error of its own, and whether it has
@@ -326,6 +339,6 @@ Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
 
 Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
-between goals is `v0.N.1`. The current release is `v0.15.0`. Until 1.0, a
+between goals is `v0.N.1`. The current release is `v0.16.0`. Until 1.0, a
 new release may change the format of device, behavior, recipe, or access
 files; the goal document says what changed.
