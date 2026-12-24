@@ -18,10 +18,13 @@ tasks:
   layout-json <layout.toml> <layout.json>
                convert a layout file of 0.13 to 0.14's (D155): each
                comment becomes the note of the entry after it.
-  device-docs [--check] [--kind <kind>]
-               build docs/devices/<kind>.md, for every kind or one
-               (Goal 16). --check writes nothing, and fails if a document
-               is stale or what it is built from is incomplete.
+  device-docs [--check] [--kind <kind> | --tool <name or folder>]
+               build docs/devices/<kind>.md, docs/tools/<name>.md, and
+               their index, or only one of them (Goal 16). --check writes
+               nothing, and fails if a document is stale or what it is
+               built from is incomplete.
+  device-docs --tool <name or folder> --out <file>
+               write a tool folder's sheet there, and nothing else.
   device-docs --approve <kind>
                record that the user has approved the assumptions in
                docs/devices/<kind>.toml (D169). Run by the user, never by

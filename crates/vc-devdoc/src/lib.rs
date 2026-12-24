@@ -14,6 +14,7 @@ mod markdown;
 mod run;
 mod scenario;
 mod template;
+mod tool;
 
 pub use authored::{
     About, Assumption, Authored, Entry, Goal, References, approve, authored_path, parse_authored,
@@ -22,3 +23,4 @@ pub use facts::{CommandFacts, Facts, RefusalTable, StateFacts, TripFacts, ValueP
 pub use run::{Edge, Reaction, Row, Runs, Timeline, Transition, run};
 pub use scenario::{CYCLE_MS, Scenario, parse_scenarios, scenarios_path};
 pub use template::{changed_sections, document};
+pub use tool::{Tool, index, sheet_path, tool_sheet};

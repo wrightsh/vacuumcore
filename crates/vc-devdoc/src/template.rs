@@ -118,7 +118,7 @@ fn meant<'a>(
     table(&[head, &["Meaning"]].concat(), &rows)
 }
 
-fn title(kind: DeviceKind) -> &'static str {
+pub(crate) fn title(kind: DeviceKind) -> &'static str {
     match kind {
         DeviceKind::TwoPosition => "Two-position device",
         DeviceKind::Valve => "Valve",

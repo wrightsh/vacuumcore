@@ -1,0 +1,34 @@
+<!-- Built by `cargo xtask device-docs`. Do not edit it. -->
+
+# Device documents
+
+How each kind of device works, how it is meant to work, and what it takes for granted.
+They describe equipment protection and process correctness, not safety functions.
+
+| Kind | In a device file | What it is |
+| --- | --- | --- |
+| [Two-position device](two_position.md) | `two_position` | Something that is at one of two ends, moved by one digital output, with a position input or a travel time at each end. |
+| [Valve](valve.md) | `valve` | A valve that is open or closed, moved by one digital output, with a position switch or a travel time at each end. |
+| [Gauge](gauge.md) | `gauge` | A pressure gauge with one analog output. |
+| [Mass flow controller (MFC)](mfc.md) | `mfc` | A mass flow controller with an analog setpoint and an analog flow readback. |
+| [Turbo pump](turbo_pump.md) | `turbo_pump` | A turbo pump run by its own controller: one digital output starts and stops it, one digital input says that it is at speed, and a second, which may be left out, that it is accelerating. |
+| [RF generator](rf_generator.md) | `rf_generator` | An RF generator with an analog interface: a digital output switches RF on, an analog output gives the power setpoint, and two analog inputs read forward and reflected power. |
+| [Throttle valve](throttle_valve.md) | `throttle_valve` | A throttle valve that holds a pressure with its own control loop, from a transducer wired to it. |
+
+## Tools
+
+The devices of each tool folder in the repository, with their settings, signals, and
+interlocks, and the behaviors that use them.
+
+| Tool | Folder | Devices |
+| --- | --- | --- |
+| [Bench](../tools/bench.md) | [tools/bench](../../tools/bench) | 1 |
+| [Bench: throttle valve](../tools/bench-apc.md) | [tools/bench/apc](../../tools/bench/apc) | 1 |
+| [Bench: gauge](../tools/bench-gauge.md) | [tools/bench/gauge](../../tools/bench/gauge) | 1 |
+| [Bench: interlocks](../tools/bench-interlocks.md) | [tools/bench/interlocks](../../tools/bench/interlocks) | 4 |
+| [Bench: MFC](../tools/bench-mfc.md) | [tools/bench/mfc](../../tools/bench/mfc) | 1 |
+| [Bench: RF generator](../tools/bench-rf.md) | [tools/bench/rf](../../tools/bench/rf) | 1 |
+| [Bench as a small tool](../tools/bench-small-tool.md) | [tools/bench/small-tool](../../tools/bench/small-tool) | 5 |
+| [Bench: turbo pump](../tools/bench-turbo.md) | [tools/bench/turbo](../../tools/bench/turbo) | 1 |
+| [RIE (demo)](../tools/rie.md) | [tools/rie](../../tools/rie) | 18 |
+| [Two systems (test)](../tools/test-two-systems.md) | [tools/test-two-systems](../../tools/test-two-systems) | 13 |
