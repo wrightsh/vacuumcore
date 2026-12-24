@@ -230,7 +230,7 @@ behavior trees; devices run state machines.
   PECVD tool, a track coater) are later goals.
   Plan: [docs/goals/goal-15-tool-folders-and-files.md](docs/goals/goal-15-tool-folders-and-files.md)
 
-- **Goal 16 — Device documents.** Current; steps 16.1 to 16.8 done.
+- **Goal 16 — Device documents.** Current; steps 16.1 to 16.9 done.
   Every device kind gets one document that says how it works, how it is
   meant to work, and what it assumes, and every tool folder a sheet of
   its devices. `cargo xtask device-docs` builds them, the same bytes
@@ -274,6 +274,18 @@ Future goals have no number until one becomes current (D130).
   is closed when the program starts, or after Reset, does; and whether
   the open end and the two-position device have one too. Until then a
   `wait` after the close gives a behavior the time, but not an interlock.
+- **Pressure gauges in more depth.** Look at the various types of gauge
+  and what each gives a tool: its curve, its range, what its output does
+  with no supply, a broken wire, or an error of its own, and whether it has
+  a status output (raised 2026-12-23, while documenting the gauge; left out
+  of Goal 16, in which no device changes what it does). With it, an
+  optional key for the lowest signal the gauge can really give, below which
+  it is `invalid`. Today a gauge at 0 V reads as its lowest pressure, so a
+  condition with only a `below` holds and does not trip; the demo tool's
+  `g_chamber` is `ok` there. Without the key a gauge does what it does
+  today. To settle first: what an unplugged gauge reads at the bench;
+  whether there is a highest signal too; and what to do for a linear gauge
+  whose 0 V is a real reading, which the key cannot help.
 - **Simulated tools.** An evaporator, a PECVD tool, an RIE beyond the
   demo, and a track coater, each a tool folder (Goal 15) with the
   device kinds and the simulator model it needs (raised 2026-12-16).

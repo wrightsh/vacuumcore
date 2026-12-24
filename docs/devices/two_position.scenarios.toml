@@ -1,0 +1,270 @@
+# What a two-position device does, as named scenarios (Goal 16, D168). Each
+# is run through the real state machine of crates/vc-device/src/two_position.rs
+# every 10 ms, and its timeline is written into docs/devices/two_position.md.
+# Times are bus time from 0; the inputs are off and valid until a step
+# changes them, so a device that starts at rest is given its rest input at
+# 0 ms.
+
+[device]
+actuate_timeout_ms = 2000
+return_timeout_ms = 3000
+input_filter_ms = 100
+on_fault = "off"
+
+[[scenario]]
+name = "actuate_and_return"
+title = "The device is actuated and returned, and each input comes on in time"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.actuate" },
+  { at_ms = 200, input = { rest_input = false } },
+  { at_ms = 600, input = { actuated_input = true } },
+  { at_ms = 2000, command = "two_position.return" },
+  { at_ms = 2100, input = { actuated_input = false } },
+  { at_ms = 2500, input = { rest_input = true } },
+  { until_ms = 2600 },
+]
+
+[[scenario]]
+name = "reversed"
+title = "The device is told to return while actuating and to actuate while returning; each time it turns round, with a full time-out again"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.actuate" },
+  { at_ms = 200, input = { rest_input = false } },
+  { at_ms = 1000, command = "two_position.return" },
+  { at_ms = 1500, command = "two_position.actuate" },
+  { at_ms = 3400, input = { actuated_input = true } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "reversed_at_once"
+title = "The device is called back before it has left its input: it counts as there in the same cycle, at either end"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.actuate" },
+  { at_ms = 200, command = "two_position.return" },
+  { at_ms = 1000, command = "two_position.actuate" },
+  { at_ms = 1100, input = { rest_input = false } },
+  { at_ms = 1500, input = { actuated_input = true } },
+  { at_ms = 2000, command = "two_position.return" },
+  { at_ms = 2100, command = "two_position.actuate" },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "actuate_timeout"
+title = "The actuated input never comes on; a second Actuate does not start the time-out again, and Reset leaves the device at rest"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.actuate" },
+  { at_ms = 200, input = { rest_input = false } },
+  { at_ms = 1500, command = "two_position.actuate" },
+  { at_ms = 2500, input = { rest_input = true } },
+  { at_ms = 3000, command = "two_position.reset" },
+  { until_ms = 3100 },
+]
+
+[[scenario]]
+name = "return_timeout"
+title = "The device is told to return and stays actuated"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.actuate" },
+  { at_ms = 200, input = { rest_input = false } },
+  { at_ms = 600, input = { actuated_input = true } },
+  { at_ms = 1000, command = "two_position.return" },
+  { until_ms = 4500 },
+]
+
+[[scenario]]
+name = "both_inputs"
+title = "The rest input sticks on while the device actuates: both inputs are on, and it never counts as actuated"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.actuate" },
+  { at_ms = 500, input = { actuated_input = true } },
+  { until_ms = 1000 },
+]
+
+[[scenario]]
+name = "short_loss"
+title = "An input drops out for no longer than the filter, twice, and nothing happens"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 1000, input = { rest_input = false } },
+  { at_ms = 1100, input = { rest_input = true } },
+  { at_ms = 1200, input = { rest_input = false } },
+  { at_ms = 1300, input = { rest_input = true } },
+  { until_ms = 2000 },
+]
+
+[[scenario]]
+name = "position_lost"
+title = "The actuated input of an actuated device goes off for longer than the filter"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.actuate" },
+  { at_ms = 200, input = { rest_input = false } },
+  { at_ms = 600, input = { actuated_input = true } },
+  { at_ms = 2000, input = { actuated_input = false } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "one_filter_for_both"
+title = "Both inputs are on for 80 ms and then only the wrong one: the filter runs on, and the fault is the one seen last"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 1000, input = { actuated_input = true } },
+  { at_ms = 1080, input = { rest_input = false } },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "invalid_input"
+title = "An invalid input is a fault at once, also at rest, and a Reset while it is still invalid faults again in the same cycle"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 1000, input = { valid = false } },
+  { at_ms = 1200, command = "two_position.reset" },
+  { at_ms = 1500, input = { valid = true } },
+  { at_ms = 2000, command = "two_position.reset" },
+  { until_ms = 2100 },
+]
+
+[[scenario]]
+name = "bus_lost"
+title = "The bus is lost with the device actuated and comes back; the device goes to rest and stays there until it is told to actuate"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.actuate" },
+  { at_ms = 200, input = { rest_input = false } },
+  { at_ms = 600, input = { actuated_input = true } },
+  { at_ms = 2000, input = { bus_lost = true } },
+  { at_ms = 2500, input = { bus_lost = false, actuated_input = false, rest_input = true } },
+  { at_ms = 3000, command = "two_position.reset" },
+  { until_ms = 3100 },
+]
+
+[[scenario]]
+name = "held_fault_then_bus_lost"
+title = "With `on_fault = \"hold\"` a fault leaves the output on; losing the bus switches it off, and it stays off when the bus is back"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.actuate" },
+  { at_ms = 200, input = { rest_input = false } },
+  { at_ms = 600, input = { actuated_input = true } },
+  { at_ms = 1000, input = { actuated_input = false } },
+  { at_ms = 3000, input = { bus_lost = true } },
+  { at_ms = 4000, input = { bus_lost = false } },
+  { until_ms = 4500 },
+]
+
+[[scenario]]
+name = "all_off"
+title = "All off with the device actuated"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.actuate" },
+  { at_ms = 200, input = { rest_input = false } },
+  { at_ms = 600, input = { actuated_input = true } },
+  { at_ms = 2000, command = "all_off" },
+  { at_ms = 2100, input = { actuated_input = false } },
+  { at_ms = 2500, input = { rest_input = true } },
+  { until_ms = 2600 },
+]
+
+[[scenario]]
+name = "all_off_in_a_held_fault"
+title = "All off in a held fault switches the output off; the fault stays until Reset"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.actuate" },
+  { at_ms = 200, input = { rest_input = false } },
+  { at_ms = 3000, command = "all_off" },
+  { at_ms = 3500, input = { rest_input = true } },
+  { at_ms = 4000, command = "two_position.reset" },
+  { until_ms = 4100 },
+]
+
+[[scenario]]
+name = "reset_with_the_output_on"
+title = "With `on_fault = \"hold\"` Return is refused in the fault and the output stays on, through Reset too; the Return after it switches the output off"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.actuate" },
+  { at_ms = 200, input = { rest_input = false } },
+  { at_ms = 2500, command = "two_position.return" },
+  { at_ms = 3000, command = "two_position.reset" },
+  { at_ms = 4500, command = "two_position.return" },
+  { at_ms = 5000, input = { rest_input = true } },
+  { until_ms = 5100 },
+]
+
+[[scenario]]
+name = "starts_actuated"
+title = "The program starts with the device still actuated: it returns, without a command"
+steps = [
+  { at_ms = 0, input = { actuated_input = true } },
+  { at_ms = 200, input = { actuated_input = false } },
+  { at_ms = 700, input = { rest_input = true } },
+  { until_ms = 1000 },
+]
+
+[[scenario]]
+name = "inputs_swapped"
+title = "The two inputs are swapped: the device is at rest with its actuated input on, and faults the first time the program runs"
+steps = [
+  { at_ms = 0, input = { actuated_input = true } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "no_inputs"
+title = "With no inputs the position is counted from the travel times, at the start as well"
+device = { actuate_timeout_ms = false, return_timeout_ms = false, actuated_travel_ms = 500, rest_travel_ms = 800 }
+steps = [
+  { at_ms = 1000, command = "two_position.actuate" },
+  { at_ms = 2000, command = "two_position.return" },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "one_input_stays_on"
+title = "With no rest input, an actuated input that stays on is not noticed: the device counts as at rest after its travel time, and as actuated in the cycle it is told to"
+device = { return_timeout_ms = false, rest_travel_ms = 800 }
+steps = [
+  { at_ms = 0, input = { actuated_input = true } },
+  { at_ms = 1000, command = "two_position.actuate" },
+  { at_ms = 2000, command = "two_position.return" },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "one_input_at_the_wrong_end"
+title = "The only input is the actuated one, wired to the switch at rest: the device counts as actuated in the cycle it is told to, and faults when it leaves rest"
+device = { return_timeout_ms = false, rest_travel_ms = 800 }
+steps = [
+  { at_ms = 0, input = { actuated_input = true } },
+  { at_ms = 1000, command = "two_position.actuate" },
+  { at_ms = 1100, input = { actuated_input = false } },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "refused"
+title = "What is refused changes nothing, and neither does a command to go where the device is"
+steps = [
+  { at_ms = 0, input = { rest_input = true } },
+  { at_ms = 100, command = "two_position.reset" },
+  { at_ms = 200, command = "two_position.return" },
+  { at_ms = 1000, input = { rest_input = false } },
+  { at_ms = 2000, command = "two_position.actuate" },
+  { at_ms = 2100, command = "two_position.return" },
+  { until_ms = 2500 },
+]

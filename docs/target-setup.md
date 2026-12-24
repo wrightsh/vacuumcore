@@ -2122,6 +2122,13 @@ step 11.3), check from MKS's manual and at the valve, and record here:
    control; VacuumCore calls that Idle and only watches.
 3. Which line wins if both are driven. The simulator holds the valve
    still; VacuumCore never drives both.
+4. Whether the valve can leave its end while its line is on, as when the
+   supply fails or it is moved by hand, and what its limit switches then
+   say. VacuumCore does not notice it: the valve stays `open` or
+   `closed`, and an interlock that requires that state is still met
+   (found in Goal 16 step 16.9). With the answer to 2, decide whether it
+   should fault, as a valve does with `position_lost`: a fault switches
+   every output off, which may open a valve that was held closed.
 
 Then run the bench check above on the real valve, with its own
 transducer or its pressure input played from `ao.ch2`, and settle the

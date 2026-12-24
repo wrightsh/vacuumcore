@@ -1,0 +1,162 @@
+# What the gauge is for, what its words mean, and what it takes to be true
+# (Goal 16, D169). `cargo xtask device-docs` builds docs/devices/gauge.md
+# from this file, the code, and gauge.scenarios.toml.
+#
+# An assumption's id is kept for good: the id of one that is removed is
+# not used again. The two `approved` keys are written by `cargo xtask
+# device-docs --approve gauge`, which the user runs, and never by hand.
+
+format = 1
+approved = "2026-12-23"
+approved_digest = "51ff97863d3b1195d6e6aa0b8cee835df7cdcad31c1023bbc74497108f50c4d1"
+
+summary = "A pressure gauge with one analog output. VacuumCore turns its signal into a pressure, says whether that is within the gauge's range, and offers it to interlocks, behaviors, the screens, and the run files. It commands nothing, and it has no fault."
+models = [
+  "A gauge or its controller that gives 0 to 10 V, linear in pressure, such as a capacitance manometer.",
+  "A gauge or its controller that gives a voltage within 0 to 10 V that rises by a fixed number of volts for each decade of pressure, such as a wide-range gauge with a logarithmic output.",
+]
+
+[state.ok]
+text = "The input is valid and its pressure is from `min` to `max`, both included. It does not mean that the gauge works: see the assumptions."
+
+[state.under_range]
+text = "The input is valid and its pressure is below `min`. The reading is held at `min`, and is `ok` again as soon as the pressure is in range."
+
+[state.over_range]
+text = "The input is valid and its pressure is above `max`. The reading is held at `max`, and is `ok` again as soon as the pressure is in range."
+
+[state.invalid]
+text = "There is no pressure: the terminal flags the input, the bus is lost, or no valid input has come yet since the start. It is listed under Alarms while it lasts, is not a fault, and ends by itself."
+
+[key.input]
+text = "The analog input that reads the gauge's output. With `conversion = \"log\"` the bus file must scale it in V; with `\"linear\"` its scale must give the pressure itself, which is not checked."
+
+[key.conversion]
+text = "How the input becomes a pressure. `linear` takes the scaled input as the pressure. `log` takes it as volts: the pressure is 10 to the power of (volts - `offset_v`) / `volts_per_decade`."
+
+[key.volts_per_decade]
+text = "How many volts the output rises when the pressure is ten times higher. It must be above zero, so an output that falls as the pressure rises cannot be used."
+
+[key.offset_v]
+text = "The output at a pressure of 1 in the gauge's `unit`, in volts. It is not the output at zero pressure, and it changes with the unit: a curve given in mbar has another one in Torr."
+
+[key.min]
+text = "The lowest pressure the gauge can report, in its `unit`; below it the gauge is `under_range`. It must be above zero for a log conversion. It is not compared with what the input can carry."
+
+[key.max]
+text = "The highest pressure the gauge can report, in its `unit`; above it the gauge is `over_range`. It must be above `min`. It is not compared with what the input can carry."
+
+[key.unit]
+text = "The unit the gauge's curve, or the scale of a linear one, is written in: Torr, mTorr, mbar, or Pa. It converts nothing. For a log conversion the default is always Torr; for a linear one it is the unit of the scale if that is a pressure, and Torr if not."
+
+[reading.pressure]
+text = "The pressure in the gauge's `unit`. Out of range it is the limit, `min` or `max`: the screens mark it with `<` or `>`, a run file does not. There is none while the gauge is `invalid`. When process data is missing for a cycle or two, too short for a lost bus, the last pressure stays."
+
+[[assumption]]
+id = "GAUGE-A1"
+about = "hardware"
+text = "The gauge's signal is the pressure in the volume it is used for. One that has drifted, is dirty, is stuck, or is shut off from that volume by a valve reads wrong and looks healthy."
+source = ["goal-04"]
+not_checked = "The device has one input and nothing to compare it with. Only another gauge on the same volume shows it."
+
+[[assumption]]
+id = "GAUGE-A2"
+about = "hardware"
+text = "The output is one straight line over the whole range from `min` to `max`: in pressure for `linear`, in volts per decade for `log`. A gauge whose curve bends, or changes where it goes from one sensor to another, reads wrong there and is still `ok`."
+source = ["goal-02", "goal-04", "D40"]
+not_checked = "Two numbers describe the curve, and nothing measures it."
+
+[[assumption]]
+id = "GAUGE-A3"
+about = "process"
+text = "The gas is the one the gauge's curve is written for. A gauge whose signal depends on the gas reads another gas wrong, and a threshold on it is then at another pressure than the number says."
+source = ["D150"]
+not_checked = "The device does not know which gas is in the volume, or which kind of sensor the gauge has."
+
+[[assumption]]
+id = "GAUGE-A4"
+about = "wiring"
+text = "A low signal is a low pressure. A gauge without its supply, or with a broken wire, that leaves the input at 0 V reads as its best vacuum: `under_range`, or `ok` where `min` is no higher than the pressure of 0 V, as it is for a linear gauge from 0. Either meets a condition that asks for a pressure `below` a value."
+source = ["D40", "goal-06"]
+not_checked = "The input is valid, and 0 V is a value it may have. A gauge's own status output is not read."
+
+[[assumption]]
+id = "GAUGE-A5"
+about = "wiring"
+text = "`min` and `max` lie inside what the input can carry, with room to go past them. Where the input ends at `max`, as for a 0 to 10 V gauge read at 0 to 10 V, a gauge at the end of its scale is `ok` at `max` and never `over_range`, however high the pressure is."
+source = ["D40", "D150"]
+not_checked = "Neither is compared with the scale of the input. A device file with a range the signal can never reach, or never leave, is taken."
+
+[[assumption]]
+id = "GAUGE-A6"
+about = "wiring"
+text = "The scale in the bus file, `volts_per_decade`, and `offset_v` are those of the gauge on the line, as its signal arrives at the terminal. With wrong ones it shows another pressure, and that is `ok` as long as it is in range."
+source = ["goal-02", "D40"]
+not_checked = "Nothing reads the gauge's type. Of the numbers, only that `volts_per_decade` is above zero is checked."
+
+[[assumption]]
+id = "GAUGE-A7"
+about = "wiring"
+text = "`unit` is the unit the gauge's curve or scale is written in. A linear gauge scaled in mTorr with `unit = \"Torr\"` reads a thousand times too high, and one whose input is scaled in volts or in percent, with no `unit`, shows that number as Torr."
+source = ["D42"]
+not_checked = "The unit of the scale is used only when `unit` is left out, and is never compared with it. The device file takes both mistakes."
+
+[[assumption]]
+id = "GAUGE-A8"
+about = "process"
+text = "After the terminal flagged the input as invalid, or the bus was lost, the reading can be used again as soon as the input is valid. The gauge then reads on by itself, with no Reset, and nothing in the device shows that there was a gap."
+source = ["D40"]
+checked_by = [
+  "scenario: invalid_input",
+  "scenario: bus_lost",
+  "test: crates/vc-rt/tests/gauge.rs::a_lost_bus_makes_it_invalid_and_it_recovers_by_itself",
+]
+
+[[assumption]]
+id = "GAUGE-A9"
+about = "process"
+text = "The signal is steady enough to be used as it is. There is no filter: a jump that lasts one cycle is the pressure for that cycle, also for a condition that is compared with it."
+source = ["goal-04", "goal-08"]
+not_checked = "Nothing judges how fast a pressure may change. The scenario `one_cycle` shows that a jump is taken as it is."
+
+[[does_not]]
+text = "It has no commands: it does not switch a gauge on or off, start its emission, degas it, or set its zero."
+
+[[does_not]]
+text = "It has no digital interface to the gauge, and no input for a gauge's own status or error output."
+
+[[does_not]]
+text = "It does not filter, average, or delay the reading. An interlock's `on_lost_delay_ms` delays a trip, and nothing else."
+
+[[does_not]]
+text = "It does not read a table of points, a curve that bends, or an output that falls as the pressure rises."
+
+[[does_not]]
+text = "It does not correct the reading for the gas or for temperature."
+
+[[does_not]]
+text = "It does not join two gauges into one reading, or compare one with another."
+
+[[does_not]]
+text = "Being out of range is no alarm and no fault. It is shown by the icon, and by the `<` or `>` at the number."
+
+[[does_not]]
+text = "Its state cannot be asked for by an interlock or a behavior, only its pressure: a gauge that is `under_range` meets a condition that has only a `below`."
+
+[[builder]]
+text = "Take the curve from the gauge's manual, in the unit the manual gives it in, and put that unit in `unit`. For a log gauge, `offset_v` is the output at a pressure of 1 in that unit."
+
+[[builder]]
+text = "For a linear gauge, scale the input in pressure in the bus file and leave `unit` out, so that the unit of the scale is used."
+
+[[builder]]
+text = "Set `min` above the pressure that 0 V stands for, where the gauge allows it, so that a gauge without a signal is at least `under_range` and not `ok`."
+
+[[builder]]
+text = "Where a condition asks for a pressure `below` a value and a dead gauge must not meet it, give the condition an `above` as well: `under_range` fails every `above`, and one just over `min` also fails a gauge that sits at `min`. The condition then also fails when the pressure is truly that low."
+
+[[builder]]
+text = "Keep every `above` and `below` well between `min` and `max`. The device file takes one that is at a limit or outside them, and it may then never be met, or always."
+
+[[builder]]
+text = "At the bench, put known voltages on the input, one of them past each end of the range, and compare the pressures with the manual's table. Then unplug the gauge, and see what it reads."

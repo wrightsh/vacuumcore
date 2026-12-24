@@ -1,0 +1,299 @@
+# What a turbo pump does, as named scenarios (Goal 16, D168). Each is run
+# through the real state machine of crates/vc-device/src/turbo.rs every
+# 10 ms, and its timeline is written into docs/devices/turbo_pump.md. Times
+# are bus time from 0, and far shorter than a real pump's; the inputs are
+# off and valid until a step changes them. The first 3 s are the rundown a
+# program start begins with (D174), so a pump that is to be at rest is
+# started after them.
+
+[device]
+accelerating_input = true
+accel_timeout_ms = 5000
+rundown_ms = 3000
+input_filter_ms = 100
+on_fault = "off"
+
+[[scenario]]
+name = "start_and_stop"
+title = "The pump is started, comes to speed in time, and is stopped; it counts as stopped after the rundown"
+steps = [
+  { at_ms = 4000, command = "turbo.start" },
+  { at_ms = 4100, input = { accelerating_input = true } },
+  { at_ms = 6000, input = { at_speed_input = true, accelerating_input = false } },
+  { at_ms = 8000, command = "turbo.stop" },
+  { at_ms = 8500, input = { at_speed_input = false } },
+  { until_ms = 11500 },
+]
+
+[[scenario]]
+name = "no_accelerating_input"
+title = "A pump with no accelerating input works the same: only at speed ends the acceleration"
+device = { accelerating_input = false }
+steps = [
+  { at_ms = 100, command = "turbo.start" },
+  { at_ms = 2000, input = { at_speed_input = true } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "stop_while_accelerating"
+title = "Stop soon after Start still takes the whole rundown"
+steps = [
+  { at_ms = 100, command = "turbo.start" },
+  { at_ms = 200, input = { accelerating_input = true } },
+  { at_ms = 500, command = "turbo.stop" },
+  { at_ms = 600, input = { accelerating_input = false } },
+  { until_ms = 4000 },
+]
+
+[[scenario]]
+name = "start_during_rundown"
+title = "Start during the rundown accelerates again, with a full time-out"
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 0, input = { accelerating_input = true } },
+  { at_ms = 1000, input = { at_speed_input = true, accelerating_input = false } },
+  { at_ms = 2000, command = "turbo.stop" },
+  { at_ms = 2500, input = { at_speed_input = false } },
+  { at_ms = 4000, command = "turbo.start" },
+  { at_ms = 4100, input = { accelerating_input = true } },
+  { at_ms = 8900, input = { at_speed_input = true, accelerating_input = false } },
+  { until_ms = 9000 },
+]
+
+[[scenario]]
+name = "start_while_still_at_speed"
+title = "Start soon after Stop, with the at-speed input still on: the pump counts as at speed in the same cycle"
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 1000, input = { at_speed_input = true } },
+  { at_ms = 2000, command = "turbo.stop" },
+  { at_ms = 2200, command = "turbo.start" },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "accel_timeout"
+title = "The pump never comes to speed; a second Start does not start the time-out again, and Reset runs down before it is stopped"
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 100, input = { accelerating_input = true } },
+  { at_ms = 3000, command = "turbo.start" },
+  { at_ms = 6000, command = "turbo.reset" },
+  { at_ms = 6100, input = { accelerating_input = false } },
+  { until_ms = 9500 },
+]
+
+[[scenario]]
+name = "short_drop"
+title = "At speed drops out for less than the filter, twice, and nothing happens"
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 1000, input = { at_speed_input = true } },
+  { at_ms = 2000, input = { at_speed_input = false } },
+  { at_ms = 2090, input = { at_speed_input = true } },
+  { at_ms = 2100, input = { at_speed_input = false } },
+  { at_ms = 2190, input = { at_speed_input = true } },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "speed_lost"
+title = "At speed goes off for as long as the filter: the pump is switched off, and its input coming back changes nothing"
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 1000, input = { at_speed_input = true } },
+  { at_ms = 2000, input = { at_speed_input = false } },
+  { at_ms = 3000, input = { at_speed_input = true } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "inputs_overlap"
+title = "The two inputs overlap for less than the filter when the pump comes to speed: it counts as at speed when the accelerating input goes off"
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 100, input = { accelerating_input = true } },
+  { at_ms = 1000, input = { at_speed_input = true } },
+  { at_ms = 1080, input = { accelerating_input = false } },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+# Before `input_conflict`: the table under Faults runs the first scenario of
+# a fault with each `on_fault`, and only a running pump shows the difference.
+name = "at_speed_stuck_on"
+title = "The at-speed input is stuck on: nothing shows it at rest, the pump counts as at speed in the cycle it is started, and the accelerating input shows it"
+steps = [
+  { at_ms = 0, input = { at_speed_input = true } },
+  { at_ms = 4000, command = "turbo.start" },
+  { at_ms = 4100, input = { accelerating_input = true } },
+  { until_ms = 4500 },
+]
+
+[[scenario]]
+name = "at_speed_stuck_on_unseen"
+title = "The same with no accelerating input: the pump counts as at speed as long as it is on, and as stopped after the rundown"
+device = { accelerating_input = false }
+steps = [
+  { at_ms = 0, input = { at_speed_input = true } },
+  { at_ms = 4000, command = "turbo.start" },
+  { at_ms = 7000, command = "turbo.stop" },
+  { until_ms = 10500 },
+]
+
+[[scenario]]
+name = "input_conflict"
+title = "Both inputs are on while the pump is stopped; a Reset with both still on faults again after a whole filter"
+steps = [
+  { at_ms = 4000, input = { at_speed_input = true, accelerating_input = true } },
+  { at_ms = 5000, command = "turbo.reset" },
+  { until_ms = 5500 },
+]
+
+[[scenario]]
+name = "inputs_swapped"
+title = "The two inputs are swapped: the pump counts as at speed while it accelerates, and faults when it is at speed"
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 100, input = { at_speed_input = true } },
+  { at_ms = 2000, input = { at_speed_input = false, accelerating_input = true } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "invalid_input"
+title = "An invalid input is nothing at rest or in the rundown, and a fault at once while the pump runs"
+steps = [
+  { at_ms = 0, input = { valid = false } },
+  { at_ms = 3500, input = { valid = true } },
+  { at_ms = 4000, command = "turbo.start" },
+  { at_ms = 5000, input = { at_speed_input = true } },
+  { at_ms = 6000, input = { valid = false } },
+  { at_ms = 6500, command = "turbo.reset" },
+  { until_ms = 10000 },
+]
+
+[[scenario]]
+name = "started_with_an_invalid_input"
+title = "With `on_fault = \"hold\"` a Start while an input is invalid faults in the same cycle too, and the output is never switched on"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 3500, input = { valid = false } },
+  { at_ms = 4000, command = "turbo.start" },
+  { at_ms = 5000, input = { valid = true } },
+  { until_ms = 5500 },
+]
+
+[[scenario]]
+name = "bus_lost"
+title = "The bus is lost with the pump at speed and comes back; the pump stays off until Reset and a new Start"
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 1000, input = { at_speed_input = true } },
+  { at_ms = 2000, input = { bus_lost = true } },
+  { at_ms = 2500, input = { bus_lost = false } },
+  { at_ms = 3000, input = { at_speed_input = false } },
+  { at_ms = 3500, command = "turbo.reset" },
+  { at_ms = 7000, command = "turbo.start" },
+  { until_ms = 7100 },
+]
+
+[[scenario]]
+name = "bus_lost_while_not_running"
+title = "The bus is lost during the rundown and again at rest: neither is a fault, and the rundown ends on time"
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 1000, input = { at_speed_input = true } },
+  { at_ms = 2000, command = "turbo.stop" },
+  { at_ms = 2500, input = { bus_lost = true } },
+  { at_ms = 6000, input = { bus_lost = false, at_speed_input = false } },
+  { at_ms = 7000, input = { bus_lost = true } },
+  { at_ms = 7500, input = { bus_lost = false } },
+  { until_ms = 8000 },
+]
+
+[[scenario]]
+name = "conflict_across_a_lost_bus"
+title = "Both inputs are on for less than the filter when the bus is lost, and still on when it is back: the time without the bus counts, and it is a fault at once"
+steps = [
+  { at_ms = 4000, input = { at_speed_input = true, accelerating_input = true } },
+  { at_ms = 4050, input = { bus_lost = true } },
+  { at_ms = 6000, input = { bus_lost = false } },
+  { until_ms = 6500 },
+]
+
+[[scenario]]
+name = "held_fault_then_bus_lost"
+title = "With `on_fault = \"hold\"` a fault leaves the pump running; losing the bus switches it off, and it stays off when the bus is back"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 1000, input = { at_speed_input = true } },
+  { at_ms = 2000, input = { at_speed_input = false } },
+  { at_ms = 4000, input = { bus_lost = true } },
+  { at_ms = 5000, input = { bus_lost = false } },
+  { until_ms = 5500 },
+]
+
+[[scenario]]
+name = "all_off"
+title = "All off with the pump at speed; a second All off does not start the rundown again"
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 1000, input = { at_speed_input = true } },
+  { at_ms = 2000, command = "all_off" },
+  { at_ms = 2500, input = { at_speed_input = false } },
+  { at_ms = 4000, command = "all_off" },
+  { until_ms = 5500 },
+]
+
+[[scenario]]
+name = "all_off_in_a_held_fault"
+title = "All off in a held fault switches the pump off; the fault stays, and the rundown is counted only from Reset"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 1000, input = { at_speed_input = true } },
+  { at_ms = 2000, input = { at_speed_input = false } },
+  { at_ms = 3000, command = "all_off" },
+  { at_ms = 7000, command = "turbo.reset" },
+  { until_ms = 10500 },
+]
+
+[[scenario]]
+name = "reset_of_a_held_fault"
+title = "With `on_fault = \"hold\"` Stop is refused in the fault and the pump runs on, also when it is at speed again; Reset switches it off"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, command = "turbo.start" },
+  { at_ms = 1000, input = { at_speed_input = true } },
+  { at_ms = 2000, input = { at_speed_input = false } },
+  { at_ms = 2500, input = { at_speed_input = true } },
+  { at_ms = 3000, command = "turbo.stop" },
+  { at_ms = 4000, command = "turbo.reset" },
+  { until_ms = 7500 },
+]
+
+[[scenario]]
+name = "starts_while_spinning"
+title = "The program starts with the pump still turning from the last run: it counts as stopped only after a whole rundown"
+steps = [
+  { at_ms = 0, input = { at_speed_input = true } },
+  { at_ms = 1000, input = { at_speed_input = false } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "refused"
+title = "What is refused changes nothing, and neither does a Start or Stop that asks for what is so already"
+steps = [
+  { at_ms = 0, command = "turbo.reset" },
+  { at_ms = 100, command = "turbo.stop" },
+  { at_ms = 200, command = "turbo.start" },
+  { at_ms = 1000, input = { at_speed_input = true } },
+  { at_ms = 1500, command = "turbo.start" },
+  { at_ms = 2000, input = { at_speed_input = false } },
+  { at_ms = 2500, command = "turbo.start" },
+  { until_ms = 3000 },
+]

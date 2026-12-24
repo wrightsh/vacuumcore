@@ -1,0 +1,352 @@
+# What the RF generator is for, what its words mean, and what it takes to
+# be true (Goal 16, D169). `cargo xtask device-docs` builds
+# docs/devices/rf_generator.md from this file, the code, and
+# rf_generator.scenarios.toml.
+#
+# An assumption's id is kept for good: the id of one that is removed is
+# not used again. The two `approved` keys are written by `cargo xtask
+# device-docs --approve rf_generator`, which the user runs, and never by
+# hand.
+
+format = 1
+approved = "2026-12-23"
+approved_digest = "244b756346ee91d43b4743938f20d983915bfef0f1829ec456749cb38c4f31ef"
+
+summary = "An RF generator with an analog interface: a digital output switches RF on, an analog output gives the power setpoint, and two analog inputs read forward and reflected power. Four status inputs, and an output that selects forward or load regulation, may be left out. VacuumCore sets the power, switches RF on, waits for forward power to reach the setpoint, and switches RF off when it does not get there, does not stay, or too much is reflected."
+models = [
+  "The Advanced Energy RFG 1250 and generators with the same 25-pin \"RFG type\" analog interface: RF on as a level, setpoint and power monitors at 0 to 10 V.",
+  "A generator that a contact switches between forward and load regulation, as an Advanced Energy Paramount allows.",
+]
+
+[state.off]
+text = "RF is off and the setpoint output is zero. The power that was set is kept, and shown, for the next RF on. Of the inputs only `overtemp` is judged; forward and reflected power are shown and not watched."
+
+[state.ramping]
+text = "RF is on, and forward power has not yet been within tolerance of the setpoint. It leaves in the first cycle in which it is, with `rf_status` on if that is wired and the setpoint is above 0 W; or on RF off, on All off, or on a fault."
+
+[state.on]
+text = "RF is on, and forward power reached the setpoint. At a setpoint of 0 W it is `on` too, with no power. It leaves on RF off, All off, a fault, or a new power that forward power is not already within tolerance of. Forward power may be out of tolerance for up to `deviation_ms` while this state still holds, also for an interlock that requires it."
+
+[state.fault]
+text = "RF is off, the setpoint is 0 W, and a selectable regulation is back at forward, whatever the fault. The first fault stays the one shown. Only Reset is taken."
+
+[fault.ramp_timeout]
+text = "Forward power did not come within tolerance within `ramp_timeout_ms`, or `rf_status` did not come on: a generator that is off, in an error of its own, or stopped by its interlock loop, a load it cannot deliver into, or a broken wire."
+
+[fault.power_deviation]
+text = "With RF `on`, forward power was out of tolerance for `deviation_ms` without a break: a generator that limits its power, or one that went off with no `rf_status` wired to say so."
+
+[fault.reflected_high]
+text = "Reflected power was above `reflected_limit_w` for `reflected_ms` without a break, while ramping or on: a matching network that did not tune, or a plasma that did not light or went out. The end of the ramp and a new power do not start the time again."
+
+[fault.overtemp]
+text = "The `overtemp` input was on for `input_filter_ms`, with RF on or off: too little cooling, or an input that should be in `active_low`. Time in between without valid inputs or without the bus counts towards it while RF is off."
+
+[fault.not_ready]
+text = "The `ac_on` input was off for `input_filter_ms` with RF on. With RF off it shows nothing: RF on then switches the output on, and the fault follows after the filter."
+
+[fault.rf_lost]
+text = "The `rf_status` input was off for `input_filter_ms` with RF `on` above 0 W: the generator switched itself off, or its interlock loop opened."
+
+[fault.io_invalid]
+text = "A terminal flagged one of the generator's inputs as invalid with RF on or in the cycle it was switched on, or the bus was lost with RF on. It faults at once, with no filter."
+
+[key.rf_on]
+text = "The digital output that switches RF on: on for as long as RF is to be on, off to stop it. It is a level, not a pulse."
+
+[key.setpoint]
+text = "The analog output the generator takes its power setpoint from, scaled in watts in the bus file. It is zero whenever RF is off. A power above the end of its scale is written as the end."
+
+[key.forward]
+text = "The analog input that reads forward power, scaled in the unit of the setpoint. In load regulation the generator puts load power on it, and that is what is then compared with the setpoint."
+
+[key.reflected]
+text = "The analog input that reads reflected power, scaled in the unit of the setpoint. It is compared with `reflected_limit_w` only while RF is on."
+
+[key.rf_status]
+text = "The input that is on while the generator gives RF power. The ramp then waits for it, and losing it is `rf_lost`. It is looked at only with RF on and above 0 W."
+
+[key.ac_on]
+text = "The input that is on when the generator has its supply. It is judged only with RF on."
+
+[key.overtemp]
+text = "The input that is on when the generator is too hot. It is the one input that faults with RF off as well."
+
+[key.at_limit]
+text = "The input that is on while the generator limits its own power. It is shown, and nothing acts on it."
+
+[key.active_low]
+text = "The status inputs that read 0 when they are asserted, by key: `active_low = [\"overtemp\"]`. One that is not wired is refused; whether the list is right is not checked."
+
+[key.min_power]
+text = "The smallest power above 0 W the generator can give. A smaller one is raised to it without a word, also one from a recipe, whose check takes 0 to `max_power`."
+
+[key.max_power]
+text = "The largest setpoint. A larger one is held to it; a recipe with a larger one is refused. It is not compared with the scale of the setpoint."
+
+[key.tolerance_pct]
+text = "How far forward power may be from the setpoint, in % of the setpoint, not of `max_power`. Exactly on the limit is within. Any number above zero is taken, also above 100."
+
+[key.min_tolerance_w]
+text = "The tolerance is never smaller than this, so that it can be met at a low power. A setpoint no larger than this is within tolerance with no power at all. It is in the unit of the signals."
+
+[key.ramp_timeout_ms]
+text = "How long the ramp may take, counted from RF on, and again from each `rf.set_power` with RF on. A second RF on does not start it again. At least two cycles."
+
+[key.deviation_ms]
+text = "How long forward power may be out of tolerance once RF is `on`. Coming back within tolerance starts it again, and so does `rf.set_power`. At least two cycles."
+
+[key.reflected_limit_w]
+text = "The reflected power above which RF may not stay on. Exactly on it is allowed. It is one number for every setpoint, in the unit of the signals, and it is not compared with `max_power`."
+
+[key.reflected_ms]
+text = "How long reflected power may be above its limit. Falling back to the limit starts it again, and so does RF off; the end of the ramp and `rf.set_power` do not. At least two cycles."
+
+[key.input_filter_ms]
+text = "How long `overtemp` may be on, or `ac_on` or `rf_status` off, before it is a fault; a fault comes when the time is reached. It does not delay an invalid input. Any value is taken, also 0 and one longer than the other times."
+
+[key.unit]
+text = "The unit to show. It converts nothing, and it is not compared with the unit of the signals."
+
+[key.regulation]
+text = "What the generator regulates: `forward` or `load` where it is wired for one, which only labels the forward reading in the tray; `selectable` where an output of VacuumCore selects it."
+
+[key.regulation_output]
+text = "The digital output that selects load regulation. It is switched to load with RF off only; a fault, Reset, All off, and a lost bus put it back to forward, and it stays there until load is selected again."
+
+[key.regulation_load_level]
+text = "The level of `regulation_output` that selects load. With `off`, the output is on for forward, from the first cycle on, and also in a fault, on All off, and after a lost bus."
+
+[command."rf.set_power"]
+text = "Sets the power. With RF off it is only kept. With RF on it goes to the output in the same cycle, and the ramp and every time but those of `overtemp` and reflected power start again, also for the power that is set already. A power between 0 and `min_power` is raised to `min_power`; zero, or less, is 0 W and leaves RF on. No interlock can block it."
+
+[command."rf.on"]
+text = "Switches RF on at the power that was set last, or at 0 W after a program start, a fault, or a Reset. While RF is on it is taken and changes nothing."
+
+[command."rf.off"]
+text = "Switches RF off and the setpoint output to zero. The power that was set is kept, and the next RF on goes back to it. It is refused in a fault, where RF is off already."
+
+[command."rf.regulate_forward"]
+text = "Selects forward regulation, with RF off and `regulation = \"selectable\"` only. Asking for the one it is in is taken and changes nothing."
+
+[command."rf.regulate_load"]
+text = "Selects load regulation, with RF off and `regulation = \"selectable\"` only. It stays selected through RF off. A fault, Reset, All off, and a lost bus go back to forward."
+
+[command."rf.reset"]
+text = "Clears a fault and leaves RF off, at 0 W, in forward regulation if that is selectable. The power has to be set again. An `overtemp` input that is still on faults again after a whole filter, and RF on is taken in between."
+
+[reading.setpoint]
+text = "The power that was set, after `min_power` and `max_power`. With RF off it still shows it, while the output is zero; in a fault it is 0."
+
+[reading.forward]
+text = "What the forward input reads, in every state; in load regulation that is load power, under the same name. None while any input of the generator is invalid."
+
+[reading.reflected]
+text = "What the reflected input reads, in every state. None while any input of the generator is invalid."
+
+[[assumption]]
+id = "RF-A1"
+about = "hardware"
+text = "The generator holds its power with its own control loop. VacuumCore writes the setpoint and never corrects it from the readings; a generator that does not reach it or keep it faults."
+source = ["goal-04", "D47"]
+checked_by = ["scenario: ramp_timeout", "scenario: power_deviation"]
+
+[[assumption]]
+id = "RF-A2"
+about = "hardware"
+text = "The two power readings are the power at the generator's output. One that reads right and delivers wrong looks healthy, and so does one whose power is lost between it and the plasma."
+source = ["goal-04"]
+not_checked = "The device has no second measurement of the power."
+
+[[assumption]]
+id = "RF-A3"
+about = "hardware"
+text = "RF is off when the output `rf_on` is off or the setpoint is zero. A generator that goes on giving power, or that is run from its own panel, is not a fault, also where `rf_status` says so."
+source = ["goal-04", "D47"]
+not_checked = "With RF off only `overtemp` is judged. The scenario `power_with_rf_off` shows that the other inputs change nothing."
+
+[[assumption]]
+id = "RF-A4"
+about = "hardware"
+text = "The setpoint and both readings are linear in power, so two points in the bus file scale each."
+source = ["goal-04", "D21"]
+not_checked = "A curve in the setpoint or in forward power shows only when it is larger than the tolerance, and one in reflected power not at all."
+
+[[assumption]]
+id = "RF-A5"
+about = "wiring"
+text = "The three power signals are scaled in one unit, and `min_power`, `max_power`, `min_tolerance_w`, and `reflected_limit_w` are given in it. Signals left in volts, as a terminal has them by default, are taken with powers in watts: a setpoint of 50 then drives a 0 to 10 V output to its end, the generator's full power, until the ramp times out."
+source = ["goal-04", "D47"]
+not_checked = "Signals in two different units are refused, but a scale without a unit is not compared, and nothing compares the unit or the scale with the powers in the device file."
+
+[[assumption]]
+id = "RF-A6"
+about = "wiring"
+text = "The three scales and `max_power` are those of the generator on the line. With setpoint and forward power scaled wrong in the same way, it gives another power than it shows, with no fault."
+source = ["goal-04", "D21"]
+not_checked = "Nothing reads the generator's rated power, and `max_power` is not compared with the scale of any signal."
+
+[[assumption]]
+id = "RF-A7"
+about = "wiring"
+text = "Forward and reflected power are each wired to their own key. The device file takes them swapped; a generator that works then faults with `reflected_high` at a power above `reflected_limit_w`."
+source = ["goal-04"]
+checked_by = ["scenario: powers_swapped"]
+
+[[assumption]]
+id = "RF-A8"
+about = "wiring"
+text = "Each status input is wired to its own key, and `active_low` names those that read 0 when asserted. With `overtemp` wired to another contact, or its level the wrong way round, a hot generator is not noticed, or a cool one faults."
+source = ["goal-04", "D47"]
+not_checked = "The device file takes any order and any list. An input that never changes looks like one that has nothing to say."
+
+[[assumption]]
+id = "RF-A9"
+about = "wiring"
+text = "An input at 0 V, or off, means just that. A broken wire reads the same: on `reflected` it is no reflected power, and on `overtemp` it is a cool generator, unless that is `active_low`; neither then ever faults."
+source = ["goal-04"]
+not_checked = "0 V is a value a power may have, and a digital input is on or off. Only a break in `forward`, `ac_on`, or `rf_status` shows, and only with RF on."
+
+[[assumption]]
+id = "RF-A10"
+about = "hardware"
+text = "The contact on `rf_status` comes on at every power above 0 W that is set. One that stays off at a low power leaves the generator `ramping`, and it faults with `ramp_timeout`."
+source = ["D47", "D48"]
+checked_by = [
+  "scenario: ramp_waits_for_rf_status",
+  "test: crates/vc-rt/tests/rf.rs::no_rf_status_is_a_ramp_timeout",
+]
+
+[[assumption]]
+id = "RF-A11"
+about = "process"
+text = "Forward power that is within tolerance for one cycle has reached the setpoint. There is no time to settle: one that only passes through on its way up counts as `on`, and what waits for that state goes on."
+source = ["D47"]
+checked_by = ["scenario: passes_through_the_tolerance"]
+
+[[assumption]]
+id = "RF-A12"
+about = "process"
+text = "`on` does not mean that there is power. At 0 W it is met with none, and so it is at a setpoint no larger than its tolerance where no `rf_status` is wired."
+source = ["D47", "D48"]
+checked_by = [
+  "scenario: zero_watts",
+  "scenario: no_power_within_the_tolerance",
+  "test: crates/vc-device/src/rf.rs::zero_watts_is_a_real_setpoint_and_needs_no_rf_status",
+]
+
+[[assumption]]
+id = "RF-A13"
+about = "process"
+text = "One `reflected_limit_w` is right for every setpoint. A setpoint below it may be reflected whole, with nothing delivered, and the generator is `on` with no fault."
+source = ["goal-04", "D47"]
+not_checked = "Reflected power is compared with that number only, never with forward power. The scenario `all_power_reflected` shows it."
+
+[[assumption]]
+id = "RF-A14"
+about = "wiring"
+text = "The generator regulates what `regulation`, or the output that selects it, says. With another mode at the generator it holds another power at the plasma than the one that was meant, and reads as if all were well."
+source = ["D48"]
+not_checked = "Nothing reads the mode back, and the same input is compared with the setpoint in both."
+
+[[assumption]]
+id = "RF-A15"
+about = "hardware"
+text = "The generator may be switched from load to forward regulation in the moment RF goes off, while its power still falls: a fault, and All off, do both in one cycle."
+source = ["D48"]
+not_checked = "The scenarios `regulation` and `all_off_in_load_regulation` show the two outputs changing together. What the generator makes of it nothing sees."
+
+[[assumption]]
+id = "RF-A16"
+about = "process"
+text = "Switching RF off is right in every fault, on All off, and when the bus is lost with RF on. There is no `hold`, and no interlock stops it. RF stays off until it is switched on again, after a fault only once it is Reset."
+source = ["D24", "D47", "D68"]
+checked_by = [
+  "scenario: all_off",
+  "scenario: bus_lost",
+  "test: crates/vc-rt/tests/rf.rs::all_off_switches_rf_off",
+  "test: crates/vc-rt/tests/rf.rs::bus_loss_faults_it_with_rf_off",
+  "test: crates/vc-rt/tests/rf.rs::the_bench_rf_interlock_blocks_rf_on_and_never_rf_off",
+]
+
+[[assumption]]
+id = "RF-A17"
+about = "process"
+text = "A generator with RF off needs no inputs, so an invalid one is not a fault until RF is switched on."
+source = ["D47"]
+checked_by = [
+  "scenario: invalid_input",
+  "scenario: switched_on_with_an_invalid_input",
+  "test: crates/vc-device/src/rf.rs::invalid_inputs_fault_only_with_rf_on_and_bus_loss_too",
+]
+
+[[assumption]]
+id = "RF-A18"
+about = "wiring"
+text = "The terminals of `rf_on` and `setpoint` switch off and drive zero by themselves when process data stops, so a crash of the program stops RF."
+source = ["D24", "goal-02", "bench: docs/target-setup.md, RF generator (Goal 4 step 4.10)"]
+not_checked = "It is the terminals' own watchdog, and for the analog one a setting in the bus file, which the device file does not look at. The bench showed it for an EL2008 and an EL4002."
+
+[[assumption]]
+id = "RF-A19"
+about = "wiring"
+text = "`input_filter_ms` is longer than the bounce of the status contacts and shorter than any change of them that matters. It is one time for all of them: a long one hides `overtemp`, `not_ready`, and `rf_lost`."
+source = ["D47"]
+not_checked = "It is not compared with anything: a device file with 0 or with 60000 is taken."
+
+[[does_not]]
+text = "It is not the generator's interlock loop and has no part in it. That loop is hardwired and belongs to the machine's safety circuit."
+
+[[does_not]]
+text = "It has no digital interface to the generator: no serial or fieldbus link, no error codes, and no way to clear an error in the generator. Reset clears the fault in VacuumCore only."
+
+[[does_not]]
+text = "It does not ramp the setpoint. The output goes to its new value in one cycle; how fast the power follows is the generator's."
+
+[[does_not]]
+text = "It does not tune or read a matching network, or a DC bias."
+
+[[does_not]]
+text = "It does not calculate load power as forward less reflected, and does not limit it."
+
+[[does_not]]
+text = "It does not pulse RF, set a frequency, or take part in the phase of two generators."
+
+[[does_not]]
+text = "It does not know whether there is a plasma. Reflected power and the generator's own status are all it sees."
+
+[[does_not]]
+text = "It does not act on `at_limit`."
+
+[[does_not]]
+text = "It does not look at pressure, gas, or cooling water. What must be true before RF comes on, or while it is on, is an interlock's to say."
+
+[[builder]]
+text = "Wire the generator's interlock loop through the machine's safety circuit, not through VacuumCore."
+
+[[builder]]
+text = "Scale all three power signals in watts in the bus file, from the generator's manual, and give `max_power` no higher than the end of the setpoint's scale. With all three left in volts the file is taken, and the generator is driven to full power."
+
+[[builder]]
+text = "Set the setpoint's channel to drive zero when process data stops, as tools/bench/rf/bus.toml does."
+
+[[builder]]
+text = "Wire `rf_status` if the generator has it: without it a small setpoint counts as reached with no power. Wire `overtemp` so that a broken wire reads as hot, with `active_low`, where the contact allows it."
+
+[[builder]]
+text = "Measure at the terminal which level each status contact has when it is asserted, and put those that read 0 into `active_low`."
+
+[[builder]]
+text = "Take `reflected_limit_w` and `reflected_ms` from what the generator stands and from how long the matching network needs to tune. Keep the limit below the smallest power that is used, or that power may be reflected whole unseen."
+
+[[builder]]
+text = "Keep `min_tolerance_w` below `min_power`, and take `ramp_timeout_ms` from the slowest ramp seen on the tool, with room."
+
+[[builder]]
+text = "Interlock `rf.on` on what the plasma needs, with `on_lost = \"rf.off\"`. Without `on_lost` a lost interlock leaves RF on, and `rf.set_power` can still raise it, also from 0 W."
+
+[[builder]]
+text = "After RF off or All off the next RF on goes back to the last power. Let a behavior set the power before each RF on, and select load regulation again where it is used: All off, a fault, and a lost bus go back to forward."
+
+[[builder]]
+text = "At the bench, set two powers and measure the setpoint with a meter; compare forward power with the generator's display; then play each status contact, and pull the bus cable, and see RF go off."

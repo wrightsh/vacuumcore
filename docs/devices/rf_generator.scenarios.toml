@@ -1,0 +1,389 @@
+# What an RF generator does, as named scenarios (Goal 16, D168). Each is run
+# through the real state machine of crates/vc-device/src/rf.rs every 10 ms,
+# and its timeline is written into docs/devices/rf_generator.md. Times are
+# bus time from 0, and not those of a real generator; the inputs are 0 or
+# off, and valid, until a step changes them.
+
+[device]
+rf_status = true
+min_power = 10.0
+max_power = 1000.0
+tolerance_pct = 2.0         # 10 W either side of 500 W
+min_tolerance_w = 5.0
+ramp_timeout_ms = 3000
+deviation_ms = 1000
+reflected_limit_w = 100.0
+reflected_ms = 500
+input_filter_ms = 100
+
+[[scenario]]
+name = "on_and_off"
+title = "The power is set with RF off, RF is switched on and ramps to it, and off again; the setpoint is kept, and RF on goes back to it"
+steps = [
+  { at_ms = 100, command = "rf.set_power", value = 500.0 },
+  { at_ms = 500, command = "rf.on" },
+  { at_ms = 700, input = { rf_status = true, forward = 300.0 } },
+  { at_ms = 900, input = { forward = 495.0 } },
+  { at_ms = 2000, command = "rf.off" },
+  { at_ms = 2100, input = { rf_status = false, forward = 0.0 } },
+  { at_ms = 3000, command = "rf.on" },
+  { until_ms = 3200 },
+]
+
+[[scenario]]
+name = "ramp_waits_for_rf_status"
+title = "Forward power is within tolerance, and the ramp ends only when RF status is on too"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { forward = 500.0 } },
+  { at_ms = 1000, input = { rf_status = true } },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "ramp_timeout"
+title = "Forward power never reaches the setpoint; a second RF on does not start the time-out again, and Reset leaves RF off at 0 W"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 400.0 } },
+  { at_ms = 2000, command = "rf.on" },
+  { at_ms = 3300, input = { rf_status = false, forward = 0.0 } },
+  { at_ms = 4000, command = "rf.reset" },
+  { at_ms = 4500, command = "rf.on" },
+  { until_ms = 5000 },
+]
+
+[[scenario]]
+name = "passes_through_the_tolerance"
+title = "Forward power only passes through the tolerance on its way up: RF counts as on in that cycle, and faults after the deviation time"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 310, input = { forward = 600.0 } },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "short_deviation"
+title = "Forward power is out of tolerance for less than the deviation time, twice, and nothing happens"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 1000, input = { forward = 450.0 } },
+  { at_ms = 1900, input = { forward = 500.0 } },
+  { at_ms = 2000, input = { forward = 450.0 } },
+  { at_ms = 2900, input = { forward = 500.0 } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "power_deviation"
+title = "Forward power stays out of tolerance for the deviation time"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 1000, input = { forward = 450.0 } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "new_setpoint"
+title = "A new power with RF on ramps again with a whole time-out; one within the tolerance of the forward power is reached in the same cycle, and one above `max_power` is held to it"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 1000, command = "rf.set_power", value = 505.0 },
+  { at_ms = 2000, command = "rf.set_power", value = 5000.0 },
+  { at_ms = 4900, input = { forward = 1000.0 } },
+  { until_ms = 5000 },
+]
+
+[[scenario]]
+name = "zero_watts"
+title = "RF on at 0 W is on at once with nothing to see; a power between 0 and `min_power` is raised to it, and setting 0 W with RF on leaves RF on"
+steps = [
+  { at_ms = 0, command = "rf.on" },
+  { at_ms = 1000, command = "rf.set_power", value = 3.0 },
+  { at_ms = 1200, input = { rf_status = true, forward = 10.0 } },
+  { at_ms = 2000, command = "rf.set_power", value = 0.0 },
+  { at_ms = 2200, input = { rf_status = false, forward = 0.0 } },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "no_power_within_the_tolerance"
+title = "With no RF status wired and a setpoint no larger than `min_tolerance_w`, RF counts as on with no power at all"
+device = { rf_status = false, min_power = 0.0 }
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 5.0 },
+  { at_ms = 100, command = "rf.on" },
+  { until_ms = 2000 },
+]
+
+[[scenario]]
+name = "reflected_high"
+title = "Reflected power is above its limit for less than its time, exactly on it, and then above it for as long: RF goes off"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 1000, input = { reflected = 150.0 } },
+  { at_ms = 1400, input = { reflected = 100.0 } },
+  { at_ms = 2000, input = { reflected = 150.0 } },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "reflected_through_the_ramp"
+title = "Reflected power is above its limit before the ramp ends: its time runs on into `on`"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 200, input = { rf_status = true, reflected = 150.0 } },
+  { at_ms = 600, input = { forward = 500.0 } },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "reflected_with_new_setpoints"
+title = "The same power is set again twice with reflected power above its limit: the fault comes on time all the same"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 1000, input = { reflected = 150.0 } },
+  { at_ms = 1200, command = "rf.set_power", value = 500.0 },
+  { at_ms = 1400, command = "rf.set_power", value = 500.0 },
+  { until_ms = 2000 },
+]
+
+[[scenario]]
+name = "rf_lost"
+title = "RF status drops out for less than the filter, and then for as long: RF goes off, with forward power still right"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 1000, input = { rf_status = false } },
+  { at_ms = 1090, input = { rf_status = true } },
+  { at_ms = 2000, input = { rf_status = false } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "overtemp"
+title = "Overtemperature with RF on faults after the filter; a Reset with it still on faults again after a whole filter, and RF comes on in between if it is told to"
+device = { overtemp = true }
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 1000, input = { overtemp = true } },
+  { at_ms = 1200, input = { rf_status = false, forward = 0.0 } },
+  { at_ms = 2000, command = "rf.reset" },
+  { at_ms = 2050, command = "rf.on" },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "overtemp_with_rf_off"
+title = "Overtemperature faults with RF off too, and the power that was set is gone"
+device = { overtemp = true }
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 1000, input = { overtemp = true } },
+  { at_ms = 2000, input = { overtemp = false } },
+  { at_ms = 2500, command = "rf.reset" },
+  { at_ms = 3000, command = "rf.on" },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "overtemp_across_a_lost_bus"
+title = "Overtemperature is on for less than the filter when the bus is lost with RF off, and still on when it is back: the time without the bus counts, and it is a fault at once"
+device = { overtemp = true }
+steps = [
+  { at_ms = 1000, input = { overtemp = true } },
+  { at_ms = 1050, input = { bus_lost = true } },
+  { at_ms = 2000, input = { bus_lost = false } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "not_ready"
+title = "Without AC on nothing shows with RF off; RF on switches the output on for the length of the filter, and then faults"
+device = { ac_on = true }
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 1000, command = "rf.on" },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "at_limit"
+title = "The generator limits its own power and says so with `at_limit`: that changes nothing, and the forward power it cannot reach is the fault"
+device = { at_limit = true }
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 1000, input = { at_limit = true } },
+  { at_ms = 2000, input = { forward = 450.0 } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "invalid_input"
+title = "An invalid input is nothing with RF off, and a fault at once with RF on"
+steps = [
+  { at_ms = 0, input = { valid = false } },
+  { at_ms = 100, command = "rf.set_power", value = 500.0 },
+  { at_ms = 500, input = { valid = true } },
+  { at_ms = 1000, command = "rf.on" },
+  { at_ms = 1200, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 2000, input = { valid = false } },
+  { at_ms = 2500, input = { valid = true } },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "switched_on_with_an_invalid_input"
+title = "RF on while an input is invalid faults in the same cycle, and the outputs are never switched on"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 500, input = { valid = false } },
+  { at_ms = 1000, command = "rf.on" },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "bus_lost"
+title = "The bus is lost with RF on and comes back: RF stays off until Reset and RF on, which is then at 0 W"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 2000, input = { bus_lost = true } },
+  { at_ms = 2100, input = { rf_status = false, forward = 0.0 } },
+  { at_ms = 2500, input = { bus_lost = false } },
+  { at_ms = 3000, command = "rf.reset" },
+  { at_ms = 3500, command = "rf.on" },
+  { until_ms = 4000 },
+]
+
+[[scenario]]
+name = "bus_lost_with_rf_off"
+title = "The bus is lost with RF off: it is no fault, the power that was set is kept, and the regulation goes back to forward and stays there"
+device = { regulation = "selectable" }
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.regulate_load" },
+  { at_ms = 1000, input = { bus_lost = true } },
+  { at_ms = 2000, input = { bus_lost = false } },
+  { at_ms = 3000, command = "rf.on" },
+  { until_ms = 3100 },
+]
+
+[[scenario]]
+name = "all_off"
+title = "All off with RF on; the power that was set is kept, and RF on goes back to it"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 2000, command = "all_off" },
+  { at_ms = 2100, input = { rf_status = false, forward = 0.0 } },
+  { at_ms = 3000, command = "rf.on" },
+  { until_ms = 3100 },
+]
+
+[[scenario]]
+name = "all_off_in_load_regulation"
+title = "All off switches RF off and returns the regulation to forward in the same cycle"
+device = { regulation = "selectable" }
+steps = [
+  { at_ms = 0, command = "rf.regulate_load" },
+  { at_ms = 100, command = "rf.set_power", value = 500.0 },
+  { at_ms = 200, command = "rf.on" },
+  { at_ms = 400, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 2000, command = "all_off" },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "regulation"
+title = "The regulation is switched with RF off only, and a fault returns it to forward in the cycle that switches RF off"
+device = { regulation = "selectable" }
+steps = [
+  { at_ms = 0, command = "rf.regulate_forward" },
+  { at_ms = 100, command = "rf.regulate_load" },
+  { at_ms = 200, command = "rf.set_power", value = 500.0 },
+  { at_ms = 300, command = "rf.on" },
+  { at_ms = 500, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 1000, command = "rf.regulate_forward" },
+  { at_ms = 2000, input = { rf_status = false } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "regulation_load_level_off"
+title = "With `regulation_load_level = \"off\"` the regulation output is on for forward from the first cycle, on All off, and in a fault"
+device = { regulation = "selectable", regulation_load_level = "off" }
+steps = [
+  { at_ms = 100, command = "rf.regulate_load" },
+  { at_ms = 200, command = "rf.set_power", value = 500.0 },
+  { at_ms = 300, command = "rf.on" },
+  { at_ms = 500, input = { rf_status = true, forward = 500.0 } },
+  { at_ms = 1000, input = { rf_status = false } },
+  { at_ms = 2000, command = "all_off" },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "all_power_reflected"
+title = "A small power is reflected whole and stays below `reflected_limit_w`: RF counts as on, with nothing delivered"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 50.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, forward = 50.0, reflected = 50.0 } },
+  { until_ms = 5000 },
+]
+
+[[scenario]]
+name = "power_with_rf_off"
+title = "The generator gives power, and says so, with RF off: nothing in the device notices"
+steps = [
+  { at_ms = 1000, input = { rf_status = true, forward = 500.0, reflected = 200.0 } },
+  { until_ms = 5000 },
+]
+
+[[scenario]]
+name = "powers_swapped"
+title = "Forward and reflected power are swapped: a generator that works faults with `reflected_high`"
+steps = [
+  { at_ms = 0, command = "rf.set_power", value = 500.0 },
+  { at_ms = 100, command = "rf.on" },
+  { at_ms = 300, input = { rf_status = true, reflected = 500.0 } },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "refused"
+title = "What is refused changes nothing: a fixed regulation cannot be switched, and a fault takes only Reset"
+steps = [
+  { at_ms = 0, command = "rf.reset" },
+  { at_ms = 100, command = "rf.set_power", value = nan },
+  { at_ms = 200, command = "rf.regulate_load" },
+  { at_ms = 300, command = "rf.set_power", value = 500.0 },
+  { at_ms = 400, command = "rf.on" },
+  { at_ms = 3500, command = "rf.off" },
+  { at_ms = 3600, command = "rf.set_power", value = 100.0 },
+  { at_ms = 3700, command = "rf.on" },
+  { until_ms = 4000 },
+]
