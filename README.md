@@ -91,8 +91,8 @@ was first done on Debian 12 (bookworm); the script works on both.
    cargo run --release -p vc-bench
    ```
 
-   `cargo xtask ci` runs formatting, clippy, and every test, as the GitHub
-   workflow does. The panel shows the bench bus from
+   `cargo xtask ci` runs formatting, clippy, a check of the device
+   documents, and every test, as the GitHub workflow does. The panel shows the bench bus from
    `tools/bench/bus.toml` with its outputs looped back to its inputs.
 
    On a HiDPI screen under X11, the panel takes its scale from `Xft.dpi`,
@@ -213,6 +213,7 @@ Do the development steps first, then:
 | File | What it covers |
 |---|---|
 | [ROADMAP.md](ROADMAP.md) | What works, what is in progress, what is next |
+| [docs/devices/](docs/devices/README.md) | How each kind of device works, what it assumes, and the devices of each tool |
 | [docs/architecture.md](docs/architecture.md) | Long-term structure and the rules that hold across goals |
 | [docs/goals/goal-01-digital-io.md](docs/goals/goal-01-digital-io.md) | Goal 1: EL1008 / EL2008 bench panel |
 | [docs/goals/goal-02-analog-io-and-catalogue.md](docs/goals/goal-02-analog-io-and-catalogue.md) | Goal 2: analog I/O and the terminal catalogue |
@@ -225,6 +226,11 @@ Do the development steps first, then:
 | [docs/goals/goal-09-recipe-editor.md](docs/goals/goal-09-recipe-editor.md) | Goal 9: recipes, behavior parameters, and the Recipe tab |
 | [docs/goals/goal-10-run-screen.md](docs/goals/goal-10-run-screen.md) | Goal 10: the run screen, its objects, and its edit mode |
 | [docs/goals/goal-11-abort-hold-retry.md](docs/goals/goal-11-abort-hold-retry.md) | Goal 11: abort, hold, and retry for behaviors, and a throttle valve |
+| [docs/goals/goal-12-process-data.md](docs/goals/goal-12-process-data.md) | Goal 12: a file of readings per run, and the chart of runs |
+| [docs/goals/goal-13-system-settings-and-check-results.md](docs/goals/goal-13-system-settings-and-check-results.md) | Goal 13: settings of a system, and results calculated from a run |
+| [docs/goals/goal-14-editors.md](docs/goals/goal-14-editors.md) | Goal 14: one ribbon for every editor, and the layout editor |
+| [docs/goals/goal-15-tool-folders-and-files.md](docs/goals/goal-15-tool-folders-and-files.md) | Goal 15: a folder per tool, and where every file is |
+| [docs/goals/goal-16-device-documents.md](docs/goals/goal-16-device-documents.md) | Goal 16: the device documents and tool sheets |
 | [docs/target-setup.md](docs/target-setup.md) | Debian, PREEMPT_RT, and IgH master setup |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and questions still open |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and coding agents |

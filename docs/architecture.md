@@ -1,6 +1,6 @@
 # Architecture
 
-This describes VacuumCore as built through Goal 15, where it is heading, and
+This describes VacuumCore as built through Goal 16, where it is heading, and
 the structural rules that hold from Goal 1 onward. Each part is marked with
 the goal that brought it; the parts of later goals are marked as planned.
 
@@ -519,6 +519,38 @@ design is in `docs/goals/goal-15-tool-folders-and-files.md`.
   both applications, prints it and exits before any bus is opened.
 - Nothing here reaches the cyclic task or changes what a file holds.
 
+## Device documents (Goal 16)
+
+How a device kind works is written once, in `docs/devices/<kind>.md`, and
+what a tool has in `docs/tools/<name>.md` (D166 to D171). Both are built
+by `cargo xtask device-docs` and kept in the repository; nothing in the
+applications reads them, and nothing is added to the cyclic task.
+
+```
+code tables ─────────────┐
+<kind>.scenarios.toml ──→ step() ──→ timelines ─┐
+<kind>.toml (authored) ──────────────────────────┼──→ <kind>.md
+template (in vc-devdoc) ─────────────────────────┘
+
+a tool folder ──→ vc-config, as at startup ──→ docs/tools/<name>.md
+```
+
+- **Facts** come from the tables the code itself reads: `DeviceKind::ALL`,
+  its states, faults, commands, and readings in `vc-api`, and its
+  device-file keys in `vc-config`, which the parser uses. A new kind does
+  not compile until it is listed.
+- **Behaviour** is recorded: named scenarios are run through the kind's
+  real `step` every 10 ms of bus time, with no bus and no simulator. An
+  adapter in `vc-devdoc` does what the cyclic task's arm for the kind
+  does, All off included; the two are compared by hand.
+- **Intent** is authored in a fixed shape: a line for each fact, and the
+  kind's assumptions, each with a source and what checks it, or "not
+  checked" and why. The user approves them; a change needs it again.
+- **A tool sheet** is built from the tool folder alone, by the code that
+  loads it at startup.
+- The same code gives the same bytes, so `--check` compares. It is part
+  of `cargo xtask ci`, and names what is stale, missing, or not approved.
+
 ## Workspace
 
 ```
@@ -545,7 +577,7 @@ crates/
                    + settings.save, results                   (Goal 13)
                    + the layout file, layout.save             (Goal 14)
   vc-device/       device state machines, no I/O              (Goal 3)
-  vc-devdoc/       device documents from the code's tables    (Goal 16)
+  vc-devdoc/       device documents and tool sheets           (Goal 16)
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)
   vc-system/       systems and the tool at run time           (Goal 7)
@@ -559,8 +591,11 @@ tools/             a folder per tool, each with tool.toml   (Goal 15)
                    per set-up (gauge, turbo, interlocks, mfc,
                    rf, apc, small-tool)
 docs/examples/     the access example
+docs/devices/      a document per device kind, built          (Goal 16)
+docs/tools/        a sheet per tool folder, built             (Goal 16)
 xtask/             cargo xtask ci; layout-json, the 0.13 layout
-                   converter                                  (Goal 14)
+                   converter                                  (Goal 14);
+                   device-docs                                (Goal 16)
 ```
 
 `configs/` became `tools/` in 0.15.0 (D157); older documents name the

@@ -1,6 +1,6 @@
 ---
 name: add-device
-description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12.
+description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12; its device document from Goal 16.
 ---
 
 # Adding a device type
@@ -60,6 +60,12 @@ open, limit switches, its own unit).
     stay in the settled state until the deviation time, so a counting
     wait's `while` does not lose it on a blip? Agree what the demo's
     process does with the kind on a hold and on an abort.
+  - **What the kind assumes of the hardware (Goal 16, D169).** What does it
+    believe that no input shows: that an input which is on is true, that
+    the hardware goes to rest by itself with the outputs off, that it is
+    at rest when the program starts? What happens if that is wrong? Each
+    becomes an assumption in the kind's document (step 10), which the user
+    approves, so ask now what the user would not accept.
   - **Readings (Goal 10, D112).** Which numbers does it have for the run
     screen's variable table, and which of them is a setpoint (what it is
     told) rather than a measurement? Only numbers in the device's unit:
@@ -253,7 +259,7 @@ the lists from the answers in step 0:
   commented "interlock to try on the bench", in the same four lines as
   the others (`# [[device.interlock]]`, `# commands = `, `# require = `,
   `# reason = `), on a spare digital input the bench can play. The
-  tests uncomment it; the bench check in step 11 uncomments it by hand.
+  tests uncomment it; the bench check in step 12 uncomments it by hand.
 
 ## 7. Behaviors (Goal 7)
 
@@ -332,7 +338,7 @@ Check it:
   value command is missing from `value_places` or a place has no
   `value_range`. A kind with a value place must be in the demo tool, and
   in the list at the end of the test.
-- On screen (the user looks, step 12): in the Behaviors tab, a draft of
+- On screen (the user looks, step 13): in the Behaviors tab, a draft of
   the device's system gets a `command` node; the device, each command,
   and each `until` state are in its pickers, and Save is accepted. For a
   kind with a value place, in a behavior with a recipe shape, the value
@@ -357,7 +363,7 @@ Add the kind to a bench behavior:
   start the behavior, play the device's inputs from the relays or
   loopbacks as its own bench test does (`Rig::play`), and check that it
   succeeds and the state it leaves. The test runs on the simulator with
-  every `cargo test`, and on the bench in step 11.
+  every `cargo test`, and on the bench in step 12.
 
 ## 8. Screens
 
@@ -411,7 +417,23 @@ Add the kind to a bench behavior:
   `vc-config/src/layout.rs` (the `chamber()` helper and the device counts)
   and the device count in `vc-config/tests/configs.rs`.
 
-## 10. Docs, then CI
+## 10. The device document (Goal 16)
+
+Every kind has a document, and `cargo xtask ci` fails until this one does.
+Follow the `document-device` skill for the new kind. It adds:
+
+- the kind's arms in the scenario runner, `crates/vc-devdoc/src/run.rs`;
+- `docs/devices/<kind>.scenarios.toml`, its behaviour as named scenarios;
+- `docs/devices/<kind>.toml`, a line for each state, fault, key, command,
+  and reading, and the kind's assumptions, with the answers to step 0's
+  last question.
+
+Then `cargo xtask device-docs` builds the document, the demo tool's sheet
+(step 9 changed it), and the index. A surprise in a timeline of a kind that
+is new is a bug to fix now, not a finding to list. The user approves the
+assumptions, with their own hands: never run `--approve`.
+
+## 11. Docs, then CI
 
 - The goal document's device section: what was settled, a device-file
   example, the icon and tray. The simulator section if a model was added.
@@ -421,7 +443,7 @@ Add the kind to a bench behavior:
   approved them.
 - `cargo fmt`, then `cargo xtask ci` clean.
 
-## 11. Bench check (the user runs it)
+## 12. Bench check (the user runs it)
 
 - `apps/vc-bench/tests/bench_<device>.rs`, `#![cfg(feature = "igh")]`,
   `#[ignore]`: wait for 100 quiet cycles after opening, play the device's
@@ -444,7 +466,7 @@ Add the kind to a bench behavior:
 - Record every run in `docs/target-setup.md`, failures and unexplained
   results included, as they happened.
 
-## 12. Closing the step
+## 13. Closing the step
 
 - Tick the step in the goal document only after the user confirms the
   screen and the bench.
