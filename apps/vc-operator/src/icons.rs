@@ -721,9 +721,8 @@ pub fn paint_ribbon_icon(
         RibbonIcon::Device => {
             // A valve: two triangles tip to tip.
             for (a, b) in [(0.1, 0.5), (0.9, 0.5)] {
-                painter.add(Shape::convex_polygon(
+                painter.add(Shape::closed_line(
                     vec![share(r, a, 0.25), share(r, b, 0.5), share(r, a, 0.75)],
-                    eframe::egui::Color32::TRANSPARENT,
                     stroke,
                 ));
             }
