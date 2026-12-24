@@ -1,6 +1,6 @@
 # Goal 17 — Serial instruments
 
-Status: current; steps 17.1 to 17.7 and 17.9 done (D176 to D182, 2026-12-24). The user
+Status: current; steps 17.1 to 17.7, 17.9, and 17.10 done (D176 to D183, 2026-12-24). The user
 answered the first round of questions on 2026-12-23: a heater is two
 devices, a contactor and a controller; a chiller keeps running; a
 chiller is a kind of its own, in a later goal; this goal only keeps
@@ -37,7 +37,7 @@ As of 2026-12-24.
   0x4074 0 3 --type uint16`.
 - **The E5CC is not on hand** for a couple of days. Nothing about it
   has been checked at the bench.
-- **Next:** 17.8, which needs the E5CC; 17.10 can go before it on the
+- **Next:** 17.8, which needs the E5CC; 17.11 can go before it on the
   simulator. The terminal works under IgH (17.2), so pathway C is
   not needed. The port's code has not yet run against the real terminal.
 - **Not verified, and written here as if likely:** the E5CC's
@@ -978,10 +978,22 @@ Not built in this goal. What is decided here so that it fits later:
   *Done 2026-12-24:* `crates/vc-device/src/contactor.rs`, on the
   two-position device; its switch icon and On and Off in the tray; the
   bench heater uses it. No real contactor has been tried.
-- [ ] **17.10 The kind: interlocks, trips, the temperature condition,
+- [x] **17.10 The kind: interlocks, trips, the temperature condition,
   behaviors, readings, icon and tray.** The rest of the skill.
   *Check:* commanded from the Manual tab on the simulator and on the
   bench.
+  *Done 2026-12-24 on the simulator; the bench waits for the E5CC (17.8):*
+  `temperature_below` and `temperature_above` in interlocks and in
+  behaviors, where a recipe parameter or a setting can stand for the
+  number, `min` to `max`. A temperature that is not known meets neither.
+  The code has one condition for a gauge's pressure and a temperature
+  (`Condition::Threshold`, `DeviceStatus::within`); only the words in the
+  files differ, so that neither can be taken for the other. The behavior
+  editor offers "temperature" beside the states. `tools/bench/heater`:
+  the contactor needs a temperature below 160 °C and opens when it is
+  higher or not known, which nobody can override (D183), and a behavior heats, soaks, and cools down. The
+  contactor stands before the controller in the file, so it opens one
+  cycle after the reading.
 - [ ] **17.11 The Maintenance tab:** ports and instruments.
   *Check:* the screen tests; the user looks at it.
 - [ ] **17.12 The kind's document,** with the document-device skill;

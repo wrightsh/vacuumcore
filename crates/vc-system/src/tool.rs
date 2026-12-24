@@ -555,7 +555,7 @@ impl Leaves<Leaf, Condition> for ToolLeaves<'_> {
             // The tool reads system states, never a device or a signal,
             // and has no recipe (D97).
             Condition::State { .. }
-            | Condition::Pressure { .. }
+            | Condition::Threshold { .. }
             | Condition::Signal { .. }
             | Condition::Param { .. } => false,
         }

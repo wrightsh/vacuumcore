@@ -5,15 +5,17 @@
 #![allow(clippy::unwrap_used)] // test helpers
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc, violation_count};
+use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, OwnerStatus, RunStatus};
 use vc_api::{
     BusState, Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceStatus, Outcome,
     RejectReason, Request, Snapshot,
 };
 use vc_config::{
-    BENCH_HEATER_CONFIG, BENCH_HEATER_DEVICES, Catalogue, ResolvedBus, resolve, resolve_devices,
+    BENCH_HEATER_BEHAVIORS, BENCH_HEATER_CONFIG, BENCH_HEATER_DEVICES, BehaviorSource, Catalogue,
+    ResolvedBus, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_device::{BusTime, TemperatureFault, TemperatureState, TemperatureStatus};
-use vc_io::{InstrumentFault, IoBackend, SimBackend, describe_with_devices};
+use vc_io::{InstrumentFault, IoBackend, SimBackend, describe_tool};
 use vc_rt::CyclicTask;
 
 #[global_allocator]
@@ -23,7 +25,15 @@ const CONTACTOR: DeviceId = DeviceId(0);
 const HEATER: DeviceId = DeviceId(1);
 const INTERLOCKED: CommandResult = CommandResult::Rejected(RejectReason::Interlocked);
 
-const INTERLOCK: &str = "[[device.interlock]]";
+/// The bench heater with none of its interlocks.
+fn without_interlocks() -> String {
+    let mut inside = false;
+    let kept = BENCH_HEATER_DEVICES.lines().filter(|line| {
+        inside = *line == "[[device.interlock]]" || (inside && !line.is_empty());
+        !inside
+    });
+    kept.collect::<Vec<_>>().join("\n") + "\n"
+}
 
 struct Pullable {
     sim: SimBackend,
@@ -93,13 +103,19 @@ fn rig_on(devices: &str, more: &str) -> Rig {
     );
     let bus = resolve("bus.toml", &bus_text, &Catalogue::builtin().unwrap()).unwrap();
     let devices = resolve_devices("devices.toml", &devices_text, &bus).unwrap();
+    let sources = BENCH_HEATER_BEHAVIORS.map(|(owner, text)| BehaviorSource {
+        owner,
+        file: owner,
+        text,
+    });
+    let behaviors = resolve_behaviors(&sources, &devices, &bus).unwrap();
     let backend = Pullable {
         sim: SimBackend::new(&bus, true),
         plugged: true,
     };
     let mut r = Rig {
-        task: CyclicTask::with_devices(backend, &bus, &devices, 100.0),
-        snap: Snapshot::for_description(&describe_with_devices(&bus, &devices)),
+        task: CyclicTask::with_behaviors(backend, &bus, &devices, &behaviors, 100.0),
+        snap: Snapshot::for_description(&describe_tool(&bus, &devices, &behaviors)),
         outcomes: Vec::with_capacity(8),
         bus,
     };
@@ -145,6 +161,23 @@ impl Rig {
 
     fn raw(&self, name: &str) -> i32 {
         self.snap.raw[self.bus.signal(name).unwrap()]
+    }
+
+    /// The heater system, after the tool.
+    fn owner(&self) -> OwnerStatus {
+        self.snap.owners[1]
+    }
+
+    fn start_heat(&mut self) {
+        let mode = Mode::Behavior;
+        self.step(Some(Command::System { system: 0, mode }));
+        self.step(Some(Command::Behavior {
+            owner: Owner::System(0),
+            behavior: BehaviorId(0),
+            action: BehaviorAction::Start,
+            recipe: None,
+        }));
+        assert_eq!(self.outcomes[0].result, CommandResult::Applied);
     }
 
     fn close_contactor(&mut self) {
@@ -232,7 +265,7 @@ fn no_set_point_without_the_contactor_and_off_when_it_opens() {
 }
 
 #[test]
-fn a_silent_instrument_is_a_fault_and_the_line_is_told_to_stop() {
+fn a_silent_instrument_is_a_fault_and_opens_the_contactor() {
     let mut r = rig("");
     r.heat();
     r.fault(SILENT);
@@ -241,15 +274,112 @@ fn a_silent_instrument_is_a_fault_and_the_line_is_told_to_stop() {
     assert_eq!(s.fault, Some(TemperatureFault::IoInvalid));
     assert_eq!((s.temperature, s.run), (None, false));
     // It could not be told, so it still runs: the contactor is what cuts
-    // the heat (D177). When it answers again it hears of it.
+    // the heat (D177), and stays open while the temperature is not known.
+    assert_eq!(r.raw("do.ch6"), 0);
+    assert_eq!(r.snap.interlocks[0].tripped, 1);
+    assert_eq!(r.send(CONTACTOR, DeviceCommand::SwitchOn), INTERLOCKED);
+    // When it answers again it hears of it. Nothing closes by itself.
     r.fault(InstrumentFault::default());
     r.steps(400);
     assert_eq!(r.raw("e5cc.status.stopped"), 1);
     assert_eq!(r.tc().state, TemperatureState::Fault);
     r.send(HEATER, DeviceCommand::Reset);
     assert_eq!(r.tc().state, TemperatureState::Off);
+    assert_eq!(r.raw("do.ch6"), 0);
+    r.close_contactor();
     r.set(80.0);
     assert_eq!(r.tc().state, TemperatureState::Settling);
+}
+
+/// Goal 17 step 17.10: too hot opens the contactor, and the controller goes
+/// off with it.
+#[test]
+fn above_its_limit_the_contactor_opens() {
+    let limited =
+        BENCH_HEATER_DEVICES.replace("temperature_below = 160.0", "temperature_below = 60.0");
+    assert_ne!(limited, BENCH_HEATER_DEVICES);
+    let mut r = rig_on(&limited, "");
+    r.close_contactor();
+    r.set(80.0);
+    let mut hottest = 0.0f32;
+    for _ in 0..2000 {
+        r.step(None);
+        hottest = hottest.max(r.tc().temperature.unwrap());
+        if hottest >= 60.0 {
+            break;
+        }
+        assert_eq!(r.raw("do.ch6"), 1, "at {hottest}");
+    }
+    // The contactor is stepped before the controller, so it sees the
+    // temperature one cycle later.
+    r.step(None);
+    assert_eq!(r.raw("do.ch6"), 0);
+    assert!((60.0..63.0).contains(&hottest), "{hottest}");
+    r.steps(5);
+    assert_eq!(r.tc().state, TemperatureState::Off);
+    assert_eq!(r.send(CONTACTOR, DeviceCommand::SwitchOn), INTERLOCKED);
+    // Cooled down it may be closed again, and is not by itself.
+    r.steps(1500);
+    assert_eq!(r.raw("do.ch6"), 0);
+    r.close_contactor();
+}
+
+/// With no temperature known it cannot be closed, and nobody can override
+/// that (D183).
+#[test]
+fn the_contactors_limit_cannot_be_overridden() {
+    let mut r = rig("");
+    r.fault(SILENT);
+    r.steps(150);
+    assert_eq!(r.send(CONTACTOR, DeviceCommand::SwitchOn), INTERLOCKED);
+    r.step(Some(Command::Interlock {
+        device: CONTACTOR,
+        action: vc_api::InterlockAction::Override,
+    }));
+    let refused = CommandResult::Rejected(RejectReason::NothingToOverride);
+    assert_eq!(r.outcomes[0].result, refused);
+    assert_eq!(r.send(CONTACTOR, DeviceCommand::SwitchOn), INTERLOCKED);
+    assert_eq!(r.raw("do.ch6"), 0);
+}
+
+#[test]
+fn the_heat_behavior_heats_soaks_and_cools_down() {
+    let mut r = rig("");
+    r.start_heat();
+    let mut states = Vec::new();
+    for _ in 0..12_000 {
+        r.step(None);
+        let owner = r.owner();
+        if states.last() != Some(&owner.state) {
+            states.push(owner.state);
+        }
+        if owner.run != RunStatus::Running {
+            break;
+        }
+    }
+    let owner = r.owner();
+    assert_eq!(owner.run, RunStatus::Succeeded, "{owner:?}");
+    let names: Vec<u8> = states.iter().flatten().map(|s| s.0).collect();
+    // Heating, hot, cooling, cold.
+    assert_eq!(names, [1, 2, 3, 0]);
+    assert_eq!((r.raw("e5cc.run"), r.raw("do.ch6")), (0, 0));
+    assert!(r.tc().temperature.unwrap() < 40.0);
+}
+
+#[test]
+fn a_silent_instrument_ends_the_behavior_with_the_heat_off() {
+    let mut r = rig("");
+    r.start_heat();
+    r.steps(400);
+    assert_eq!(r.owner().run, RunStatus::Running);
+    assert_eq!(r.raw("do.ch6"), 1);
+    r.fault(SILENT);
+    r.steps(400);
+    let owner = r.owner();
+    assert_eq!(owner.run, RunStatus::Failed, "{owner:?}");
+    // `stopped`, set by its `on_abort`.
+    assert_eq!(owner.state.map(|s| s.0), Some(4));
+    assert_eq!((r.raw("e5cc.run"), r.raw("do.ch6")), (0, 0));
 }
 
 #[test]
@@ -270,10 +400,7 @@ fn an_open_sensor_is_a_fault() {
 /// temperature.
 #[test]
 fn without_power_it_deviates_and_then_times_out() {
-    let mut r = rig_on(
-        &BENCH_HEATER_DEVICES[..BENCH_HEATER_DEVICES.find(INTERLOCK).unwrap()],
-        "",
-    );
+    let mut r = rig_on(&without_interlocks(), "");
     r.heat();
     r.send(CONTACTOR, DeviceCommand::SwitchOff);
     r.steps(1000);
@@ -287,23 +414,38 @@ fn without_power_it_deviates_and_then_times_out() {
     assert!(s.temperature.unwrap() < 40.0, "{s:?}");
 }
 
+/// Without an interlock on the contactor, so that it is the controller's
+/// own `on_fault` that is seen.
 #[test]
 fn hold_runs_on_and_all_off_stops() {
     for (more, runs) in [("", false), ("on_fault = \"hold\"", true)] {
-        let mut r = rig(more);
+        let mut r = rig_on(&without_interlocks(), more);
         r.heat();
         r.fault(SILENT);
         r.steps(150);
         assert_eq!(r.tc().state, TemperatureState::Fault, "{more}");
         assert_eq!(r.tc().run, runs, "{more}");
         assert_eq!(r.raw("e5cc.run"), i32::from(runs));
+        assert_eq!(r.raw("do.ch6"), 1);
         r.step(Some(Command::AllOff));
         r.steps(2);
-        assert_eq!(r.raw("e5cc.run"), 0, "{more}");
+        assert_eq!((r.raw("e5cc.run"), r.raw("do.ch6")), (0, 0), "{more}");
         // The set point's register keeps its value.
         assert_eq!(r.raw("e5cc.sp"), 800, "{more}");
         assert_eq!(r.tc().state, TemperatureState::Fault, "until Reset");
     }
+}
+
+/// With them, the contactor opens however the controller was set up.
+#[test]
+fn hold_does_not_keep_the_contactor_closed() {
+    let mut r = rig("on_fault = \"hold\"");
+    r.heat();
+    r.fault(SILENT);
+    r.steps(150);
+    assert_eq!(r.raw("do.ch6"), 0);
+    // Its own interlock on the contactor is lost, and stops it in its fault.
+    assert_eq!((r.tc().state, r.tc().run), (TemperatureState::Fault, false));
 }
 
 #[test]

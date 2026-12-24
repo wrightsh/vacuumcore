@@ -1108,31 +1108,79 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices, params: &[Par
     else {
         return;
     };
-    if device.kind == DeviceKind::Gauge {
-        for (label, side) in [("Below", &mut c.below), ("Above", &mut c.above)] {
-            let mut on = side.is_some();
-            ui.horizontal(|ui| {
-                if ui.add(Checkbox::new(&mut on, label)).changed() {
-                    *side = on.then_some(Number::Value(1.0));
-                }
-                if let Some(v) = side.as_mut() {
-                    let floats = of_kind(params, "float");
-                    number_or_param(ui, &format!("{label} from"), v, &floats, 1.0, |d| {
-                        d.speed(0.01)
-                    });
-                }
-            });
-        }
-    } else {
+    // A kind with states and a measurement, as a temperature controller, is
+    // asked for one or the other.
+    let states = device.kind.condition_states();
+    let measured = states.is_empty() || c.limits() != (None, None);
+    if !states.is_empty() {
+        let shown = match (&c.state, measured) {
+            (Some(state), _) => state.clone(),
+            (None, true) => TEMPERATURE.to_owned(),
+            (None, false) => "—".to_owned(),
+        };
         ComboBox::from_label("Is")
-            .selected_text(c.state.clone().unwrap_or_else(|| "—".to_owned()))
+            .selected_text(shown)
             .show_ui(ui, |ui| {
-                for s in device.kind.condition_states() {
-                    ui.selectable_value(&mut c.state, Some(s.name().to_owned()), s.name());
+                for s in states {
+                    let chosen = c.state.as_deref() == Some(s.name());
+                    if ui.selectable_label(chosen, s.name()).clicked() {
+                        *c = ConditionDef {
+                            device: c.device.take(),
+                            state: Some(s.name().to_owned()),
+                            ..ConditionDef::default()
+                        };
+                    }
+                }
+                if device.kind.threshold_keys().is_some()
+                    && ui.selectable_label(measured, TEMPERATURE).clicked()
+                    && !measured
+                {
+                    *c = ConditionDef {
+                        device: c.device.take(),
+                        temperature_below: Some(Number::Value(FIRST_TEMPERATURE)),
+                        ..ConditionDef::default()
+                    };
                 }
             });
     }
+    if !measured {
+        return;
+    }
+    let (first, speed, sides) = if device.kind == DeviceKind::TemperatureController {
+        let sides = [
+            ("Below", &mut c.temperature_below),
+            ("Above", &mut c.temperature_above),
+        ];
+        (FIRST_TEMPERATURE, 1.0, sides)
+    } else {
+        (
+            1.0,
+            0.01,
+            [("Below", &mut c.below), ("Above", &mut c.above)],
+        )
+    };
+    for (label, side) in sides {
+        let mut on = side.is_some();
+        ui.horizontal(|ui| {
+            let check = ui.add(Checkbox::new(&mut on, label));
+            if check.changed() {
+                *side = on.then_some(Number::Value(first));
+            }
+            if let Some(v) = side.as_mut() {
+                let floats = of_kind(params, "float");
+                number_or_param(ui, &format!("{label} from"), v, &floats, first, |d| {
+                    d.speed(speed)
+                })
+                .labelled_by(check.id);
+            }
+        });
+    }
 }
+
+/// What the "Is" list calls a condition on a temperature, and the °C it
+/// starts with.
+const TEMPERATURE: &str = "temperature";
+const FIRST_TEMPERATURE: f64 = 50.0;
 
 fn commands(ui: &mut Ui, node: &mut NodeDef, choices: &Choices, params: &[Param]) {
     ui.label(RichText::new("Commands").strong());
@@ -1262,4 +1310,61 @@ fn run(ui: &mut Ui, node: &mut NodeDef, choices: &Choices) {
                 ui.selectable_value(&mut node.behavior, Some(b.clone()), b);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    use vc_config::{BENCH_HEATER_BEHAVIORS, BENCH_HEATER_CONFIG, BENCH_HEATER_DEVICES};
+
+    use super::*;
+
+    /// A temperature controller is asked for a state or for a temperature,
+    /// never both (Goal 17 step 17.10).
+    #[test]
+    fn a_condition_on_a_controller_is_a_state_or_a_temperature() {
+        let catalogue = vc_config::Catalogue::builtin().unwrap();
+        let bus = vc_config::resolve("bus.toml", BENCH_HEATER_CONFIG, &catalogue).unwrap();
+        let devices = vc_config::resolve_devices("d.toml", BENCH_HEATER_DEVICES, &bus).unwrap();
+        let sources = BENCH_HEATER_BEHAVIORS.map(|(owner, text)| vc_config::BehaviorSource {
+            owner,
+            file: owner,
+            text,
+        });
+        let all = vc_config::resolve_behaviors(&sources, &devices, &bus).unwrap();
+        let description = vc_io::describe_tool(&bus, &devices, &all);
+        let choices = Choices::new(&description, 1);
+        let controller = choices.readable("tc_heater").unwrap().clone();
+        let mut c = ConditionDef::default();
+        set_device(&mut c, &controller);
+        assert_eq!(
+            (c.state.as_deref(), c.limits()),
+            (Some("off"), (None, None))
+        );
+
+        let mut h = Harness::new_ui_state(
+            |ui, c: &mut ConditionDef| condition(ui, c, &choices, &[]),
+            c,
+        );
+        let pick = |h: &mut Harness<'_, ConditionDef>, what: &str| {
+            h.get_by_role_and_label(egui::Role::ComboBox, "Is").click();
+            h.run();
+            h.get_by_role_and_label(egui::Role::Button, what).click();
+            h.run();
+        };
+        assert!(h.query_by_label("Below").is_none());
+        pick(&mut h, TEMPERATURE);
+        let first = Number::Value(FIRST_TEMPERATURE);
+        assert_eq!(h.state().state, None);
+        assert_eq!(h.state().temperature_below, Some(first.clone()));
+        h.get_by_role_and_label(egui::Role::CheckBox, "Above")
+            .click();
+        h.run();
+        assert_eq!(h.state().temperature_above, Some(first));
+        assert_eq!((&h.state().below, &h.state().above), (&None, &None));
+        pick(&mut h, "at_temperature");
+        assert_eq!(h.state().state.as_deref(), Some("at_temperature"));
+        assert_eq!(h.state().limits(), (None, None));
+        assert_eq!(h.state().device.as_deref(), Some("tc_heater"));
+    }
 }

@@ -774,7 +774,8 @@ fn condition_line(c: &ConditionDef) -> String {
         return format!("{param} is {}", c.is.as_deref().unwrap_or("?"));
     }
     let device = c.device.as_deref().unwrap_or("?");
-    match (&c.above, &c.below, &c.state) {
+    let (above, below) = c.limits();
+    match (above, below, &c.state) {
         (Some(a), Some(b), _) => format!("{device} between {a} and {b}"),
         (Some(a), None, _) => format!("{device} above {a}"),
         (None, Some(b), _) => format!("{device} below {b}"),

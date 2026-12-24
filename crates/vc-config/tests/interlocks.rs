@@ -318,12 +318,12 @@ override = false"#,
     assert_eq!(
         open.require,
         [
-            Condition::Pressure {
+            Condition::Threshold {
                 device: gauge,
                 above: None,
                 below: Some(0.1)
             },
-            Condition::Pressure {
+            Condition::Threshold {
                 device: gauge,
                 above: Some(1e-6),
                 below: Some(10.0)
@@ -395,7 +395,7 @@ require = [{ device = "k", state = "on" }]"#,
         (
             "chamber.k",
             r#"commands = ["contactor.on"]
-require = [{ device = "pins", state = "rest" }]"#,
+require = [{ device = "pins", state = "rest" }, { device = "tc", temperature_below = 160.0 }, { device = "tc", temperature_above = -5.0, temperature_below = 160.0 }]"#,
         ),
         (
             "gasbox.v_h2",
@@ -436,6 +436,18 @@ require = [{ device = "chamber.tc", state = "off" }, { device = "chamber.tc", st
             state(ConditionState::Off),
             state(ConditionState::AtTemperature)
         ]
+    );
+    let k = &d.devices[index(&d, "chamber.k")].interlocks[0];
+    let within = |above, below| Condition::Threshold {
+        device: tc,
+        above,
+        below,
+    };
+    let limits = [within(None, Some(160.0)), within(Some(-5.0), Some(160.0))];
+    assert_eq!(k.require[1..], limits);
+    assert_eq!(
+        k.reason,
+        "needs chamber.pins rest, chamber.tc below 160 °C, chamber.tc between -5 and 160 °C"
     );
     let gate = &d.devices[index(&d, "chamber.v_gate")].interlocks[0];
     let apc = index(&d, "chamber.apc");
@@ -533,6 +545,47 @@ fn bad_interlocks_say_what_is_wrong() {
             o2,
             with("{ device = \"chamber.tc\", state = \"settling\" }"),
             "`settling` is not a state of `chamber.tc`; use \"off\" or \"at_temperature\"",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.tc\", below = 60.0 }"),
+            "key `below`: `chamber.tc` is not a gauge; use `temperature_below`, \
+             `temperature_above`, or a `state`",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.g_chamber\", temperature_below = 60.0 }"),
+            "key `temperature_below`: `chamber.g_chamber` is a gauge; use `below` or `above`",
+        ),
+        (
+            o2,
+            with("{ device = \"v_h2\", temperature_above = 60.0 }"),
+            "key `temperature_above`: `v_h2` has no temperature; name a `state`",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.tc\", state = \"off\", temperature_below = 60.0 }"),
+            "key `state`: a condition has a `state` or a threshold",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.tc\", temperature_below = 40.0, temperature_above = 60.0 }"),
+            "key `temperature_above`: 60 must be below `temperature_below` (40)",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.tc\", temperature_below = nan }"),
+            "key `temperature_below`: must be a finite number",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.tc\" }"),
+            "key `state`: missing",
+        ),
+        (
+            o2,
+            with("{ signal = \"di_rf.arm_home\", on = true, temperature_below = 60.0 }"),
+            "key `temperature_below`: does not apply to a signal",
         ),
         // The conditions.
         (o2, open.into(), "key `require`: missing"),

@@ -295,7 +295,7 @@ fn a_command_node_compiles_to_its_devices_commands_and_states() {
     assert_eq!(pump_down.titles[4], "Wait for 0.05 Torr");
     assert_eq!(
         pump_down.tree.conditions(wait),
-        [Condition::Pressure {
+        [Condition::Threshold {
             device: device(&devices, "chamber.g_chamber"),
             above: None,
             below: Some(vc_api::behavior::Value::Fixed(0.05)),
@@ -749,6 +749,16 @@ fn condition_forms_that_do_not_go_together() {
         &check(r#"{ "device": "tmp", "below": 1 }"#),
         "conditions[0].below",
         "`tmp` is not a gauge; name a `state`",
+    );
+    chamber_refuses(
+        &check(r#"{ "device": "tmp", "temperature_below": 1 }"#),
+        "conditions[0].temperature_below",
+        "`tmp` has no temperature; name a `state`",
+    );
+    chamber_refuses(
+        &check(r#"{ "device": "g_chamber", "temperature_above": 1 }"#),
+        "conditions[0].temperature_above",
+        "`g_chamber` is a gauge; use `below` or `above`",
     );
     chamber_refuses(
         &check(r#"{ "device": "tmp" }"#),
@@ -1396,10 +1406,13 @@ fn every_value_of_every_kind_reaches_a_recipe_with_its_devices_range() {
                             "command": "{id}", "value": {{ "param": "v" }} }} ] }}"#
                     )
                 }
-                ValuePlace::Threshold => format!(
-                    r#"{{ "kind": "wait_until", "timeout_ms": 1000, "conditions": [
-                        {{ "device": "{short}", "below": {{ "param": "v" }} }} ] }}"#
-                ),
+                ValuePlace::Threshold => {
+                    let (below, _) = kind.threshold_keys().expect("threshold words");
+                    format!(
+                        r#"{{ "kind": "wait_until", "timeout_ms": 1000, "conditions": [
+                        {{ "device": "{short}", "{below}": {{ "param": "v" }} }} ] }}"#
+                    )
+                }
             };
             let unit = d
                 .unit()

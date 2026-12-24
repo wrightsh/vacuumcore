@@ -112,6 +112,12 @@ pub const BENCH_HEATER_CONFIG: &str = include_str!("../../../tools/bench/heater/
 /// [`BENCH_HEATER_CONFIG`].
 pub const BENCH_HEATER_DEVICES: &str = include_str!("../../../tools/bench/heater/devices.toml");
 
+/// The bench heater's behaviors, as `(owner, text)`.
+pub const BENCH_HEATER_BEHAVIORS: [(&str, &str); 1] = [(
+    "heater",
+    include_str!("../../../tools/bench/heater/behaviors/heater.json"),
+)];
+
 /// Software interlocks on the bench (Goal 6 step 6.8): two valves that
 /// block each other, and a gate valve on a played gauge and arm switch.
 pub const BENCH_INTERLOCK_DEVICES: &str =

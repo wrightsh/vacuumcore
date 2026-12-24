@@ -188,7 +188,7 @@ fn a_threshold_and_a_commands_value_read_a_float_setting() {
     let threshold = (0..tree.nodes().len())
         .flat_map(|n| tree.conditions(vc_bt::NodeId(n as u16)))
         .find_map(|c| match c {
-            Condition::Pressure { below, .. } => *below,
+            Condition::Threshold { below, .. } => *below,
             _ => None,
         });
     let command = tree.nodes().iter().find_map(|n| match &n.kind {

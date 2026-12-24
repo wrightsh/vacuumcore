@@ -3007,6 +3007,15 @@ cuts the power (D177). This is the second kind of Goal 17, which was to add
 one. With it, the faults of the temperature controller and the contactor
 are shown in words ("no valid temperature").
 
+**D183 (2026-12-24) — The heater's temperature limit cannot be overridden
+(Goal 17).** Chosen by the user. On the bench heater the contactor's
+interlock on `temperature_below` has `override = false`: with a temperature
+that is too high or not known, nobody can close it, at any level. The
+interlock of `temp.set` on the contactor keeps the default, which can be
+overridden, since without the contactor there is no heat. As for every
+interlock, this is a setting of the device file and not a rule of the kind.
+It is equipment protection, not a safety function.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

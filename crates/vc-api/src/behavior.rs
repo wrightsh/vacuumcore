@@ -132,7 +132,7 @@ impl Leaf {
 
 /// What a `check` or a `wait_until` reads. It holds only when positively
 /// true (D65): the rules are [`ConditionState::holds`] and
-/// [`pressure_holds`](crate::interlock::pressure_holds).
+/// [`DeviceStatus::within`](crate::DeviceStatus::within).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Condition {
     /// System trees: the device is in this settled state.
@@ -140,10 +140,10 @@ pub enum Condition {
         device: DeviceId,
         state: ConditionState,
     },
-    /// System trees: the gauge has a valid reading on that side of the
-    /// thresholds, in its own unit. A threshold that is a parameter with
-    /// no value to read does not hold.
-    Pressure {
+    /// System trees: the gauge's pressure or the controller's temperature
+    /// is valid and on that side of the thresholds, in the device's unit. A
+    /// threshold that is a parameter with no value to read does not hold.
+    Threshold {
         device: DeviceId,
         above: Option<Value>,
         below: Option<Value>,

@@ -18,7 +18,7 @@ models = [
 ]
 
 [state.off]
-text = "The controller is told to stop. It does not mean cool: the temperature is shown and not watched, and an interlock or a behavior that needs a cool part must ask for something else. It starts here, and Off, Reset, and All off lead here. Only the alarm is watched."
+text = "The controller is told to stop. It does not mean cool: the temperature is shown and not watched, and an interlock or a behavior that needs a cool part must ask for `temperature_below`. It starts here, and Off, Reset, and All off lead here. Only the alarm is watched."
 
 [state.settling]
 text = "A set point was given and the controller is told to run. The temperature has not yet stayed within `tolerance` for `settle_ms`. It leaves when it has, on Off or All off, or on a fault."
@@ -27,7 +27,7 @@ text = "A set point was given and the controller is told to run. The temperature
 text = "The temperature settled on the set point. It may be out of tolerance for up to `deviation_ms` while this state still holds, also for an interlock that requires it."
 
 [state.fault]
-text = "The temperature did not settle or stay, cannot be read, or the alarm came on. With `on_fault` `off` the controller is told to stop; with `hold` it runs on at the set point it had, but for the alarm, which always stops it. Only Reset is taken; All off stops the controller and leaves the fault."
+text = "The temperature did not settle or stay, cannot be read, or the alarm came on. With `on_fault` `off` the controller is told to stop; with `hold` it runs on at the set point it had, but for the alarm, which always stops it. Only Reset is taken; All off, or an interlock with `on_lost` that is lost, stops the controller and leaves the fault."
 
 [fault.settle_timeout]
 text = "The temperature did not settle within `settle_timeout_ms` of the last `temp.set`: no power to the heater, a heater that is broken or too weak, a sensor that is not on the part, or too short a time."
@@ -194,7 +194,7 @@ text = "It cannot cool. Going down it waits for the part to lose its heat, and t
 text = "Put the heater's power through a contactor on a digital output of a terminal with a watchdog, and make it a `contactor` device. Protect the heater with a thermal cut-out."
 
 [[builder]]
-text = "Tie the two with an interlock on `temp.set` that requires the contactor `on`, with `on_lost = \"temp.off\"`, as tools/bench/heater/devices.toml does."
+text = "Tie the two with an interlock on `temp.set` that requires the contactor `on`, with `on_lost = \"temp.off\"`, as tools/bench/heater/devices.toml does. Tie the contactor to the temperature with one on `contactor.on` that requires a `temperature_below`, with `on_lost = \"contactor.off\"`: a temperature that is too high, or not known, then cuts the power, also with `on_fault` `hold`."
 
 [[builder]]
 text = "Set the input type on the instrument, and give the same decimal places in the bus file. Compare the temperature on the screen with the instrument's own display before the heater has power."

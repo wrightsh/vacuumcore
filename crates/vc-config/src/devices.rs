@@ -154,6 +154,9 @@ impl ResolvedDevice {
                 Some((0.0, config.max_power))
             }
             (DeviceSpec::Gauge { config, .. }, P::Threshold) => Some((config.min, config.max)),
+            (DeviceSpec::TemperatureController { config, .. }, P::Threshold) => {
+                Some((config.min, config.max))
+            }
             (DeviceSpec::ThrottleValve { config, .. }, P::Command(C::SetPressure(_))) => {
                 Some((0.0, config.full_scale))
             }

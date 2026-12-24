@@ -317,7 +317,9 @@ pub fn value_range_keys(kind: DeviceKind, place: ValuePlace) -> Option<(RangeEnd
         (DeviceKind::RfGenerator, ValuePlace::Command(C::SetPower(_))) => {
             Some((Zero, Key("max_power")))
         }
-        (DeviceKind::Gauge, ValuePlace::Threshold) => Some((Key("min"), Key("max"))),
+        (DeviceKind::Gauge | DeviceKind::TemperatureController, ValuePlace::Threshold) => {
+            Some((Key("min"), Key("max")))
+        }
         (DeviceKind::ThrottleValve, ValuePlace::Command(C::SetPressure(_))) => {
             Some((Zero, Key("full_scale")))
         }
