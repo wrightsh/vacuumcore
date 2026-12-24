@@ -1,5 +1,5 @@
 //! The bench panel: one group per slave, generated from the bus description,
-//! a Devices section, and a status bar. It is drawn by `vc-bench` as its
+//! a Devices section, the serial ports, and a status bar. It is drawn by `vc-bench` as its
 //! whole window and by `vc-operator` as its Maintenance tab.
 //!
 //! The panel reads the latest snapshot and sends commands, and nothing
@@ -10,6 +10,7 @@
 mod devices;
 mod login;
 mod panel;
+mod ports;
 
 pub use devices::{
     DeviceText, PressureDisplay, flow_text, reading_text, text as device_text, value_text,
