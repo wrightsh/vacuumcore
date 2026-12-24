@@ -47,6 +47,11 @@ pub enum Model {
     Instrument,
     /// Any input that does not come from a serial port.
     Input,
+    /// The bus itself.
+    Bus,
+    /// Everything that is moved by air: the valves and every
+    /// `[[sim.actuator]]`, but no contactor, pump, or throttle valve.
+    Plant,
 }
 
 /// What goes wrong.
@@ -74,6 +79,8 @@ pub enum FaultKind {
     Exception,
     LateMs,
     Force,
+    Lost,
+    AirLost,
 }
 
 impl FaultKind {
@@ -102,6 +109,8 @@ impl FaultKind {
             Self::Exception => "exception",
             Self::LateMs => "late_ms",
             Self::Force => "force",
+            Self::Lost => "lost",
+            Self::AirLost => "air_lost",
         }
     }
 
@@ -242,6 +251,10 @@ pub const FAULTS: &[FaultRow] = {
             "answers this much later than it should"),
         row(Input, Force, "Forced", Sensing, FaultValue::Raw,
             "reads this raw value, whatever is there"),
+        row(Bus, Lost, "Lost", Sensing, NONE,
+            "as with the cable pulled: nothing arrives, and outputs are off after 100 ms"),
+        row(Plant, AirLost, "Air lost", Actuation, NONE,
+            "every valve goes to rest, whatever its output"),
     ]
 };
 
@@ -253,6 +266,8 @@ pub enum Target {
     Signal(usize),
     /// Place in [`vc_config::ResolvedBus::instruments`].
     Instrument(usize),
+    Bus,
+    Plant,
 }
 
 /// A fault to set.

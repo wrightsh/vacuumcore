@@ -78,6 +78,7 @@ fn a_simulator_fault_does_not_allocate() {
         let targets = (0..bus.signals.len()).map(Target::Signal);
         let faults: Vec<Fault> = targets
             .chain(instruments)
+            .chain([Target::Bus, Target::Plant])
             .flat_map(|target| sim.faults_of(target).map(move |row| (target, row)))
             .map(|(target, row)| Fault {
                 target,

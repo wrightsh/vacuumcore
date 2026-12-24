@@ -136,6 +136,8 @@ struct Actuator {
     switches: Option<(usize, usize)>,
     /// A chamber names it.
     valve: bool,
+    /// A heater names it.
+    contactor: bool,
     travel_us: u64,
     position_us: u64,
     stuck: bool,
@@ -151,6 +153,7 @@ impl Actuator {
             output,
             switches,
             valve: false,
+            contactor: false,
             travel_us: u64::from(travel_ms) * 1000,
             position_us: 0,
             stuck: false,
@@ -172,6 +175,11 @@ impl Actuator {
         } else {
             self.position_us.saturating_sub(step)
         };
+    }
+
+    /// Air moves it. Every one is taken to be so but a contactor (D189).
+    fn pneumatic(&self) -> bool {
+        !self.contactor
     }
 
     fn off_seat(&self) -> bool {
@@ -452,8 +460,12 @@ impl LogGauge {
     }
 }
 
-/// An in-memory bus that is always operational, built from the same
-/// resolved bus as the real one.
+/// How long an output stands with nothing sent to it: the terminals'
+/// watchdogs. One set to hold its last value is not modelled (D189).
+const WATCHDOG_MS: u32 = 100;
+
+/// An in-memory bus, built from the same resolved bus as the real one and
+/// always operational unless it is `lost`.
 ///
 /// Inputs follow outputs through the bus file's `[[sim.link]]` entries.
 /// Like the real bus, outputs written in one cycle's `send` become visible
@@ -477,7 +489,10 @@ pub struct SimBackend {
     forced: Box<[Option<i32>]>,
     /// What each input reads with nothing driving it.
     presets: Box<[i32]>,
+    /// What each input is at its terminal.
     inputs: Box<[i32]>,
+    /// `inputs` as they last came over the bus.
+    received: Box<[i32]>,
     pending: Box<[i32]>,
     on_bus: Box<[i32]>,
     actuators: Box<[Actuator]>,
@@ -489,6 +504,10 @@ pub struct SimBackend {
     cycle_ms: u32,
     /// Process-data exchanges so far (`receive` calls).
     exchanges: u64,
+    /// The `lost` fault, and for how long nothing has been sent.
+    lost: bool,
+    silent_ms: u32,
+    air_lost: bool,
 }
 
 impl SimBackend {
@@ -621,7 +640,11 @@ impl SimBackend {
                 }
             })
             .collect();
-        let mut contactor = |output| actuator_of(&mut actuators, output);
+        let mut contactor = |output| {
+            let n = actuator_of(&mut actuators, output);
+            actuators[n].contactor = true;
+            n
+        };
         let ports = bus
             .ports
             .iter()
@@ -652,6 +675,7 @@ impl SimBackend {
             range: bus.signals.iter().map(|s| s.raw_type.range()).collect(),
             forced: vec![None; n].into(),
             inputs: presets.clone().into(),
+            received: presets.clone().into(),
             presets: presets.into(),
             pending: vec![0; n].into(),
             on_bus: vec![0; n].into(),
@@ -710,6 +734,9 @@ impl SimBackend {
             slaves: u16::try_from(bus.slaves.len()).unwrap_or(u16::MAX),
             cycle_ms: bus.cycle_ms,
             exchanges: 0,
+            lost: false,
+            silent_ms: 0,
+            air_lost: false,
         }
     }
 
@@ -736,6 +763,11 @@ impl SimBackend {
                 let count: usize = self.ports.iter().map(|p| p.instruments.len()).sum();
                 return model == Model::Instrument && n < count;
             }
+            Target::Bus => return model == Model::Bus,
+            Target::Plant => {
+                let air = self.actuators.iter().any(Actuator::pneumatic);
+                return model == Model::Plant && air;
+            }
         };
         let actuator = |is: fn(&Actuator) -> bool| {
             let mut all = self.actuators.iter();
@@ -756,7 +788,7 @@ impl SimBackend {
             Model::Chamber => chambers.any(|c| c.gauge.input == s),
             Model::Gauge => chambers.any(|c| c.gauges().any(|g| g == s)),
             Model::Link => self.links.iter().any(|l| l.to == s) && !lines.any(|g| g.flow == s),
-            Model::Instrument => false,
+            Model::Instrument | Model::Bus | Model::Plant => false,
             Model::Input => self.is_input.get(s) == Some(&true) && !self.serial[s],
         }
     }
@@ -773,7 +805,7 @@ impl SimBackend {
         let row = self.row(fault.target, fault.kind)?;
         let raw = match fault.target {
             Target::Signal(s) => self.range[s],
-            Target::Instrument(_) => (0, 0),
+            Target::Instrument(_) | Target::Bus | Target::Plant => (0, 0),
         };
         row.check(fault.value, raw)?;
         self.put(fault.target, fault.kind, Some(fault.value.unwrap_or(1.0)));
@@ -793,7 +825,8 @@ impl SimBackend {
         let targets = (0..self.range.len()).map(Target::Signal);
         let instruments =
             (0..self.ports.iter().map(|p| p.instruments.len()).sum()).map(Target::Instrument);
-        for target in targets.chain(instruments) {
+        let whole = [Target::Bus, Target::Plant];
+        for target in targets.chain(instruments).chain(whole) {
             for row in FAULTS {
                 if self.names(target, row.model) {
                     self.put(target, row.kind, None);
@@ -819,6 +852,8 @@ impl SimBackend {
                 }
                 return;
             }
+            Target::Bus => return self.lost = to.is_some(),
+            Target::Plant => return self.air_lost = to.is_some(),
         };
         let on = to.is_some();
         let actuators = self.actuators.iter_mut().filter(|a| a.output == s);
@@ -895,7 +930,9 @@ impl SimBackend {
             | FaultKind::BadCrc
             | FaultKind::InputError
             | FaultKind::Exception
-            | FaultKind::LateMs => {}
+            | FaultKind::LateMs
+            | FaultKind::Lost
+            | FaultKind::AirLost => {}
         }
     }
 
@@ -941,7 +978,8 @@ impl SimBackend {
     fn actuate(&mut self) {
         let cycle_us = u64::from(self.cycle_ms) * 1000;
         for a in &mut self.actuators {
-            a.step(self.on_bus[a.output] != 0, cycle_us);
+            let air = !self.air_lost || !a.pneumatic();
+            a.step(air && self.on_bus[a.output] != 0, cycle_us);
         }
         // A pump spins up while its start output is on, down while off.
         for p in &mut self.pumps {
@@ -1101,13 +1139,25 @@ impl SimBackend {
 impl IoBackend for SimBackend {
     fn receive(&mut self) {
         self.exchanges += 1;
+        if self.lost {
+            self.silent_ms = self.silent_ms.saturating_add(self.cycle_ms);
+            if self.silent_ms >= WATCHDOG_MS {
+                self.on_bus.fill(0);
+            }
+        } else {
+            self.silent_ms = 0;
+        }
+        // The plant goes on, whether anyone hears of it or not.
         self.actuate();
         self.step_physics();
         self.sense();
+        if !self.lost {
+            self.received.copy_from_slice(&self.inputs);
+        }
     }
 
     fn read_inputs(&self, image: &mut [i32]) {
-        let signals = self.inputs.iter().zip(&self.is_input);
+        let signals = self.received.iter().zip(&self.is_input);
         for (slot, (value, is_input)) in image.iter_mut().zip(signals) {
             if *is_input {
                 *slot = *value;
@@ -1125,10 +1175,16 @@ impl IoBackend for SimBackend {
     }
 
     fn send(&mut self) {
-        self.on_bus.copy_from_slice(&self.pending);
+        if !self.lost {
+            self.on_bus.copy_from_slice(&self.pending);
+        }
     }
 
     fn bus_state(&self) -> BusState {
+        if self.lost {
+            // The cable is out at the master: no link, no slaves.
+            return BusState::default();
+        }
         BusState {
             link_up: true,
             slaves_responding: self.slaves,
@@ -1143,7 +1199,11 @@ impl IoBackend for SimBackend {
     }
 
     fn slave_states(&self, states: &mut [SlaveState]) {
-        states.fill(SlaveState::OP);
+        states.fill(if self.lost {
+            SlaveState::default()
+        } else {
+            SlaveState::OP
+        });
     }
 }
 
@@ -1869,6 +1929,109 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_bus_holds_its_inputs_and_drops_its_outputs_after_100_ms() {
+        let mut rig = demo();
+        let lost = Fault {
+            target: Target::Bus,
+            kind: FaultKind::Lost,
+            value: None,
+        };
+        run(&mut rig, &[(ROUGH, 1), (TURBO, 1)], 7.0);
+        let (gauge, rough) = (rig.get("ai.ch1.value"), rig.id(ROUGH));
+        let (vent, at) = (rig.id(VENT), rig.pressure());
+        rig.sim.set_fault(lost).unwrap();
+        // For nine cycles the outputs stand; in the tenth they are off.
+        for n in 1..=12 {
+            rig.cycle(&[(VENT, 1)]);
+            assert!(!rig.sim.bus_state().wkc_ok && !rig.sim.bus_state().link_up);
+            assert_eq!(rig.sim.bus_output(rough), i32::from(n < 10), "cycle {n}");
+            // What is sent does not arrive.
+            assert_eq!(rig.sim.bus_output(vent), 0);
+        }
+        run(&mut rig, &[], 3.0);
+        // The inputs read what they did; the plant went on without them.
+        assert_eq!(rig.get("ai.ch1.value"), gauge);
+        assert_eq!((rig.get("di.ch1"), rig.get("di.ch7")), (1, 1));
+        assert!(rig.pressure() < at);
+        let mut states = [SlaveState::OP; 2];
+        rig.sim.slave_states(&mut states);
+        assert_eq!(states, [SlaveState::default(); 2]);
+        // Back: the inputs are the plant's, and what is sent arrives.
+        rig.sim.clear_fault(Target::Bus, FaultKind::Lost).unwrap();
+        rig.cycle(&[(ROUGH, 0), (TURBO, 0)]);
+        assert!(rig.sim.bus_state().is_operational());
+        assert_eq!((rig.get("di.ch2"), rig.get("di.ch7")), (1, 0));
+        assert_eq!(rig.sim.bus_output(vent), 1);
+    }
+
+    #[test]
+    fn a_frame_or_two_lost_leaves_the_outputs_on() {
+        let mut rig = demo();
+        run(&mut rig, &[(ROUGH, 1)], 1.0);
+        let lost = Fault {
+            target: Target::Bus,
+            kind: FaultKind::Lost,
+            value: None,
+        };
+        for _ in 0..20 {
+            rig.sim.set_fault(lost).unwrap();
+            run(&mut rig, &[], 0.09);
+            rig.sim.clear_faults();
+            run(&mut rig, &[], 0.01);
+            assert_eq!(rig.get("di.ch1"), 1);
+        }
+    }
+
+    #[test]
+    fn with_no_air_every_valve_goes_to_rest_and_nothing_else_does() {
+        let air = Fault {
+            target: Target::Plant,
+            kind: FaultKind::AirLost,
+            value: None,
+        };
+        let mut rig = demo();
+        pump_down(&mut rig);
+        let on = [("do_h2.apc_open", 1), ("do.ch4", 1), ("do.ch3", 1)];
+        run(&mut rig, &on, 3.0);
+        rig.fault("do.ch3", FaultKind::Stuck, None);
+        rig.sim.set_fault(air).unwrap();
+        run(&mut rig, &on, 3.0);
+        // The gate, with switches, and the foreline and oxygen valves, with
+        // none, are shut with their outputs on; so the leak is not pumped.
+        assert_eq!((rig.get("di.ch3"), rig.get("di.ch4")), (0, 1));
+        assert!(rig.pressure() > 2e-4, "{}", rig.pressure());
+        let shut = |r: &Rig, output: &str| {
+            let output = r.id(output);
+            let mut all = r.sim.actuators.iter();
+            all.any(|a| a.output == output && !a.off_seat())
+        };
+        for valve in [GATE, FORE, "do.ch4"] {
+            assert!(shut(&rig, valve), "{valve}");
+            assert_eq!(rig.sim.bus_output(rig.id(valve)), 1, "{valve}");
+        }
+        // A stuck one stays; the turbo and the throttle valve need no air.
+        assert!(!shut(&rig, "do.ch3"));
+        assert_eq!((rig.get("di.ch7"), rig.get("di_rf.apc_open")), (1, 1));
+        // Air back: each goes where its output says.
+        rig.sim
+            .clear_fault(Target::Plant, FaultKind::AirLost)
+            .unwrap();
+        run(&mut rig, &[], 1.0);
+        assert_eq!((rig.get("di.ch3"), rig.get("di.ch4")), (1, 0));
+        assert!(!shut(&rig, FORE));
+
+        // A contactor needs none either, and a tool with nothing else has
+        // no air to lose.
+        let text = include_str!("../../../tools/bench/heater/bus.toml");
+        let bus = resolve("bus.toml", text, &Catalogue::builtin().unwrap()).unwrap();
+        let mut sim = SimBackend::new(&bus, true);
+        assert_eq!(
+            sim.set_fault(air),
+            Err(FaultError::NotHere(FaultKind::AirLost))
+        );
+    }
+
+    #[test]
     fn a_fault_is_refused_where_it_is_not_and_out_of_its_range() {
         use FaultKind::*;
         let mut rig = demo();
@@ -1936,7 +2099,8 @@ mod tests {
             let bus = resolve("bus.toml", text, &catalogue).unwrap();
             let sim = SimBackend::new(&bus, true);
             let signals = (0..bus.signals.len()).map(Target::Signal);
-            for target in signals.chain([Target::Instrument(0)]) {
+            let others = [Target::Instrument(0), Target::Bus, Target::Plant];
+            for target in signals.chain(others) {
                 let rows: Vec<&FaultRow> = sim.faults_of(target).collect();
                 for row in &rows {
                     let same = rows.iter().filter(|r| r.kind == row.kind);

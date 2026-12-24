@@ -1,6 +1,6 @@
 # Goal 18 — A simulated plant, and faults at run time
 
-Status: current; steps 18.1 to 18.4 done. Written 2026-12-24 from the
+Status: current; steps 18.1 to 18.5 done. Written 2026-12-24 from the
 user's description of the aim (below); accepted by the user the same day,
 row by row under "Settled" (D186 to D191).
 
@@ -13,8 +13,8 @@ was written Goal 17 reached step 17.14 (PR #157); what is left of it
 
 - The simulator is in `vc-sim` (step 18.2) and its cycle is three layers
   (step 18.3). The fault table is `crates/vc-sim/src/fault.rs`, with set
-  and clear on `SimBackend` (step 18.4). Next is step 18.5, `lost` and
-  `air_lost`.
+  and clear on `SimBackend` (steps 18.4 and 18.5). Next is step 18.6, the
+  plant snapshot and the description.
 - **Goal 17's steps 17.2a, 17.8, and 17.15 wait for the E5CC.** Step 17.8
   may change the simulated controller in `sim_port.rs`; that change is now
   made in `vc-sim`.
@@ -216,8 +216,7 @@ ai_mfc.ar_flow=0` no longer stops the gas (D190). `max_sccm=0` does.
 ### Faults as data
 
 One table in `vc-sim`, read by everything that names a fault, accepted by
-the user 2026-12-24 (step 18.4). `bus:lost` and `plant:air_lost` are
-step 18.5's.
+the user 2026-12-24 (step 18.4).
 
 | Model, and its target | Fault | Layer | Value | What it does |
 |---|---|---|---|---|
@@ -438,9 +437,20 @@ after_s = 40.0              # optional: from the first cycle
   allocates in a cycle. With no fault set it is the simulator of step
   18.3: the two were run beside each other as there, 1,000,000 cycles for
   each bus file, with no difference.
-- [ ] **18.5 Bus loss and `air_lost`.**
+- [x] **18.5 Bus loss and `air_lost`.**
   *Check:* the wrapped simulators in the tests of Goals 7 and 8 can be
   replaced by the fault; whether they are is the user's choice.
+  *Result, 2026-12-24:* `bus:lost` and `plant:air_lost`, on targets of
+  their own. While the bus is lost it also says what the bench says of a
+  pulled cable: no link and no slaves. The plant goes on meanwhile, and a
+  loss of under 100 ms leaves the outputs on. When it is cleared the bus is
+  back at once, where the bench takes 10 to 20 s. `air_lost` moves every
+  valve and every other `[[sim.actuator]]` but a contactor; a tool with
+  neither refuses it. Through the task on the demo tool: the valve faults
+  after the task's three cycles, its output is off by the watchdog and
+  stays off when the bus is back; and with no air an open valve faults.
+  The wrapped simulators of the older tests stay as they are: they pass,
+  and they lose the working counter alone, which is a case of its own.
 - [ ] **18.6 The plant snapshot and the description.**
   *Check:* `--sim-list` for the demo tool; the user reads it.
 - [ ] **18.7 The link:** the ring, the buffer, the handle from
