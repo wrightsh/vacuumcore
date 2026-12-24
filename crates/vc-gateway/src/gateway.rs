@@ -2334,6 +2334,31 @@ impl Gateway {
         self.write(body, time);
     }
 
+    /// Write to the log that an instrument on a serial port was lost or is
+    /// back (Goal 17).
+    fn log_instrument(
+        &mut self,
+        time: chrono::DateTime<chrono::Local>,
+        cycle: u64,
+        event: &'static str,
+        instrument: u16,
+        status: vc_api::InstrumentStatus,
+    ) {
+        let d = &self.description;
+        let Some(i) = d.instruments.get(usize::from(instrument)) else {
+            return;
+        };
+        let slave = d.ports.get(i.port).and_then(|p| d.slaves.get(p.slave));
+        let body = Body::Instrument {
+            event,
+            instrument: i.name.clone(),
+            port: slave.map(|s| s.name.clone()).unwrap_or_default(),
+            status,
+            cycle,
+        };
+        self.write(body, time);
+    }
+
     /// Write one behavior event to the log, with names for its numbers,
     /// at `time`, when its cycle ran.
     fn log_event(
@@ -2352,6 +2377,15 @@ impl Gateway {
         } = e.kind
         {
             self.log_trip(time, e.cycle, device, interlock, command, held_by);
+            return;
+        }
+        // Nor is an instrument's.
+        if let EventKind::InstrumentLost { instrument, status } = e.kind {
+            self.log_instrument(time, e.cycle, "lost", instrument, status);
+            return;
+        }
+        if let EventKind::InstrumentBack { instrument, status } = e.kind {
+            self.log_instrument(time, e.cycle, "back", instrument, status);
             return;
         }
         let description = &self.description;
@@ -2518,7 +2552,9 @@ impl Gateway {
                     });
                 }
                 // Logged above.
-                EventKind::Trip { .. } => {}
+                EventKind::Trip { .. }
+                | EventKind::InstrumentLost { .. }
+                | EventKind::InstrumentBack { .. } => {}
                 EventKind::Aborting {
                     behavior: b,
                     cause: why,

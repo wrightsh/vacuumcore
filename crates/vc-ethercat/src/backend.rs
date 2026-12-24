@@ -1,8 +1,8 @@
 use vc_api::{BusState, SlaveState};
-use vc_config::{Catalogue, Direction, ResolvedBus};
+use vc_config::{Catalogue, Direction, ParamDef, ResolvedBus};
 use vc_io::{BusTime, IoBackend};
 
-use crate::check::check_bus;
+use crate::check::{check_bus, check_ports};
 use crate::error::Error;
 use crate::master::{ActiveMaster, DomainId, Master, SlaveConfigId};
 use crate::pdo::{self, Location};
@@ -49,6 +49,7 @@ impl IghBackend {
             return Err(Error::LinkDown);
         }
         check_bus(bus, &master.slaves()?, catalogue)?;
+        check_ports(bus, |position, def| read_patiently(&master, position, def))?;
 
         let domain = master.create_domain()?;
         let mut configs = Vec::with_capacity(bus.slaves.len());
@@ -112,6 +113,25 @@ impl IghBackend {
             exchanges: 0,
             cycle_ns: u64::from(bus.cycle_ms) * 1_000_000,
         })
+    }
+}
+
+/// How long a slave may refuse to be read, and how often it is asked.
+const READ_TRIES: u32 = 20;
+const READ_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Read an object at startup. A terminal just let go by another program
+/// refuses for a moment on its way out of OP, as seen on the bench.
+fn read_patiently(master: &Master, position: u16, def: &ParamDef) -> Result<u32, Error> {
+    let mut tries = 1;
+    loop {
+        match master.upload(position, def) {
+            Err(Error::Call { .. }) if tries < READ_TRIES => {
+                tries += 1;
+                std::thread::sleep(READ_PAUSE);
+            }
+            result => return result,
+        }
     }
 }
 

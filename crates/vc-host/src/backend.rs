@@ -10,15 +10,6 @@ pub fn open_backend(
     bus: &ResolvedBus,
     catalogue: &Catalogue,
 ) -> Result<(Box<dyn IoBackend + Send>, String)> {
-    // Nothing steps a port yet (Goal 17 step 17.7): its registers would
-    // all read 0 and look valid.
-    if let Some(port) = bus.ports.first() {
-        bail!(
-            "slave `{}` is a serial port, which this version reads from the bus file but \
-             cannot run yet",
-            bus.slaves[port.slave].name
-        );
-    }
     match args.backend {
         Backend::Sim => {
             let mut sim = SimBackend::new(bus, args.loopback);
@@ -29,6 +20,9 @@ pub fn open_backend(
                 let Some(signal) = signal else {
                     bail!("--sim-force: `{name}` is not an input on this bus");
                 };
+                if bus.signals[signal].instrument.is_some() || bus.port_of(signal).is_some() {
+                    bail!("--sim-force: `{name}` comes from a serial port; use --sim-instrument");
+                }
                 sim.force_input(signal, Some(*raw));
             }
             for (name, fault) in &args.sim_gas {
@@ -37,6 +31,12 @@ pub fn open_backend(
                     .is_some_and(|signal| sim.set_gas_fault(signal, *fault));
                 if !found {
                     bail!("--sim-gas: `{name}` is not the flow of a simulated gas line");
+                }
+            }
+            for (name, fault) in &args.sim_instrument {
+                let found = bus.instruments().position(|i| i.name == *name);
+                if !found.is_some_and(|n| sim.set_instrument_fault(n, *fault)) {
+                    bail!("--sim-instrument: there is no instrument `{name}` on this bus");
                 }
             }
             let label = if args.loopback {

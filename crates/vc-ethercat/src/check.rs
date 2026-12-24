@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use vc_config::{Catalogue, ResolvedBus};
+use vc_config::{Catalogue, ParamDef, ParamType, ResolvedBus};
 
 use crate::Error;
 
@@ -71,6 +71,44 @@ pub fn check_bus(
         differences,
         table: format_table(["pos", "bus file", "on the bus", ""], &table),
     })
+}
+
+/// Compare the settings stored in each serial port's terminal with the bus
+/// file (decision D179). `read` gets an object from the slave at a position.
+/// Nothing is written.
+pub fn check_ports(
+    bus: &ResolvedBus,
+    mut read: impl FnMut(u16, &ParamDef) -> Result<u32, Error>,
+) -> Result<(), Error> {
+    for port in &bus.ports {
+        let slave = &bus.slaves[port.slave];
+        let (mut problems, mut commands) = (Vec::new(), Vec::new());
+        for setting in [&port.baud, &port.frame] {
+            let def = &setting.def;
+            let Some(problem) = setting.problem(read(slave.position, def)?) else {
+                continue;
+            };
+            problems.push(problem);
+            let ty = match def.ty {
+                ParamType::U8 => "uint8",
+                ParamType::U16 => "uint16",
+                ParamType::U32 => "uint32",
+            };
+            commands.push(format!(
+                "  ethercat download -p {} {:#06x} {} {} --type {ty}",
+                slave.position, def.index, def.subindex, setting.value
+            ));
+        }
+        if !problems.is_empty() {
+            return Err(Error::PortSettings {
+                port: slave.name.clone(),
+                position: slave.position,
+                problems: problems.join("; "),
+                commands: commands.join("\n"),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn format_table(header: [&str; 4], rows: &[[String; 4]]) -> String {
@@ -249,6 +287,50 @@ the bus does not match the bus file (4 differences):
         assert_eq!(bus.signals.len(), 46);
         assert!(bus.slaves[0].sdos.is_empty());
         check_bus(&bus, &found, &catalogue()).unwrap();
+    }
+
+    /// D179: a stored setting that differs stops the start, naming both
+    /// values; nothing else is read.
+    #[test]
+    fn a_ports_stored_settings_are_checked() {
+        let text = r#"
+            [[slave]]
+            position = 0
+            type = "EK1100"
+            [[slave]]
+            position = 1
+            type = "EL6021"
+            name = "com"
+            [slave.port]
+            protocol = "modbus-rtu"
+            baud = 9600
+            frame = "8E1"
+        "#;
+        let bus = resolve("bus.toml", text, &catalogue()).unwrap();
+        let mut asked = Vec::new();
+        check_ports(&bus, |position, def| {
+            asked.push((position, def.index));
+            Ok(if def.index == 0x4073 { 6 } else { 4 })
+        })
+        .unwrap();
+        assert_eq!(asked, [(1, 0x4073), (1, 0x4074)]);
+
+        let as_shipped = |_, def: &ParamDef| Ok(if def.index == 0x4073 { 6 } else { 3 });
+        let err = check_ports(&bus, as_shipped).unwrap_err().to_string();
+        for part in [
+            "`com` (position 1)",
+            "stored frame is 8N1",
+            "bus file asks for 8E1",
+            "ethercat download -p 1 0x4074 0 4 --type uint16",
+        ] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
+        assert!(!err.contains("0x4073"), "{err}");
+
+        // A terminal that cannot be read stops the start too.
+        let broken = |_, _: &ParamDef| Err(Error::LinkDown);
+        assert!(matches!(check_ports(&bus, broken), Err(Error::LinkDown)));
+        check_ports(&bench(), broken).unwrap();
     }
 
     #[test]

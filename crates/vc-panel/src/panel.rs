@@ -359,9 +359,13 @@ impl Panel {
         self.send(Command::Device { device, command });
     }
 
-    /// The device that owns `signal`, by name.
+    /// The device or the serial port that owns `signal`, by name.
     fn owner_name(&self, signal: usize) -> Option<&str> {
-        let owner = self.description.signals.get(signal)?.owner?;
+        let signal = self.description.signals.get(signal)?;
+        if signal.port {
+            return Some("the serial port");
+        }
+        let owner = signal.owner?;
         self.description
             .devices
             .get(owner.index())
@@ -1908,6 +1912,35 @@ mod tests {
         // The two switch lamps name their owner.
         assert_eq!(h.get_all_by_label("v1").count(), 2);
         h.get_by_label("do.ch1 off");
+    }
+
+    /// The registers of an instrument are commanded from here; the bytes of
+    /// the port's handshake are not (Goal 17).
+    #[test]
+    fn a_serial_ports_own_outputs_are_read_only() {
+        let text = r#"
+            [[slave]]
+            position = 0
+            type = "EL6021"
+            name = "com"
+            port = { protocol = "modbus-rtu", baud = 9600, frame = "8E1" }
+            [[instrument]]
+            name = "tc_chuck"
+            port = "com"
+            address = 1
+            type = "E5CC"
+            param = { decimals = 1 }
+        "#;
+        let mut h = harness_for(text, &Catalogue::builtin().unwrap(), &[]);
+        settle(&mut h, |s| {
+            s.instruments[0].link == vc_api::InstrumentLink::Answering
+        });
+        // The control word and the 22 bytes.
+        assert_eq!(h.get_all_by_label("owned by the serial port").count(), 23);
+        // `run` is the one digital output.
+        h.get_by_label("Off").click();
+        let run = id(&h, "tc_chuck.run");
+        settle(&mut h, |s| s.is_on(run));
     }
 
     #[test]

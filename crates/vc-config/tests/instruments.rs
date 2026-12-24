@@ -549,3 +549,31 @@ fn a_users_instrument_file_replaces_the_built_in_one() {
     let t = catalogue.instrument("E5CC").expect("there");
     assert_eq!(t.reads[0].every, BusDuration::from_millis(500));
 }
+
+#[test]
+fn a_simulated_heater() {
+    let heater = |instrument: &str, enable: &str, max: f32| {
+        let text = format!(
+            "{BUS}\n[[sim.heater]]\ninstrument = \"{instrument}\"\nenable = \"{enable}\"\n\
+             ambient_c = 22.0\nmax_c = {max:?}\ntime_constant_s = 60.0\n"
+        );
+        resolve("bus.toml", &text, &catalogue())
+    };
+    let bus = heater("tc_lid", "do.ch6", 400.0).expect("a heater");
+    let h = bus.sim_heaters[0];
+    let place = InstrumentRef {
+        port: 0,
+        instrument: 1,
+    };
+    assert_eq!(h.instrument, place);
+    assert_eq!(bus.signals[h.enable].name, "do.ch6");
+    for (instrument, enable, max, problem) in [
+        ("tc", "do.ch6", 400.0, "there is no such instrument"),
+        ("tc_lid", "do.ch9", 400.0, "there is no signal `do.ch9`"),
+        ("tc_lid", "tc_lid.pv", 400.0, "must be a digital output"),
+        ("tc_lid", "do.ch6", 20.0, "`max_c` must be more than"),
+    ] {
+        let err = heater(instrument, enable, max).expect_err(problem);
+        assert!(err.to_string().contains(problem), "{err}");
+    }
+}

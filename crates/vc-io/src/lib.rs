@@ -8,10 +8,14 @@
 #![forbid(unsafe_code)]
 
 mod describe;
+mod ports;
 mod sim;
+mod sim_port;
 
 pub use describe::{describe, describe_tool, describe_with_devices};
+pub use ports::{InstrumentChange, Ports};
 pub use sim::{GasFault, SimBackend};
+pub use sim_port::InstrumentFault;
 pub use vc_api::{BusState, SlaveState};
 pub use vc_device::BusTime;
 

@@ -51,6 +51,13 @@ ring of their own, made after step 7.
   `CLOCK_MONOTONIC` with absolute sleeps. Owns the EtherCAT domain.
 - **Process image (Goal 1).** A typed view of all inputs and outputs for one
   cycle. Devices and the UI see the image, never the bus.
+- **Serial ports (Goal 17).** Between the backend and the image, in steps 4
+  and 8: a port takes the bytes its terminal received and writes its
+  instruments' registers into the image, then makes the output registers
+  into requests and hands the terminal its bytes. At most 22 bytes each way
+  and one step of one request in a cycle. A register with no recent answer
+  is an input that is not valid. The terminal's own signals belong to the
+  port, and nobody else writes them.
 - **Command queue / snapshot (Goal 1).** The main crossing between the
   two sides; the behavior rings below are the only others. Commands are small `Copy` values, each numbered as a `Request`, in
   a bounded SPSC queue; a second SPSC ring returns one `Outcome` per

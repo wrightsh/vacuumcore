@@ -11,6 +11,7 @@ publish = false
 vc-api.workspace = true
 vc-config.workspace = true
 vc-device.workspace = true
+vc-serial.workspace = true
 
 [lints]
 workspace = true

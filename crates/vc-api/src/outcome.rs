@@ -53,6 +53,9 @@ pub enum RejectReason {
     WrongKind,
     /// The output belongs to a device; only the device writes it.
     OwnedByDevice,
+    /// The output is part of a serial port's handshake; only the port
+    /// writes it (Goal 17).
+    OwnedByPort,
     /// Process data was not being exchanged.
     NotExchanging,
     /// The device already had a command waiting this cycle.
@@ -114,6 +117,7 @@ impl RejectReason {
             RejectReason::UnknownTarget => "unknown target",
             RejectReason::WrongKind => "wrong kind",
             RejectReason::OwnedByDevice => "owned by a device",
+            RejectReason::OwnedByPort => "owned by a serial port",
             RejectReason::NotExchanging => "bus not exchanging",
             RejectReason::AlreadyPending => "already pending",
             RejectReason::NotANumber => "not a number",

@@ -19,7 +19,7 @@ use vc_device::{
     TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand,
     ValveInputs,
 };
-use vc_io::IoBackend;
+use vc_io::{InstrumentChange, IoBackend, Ports};
 use vc_system::{Devices, System, Taken, Tool};
 
 /// A device state machine.
@@ -504,6 +504,9 @@ struct Signal {
     safe: i32,
     /// A device owns this signal and is its only writer.
     owned: bool,
+    /// It is part of a serial port's handshake, and the port is its only
+    /// writer.
+    port: bool,
 }
 
 impl Signal {
@@ -557,6 +560,8 @@ pub const BUS_LOSS_CYCLES: u32 = 3;
 /// unwind) writes every output's safe value and sends once more.
 pub struct CyclicTask<B: IoBackend> {
     backend: B,
+    /// The serial ports (Goal 17), between the backend and the image.
+    ports: Ports,
     cycle: u64,
     signals: Box<[Signal]>,
     /// The process image, one raw value per signal.
@@ -692,11 +697,13 @@ impl<B: IoBackend> CyclicTask<B> {
                     range: s.raw_type.range(),
                     safe: s.safe,
                     owned: devices.owner(index).is_some(),
+                    port: bus.port_of(index).is_some(),
                 }
             })
             .collect();
         Self {
             backend,
+            ports: Ports::new(bus),
             cycle: 0,
             image: vec![0; signals.len()].into(),
             signals,
@@ -777,6 +784,7 @@ impl<B: IoBackend> CyclicTask<B> {
                 // Every behavior stops and every system goes to Manual;
                 // nothing restarts when the bus returns (D75).
                 self.release(HaltCause::BusLost);
+                self.ports.reset();
                 self.bus_losses += 1;
             }
         }
@@ -784,6 +792,7 @@ impl<B: IoBackend> CyclicTask<B> {
             self.apply(request, bus.wkc_ok, now, outcomes);
         }
         self.backend.read_inputs(&mut self.image);
+        self.receive_ports(now, bus.wkc_ok);
 
         // The tool, then the systems: each ticks its running behavior. The
         // tool's reads system states and starts system behaviors, which
@@ -917,13 +926,14 @@ impl<B: IoBackend> CyclicTask<B> {
             }
         }
         for (slot, signal) in self.image.iter_mut().zip(&self.signals) {
-            if signal.owned {
+            if signal.owned || signal.port {
                 continue;
             }
             if let Some(raw) = signal.output(self.cycle) {
                 *slot = raw;
             }
         }
+        self.ports.send(now, bus.wkc_ok, &mut self.image);
         self.backend.write_outputs(&self.image);
         self.backend.send();
 
@@ -985,6 +995,8 @@ impl<B: IoBackend> CyclicTask<B> {
         snapshot.bus_losses = self.bus_losses;
         snapshot.bus = bus;
         self.backend.slave_states(&mut snapshot.slaves);
+        self.ports
+            .fill(&mut snapshot.ports, &mut snapshot.instruments);
         snapshot.timing = timing;
         snapshot
             .raw
@@ -1269,6 +1281,29 @@ impl<B: IoBackend> CyclicTask<B> {
         self.rows = Some(rows);
     }
 
+    /// Step the serial ports with this cycle's inputs, and report each
+    /// instrument lost or back.
+    fn receive_ports(&mut self, now: BusTime, exchanging: bool) {
+        let cycle = self.cycle;
+        let (ring, lost) = (&mut self.events, &mut self.events_lost);
+        let report = |change: InstrumentChange| {
+            let instrument = u16::try_from(change.instrument).unwrap_or(u16::MAX);
+            let status = change.status;
+            let kind = if change.lost {
+                EventKind::InstrumentLost { instrument, status }
+            } else {
+                EventKind::InstrumentBack { instrument, status }
+            };
+            let owner = Owner::Tool;
+            if let Some(ring) = ring.as_mut()
+                && !ring.push(BehaviorEvent { cycle, owner, kind })
+            {
+                *lost += 1;
+            }
+        };
+        self.ports.receive(now, exchanging, &mut self.image, report);
+    }
+
     /// Hand what the owners did this cycle to the event ring: the tool's,
     /// then each system's. Never waits: what does not fit is counted.
     fn report_events(&mut self) {
@@ -1446,11 +1481,15 @@ impl<B: IoBackend> CyclicTask<B> {
                     min_half_period_cycles,
                 },
             owned,
+            port,
             ..
         } = s
         else {
             return Err(RejectReason::WrongKind);
         };
+        if *port {
+            return Err(RejectReason::OwnedByPort);
+        }
         if *owned {
             return Err(RejectReason::OwnedByDevice);
         }
@@ -1474,11 +1513,15 @@ impl<B: IoBackend> CyclicTask<B> {
             scale,
             range: (lo, hi),
             owned,
+            port,
             ..
         } = s
         else {
             return Err(RejectReason::WrongKind);
         };
+        if *port {
+            return Err(RejectReason::OwnedByPort);
+        }
         if *owned {
             return Err(RejectReason::OwnedByDevice);
         }

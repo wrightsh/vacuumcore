@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 vc-bt.workspace = true
 vc-device.workspace = true
+vc-serial.workspace = true
 rtrb.workspace = true
 thiserror.workspace = true
 triple_buffer.workspace = true

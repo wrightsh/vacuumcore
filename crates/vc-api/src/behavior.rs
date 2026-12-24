@@ -10,6 +10,7 @@
 use vc_bt::{MAX_NODES, NodeStatus};
 pub use vc_bt::{ParamId, SettingId, Time};
 use vc_device::{BusDuration, BusTime};
+use vc_serial::InstrumentStatus;
 
 use crate::{ConditionState, DeviceCommand, DeviceId, RejectReason, SignalId};
 
@@ -664,6 +665,19 @@ pub enum EventKind {
         interlock: u8,
         command: DeviceCommand,
         held_by: Option<u8>,
+    },
+    /// An instrument on a serial port has not answered for its limit
+    /// (Goal 17). `instrument` is an index into
+    /// [`IoDescription::instruments`](crate::IoDescription), and `status`
+    /// its counters then. The event's owner is the tool, and plays no part.
+    InstrumentLost {
+        instrument: u16,
+        status: InstrumentStatus,
+    },
+    /// It answers again.
+    InstrumentBack {
+        instrument: u16,
+        status: InstrumentStatus,
     },
 }
 

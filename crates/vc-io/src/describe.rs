@@ -1,6 +1,7 @@
 use vc_api::{
-    DeviceCommand, DeviceDescription, DeviceId, Direction, InterlockDescription, IoDescription,
-    SignalDescription, SignalId, SignalKind, SlaveDescription, SystemDescription,
+    DeviceCommand, DeviceDescription, DeviceId, Direction, InstrumentDescription,
+    InterlockDescription, IoDescription, PortDescription, SignalDescription, SignalId, SignalKind,
+    SlaveDescription, SystemDescription,
 };
 use vc_config::{DeviceSpec, ResolvedBehaviors, ResolvedBus, ResolvedDevices};
 
@@ -92,6 +93,24 @@ pub fn describe_tool(
                 }
             })
             .collect(),
+        ports: bus
+            .ports
+            .iter()
+            .map(|p| PortDescription { slave: p.slave })
+            .collect(),
+        instruments: bus
+            .ports
+            .iter()
+            .enumerate()
+            .flat_map(|(port, p)| {
+                p.instruments.iter().map(move |i| InstrumentDescription {
+                    name: i.name.clone(),
+                    instrument_type: i.ty.name.clone(),
+                    port,
+                    address: i.address,
+                })
+            })
+            .collect(),
         slaves: bus
             .slaves
             .iter()
@@ -138,6 +157,7 @@ pub fn describe_tool(
                     owner: devices
                         .owner(index)
                         .and_then(|d| u16::try_from(d).ok().map(DeviceId)),
+                    port: bus.port_of(index).is_some(),
                 }
             })
             .collect(),

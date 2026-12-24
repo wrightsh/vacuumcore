@@ -337,6 +337,8 @@ mod tests {
             devices: Vec::new(),
             systems: Vec::new(),
             owners: Vec::new(),
+            ports: Vec::new(),
+            instruments: Vec::new(),
             signals: (0..signals)
                 .map(|n| SignalDescription {
                     name: format!("s{n}"),
@@ -348,6 +350,7 @@ mod tests {
                     max_toggle_hz: None,
                     fault: Vec::new(),
                     owner: None,
+                    port: false,
                 })
                 .collect(),
         }
