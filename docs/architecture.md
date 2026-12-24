@@ -577,7 +577,7 @@ crates/
                    + settings.save, results                   (Goal 13)
                    + the layout file, layout.save             (Goal 14)
   vc-device/       device state machines, no I/O              (Goal 3)
-  vc-serial/       serial ports on terminals: the handshake   (Goal 17)
+  vc-serial/       serial ports: the handshake, Modbus RTU    (Goal 17)
   vc-devdoc/       device documents and tool sheets           (Goal 16)
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)
