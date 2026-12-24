@@ -6,7 +6,7 @@
 | --- | --- |
 | In a device file | `type = "rf_generator"` |
 | State machine | [crates/vc-device/src/rf.rs](../../crates/vc-device/src/rf.rs) |
-| VacuumCore | 0.15.0 |
+| VacuumCore | 0.16.0 |
 | [Assumptions](#assumptions) | approved 2026-12-23 |
 
 ## What it is

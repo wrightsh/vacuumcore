@@ -1,6 +1,6 @@
 # Goal 16 — Device documents
 
-Status: current; steps 16.1 to 16.11 done, 16.12 next. Written 2026-12-21
+Status: done (2026-12-23, version 0.16.0). Written 2026-12-21
 (D166 to D171) from the user's description of the goal and one round of
 options in conversation the same day. The table under "Settled so far"
 says which choices are the user's and which are proposals of this
@@ -394,7 +394,9 @@ check pass.
 ### Files that change
 
 - New: `docs/devices/`, `docs/tools/`, `crates/vc-devdoc`, the skill.
-- No file the applications read changes its format or its meaning.
+- No file the applications read changes its format or its meaning by
+  this goal. A fix made on the way does: `on_fault = "on"` for a valve or
+  a two-position device is refused from 0.16.0 (D172).
 - The release is 0.16.0.
 
 ### Tests
@@ -616,8 +618,28 @@ check pass.
   `tools/rie`, and `deviation_ms` counted from the setpoint; each is
   named, and a new `MfcFault` does not compile until it is listed. The
   README's table also gains Goals 12 to 16.
-- [ ] **16.12 The version, 0.16.0.**
+- [x] **16.12 The version, 0.16.0.**
   *Check:* the acceptance criteria below.
+  *Result (2026-12-23):* version 0.16.0. The cold read (2026-12-23): the user
+  wrote five questions for the MFC and five for the throttle valve, and
+  two new agents, each given one document alone, answered them. No
+  answer was wrong against the code, and the user judged them "pretty
+  good" and left the documents as they are. Not answered by the throttle
+  valve's: how to write an interlock on a gauge's pressure, and where
+  its transducer is zeroed (there is no software zero). Not said
+  outright by the MFC's: that it does not control pressure, and how to
+  pump out an empty line, which is now a later item in the roadmap. Both
+  readers missed the settings the scenarios run with.
+  The documents built twice are the same, have no date but the
+  approvals', and no path of the machine; `--check` passes on this
+  machine, which is the target, and on GitHub's Linux and macOS runners
+  (the run of PR #145).
+  On the real bus under `stress-ng`: 161 µs on 0.15 and 167 µs on 0.16,
+  0 overruns in both, which meets D165. The run on 0.15 was 28 minutes,
+  not 30, and the user kept it. Closing, `kill -9`, and a cable pull
+  left every output off. The turbo pump's bench test passed with D174's
+  first rundown; it now takes another bus file, as the EL3314 is off the
+  rail. Each check that must fail by name was tried in 16.11.
 
 ## Acceptance criteria
 
