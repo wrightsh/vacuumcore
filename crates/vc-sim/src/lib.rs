@@ -13,4 +13,7 @@ mod sim;
 mod sim_port;
 
 pub use fault::{FAULTS, Fault, FaultError, FaultKind, FaultRow, FaultValue, Layer, Model, Target};
-pub use sim::SimBackend;
+pub use sim::{
+    FaultInForce, MAX_FAULTS, NOT_MODELLED, Part, PartKind, PlantDescription, PlantSnapshot,
+    SimBackend, Truth,
+};

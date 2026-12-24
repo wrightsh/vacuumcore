@@ -14,6 +14,7 @@ mod files;
 mod load;
 mod locations;
 mod signals;
+mod sim_list;
 mod station_file;
 mod tool;
 mod users;
@@ -32,6 +33,7 @@ pub use files::{
 pub use load::{Tool, load_catalogue, load_tool};
 pub use locations::{Homes, Location, Locations, Place, Source, Start};
 pub use signals::{SignalExit, exit_on_signal};
+pub use sim_list::{sim_list, sim_list_command};
 pub use station_file::{STATION_FILE, StationFile};
 pub use tool::{
     ChosenTool, DEFAULT_TOOL, TARGET_TOOL_DIR, ToolFile, ToolFolder, ToolPlace, choose_tool,

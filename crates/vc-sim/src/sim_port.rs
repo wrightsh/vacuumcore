@@ -264,12 +264,12 @@ impl Line {
 #[derive(Debug)]
 pub(crate) struct SimInstrument {
     address: u8,
-    model: Model,
+    pub(crate) model: Model,
     pub(crate) fault: InstrumentFault,
 }
 
 #[derive(Debug)]
-enum Model {
+pub(crate) enum Model {
     Controller(Controller),
     /// Registers that keep what is written, in address order.
     Registers(Box<[(u16, u16)]>),
@@ -393,15 +393,15 @@ const GAIN: f64 = 20.0;
 /// An E5CC with a heater, as far as `catalog/omron/e5cc.toml` uses one. The
 /// addresses and bits are those of that file, from manual H175.
 #[derive(Debug)]
-struct Controller {
+pub(crate) struct Controller {
     /// What it heats, and the index of the contactor that powers it.
-    heater: Option<(vc_config::SimHeater, usize)>,
+    pub(crate) heater: Option<(vc_config::SimHeater, usize)>,
     /// Raw steps in 1 °C, and the decimal places that makes.
     steps: f64,
     places: u16,
-    celsius: f64,
+    pub(crate) celsius: f64,
     /// Its output, 0 to 1.
-    output: f64,
+    pub(crate) output: f64,
     sp: i16,
     running: bool,
     /// Communications writing is on.

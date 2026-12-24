@@ -91,11 +91,13 @@ fn a_simulator_fault_does_not_allocate() {
             })
             .collect();
         assert!(faults.len() > 10, "{}", faults.len());
+        let mut plant = sim.describe(&bus).snapshot();
         let before = violation_count();
         assert_no_alloc(|| {
             for fault in &faults {
                 assert!(sim.set_fault(*fault).is_ok());
                 sim.receive();
+                sim.plant(&mut plant);
                 sim.send();
                 assert!(sim.clear_fault(fault.target, fault.kind).is_ok());
                 sim.receive();

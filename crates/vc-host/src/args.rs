@@ -38,6 +38,8 @@ pub const COMMON_USAGE: &str = "\
   --set-password <level>
                         set the password of operator, process, service,
                         engineer, or admin from the terminal, and exit
+  --sim-list            print what the simulator models of this tool, and the
+                        faults each part can have, and exit
   --backend sim         simulated I/O (default)
   --backend igh         EtherCAT through the IgH master (Linux, `igh` feature)
   --no-loopback         simulator only: ignore the bus file's sim links and
@@ -91,6 +93,8 @@ pub struct CommonArgs {
     pub runs_dir: Option<PathBuf>,
     /// `--where`: print the Files table and exit (Goal 15, D159).
     pub where_: bool,
+    /// `--sim-list`: print what the simulator models, then exit.
+    pub sim_list: bool,
     /// `--set-password`: the level whose password to set, then exit.
     pub set_password: Option<String>,
     pub backend: Backend,
@@ -133,6 +137,7 @@ impl CommonArgs {
             runs_dir: None,
             set_password: None,
             where_: false,
+            sim_list: false,
             backend: Backend::Sim,
             loopback: true,
             sim_force: Vec::new(),
@@ -164,6 +169,7 @@ impl CommonArgs {
                 "--runs-dir" => parsed.runs_dir = Some(value()?.into()),
                 "--set-password" => parsed.set_password = Some(value()?),
                 "--where" => parsed.where_ = true,
+                "--sim-list" => parsed.sim_list = true,
                 "--backend" => {
                     parsed.backend = match value()?.as_str() {
                         "sim" => Backend::Sim,
@@ -358,6 +364,7 @@ mod tests {
         );
         assert!(parse(&["--help"]).unwrap().help);
         assert!(parse(&["--where"]).unwrap().where_);
+        assert!(parse(&["--sim-list"]).unwrap().sim_list);
         let a = parse(&["--rt", "--rt-cpu", "2", "--rt-priority", "60"]).unwrap();
         assert_eq!((a.rt, a.rt_cpu, a.rt_priority), (true, 2, 60));
     }
