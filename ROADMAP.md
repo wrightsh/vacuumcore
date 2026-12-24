@@ -245,6 +245,15 @@ behavior trees; devices run state machines.
   D171).
   Plan: [docs/goals/goal-16-device-documents.md](docs/goals/goal-16-device-documents.md)
 
+- **Goal 17 — Serial instruments.** Current; steps 17.1 to 17.4 done
+  (D176 to D180).
+  An instrument on an RS-485 line, polled by Modbus RTU in the cyclic task
+  through an EL6021, with its registers as signals described by a catalogue
+  file. A temperature controller kind, for an Omron E5CC, and a temperature
+  condition for interlocks. A register is not an output: a heater's power is
+  a contactor on a real output. Room is kept for a chiller, a later goal.
+  Plan: [docs/goals/goal-17-serial-instruments.md](docs/goals/goal-17-serial-instruments.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
@@ -299,6 +308,10 @@ Future goals have no number until one becomes current (D130).
   today. To settle first: what an unplugged gauge reads at the bench;
   whether there is a highest signal too; and what to do for a linear gauge
   whose 0 V is a real reading, which the key cannot help.
+- **A chiller.** An SMC HRZ over its serial line: its instrument file, a
+  kind of its own that keeps running when VacuumCore stops (D178), and
+  Modbus ASCII if it needs it. SMC's communication specification is needed
+  first. Left out of Goal 17, which keeps room for it.
 - **Simulated tools.** An evaporator, a PECVD tool, an RIE beyond the
   demo, and a track coater, each a tool folder (Goal 15) with the
   device kinds and the simulator model it needs (raised 2026-12-16).

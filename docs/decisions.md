@@ -2918,6 +2918,59 @@ RF generator (Goal 16 step 16.9), and changed on its own.
   is lost and there is no power to raise. A tool that would keep RF on, and
   only refuse more power, would need it; none does today.
 
+**D176 (2026-12-24) — A serial line is a port on an EL6021, with Modbus in
+the cyclic task (Goal 17).** Accepted by the user. An RS-485 instrument is
+reached through a terminal on the bus, and the Modbus RTU master is stepped
+once a cycle, with bounded work: at most 22 bytes each way, one check, one
+step of one transaction, and no allocation. An instrument type is a
+catalogue file that names its registers, and its registers are signals of
+the process image, so devices, interlocks, recipes, and logs need nothing
+new. Several instruments share a port and are polled in turn; one that is
+lost is tried once a second. An input with no good answer for 1 s (by
+default) is not valid, as a terminal's faulted input is; an instrument that
+does not answer never stops startup. In Goal 17: RTU only, 16-bit
+registers, requests of at most 22 bytes. The E5CC is put in RAM write mode,
+and every output register is sent again when it comes back. Not chosen: the
+protocol in a thread outside the task, which still needs the terminal's
+handshake in it; a serial port or a gateway on the host, a second I/O path
+with no bus time.
+
+**D177 (2026-12-24) — A register is not an output, and a heater is two
+devices (Goal 17).** Chosen by the user. A register is what an instrument
+was last told: it stands when the bus is lost, the program ends, or the line
+is cut. What must be off is switched by a real output, which is a device of
+its own: a heater's contactor is a two-position device on a digital output.
+Stop is also sent over the line and never relied on. The two are tied by
+interlocks: the contactor needs a valid temperature below a limit and opens
+when it is lost; `temp.set` needs the contactor closed, and the controller
+goes off when it opens. This is equipment protection, not a safety function;
+over-temperature protection is hardware outside VacuumCore.
+
+**D178 (2026-12-24) — A chiller is a kind of its own, in a later goal, and
+keeps running (Goal 17).** Chosen by the user. A chiller goes on when
+VacuumCore stops or restarts, and its symbol and readings are not a
+heater's. Goal 17 builds none of it, but keeps room: framing belongs to the
+port, and an output register may take the instrument's own value at the
+start (`at_start = "adopt"`), which only the port's tests use for now.
+
+**D179 (2026-12-24) — A port's stored settings are checked at start, not
+written (Goal 17).** Chosen by the user. The older EL6021 keeps its baud
+rate and data frame through a power cycle. VacuumCore reads them back before
+the cyclic thread starts, and refuses to start when they differ from the bus
+file, naming both values; a person sets the terminal once, with a command
+the setup notes give. So a start never writes the terminal's stored memory,
+and a wrong terminal is seen. Not chosen: writing only what differs, or
+writing at every start as other catalogue parameters are.
+
+**D180 (2026-12-24) — A temperature controller kind and a temperature
+condition (Goal 17).** Accepted by the user as the starting point; the
+add-device skill's questions settle the details in steps 17.9 and 17.10. The
+kind has a setpoint, a temperature, and run and stop: Off, Settling, At
+temperature, Fault. An interlock may require `temperature_below` or
+`temperature_above` of any kind with a temperature; one that is not valid
+does not meet it. It is shown in a bench set-up, `tools/bench/heater`, and
+not in the demo tool, which stays as it is.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

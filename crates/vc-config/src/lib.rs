@@ -37,8 +37,8 @@ pub use bus::{
     SimInput, SimLine, SimLinearGauge, SimLink, SimLogGauge, SimThrottle, SimTurbo, resolve,
 };
 pub use catalogue::{
-    Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, RawType, SignalDef, SignalKind,
-    SyncManager, TerminalType,
+    Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, PortDef, RawType, SignalDef,
+    SignalKind, SyncManager, TerminalType,
 };
 pub use device_keys::{
     DeviceKey, KeyDefault, KeyNeed, KeyType, KeyWhen, RangeEnd, device_keys, value_range_keys,

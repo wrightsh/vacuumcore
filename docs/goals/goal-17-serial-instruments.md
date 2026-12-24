@@ -1,18 +1,17 @@
 # Goal 17 — Serial instruments
 
-Status: proposed; step 17.1 open. The user answered the first round
-of questions on 2026-12-23: a heater is two devices, a contactor and
-a controller; a chiller keeps running; a chiller is a kind of its
-own, in a later goal; this goal only keeps room for it. The table
+Status: current; steps 17.1 to 17.4 done (D176 to D180, 2026-12-24). The user
+answered the first round of questions on 2026-12-23: a heater is two
+devices, a contactor and a controller; a chiller keeps running; a
+chiller is a kind of its own, in a later goal; this goal only keeps
+room for it. The table
 under "To settle" says which rows are the user's. Written 2026-12-23
 from the user's description: accommodate an Omron E5CC-QX2ASM-802
 temperature controller, with a Beckhoff EL6021 on hand; compare the
 ways to connect RS-485 devices; and allow for a chiller such as an SMC
 HRZ. The table under "To settle" lists every choice as a proposal of
-this document or as a question for the user. Decisions would be D176
-onward, numbers to be taken when they are written into
-`docs/decisions.md`. The goal has the next free number; it has none
-for good until it becomes current (D130).
+this document or as a question for the user. The user accepted
+the proposals on 2026-12-24.
 
 Written against the repository at 0.16.0 (Goal 16 done on the target
 2026-12-23), and from public documents only (the clean-room rule):
@@ -23,13 +22,8 @@ settle is marked "to check" and has a step.
 
 ## Where this stands (for whoever picks it up)
 
-As of the evening of 2026-12-23.
+As of 2026-12-24.
 
-- **Only this document is written.** No decision, roadmap entry, or
-  AGENTS.md line has been written, and the roadmap does not name this
-  goal yet. That is step 17.1, with the rows of "To settle" still
-  marked "Proposed" put to the user first. A copy of this document is
-  in the claude.ai project, as `claude/goal-17-serial-instruments.md`.
 - **Settled with the user:** pathway A; a heater as two devices, with
   the two interlocks under "A heater is two devices"; a chiller keeps
   running, is a kind of its own, and is not in this goal; the bench
@@ -43,23 +37,13 @@ As of the evening of 2026-12-23.
   0x4074 0 3 --type uint16`.
 - **The E5CC is not on hand** for a couple of days. Nothing about it
   has been checked at the bench.
-- **Next:** step 17.2, the throwaway example beside `vc-igh-sys`'s
-  examples: the handshake with the terminal wired back on itself
-  (point to point, transmit pair to receive pair), which shows the
-  bits of the control and status words and how many cycles a byte
-  takes. Then 17.3 to 17.7, which need no instrument.
-- **Not verified, and written here as if likely:** the places of the
-  bits in `ctrl` and `status` for this older image; that 4 in
-  `0x4074` is 8E1 and that it is in force in Op; the E5CC's status
-  bits, its decimal point, its defaults, and that it has no host
-  timeout; the time of a poll (about 80 ms is an estimate); what the
-  IgH master's own serial support is; the EL2624 relay's rating
-  against the contactor's coil; everything about the HRZ's serial
-  side beyond "Modicon Modbus".
-- **Proposed by this document and not yet put to the user:** the
-  port refusing to run when the terminal's stored baud rate and
-  frame differ from the bus file; a lost instrument tried once a
-  second; rows 1, 2, and 10 to 16 of "To settle".
+- **Next:** 17.5 to 17.7, which need no instrument. The terminal works
+  under IgH (17.2), so pathway C is not needed.
+- **Not verified, and written here as if likely:** the E5CC's status bits, its decimal
+  point, its defaults, and that it has no host timeout; the time of a
+  poll (about 100 ms is an estimate); the EL2624 relay's rating against
+  the contactor's coil; everything about the HRZ's serial side beyond
+  "Modicon Modbus".
 - The steps were written before the bench findings and do not all
   say "older terminal"; where a step and "Beckhoff EL6021" differ,
   that section is the newer.
@@ -242,13 +226,24 @@ What follows from it:
 - A setting does not depend on a write at every start. At worst it
   is set once when a terminal is commissioned; VacuumCore reads it
   back at start and refuses to run a port whose terminal does not
-  have the bus file's baud rate and frame (proposed).
-- **Still to check:** the places of the bits in the two words, from
-  Beckhoff's description of this older image (17.3) and with the
-  terminal wired back on itself (17.2); that a setting is in force on
-  the line in Op after the handshake's Init (17.2); that 4 in
-  `0x4074` is 8E1 on this older object, which only the E5CC, or an
-  adapter on the line, can show (17.2a); the value for 8N2.
+  have the bus file's baud rate and frame (D179).
+- **The bits of the two words,** from Beckhoff's "Control and status
+  word", large process image. Control: 0 transmit request (toggle), 1
+  receive accepted (toggle), 2 init request, 3 send continuous, 8 to 15
+  the output length. Status: 0 transmit accepted (toggle), 1 receive
+  request (toggle), 2 init accepted, 3 buffer full, 4 parity error, 5
+  framing error, 6 overrun error, 8 to 15 the input length.
+- **A changed setting needs an Init request** to take effect; the
+  terminal then loads `0x4073`, `0x4074`, and `0x4075`.
+- **Frames and baud rates** ("Communication features"): 7E1 1, 7O1 2,
+  8N1 3, 8E1 4, 8O1 5, 8N2 11; 9 600 6, 19 200 7, 38 400 8, 57 600 9,
+  115 200 10.
+- **Transfer rate optimization** is on: received bytes are handed over
+  after a pause of about 16 bit times, or when 22 have come, so a short
+  answer usually arrives in one piece. The answer's length still
+  decides where it ends.
+- **In force on the line:** 9 600 and 8E1, by the time a long message
+  takes (17.2).
 
 ### SMC HRZ (a chiller, as the example)
 
@@ -281,7 +276,7 @@ What follows from it:
 | E | An EtherCAT gateway that is itself the Modbus master and maps registers to PDOs | No protocol code at all: a catalogue file | Not on hand; several hundred dollars; the register map lives in the gateway's own configuration tool, outside the tool folder; a failure mode per box |
 | F | The IgH master's own serial support (`ec_tty`) | Already written | As far as its documentation says it is a kernel-side interface for a kernel application; VacuumCore owns the master from user space. To confirm in 17.2; at most a public reference for the handshake, with nothing copied |
 
-**Proposed: A.** It is the only pathway in which a serial instrument
+**Chosen: A** (D176). It is the only pathway in which a serial instrument
 is under the rules the rest of the tool is under, and the hardware is
 on the bench. C is the fallback if 17.2 finds the EL6021 cannot be
 made to work under IgH; the protocol code of A is written as plain
@@ -314,7 +309,7 @@ a cable pull leave every output off. A register is not an output in
 that sense. After a cable pull the E5CC goes on at its last setpoint;
 nothing VacuumCore owns can tell it to stop.
 
-Proposed rule, for a decision:
+The rule (D177):
 
 - **A register is what an instrument was last told.** It stands when
   the bus is lost, when the program ends, and when the line is cut.
@@ -542,9 +537,10 @@ decimals = 1            # as the input type is set on the front panel
 ```
 
 - A slave with `[slave.port]` must be a terminal whose catalogue file
-  says it can be a port. `baud` and `frame` are written to the
-  terminal as its catalogue parameters are, and are checked against
-  what the terminal offers.
+  says it can be a port. `baud` and `frame` are checked against what
+  the terminal offers, then read back from the terminal before the
+  cyclic thread starts; a difference stops startup and names both
+  values. Nothing is written (D179).
 - An instrument's signals are named `<instrument>.<signal>`
   (`tc_chuck.pv`), beside the terminals' (`ai.ch1.value`), and are
   bound in a device file the same way.
@@ -839,13 +835,13 @@ Not built in this goal. What is decided here so that it fits later:
 
 ## Steps
 
-- [ ] **17.1 Decisions and this document.** The questions below; D176
+- [x] **17.1 Decisions and this document.** The questions below; D176
   onward; the roadmap; AGENTS.md's scope rule.
   *Check:* the user has accepted or changed each row of "To settle".
-  *So far (2026-12-23):* this document is in the repository; the rows
-  marked "Chose" are the user's. The decisions, the roadmap, and
-  AGENTS.md are still to do.
-- [ ] **17.2 The terminal, before the design is built on it.** At the
+  *Done 2026-12-24:* the user accepted every proposal, chose the bench
+  set-up only (row 9), and chose to refuse a port whose stored settings
+  differ (row 8b). D176 to D180, the roadmap, and AGENTS.md's scope rule.
+- [x] **17.2 The terminal, before the design is built on it.** At the
   bench, with no instrument: a throwaway example beside
   `vc-igh-sys`'s that runs the handshake with the terminal wired back
   on itself and counts the cycles a byte takes; that its stored
@@ -857,15 +853,51 @@ Not built in this goal. What is decided here so that it fits later:
   *So far (2026-12-23):* the terminal's identity, image, objects,
   and hardware version are read, and it keeps a setting through a
   power cycle ("Beckhoff EL6021" above).
+  *Done 2026-12-24:* `serial_loopback`, in `vc-igh-sys`'s examples, with
+  1 (TxD+) wired to 2 (RxD+) and 5 (TxD-) to 6 (RxD-). Twenty messages of
+  each length; every byte came back, with no error bit. Cycles from the
+  request, and the time to the last byte:
+
+  | Bytes | Accepted | First back, 10 ms | Last back, 10 ms | At 5 ms | At 2 ms |
+  |---|---|---|---|---|---|
+  | 1 | 4 | 4 | 4, 40 ms | 20 ms | 10 ms |
+  | 8 | 4 | 5 | 5, 50 ms | 30 ms | 18 ms |
+  | 15 | 4 | 5 to 6 | 5 to 6, 51 ms | 35 ms | 26 ms |
+  | 22 | 4 | 6 | 6, 60 ms | 45 ms | 32 ms |
+  | 110 | 4 | 6 | 22, 220 ms | 145 ms | 134 ms |
+
+  - Init is accepted after 4 cycles and released after 4 more. Every
+    answer of the terminal takes 4 cycles whatever the cycle time, not the
+    two of Beckhoff's rate: at 10 ms that is 22 bytes per 40 ms, about 550
+    a second. A poll at 10 ms and 9 600 baud is now reckoned at about
+    100 ms, not 80; the E5CC shows it (17.2a).
+  - The stored settings are in force in Op: at 2 ms the 88 bytes between
+    the last two rows took 102 ms, where 9 600 8E1 needs 101 and 8N1 92.
+  - A terminal that has just left Op refuses CoE for a moment
+    (`Input/output error`). The check of the stored settings at start
+    (D179) must try again for a few seconds, or a quick restart fails.
+  - The IgH master's serial support (`ectty.h`) is a kernel-side
+    interface, so pathway F is out.
+  - The feature bits were put back: half duplex on, point to point off.
 - [ ] **17.2a The E5CC on the line,** when it arrives: the same
   example reads PV; the time of a poll at 9 600 and at 38 400.
   *Check:* PV on the terminal's screen and on the E5CC agree. Steps
   17.3 to 17.7 do not wait for this.
-- [ ] **17.3 The EL6021 in the catalogue:** its signals and
+- [x] **17.3 The EL6021 in the catalogue:** its signals and
   parameters, for the older terminal; the starter file; the
   simulator's terminal.
-- [ ] **17.4 `vc-serial`, the handshake.**
+  *Done 2026-12-24:* `catalog/beckhoff/el6021.toml`, with a `[port]`
+  section that names the handshake's signals and the stored baud rate and
+  frame. Those two are not `param`s, so no bus file can write them (D179).
+  The simulator takes the terminal as it takes any; its side of the
+  handshake comes with the simulated port (17.7).
+- [x] **17.4 `vc-serial`, the handshake.**
   *Check:* its tests.
+  *Done 2026-12-24:* `Handshake`, with `step`, `send`, and counters. It
+  initialises the terminal at the start, after a reset, and when a step
+  of the handshake has no answer for 1 s. Tested against a scripted
+  terminal that answers after 1 and after 4 cycles; not yet run against
+  the real one, which comes with 17.7.
 - [ ] **17.5 `vc-serial`, Modbus RTU:** frames, the transaction, the
   poll list, counters.
   *Check:* its tests, `no_alloc` included.
@@ -975,31 +1007,31 @@ Timing and faults:
 
 ## To settle
 
-"Chose" is the user's answer, 2026-12-23. "Proposed" is this
-document's, not yet accepted. "Open" needs the user's answer before
-17.1 can close.
+"Chose" is the user's answer; "Accepted" is this document's proposal,
+accepted by the user on 2026-12-24. Nothing is open but the wiring of
+row 8.
 
 | # | Question | Proposal | How |
 |---|---|---|---|
-| 1 | The pathway for the bytes | A: the EL6021, Modbus in the cyclic task | Proposed; the user went on with it |
-| 2 | Registers as signals of the process image, described by an instrument file in the catalogue | Yes | Proposed |
+| 1 | The pathway for the bytes | A: the EL6021, Modbus in the cyclic task | Accepted |
+| 2 | Registers as signals of the process image, described by an instrument file in the catalogue | Yes | Accepted |
 | 3 | A register is not an output; what must be off is a real output | The heater's contactor on a digital output; STOP over serial is sent and not relied on | Chose |
 | 4 | Where the contactor is | A device of its own, a two-position device, with the interlocks for when it is safe to heat; the controller has no enable output | Chose (the user's idea) |
-| 4a | How the two are tied | The contactor requires a valid temperature below a limit and opens when it is lost; `temp.set` requires the contactor closed and goes off when it opens | Proposed; accepted by the user |
+| 4a | How the two are tied | The contactor requires a valid temperature below a limit and opens when it is lost; `temp.set` requires the contactor closed and goes off when it opens | Accepted |
 | 5 | One kind for a heater's controller and a chiller | Separate kinds, each with its own symbol; the chiller's extra readings in a later goal | Chose |
 | 6 | What a chiller does when VacuumCore stops or restarts | Keeps running | Chose |
 | 7 | How much of the chiller is in this goal | None of it; the decisions under "Room for a chiller", and `"adopt"` in the port's tests | Chose |
 | 8 | The bench load on the E5CC's output | The user's cartridge heater and K-type thermocouple; the wiring and a thermal cut-out settled in 17.8 before power | Chose; the wiring open |
-| 8a | Several instruments on a port; a lost one tried once a second | Yes | Proposed |
-| 8b | A port whose terminal's stored baud rate or frame differs from the bus file | Refused at start, naming both | Proposed |
-| 9 | The demo tool: a heated chuck in `tools/rie`, or the bench set-up only | The bench set-up only; the demo with the simulated tools | Open |
-| 10 | Modbus RTU only, 16-bit registers, requests of at most 22 bytes | Yes; ASCII with the chiller | Proposed |
-| 11 | Stale after 1 s by default; a lost instrument faults its device and does not stop startup | Yes | Proposed |
-| 12 | RAM write mode on the E5CC, with every value sent again when it comes back | Yes | Proposed |
-| 13 | The kind's commands, states, faults, keys, and interlock tables | The tables above, through the add-device skill's questions | Proposed |
-| 14 | A temperature condition, `temperature_below` and `temperature_above` | Yes | Proposed |
-| 15 | The order: the link at the bench first (17.2), then the port, then the kind | Yes | Proposed |
-| 16 | The goal's number and release | 17, 0.17.0 | Proposed |
+| 8a | Several instruments on a port; a lost one tried once a second | Yes | Accepted |
+| 8b | A port whose terminal's stored baud rate or frame differs from the bus file | Refused at start, naming both | Chose |
+| 9 | The demo tool: a heated chuck in `tools/rie`, or the bench set-up only | The bench set-up only | Chose |
+| 10 | Modbus RTU only, 16-bit registers, requests of at most 22 bytes | Yes; ASCII with the chiller | Accepted |
+| 11 | Stale after 1 s by default; a lost instrument faults its device and does not stop startup | Yes | Accepted |
+| 12 | RAM write mode on the E5CC, with every value sent again when it comes back | Yes | Accepted |
+| 13 | The kind's commands, states, faults, keys, and interlock tables | The tables above, through the add-device skill's questions | Accepted |
+| 14 | A temperature condition, `temperature_below` and `temperature_above` | Yes | Accepted |
+| 15 | The order: the link at the bench first (17.2), then the port, then the kind | Yes | Accepted |
+| 16 | The goal's number and release | 17, 0.17.0 | Accepted |
 
 ## Risks
 

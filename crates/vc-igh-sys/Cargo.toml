@@ -24,5 +24,9 @@ libc = "0.2"
 name = "blink"
 required-features = ["igh"]
 
+[[example]]
+name = "serial_loopback"
+required-features = ["igh"]
+
 [lints]
 workspace = true

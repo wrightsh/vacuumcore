@@ -1,0 +1,18 @@
+[package]
+name = "vc-serial"
+version.workspace = true
+description = "Serial ports on EtherCAT terminals: the port handshake, with no bus and no clock"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+vc-device.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+assert_no_alloc.workspace = true
+
+[lints]
+workspace = true

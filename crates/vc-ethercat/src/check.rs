@@ -234,6 +234,23 @@ the bus does not match the bus file (4 differences):
         check_bus(&scanned, &as_found(&bus), &catalogue()).unwrap();
     }
 
+    /// The EL6021 is written as a terminal; that it is a port is for the
+    /// person editing the file (Goal 17).
+    #[test]
+    fn the_starter_file_knows_the_el6021() {
+        let found = [SlaveIdentity {
+            position: 0,
+            vendor_id: 2,
+            product_code: 0x1785_3052,
+        }];
+        let text = starter_file(&found, &catalogue());
+        let bus = resolve("scan.toml", &text, &catalogue()).unwrap();
+        assert_eq!(bus.slaves[0].name, "el6021_0");
+        assert_eq!(bus.signals.len(), 46);
+        assert!(bus.slaves[0].sdos.is_empty());
+        check_bus(&bus, &found, &catalogue()).unwrap();
+    }
+
     #[test]
     fn unknown_terminals_are_left_as_comments() {
         let found = [SlaveIdentity {

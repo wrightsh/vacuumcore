@@ -154,6 +154,24 @@ pub struct ParamDef {
     pub values: BTreeMap<String, u32>,
 }
 
+/// What makes a terminal type a serial port (Goal 17): the signals of its
+/// handshake and the stored settings a bus file is checked against (D179).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PortDef {
+    /// Index into [`TerminalType::signals`] of the 16-bit control word.
+    pub control: usize,
+    /// Index into [`TerminalType::signals`] of the 16-bit status word.
+    pub status: usize,
+    /// Indices of the data bytes to send, first byte first.
+    pub output: Vec<usize>,
+    /// Indices of the received data bytes, first byte first.
+    pub input: Vec<usize>,
+    /// The stored baud rate, its values named by the rate: `9600`.
+    pub baud: ParamDef,
+    /// The stored data frame, its values named as in `8E1`.
+    pub frame: ParamDef,
+}
+
 /// Everything VacuumCore knows about one terminal type.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerminalType {
@@ -166,6 +184,8 @@ pub struct TerminalType {
     /// Exposed signals, in sync manager, PDO, entry order.
     pub signals: Vec<SignalDef>,
     pub params: Vec<ParamDef>,
+    /// Set when a bus file may use the terminal as a serial port.
+    pub port: Option<PortDef>,
 }
 
 impl TerminalType {
@@ -203,6 +223,19 @@ struct RawTerminal {
     signal: BTreeMap<String, RawSignal>,
     #[serde(default)]
     param: BTreeMap<String, RawParam>,
+    port: Option<RawPort>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPort {
+    control: String,
+    status: String,
+    /// The data bytes are the signals `<output>.0`, `<output>.1`, ...
+    output: String,
+    input: String,
+    baud: RawParam,
+    frame: RawParam,
 }
 
 #[derive(Deserialize)]
@@ -375,19 +408,9 @@ fn build(raw: RawTerminal) -> Result<TerminalType, String> {
 
     let mut params = Vec::new();
     for (name, p) in raw.param {
-        if let Some((value, _)) = p.values.iter().find(|(_, v)| **v > p.ty.max()) {
-            return Err(format!(
-                "param `{name}`: value `{value}` does not fit the type"
-            ));
-        }
-        params.push(ParamDef {
-            name,
-            index: p.index,
-            subindex: p.sub,
-            ty: p.ty,
-            values: p.values,
-        });
+        params.push(param(name, p)?);
     }
+    let port = raw.port.map(|p| port(p, &signals)).transpose()?;
 
     Ok(TerminalType {
         name: raw.name,
@@ -397,6 +420,77 @@ fn build(raw: RawTerminal) -> Result<TerminalType, String> {
         syncs,
         signals,
         params,
+        port,
+    })
+}
+
+fn param(name: String, p: RawParam) -> Result<ParamDef, String> {
+    if let Some((value, _)) = p.values.iter().find(|(_, v)| **v > p.ty.max()) {
+        return Err(format!(
+            "param `{name}`: value `{value}` does not fit the type"
+        ));
+    }
+    Ok(ParamDef {
+        name,
+        index: p.index,
+        subindex: p.sub,
+        ty: p.ty,
+        values: p.values,
+    })
+}
+
+/// Check the `[port]` section against the terminal's signals.
+fn port(raw: RawPort, signals: &[SignalDef]) -> Result<PortDef, String> {
+    let find = |name: &str, direction: Direction, ty: RawType| {
+        let n = signals.iter().position(|s| s.name == name)?;
+        let s = &signals[n];
+        Some((n, s.direction == direction && s.raw_type == ty))
+    };
+    let word = |key: &str, name: &str, direction| match find(name, direction, RawType::U16) {
+        Some((n, true)) => Ok(n),
+        Some((_, false)) => Err(format!(
+            "port: `{key}`: signal `{name}` must be a `u16` {}",
+            match direction {
+                Direction::Input => "input",
+                Direction::Output => "output",
+            }
+        )),
+        None => Err(format!("port: `{key}`: no signal `{name}`")),
+    };
+    let bytes = |key: &str, prefix: &str, direction| {
+        let mut found = Vec::new();
+        while let Some((n, right)) =
+            find(&format!("{prefix}.{}", found.len()), direction, RawType::U8)
+        {
+            if !right {
+                return Err(format!(
+                    "port: `{key}`: signal `{prefix}.{}` must be a `u8` of its direction",
+                    found.len()
+                ));
+            }
+            found.push(n);
+        }
+        if found.is_empty() {
+            return Err(format!("port: `{key}`: no signal `{prefix}.0`"));
+        }
+        Ok(found)
+    };
+    let setting = |key: &str, raw: RawParam| {
+        if raw.values.is_empty() {
+            return Err(format!("port: `{key}` needs `values`"));
+        }
+        param(key.to_owned(), raw).map_err(|p| format!("port: {p}"))
+    };
+    if let Some(rate) = raw.baud.values.keys().find(|k| k.parse::<u32>().is_err()) {
+        return Err(format!("port: `baud`: `{rate}` is not a number"));
+    }
+    Ok(PortDef {
+        control: word("control", &raw.control, Direction::Output)?,
+        status: word("status", &raw.status, Direction::Input)?,
+        output: bytes("output", &raw.output, Direction::Output)?,
+        input: bytes("input", &raw.input, Direction::Input)?,
+        baud: setting("baud", raw.baud)?,
+        frame: setting("frame", raw.frame)?,
     })
 }
 
@@ -477,7 +571,7 @@ fn signal(
 }
 
 /// The terminal types compiled into the binary.
-const BUILTIN: [(&str, &str); 9] = [
+const BUILTIN: [(&str, &str); 10] = [
     (
         "catalog/beckhoff/ek1100.toml",
         include_str!("../../../catalog/beckhoff/ek1100.toml"),
@@ -513,6 +607,10 @@ const BUILTIN: [(&str, &str); 9] = [
     (
         "catalog/beckhoff/el4104.toml",
         include_str!("../../../catalog/beckhoff/el4104.toml"),
+    ),
+    (
+        "catalog/beckhoff/el6021.toml",
+        include_str!("../../../catalog/beckhoff/el6021.toml"),
     ),
 ];
 
@@ -635,12 +733,13 @@ mod tests {
             ("EL3314", 0x0cf2_3052),
             ("EL4002", 0x0fa2_3052),
             ("EL4104", 0x1008_3052),
+            ("EL6021", 0x1785_3052),
         ] {
             let t = catalogue.get(name).unwrap();
             assert_eq!((t.vendor_id, t.product_code), (2, code), "{name}");
             assert_eq!(catalogue.find(2, code).unwrap().name, name);
         }
-        assert_eq!(catalogue.iter().count(), 9);
+        assert_eq!(catalogue.iter().count(), 10);
         assert!(builtin("EK1100").syncs.is_empty());
     }
 
@@ -826,6 +925,87 @@ mod tests {
         assert_eq!((p.index, p.subindex), (0x8020, 0x13));
     }
 
+    #[test]
+    fn el6021_matches_the_bench() {
+        let t = builtin("EL6021");
+        let sms: Vec<_> = t.syncs.iter().map(|s| (s.index, s.direction)).collect();
+        assert_eq!(sms, [(2, Direction::Output), (3, Direction::Input)]);
+        let image = |object: u16| -> Vec<_> {
+            std::iter::once((object, 1, 16))
+                .chain((2..=0x17).map(|sub| (object, sub, 8)))
+                .collect()
+        };
+        assert_eq!(
+            layout(&t),
+            [(0x1602, image(0x3003)), (0x1a02, image(0x3103))]
+        );
+        assert_eq!(pdo_bits(&t), [24 * 8; 2]);
+
+        let port = t.port.as_ref().unwrap();
+        assert_eq!(t.signals[port.control].name, "ctrl");
+        assert_eq!(t.signals[port.status].name, "status");
+        for (bytes, prefix, object) in [(&port.output, "out", 0x3003), (&port.input, "in", 0x3103)]
+        {
+            assert_eq!(bytes.len(), 22);
+            for (n, &signal) in bytes.iter().enumerate() {
+                assert_eq!(t.signals[signal].name, format!("{prefix}.{n}"));
+                let e = t.entry_of(signal).unwrap();
+                assert_eq!((e.index, usize::from(e.subindex)), (object, n + 2));
+            }
+        }
+        assert_eq!((port.baud.index, port.baud.subindex), (0x4073, 0));
+        assert_eq!((port.frame.index, port.frame.subindex), (0x4074, 0));
+        assert_eq!(port.baud.values["9600"], 6);
+        assert_eq!((port.frame.values["8N1"], port.frame.values["8E1"]), (3, 4));
+        // The stored settings are not parameters a bus file could write
+        // at every start (D179).
+        assert!(t.params.is_empty());
+        assert!(builtin("EL2008").port.is_none());
+    }
+
+    #[test]
+    fn a_bad_port_says_what_is_wrong() {
+        let good = include_str!("../../../catalog/beckhoff/el6021.toml");
+        for (from, to, expected) in [
+            (
+                "control = \"ctrl\"",
+                "control = \"c\"",
+                "port: `control`: no signal `c`",
+            ),
+            (
+                "control = \"ctrl\"",
+                "control = \"status\"",
+                "port: `control`: signal `status` must be a `u16` output",
+            ),
+            (
+                "input = \"in\"",
+                "input = \"rx\"",
+                "port: `input`: no signal `rx.0`",
+            ),
+            (
+                "input = \"in\"",
+                "input = \"out\"",
+                "port: `input`: signal `out.0` must be a `u8` of its direction",
+            ),
+            (
+                "2400 = 4",
+                "slow = 4",
+                "port: `baud`: `slow` is not a number",
+            ),
+            (
+                "7E1 = 1,",
+                "7E1 = 70000,",
+                "port: param `frame`: value `7E1` does not fit the type",
+            ),
+        ] {
+            assert_eq!(good.matches(from).count(), 1, "{from}");
+            match TerminalType::parse("t.toml", &good.replace(from, to)) {
+                Err(Error::Catalogue { problem, .. }) => assert_eq!(problem, expected),
+                other => panic!("{to}: expected a catalogue error, got {other:?}"),
+            }
+        }
+    }
+
     const HEAD: &str = "name = \"T\"\nvendor_id = 2\nproduct_code = 7\n";
 
     fn problem(body: &str) -> String {
@@ -925,7 +1105,7 @@ mod tests {
         let mut catalogue = Catalogue::builtin().unwrap();
         let replacement = "name = \"EL1008\"\nvendor_id = 2\nproduct_code = 0x03f03052\n";
         catalogue.add_str("mine.toml", replacement).unwrap();
-        assert_eq!(catalogue.iter().count(), 9);
+        assert_eq!(catalogue.iter().count(), 10);
         assert!(catalogue.get("EL1008").unwrap().syncs.is_empty());
 
         let clash = "name = \"Other\"\nvendor_id = 2\nproduct_code = 0x07d83052\n";
