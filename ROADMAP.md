@@ -230,7 +230,7 @@ behavior trees; devices run state machines.
   PECVD tool, a track coater) are later goals.
   Plan: [docs/goals/goal-15-tool-folders-and-files.md](docs/goals/goal-15-tool-folders-and-files.md)
 
-- **Goal 16 — Device documents.** Current; steps 16.1 to 16.9 done.
+- **Goal 16 — Device documents.** Current; steps 16.1 to 16.10 done.
   Every device kind gets one document that says how it works, how it is
   meant to work, and what it assumes, and every tool folder a sheet of
   its devices. `cargo xtask device-docs` builds them, the same bytes

@@ -1,6 +1,6 @@
 # Goal 16 — Device documents
 
-Status: current; steps 16.1 to 16.9 done, 16.10 next. Written 2026-12-21
+Status: current; steps 16.1 to 16.10 done, 16.11 next. Written 2026-12-21
 (D166 to D171) from the user's description of the goal and one round of
 options in conversation the same day. The table under "Settled so far"
 says which choices are the user's and which are proposals of this
@@ -593,8 +593,18 @@ check pass.
   of two cycles, and a set point terminal that holds its last value;
   `input_filter_ms` must be two cycles here, and may be 0 for the other
   kinds.
-- [ ] **16.10 Tool sheets.**
+- [x] **16.10 Tool sheets.**
   *Check:* the user reads the demo tool's.
+  *Result (the user read the demo tool's 2026-12-23):* a sheet for each of
+  the ten tool folders in `docs/tools/`, and the index,
+  `docs/devices/README.md`. `cargo xtask device-docs` builds them with
+  the documents, and `--check` names one that is stale, missing, or left
+  over from a tool that is gone. Beyond the design: a sheet also has the
+  conditions in behaviors that name a device, a command's `until`, and
+  what is sent on abort. A device has no title of its own to show. A
+  separate script compared every key, interlock, command, condition, log
+  entry, and result in the tools' files with the sheets and found no
+  difference.
 - [ ] **16.11 CI and documents:** `--check` in `cargo xtask ci`;
   architecture (a section "Device documents"); AGENTS.md; add-device;
   the README's pointer to `docs/devices/`.
