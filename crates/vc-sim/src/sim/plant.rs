@@ -1,0 +1,525 @@
+//! What the simulator models, and how it really is (Goal 18, D191): a
+//! description made once, and a snapshot of every true value for one cycle.
+
+use std::ops::Range;
+
+use vc_config::{Direction, ResolvedBus};
+
+use super::SimBackend;
+use crate::fault::{Fault, FaultRow, Target};
+use crate::sim_port::Model as InstrumentModel;
+
+/// How many faults can be in force at once, forced inputs among them.
+pub const MAX_FAULTS: usize = 32;
+
+/// What the simulator leaves out on every tool, for a person who asks how it
+/// differs from a real one.
+pub const NOT_MODELLED: &[&str] = &[
+    "plasma: reflected power is a fixed share, and gas does not change it",
+    "cooling water, wafers, and anything a person does at the tool",
+    "noise on a reading",
+    "a terminal set to hold its last value: a lost bus switches its outputs off too",
+    "the 10 to 20 s a real bus takes to come back",
+];
+
+/// What a part of the plant is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartKind {
+    Chamber,
+    /// A valve a chamber names.
+    Valve,
+    Pump,
+    ThrottleValve,
+    Mfc,
+    GasLine,
+    Rf,
+    Gauge,
+    Contactor,
+    Instrument,
+    /// A `[[sim.actuator]]` that is neither a valve nor a contactor.
+    Actuator,
+    /// An input that follows an output, with nothing in between.
+    Link,
+}
+
+impl PartKind {
+    /// Its heading in a list.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Chamber => "Chambers",
+            Self::Valve => "Valves",
+            Self::Pump => "Turbo pumps",
+            Self::ThrottleValve => "Throttle valves",
+            Self::Mfc => "MFCs",
+            Self::GasLine => "Gas lines",
+            Self::Rf => "RF generators",
+            Self::Gauge => "Gauges",
+            Self::Contactor => "Contactors",
+            Self::Instrument => "Serial instruments",
+            Self::Actuator => "Other actuators",
+            Self::Link => "Inputs that follow an output",
+        }
+    }
+}
+
+/// A true value of a part, by its place in [`PlantSnapshot::values`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Truth {
+    pub name: &'static str,
+    /// Empty for a share from 0 to 1, or a raw value.
+    pub unit: String,
+}
+
+/// One part of the plant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub kind: PartKind,
+    /// What a fault is set on. An RF generator's reflected power is a second
+    /// target, among `writes`.
+    pub target: Target,
+    /// That target as the bus file names it.
+    pub name: String,
+    /// What it is like: a volume, a time.
+    pub details: String,
+    /// What moves it or acts on it: the part each plays, and a signal.
+    pub follows: Vec<(&'static str, usize)>,
+    /// The inputs it writes.
+    pub writes: Vec<(&'static str, usize)>,
+    pub faults: Vec<&'static FaultRow>,
+    pub truths: Vec<Truth>,
+    /// Where they are in [`PlantSnapshot::values`].
+    pub values: Range<usize>,
+}
+
+/// Everything the simulator models of a tool.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlantDescription {
+    pub parts: Vec<Part>,
+    /// Outputs that nothing follows.
+    pub unused_outputs: Vec<usize>,
+    /// Inputs that nothing writes, and the raw value each keeps.
+    pub fixed_inputs: Vec<(usize, i32)>,
+    /// The faults of the whole tool: the bus's, and the plant's if it has
+    /// anything they act on.
+    pub whole: Vec<(Target, &'static FaultRow)>,
+}
+
+/// A fault, and since when.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaultInForce {
+    pub fault: Fault,
+    /// The first cycle it was in force, counted as
+    /// [`PlantSnapshot::cycle`] is.
+    pub since: u64,
+}
+
+/// The plant as it is after one cycle's `receive`, whatever its inputs say.
+/// Its size is fixed when it is made. Nothing in control is given one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlantSnapshot {
+    /// The first `receive` is cycle 0, as in the cyclic task.
+    pub cycle: u64,
+    /// By [`Part::values`].
+    pub values: Box<[f64]>,
+    pub faults: [Option<FaultInForce>; MAX_FAULTS],
+}
+
+impl PlantDescription {
+    /// A snapshot of the right size, with every value 0.
+    pub fn snapshot(&self) -> PlantSnapshot {
+        PlantSnapshot {
+            cycle: 0,
+            values: vec![0.0; self.parts.last().map_or(0, |p| p.values.end)].into(),
+            faults: [None; MAX_FAULTS],
+        }
+    }
+
+    /// The place in [`PlantSnapshot::values`] of `truth` of the part of
+    /// `kind` named `name`.
+    pub fn value(&self, kind: PartKind, name: &str, truth: &str) -> Option<usize> {
+        let mut parts = self.parts.iter();
+        let part = parts.find(|p| p.kind == kind && p.name == name)?;
+        let n = part.truths.iter().position(|t| t.name == truth)?;
+        Some(part.values.start + n)
+    }
+}
+
+/// Which part of a [`SimBackend`] is meant, by its index there.
+#[derive(Clone, Copy)]
+enum Place {
+    Chamber(usize),
+    Actuator(usize),
+    Pump(usize),
+    Throttle(usize),
+    Link(usize),
+    GasLine(usize, usize),
+    Rf(usize),
+    /// A chamber, and which of its gauges.
+    Gauge(usize, usize),
+    Instrument(usize),
+}
+
+impl SimBackend {
+    /// Every part with its true values, always in the same order: the one
+    /// place that says what they are, for the description and the snapshot.
+    fn walk(&self, see: &mut impl FnMut(Place, &[(&'static str, &str, f64)])) {
+        for (n, c) in self.chambers.iter().enumerate() {
+            see(
+                Place::Chamber(n),
+                &[
+                    ("pressure", "Torr", c.pressure),
+                    ("foreline", "Torr", c.fore_pressure),
+                    (
+                        "gas",
+                        "sccm",
+                        c.gas.iter().fold(0.0, |sum, g| sum + g.entering),
+                    ),
+                ],
+            );
+        }
+        for (n, a) in self.actuators.iter().enumerate() {
+            let position = a.position_us as f64 / a.travel_us.max(1) as f64;
+            see(Place::Actuator(n), &[("position", "", position)]);
+        }
+        for (n, p) in self.pumps.iter().enumerate() {
+            let speed = p.speed_us as f64 / p.full_us.max(1) as f64;
+            see(Place::Pump(n), &[("speed", "", speed)]);
+        }
+        for (n, c) in self.chambers.iter().enumerate() {
+            if let Some(t) = &c.throttle {
+                see(Place::Throttle(n), &[("position", "%", t.at)]);
+            }
+        }
+        for (n, l) in self.links.iter().enumerate() {
+            let mut lines = self.chambers.iter().flat_map(|c| c.gas.iter());
+            match lines.find(|g| g.mfc == Some(n)) {
+                Some(line) => {
+                    let unit = line.scale.as_ref().map_or("", |s| &s.unit);
+                    see(Place::Link(n), &[("flow", unit, line.flow_of(l.raw))]);
+                }
+                None => see(Place::Link(n), &[("value", "", f64::from(l.raw))]),
+            }
+        }
+        for (n, c) in self.chambers.iter().enumerate() {
+            for (m, line) in c.gas.iter().enumerate() {
+                see(Place::GasLine(n, m), &[("entering", "sccm", line.entering)]);
+            }
+        }
+        for (n, g) in self.rf.iter().enumerate() {
+            let unit = g.scales.as_ref().map_or("", |(set, ..)| &set.unit);
+            let forward = f64::from(g.value);
+            see(
+                Place::Rf(n),
+                &[
+                    ("forward", unit, forward),
+                    ("reflected", unit, forward * f64::from(g.share())),
+                ],
+            );
+        }
+        for (n, c) in self.chambers.iter().enumerate() {
+            for m in 0..c.gauges().count() {
+                see(Place::Gauge(n, m), &[]);
+            }
+        }
+        let instruments = self.ports.iter().flat_map(|p| p.instruments.iter());
+        for (n, i) in instruments.enumerate() {
+            match &i.model {
+                InstrumentModel::Controller(c) => see(
+                    Place::Instrument(n),
+                    &[
+                        ("temperature", "°C", c.celsius),
+                        ("output", "%", c.output * 100.0),
+                    ],
+                ),
+                InstrumentModel::Registers(_) => see(Place::Instrument(n), &[]),
+            }
+        }
+    }
+
+    /// Write the plant as it is into `out`, which was made for this bus by
+    /// [`PlantDescription::snapshot`]. Allocates nothing.
+    pub fn plant(&self, out: &mut PlantSnapshot) {
+        out.cycle = self.exchanges.saturating_sub(1);
+        out.faults = self.in_force;
+        let mut slots = out.values.iter_mut();
+        self.walk(&mut |_, truths| {
+            // The truths first: a `zip` takes a slot before it finds that
+            // there is no truth for it.
+            for ((_, _, value), slot) in truths.iter().zip(slots.by_ref()) {
+                *slot = *value;
+            }
+        });
+    }
+
+    /// What is modelled of `bus`, the one this was made from. Not for the
+    /// cyclic task: it allocates.
+    pub fn describe(&self, bus: &ResolvedBus) -> PlantDescription {
+        let mut parts: Vec<Part> = Vec::new();
+        self.walk(&mut |place, truths| {
+            let start = parts.last().map_or(0, |p| p.values.end);
+            let mut part = self.part(place, bus);
+            part.truths = truths
+                .iter()
+                .map(|(name, unit, _)| Truth {
+                    name,
+                    unit: (*unit).to_owned(),
+                })
+                .collect();
+            part.values = start..start + truths.len();
+            parts.push(part);
+        });
+        let used = |s: usize| {
+            self.serial[s]
+                || parts.iter().any(|p| {
+                    let signals = p.follows.iter().chain(&p.writes);
+                    p.target == Target::Signal(s) || signals.into_iter().any(|(_, n)| *n == s)
+                })
+        };
+        let unused = |direction| {
+            let signals = bus.signals.iter().enumerate();
+            signals
+                .filter(move |(_, s)| s.direction == direction)
+                .map(|(n, _)| n)
+                .filter(|n| !used(*n))
+        };
+        PlantDescription {
+            unused_outputs: unused(Direction::Output).collect(),
+            fixed_inputs: unused(Direction::Input)
+                .map(|n| (n, self.presets[n]))
+                .collect(),
+            whole: [Target::Bus, Target::Plant]
+                .into_iter()
+                .flat_map(|t| self.faults_of(t).map(move |row| (t, row)))
+                .collect(),
+            parts,
+        }
+    }
+
+    fn part(&self, place: Place, bus: &ResolvedBus) -> Part {
+        let output = |actuator: usize| self.actuators[actuator].output;
+        let seconds = |us: u64| format!("{} s", us as f64 / 1e6);
+        let (kind, target, details, follows, writes) = match place {
+            Place::Chamber(n) => {
+                let (c, file) = (&self.chambers[n], &bus.sim_chambers[n]);
+                let mut follows = vec![
+                    ("vented by", output(c.vent.0)),
+                    ("roughed by", output(c.rough.0)),
+                ];
+                if let Some(t) = &c.turbo {
+                    follows.push(("pumped by", self.pumps[t.pump].output));
+                    follows.push(("through", output(t.gate)));
+                    follows.push(("into its foreline by", output(t.fore)));
+                }
+                follows.extend(c.throttle.iter().map(|t| ("held back by", t.position.0)));
+                follows.extend(c.gas.iter().map(|g| ("fed by", output(g.valve))));
+                let details = format!(
+                    "{} l at {} °C, leaking {} Torr·l/s, with a foreline of {} l and a \
+                     roughing pump of {} l/s",
+                    file.volume_l,
+                    file.temperature_c,
+                    file.leak,
+                    file.foreline.volume_l,
+                    file.foreline.pump_speed,
+                );
+                let target = Target::Signal(c.gauge.input);
+                (PartKind::Chamber, target, details, follows, vec![])
+            }
+            Place::Actuator(n) => {
+                let a = &self.actuators[n];
+                let kind = if a.valve {
+                    PartKind::Valve
+                } else if a.contactor {
+                    PartKind::Contactor
+                } else {
+                    PartKind::Actuator
+                };
+                let (details, writes) = match a.switches {
+                    Some((on, rest)) => (
+                        format!("{} from end to end", seconds(a.travel_us)),
+                        vec![("actuated", on), ("at rest", rest)],
+                    ),
+                    None => ("moves at once, no switches".to_owned(), vec![]),
+                };
+                (kind, Target::Signal(a.output), details, vec![], writes)
+            }
+            Place::Pump(n) => {
+                let (p, file) = (&self.pumps[n], &bus.sim_pumps[n]);
+                let mut writes = vec![("at speed", p.at_speed_input)];
+                writes.extend(p.accelerating_input.map(|i| ("accelerating", i)));
+                let details = format!(
+                    "up to speed in {} s, stopped in {} s",
+                    f64::from(file.accel_ms) / 1000.0,
+                    f64::from(file.rundown_ms) / 1000.0
+                );
+                (
+                    PartKind::Pump,
+                    Target::Signal(p.output),
+                    details,
+                    vec![],
+                    writes,
+                )
+            }
+            Place::Throttle(n) => {
+                let (chamber, file) = (&self.chambers[n], &bus.sim_chambers[n]);
+                let travel = file.throttle.map_or(0, |t| t.travel_ms);
+                let details = format!(
+                    "{} s from end to end, holding its own set point",
+                    f64::from(travel) / 1000.0
+                );
+                let (mut follows, mut writes) = (vec![], vec![]);
+                let mut position = chamber.gauge.input;
+                if let Some(t) = &chamber.throttle {
+                    position = t.position.0;
+                    follows = vec![
+                        ("set by", t.setpoint.0),
+                        ("opened by", t.open),
+                        ("shut by", t.close),
+                    ];
+                    writes = vec![
+                        ("position", t.position.0),
+                        ("pressure", t.pressure.0),
+                        ("open", t.open_input),
+                        ("shut", t.closed_input),
+                    ];
+                }
+                let target = Target::Signal(position);
+                (PartKind::ThrottleValve, target, details, follows, writes)
+            }
+            Place::Link(n) => {
+                let (l, file) = (&self.links[n], &bus.sim_links[n]);
+                let mut lines = self.chambers.iter().flat_map(|c| c.gas.iter());
+                let mfc = lines.any(|g| g.mfc == Some(n));
+                let kind = if mfc { PartKind::Mfc } else { PartKind::Link };
+                let details = match file.lag_ms {
+                    0 => "at once".to_owned(),
+                    ms => format!("with a lag of {} s", f64::from(ms) / 1000.0),
+                };
+                let (follows, writes) = (vec![("set by", l.from)], vec![("reads", l.to)]);
+                (kind, Target::Signal(l.to), details, follows, writes)
+            }
+            Place::GasLine(n, m) => {
+                let line = &self.chambers[n].gas[m];
+                let follows = vec![("shut off by", output(line.valve))];
+                let details = "from its MFC into the chamber".to_owned();
+                (
+                    PartKind::GasLine,
+                    Target::Signal(line.flow),
+                    details,
+                    follows,
+                    vec![],
+                )
+            }
+            Place::Rf(n) => {
+                let g = &self.rf[n];
+                let mut writes = vec![("forward", g.forward)];
+                writes.extend(g.reflected.map(|s| ("reflected", s)));
+                writes.extend(g.rf_status.map(|s| ("RF is on", s)));
+                let details = format!("reflects {} %", bus.sim_rf[n].reflected_pct);
+                let follows = vec![("set by", g.setpoint), ("switched by", g.rf_on)];
+                (
+                    PartKind::Rf,
+                    Target::Signal(g.forward),
+                    details,
+                    follows,
+                    writes,
+                )
+            }
+            Place::Gauge(n, m) => {
+                let c = &self.chambers[n];
+                let input = c.gauges().nth(m).unwrap_or(c.gauge.input);
+                let foreline = c.fore_gauge.as_ref().is_some_and(|g| g.input == input);
+                let linear = c.linear_gauge.as_ref().filter(|g| g.input == input);
+                let details = match (foreline, linear) {
+                    (true, _) => "the foreline's pressure".to_owned(),
+                    (_, Some(g)) => format!("the chamber's pressure up to {} Torr", g.full_scale),
+                    _ => "the chamber's pressure".to_owned(),
+                };
+                (
+                    PartKind::Gauge,
+                    Target::Signal(input),
+                    details,
+                    vec![],
+                    vec![("reads", input)],
+                )
+            }
+            Place::Instrument(n) => {
+                let mut instruments = bus.instruments();
+                let mut details = instruments.nth(n).map_or_else(String::new, |i| {
+                    format!("{} at address {}", i.ty.name, i.address)
+                });
+                let mut all = self.ports.iter().flat_map(|p| p.instruments.iter());
+                let mut follows = vec![];
+                match all.nth(n).map(|i| &i.model) {
+                    Some(InstrumentModel::Controller(c)) => match &c.heater {
+                        Some((h, contactor)) => {
+                            details += &format!(
+                                ", heating to {} °C at most with a time constant of {} s",
+                                h.max_c, h.time_constant_s
+                            );
+                            follows.push(("powered by", output(*contactor)));
+                        }
+                        None => details += ", with nothing to heat",
+                    },
+                    _ => details += ", only its registers: each keeps what is written",
+                }
+                (
+                    PartKind::Instrument,
+                    Target::Instrument(n),
+                    details,
+                    follows,
+                    vec![],
+                )
+            }
+        };
+        let name = match target {
+            Target::Signal(s) => bus.signals[s].name.clone(),
+            Target::Instrument(n) => {
+                let mut all = bus.instruments();
+                all.nth(n).map_or_else(String::new, |i| i.name.clone())
+            }
+            Target::Bus | Target::Plant => String::new(),
+        };
+        // One target can be two parts: a chamber and its gauge, an MFC and
+        // its gas line. `force` is any input's and said once.
+        let faults = self.faults_of(target).chain(
+            writes
+                .iter()
+                .filter(|(what, _)| kind == PartKind::Rf && *what == "reflected")
+                .flat_map(|(_, s)| self.faults_of(Target::Signal(*s))),
+        );
+        Part {
+            faults: faults.filter(|row| row.model.is_of(kind)).collect(),
+            kind,
+            target,
+            name,
+            details,
+            follows,
+            writes,
+            truths: vec![],
+            values: 0..0,
+        }
+    }
+}
+
+impl crate::fault::Model {
+    /// Whether a part of `kind` is what this fault acts on.
+    fn is_of(self, kind: PartKind) -> bool {
+        match self {
+            Self::Actuator | Self::TimedActuator => matches!(
+                kind,
+                PartKind::Valve | PartKind::Contactor | PartKind::Actuator
+            ),
+            Self::Valve => kind == PartKind::Valve,
+            Self::Pump => kind == PartKind::Pump,
+            Self::Throttle => kind == PartKind::ThrottleValve,
+            Self::Mfc => kind == PartKind::Mfc,
+            Self::GasLine => kind == PartKind::GasLine,
+            Self::Rf | Self::RfReflected => kind == PartKind::Rf,
+            Self::Chamber => kind == PartKind::Chamber,
+            Self::Gauge => kind == PartKind::Gauge,
+            Self::Link => kind == PartKind::Link,
+            Self::Instrument => kind == PartKind::Instrument,
+            Self::Input | Self::Bus | Self::Plant => false,
+        }
+    }
+}

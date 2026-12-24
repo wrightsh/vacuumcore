@@ -122,6 +122,9 @@ fn main() -> Result<()> {
     let requested_theme = args.extra("--theme").and_then(|v| v.clone());
 
     let tool = vc_host::load_tool(&locations)?;
+    if vc_host::sim_list_command(&args, &tool) {
+        return Ok(());
+    }
     // The station's file for an owner, or the tool folder's. A bad
     // behavior file stops startup, like a bad device file.
     let behaviors = vc_host::load_behaviors(&locations, &tool)?;

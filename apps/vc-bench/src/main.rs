@@ -60,6 +60,9 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let tool = vc_host::load_tool(&locations)?;
+    if vc_host::sim_list_command(&args, &tool) {
+        return Ok(());
+    }
     // A bad behavior file stops startup, like a bad device file.
     let behaviors = vc_host::load_behaviors(&locations, &tool)?;
     // Before the cyclic thread starts: a bad value stops startup (D141).

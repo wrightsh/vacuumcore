@@ -1,6 +1,6 @@
 # Goal 18 — A simulated plant, and faults at run time
 
-Status: current; steps 18.1 to 18.5 done. Written 2026-12-24 from the
+Status: current; steps 18.1 to 18.6 done. Written 2026-12-24 from the
 user's description of the aim (below); accepted by the user the same day,
 row by row under "Settled" (D186 to D191).
 
@@ -13,8 +13,10 @@ was written Goal 17 reached step 17.14 (PR #157); what is left of it
 
 - The simulator is in `vc-sim` (step 18.2) and its cycle is three layers
   (step 18.3). The fault table is `crates/vc-sim/src/fault.rs`, with set
-  and clear on `SimBackend` (steps 18.4 and 18.5). Next is step 18.6, the
-  plant snapshot and the description.
+  and clear on `SimBackend` (steps 18.4 and 18.5). The snapshot and the
+  description are in `crates/vc-sim/src/sim/plant.rs`, and `--sim-list` in
+  `crates/vc-host/src/sim_list.rs` (step 18.6). Next is step 18.7, the
+  link.
 - **Goal 17's steps 17.2a, 17.8, and 17.15 wait for the E5CC.** Step 17.8
   may change the simulated controller in `sim_port.rs`; that change is now
   made in `vc-sim`.
@@ -310,16 +312,18 @@ vc_sim::link(&bus, loopback) -> (SimHandle, SimBackend)
 
 Fixed size for a bus, allocated in `link`. For each model, its truth:
 
-- Actuator: position, 0 at rest to 1 actuated.
+- Actuator, a contactor among them: position, 0 at rest to 1 actuated.
 - Pump: speed, 0 to 1.
 - Chamber: pressure and foreline pressure in Torr; the gas entering, in
-  sccm; the throttle valve's position.
-- RF: forward power in the setpoint's electrical unit.
-- Heater: temperature.
-- Link: its lagging value.
+  sccm. The throttle valve: its position, in %.
+- MFC: its real flow. Gas line: what enters through it, in sccm.
+- RF: forward and reflected power in the setpoint's electrical unit.
+- A temperature controller: its temperature, and its output in %.
+- Link: the raw value it gives its input.
 
 And: the cycle; each fault in force with the cycle it was set (a fixed
-number of slots; one more is refused); each forced input.
+number of slots, 32; one more is refused); each forced input is one of
+them.
 
 ### In the cyclic task
 
@@ -451,8 +455,19 @@ after_s = 40.0              # optional: from the first cycle
   stays off when the bus is back; and with no air an open valve faults.
   The wrapped simulators of the older tests stay as they are: they pass,
   and they lose the working counter alone, which is a case of its own.
-- [ ] **18.6 The plant snapshot and the description.**
+- [x] **18.6 The plant snapshot and the description.**
   *Check:* `--sim-list` for the demo tool; the user reads it.
+  *Result, 2026-12-24:* read by the user and found right.
+  `SimBackend::describe` and `SimBackend::plant`.
+  One function walks the parts for both, so a name and its value cannot
+  part. The list gives each part, what moves it, what it writes, and its
+  faults with their ranges; then the outputs that nothing follows, the
+  inputs that nothing writes, and what no tool has. `vc-host` prints the
+  device beside each signal; `vc-sim` knows none. It shows that the demo's
+  hydrogen valve (`do_h2.ch1`) moves nothing in the simulator: it has no
+  gas line. Corrected on the way: a lost bus switched the serial terminal's
+  outputs off too, and an EL6021 has no watchdog; now only a terminal with
+  one drops its outputs.
 - [ ] **18.7 The link:** the ring, the buffer, the handle from
   `open_backend`.
   *Check:* the link's tests; the no-allocation test.

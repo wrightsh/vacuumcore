@@ -307,6 +307,8 @@ pub enum FaultError {
     NeedsValue(FaultKind),
     #[error("`{}` takes no value", .0.name())]
     TakesNoValue(FaultKind),
+    #[error("{} faults are in force already", crate::MAX_FAULTS)]
+    TooMany,
     #[error("`{}` must be a whole number", .0.name())]
     NotWhole(FaultKind),
     #[error("`{}` must be {min} to {max}{}{unit}", .kind.name(), if .unit.is_empty() { "" } else { " " })]

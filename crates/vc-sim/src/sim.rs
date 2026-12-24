@@ -4,6 +4,12 @@ use vc_io::{BusState, BusTime, IoBackend, SlaveState};
 use crate::fault::{FAULTS, Fault, FaultError, FaultKind, FaultRow, Model, Target};
 use crate::sim_port::{SimInstrument, SimPort};
 
+mod plant;
+
+pub use plant::{
+    FaultInForce, MAX_FAULTS, NOT_MODELLED, Part, PartKind, PlantDescription, PlantSnapshot, Truth,
+};
+
 /// How a linked input follows its output.
 #[derive(Clone, Debug)]
 enum Convert {
@@ -240,6 +246,13 @@ struct Rf {
     value: f32,
 }
 
+impl Rf {
+    /// The share of forward power that is reflected.
+    fn share(&self) -> f32 {
+        self.reflected_fault.unwrap_or(self.reflected_share)
+    }
+}
+
 /// A log gauge input the simulator writes.
 #[derive(Clone, Debug)]
 struct LogGauge {
@@ -289,6 +302,16 @@ struct GasLine {
     delivers: Rule,
     /// sccm that enter whatever the MFC and the valve do.
     passing_sccm: Rule,
+    /// sccm that entered in the last cycle.
+    entering: f64,
+}
+
+impl GasLine {
+    /// A raw value of the flow input, in sccm.
+    fn flow_of(&self, raw: i32) -> f64 {
+        let flow = self.scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw));
+        flow.max(0.0).into()
+    }
 }
 
 /// One standard cubic centimetre per minute in Torr·l/s, at 0 °C.
@@ -507,7 +530,10 @@ pub struct SimBackend {
     /// The `lost` fault, and for how long nothing has been sent.
     lost: bool,
     silent_ms: u32,
+    /// The outputs that go off then: those of a terminal with a watchdog.
+    watched: Box<[bool]>,
     air_lost: bool,
+    in_force: [Option<FaultInForce>; MAX_FAULTS],
 }
 
 impl SimBackend {
@@ -632,6 +658,7 @@ impl SimBackend {
                             measured: 0,
                             delivers: Rule::new(f64::from(g.delivers_pct) / 100.0),
                             passing_sccm: Rule::new(f64::from(g.passing_sccm)),
+                            entering: 0.0,
                         })
                         .collect(),
                     dt: f64::from(bus.cycle_ms.max(1)) / 1000.0,
@@ -736,14 +763,40 @@ impl SimBackend {
             exchanges: 0,
             lost: false,
             silent_ms: 0,
+            watched: bus
+                .signals
+                .iter()
+                .map(|s| {
+                    let syncs = &bus.slaves[s.slave].terminal.syncs;
+                    let mut outputs = syncs.iter().filter(|x| x.direction == Direction::Output);
+                    outputs.any(|x| x.watchdog)
+                })
+                .collect(),
             air_lost: false,
+            in_force: [None; MAX_FAULTS],
         }
     }
 
     /// Hold input `signal` at `raw` (clamped to its type) whatever its
     /// link says, or release it with `None`. Takes effect at the next
-    /// `receive`. Ignored for outputs and unknown signals.
+    /// `receive`. Ignored for outputs and unknown signals. For tests:
+    /// [`SimBackend::set_fault`] refuses what this clamps or ignores, and
+    /// this also forces when no slot is left to say so in a snapshot.
     pub fn force_input(&mut self, signal: usize, raw: Option<i32>) {
+        if self.is_input.get(signal) == Some(&true) {
+            match raw {
+                Some(raw) => {
+                    let (lo, hi) = self.range[signal];
+                    let value = Some(f64::from(raw.clamp(lo, hi)));
+                    self.note(Fault::on(signal, FaultKind::Force, value));
+                }
+                None => self.forget(Target::Signal(signal), FaultKind::Force),
+            }
+            self.hold_input(signal, raw);
+        }
+    }
+
+    fn hold_input(&mut self, signal: usize, raw: Option<i32>) {
         if self.is_input.get(signal) == Some(&true) {
             let (lo, hi) = self.range[signal];
             self.forced[signal] = raw.map(|r| r.clamp(lo, hi));
@@ -808,6 +861,9 @@ impl SimBackend {
             Target::Instrument(_) | Target::Bus | Target::Plant => (0, 0),
         };
         row.check(fault.value, raw)?;
+        if !self.note(fault) {
+            return Err(FaultError::TooMany);
+        }
         self.put(fault.target, fault.kind, Some(fault.value.unwrap_or(1.0)));
         Ok(())
     }
@@ -816,12 +872,36 @@ impl SimBackend {
     /// where it is now. Nothing happens when it was not set.
     pub fn clear_fault(&mut self, target: Target, kind: FaultKind) -> Result<(), FaultError> {
         self.row(target, kind)?;
+        self.forget(target, kind);
         self.put(target, kind, None);
         Ok(())
     }
 
+    /// Put `fault` in a slot, its own if it has one. False when none is
+    /// free.
+    fn note(&mut self, fault: Fault) -> bool {
+        let same = |f: &FaultInForce| (f.fault.target, f.fault.kind) == (fault.target, fault.kind);
+        let own = self
+            .in_force
+            .iter()
+            .position(|f| f.as_ref().is_some_and(same));
+        let slot = own.or_else(|| self.in_force.iter().position(Option::is_none));
+        let since = self.exchanges;
+        slot.map(|n| self.in_force[n] = Some(FaultInForce { fault, since }))
+            .is_some()
+    }
+
+    fn forget(&mut self, target: Target, kind: FaultKind) {
+        for slot in &mut self.in_force {
+            if slot.is_some_and(|f| (f.fault.target, f.fault.kind) == (target, kind)) {
+                *slot = None;
+            }
+        }
+    }
+
     /// Take every fault away, and release every forced input.
     pub fn clear_faults(&mut self) {
+        self.in_force = [None; MAX_FAULTS];
         let targets = (0..self.range.len()).map(Target::Signal);
         let instruments =
             (0..self.ports.iter().map(|p| p.instruments.len()).sum()).map(Target::Instrument);
@@ -925,7 +1005,7 @@ impl SimBackend {
                     _ => sensor.offset_v = to.map(|v| v as f32),
                 }
             }
-            FaultKind::Force => self.force_input(s, to.map(|raw| raw as i32)),
+            FaultKind::Force => self.hold_input(s, to.map(|raw| raw as i32)),
             FaultKind::Silent
             | FaultKind::BadCrc
             | FaultKind::InputError
@@ -1041,11 +1121,11 @@ impl SimBackend {
             };
             // sccm, taken at 0 °C, enter at the chamber's temperature.
             let mut sccm = 0.0;
-            for line in &c.gas {
-                let raw = line.measured;
-                let flow = line.scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw));
-                sccm += f64::from(flow.max(0.0)) * line.delivers.get() * open(line.valve);
-                sccm += line.passing_sccm.get();
+            for line in &mut c.gas {
+                line.entering =
+                    line.flow_of(line.measured) * line.delivers.get() * open(line.valve);
+                line.entering += line.passing_sccm.get();
+                sccm += line.entering;
             }
             let gas = sccm * TORR_L_PER_S_PER_SCCM * c.warmth;
             let (kc, kf) = (c.dt / c.volume, c.dt / c.fore_volume);
@@ -1082,7 +1162,7 @@ impl SimBackend {
             }
         }
         for g in &self.rf {
-            let reflected = g.value * g.reflected_fault.unwrap_or(g.reflected_share);
+            let reflected = g.value * g.share();
             let (forward_raw, reflected_raw) = match &g.scales {
                 Some((_, to, refl)) => (
                     to.to_raw(g.value),
@@ -1142,7 +1222,11 @@ impl IoBackend for SimBackend {
         if self.lost {
             self.silent_ms = self.silent_ms.saturating_add(self.cycle_ms);
             if self.silent_ms >= WATCHDOG_MS {
-                self.on_bus.fill(0);
+                for (output, watched) in self.on_bus.iter_mut().zip(&self.watched) {
+                    if *watched {
+                        *output = 0;
+                    }
+                }
             }
         } else {
             self.silent_ms = 0;
@@ -1964,6 +2048,28 @@ mod tests {
         assert_eq!(rig.sim.bus_output(vent), 1);
     }
 
+    /// The EL6021 has no watchdog, so what it was last sent stands.
+    #[test]
+    fn a_lost_bus_leaves_a_terminal_without_a_watchdog_as_it_was() {
+        let text = include_str!("../../../tools/bench/heater/bus.toml");
+        let bus = resolve("bus.toml", text, &Catalogue::builtin().unwrap()).unwrap();
+        let control = bus.ports[0].control;
+        let mut rig = Rig::new(bus, true);
+        rig.image[control] = 1;
+        rig.cycle(&[("do.ch6", 1)]);
+        let contactor = rig.id("do.ch6");
+        rig.sim
+            .set_fault(Fault {
+                target: Target::Bus,
+                kind: FaultKind::Lost,
+                value: None,
+            })
+            .unwrap();
+        run(&mut rig, &[], 1.0);
+        assert_eq!(rig.sim.bus_output(contactor), 0);
+        assert_eq!(rig.sim.bus_output(control), 1);
+    }
+
     #[test]
     fn a_frame_or_two_lost_leaves_the_outputs_on() {
         let mut rig = demo();
@@ -2029,6 +2135,152 @@ mod tests {
             sim.set_fault(air),
             Err(FaultError::NotHere(FaultKind::AirLost))
         );
+    }
+
+    /// A snapshot of `rig`, and a truth of it by name.
+    fn truth(rig: &Rig, kind: PartKind, name: &str, truth: &str) -> f64 {
+        let plant = rig.sim.describe(&rig.bus);
+        let mut now = plant.snapshot();
+        rig.sim.plant(&mut now);
+        now.values[plant.value(kind, name, truth).unwrap()]
+    }
+
+    #[test]
+    fn a_snapshot_has_the_true_values_whatever_the_inputs_say() {
+        let near = |a: f64, b: f64, by: f64| assert!((a - b).abs() <= by, "{a} is not {b}");
+        let mut rig = demo();
+        pump_down(&mut rig);
+        let argon = [("ao.ar_setpoint", 16384), ("do.ch3", 1)];
+        let rf = [("ao_rf.setpoint", 16384), ("do.ch6", 1)];
+        let apc = [("do_h2.apc_open", 1)];
+        rig.fault("ai.ch1.value", FaultKind::Dead, None);
+        rig.fault("ai_mfc.ar_flow", FaultKind::Dead, None);
+        rig.fault("ai_mfc.ar_flow", FaultKind::DeliversPct, Some(50.0));
+        run(&mut rig, &[&argon[..], &rf, &apc].concat(), 5.0);
+        let t = |kind, name, what| truth(&rig, kind, name, what);
+        assert_eq!((rig.get("ai.ch1.value"), rig.get("ai_mfc.ar_flow")), (0, 0));
+        near(
+            t(PartKind::Chamber, "ai.ch1.value", "pressure"),
+            rig.pressure(),
+            0.0,
+        );
+        near(t(PartKind::Chamber, "ai.ch1.value", "gas"), 50.0, 0.1);
+        near(
+            t(PartKind::Chamber, "ai_ll.ch1.value", "pressure"),
+            760.0,
+            1.0,
+        );
+        near(t(PartKind::Mfc, "ai_mfc.ar_flow", "flow"), 100.0, 0.1);
+        near(
+            t(PartKind::GasLine, "ai_mfc.ar_flow", "entering"),
+            50.0,
+            0.1,
+        );
+        near(t(PartKind::GasLine, "ai_mfc.o2_flow", "entering"), 0.0, 0.0);
+        near(t(PartKind::Valve, GATE, "position"), 1.0, 0.0);
+        near(t(PartKind::Valve, ROUGH, "position"), 0.0, 0.0);
+        near(t(PartKind::Valve, FORE, "position"), 1.0, 0.0);
+        near(t(PartKind::Pump, TURBO, "speed"), 1.0, 0.0);
+        near(
+            t(PartKind::ThrottleValve, "ai_apc.position", "position"),
+            100.0,
+            0.0,
+        );
+        near(t(PartKind::Rf, "ai_rf.forward", "forward"), 5.0, 0.01);
+        near(t(PartKind::Rf, "ai_rf.forward", "reflected"), 0.15, 0.01);
+    }
+
+    /// The two are the same to a device at first, and not in the plant.
+    #[test]
+    fn a_stuck_valve_and_a_failed_switch_differ_in_the_snapshot() {
+        let mut stuck = demo();
+        let mut switch = demo();
+        stuck.fault(ROUGH, FaultKind::Stuck, None);
+        switch.fault("di.ch1", FaultKind::Force, Some(0.0));
+        for rig in [&mut stuck, &mut switch] {
+            run(rig, &[(ROUGH, 1)], 5.0);
+            assert_eq!(rig.get("di.ch1"), 0);
+        }
+        let of = |rig: &Rig| {
+            (
+                truth(rig, PartKind::Valve, ROUGH, "position"),
+                truth(rig, PartKind::Chamber, "ai.ch1.value", "pressure") < 400.0,
+            )
+        };
+        assert_eq!((of(&stuck), of(&switch)), ((0.0, false), (1.0, true)));
+    }
+
+    #[test]
+    fn a_snapshot_lists_the_faults_in_force_and_since_when() {
+        let mut rig = demo();
+        let plant = rig.sim.describe(&rig.bus);
+        let mut now = plant.snapshot();
+        run(&mut rig, &[], 0.05);
+        rig.fault(ROUGH, FaultKind::Stuck, None);
+        run(&mut rig, &[], 0.05);
+        rig.fault("ai.ch1.value", FaultKind::Leak, Some(2.0));
+        let di1 = rig.id("di.ch1");
+        rig.sim.force_input(di1, Some(7));
+        run(&mut rig, &[], 0.01);
+        rig.sim.plant(&mut now);
+        let listed = |now: &PlantSnapshot| -> Vec<_> {
+            let all = now.faults.iter().flatten();
+            all.map(|f| (f.fault.kind, f.fault.value, f.since))
+                .collect()
+        };
+        // The cycles count from 0: eleven are done.
+        assert_eq!(now.cycle, 10);
+        let leak = (FaultKind::Leak, Some(2.0), 10);
+        let force = (FaultKind::Force, Some(1.0), 10);
+        assert_eq!(listed(&now), [(FaultKind::Stuck, None, 5), leak, force]);
+        // Set again it is the same fault, with its new value.
+        rig.fault("ai.ch1.value", FaultKind::Leak, Some(3.0));
+        rig.clear(ROUGH, FaultKind::Stuck);
+        rig.sim.force_input(di1, None);
+        rig.sim.plant(&mut now);
+        assert_eq!(listed(&now), [(FaultKind::Leak, Some(3.0), 11)]);
+
+        // One more than there are slots is refused, and not in force.
+        rig.sim.clear_faults();
+        let inputs: Vec<usize> = (0..rig.bus.signals.len())
+            .filter(|s| rig.sim.names(Target::Signal(*s), Model::Input))
+            .collect();
+        for input in &inputs[..MAX_FAULTS] {
+            let force = Fault::on(*input, FaultKind::Force, Some(0.0));
+            rig.sim.set_fault(force).unwrap();
+        }
+        let stuck = Fault::on(rig.id(ROUGH), FaultKind::Stuck, None);
+        assert_eq!(rig.sim.set_fault(stuck), Err(FaultError::TooMany));
+        run(&mut rig, &[(ROUGH, 1)], 1.0);
+        assert_eq!(truth(&rig, PartKind::Valve, ROUGH, "position"), 1.0);
+    }
+
+    /// Whatever the bus file, each part has its values in a place of its
+    /// own, and every fault of the table but `force` is some part's.
+    #[test]
+    fn a_description_covers_the_table_and_the_snapshot() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let heater = include_str!("../../../tools/bench/heater/bus.toml");
+        let mut left: Vec<&FaultRow> = FAULTS.iter().collect();
+        for text in [vc_config::DEMO_BUS, BENCH_CONFIG, heater] {
+            let bus = resolve("bus.toml", text, &catalogue).unwrap();
+            let sim = SimBackend::new(&bus, true);
+            let plant = sim.describe(&bus);
+            let mut end = 0;
+            for part in &plant.parts {
+                assert_eq!(
+                    (part.values.start, part.values.len()),
+                    (end, part.truths.len())
+                );
+                end = part.values.end;
+                assert!(!part.faults.is_empty() && !part.name.is_empty(), "{part:?}");
+                left.retain(|row| !part.faults.contains(row));
+            }
+            assert_eq!(plant.snapshot().values.len(), end);
+            left.retain(|row| !plant.whole.iter().any(|(_, r)| r == row));
+        }
+        let kinds: Vec<FaultKind> = left.iter().map(|row| row.kind).collect();
+        assert_eq!(kinds, [FaultKind::Force]);
     }
 
     #[test]
