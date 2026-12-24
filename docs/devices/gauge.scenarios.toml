@@ -1,0 +1,116 @@
+# What the gauge does, as named scenarios (Goal 16, D168). Each is run
+# through the real state machine of crates/vc-device/src/gauge.rs every
+# 10 ms, and its timeline is written into docs/devices/gauge.md. Times are
+# bus time from 0; the input is 0 and valid until a step changes it. It is
+# in volts with a log conversion, and a pressure with a linear one.
+
+[device]
+conversion = "log"
+volts_per_decade = 1.0
+offset_v = 6.0              # 6 V is a pressure of 1
+min = 1e-4                  # 2 V
+max = 100.0                 # 8 V
+
+[[scenario]]
+name = "follows"
+title = "The input rises, and each `volts_per_decade` of it is a pressure ten times higher"
+steps = [
+  { at_ms = 0, input = { input = 3.0 } },
+  { at_ms = 1000, input = { input = 4.0 } },
+  { at_ms = 2000, input = { input = 6.0 } },
+  { at_ms = 3000, input = { input = 7.0 } },
+  { until_ms = 4000 },
+]
+
+[[scenario]]
+name = "out_of_range"
+title = "Beyond its range the gauge holds the limit it passed, and reads again by itself when it is back"
+steps = [
+  { at_ms = 0, input = { input = 3.0 } },
+  { at_ms = 1000, input = { input = 1.5 } },
+  { at_ms = 2000, input = { input = 1.0 } },
+  { at_ms = 3000, input = { input = 3.0 } },
+  { at_ms = 4000, input = { input = 9.0 } },
+  { at_ms = 5000, input = { input = 7.0 } },
+  { until_ms = 6000 },
+]
+
+[[scenario]]
+name = "invalid_input"
+title = "An invalid input leaves no pressure at all, and the gauge reads again when it is valid, with no Reset"
+steps = [
+  { at_ms = 0, input = { input = 6.0 } },
+  { at_ms = 1000, input = { valid = false } },
+  { at_ms = 2000, input = { valid = true } },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "invalid_from_the_start"
+title = "Until its first valid input the gauge has no pressure"
+steps = [
+  { at_ms = 0, input = { input = 6.0, valid = false } },
+  { at_ms = 1000, input = { valid = true } },
+  { until_ms = 2000 },
+]
+
+[[scenario]]
+name = "bus_lost"
+title = "The bus is lost and comes back; the gauge reads again by itself"
+steps = [
+  { at_ms = 0, input = { input = 6.0 } },
+  { at_ms = 1000, input = { bus_lost = true } },
+  { at_ms = 2000, input = { bus_lost = false } },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "all_off"
+title = "All off does nothing to a gauge"
+steps = [
+  { at_ms = 0, input = { input = 6.0 } },
+  { at_ms = 1000, command = "all_off" },
+  { until_ms = 2000 },
+]
+
+[[scenario]]
+name = "one_cycle"
+title = "An input that jumps for one cycle is a pressure for that cycle"
+steps = [
+  { at_ms = 0, input = { input = 3.0 } },
+  { at_ms = 1000, input = { input = 7.0 } },
+  { at_ms = 1010, input = { input = 3.0 } },
+  { until_ms = 2000 },
+]
+
+[[scenario]]
+name = "no_signal"
+title = "A gauge that gives no signal, 0 V, reads as a pressure under its range"
+steps = [
+  { at_ms = 0, input = { input = 7.0 } },
+  { at_ms = 1000, input = { input = 0.0 } },
+  { until_ms = 2000 },
+]
+
+[[scenario]]
+name = "no_signal_in_range"
+title = "Where `min` is the pressure of 0 V, a gauge that gives no signal reads `ok`, at its lowest pressure"
+device = { min = 1e-6 }
+steps = [
+  { at_ms = 0, input = { input = 7.0 } },
+  { at_ms = 1000, input = { input = 0.0 } },
+  { until_ms = 2000 },
+]
+
+[[scenario]]
+name = "linear"
+title = "With a linear conversion the input is the pressure, and a gauge that gives no signal reads 0"
+device = { conversion = "linear", volts_per_decade = false, offset_v = false, min = 0.0, max = 1.0 }
+steps = [
+  { at_ms = 0, input = { input = 0.5 } },
+  { at_ms = 1000, input = { input = 0.0 } },
+  { at_ms = 2000, input = { input = -0.01 } },
+  { at_ms = 3000, input = { input = 1.0 } },
+  { at_ms = 4000, input = { input = 1.01 } },
+  { until_ms = 5000 },
+]

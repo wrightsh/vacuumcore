@@ -10,7 +10,10 @@ use std::collections::BTreeSet;
 use vc_api::{DeviceCommand, DeviceKind, DeviceStatus, registry};
 use vc_config::{DeviceSpec, KeyType, device_keys};
 use vc_device::{
-    BusDuration, BusTime, Mfc, MfcCommand, MfcInputs, Valve, ValveCommand, ValveInputs,
+    BusDuration, BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator,
+    RfInputs, ThrottleValve, ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand,
+    TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand,
+    ValveInputs,
 };
 
 use crate::markdown::{code, number};
@@ -24,6 +27,9 @@ pub struct Timeline {
     pub changes: Vec<(String, String)>,
     /// The device's output signals, in the order of [`Row::outputs`].
     pub outputs: Vec<&'static str>,
+    /// The readings of a device with no output, in the order of
+    /// [`Row::readings`]: what it reads is all it does. Empty for others.
+    pub readings: Vec<&'static str>,
     pub rows: Vec<Row>,
     pub transitions: Vec<Transition>,
     /// The state before the first cycle.
@@ -43,6 +49,7 @@ pub struct Row {
     pub command: String,
     pub state: &'static str,
     pub outputs: Vec<String>,
+    pub readings: Vec<String>,
     pub fault: Option<&'static str>,
 }
 
@@ -99,6 +106,11 @@ impl Inputs {
         self.values.iter().any(|(r, v)| *r == role && *v != 0.0)
     }
 
+    /// The device has this input.
+    fn wired(&self, role: &str) -> bool {
+        self.values.iter().any(|(r, _)| *r == role)
+    }
+
     /// As in the cyclic task, no input is valid while the bus is lost.
     fn valid(&self) -> bool {
         self.valid && !self.bus_lost
@@ -108,21 +120,39 @@ impl Inputs {
 /// A kind's state machine under its device-file and registry words: the
 /// one place here that a new kind is added to.
 enum Machine {
+    TwoPosition(TwoPosition),
+    Gauge(Gauge),
     Mfc(Mfc),
+    Turbo(Turbo),
+    Rf {
+        machine: RfGenerator,
+        /// With a regulation output: it is off for load, and on for forward.
+        load_when_off: Option<bool>,
+    },
+    ThrottleValve(ThrottleValve),
     Valve(Valve),
 }
 
 impl Machine {
     fn new(spec: &DeviceSpec) -> Result<Self, String> {
         match spec {
+            DeviceSpec::TwoPosition { config, .. } => {
+                Ok(Machine::TwoPosition(TwoPosition::new(*config)))
+            }
+            DeviceSpec::Gauge { config, .. } => Ok(Machine::Gauge(Gauge::new(*config))),
             DeviceSpec::Mfc { config, .. } => Ok(Machine::Mfc(Mfc::new(*config))),
             DeviceSpec::Valve { config, .. } => Ok(Machine::Valve(Valve::new(*config))),
-            DeviceSpec::TwoPosition { .. }
-            | DeviceSpec::Gauge { .. }
-            | DeviceSpec::TurboPump { .. }
-            | DeviceSpec::RfGenerator { .. }
-            | DeviceSpec::ThrottleValve { .. } => {
-                Err("scenarios cannot be run for this type yet (Goal 16 step 16.9)".into())
+            DeviceSpec::TurboPump { config, .. } => Ok(Machine::Turbo(Turbo::new(*config))),
+            DeviceSpec::RfGenerator {
+                config,
+                mode_output,
+                ..
+            } => Ok(Machine::Rf {
+                machine: RfGenerator::new(*config),
+                load_when_off: mode_output.map(|(_, load_when_off)| load_when_off),
+            }),
+            DeviceSpec::ThrottleValve { config, .. } => {
+                Ok(Machine::ThrottleValve(ThrottleValve::new(*config)))
             }
         }
     }
@@ -130,8 +160,15 @@ impl Machine {
     /// The device's output signals.
     fn outputs(&self) -> Vec<&'static str> {
         match self {
+            Machine::Gauge(_) => Vec::new(),
             Machine::Mfc(_) => vec!["setpoint"],
-            Machine::Valve(_) => vec!["output"],
+            Machine::TwoPosition(_) | Machine::Turbo(_) | Machine::Valve(_) => vec!["output"],
+            Machine::Rf { load_when_off, .. } => {
+                let mut outputs = vec!["rf_on", "setpoint"];
+                outputs.extend(load_when_off.map(|_| "regulation_output"));
+                outputs
+            }
+            Machine::ThrottleValve(_) => vec!["setpoint", "open_output", "close_output"],
         }
     }
 
@@ -140,6 +177,38 @@ impl Machine {
     /// the values written to [`outputs`](Self::outputs).
     fn step(&mut self, now: BusTime, inputs: &Inputs, action: Option<Action>) -> Vec<String> {
         match self {
+            Machine::TwoPosition(m) => {
+                let command = match action {
+                    Some(Action::AllOff) => {
+                        m.clear_output();
+                        Some(TwoPositionCommand::Return)
+                    }
+                    Some(Action::Command(DeviceCommand::Actuate)) => {
+                        Some(TwoPositionCommand::Actuate)
+                    }
+                    Some(Action::Command(DeviceCommand::Return)) => {
+                        Some(TwoPositionCommand::Return)
+                    }
+                    Some(Action::Command(DeviceCommand::Reset)) => Some(TwoPositionCommand::Reset),
+                    // A scenario file has only its kind's commands.
+                    Some(Action::Command(_)) | None => None,
+                };
+                let inputs = TwoPositionInputs {
+                    rest: inputs.digital("rest_input"),
+                    actuated: inputs.digital("actuated_input"),
+                    valid: inputs.valid(),
+                    bus_lost: inputs.bus_lost,
+                };
+                vec![on_off(m.step(now, inputs, command).output)]
+            }
+            // No output and no command: All off has nothing to do.
+            Machine::Gauge(m) => {
+                m.step(GaugeInputs {
+                    value: inputs.analog("input"),
+                    valid: inputs.valid(),
+                });
+                Vec::new()
+            }
             Machine::Mfc(m) => {
                 let command = match action {
                     Some(Action::AllOff) => {
@@ -150,7 +219,6 @@ impl Machine {
                         Some(MfcCommand::SetFlow(v))
                     }
                     Some(Action::Command(DeviceCommand::Reset)) => Some(MfcCommand::Reset),
-                    // A scenario file has only its kind's commands.
                     Some(Action::Command(_)) | None => None,
                 };
                 let inputs = MfcInputs {
@@ -159,6 +227,97 @@ impl Machine {
                     bus_lost: inputs.bus_lost,
                 };
                 vec![number(m.step(now, inputs, command).output)]
+            }
+            Machine::Turbo(m) => {
+                let command = match action {
+                    Some(Action::AllOff) => {
+                        m.clear_output();
+                        Some(TurboCommand::Stop)
+                    }
+                    Some(Action::Command(DeviceCommand::Start)) => Some(TurboCommand::Start),
+                    Some(Action::Command(DeviceCommand::Stop)) => Some(TurboCommand::Stop),
+                    Some(Action::Command(DeviceCommand::Reset)) => Some(TurboCommand::Reset),
+                    Some(Action::Command(_)) | None => None,
+                };
+                let inputs = TurboInputs {
+                    at_speed: inputs.digital("at_speed_input"),
+                    // None for a pump with no such input, as in the task.
+                    accelerating: inputs
+                        .wired("accelerating_input")
+                        .then(|| inputs.digital("accelerating_input")),
+                    valid: inputs.valid(),
+                    bus_lost: inputs.bus_lost,
+                };
+                vec![on_off(m.step(now, inputs, command).output)]
+            }
+            Machine::Rf {
+                machine: m,
+                load_when_off,
+            } => {
+                let command = match action {
+                    Some(Action::AllOff) => {
+                        m.clear_output();
+                        Some(RfCommand::RfOff)
+                    }
+                    Some(Action::Command(DeviceCommand::SetPower(v))) => {
+                        Some(RfCommand::SetPower(v))
+                    }
+                    Some(Action::Command(DeviceCommand::RfOn)) => Some(RfCommand::RfOn),
+                    Some(Action::Command(DeviceCommand::RfOff)) => Some(RfCommand::RfOff),
+                    Some(Action::Command(DeviceCommand::SetMode(mode))) => {
+                        Some(RfCommand::SetMode(mode))
+                    }
+                    Some(Action::Command(DeviceCommand::Reset)) => Some(RfCommand::Reset),
+                    Some(Action::Command(_)) | None => None,
+                };
+                // None for a status input that is not wired, as in the task.
+                let status = |role: &str| inputs.wired(role).then(|| inputs.digital(role));
+                let inputs = RfInputs {
+                    forward: inputs.analog("forward"),
+                    reflected: inputs.analog("reflected"),
+                    rf_status: status("rf_status"),
+                    ac_on: status("ac_on"),
+                    overtemp: status("overtemp"),
+                    at_limit: status("at_limit"),
+                    valid: inputs.valid(),
+                    bus_lost: inputs.bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                let mut outputs = vec![on_off(r.rf_on), number(r.setpoint)];
+                // The level on the terminal, inverted as the task does.
+                outputs.extend(load_when_off.map(|inverted| on_off(r.load_mode != inverted)));
+                outputs
+            }
+            Machine::ThrottleValve(m) => {
+                let command = match action {
+                    // Not a command: there is none that leaves it idle.
+                    Some(Action::AllOff) => {
+                        m.clear_output();
+                        m.rest();
+                        None
+                    }
+                    Some(Action::Command(DeviceCommand::Open)) => Some(ThrottleValveCommand::Open),
+                    Some(Action::Command(DeviceCommand::Close)) => {
+                        Some(ThrottleValveCommand::Close)
+                    }
+                    Some(Action::Command(DeviceCommand::SetPressure(v))) => {
+                        Some(ThrottleValveCommand::SetPressure(v))
+                    }
+                    Some(Action::Command(DeviceCommand::Reset)) => {
+                        Some(ThrottleValveCommand::Reset)
+                    }
+                    Some(Action::Command(_)) | None => None,
+                };
+                let inputs = ThrottleValveInputs {
+                    pressure: inputs.analog("pressure"),
+                    position: inputs.analog("position"),
+                    open: inputs.digital("open_input"),
+                    closed: inputs.digital("closed_input"),
+                    valid: inputs.valid(),
+                    bus_lost: inputs.bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                vec![number(r.setpoint), on_off(r.open), on_off(r.close)]
             }
             Machine::Valve(m) => {
                 let command = match action {
@@ -184,7 +343,12 @@ impl Machine {
 
     fn status(&self, now: BusTime) -> DeviceStatus {
         match self {
+            Machine::TwoPosition(m) => DeviceStatus::TwoPosition(m.status(now)),
+            Machine::Gauge(m) => DeviceStatus::Gauge(m.status()),
             Machine::Mfc(m) => DeviceStatus::Mfc(m.status(now)),
+            Machine::Turbo(m) => DeviceStatus::TurboPump(m.status(now)),
+            Machine::Rf { machine, .. } => DeviceStatus::RfGenerator(machine.status(now)),
+            Machine::ThrottleValve(m) => DeviceStatus::ThrottleValve(m.status(now)),
             Machine::Valve(m) => DeviceStatus::Valve(m.status(now)),
         }
     }
@@ -247,6 +411,10 @@ fn trigger(kind: DeviceKind, inputs: &[Input], action: Option<Action>) -> String
     words.join(", ")
 }
 
+/// What a row is a change of: the state, the fault, the outputs, and the
+/// readings.
+type Shown = (&'static str, Option<&'static str>, Vec<String>, Vec<String>);
+
 /// Run one scenario.
 pub fn run(kind: DeviceKind, scenario: &Scenario) -> Result<Timeline, String> {
     let mut machine = Machine::new(&scenario.spec)
@@ -256,12 +424,19 @@ pub fn run(kind: DeviceKind, scenario: &Scenario) -> Result<Timeline, String> {
         valid: true,
         bus_lost: false,
     };
+    let outputs = machine.outputs();
+    let readings = if outputs.is_empty() {
+        kind.readings()
+    } else {
+        &[]
+    };
     let mut before = machine.status(BusTime::default());
     let mut out = Timeline {
         name: scenario.name.clone(),
         title: scenario.title.clone(),
         changes: scenario.changes.clone(),
-        outputs: machine.outputs(),
+        outputs,
+        readings: readings.iter().map(|r| r.name()).collect(),
         rows: Vec::new(),
         transitions: Vec::new(),
         initial: before.state_name(),
@@ -271,7 +446,7 @@ pub fn run(kind: DeviceKind, scenario: &Scenario) -> Result<Timeline, String> {
         on_fault: scenario.on_fault(kind),
     };
     let mut steps = scenario.steps.iter().peekable();
-    let mut last: Option<(&'static str, Option<&'static str>, Vec<String>)> = None;
+    let mut last: Option<Shown> = None;
     for cycle in 0..=scenario.until_ms / CYCLE_MS {
         let t_ms = cycle * CYCLE_MS;
         let now = BusTime(BusDuration::from_millis(t_ms).as_nanos());
@@ -297,7 +472,11 @@ pub fn run(kind: DeviceKind, scenario: &Scenario) -> Result<Timeline, String> {
         }
         let outputs = machine.step(now, &inputs, action);
         let status = machine.status(now);
-        let shown = (status.state_name(), status.fault_name(), outputs);
+        let read = readings
+            .iter()
+            .map(|r| status.reading(*r).map_or_else(|| "none".into(), number))
+            .collect();
+        let shown: Shown = (status.state_name(), status.fault_name(), outputs, read);
         if before.state_name() != shown.0 {
             out.transitions.push(Transition {
                 from: before.state_name(),
@@ -316,6 +495,7 @@ pub fn run(kind: DeviceKind, scenario: &Scenario) -> Result<Timeline, String> {
                 command,
                 state: shown.0,
                 outputs: shown.2.clone(),
+                readings: shown.3.clone(),
                 fault: shown.1,
             });
         }
@@ -577,6 +757,193 @@ mod tests {
             let row = rows(&runs, name).into_iter().find(|r| r.0 == 2000);
             assert_eq!(row, Some((2000, state, "off", None)), "{name}");
         }
+    }
+
+    const TWO_POSITION: &str = include_str!("../../../docs/devices/two_position.scenarios.toml");
+
+    fn two_position_runs() -> Runs {
+        let scenarios = parse_scenarios(DeviceKind::TwoPosition, TWO_POSITION).unwrap();
+        Runs::of(DeviceKind::TwoPosition, &scenarios).unwrap()
+    }
+
+    #[test]
+    fn the_two_position_scenarios_reach_everything() {
+        let runs = two_position_runs();
+        assert_eq!(runs.uncovered(), Vec::<String>::new());
+        assert_eq!(runs.initial(), ["returning"]);
+    }
+
+    /// All off returns a two-position device in the same cycle, and in a
+    /// fault it switches off an output that `hold` left on.
+    #[test]
+    fn all_off_switches_a_two_position_device_off() {
+        let runs = two_position_runs();
+        let at = |name: &str, t: u64| rows(&runs, name).into_iter().find(|r| r.0 == t);
+        assert_eq!(at("all_off", 2000), Some((2000, "returning", "off", None)));
+        let fault = Some("actuate_timeout");
+        let held = "all_off_in_a_held_fault";
+        assert_eq!(at(held, 2100), Some((2100, "fault", "on", fault)));
+        assert_eq!(at(held, 3000), Some((3000, "fault", "off", fault)));
+    }
+
+    const GAUGE: &str = include_str!("../../../docs/devices/gauge.scenarios.toml");
+
+    fn gauge_runs() -> Runs {
+        let scenarios = parse_scenarios(DeviceKind::Gauge, GAUGE).unwrap();
+        Runs::of(DeviceKind::Gauge, &scenarios).unwrap()
+    }
+
+    /// `(t, state, pressure)` of each row: a gauge has no output, so its
+    /// timeline shows what it reads.
+    fn read<'r>(runs: &'r Runs, name: &str) -> Vec<(u64, &'r str, &'r str)> {
+        let timeline = runs.timelines.iter().find(|t| t.name == name).unwrap();
+        assert_eq!(
+            (timeline.outputs.len(), &timeline.readings[..]),
+            (0, &["pressure"][..])
+        );
+        let row = |r: &'r Row| (r.t_ms, r.state, r.readings[0].as_str());
+        timeline.rows.iter().map(row).collect()
+    }
+
+    #[test]
+    fn the_gauges_scenarios_reach_everything() {
+        let runs = gauge_runs();
+        assert_eq!(runs.uncovered(), Vec::<String>::new());
+        assert_eq!(runs.initial(), ["invalid"]);
+        assert_eq!(
+            read(&runs, "invalid_input")[..3],
+            [(0, "ok", "1"), (1000, "invalid", "none"), (2000, "ok", "1")]
+        );
+    }
+
+    /// A gauge has nothing to switch off: All off leaves it as it was, as
+    /// in the cyclic task.
+    #[test]
+    fn all_off_does_nothing_to_a_gauge() {
+        let runs = gauge_runs();
+        let rows = read(&runs, "all_off");
+        assert_eq!(rows, [(0, "ok", "1"), (1000, "ok", "1"), (2000, "ok", "1")]);
+    }
+
+    /// A kind with an output shows that, and no reading.
+    #[test]
+    fn readings_are_shown_only_without_an_output() {
+        assert!(runs(MFC).timelines.iter().all(|t| t.readings.is_empty()));
+    }
+
+    const TURBO: &str = include_str!("../../../docs/devices/turbo_pump.scenarios.toml");
+
+    fn turbo_runs() -> Runs {
+        let scenarios = parse_scenarios(DeviceKind::TurboPump, TURBO).unwrap();
+        Runs::of(DeviceKind::TurboPump, &scenarios).unwrap()
+    }
+
+    #[test]
+    fn the_turbo_pumps_scenarios_reach_everything() {
+        let runs = turbo_runs();
+        assert_eq!(runs.uncovered(), Vec::<String>::new());
+        assert_eq!(runs.initial(), ["decelerating"]);
+    }
+
+    /// All off stops a turbo pump in the same cycle, and in a fault it
+    /// switches off an output that `hold` left on.
+    #[test]
+    fn all_off_stops_a_turbo_pump() {
+        let runs = turbo_runs();
+        let at = |name: &str, t: u64| rows(&runs, name).into_iter().find(|r| r.0 == t);
+        let stopping = Some((2000, "decelerating", "off", None));
+        assert_eq!(at("all_off", 2000), stopping);
+        let fault = Some("speed_lost");
+        let held = "all_off_in_a_held_fault";
+        assert_eq!(at(held, 2100), Some((2100, "fault", "on", fault)));
+        assert_eq!(at(held, 3000), Some((3000, "fault", "off", fault)));
+    }
+
+    /// A pump with no accelerating input never has a conflict, and one with
+    /// it does: an input that is not wired is none, not off.
+    #[test]
+    fn an_input_that_is_not_wired_is_none() {
+        let runs = turbo_runs();
+        let last = |name: &str| rows(&runs, name).pop().map(|r| (r.1, r.3));
+        let (unseen, seen) = ("at_speed_stuck_on_unseen", "at_speed_stuck_on");
+        assert_eq!(last(unseen), Some(("stopped", None)));
+        assert_eq!(last(seen), Some(("fault", Some("input_conflict"))));
+    }
+
+    const RF: &str = include_str!("../../../docs/devices/rf_generator.scenarios.toml");
+
+    fn rf_runs() -> Runs {
+        let scenarios = parse_scenarios(DeviceKind::RfGenerator, RF).unwrap();
+        Runs::of(DeviceKind::RfGenerator, &scenarios).unwrap()
+    }
+
+    /// `(state, outputs, fault)` in the row of a scenario at `t`.
+    fn row_at<'r>(runs: &'r Runs, name: &str, t: u64) -> (&'r str, Vec<&'r str>, Option<&'r str>) {
+        let timeline = runs.timelines.iter().find(|x| x.name == name).unwrap();
+        let row = timeline.rows.iter().find(|r| r.t_ms == t).unwrap();
+        let outputs = row.outputs.iter().map(String::as_str).collect();
+        (row.state, outputs, row.fault)
+    }
+
+    #[test]
+    fn the_rf_generators_scenarios_reach_everything() {
+        let runs = rf_runs();
+        assert_eq!(runs.uncovered(), Vec::<String>::new());
+        assert_eq!(runs.initial(), ["off"]);
+    }
+
+    /// All off switches RF off, the setpoint to zero, and a selectable
+    /// regulation back to forward, in the same cycle.
+    #[test]
+    fn all_off_switches_rf_off() {
+        let runs = rf_runs();
+        let off = |outputs| ("off", outputs, None);
+        assert_eq!(row_at(&runs, "all_off", 2000), off(vec!["off", "0"]));
+        let load = "all_off_in_load_regulation";
+        assert_eq!(row_at(&runs, load, 2000), off(vec!["off", "0", "off"]));
+    }
+
+    /// The regulation output is shown only by a generator that has one, at
+    /// the level the cyclic task writes.
+    #[test]
+    fn a_regulation_output_has_the_level_on_the_terminal() {
+        let runs = rf_runs();
+        let mode = |name, t| row_at(&runs, name, t).1.get(2).copied();
+        assert_eq!(mode("all_off", 100), None);
+        let (on, off) = ("regulation", "regulation_load_level_off");
+        assert_eq!((mode(on, 0), mode(on, 100)), (Some("off"), Some("on")));
+        assert_eq!((mode(off, 0), mode(off, 100)), (Some("on"), Some("off")));
+    }
+
+    const THROTTLE_VALVE: &str =
+        include_str!("../../../docs/devices/throttle_valve.scenarios.toml");
+
+    fn throttle_valve_runs() -> Runs {
+        let scenarios = parse_scenarios(DeviceKind::ThrottleValve, THROTTLE_VALVE).unwrap();
+        Runs::of(DeviceKind::ThrottleValve, &scenarios).unwrap()
+    }
+
+    #[test]
+    fn the_throttle_valves_scenarios_reach_everything() {
+        let runs = throttle_valve_runs();
+        assert_eq!(runs.uncovered(), Vec::<String>::new());
+        assert_eq!(runs.initial(), ["idle"]);
+    }
+
+    /// All off switches off the set point and both lines in the same cycle
+    /// and leaves the valve idle, or in the fault it was in.
+    #[test]
+    fn all_off_leaves_a_throttle_valve_to_itself() {
+        let runs = throttle_valve_runs();
+        let off = || vec!["0", "off", "off"];
+        let closed = "all_off_while_closed";
+        let held = ("closed", vec!["0", "off", "on"], None);
+        assert_eq!(row_at(&runs, "all_off", 500).1, ["100", "off", "off"]);
+        assert_eq!(row_at(&runs, "all_off", 2000), ("idle", off(), None));
+        assert_eq!(row_at(&runs, closed, 0), held);
+        assert_eq!(row_at(&runs, closed, 1000), ("idle", off(), None));
+        let fault = ("fault", off(), Some("travel_timeout"));
+        assert_eq!(row_at(&runs, "all_off_in_a_fault", 3500), fault);
     }
 
     #[test]

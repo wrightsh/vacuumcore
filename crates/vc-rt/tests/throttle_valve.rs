@@ -329,15 +329,18 @@ fn a_lost_bus_faults_it_with_every_output_off() {
 }
 
 /// The bench file's interlock (Goal 6, the add-device skill, section 6):
-/// apc.open is refused while di.ch8 is off; close is not.
+/// apc.open is refused while di.ch8 is off, and so is a set point of zero,
+/// which opens the valve with the same line; close is not.
 #[test]
 fn the_bench_interlock_blocks_open_and_releases() {
     use vc_config::{BENCH_APC_CONFIG, BENCH_APC_DEVICES};
-    common::interlock_blocks_and_releases(
-        BENCH_APC_CONFIG,
-        &common::with_bench_interlock(BENCH_APC_DEVICES),
-        "di.ch8",
-        DeviceCommand::Open,
-        DeviceCommand::Close,
-    );
+    for opens in [DeviceCommand::Open, DeviceCommand::SetPressure(0.0)] {
+        common::interlock_blocks_and_releases(
+            BENCH_APC_CONFIG,
+            &common::with_bench_interlock(BENCH_APC_DEVICES),
+            "di.ch8",
+            opens,
+            DeviceCommand::Close,
+        );
+    }
 }

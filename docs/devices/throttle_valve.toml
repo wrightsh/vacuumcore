@@ -1,0 +1,343 @@
+# What the throttle valve is for, what its words mean, and what it takes to
+# be true (Goal 16, D169). `cargo xtask device-docs` builds
+# docs/devices/throttle_valve.md from this file, the code, and
+# throttle_valve.scenarios.toml.
+#
+# An assumption's id is kept for good: the id of one that is removed is
+# not used again. The two `approved` keys are written by `cargo xtask
+# device-docs --approve throttle_valve`, which the user runs, and never by
+# hand.
+
+format = 1
+approved = "2026-12-23"
+approved_digest = "5448636b1db4b1d37c6d8039ac3648540d6fa8f24df391562b9df5e25d2dd0e7"
+
+summary = "A throttle valve that holds a pressure with its own control loop, from a transducer wired to it. An analog output gives it the pressure set point, two digital outputs drive its manual open and close lines, two analog inputs read pressure and position, and two digital inputs read its limit switches. VacuumCore opens it, closes it, or gives it a set point, waits for it to get there, and switches every output off when it does not get there or the pressure does not stay."
+models = [
+  "The MKS 153E on its analog and TTL interface, with set point, pressure, and position at 0 to 10 V. It has not been tried on a real one yet.",
+]
+
+[state.idle]
+text = "Every output is off and the valve is left to itself; where it then goes is the valve's own business. It starts here, and Reset and All off lead here. The inputs are shown and not watched, and no interlock or behavior can ask for this state."
+
+[state.opening]
+text = "The open line is on and the open limit switch has not been reached. It leaves on that switch, on another command, on All off, or on a fault."
+
+[state.open]
+text = "The open limit switch was reached, and the open line stays on. That the valve is still there is not watched: it stays `open` when the switch goes off again. It leaves on another command, on All off, or on a fault."
+
+[state.closing]
+text = "The close line is on and the closed limit switch has not been reached. It leaves on that switch, on another command, on All off, or on a fault."
+
+[state.closed]
+text = "The closed limit switch was reached, and the close line stays on. That the valve is still there is not watched: it stays `closed` when the switch goes off again. It leaves on another command, on All off, or on a fault."
+
+[state.settling]
+text = "A set point was given, and the pressure has not yet stayed within tolerance for `settle_ms`. With a set point of zero the open line is on, and it waits for the open limit switch instead."
+
+[state.controlling]
+text = "The pressure settled on the set point. It may be out of tolerance for up to `deviation_ms` while this state still holds, also for an interlock that requires it. At a set point of zero it means only that the open limit switch was reached, and no pressure ends it."
+
+[state.fault]
+text = "The valve did not arrive, the pressure did not settle or stay, or the inputs cannot be believed. Every output is off, so the valve is left to itself as in `idle`. Only Reset is taken; All off leaves the fault."
+
+[fault.travel_timeout]
+text = "The limit switch was not reached within `travel_timeout_ms`, on Open, on Close, or with a set point of zero: a valve without its supply, one that is stuck, or a switch or a line that is not connected."
+
+[fault.settle_timeout]
+text = "The pressure did not settle within `settle_timeout_ms` of the last set point: too much or too little gas for the pump, a pump that is not running or is shut off from the valve, or a set point the valve cannot reach."
+
+[fault.deviation]
+text = "Once settled, the pressure was out of tolerance for `deviation_ms` without a break: the gas flow or the pumping changed by more than the valve can make up for. With a set point of zero it never comes."
+
+[fault.both_limits]
+text = "Both limit switches were on for `input_filter_ms` without a break, in any state but `idle` and `fault`: a switch that is stuck on, or a short in the wiring."
+
+[fault.io_invalid]
+text = "A terminal flagged one of the four inputs as invalid, or the bus was lost, in any state but `idle` and `fault`. It faults at once, with no filter, also in the cycle of a command, and then no output is switched on."
+
+[key.setpoint]
+text = "The analog output the valve takes its pressure set point from, scaled in pressure in the bus file. It is zero in every state but `settling` and `controlling`. A pressure above the end of its scale is written as the end."
+
+[key.pressure]
+text = "The analog input that reads the valve's pressure output, scaled in the unit of the set point. It is judged only while settling and controlling, and not at a set point of zero."
+
+[key.position]
+text = "The analog input that reads the valve's position output, in % open. It is shown, and nothing is compared with it; but when its terminal flags it, that is `io_invalid`, also while the pressure is held."
+
+[key.open_output]
+text = "The digital output that drives the manual open line: on for as long as the valve is to be open. It is on with a set point of zero too."
+
+[key.close_output]
+text = "The digital output that drives the manual close line: on for as long as the valve is to be closed. It is never on together with the open line."
+
+[key.open_input]
+text = "The open limit switch: on when the valve is fully open. It is used to arrive, and for `both_limits`, and no key inverts it."
+
+[key.closed_input]
+text = "The closed limit switch: on when the valve is fully closed. It is used to arrive, and for `both_limits`, and no key inverts it."
+
+[key.full_scale]
+text = "The full scale of the valve's transducer, and the largest set point. A larger one is held to it; a recipe with a larger one is refused. It is not compared with the scale of either signal."
+
+[key.tolerance_pct]
+text = "How far the pressure may be from the set point, in % of the set point, not of `full_scale`. Exactly on the limit is within. At most 100."
+
+[key.min_tolerance]
+text = "The tolerance is never smaller than this, so that it can be met at a low set point. A set point no larger than this counts as reached with no pressure at all. It is not compared with `full_scale`."
+
+[key.settle_ms]
+text = "How long the pressure must stay within tolerance to have settled. Leaving the tolerance starts it again, and so does each `apc.set_pressure`."
+
+[key.settle_timeout_ms]
+text = "How long settling may take, counted from the last `apc.set_pressure`, also one of the same pressure, so setting it again puts the fault off. Must be longer than `settle_ms`. A set point of zero uses `travel_timeout_ms` instead."
+
+[key.deviation_ms]
+text = "How long the pressure may be out of tolerance once settled. Coming back within tolerance starts it again, and `apc.set_pressure` goes back to settling. At least two cycles."
+
+[key.travel_timeout_ms]
+text = "How long the valve may take to reach a limit switch, counted from the command. A second Open or Close on the way does not start it again; the opposite command does, and so does each set point of zero. At least two cycles."
+
+[key.input_filter_ms]
+text = "How long both limit switches may be on before it is `both_limits`; the fault comes when the time is reached. It delays nothing else: not arrival, and not an invalid input. At least two cycles, and any longer time is taken."
+
+[key.on_fault]
+text = "What a fault does to the outputs. `off` is the only choice, and it means the outputs, not the valve: they go off, and the valve is left to itself."
+
+[command."apc.open"]
+text = "Switches the open line on and the set point to zero, and gives up holding a pressure. When the valve is `open` or `opening` it is taken and changes nothing, also when an open valve has left its switch."
+
+[command."apc.close"]
+text = "Switches the close line on and the set point to zero, and gives up holding a pressure. When the valve is `closed` or `closing` it is taken and changes nothing, also when a closed valve has left its switch."
+
+[command."apc.set_pressure"]
+text = "Switches both lines off and gives the valve the set point, which starts settling, also for the pressure that is set already. Zero, or less, opens the valve: the open line is on as well. An interlock that names it blocks every value, zero too; one that names only `apc.open` does not block it, also not at zero."
+
+[command."apc.reset"]
+text = "Clears a fault and leaves the valve `idle`, with every output off. It does not bring the old set point back, and does not move the valve."
+
+[reading.setpoint]
+text = "The pressure asked for, held to `full_scale`. There is none after a start, Open, Close, Reset, or All off. In a fault it still shows what was asked, while the output is zero."
+
+[reading.pressure]
+text = "What the pressure input reads, in every state; it may be slightly below zero where the input can carry that. None while any of the four inputs is invalid."
+
+[reading.position]
+text = "What the position input reads, in % open, in every state. None while any of the four inputs is invalid."
+
+[[assumption]]
+id = "THROTTLE-A1"
+about = "hardware"
+text = "The valve holds the pressure with its own control loop. VacuumCore writes the set point and never corrects it from the reading; a valve that does not reach it or keep it faults."
+source = ["D124", "goal-11"]
+checked_by = ["scenario: settle_timeout", "scenario: deviation"]
+
+[[assumption]]
+id = "THROTTLE-A2"
+about = "hardware"
+text = "The pressure the valve reports is the pressure where it matters. The valve controls from the same transducer that VacuumCore reads, so with one that has drifted, or is shut off from the chamber, the pressure is wrong and the valve is `controlling`."
+source = ["D124", "goal-11"]
+not_checked = "The device has one pressure reading and nothing to compare it with. Only a gauge on the same volume shows it."
+
+[[assumption]]
+id = "THROTTLE-A3"
+about = "hardware"
+text = "With every output off, which is a set point of 0 V and both lines released, the valve goes to a place the tool can stand, or stays where it is. The simulated valve then opens, also one that was held closed."
+source = [
+  "D124",
+  "goal-11",
+  "bench: docs/target-setup.md, Owed: the throttle valve on a real MKS 153E",
+]
+not_checked = "What a real MKS 153E does has not been tried. In `idle` and in `fault` the inputs are shown and not watched."
+
+[[assumption]]
+id = "THROTTLE-A4"
+about = "hardware"
+text = "A line that is on takes the valve to its end and keeps it there, over a set point of 0 V. One that does not arrive faults with `travel_timeout`; one that leaves its end afterwards, or goes to the other one, stays `open` or `closed`, and an interlock that requires that state is met."
+source = ["D124", "goal-11"]
+not_checked = "Once the limit switch is reached it is not looked at again, except for both being on. The scenario `leaves_the_limit_switch` shows it."
+
+[[assumption]]
+id = "THROTTLE-A5"
+about = "hardware"
+text = "A limit switch that is on means the valve is at that end. It does not mean that the valve seals, or that gas can pass."
+source = ["D124", "goal-11"]
+not_checked = "The switches and the position are all the device reads of the valve. A leak past a closed one shows only in a pressure."
+
+[[assumption]]
+id = "THROTTLE-A6"
+about = "hardware"
+text = "The valve may change direction before it has reached its end: when it is told to close while it opens, or to open while it closes, one line goes off and the other on in the same cycle, with no time between."
+source = ["D124"]
+not_checked = "The scenario `direction_changed` shows the two outputs changing together. What the valve makes of it nothing sees."
+
+[[assumption]]
+id = "THROTTLE-A7"
+about = "wiring"
+text = "An output that is on is what asks the valve to open, or to close, and one that is off releases that line. With the opposite level at the valve, both lines ask at rest, and a command releases its own."
+source = [
+  "D124",
+  "bench: docs/target-setup.md, Owed: the throttle valve on a real MKS 153E",
+]
+not_checked = "No key inverts a line, and the polarity at a real MKS 153E has not been tried. At rest nothing is watched."
+
+[[assumption]]
+id = "THROTTLE-A8"
+about = "wiring"
+text = "A limit switch that is on means the valve is at that end now. It need not have gone off first: with one that is stuck on, the valve counts as `open` or `closed`, or `controlling` at zero, in the cycle it is told to go there, and an interlock that requires that state is met."
+source = ["D124", "goal-11"]
+not_checked = "Only the other switch shows it, as `both_limits`, once the valve gets to that end."
+
+[[assumption]]
+id = "THROTTLE-A9"
+about = "wiring"
+text = "The two limit switches are each wired to their own key. With them swapped, a valve that goes from end to end never faults: it counts as `closed` while it is still open, and as `open` while it is still closed. One that starts between its ends faults with `travel_timeout`."
+source = ["D124", "goal-11"]
+not_checked = "The device file takes them swapped, and the position is not compared with them. The scenario `limit_switches_swapped` shows it."
+
+[[assumption]]
+id = "THROTTLE-A10"
+about = "wiring"
+text = "The two lines are each wired to their own key, and are not swapped together with the two switches. Together the two mistakes hide each other: the valve works without a fault, shows open as closed, and shuts on Open and on a set point of zero."
+source = ["D124", "goal-11"]
+not_checked = "The switches then agree with the lines. Only the position reading, or a look at the valve, shows it; the scenario `lines_and_switches_swapped` does."
+
+[[assumption]]
+id = "THROTTLE-A11"
+about = "wiring"
+text = "A limit switch that is off means the valve is not at that end. A broken wire or a switch without its supply reads the same: it shows as `travel_timeout` when the valve next goes there, and not at all while it is there."
+source = ["D124", "goal-11"]
+not_checked = "A digital input is on or off, and the one digital input terminal in the catalogue reports no broken wire."
+
+[[assumption]]
+id = "THROTTLE-A12"
+about = "wiring"
+text = "Set point and pressure are scaled in the same pressure unit. A device file whose two signals have different units is refused, and so is one that is scaled in something else, such as volts."
+source = ["D124", "goal-11"]
+checked_by = ["test: crates/vc-config/src/devices.rs::bad_throttle_valves_say_what_is_wrong"]
+
+[[assumption]]
+id = "THROTTLE-A13"
+about = "wiring"
+text = "The two scales and `full_scale` are those of the transducer on the valve, and a scale without a unit is in Torr. With both scales wrong in the same way the valve holds another pressure than it shows, with no fault."
+source = ["D124", "D21"]
+not_checked = "Nothing reads the transducer's range. `full_scale` is not compared with the scale of either signal, and the two scales are compared only in their unit."
+
+[[assumption]]
+id = "THROTTLE-A14"
+about = "wiring"
+text = "The terminals of the set point and the two lines drive zero and switch off by themselves when process data stops, so a crash of the program leaves the valve to itself, as All off does."
+source = [
+  "D24",
+  "goal-02",
+  "bench: docs/target-setup.md, Fault and shutdown checks (step 1.8) and Fault checks with the analog and relay outputs (Goal 2 step 2.7)",
+]
+not_checked = "It is the terminals' own watchdog, and for the analog one a setting in the bus file, which the device file does not look at. The bench showed it for an EL2008, an EL2624, and an EL4002."
+
+[[assumption]]
+id = "THROTTLE-A15"
+about = "wiring"
+text = "`input_filter_ms` is longer than the time in which both limit switches may be on as they bounce, and shorter than any that matters. A long one hides `both_limits`, and the valve stays `open`, `closed`, or `controlling` meanwhile."
+source = ["D124", "goal-11"]
+not_checked = "Only that it is at least two cycles is checked: a device file with 60000 is taken."
+
+[[assumption]]
+id = "THROTTLE-A16"
+about = "process"
+text = "Leaving the valve to itself is right when the program starts, on All off, in every fault, and when the bus is lost, also for a valve that was held closed. There is no `hold`, and no interlock stops it. The valve stays so until it is commanded again, after a fault only once it is Reset."
+source = ["D124", "D24", "D68"]
+checked_by = [
+  "scenario: all_off",
+  "scenario: all_off_while_closed",
+  "scenario: bus_lost",
+  "scenario: bus_lost_while_closed",
+  "test: crates/vc-device/src/throttle_valve.rs::starts_idle_with_every_output_off",
+  "test: crates/vc-device/src/throttle_valve.rs::bus_loss_turns_every_output_off",
+  "test: crates/vc-rt/tests/throttle_valve.rs::all_off_turns_every_output_off_and_leaves_it_idle",
+  "test: crates/vc-rt/tests/throttle_valve.rs::a_lost_bus_faults_it_with_every_output_off",
+]
+
+[[assumption]]
+id = "THROTTLE-A17"
+about = "process"
+text = "A set point of zero means open, not no gas. The valve is then `controlling` once its open limit switch was reached, at any pressure, and what waits for that state goes on."
+source = ["D124"]
+checked_by = [
+  "scenario: zero",
+  "test: crates/vc-device/src/throttle_valve.rs::zero_opens_the_valve_and_controls_there_without_a_deviation",
+]
+
+[[assumption]]
+id = "THROTTLE-A18"
+about = "process"
+text = "A set point no larger than `min_tolerance` is accepted, and counts as reached with no gas and no pressure at all."
+source = ["D124"]
+checked_by = ["scenario: set_point_inside_the_tolerance"]
+
+[[assumption]]
+id = "THROTTLE-A19"
+about = "process"
+text = "A valve that is left to itself needs no inputs, so an invalid one is not a fault until the valve is commanded. In every other state it is one at once, also for a valve that is only held open or closed."
+source = ["D124", "goal-11"]
+checked_by = [
+  "scenario: invalid_input",
+  "scenario: commanded_with_an_invalid_input",
+  "test: crates/vc-device/src/throttle_valve.rs::invalid_inputs_fault_only_while_commanded",
+]
+
+[[does_not]]
+text = "It does not control the pressure itself, tune the valve's loop, or teach the valve its chamber."
+
+[[does_not]]
+text = "It cannot send the valve to a position: it opens it, closes it, or gives it a pressure."
+
+[[does_not]]
+text = "It does not use the serial interface of the MKS 153E, and has no input for an alarm of the valve: the faults are all VacuumCore's own, and Reset clears nothing in the valve."
+
+[[does_not]]
+text = "It does not notice an open or closed valve that leaves its limit switch, and does not compare the switches with the position."
+
+[[does_not]]
+text = "It does not keep the valve closed through All off, a fault, or a lost bus. Where that matters, use a valve that closes by itself, and an interlock on that one."
+
+[[does_not]]
+text = "An interlock of this device only blocks its commands. It cannot move the valve when its conditions are lost: there is no `on_lost`, since Open and Close both switch an output on."
+
+[[does_not]]
+text = "It does not ramp. The set point goes to its new value in one cycle; how fast the pressure follows is the valve's."
+
+[[does_not]]
+text = "It does not look at the gas flow or the pump, and does not know whether the pressure can be reached."
+
+[[does_not]]
+text = "It does not count cycles or warn of a valve that is getting slower. The tray shows the last travel and settling times."
+
+[[builder]]
+text = "Set the valve for an analog set point, pressure control, and 0 to 10 V outputs: on the MKS 153E dipswitches 7, 8, and 9 on."
+
+[[builder]]
+text = "Before anything is driven, find out from the manual and at the valve what drives the open and close lines, a contact to ground or a level, and what the valve does with 0 V and both lines released. That is where it goes on All off, in every fault, and when the bus is lost."
+
+[[builder]]
+text = "Scale set point and pressure in the bus file in one pressure unit, from 0 to the transducer's full scale, and give that number as `full_scale`. Scale the position in %, with 100 for open."
+
+[[builder]]
+text = "Set the set point's channel to drive zero when process data stops, as tools/bench/apc/bus.toml does."
+
+[[builder]]
+text = "Open and close the valve, and compare each limit switch and the position with the valve itself. Do it once from the middle of its travel: with the switches swapped, only that faults."
+
+[[builder]]
+text = "Take `travel_timeout_ms` from the slowest travel end to end and `settle_timeout_ms` from the slowest settling seen on the tool, with room, and `deviation_ms` from the longest dip that does no harm."
+
+[[builder]]
+text = "Give `min_tolerance` from what the transducer can tell apart, and keep it well below the smallest set point that is used: do not take `controlling` at or below it as a sign of gas."
+
+[[builder]]
+text = "Where the valve must not open, let the interlock name `apc.set_pressure` beside `apc.open`: a set point opens the valve as well, and zero does it with the same open line."
+
+[[builder]]
+text = "Where an interlock must know that the pressure is right, ask a gauge as well. `controlling` allows up to `deviation_ms` out of tolerance, and at a set point of zero any pressure."
+
+[[builder]]
+text = "At the bench, hold a limit switch off to see `travel_timeout`; hold a pressure and change the gas flow to see `deviation`; and pull the bus cable with the valve held closed, and see where it goes."

@@ -23,9 +23,11 @@ deviation_ms = 1000
 travel_timeout_ms = 1000
 
 # An interlock to try on the bench (Goal 6): uncomment it, and apc.open
-# is refused until di.ch8 is on. Play di.ch8 from the Maintenance tab
-# with relay.ch4. The tests uncomment it to check it loads.
+# and apc.set_pressure are refused until di.ch8 is on. Both are named
+# because a set point opens the valve too, and zero drives the same line.
+# Play di.ch8 from the Maintenance tab with relay.ch4. The tests uncomment
+# it to check it loads.
 # [[device.interlock]]
-# commands = ["apc.open"]
+# commands = ["apc.open", "apc.set_pressure"]
 # require = [{ signal = "di.ch8", on = true }]
 # reason = "di.ch8 must be on"

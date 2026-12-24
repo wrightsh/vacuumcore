@@ -535,11 +535,13 @@ fn reactions(runs: &Runs) -> String {
             })
             .collect()
     });
-    let names = runs.timelines.first().map_or(&[][..], |t| &t.outputs[..]);
     let rows: Vec<Vec<String>> = runs
         .reactions
         .iter()
         .map(|r| {
+            // The outputs depend on how the scenario's device is set up.
+            let shown = runs.timelines.iter().find(|t| t.name == r.scenario);
+            let names = shown.map_or(&[][..], |t| &t.outputs[..]);
             let mut row = vec![code(r.fault), r.on.clone()];
             row.extend(r.outputs.iter().map(|(_, before, after)| {
                 let each: Vec<String> = names
@@ -556,8 +558,14 @@ fn reactions(runs: &Runs) -> String {
     let mut head = vec!["Fault", "On"];
     head.extend(words.iter().map(String::as_str));
     head.push("Scenario");
+    let mut shown = runs.reactions.iter().flat_map(|r| &r.outputs);
+    let each = if shown.any(|(word, ..)| word.is_some()) {
+        ", run with each `on_fault`"
+    } else {
+        ""
+    };
     format!(
-        "\nWhat each leaves on the outputs, from the scenario named, run with each `on_fault`:\n\n{}",
+        "\nWhat each leaves on the outputs, from the scenario named{each}:\n\n{}",
         table(&head, &rows)
     )
 }
@@ -591,6 +599,7 @@ fn scenarios(runs: &Runs) -> String {
             .outputs
             .iter()
             .map(|o| format!("{} out", code(o)))
+            .chain(t.readings.iter().map(|r| format!("{} read", code(r))))
             .collect();
         let mut head = vec!["t (ms)", "Input", "Command", "State"];
         head.extend(outputs.iter().map(String::as_str));
@@ -606,6 +615,7 @@ fn scenarios(runs: &Runs) -> String {
                     code(r.state),
                 ];
                 row.extend(r.outputs.iter().cloned());
+                row.extend(r.readings.iter().cloned());
                 row.push(r.fault.map_or_else(String::new, code));
                 row
             })
@@ -811,6 +821,54 @@ mod tests {
         }
         assert!(!text.contains("\n\n\n"));
         assert!(text.ends_with('\n') && !text.ends_with("\n\n"));
+    }
+
+    /// A kind with no output has what it reads in its timelines instead.
+    #[test]
+    fn a_gauges_timelines_show_its_reading() {
+        let kind = DeviceKind::Gauge;
+        let file = include_str!("../../../docs/devices/gauge.scenarios.toml");
+        let runs = Runs::of(kind, &crate::parse_scenarios(kind, file).unwrap()).unwrap();
+        let text = scenarios(&runs);
+        for has in [
+            "| t (ms) | Input | Command | State | `pressure` read | Fault |\n",
+            "| 1000 | inputs invalid |  | `invalid` | none |  |\n",
+        ] {
+            assert!(text.contains(has), "{has}");
+        }
+    }
+
+    /// A kind with no `on_fault` has one column of outputs, and each row the
+    /// outputs of its own scenario's device.
+    #[test]
+    fn a_fault_without_on_fault_shows_every_output() {
+        let kind = DeviceKind::RfGenerator;
+        let device = "[device]\nmax_power = 1000\ntolerance_pct = 2\nmin_tolerance_w = 5\n\
+                      ramp_timeout_ms = 1000\ndeviation_ms = 1000\nreflected_limit_w = 100\n\
+                      reflected_ms = 500\n";
+        let scenario = |name: &str, device: &str, input: &str| {
+            format!(
+                "[[scenario]]\nname = \"{name}\"\ntitle = \"A\"\ndevice = {{ {device} }}\nsteps = [\
+                 {{ at_ms = 0, command = \"rf.on\" }}, {{ at_ms = 10, input = {{ {input} }} }}, \
+                 {{ until_ms = 20 }}]\n"
+            )
+        };
+        let selectable = "regulation = \"selectable\", regulation_load_level = \"off\"";
+        let file = [
+            device.to_owned(),
+            scenario("fixed", "", "valid = false"),
+            scenario("selectable", selectable, "bus_lost = true"),
+        ]
+        .concat();
+        let runs = Runs::of(kind, &crate::parse_scenarios(kind, &file).unwrap()).unwrap();
+        let text = reactions(&runs);
+        for has in [
+            "from the scenario named:\n",
+            "| `io_invalid` | inputs invalid | `rf_on` off, was on; `setpoint` 0, was 0 | `fixed` |\n",
+            "`setpoint` 0, was 0; `regulation_output` on, was on | `selectable` |\n",
+        ] {
+            assert!(text.contains(has), "{has}\n{text}");
+        }
     }
 
     /// Each fact has its line from the authored file beside it.

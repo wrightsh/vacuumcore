@@ -1,0 +1,226 @@
+# What the turbo pump is for, what its words mean, and what it takes to be
+# true (Goal 16, D169). `cargo xtask device-docs` builds
+# docs/devices/turbo_pump.md from this file, the code, and
+# turbo_pump.scenarios.toml.
+#
+# An assumption's id is kept for good: the id of one that is removed is
+# not used again. The two `approved` keys are written by `cargo xtask
+# device-docs --approve turbo_pump`, which the user runs, and never by
+# hand.
+
+format = 1
+approved = "2026-12-23"
+approved_digest = "aee67de99530f0e52f6fd7497c9f4a24e97474dc1116a30726f6f7decec0b6c6"
+
+summary = "A turbo pump run by its own controller: one digital output starts and stops it, one digital input says that it is at speed, and a second, which may be left out, that it is accelerating. VacuumCore switches the output, waits for the pump to come to speed, and faults when it does not get there or does not stay. Nothing says that the pump has stopped: that is counted from a rundown time."
+models = [
+  "A turbo pump with a controller that runs it for as long as a start contact is closed, and that has a 24 V output or a relay contact for at speed.",
+  "The same with a second contact for accelerating.",
+]
+
+[state.stopped]
+text = "The output is off, and `rundown_ms` is over since the pump was last switched off by Stop, All off, or Reset, or since the program started. The at-speed input is shown and not judged."
+
+[state.accelerating]
+text = "The output is on and the pump has not come to speed. It leaves when `at_speed_input` comes on with `accelerating_input` off, on Stop, on All off, or on a fault."
+
+[state.at_speed]
+text = "The output is on and the at-speed input came on. It leaves on Stop, All off, or a fault. The input may be off for up to `input_filter_ms` while this state still holds, also for an interlock that requires it."
+
+[state.decelerating]
+text = "The output is off and `rundown_ms` is not over. A program start begins here, as the pump may still turn from the last run. It ends on time whatever the inputs say. Start is taken here, and the pump accelerates again."
+
+[state.fault]
+text = "The pump did not come to speed, did not stay there, or its inputs cannot be believed. The output is as `on_fault` says. Only Reset is taken; All off, or an interlock with `on_lost` that is lost, switches the output off and leaves the fault."
+
+[fault.accel_timeout]
+text = "The pump did not come to speed within `accel_timeout_ms`: too much gas, a failed foreline, a controller that is off or in an error of its own, or a broken at-speed wire."
+
+[fault.speed_lost]
+text = "The at-speed input was off for `input_filter_ms` while the pump was at speed: a rush of gas, a controller that switched the pump off by itself, or a contact or wire that failed."
+
+[fault.input_conflict]
+text = "Both inputs were on for `input_filter_ms`, running or not: a contact that is stuck, or a short in the wiring. Time in between without valid inputs or without the bus counts towards it. Only a pump with an `accelerating_input` has it."
+
+[fault.io_invalid]
+text = "A terminal flagged one of its inputs as invalid while the pump was running or was told to start, or the bus was lost while it was running. It faults at once, with no filter. The EL1008, the one digital input terminal in the catalogue, flags nothing: with it this is always a lost bus."
+
+[key.output]
+text = "The digital output that runs the pump: on for as long as it is to run, off to stop it. It is a level, not a pulse."
+
+[key.at_speed_input]
+text = "The input that is on when the pump is at speed. It alone ends the acceleration. No key inverts it."
+
+[key.accelerating_input]
+text = "The input that is on while the pump accelerates. It is shown, and it is a fault when it is on together with the at-speed input; it need never come on. No key inverts it."
+
+[key.accel_timeout_ms]
+text = "How long the pump may take to come to speed, counted from Start. A Start in the rundown counts the whole time again; a second Start while it accelerates does not. At least two cycles."
+
+[key.rundown_ms]
+text = "How long after Stop, All off, Reset, or a program start the pump counts as stopped, with nothing to see that it is. It is the same from any speed, and a second Stop or All off does not start it again. At least two cycles."
+
+[key.on_fault]
+text = "What a fault does to the output: `off` stops the pump, `hold` leaves the output as it was before that cycle, so a pump that was running goes on, and one that was off stays off. A lost bus switches it off either way, and so does Reset."
+
+[key.input_filter_ms]
+text = "How long the at-speed input may be off at speed, or both inputs be on, before it is a fault; a fault comes when the time is reached. It does not delay an invalid input. Any value is taken, also 0 and one longer than the other times."
+
+[command."turbo.start"]
+text = "Switches the output on, also in the rundown. If the at-speed input is on already, the pump counts as at speed in the same cycle. While it is running, Start is taken and changes nothing."
+
+[command."turbo.stop"]
+text = "Switches the output off and starts the rundown. While the pump is stopped or in its rundown it is taken and changes nothing. It is refused in a fault, also when `hold` left the output on."
+
+[command."turbo.reset"]
+text = "Clears a fault, switches the output off, and counts the whole rundown from now, also when the output went off long before. It needs no valid input."
+
+[[assumption]]
+id = "TURBO-A1"
+about = "hardware"
+text = "The pump has a controller of its own, which runs it for as long as the output is on and stops it when the output is off. One that is started by a pulse, or that can be run from its own panel as well, may go on turning while the device counts it as stopped."
+source = ["goal-04"]
+not_checked = "Nothing reads that the pump turns once the output is off. The at-speed input is not judged in the rundown or at rest."
+
+[[assumption]]
+id = "TURBO-A2"
+about = "hardware"
+text = "The pump has come to rest when `rundown_ms` is over, from any speed. One that takes longer counts as `stopped` while it still turns, and an interlock or a behavior that waits for that state goes on."
+source = ["D46", "goal-04"]
+not_checked = "There is no input for a stopped pump. The rundown is a number in the device file, with nothing to compare it with."
+
+[[assumption]]
+id = "TURBO-A3"
+about = "process"
+text = "After a program start the pump may still turn from the last run, so it is `decelerating` for a whole `rundown_ms`, whatever its inputs say. One that was at rest all along is not `stopped` before that either, and what waits for `stopped` waits with it. Start is taken meanwhile."
+source = ["D174", "D46"]
+checked_by = [
+  "scenario: starts_while_spinning",
+  "test: crates/vc-device/src/turbo.rs::begins_with_a_whole_rundown_and_the_output_off",
+  "test: crates/vc-rt/tests/turbo.rs::after_a_program_start_stopped_is_not_met_before_the_rundown",
+]
+
+[[assumption]]
+id = "TURBO-A4"
+about = "wiring"
+text = "An at-speed input that is on means that the pump is at speed now. It need not have gone off first: with one that is stuck on, or still on soon after Stop, the pump counts as at speed in the cycle it is started, and an interlock that requires that state is met."
+source = ["D46", "goal-04"]
+not_checked = "Only an `accelerating_input` that comes on with it shows a stuck one, as `input_conflict`, and only when the pump next runs. Without that input nothing does."
+
+[[assumption]]
+id = "TURBO-A5"
+about = "wiring"
+text = "Each input is wired to its own key. The device file takes them swapped; the pump then counts as at speed while it accelerates, and faults with `speed_lost` when it comes to speed."
+source = ["goal-04"]
+checked_by = ["scenario: inputs_swapped"]
+
+[[assumption]]
+id = "TURBO-A6"
+about = "wiring"
+text = "An at-speed input that is off means that the pump is not at speed. A broken wire or a contact without its supply reads the same: a good pump then faults with `speed_lost` or `accel_timeout`, and with `on_fault = \"off\"` it is stopped."
+source = ["goal-04", "D46"]
+not_checked = "A digital input is on or off, and the one digital input terminal in the catalogue reports no broken wire."
+
+[[assumption]]
+id = "TURBO-A7"
+about = "hardware"
+text = "The pump is at speed when its controller says so. The contact may come on below full speed, and it does not say that the pump moves any gas."
+source = ["goal-04"]
+not_checked = "The speed is not read, only the contact. Whether the pump does its work shows only in a pressure."
+
+[[assumption]]
+id = "TURBO-A8"
+about = "wiring"
+text = "`input_filter_ms` is longer than the bounce of the contacts and the time in which both may be on as the pump comes to speed, and shorter than any loss of speed that matters. A long one hides both `speed_lost` and `input_conflict`, and the pump stays `at_speed` meanwhile."
+source = ["D46", "goal-04"]
+not_checked = "It is not compared with anything: a device file with 0 or with 60000 is taken."
+
+[[assumption]]
+id = "TURBO-A9"
+about = "hardware"
+text = "The pump may be started again at any speed, also in the middle of its rundown, and as often as it is told to."
+source = ["D46"]
+not_checked = "The device takes Start in every state but `fault`, and has no input that says the pump must first come to rest or cool."
+
+[[assumption]]
+id = "TURBO-A10"
+about = "process"
+text = "Switching the pump off is right on All off and whenever the bus is lost, also for a tool that chose `hold` and a pump held in a fault. No interlock stops it, and the pump stays off until it is started again, after a fault only once it is Reset."
+source = ["D24", "D46", "D66", "D68"]
+checked_by = [
+  "scenario: all_off",
+  "scenario: all_off_in_a_held_fault",
+  "scenario: bus_lost",
+  "scenario: held_fault_then_bus_lost",
+  "test: crates/vc-device/src/turbo.rs::bus_loss_switches_off_even_when_holding",
+  "test: crates/vc-rt/tests/turbo.rs::the_bench_turbo_interlock_blocks_start_and_never_stop",
+  "test: crates/vc-rt/tests/turbo.rs::all_off_stops_it_and_bus_loss_faults_it_with_the_output_off",
+]
+
+[[assumption]]
+id = "TURBO-A11"
+about = "process"
+text = "A pump that is not running needs no inputs. An invalid one is not a fault at rest or in the rundown, and the rundown ends on time without them."
+source = ["D46"]
+checked_by = [
+  "scenario: invalid_input",
+  "test: crates/vc-device/src/turbo.rs::invalid_inputs_fault_only_while_running",
+]
+
+[[assumption]]
+id = "TURBO-A12"
+about = "wiring"
+text = "The output's terminal switches off by itself when process data stops, so a crash of the program stops the pump."
+source = [
+  "D24",
+  "bench: docs/target-setup.md, Fault and shutdown checks (step 1.8) and Fault checks with the analog and relay outputs (Goal 2 step 2.7)",
+]
+not_checked = "It is the terminal's own watchdog, which the device file does not look at. The bench showed it for an EL2008 and an EL2624."
+
+[[does_not]]
+text = "It does not read or set a speed, a current, or a temperature, and it has no digital interface to the pump's controller."
+
+[[does_not]]
+text = "It has no input for an error of the pump's controller, and does not clear one. Such an error shows as `speed_lost` or `accel_timeout`, and Reset clears the fault in VacuumCore only."
+
+[[does_not]]
+text = "It has no input that says the pump has stopped."
+
+[[does_not]]
+text = "It does not drive a controller that needs a pulse, or one contact to start and another to stop."
+
+[[does_not]]
+text = "It does not invert an input: a contact that opens at speed cannot be used as it is."
+
+[[does_not]]
+text = "It does not look at the foreline, the chamber, or the cooling. What must be true before the pump starts, or while it runs, is an interlock's to say."
+
+[[does_not]]
+text = "It does not switch a vent valve or a brake of the pump."
+
+[[does_not]]
+text = "It does not start the pump again after a fault, All off, or a lost bus."
+
+[[does_not]]
+text = "It has no readings: its state and the time it took to come to speed cannot be put in a log shape or on the run screen as a value. The tray shows that time."
+
+[[does_not]]
+text = "It does not count hours or starts, or warn of a pump that takes longer and longer to come to speed."
+
+[[builder]]
+text = "Set the pump's controller to follow the start contact as a level, and not to be started from its own panel while VacuumCore runs the tool. The controller's own protection stays in charge of the pump."
+
+[[builder]]
+text = "Wire `accelerating_input` if the controller has such a contact: it is what shows an at-speed contact that is stuck on."
+
+[[builder]]
+text = "Take `rundown_ms` from the longest rundown seen on the tool, from full speed, with room: `stopped` rests on it alone. Take `accel_timeout_ms` from the slowest start, with room."
+
+[[builder]]
+text = "Set `on_fault` from what a stop does to the pump and the process. With `hold` the output stays on in a fault, and Stop is refused: Reset or All off switches it off. So does an interlock that is lost, but only one with `on_lost`."
+
+[[builder]]
+text = "Interlock `turbo.start` on the foreline pressure. An interlock without `on_lost` only blocks Start; with `on_lost = \"turbo.stop\"` it also stops a running pump when the foreline fails."
+
+[[builder]]
+text = "At the bench, start and stop it and compare each input with the controller's display; time the rundown from full speed; pull the at-speed wire at speed to see `speed_lost`; and pull the bus cable with the pump running."

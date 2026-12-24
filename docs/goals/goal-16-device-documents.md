@@ -1,6 +1,6 @@
 # Goal 16 — Device documents
 
-Status: current; steps 16.1 to 16.8 done, 16.9 next. Written 2026-12-21
+Status: current; steps 16.1 to 16.9 done, 16.10 next. Written 2026-12-21
 (D166 to D171) from the user's description of the goal and one round of
 options in conversation the same day. The table under "Settled so far"
 says which choices are the user's and which are proposals of this
@@ -507,10 +507,92 @@ check pass.
   is accepted with its switches swapped, with a wrong `normally`, and
   with any `input_filter_ms`. For later, in the roadmap: a seating time
   for valves.
-- [ ] **16.9 The other kinds:** two-position, gauge, turbo pump, RF
+- [x] **16.9 The other kinds:** two-position, gauge, turbo pump, RF
   generator, throttle valve, each with the skill.
   *Check:* for each, the user approves the assumptions; what was found
   is listed here.
+  *Result:* each kind by a new subagent with the skill alone, one
+  after another, the skill corrected between them.
+  **Two-position:** 21 scenarios, 12 assumptions, approved by the user
+  2026-12-23. Found, and changed on its own before the
+  assumptions were approved (D173): an output held on in a fault stayed
+  on when the device's own interlock was lost. Found, and not changed:
+  arrival needs no change of the input, so with one input, one that is
+  stuck on is never noticed, here and in the valve, whose assumptions do
+  not say so; one filter time runs on from one input fault to the other,
+  where Goal 3 gives each its own; Goal 3 says that the device starts at
+  rest if its rest input is on, and the code also needs the other off; a
+  device file is accepted with its inputs swapped and with any
+  `input_filter_ms`; and no tool in the repository has the kind.
+  **Gauge:** 10 scenarios, 9 assumptions, approved by the user 2026-12-23.
+  Its timelines show the pressure, as it has no output. Found, and not changed: a gauge
+  at 0 V, as a dead one may be, meets a condition with only a `below` and
+  does not trip it (`pressure_holds`, as Goal 6 has it), and the demo
+  tool's `g_chamber` is even `ok` there, so its gate valve opens (the user left
+  it for a later look at gauges, in ROADMAP.md); a run
+  file records the limit for a gauge out of range, with nothing to say so,
+  where the comment on `DeviceStatus::reading` says there is no value;
+  `unit` is not compared with the unit of the scale, nor `min`, `max`, and
+  `offset_v` with what the input can carry, so the demo's `g_baratron` can
+  never be `over_range`; a threshold in an interlock may lie outside the
+  gauge's range (found in 16.4), and one exactly at a limit is not met out
+  of range, where Goal 6 says that an `above` at `max` is; and D40 says
+  that a log gauge requires `unit`, which D42 made optional.
+  **Turbo pump:** 24 scenarios, 12 assumptions, approved by the user
+  2026-12-23. Found, and changed on its own before the assumptions were
+  approved (D174): with `on_fault = "hold"`, a Start in a cycle in which
+  an input was invalid switched the output on and faulted with it on,
+  where D172 says that a fault never does, and the MFC did the same with
+  its setpoint; and after a program start the pump was `stopped` at
+  once, also while it still turned, where the demo tool's `vent` waits
+  only for `stopped`. Found, and not changed: a pump that is not running
+  does not fault on a lost bus, nor does an idle MFC, where D70 says
+  that every device does; the output stays off. The filter of
+  `input_conflict` runs on through a lost bus. At speed needs no change
+  of the input. The device file takes swapped inputs, any
+  `input_filter_ms`, and times of two cycles. A fault comes at exactly
+  `input_filter_ms`, and for the valve and the two-position device only
+  after it.
+  **RF generator:** 30 scenarios, 19 assumptions, approved by the user
+  2026-12-23. Found, and changed on its own before the assumptions were
+  approved (D175): All off and a lost bus left the regulation output on,
+  where D24 has every output go to its safe value and stay there; and
+  the time of `reflected_high` started again when the ramp ended and at
+  each `rf.set_power`, so the fault could be put off, where Goal 4 says
+  "for longer than a set time". Found, and not changed: `rf.set_power`
+  cannot be interlocked, though with RF on it goes to the output; the
+  user kept it so, D175 corrects the reason in D66, and the document
+  advises `on_lost`. RF off and All off keep the power that was set, and
+  D47 can be read as saying that they zero it. A power below `min_power`
+  is raised without a word, also a recipe's. After a Reset, RF on is
+  taken for one filter time on a generator that is still too hot. With
+  RF off a lost bus is no fault, and the filter of `overtemp` runs on
+  through it, as for the turbo pump. The device file takes signals left
+  in volts with powers in watts, so that a small setpoint is full power
+  (by reading, an MFC does the same); swapped powers and status inputs;
+  `max_power` above the scale; limits and tolerances above `max_power`;
+  any `input_filter_ms`; a unit other than that of the signals; and a
+  setpoint terminal that holds its last value.
+  **Throttle valve:** 27 scenarios, 19 assumptions, approved by the user
+  2026-12-23. Found, and not changed: an `open` or `closed` valve that
+  leaves its limit switch, or goes to the other end, stays in that
+  state, and an interlock that requires it is met, where a valve has
+  `position_lost`; an interlock that names only `apc.open` does not stop
+  `apc.set_pressure` with zero, which drives the same line (the example
+  in tools/bench/apc now names both); All off, a fault, and a lost bus
+  release a valve that is held closed, as D124 decided, and where a real
+  MKS 153E then goes has not been seen. Swapped limit switches are a
+  fault only when the valve starts between its ends, and swapped
+  together with the two lines never. A new set point, also the same one,
+  starts the settle time-out again, and zero the travel time-out, so
+  that fault can be put off; the MFC and the RF generator do the same.
+  The position is compared with nothing, but an error of its channel is
+  a fault. While idle a lost bus is no fault. The device file takes
+  swapped switches and lines, `full_scale` above the scale,
+  `min_tolerance` above `full_scale`, a position in % closed, time-outs
+  of two cycles, and a set point terminal that holds its last value;
+  `input_filter_ms` must be two cycles here, and may be 0 for the other
+  kinds.
 - [ ] **16.10 Tool sheets.**
   *Check:* the user reads the demo tool's.
 - [ ] **16.11 CI and documents:** `--check` in `cargo xtask ci`;
