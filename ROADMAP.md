@@ -245,8 +245,8 @@ behavior trees; devices run state machines.
   D171).
   Plan: [docs/goals/goal-16-device-documents.md](docs/goals/goal-16-device-documents.md)
 
-- **Goal 17 — Serial instruments.** Current; steps 17.1 to 17.7 and
-  17.9 done (D176 to D182).
+- **Goal 17 — Serial instruments.** Current; steps 17.1 to 17.7,
+  17.9, and 17.10 done (D176 to D183).
   An instrument on an RS-485 line, polled by Modbus RTU in the cyclic task
   through an EL6021, with its registers as signals described by a catalogue
   file. A temperature controller kind, for an Omron E5CC, a contactor kind, and a temperature

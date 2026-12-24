@@ -15,14 +15,14 @@ device. The interlocks here are software. They protect the equipment and the
 process. They are not a safety function: protecting people belongs in
 hardwired interlocks and safety relays.
 
-## Devices
+## Heater (`heater`)
 
 | Device | Kind | Interlocks |
 | --- | --- | --- |
-| [`k_heater`](#k_heater) | [Contactor](../devices/contactor.md) |  |
-| [`tc_heater`](#tc_heater) | [Temperature controller](../devices/temperature_controller.md) | 1 |
+| [`heater.k_heater`](#heaterk_heater) | [Contactor](../devices/contactor.md) | 1 |
+| [`heater.tc_heater`](#heatertc_heater) | [Temperature controller](../devices/temperature_controller.md) | 1 |
 
-### `k_heater`
+### `heater.k_heater`
 
 [Contactor](../devices/contactor.md).
 
@@ -37,11 +37,23 @@ hardwired interlocks and safety relays.
 | `input_filter_ms` | 50 (default) |
 | `on_fault` | `"off"` (default) |
 
+Its interlocks. All that one requires must hold, or it blocks.
+
+|  | Blocks | Requires | Reason shown | When lost | Can be overridden |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `contactor.on` | [`heater.tc_heater`](#heatertc_heater) is below 160 °C | heater temperature known and below 160 °C | sends `contactor.off` | no |
+
 Named by the interlocks of:
 
-- [`tc_heater`](#tc_heater), interlock 1: [`k_heater`](#k_heater) is `on`
+- [`heater.tc_heater`](#heatertc_heater), interlock 1: [`heater.k_heater`](#heaterk_heater) is `on`
 
-### `tc_heater`
+In the behaviors:
+
+| Behavior | Commands | Waits for or checks | Records |
+| --- | --- | --- | --- |
+| Heat, soak, and cool down (`heater.heat`) | `contactor.on` until `on`; `contactor.off` until `off`; on abort: `contactor.off` until `off` |  |  |
+
+### `heater.tc_heater`
 
 [Temperature controller](../devices/temperature_controller.md).
 
@@ -65,9 +77,20 @@ Named by the interlocks of:
 | `on_fault` | `"off"` (default) |
 
 `temp.set` takes 20 to 150 °C.
+A `temperature_above` or `temperature_below` from a recipe or a setting takes 20 to 150 °C.
 
 Its interlocks. All that one requires must hold, or it blocks.
 
 |  | Blocks | Requires | Reason shown | When lost | Can be overridden |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `temp.set` | [`k_heater`](#k_heater) is `on` | the heater's contactor must be on | sends `temp.off` | yes |
+| 1 | `temp.set` | [`heater.k_heater`](#heaterk_heater) is `on` | the heater's contactor must be on | sends `temp.off` | yes |
+
+Named by the interlocks of:
+
+- [`heater.k_heater`](#heaterk_heater), interlock 1: [`heater.tc_heater`](#heatertc_heater) is below 160 °C
+
+In the behaviors:
+
+| Behavior | Commands | Waits for or checks | Records |
+| --- | --- | --- | --- |
+| Heat, soak, and cool down (`heater.heat`) | `temp.set` setting `heat_temperature` until `at_temperature`; `temp.off` until `off`; on abort: `temp.off` until `off` | below setting `cool_below` |  |

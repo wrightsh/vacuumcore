@@ -339,7 +339,7 @@ fn a_parameter_with_no_recipe_sends_nothing_and_holds_nothing() {
             false,
         ),
         behavior(
-            check(Condition::Pressure {
+            check(Condition::Threshold {
                 device: DeviceId(0),
                 above: None,
                 below: Some(Value::Param(ParamId(0))),

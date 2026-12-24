@@ -380,10 +380,20 @@ fn states(f: &Facts, runs: Option<&Runs>, authored: Option<&Authored>) -> String
         .iter()
         .map(|s| (s.name, vec![code(s.name), yes_no(s.settled)]))
         .collect();
-    let about = if is_compared(f) {
-        "None is settled: an interlock's condition or a behavior compares its reading instead."
-    } else {
-        "An interlock's condition or a behavior can require a settled state, and no other."
+    let some_settled = f.states.iter().any(|s| s.settled);
+    let about = match (some_settled, threshold_words(f)) {
+        (false, Some(_)) => {
+            "None is settled: an interlock's condition or a behavior compares its reading instead."
+                .to_owned()
+        }
+        (true, Some(words)) => format!(
+            "An interlock's condition or a behavior can require a settled state, or compare its \
+             reading\n({words})."
+        ),
+        (_, None) => {
+            "An interlock's condition or a behavior can require a settled state, and no other."
+                .to_owned()
+        }
     };
     format!(
         "## States\n\n{about}\n\n{}{}",
@@ -664,9 +674,11 @@ fn settled(f: &Facts) -> String {
     codes(f.states.iter().filter(|s| s.settled).map(|s| s.name))
 }
 
-/// A condition compares its reading, and does not require a state.
-fn is_compared(f: &Facts) -> bool {
-    f.value_places.iter().any(|p| p.command.is_none())
+/// The words of a condition that compares its reading, for a kind that has
+/// one.
+fn threshold_words(f: &Facts) -> Option<String> {
+    let (below, above) = f.kind.threshold_keys()?;
+    Some(format!("`{above}` or `{below}`"))
 }
 
 fn interlocks(f: &Facts) -> String {
@@ -689,11 +701,13 @@ fn interlocks(f: &Facts) -> String {
             table(&["Command", "Can be blocked"], &rows)
         ));
     }
-    let requires = if is_compared(f) {
-        "its reading `above` or `below` a value, in its unit".to_owned()
-    } else {
-        format!("the states {}", settled(f))
-    };
+    let states = Some(settled(f)).filter(|s| !s.is_empty());
+    let requires = [
+        states.map(|s| format!("the states {s}")),
+        threshold_words(f).map(|words| format!("its reading {words} a value, in its unit")),
+    ];
+    let requires = requires.into_iter().flatten().collect::<Vec<_>>();
+    let requires = requires.join("; or ");
     out.push_str(&format!(
         "\nWhat an interlock of another device can require of this one: {requires}.\n"
     ));
@@ -738,7 +752,15 @@ fn behaviors(f: &Facts) -> String {
     for place in &f.value_places {
         let what = match place.command {
             Some(id) => format!("the value of {}", code(id)),
-            None => "an `above` or `below` it is compared with".to_owned(),
+            None => {
+                let words = threshold_words(f).unwrap_or_default();
+                let article = if f.kind == vc_api::DeviceKind::Gauge {
+                    "an"
+                } else {
+                    "a"
+                };
+                format!("{article} {words} it is compared with")
+            }
         };
         out.push_str(&format!(
             "- A recipe parameter or a system setting can be {what}: {}, in the device's unit.\n",

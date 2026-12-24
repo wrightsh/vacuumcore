@@ -35,7 +35,6 @@ use vc_api::behavior::{
     MAX_BEHAVIORS, MAX_EVENTS_PER_CYCLE, Mode, NodeCommand, OwnerStatus, ParamId, RecipeKey,
     RecipeTable, RunStatus, SettingId, SettingsTable, StateId, Time, Tree, Value,
 };
-use vc_api::interlock::pressure_holds;
 use vc_api::process_data::{FLAG_ON_HOLD, NO_STEP, Row, with_window};
 use vc_api::{DeviceCommand, DeviceId, DeviceStatus, RejectReason, SignalId};
 use vc_bt::{Caught, Kind, LeafTick, Leaves, NodeId, NodeStatus, RetryRefused, Run, Status};
@@ -1213,7 +1212,7 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                 .devices
                 .status(device)
                 .is_some_and(|status| state.holds(&status)),
-            Condition::Pressure {
+            Condition::Threshold {
                 device,
                 above,
                 below,
@@ -1225,12 +1224,9 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                 if above == Some(None) || below == Some(None) {
                     return false;
                 }
-                match self.devices.status(device) {
-                    Some(DeviceStatus::Gauge(gauge)) => {
-                        pressure_holds(&gauge, above.flatten(), below.flatten())
-                    }
-                    _ => false,
-                }
+                self.devices
+                    .status(device)
+                    .is_some_and(|s| s.within(above.flatten(), below.flatten()))
             }
             Condition::Signal { signal, on } => self.devices.input(signal) == Some(on),
             Condition::Param { param, is } => self.param(param) == Some(f32::from(is)),

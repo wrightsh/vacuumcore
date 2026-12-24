@@ -76,7 +76,8 @@ impl Trip {
 pub enum ValuePlace {
     /// The value of a command that takes one (any value of its variant).
     Command(DeviceCommand),
-    /// A gauge threshold, `below` or `above`, in the gauge's unit.
+    /// A threshold on what the device measures, in its unit: one of
+    /// [`DeviceKind::threshold_keys`].
     Threshold,
 }
 
@@ -221,7 +222,36 @@ pub fn pressure_holds(status: &GaugeStatus, above: Option<f32>, below: Option<f3
     below_ok && above_ok
 }
 
+impl DeviceStatus {
+    /// What the device measures is valid, above `above`, and below `below`
+    /// (either may be left out), for a kind with
+    /// [`threshold_keys`](DeviceKind::threshold_keys). False for any other.
+    pub fn within(&self, above: Option<f32>, below: Option<f32>) -> bool {
+        match self {
+            DeviceStatus::Gauge(s) => pressure_holds(s, above, below),
+            // None while the controller does not answer or its sensor is
+            // open (Goal 17, D180).
+            DeviceStatus::TemperatureController(s) => s
+                .temperature
+                .is_some_and(|t| below.is_none_or(|b| t < b) && above.is_none_or(|a| t > a)),
+            _ => false,
+        }
+    }
+}
+
 impl DeviceKind {
+    /// The words of a condition on what a device of this kind measures, for
+    /// below and for above. `None` for a kind with no such condition. A
+    /// temperature has words of its own, so that no file can take it for a
+    /// pressure.
+    pub fn threshold_keys(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            DeviceKind::Gauge => Some(("below", "above")),
+            DeviceKind::TemperatureController => Some(("temperature_below", "temperature_above")),
+            _ => None,
+        }
+    }
+
     /// An interlock can block `command` (any value of its variant) on a
     /// device of this kind. A command that moves the device away from its
     /// safe state can be interlocked; one that moves it towards it, and
@@ -331,7 +361,10 @@ impl DeviceKind {
             DeviceKind::Mfc => &[ValuePlace::Command(C::SetFlow(0.0))],
             DeviceKind::RfGenerator => &[ValuePlace::Command(C::SetPower(0.0))],
             DeviceKind::ThrottleValve => &[ValuePlace::Command(C::SetPressure(0.0))],
-            DeviceKind::TemperatureController => &[ValuePlace::Command(C::SetTemperature(0.0))],
+            DeviceKind::TemperatureController => &[
+                ValuePlace::Command(C::SetTemperature(0.0)),
+                ValuePlace::Threshold,
+            ],
             DeviceKind::Gauge => &[ValuePlace::Threshold],
             DeviceKind::Valve
             | DeviceKind::TwoPosition
@@ -392,7 +425,7 @@ mod tests {
     }
 
     /// Every command that takes a value is a place a recipe can fill,
-    /// and only gauges have thresholds (Goal 9, D96). A new kind with a
+    /// and a kind with threshold words has thresholds (Goal 9, D96). A new kind with a
     /// value command must list it.
     #[test]
     fn every_value_command_is_a_value_place() {
@@ -408,7 +441,7 @@ mod tests {
             }
             assert_eq!(
                 places.contains(&ValuePlace::Threshold),
-                kind == DeviceKind::Gauge,
+                kind.threshold_keys().is_some(),
                 "{kind:?}"
             );
         }
@@ -595,6 +628,26 @@ mod tests {
                 assert!(at_rest.contains(held[0]), "{kind:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_temperature_holds_only_when_it_is_known() {
+        let DeviceStatus::TemperatureController(off) =
+            DeviceStatus::initial(DeviceKind::TemperatureController)
+        else {
+            unreachable!()
+        };
+        let at = |temperature| {
+            DeviceStatus::TemperatureController(vc_device::TemperatureStatus { temperature, ..off })
+        };
+        let warm = at(Some(60.0));
+        assert!(warm.within(None, Some(60.1)) && !warm.within(None, Some(60.0)));
+        assert!(warm.within(Some(59.9), None) && !warm.within(Some(60.0), None));
+        assert!(warm.within(Some(50.0), Some(70.0)));
+        assert!(!at(None).within(None, Some(1e9)) && !at(None).within(Some(-1e9), None));
+        // Below zero is a temperature too.
+        assert!(at(Some(-20.0)).within(None, Some(-10.0)));
+        assert!(!DeviceStatus::initial(DeviceKind::Mfc).within(None, Some(1e9)));
     }
 
     #[test]

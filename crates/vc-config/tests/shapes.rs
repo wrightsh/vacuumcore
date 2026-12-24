@@ -219,7 +219,7 @@ fn the_designs_process_loads_with_its_shape_and_ranges() {
     let node = |title: &str| NodeId(b.titles.iter().position(|t| t == title).expect(title) as u16);
     assert_eq!(
         b.tree.conditions(node("Wait for base pressure")),
-        [Condition::Pressure {
+        [Condition::Threshold {
             device: device(&devices, "chamber.g_chamber"),
             above: None,
             below: Some(Value::Param(id("base_pressure"))),

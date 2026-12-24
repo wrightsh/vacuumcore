@@ -57,6 +57,7 @@ From [tools/bench/heater/devices.toml](../../tools/bench/heater/devices.toml):
 ```toml
 [[device]]
 name = "tc_heater"
+system = "heater"
 type = "temperature_controller"
 setpoint = "e5cc.sp"
 temperature = "e5cc.pv"
@@ -73,14 +74,15 @@ deviation_ms = 30000
 
 ## States
 
-An interlock's condition or a behavior can require a settled state, and no other.
+An interlock's condition or a behavior can require a settled state, or compare its reading
+(`temperature_above` or `temperature_below`).
 
 | State | Settled | Meaning |
 | --- | --- | --- |
-| `off` | yes | The controller is told to stop. It does not mean cool: the temperature is shown and not watched, and an interlock or a behavior that needs a cool part must ask for something else. It starts here, and Off, Reset, and All off lead here. Only the alarm is watched. |
+| `off` | yes | The controller is told to stop. It does not mean cool: the temperature is shown and not watched, and an interlock or a behavior that needs a cool part must ask for `temperature_below`. It starts here, and Off, Reset, and All off lead here. Only the alarm is watched. |
 | `settling` | no | A set point was given and the controller is told to run. The temperature has not yet stayed within `tolerance` for `settle_ms`. It leaves when it has, on Off or All off, or on a fault. |
 | `at_temperature` | yes | The temperature settled on the set point. It may be out of tolerance for up to `deviation_ms` while this state still holds, also for an interlock that requires it. |
-| `fault` | no | The temperature did not settle or stay, cannot be read, or the alarm came on. With `on_fault` `off` the controller is told to stop; with `hold` it runs on at the set point it had, but for the alarm, which always stops it. Only Reset is taken; All off stops the controller and leaves the fault. |
+| `fault` | no | The temperature did not settle or stay, cannot be read, or the alarm came on. With `on_fault` `off` the controller is told to stop; with `hold` it runs on at the set point it had, but for the alarm, which always stops it. Only Reset is taken; All off, or an interlock with `on_lost` that is lost, stops the controller and leaves the fault. |
 
 ```mermaid
 stateDiagram-v2
@@ -183,7 +185,7 @@ What an interlock of this device can block:
 | `temp.off` | no |
 | `temp.reset` | no |
 
-What an interlock of another device can require of this one: the states `off`, `at_temperature`.
+What an interlock of another device can require of this one: the states `off`, `at_temperature`; or its reading `temperature_above` or `temperature_below` a value, in its unit.
 
 What an interlock of this device can send when its conditions are lost (`on_lost`).
 The device file refuses one that would switch an output on. A device in `fault` takes no
@@ -197,6 +199,7 @@ command; an output its fault left on is switched off instead.
 
 - A `command` node can wait (`until`) for `off`, `at_temperature`.
 - A recipe parameter or a system setting can be the value of `temp.set`: `min` to `max`, in the device's unit.
+- A recipe parameter or a system setting can be a `temperature_above` or `temperature_below` it is compared with: `min` to `max`, in the device's unit.
 - A `command` node fails when the device is in `fault`.
 - Retry sends `temp.reset` to the device if it is in `fault`.
 - In `on_abort` and `on_hold`, a `command` node passes over the device while it is
@@ -464,7 +467,7 @@ About the process:
 ## For the tool builder
 
 - Put the heater's power through a contactor on a digital output of a terminal with a watchdog, and make it a `contactor` device. Protect the heater with a thermal cut-out.
-- Tie the two with an interlock on `temp.set` that requires the contactor `on`, with `on_lost = "temp.off"`, as tools/bench/heater/devices.toml does.
+- Tie the two with an interlock on `temp.set` that requires the contactor `on`, with `on_lost = "temp.off"`, as tools/bench/heater/devices.toml does. Tie the contactor to the temperature with one on `contactor.on` that requires a `temperature_below`, with `on_lost = "contactor.off"`: a temperature that is too high, or not known, then cuts the power, also with `on_fault` `hold`.
 - Set the input type on the instrument, and give the same decimal places in the bus file. Compare the temperature on the screen with the instrument's own display before the heater has power.
 - Take `settle_timeout_ms` from the longest heating and the longest cooling down the process asks for, with room, and `deviation_ms` from the longest disturbance that does no harm.
 - With the heater on, open the contactor and see the controller go off; pull the serial line and see the fault.

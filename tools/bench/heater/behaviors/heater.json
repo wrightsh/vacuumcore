@@ -1,0 +1,65 @@
+{
+  "states": ["cold", "heating", "hot", "cooling", "stopped"],
+  "settings": [
+    { "name": "heat_temperature", "title": "Heat to", "type": "float", "unit": "°C",
+      "min": 20, "max": 150, "default": 80 },
+    { "name": "soak_time", "title": "Soak time", "type": "time",
+      "min": 1, "max": 3600, "default": 10 },
+    { "name": "cool_below", "title": "Cold below", "type": "float", "unit": "°C",
+      "min": 25, "max": 100, "default": 40 }
+  ],
+  "behaviors": [
+    {
+      "name": "heat",
+      "title": "Heat, soak, and cool down",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "heating" },
+          { "kind": "command", "title": "Contactor on",
+            "commands": [
+              { "device": "k_heater", "command": "contactor.on", "until": "on" }
+            ],
+            "timeout_ms": 2000 },
+          { "kind": "command", "title": "Heat",
+            "commands": [
+              { "device": "tc_heater", "command": "temp.set",
+                "value": { "setting": "heat_temperature" }, "until": "at_temperature" }
+            ],
+            "timeout_ms": 1800000 },
+          { "kind": "set_state", "state": "hot" },
+          { "kind": "wait", "title": "Soak", "ms": { "setting": "soak_time" } },
+          { "kind": "set_state", "state": "cooling" },
+          { "kind": "command", "title": "Controller off",
+            "commands": [
+              { "device": "tc_heater", "command": "temp.off", "until": "off" }
+            ],
+            "timeout_ms": 2000 },
+          { "kind": "command", "title": "Contactor off",
+            "commands": [
+              { "device": "k_heater", "command": "contactor.off", "until": "off" }
+            ],
+            "timeout_ms": 2000 },
+          { "kind": "wait_until", "title": "Cool down",
+            "conditions": [
+              { "device": "tc_heater", "temperature_below": { "setting": "cool_below" } }
+            ],
+            "timeout_ms": 3600000 },
+          { "kind": "set_state", "state": "cold" }
+        ]
+      },
+      "on_abort": {
+        "kind": "sequence", "title": "Heat off",
+        "children": [
+          { "kind": "command", "title": "Controller and contactor off",
+            "commands": [
+              { "device": "tc_heater", "command": "temp.off", "until": "off" },
+              { "device": "k_heater", "command": "contactor.off", "until": "off" }
+            ],
+            "timeout_ms": 2000 },
+          { "kind": "set_state", "state": "stopped" }
+        ]
+      }
+    }
+  ]
+}

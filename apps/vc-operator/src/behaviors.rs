@@ -13,9 +13,8 @@ use vc_api::behavior::{
     OwnerDescription, OwnerStatus, ParamDescription, ParamId, RunStatus, SettingId, Time, Tree,
     Value,
 };
-use vc_api::interlock::pressure_holds;
 use vc_api::registry::{BEHAVIOR_DELETE, BEHAVIOR_SAVE};
-use vc_api::{Command, DeviceStatus, IoDescription, Snapshot};
+use vc_api::{Command, IoDescription, Snapshot};
 use vc_bt::{Kind, NodeId, NodeStatus};
 use vc_config::{BehaviorDef, FileDef};
 use vc_device::BusTime;
@@ -2165,7 +2164,7 @@ fn condition_text(description: &IoDescription, names: &Names<'_>, condition: &Co
                 state.name()
             )
         }
-        Condition::Pressure {
+        Condition::Threshold {
             device: d,
             above,
             below,
@@ -2222,7 +2221,7 @@ fn condition_holds(
             .devices
             .get(device.index())
             .is_some_and(|s| state.holds(s)),
-        Condition::Pressure {
+        Condition::Threshold {
             device,
             above,
             below,
@@ -2235,10 +2234,10 @@ fn condition_holds(
             ) else {
                 return false;
             };
-            match snapshot.devices.get(device.index()) {
-                Some(DeviceStatus::Gauge(g)) => pressure_holds(g, above, below),
-                _ => false,
-            }
+            snapshot
+                .devices
+                .get(device.index())
+                .is_some_and(|s| s.within(above, below))
         }
         Condition::Param { .. } => false,
         Condition::Signal { signal, on } => {

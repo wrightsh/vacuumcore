@@ -4,20 +4,38 @@
 # the controller is an instrument on a serial line, which is told to stop
 # late or not at all.
 #
+# Its behavior, behaviors/heater.json, heats, soaks, and cools down.
+#
 # The interlocks and faults here are equipment protection, not a safety
 # function. Protection against over-temperature is hardware: a thermal
 # cut-out on the heater, outside VacuumCore.
 
+[[system]]
+name = "heater"
+title = "Heater"
+
 [[device]]
 name = "k_heater"
+system = "heater"
 type = "contactor"
 output = "do.ch6"
 # No auxiliary contact on the bench: it counts as switched after this time,
 # and one that is welded or does not close is not seen.
 switch_ms = 100
 
+# Heat only with a valid temperature below a limit, above the highest set
+# point. An E5CC that does not answer has no valid temperature, so a cut
+# line opens the contactor.
+[[device.interlock]]
+commands = ["contactor.on"]
+require = [{ device = "tc_heater", temperature_below = 160.0 }]
+reason = "heater temperature known and below 160 °C"
+on_lost = "contactor.off"
+override = false # nobody can bypass it, at any level (D183)
+
 [[device]]
 name = "tc_heater"
+system = "heater"
 type = "temperature_controller"
 setpoint = "e5cc.sp"
 temperature = "e5cc.pv"

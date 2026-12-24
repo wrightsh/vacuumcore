@@ -38,6 +38,50 @@ pub struct ResolvedInterlock {
     pub on_lost_delay_ms: u32,
 }
 
+impl RawCondition {
+    /// Every threshold key, and what the file gave it.
+    fn thresholds(&self) -> [(&'static str, Option<f32>); 4] {
+        [
+            ("below", self.below),
+            ("above", self.above),
+            ("temperature_below", self.temperature_below),
+            ("temperature_above", self.temperature_above),
+        ]
+    }
+}
+
+/// Why the threshold key `key` does not go with the device `name`; `None`
+/// when it does.
+pub(crate) fn wrong_threshold(kind: DeviceKind, name: &str, key: &str) -> Option<String> {
+    let own = kind.threshold_keys();
+    if own.is_some_and(|(below, above)| key == below || key == above) {
+        return None;
+    }
+    Some(match own {
+        Some((below, above)) if kind.condition_states().is_empty() => {
+            format!("`{name}` is a gauge; use `{below}` or `{above}`")
+        }
+        Some((below, above)) => {
+            format!("`{name}` is not a gauge; use `{below}`, `{above}`, or a `state`")
+        }
+        None if key.starts_with("temperature") => {
+            format!("`{name}` has no temperature; name a `state`")
+        }
+        None => format!("`{name}` is not a gauge; name a `state`"),
+    })
+}
+
+/// Why a condition on the device `name` cannot have a `state` as well as,
+/// or in place of, a threshold.
+pub(crate) fn state_and_threshold(kind: DeviceKind, name: &str) -> String {
+    match kind.threshold_keys() {
+        Some((below, above)) if kind.condition_states().is_empty() => {
+            format!("`{name}` is a gauge; use `{below}` or `{above}`")
+        }
+        _ => "a condition has a `state` or a threshold; give two conditions for both".into(),
+    }
+}
+
 impl ResolvedInterlock {
     /// It blocks `command`, whatever its value.
     pub fn blocks(&self, command: DeviceCommand) -> bool {
@@ -58,10 +102,11 @@ pub enum Condition {
         device: usize,
         state: ConditionState,
     },
-    /// The gauge has a valid reading above `above` and below `below`, in
-    /// its own unit. At least one is given, and `above < below` when both
-    /// are.
-    Pressure {
+    /// What the gauge or the temperature controller measures is valid,
+    /// above `above` and below `below`, in its own unit
+    /// ([`vc_api::DeviceStatus::within`]). At least one is given, and
+    /// `above < below` when both are.
+    Threshold {
         device: usize,
         above: Option<f32>,
         below: Option<f32>,
@@ -89,6 +134,8 @@ struct RawCondition {
     state: Option<String>,
     below: Option<f32>,
     above: Option<f32>,
+    temperature_below: Option<f32>,
+    temperature_above: Option<f32>,
     signal: Option<String>,
     on: Option<bool>,
 }
@@ -362,14 +409,10 @@ fn condition(
             "missing; a condition names a `device` or a `signal`".into(),
         )),
         (None, Some(name)) => {
-            for (k, given) in [
-                ("state", raw.state.is_some()),
-                ("below", raw.below.is_some()),
-                ("above", raw.above.is_some()),
-            ] {
-                if given {
-                    return Err(key(k, "does not apply to a signal; use `on`".into()));
-                }
+            let given = raw.thresholds().into_iter().find(|(_, v)| v.is_some());
+            let given = given.map(|(k, _)| k);
+            if let Some(k) = raw.state.as_ref().map(|_| "state").or(given) {
+                return Err(key(k, "does not apply to a signal; use `on`".into()));
             }
             let signal = bus
                 .signal(name)
@@ -396,46 +439,49 @@ fn condition(
             }
             let target = &devices[device];
             let target_kind = kind_of(&target.spec);
-            let pressure = raw.below.is_some() || raw.above.is_some();
-            if target_kind == DeviceKind::Gauge {
-                if raw.state.is_some() {
+            let mut given = raw.thresholds().into_iter().filter(|(_, v)| v.is_some());
+            if let Some(problem) =
+                given.find_map(|(k, _)| Some(key(k, wrong_threshold(target_kind, name, k)?)))
+            {
+                return Err(problem);
+            }
+            if let Some((below_key, above_key)) = target_kind.threshold_keys() {
+                let of = |k: &str| {
+                    let mut all = raw.thresholds().into_iter();
+                    all.find(|(name, _)| *name == k).and_then(|(_, v)| v)
+                };
+                let (below, above) = (of(below_key), of(above_key));
+                let gauge = target_kind.condition_states().is_empty();
+                let some = below.is_some() || above.is_some();
+                if raw.state.is_some() && (gauge || some) {
+                    return Err(key("state", state_and_threshold(target_kind, name)));
+                }
+                if gauge && !some {
                     return Err(key(
-                        "state",
-                        format!("`{name}` is a gauge; use `below` or `above`"),
+                        below_key,
+                        format!("missing; give `{below_key}`, `{above_key}`, or both for `{name}`"),
                     ));
                 }
-                if !pressure {
-                    return Err(key(
-                        "below",
-                        format!("missing; give `below`, `above`, or both for `{name}`"),
-                    ));
-                }
-                for (k, v) in [("below", raw.below), ("above", raw.above)] {
+                for (k, v) in [(below_key, below), (above_key, above)] {
                     if v.is_some_and(|v| !v.is_finite()) {
                         return Err(key(k, "must be a finite number".into()));
                     }
                 }
-                if let (Some(above), Some(below)) = (raw.above, raw.below)
-                    && above >= below
+                if let (Some(a), Some(b)) = (above, below)
+                    && a >= b
                 {
                     return Err(key(
-                        "above",
-                        format!("{above} must be below `below` ({below})"),
+                        above_key,
+                        format!("{a} must be below `{below_key}` ({b})"),
                     ));
                 }
-                return Ok(Condition::Pressure {
-                    device,
-                    above: raw.above,
-                    below: raw.below,
-                });
-            }
-            if pressure {
-                let k = if raw.below.is_some() {
-                    "below"
-                } else {
-                    "above"
-                };
-                return Err(key(k, format!("`{name}` is not a gauge; name a `state`")));
+                if some {
+                    return Ok(Condition::Threshold {
+                        device,
+                        above,
+                        below,
+                    });
+                }
             }
             let state_name = raw
                 .state
@@ -496,15 +542,12 @@ fn made_reason(devices: &[ResolvedDevice], bus: &ResolvedBus, require: &[Conditi
             Condition::State { device, state } => {
                 format!("{} {}", devices[*device].full_name(), state.name())
             }
-            Condition::Pressure {
+            Condition::Threshold {
                 device,
                 above,
                 below,
             } => {
-                let unit = match &devices[*device].spec {
-                    DeviceSpec::Gauge { unit, .. } => unit.name(),
-                    _ => "",
-                };
+                let unit = devices[*device].unit().unwrap_or_default();
                 let name = devices[*device].full_name();
                 match (above, below) {
                     (Some(a), Some(b)) => format!("{name} between {a} and {b} {unit}"),

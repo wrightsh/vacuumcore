@@ -2589,14 +2589,14 @@ mod tests {
             settle_within(&mut h, Duration::from_secs(20), |a| {
                 heater(a).is_some_and(|s| s.temperature.is_some())
             });
-            h.get_by_label("tc_heater Off (interlocked)").click();
+            h.get_by_label("heater.tc_heater Off (interlocked)").click();
             steps(&mut h, 2);
             h.get_by_label("Temperature controller");
             let set = "Set temperature";
             assert!(button(&h, set).accesskit_node().is_disabled());
 
             // The contactor, On and Off from its own tray (D182).
-            h.get_by_label("k_heater Off").click();
+            h.get_by_label("heater.k_heater Off").click();
             steps(&mut h, 2);
             h.get_by_label("Contactor");
             button(&h, "On").click();
@@ -2604,8 +2604,8 @@ mod tests {
                 matches!(a.snapshot.devices[0], DeviceStatus::Contactor(s)
                     if s.state == vc_device::ContactorState::On)
             });
-            h.get_by_label("k_heater On");
-            h.get_by_label("tc_heater Off").click();
+            h.get_by_label("heater.k_heater On");
+            h.get_by_label("heater.tc_heater Off").click();
             steps(&mut h, 2);
             h.get_by_role_and_label(egui::Role::SpinButton, "Setpoint")
                 .focus();
@@ -2617,7 +2617,7 @@ mod tests {
             settle(&mut h, |a| {
                 heater(a).is_some_and(|s| s.setpoint == Some(80.0) && s.state == S::Settling)
             });
-            h.get_by_label("tc_heater Settling");
+            h.get_by_label("heater.tc_heater Settling");
             h.get_by_label_contains("/ 80.0 °C");
             button(&h, "Off").click();
             settle(&mut h, |a| heater(a).is_some_and(|s| s.state == S::Off));

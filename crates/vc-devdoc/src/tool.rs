@@ -303,7 +303,15 @@ fn ranges(d: &ResolvedDevice) -> String {
         };
         let what = match place {
             ValuePlace::Command(c) => command(d.kind(), *c),
-            ValuePlace::Threshold => "An `above` or `below` from a recipe or a setting".to_owned(),
+            ValuePlace::Threshold => {
+                let (below, above) = d.kind().threshold_keys().unwrap_or_default();
+                let article = if d.kind() == DeviceKind::Gauge {
+                    "An"
+                } else {
+                    "A"
+                };
+                format!("{article} `{above}` or `{below}` from a recipe or a setting")
+            }
         };
         out.push_str(&format!(
             "{what} takes {} to {}{}.\n",
@@ -327,7 +335,7 @@ fn condition(tool: &Tool<'_>, condition: &Condition) -> String {
             link(&tool.devices.devices[*device]),
             code(state.name())
         ),
-        Condition::Pressure {
+        Condition::Threshold {
             device,
             above,
             below,
@@ -419,7 +427,7 @@ fn named_by(tool: &Tool<'_>, n: usize) -> String {
     for other in &tool.devices.devices {
         for (i, interlock) in other.interlocks.iter().enumerate() {
             let named = |c: &&Condition| match c {
-                Condition::State { device, .. } | Condition::Pressure { device, .. } => {
+                Condition::State { device, .. } | Condition::Threshold { device, .. } => {
                     *device == n
                 }
                 Condition::Signal { signal, .. } => tool.devices.owner(*signal) == Some(n),
@@ -538,9 +546,9 @@ impl Named<'_> {
         if let Some(state) = &c.state {
             return Some(code(state));
         }
-        let ends: Vec<String> = [("above", &c.above), ("below", &c.below)]
+        let ends: Vec<String> = [("above", c.limits().0), ("below", c.limits().1)]
             .into_iter()
-            .filter_map(|(word, v)| Some(format!("{word} {}", self.value(v.as_ref()?))))
+            .filter_map(|(word, v)| Some(format!("{word} {}", self.value(v?))))
             .collect();
         Some(ends.join(" and "))
     }

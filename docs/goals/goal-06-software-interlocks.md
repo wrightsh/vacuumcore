@@ -214,6 +214,10 @@ The states a condition can name:
 | Contactor (Goal 17, D182) | `off`, `on` |
 | Gauge | none; use `below` / `above` |
 
+A temperature controller has a reading to compare as well:
+`temperature_below` / `temperature_above`, in °C (Goal 17, D180). One that
+is not known holds neither.
+
 Moving states (`opening`, `accelerating`, …) and `fault` cannot be named:
 a condition asks for a settled state.
 

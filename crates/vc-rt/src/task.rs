@@ -7,7 +7,7 @@ use vc_api::local::{EventSender, RowSender};
 use vc_api::{
     Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceKind, DeviceStatus, Discard,
     InterlockAction, InterlockStatus, Outcome, OutcomeSink, OutputMode, RejectReason, Request,
-    SignalId, Snapshot, interlock::pressure_holds, toggle,
+    SignalId, Snapshot, toggle,
 };
 use vc_config::{
     Condition, DeviceSpec, Direction, ResolvedBehaviors, ResolvedBus, ResolvedDevices,
@@ -1659,14 +1659,13 @@ fn holds(
         Condition::State { device, state } => devices
             .get(device)
             .is_some_and(|d| state.holds(&d.status(now))),
-        Condition::Pressure {
+        Condition::Threshold {
             device,
             above,
             below,
-        } => devices.get(device).is_some_and(|d| match d.status(now) {
-            DeviceStatus::Gauge(g) => pressure_holds(&g, above, below),
-            _ => false,
-        }),
+        } => devices
+            .get(device)
+            .is_some_and(|d| d.status(now).within(above, below)),
         Condition::Signal { signal, on } => {
             input_ok(signal) && image.get(signal).is_some_and(|raw| (*raw != 0) == on)
         }

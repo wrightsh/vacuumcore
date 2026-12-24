@@ -163,6 +163,7 @@ A condition holds only when it is positively true, as in Goal 6 (D65).
 |---|---|---|
 | `{ "device": "<name>", "state": "<state>" }` | system | The device is in that settled state (the Goal 6 table, D66) |
 | `{ "device": "<gauge>", "below": p }`, `"above"`, or both | system | The gauge has a valid reading on that side of `p` |
+| `{ "device": "<temperature controller>", "temperature_below": t }`, `"temperature_above"`, or both (Goal 17) | system | The controller has a valid temperature on that side of `t` |
 | `{ "signal": "<digital input>", "on": true }` | system | The input is valid and at that level |
 | `{ "system": "<name>", "state": "<state>" }` | tool | The system is in that declared state. `unknown` cannot be named |
 

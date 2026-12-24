@@ -50,6 +50,7 @@ use vc_api::{DeviceId, DeviceKind, Reading, SignalId, ValuePlace};
 use vc_bt::{MAX_CONDITIONS, MAX_RETRIES, Spec};
 use vc_device::BusDuration;
 
+use crate::interlocks::{state_and_threshold, wrong_threshold};
 use crate::results::{MAX_RESULTS, ResolvedResult, ResultKind, Source, rate_scale, torr_per};
 use crate::{Direction, Error, ResolvedBus, ResolvedDevices, SignalKind};
 
@@ -353,6 +354,11 @@ pub struct ConditionDef {
     pub below: Option<Number<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub above: Option<Number<f64>>,
+    /// The same of a temperature controller, in °C (Goal 17, D180).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature_below: Option<Number<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature_above: Option<Number<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
     /// A `choice` parameter of the recipe, and the option it must be.
@@ -360,6 +366,25 @@ pub struct ConditionDef {
     pub param: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is: Option<String>,
+}
+
+impl ConditionDef {
+    /// Every threshold key, and what the file gave it.
+    pub fn thresholds(&self) -> [(&'static str, Option<&Number<f64>>); 4] {
+        [
+            ("below", self.below.as_ref()),
+            ("above", self.above.as_ref()),
+            ("temperature_below", self.temperature_below.as_ref()),
+            ("temperature_above", self.temperature_above.as_ref()),
+        ]
+    }
+
+    /// Its lower and its upper limit, whatever is measured.
+    pub fn limits(&self) -> (Option<&Number<f64>>, Option<&Number<f64>>) {
+        let above = self.above.as_ref().or(self.temperature_above.as_ref());
+        let below = self.below.as_ref().or(self.temperature_below.as_ref());
+        (above, below)
+    }
 }
 
 /// One command of a `command` node as written.
@@ -1326,7 +1351,17 @@ fn parse_condition(item: &Value, prefix: &str) -> Result<ConditionDef, BehaviorP
         item,
         prefix,
         &[
-            "device", "signal", "system", "state", "below", "above", "on", "param", "is",
+            "device",
+            "signal",
+            "system",
+            "state",
+            "below",
+            "above",
+            "temperature_below",
+            "temperature_above",
+            "on",
+            "param",
+            "is",
         ],
     )?;
     Ok(ConditionDef {
@@ -1336,6 +1371,8 @@ fn parse_condition(item: &Value, prefix: &str) -> Result<ConditionDef, BehaviorP
         state: c.string("state")?,
         below: c.number_or_param("below")?,
         above: c.number_or_param("above")?,
+        temperature_below: c.number_or_param("temperature_below")?,
+        temperature_above: c.number_or_param("temperature_above")?,
         on: c.boolean("on")?,
         param: c.string("param")?,
         is: c.string("is")?,
@@ -3375,7 +3412,8 @@ impl Check<'_> {
             Some((k, _)) => Err(self.bad(key(k), text)),
             None => Ok(()),
         };
-        let pressure = [("below", c.below.is_some()), ("above", c.above.is_some())];
+        let thresholds = c.thresholds();
+        let pressure = thresholds.map(|(k, v)| (k, v.is_some()));
         if subject != "param" {
             refuse(
                 &[("is", c.is.is_some())],
@@ -3496,60 +3534,73 @@ impl Check<'_> {
                 let device =
                     device_id(index).ok_or_else(|| self.bad(key("device"), "too many devices"))?;
                 let kind = self.scope.devices.devices[index].kind();
-                let has_pressure = pressure.iter().any(|(_, given)| *given);
-                if kind == DeviceKind::Gauge {
-                    refuse(
-                        &[("state", c.state.is_some())],
-                        &format!("`{name}` is a gauge; use `below` or `above`"),
-                    )?;
-                    if !has_pressure {
+                let wrong = pressure
+                    .iter()
+                    .filter(|(_, given)| *given)
+                    .find_map(|(k, _)| Some((*k, wrong_threshold(kind, name, k)?)));
+                if let Some((k, problem)) = wrong {
+                    return Err(self.bad(key(k), problem));
+                }
+                if let Some((below_key, above_key)) = kind.threshold_keys() {
+                    let gauge = kind.condition_states().is_empty();
+                    let some = pressure.iter().any(|(_, given)| *given);
+                    if gauge || some {
+                        refuse(
+                            &[("state", c.state.is_some())],
+                            &state_and_threshold(kind, name),
+                        )?;
+                    }
+                    if gauge && !some {
                         return Err(self.bad(
-                            key("below"),
-                            format!("missing; give `below`, `above`, or both for `{name}`"),
+                            key(below_key),
+                            format!(
+                                "missing; give `{below_key}`, `{above_key}`, or both for `{name}`"
+                            ),
                         ));
                     }
-                    let mut side = |k: &str, v: Option<&Number<f64>>| match v {
-                        None => Ok(None),
-                        Some(Number::Value(v)) => {
-                            let v = *v as f32;
-                            if v.is_finite() {
-                                Ok(Some(TreeValue::Fixed(v)))
-                            } else {
-                                Err(self.bad(key(k), "must be a finite number"))
+                    let mut side = |k: &str| {
+                        let given = thresholds.iter().find(|(name, _)| *name == k);
+                        match given.and_then(|(_, v)| *v) {
+                            None => Ok(None),
+                            Some(Number::Value(v)) => {
+                                let v = *v as f32;
+                                if v.is_finite() {
+                                    Ok(Some(TreeValue::Fixed(v)))
+                                } else {
+                                    Err(self.bad(key(k), "must be a finite number"))
+                                }
+                            }
+                            Some(Number::Param { param }) => {
+                                let p = self.param(&key(k), param, Want::Float)?;
+                                self.bind(&key(k), p, index, ValuePlace::Threshold)?;
+                                Ok(Some(TreeValue::Param(p)))
+                            }
+                            Some(Number::Setting { setting }) => {
+                                let s = self.setting(&key(k), setting, Want::Float)?;
+                                self.bind_setting(&key(k), s, index, ValuePlace::Threshold)?;
+                                Ok(Some(TreeValue::Setting(s)))
                             }
                         }
-                        Some(Number::Param { param }) => {
-                            let p = self.param(&key(k), param, Want::Float)?;
-                            self.bind(&key(k), p, index, ValuePlace::Threshold)?;
-                            Ok(Some(TreeValue::Param(p)))
-                        }
-                        Some(Number::Setting { setting }) => {
-                            let s = self.setting(&key(k), setting, Want::Float)?;
-                            self.bind_setting(&key(k), s, index, ValuePlace::Threshold)?;
-                            Ok(Some(TreeValue::Setting(s)))
-                        }
                     };
-                    let above = side("above", c.above.as_ref())?;
-                    let below = side("below", c.below.as_ref())?;
+                    let (above, below) = (side(above_key)?, side(below_key)?);
                     if let (Some(a), Some(b)) = (
                         above.and_then(TreeValue::fixed),
                         below.and_then(TreeValue::fixed),
                     ) && a >= b
                     {
-                        return Err(
-                            self.bad(key("above"), format!("{a} must be below `below` ({b})"))
-                        );
+                        return Err(self.bad(
+                            key(above_key),
+                            format!("{a} must be below `{below_key}` ({b})"),
+                        ));
                     }
-                    return Ok(Condition::Pressure {
-                        device,
-                        above,
-                        below,
-                    });
+                    if some {
+                        return Ok(Condition::Threshold {
+                            device,
+                            above,
+                            below,
+                        });
+                    }
                 }
-                refuse(
-                    &pressure,
-                    &format!("`{name}` is not a gauge; name a `state`"),
-                )?;
                 let state_name = c.state.as_deref().ok_or_else(|| {
                     self.bad(key("state"), format!("missing; {}", states_text(kind)))
                 })?;

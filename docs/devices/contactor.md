@@ -50,6 +50,7 @@ From [tools/bench/heater/devices.toml](../../tools/bench/heater/devices.toml):
 ```toml
 [[device]]
 name = "k_heater"
+system = "heater"
 type = "contactor"
 output = "do.ch6"
 switch_ms = 100
