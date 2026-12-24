@@ -1,4 +1,4 @@
-//! The I/O backend boundary and the simulated backend.
+//! The I/O backend boundary. The simulated backend is in `vc-sim`.
 //!
 //! The rest of VacuumCore drives I/O only through [`IoBackend`] and does not
 //! know whether the bus is real or simulated. Process data crosses the
@@ -9,13 +9,9 @@
 
 mod describe;
 mod ports;
-mod sim;
-mod sim_port;
 
 pub use describe::{describe, describe_tool, describe_with_devices};
 pub use ports::{InstrumentChange, Ports};
-pub use sim::{GasFault, SimBackend};
-pub use sim_port::InstrumentFault;
 pub use vc_api::{BusState, SlaveState};
 pub use vc_device::BusTime;
 

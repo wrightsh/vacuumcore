@@ -1,8 +1,7 @@
-use vc_api::{BusState, SlaveState};
 use vc_config::{Direction, ResolvedBus, Scale};
+use vc_io::{BusState, BusTime, IoBackend, SlaveState};
 
 use crate::sim_port::{InstrumentFault, SimInstrument, SimPort};
-use crate::{BusTime, IoBackend};
 
 /// How a linked input follows its output.
 #[derive(Clone, Debug)]

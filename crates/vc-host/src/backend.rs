@@ -1,6 +1,7 @@
 use anyhow::{Result, bail};
 use vc_config::{Catalogue, ResolvedBus};
-use vc_io::{IoBackend, SimBackend};
+use vc_io::IoBackend;
+use vc_sim::SimBackend;
 
 use crate::{Backend, CommonArgs};
 

@@ -21,8 +21,9 @@ use vc_gateway::{
     CommandLog, Denial, Edit, EditError, Gateway, Library, Policy, Recorder, Session, SettingsFile,
     Tab,
 };
-use vc_io::{SimBackend, describe_tool};
+use vc_io::describe_tool;
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 const HZ: u32 = 100;
 

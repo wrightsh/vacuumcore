@@ -6,8 +6,9 @@ mod common;
 use assert_no_alloc::{AllocDisabler, assert_no_alloc, violation_count};
 use vc_api::{Command, CycleStats, OutputMode, local};
 use vc_config::{BENCH_CONFIG, Catalogue, resolve};
-use vc_io::{SimBackend, describe};
+use vc_io::describe;
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;

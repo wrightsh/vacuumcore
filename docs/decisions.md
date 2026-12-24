@@ -3046,6 +3046,54 @@ of every instrument; until now it could wait for another's. The default
 how long a cut line goes unnoticed before the contactor opens. Three E5CCs
 fit on a line with it, and four with 2 000.
 
+**D186 (2026-12-24) — Goal 18 is the simulated plant, in a crate of its
+own.** Accepted by the user. The simulator moves from `vc-io` to `vc-sim`;
+`vc-io` keeps the `IoBackend` boundary, and nothing above it changes. The
+goal gives the simulator what judging behaviors under faults will need, and
+judges nothing itself. It started while Goal 17's last steps wait for the
+E5CC, so its last step waits too: 0.18.0 comes after 0.17.0.
+
+**D187 (2026-12-24) — The simulator has three layers (Goal 18).** Accepted
+by the user. Each cycle does actuation, then physics, then sensing. The
+chamber follows where a valve is, not what its output says, so a stuck valve
+and a failed switch are different faults. A valve conducts while it is off
+its seat, not in proportion to its position. A valve a chamber names with no
+`[[sim.actuator]]` entry gets a position with no travel time.
+
+**D188 (2026-12-24) — A simulator fault is data (Goal 18).** Accepted by the
+user. A fault is a target, a kind from one table, and at most one value;
+several may be in force. A target is named as the bus file names its model,
+by signal, and never by device. A fault is set and cleared while the task
+runs, or at a bus time given by `@<seconds>` or `after_s`. A value out of
+range is refused, never clamped. The older `--sim-` flags stay, each an entry
+of the table.
+
+**D189 (2026-12-24) — A lost bus and lost air in the simulator (Goal 18).**
+Chosen by the user. `lost` is a pulled cable: the working counter is wrong,
+inputs keep their last values, nothing sent arrives, and every output goes
+off after 100 ms, as the terminals' watchdogs do. A terminal set to hold its
+last value is not modelled. `air_lost` sends every valve to rest, those with
+no `[[sim.actuator]]` entry too; the throttle valve is motor driven and stays.
+
+**D190 (2026-12-24) — An MFC's real flow and its reading are apart (Goal
+18).** Chosen by the user, from a list of the ways an MFC fails. Gas enters
+the simulated chamber at the MFC's real flow; until now it followed the
+reading, so a broken wire looked like a missing gas supply. Real flow:
+`max_sccm`, `stuck`, `wide_open`, `leaks_sccm`, and `delivers_pct` of D150.
+Reading only: `dead`, `frozen`, `offset_v`, as for a gauge. `passing_sccm`
+stays a fault of the line. A slow MFC and noise are left out. So
+`--sim-force` on a flow no longer changes the gas, which is the one thing an
+older flag does differently.
+
+**D191 (2026-12-24) — The way into and out of a running simulator (Goal
+18).** Accepted by the user. Commands go in on a bounded wait-free ring,
+taken at the start of a cycle; the plant's true values come out as a
+fixed-size snapshot through a triple buffer. Nothing in control is given
+either. `vc-sim` logs no fault; the window's goal decides whether the command
+log does. On the demo tool the simulator stays under 10 µs a cycle, and the
+task with it above 1,000 times real time. What a fault shows about the tool
+is listed as a finding, and a fix is its own change.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

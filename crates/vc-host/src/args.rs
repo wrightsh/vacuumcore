@@ -97,9 +97,9 @@ pub struct CommonArgs {
     /// (signal name, raw value) pairs for the simulator.
     pub sim_force: Vec<(String, i32)>,
     /// (MFC readback signal, fault) pairs for the simulator (Goal 13).
-    pub sim_gas: Vec<(String, vc_io::GasFault)>,
+    pub sim_gas: Vec<(String, vc_sim::GasFault)>,
     /// (instrument, fault) pairs for the simulator (Goal 17).
-    pub sim_instrument: Vec<(String, vc_io::InstrumentFault)>,
+    pub sim_instrument: Vec<(String, vc_sim::InstrumentFault)>,
     pub rt: bool,
     pub rt_cpu: usize,
     pub rt_priority: u8,
@@ -197,13 +197,13 @@ impl CommonArgs {
                             format!("--sim-gas {v}: `{number}` is not a number of 0 or more")
                         })?;
                     let fault = match key {
-                        "delivers_pct" => vc_io::GasFault {
+                        "delivers_pct" => vc_sim::GasFault {
                             delivers_pct: Some(number),
-                            ..vc_io::GasFault::default()
+                            ..vc_sim::GasFault::default()
                         },
-                        "passing_sccm" => vc_io::GasFault {
+                        "passing_sccm" => vc_sim::GasFault {
                             passing_sccm: Some(number),
-                            ..vc_io::GasFault::default()
+                            ..vc_sim::GasFault::default()
                         },
                         other => bail!(
                             "--sim-gas {v}: `{other}` is not a fault; \
@@ -221,7 +221,7 @@ impl CommonArgs {
                         Some((fault, number)) => (fault, Some(number)),
                         None => (fault, None),
                     };
-                    let mut set = vc_io::InstrumentFault::default();
+                    let mut set = vc_sim::InstrumentFault::default();
                     let wrong = || format!("--sim-instrument {v}: not a fault\n\n{usage}");
                     match (fault, number) {
                         ("silent", None) => set.silent = true,
@@ -299,12 +299,12 @@ mod tests {
             "tc_lid:exception=4",
         ])
         .unwrap();
-        let none = vc_io::InstrumentFault::default();
-        let silent = vc_io::InstrumentFault {
+        let none = vc_sim::InstrumentFault::default();
+        let silent = vc_sim::InstrumentFault {
             silent: true,
             ..none
         };
-        let refuses = vc_io::InstrumentFault {
+        let refuses = vc_sim::InstrumentFault {
             exception: Some(4),
             ..none
         };
@@ -364,14 +364,14 @@ mod tests {
             [
                 (
                     "ai_mfc.ar_flow".to_owned(),
-                    vc_io::GasFault {
+                    vc_sim::GasFault {
                         delivers_pct: Some(95.0),
                         passing_sccm: None
                     }
                 ),
                 (
                     "ai_mfc.o2_flow".to_owned(),
-                    vc_io::GasFault {
+                    vc_sim::GasFault {
                         delivers_pct: None,
                         passing_sccm: Some(0.5)
                     }

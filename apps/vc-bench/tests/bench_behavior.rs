@@ -441,7 +441,7 @@ fn run_the_bench_behaviors<B: IoBackend>(rig: &mut Rig<B>) {
 #[test]
 fn the_bench_behaviors_run_on_the_simulator() {
     let tool = tool();
-    let mut sim = vc_io::SimBackend::new(&tool.bus, true);
+    let mut sim = vc_sim::SimBackend::new(&tool.bus, true);
     // The simulator has no wire from do.ch3: hold v1's closed switch.
     sim.force_input(tool.bus.signal("di.ch3").unwrap(), Some(1));
     let mut rig = Rig::new(tool, sim, false);

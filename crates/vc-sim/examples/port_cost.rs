@@ -4,7 +4,7 @@
 //! time is not in it. Run it in release:
 //!
 //! ```text
-//! cargo run --release -p vc-io --example port_cost -- [ports] [instruments on each] [paced]
+//! cargo run --release -p vc-sim --example port_cost -- [ports] [instruments on each] [paced]
 //! ```
 
 use std::error::Error;
@@ -12,7 +12,8 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use vc_config::{Catalogue, resolve};
-use vc_io::{IoBackend, Ports, SimBackend};
+use vc_io::{IoBackend, Ports};
+use vc_sim::SimBackend;
 
 const CYCLES: usize = 1500;
 const CYCLE: Duration = Duration::from_millis(10);

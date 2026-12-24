@@ -1925,7 +1925,7 @@ impl<B: IoBackend> Drop for CyclicTask<B> {
 mod tests {
     use vc_api::{BusState, toggle};
     use vc_config::{Catalogue, resolve};
-    use vc_io::SimBackend;
+    use vc_sim::SimBackend;
 
     use super::*;
 

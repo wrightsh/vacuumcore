@@ -16,8 +16,9 @@ use vc_config::{Catalogue, DEMO_BUS, DEMO_DEVICES, resolve, resolve_devices};
 use vc_device::ValveState;
 use vc_gateway::log::{Body, result_text};
 use vc_gateway::{CommandLog, Denial, Gateway, Policy, RecordResult, Session, Tab};
-use vc_io::{SimBackend, describe_with_devices};
+use vc_io::describe_with_devices;
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 struct Rig {
     gateway: Gateway,

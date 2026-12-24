@@ -106,7 +106,7 @@ the same. What differs:
   command, and what removes the power.
 - **Simulator** (step 4): without a model an instrument is only its
   registers, which read back what was written. A model goes in
-  `crates/vc-io/src/sim_port.rs`, and its faults are played with
+  `crates/vc-sim/src/sim_port.rs`, and its faults are played with
   `--sim-instrument`, not `--sim-force`.
 - **Tests** (step 5): the line needs seconds of bus time for its first
   answers. Beside the usual faults: the instrument silent, back, and
@@ -208,12 +208,12 @@ the same. What differs:
   `lib.rs` and a bus file of its own in the watchdog test in
   `tests/configs.rs`.
 
-## 4. Description and simulator (`crates/vc-io`)
+## 4. Description and simulator (`crates/vc-io`, `crates/vc-sim`)
 
 - `describe.rs`: the kind, unit, `range`, and any command filtering.
 - A simulator model if the device needs one: a `Sim<Model>` in
   `vc-config/src/bus.rs` (raw struct, checks, and `driven()` so no input
-  has two sources) and its behaviour in `vc-io/src/sim.rs`, each with a
+  has two sources) and its behaviour in `vc-sim/src/sim.rs`, each with a
   test. An analog link can lag (`lag_ms`). `--sim-force` must be able to
   hold or break the model so every fault can be produced with no
   hardware.

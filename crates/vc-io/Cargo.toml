@@ -1,7 +1,7 @@
 [package]
 name = "vc-io"
 version.workspace = true
-description = "I/O backend trait and the simulated backend"
+description = "I/O backend trait and the process image"
 license = "MIT"
 edition.workspace = true
 rust-version.workspace = true

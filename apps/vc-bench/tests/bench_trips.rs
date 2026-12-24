@@ -26,8 +26,9 @@ use vc_config::{
     BENCH_CONFIG, BENCH_INTERLOCK_DEVICES, Catalogue, ResolvedBus, resolve, resolve_devices,
 };
 use vc_device::{ValveFault, ValveState};
-use vc_io::{IoBackend, SimBackend, describe_with_devices};
+use vc_io::{IoBackend, describe_with_devices};
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 const CYCLE: Duration = Duration::from_millis(10);
 const GAUGE: DeviceId = DeviceId(2);

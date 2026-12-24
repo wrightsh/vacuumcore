@@ -252,11 +252,144 @@ behavior trees; devices run state machines.
   file. A temperature controller kind, for an Omron E5CC, a contactor kind, and a temperature
   condition for interlocks. A register is not an output: a heater's power is
   a contactor on a real output. Room is kept for a chiller, a later goal.
+  Steps 17.2a, 17.8, and 17.15 wait for the E5CC.
   Plan: [docs/goals/goal-17-serial-instruments.md](docs/goals/goal-17-serial-instruments.md)
+
+- **Goal 18 — A simulated plant, and faults at run time.** Current; steps
+  18.1 and 18.2 done (D186 to D191).
+  The simulator in a crate of its own, `vc-sim`, in three layers
+  (actuation, physics, sensing), so that a valve that does not move and a
+  switch that does not report are different faults. One table of faults as
+  data; a fault set and cleared while the task runs, or at a given bus
+  time; the plant's true values readable each cycle; `--sim-list` prints
+  what is modelled. No run is judged, and nothing a device or a behavior
+  does changes: what a fault shows is listed as a finding.
+  Plan: [docs/goals/goal-18-simulated-plant-and-faults.md](docs/goals/goal-18-simulated-plant-and-faults.md)
 
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
+
+**Next, in this order** (chosen by the user 2026-12-24; each has a
+draft or a sketch, none has a number, and nothing in them is accepted
+but what its "To settle" table marks):
+
+- **RF auto match.** A kind for a matching network with a load and a
+  tune capacitor: told to tune by itself, or to hold two positions. In
+  the simulator, reflected power comes from how far the capacitors are
+  from a matched point, so the generator's `reflected_high` is reached
+  for a physical reason. The demo RIE gains one. The hardware and its
+  interface are not named yet; the draft's first questions come before
+  its design.
+  Draft: [docs/goals/goal-NN-rf-auto-match.md](docs/goals/goal-NN-rf-auto-match.md)
+
+- **Evaporator devices: cryo pump, crucible indexer, dome drive.**
+  Three kinds, their simulator models, and a first tool folder,
+  `tools/evaporator`, with vacuum and motion only. A cryo pump is a
+  small kind (a compressor, a temperature, cold or not) and its
+  regeneration is behaviors. To settle first: whether VacuumCore may
+  switch the compressor at all, since All off stops every output and a
+  warm pump costs hours (compare D178). The e-beam power supply and a
+  deposition controller are later goals. It can be cut after the cryo
+  pump.
+  Draft: [docs/goals/goal-NN-evaporator-devices.md](docs/goals/goal-NN-evaporator-devices.md)
+
+The three below follow in the order the user wants them. The window
+and the trials each need only the simulated plant.
+
+- **The simulator window.** A second window of the application, only on
+  the simulator, for a person who does not know the project. It draws
+  the plant, not the tool: each model with its true value beside what
+  its sensor reads (the chamber's pressure beside the gauge, a valve's
+  position beside its switches), and what is not modelled said in plain
+  words, so the difference from a physical tool can be seen. A fault is
+  caused by clicking the part: a leak on the chamber, a stuck valve, a
+  dead gauge, the cable pulled; the faults in force are listed and can
+  be cleared. It reads `vc-sim`'s description and plant snapshot and
+  sends on its handle; it sends no command to the tool and does not go
+  through the gateway. To settle first: whether a fault a person sets
+  gets a line in the command log, so a recorded run can be explained;
+  how a part is named (the device that has its signal); whether it is a
+  window of `vc-operator` or a program of its own once the service is
+  split; pause and faster than real time, which the cyclic thread does
+  not have today; and its own theme tokens.
+
+- **Trials: judging behaviors under faults.** How do we judge that a
+  tool's behaviors do what we want, in normal operation and when faults
+  happen (the user, 2026-12-24)? A headless runner on the simulator
+  steps the real cyclic task, as the tests of Goal 7 do, with no
+  pacing: a behavior, one fault, the cycle it is set in. The demo tool
+  runs about 5,000 times real time (measured 2026-12-24 on a
+  development machine), so ten thousand runs of two minutes are a few
+  minutes of machine time.
+  What "does what we want" means is written in three small authored
+  files, approved by the user as a kind's assumptions are (D169):
+  1. **Hazards, per tool,** as conditions on the plant's true values
+     that must never hold, or not for longer than a time: the turbo
+     turning with the foreline above 1 Torr; gas entering above
+     0.9 Torr; oxygen and hydrogen open together. They are the damage
+     the interlocks exist to prevent, written once, for every behavior
+     and every fault.
+  2. **State definitions, per system:** what a settled state such as
+     `high_vacuum` means in device states and readings, in the
+     condition language that interlocks and `wait_until` already use.
+     A new key of the behavior file that only the judge reads in this
+     goal.
+  3. **Rest, per behavior:** what the plant must be brought to when the
+     behavior fails or is aborted.
+
+  Everything else is computed. Each run is compared with the same
+  behavior with no fault and put in one class:
+
+  | Class | Meaning | Verdict |
+  |---|---|---|
+  | Masked | The outcome is as with no fault | Pass |
+  | Detected, at rest | A device fault, a trip, or a failure; no hazard; rest reached | Pass |
+  | Detected, hazard | Noticed, but a hazard held | Fail |
+  | Silent | The behavior succeeded, and the plant differs or a state is claimed that its definition or the truth denies | Fail |
+  | Hang | No progress and no failure within the time allowed | Fail |
+
+  Faults are taken from `vc-sim`'s table for the tool's own models, so
+  a new tool folder gets its trials without writing cases; the
+  evaporator is the test of that. A fault is set at each node of the
+  behavior's tree as it starts, and at a few times inside each wait.
+  The result is a built document per tool, `docs/trials/<tool>.md`:
+  behaviors against faults, a class in each cell, the failing cells
+  first with their timelines. The same bytes every run; `cargo xtask
+  ci` fails when a cell changes class; the user approves the classes
+  with `--approve`, and an agent never does (D171). A failing cell is
+  three values, so it is replayed live in the simulator window.
+  To settle first: how a hazard is written and how long it may hold;
+  how "differs" is measured (the run file and results of Goals 12 and
+  13, or the plant snapshot at the end); two faults at once; how many
+  injection times are enough; how long CI may take, and what runs only
+  on request; which few faults are confirmed at the bench, since a pass
+  shows the logic against the model and not the hardware; and that a
+  hazard list is equipment protection, never a safety case.
+
+- **State definitions in the task.** A state is today a claim made by a
+  `set_state` node, and goes `unknown` on a device fault, a trip, a
+  stop, a failure, Manual, All off, and a lost bus (D74). It does not
+  go `unknown` when the plant drifts with none of those: by the
+  simulator's numbers the demo chamber with a 1 Torr·l/s leak settles
+  near 4 mTorr, under the gate's 0.1 Torr trip, and still says
+  `high_vacuum`. With the definitions of the trials goal read by the
+  task: a `set_state` whose definition does not hold fails; and a state
+  whose definition stops holding for longer than a grace time goes
+  `unknown`, with the condition that was lost in the log. `set_state`
+  stays: a state such as `process_aborted` says what was done, which no
+  reading shows, and a state with no definition does what it does
+  today. To settle first: whether an in-between state (`pumping_down`)
+  may have a definition, or a looser one; whether losing a definition
+  fails a running behavior or a tool's `run` node that read the state;
+  the grace time, and whether it is per state; what the definition may
+  name (devices of the system only, as a system's tree, D74); and its
+  cost in the cyclic task. It is sequencing, not a safety function. The
+  trials are run before and after: the cells that move from Silent to
+  Detected are the goal's result. This is the only one of these goals
+  that changes control.
+
+**Not yet placed:**
 
 - **To place in a goal: timing with the screen black.** The station's screen
   can blank, and wake, with no effect on the cyclic thread; and a log of
@@ -319,6 +452,10 @@ Future goals have no number until one becomes current (D130).
 - **Simulated tools.** An evaporator, a PECVD tool, an RIE beyond the
   demo, and a track coater, each a tool folder (Goal 15) with the
   device kinds and the simulator model it needs (raised 2026-12-16).
+  The evaporator's first part is placed above: its vacuum and motion.
+  Still to come for it: an e-beam power supply and a deposition
+  controller. Each new model is written in `vc-sim`'s three layers,
+  with its faults.
 - **Run tab buttons.** Revisit how the run screen's behavior buttons
   look: in the accent colour since Goal 14, kept for now (D160). Perhaps
   tokens of their own, and a start told apart from an Abort (raised

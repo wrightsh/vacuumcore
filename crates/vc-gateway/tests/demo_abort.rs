@@ -18,8 +18,9 @@ use vc_config::{
 };
 use vc_device::{MfcState, RfState, ThrottleValveState, ValveState};
 use vc_gateway::{Gateway, Library, Policy, RecipeLibrary, Session, Tab};
-use vc_io::{SimBackend, describe_tool};
+use vc_io::describe_tool;
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 /// The bus runs at 100 Hz: cycles in a second.
 const HZ: u32 = 100;

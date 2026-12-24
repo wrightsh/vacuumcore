@@ -15,8 +15,9 @@ use vc_api::{
 };
 use vc_config::{BENCH_CONFIG, BENCH_TURBO_DEVICES, Catalogue, resolve, resolve_devices};
 use vc_device::{BusDuration, BusTime, TurboFault, TurboState, TurboStatus};
-use vc_io::{IoBackend, SimBackend, describe_with_devices};
+use vc_io::{IoBackend, describe_with_devices};
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 struct Pullable {
     sim: SimBackend,

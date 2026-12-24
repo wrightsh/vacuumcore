@@ -1417,8 +1417,8 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
     use vc_api::local;
     use vc_config::{BENCH_CONFIG, Catalogue, resolve};
-    use vc_io::SimBackend;
     use vc_rt::RunnerConfig;
+    use vc_sim::SimBackend;
 
     use std::ops::{Deref, DerefMut};
 
@@ -2095,7 +2095,7 @@ mod tests {
         "#;
         let bus = resolve("test.toml", text, &Catalogue::builtin().unwrap()).unwrap();
         let mut sim = SimBackend::new(&bus, true);
-        let silent = vc_io::InstrumentFault {
+        let silent = vc_sim::InstrumentFault {
             silent: true,
             ..Default::default()
         };

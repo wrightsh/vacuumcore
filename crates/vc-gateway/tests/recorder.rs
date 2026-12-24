@@ -20,8 +20,9 @@ use vc_config::{
 };
 use vc_gateway::run_file::{self, RunFile};
 use vc_gateway::{CommandLog, Gateway, Library, Policy, RecipeLibrary, Recorder, Session, Tab};
-use vc_io::{SimBackend, describe_tool};
+use vc_io::describe_tool;
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 const HZ: u32 = 100;
 const APC_10_MTORR: i32 = 328;

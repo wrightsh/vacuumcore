@@ -17,8 +17,9 @@ use vc_config::{
 };
 use vc_gateway::run_file::{self, RunFile, Verdict};
 use vc_gateway::{CommandLog, Gateway, Library, Policy, Recorder, Session, SettingsFile, Tab};
-use vc_io::{SimBackend, describe_tool};
+use vc_io::describe_tool;
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 const HZ: u32 = 100;
 

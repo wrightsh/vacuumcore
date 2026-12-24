@@ -19,6 +19,7 @@ egui_kittest.workspace = true
 vc-config.workspace = true
 vc-io.workspace = true
 vc-rt.workspace = true
+vc-sim.workspace = true
 
 [lints]
 workspace = true

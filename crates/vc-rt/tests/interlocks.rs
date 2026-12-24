@@ -16,8 +16,9 @@ use vc_api::{
 };
 use vc_config::{Catalogue, DEMO_BUS, DEMO_DEVICES, ResolvedBus, resolve, resolve_devices};
 use vc_device::{BusTime, ValveState};
-use vc_io::{IoBackend, SimBackend, describe_with_devices};
+use vc_io::{IoBackend, describe_with_devices};
 use vc_rt::CyclicTask;
+use vc_sim::SimBackend;
 
 /// The simulator with the working counter under the test's control.
 struct Pullable {
