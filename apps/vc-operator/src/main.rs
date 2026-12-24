@@ -133,7 +133,13 @@ fn main() -> Result<()> {
     // The tool folder's layout until one is saved (Goal 14). A problem
     // stops startup.
     let layout = vc_host::layout(&locations, &tool.devices)?;
-    let (backend, backend_label) = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
+    // `_sim` is the way into the simulator, kept for as long as the window
+    // is open. Nothing is drawn from it yet (Goal 18, D191).
+    let vc_host::Opened {
+        backend,
+        label: backend_label,
+        sim: _sim,
+    } = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
     let config = vc_host::runner_config(&args, &tool.bus);
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
     let description = vc_io::describe_tool(&tool.bus, &tool.devices, &behaviors);

@@ -1,6 +1,6 @@
 //! What the simulator costs (Goal 18): its own time in a cycle, and how
 //! many times real time the cyclic task runs with it when nothing paces it,
-//! on the demo tool. Run it in release, on a quiet machine:
+//! on the demo tool, with a handle on it as in the applications. Run it in release, on a quiet machine:
 //!
 //! ```text
 //! cargo run --release -p vc-rt --example sim_cost -- [simulated minutes]
@@ -17,7 +17,6 @@ use vc_config::{
 };
 use vc_io::{IoBackend, describe_tool};
 use vc_rt::CyclicTask;
-use vc_sim::SimBackend;
 
 /// Each measurement is made this many times.
 const ROUNDS: usize = 5;
@@ -69,7 +68,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut outputs = vec![0; bus.signals.len()];
     let mut times = Vec::new();
     for _ in 0..ROUNDS {
-        let sim = SimBackend::new(&bus, true);
+        let (_handle, sim) = vc_sim::link(&bus, true);
         let mut task = CyclicTask::with_behaviors(sim, &bus, &devices, &behaviors, rate);
         let mut snapshot = Snapshot::for_description(&description);
         let mut outcomes = Vec::new();
@@ -103,7 +102,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // With the outputs a pumped-down chamber has.
     let mut times = Vec::new();
     for _ in 0..ROUNDS {
-        let mut sim = SimBackend::new(&bus, true);
+        let (_handle, mut sim) = vc_sim::link(&bus, true);
         let mut image = outputs.clone();
         let start = Instant::now();
         for _ in 0..cycles {

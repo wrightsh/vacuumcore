@@ -1,6 +1,6 @@
 # Goal 18 — A simulated plant, and faults at run time
 
-Status: current; steps 18.1 to 18.6 done. Written 2026-12-24 from the
+Status: current; steps 18.1 to 18.7 done. Written 2026-12-24 from the
 user's description of the aim (below); accepted by the user the same day,
 row by row under "Settled" (D186 to D191).
 
@@ -15,8 +15,10 @@ was written Goal 17 reached step 17.14 (PR #157); what is left of it
   (step 18.3). The fault table is `crates/vc-sim/src/fault.rs`, with set
   and clear on `SimBackend` (steps 18.4 and 18.5). The snapshot and the
   description are in `crates/vc-sim/src/sim/plant.rs`, and `--sim-list` in
-  `crates/vc-host/src/sim_list.rs` (step 18.6). Next is step 18.7, the
-  link.
+  `crates/vc-host/src/sim_list.rs` (step 18.6). The link is
+  `crates/vc-sim/src/link.rs`, and `open_backend` gives its handle (step
+  18.7). Next is step 18.8, the flag, the bus file, and the demo tool with
+  faults.
 - **Goal 17's steps 17.2a, 17.8, and 17.15 wait for the E5CC.** Step 17.8
   may change the simulated controller in `sim_port.rs`; that change is now
   made in `vc-sim`.
@@ -296,8 +298,8 @@ vc_sim::link(&bus, loopback) -> (SimHandle, SimBackend)
 ```
 
 - **Commands in:** a bounded wait-free ring of `SimCommand`: set a
-  fault, clear one, clear all, force or release an input, power cycle
-  an instrument. The simulator takes what is waiting at the start of
+  fault, clear one, clear all, power cycle an instrument. A forced input
+  is the fault `force`. The simulator takes what is waiting at the start of
   `receive`, so a fault is in force for a whole cycle or not at all.
 - **Truth out:** a triple buffer of the plant snapshot, published at
   the end of `receive`. The handle always has the latest.
@@ -305,8 +307,10 @@ vc_sim::link(&bus, loopback) -> (SimHandle, SimBackend)
   name, the signals it reads and writes, and the faults it takes.
 - The handle is `Send`. An application keeps it; a test may still use
   `backend_mut()`, which the headless trials will too.
-- A command that does not fit the ring is refused to the sender, never
-  waited for.
+- A command that does not fit the ring (64) is refused to the sender,
+  never waited for. So is a fault the table does not allow: the handle
+  checks it. Only a fault for which no slot is free is found out by the
+  simulator, and the snapshot counts those.
 
 ### The plant snapshot
 
@@ -468,9 +472,17 @@ after_s = 40.0              # optional: from the first cycle
   gas line. Corrected on the way: a lost bus switched the serial terminal's
   outputs off too, and an EL6021 has no watchdog; now only a terminal with
   one drops its outputs.
-- [ ] **18.7 The link:** the ring, the buffer, the handle from
+- [x] **18.7 The link:** the ring, the buffer, the handle from
   `open_backend`.
   *Check:* the link's tests; the no-allocation test.
+  *Result, 2026-12-24:* `vc_sim::link` gives a `SimHandle` and the
+  simulator. `open_backend` returns the handle with a `sim` backend and none
+  with the real bus, and both applications keep it. A test sends every fault
+  of the table both ways and finds the handle and the simulator of one mind;
+  another sets and clears faults from its own thread while the task runs.
+  Taking any command and publishing the snapshot allocate nothing.
+  With a snapshot each cycle the simulator takes 0.64 µs on the target, was
+  0.51, and the task with it runs at 2,200 to 2,400 times real time.
 - [ ] **18.8 The command line and the bus file; the demo tool with
   faults.** Each of these through the whole task, with the result and
   anything found written here:

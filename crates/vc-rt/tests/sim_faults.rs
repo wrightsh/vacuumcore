@@ -126,3 +126,60 @@ fn lost_air_faults_an_open_valve() {
     assert_eq!(r.valve("chamber.v_rough"), ValveState::Fault);
     assert_eq!(r.snap.bus_losses, 0);
 }
+
+/// A fault set and cleared from another thread, through the handle, while
+/// the task runs at its own pace (Goal 18 step 18.7).
+#[test]
+fn a_handle_reaches_the_simulator_while_the_task_runs() {
+    use std::time::{Duration, Instant};
+    use vc_api::local;
+    use vc_rt::RunnerConfig;
+    use vc_sim::{PartKind, SimCommand};
+
+    let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
+    let (mut sim, backend) = vc_sim::link(&bus, true);
+    let (mut client, core) = local::link(vc_io::describe(&bus), 16);
+    let config = RunnerConfig {
+        period: Duration::from_millis(1),
+        ..RunnerConfig::default()
+    };
+    let runner = vc_rt::spawn(backend, &bus, core, config).unwrap();
+    let chamber = sim.description();
+    let pressure = chamber.value(PartKind::Chamber, "ai_ll.ch1.value", "pressure");
+    let pressure = pressure.unwrap();
+    let gauge = Target::Signal(bus.signal("ai_ll.ch1.value").unwrap());
+    let until = |what: &str, done: &mut dyn FnMut() -> bool| {
+        let give_up = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < give_up, "{what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+
+    let leak = Fault {
+        target: gauge,
+        kind: FaultKind::Leak,
+        value: Some(1000.0),
+    };
+    sim.send(SimCommand::Set(leak)).unwrap();
+    until("the leak", &mut || sim.plant().values[pressure] > 800.0);
+    assert_eq!(sim.plant().faults.iter().flatten().count(), 1);
+    sim.send(SimCommand::Clear(gauge, FaultKind::Leak)).unwrap();
+    until("clear", &mut || {
+        sim.plant().faults.iter().flatten().count() == 0
+    });
+
+    let lost = Fault {
+        target: Target::Bus,
+        kind: FaultKind::Lost,
+        value: None,
+    };
+    sim.send(SimCommand::Set(lost)).unwrap();
+    until("the loss", &mut || client.latest().bus_losses == 1);
+    // The plant is seen all the same.
+    let cycle = sim.plant().cycle;
+    until("a cycle", &mut || sim.plant().cycle > cycle);
+    sim.send(SimCommand::ClearAll).unwrap();
+    until("the bus", &mut || client.latest().bus.is_operational());
+    drop(runner);
+}

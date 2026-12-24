@@ -9,10 +9,12 @@
 #![forbid(unsafe_code)]
 
 mod fault;
+mod link;
 mod sim;
 mod sim_port;
 
 pub use fault::{FAULTS, Fault, FaultError, FaultKind, FaultRow, FaultValue, Layer, Model, Target};
+pub use link::{COMMAND_CAPACITY, SimCommand, SimError, SimHandle, link};
 pub use sim::{
     FaultInForce, MAX_FAULTS, NOT_MODELLED, Part, PartKind, PlantDescription, PlantSnapshot,
     SimBackend, Truth,

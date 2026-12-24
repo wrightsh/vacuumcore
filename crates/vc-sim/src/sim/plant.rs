@@ -122,6 +122,9 @@ pub struct PlantSnapshot {
     /// By [`Part::values`].
     pub values: Box<[f64]>,
     pub faults: [Option<FaultInForce>; MAX_FAULTS],
+    /// Faults sent through a handle and not set, for want of a slot, since
+    /// the start.
+    pub refused: u32,
 }
 
 impl PlantDescription {
@@ -131,6 +134,7 @@ impl PlantDescription {
             cycle: 0,
             values: vec![0.0; self.parts.last().map_or(0, |p| p.values.end)].into(),
             faults: [None; MAX_FAULTS],
+            refused: 0,
         }
     }
 
@@ -241,6 +245,7 @@ impl SimBackend {
     pub fn plant(&self, out: &mut PlantSnapshot) {
         out.cycle = self.exchanges.saturating_sub(1);
         out.faults = self.in_force;
+        out.refused = self.refused;
         let mut slots = out.values.iter_mut();
         self.walk(&mut |_, truths| {
             // The truths first: a `zip` takes a slot before it finds that
