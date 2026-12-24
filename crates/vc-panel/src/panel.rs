@@ -1,5 +1,5 @@
 //! One group per slave, generated from the bus description, a Devices
-//! section, and a status bar.
+//! section, the serial ports, and a status bar.
 //!
 //! The panel reads the latest snapshot every frame and sends commands. It
 //! never touches the backend and never waits on the cyclic thread. Nothing
@@ -8,17 +8,18 @@
 
 use egui::{
     self, Align, Button, CollapsingHeader, Color32, DragValue, Grid, Layout, Response, RichText,
-    ScrollArea, Sense, Slider, Ui, Vec2, WidgetInfo,
+    ScrollArea, Sense, Slider, TextStyle, TextWrapMode, Ui, Vec2, WidgetInfo, WidgetText,
 };
 use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner, OwnerStatus, RunStatus};
 use vc_api::{
-    BusState, Command, DeviceId, Direction, InterlockAction, IoDescription, OutputMode,
-    SignalDescription, SignalId, SignalKind, SlaveState, Snapshot, toggle,
+    BusState, Command, DeviceId, Direction, InstrumentLink, InterlockAction, IoDescription,
+    OutputMode, PortCounters, SignalDescription, SignalId, SignalKind, SlaveState, Snapshot,
+    toggle,
 };
 
 use vc_gateway::{Denial, Gateway, Session, Tab};
 
-use crate::devices;
+use crate::{devices, ports};
 
 const DEFAULT_HZ: f64 = 1.0;
 const OUTPUT_ON: Color32 = Color32::from_rgb(230, 160, 40);
@@ -324,7 +325,8 @@ impl Panel {
         ui.ctx().request_repaint();
     }
 
-    /// The "All off" button, the Devices section, and a group per slave.
+    /// The "All off" button, the Devices section, a group per slave, and
+    /// the serial ports.
     pub fn body(&mut self, ui: &mut Ui) {
         self.body_with(ui, false);
     }
@@ -345,6 +347,7 @@ impl Panel {
             for slave in 0..self.by_slave.len() {
                 self.slave(ui, slave);
             }
+            self.ports_section(ui);
         });
     }
 
@@ -881,31 +884,16 @@ impl Panel {
                 }
             });
         }
-        if !analog_out.is_empty() {
-            grid(
-                ui,
-                ("analog out", slave),
-                &["Output", "Setpoint", "Actual", "Raw"],
-                |ui| {
-                    for signal in &analog_out {
-                        self.analog_output_row(ui, *signal);
-                        ui.end_row();
-                    }
-                },
-            );
-        }
-        if !analog_in.is_empty() {
-            grid(
-                ui,
-                ("analog in", slave),
-                &["Input", "Value", "Raw", "Status"],
-                |ui| {
-                    for signal in &analog_in {
-                        self.analog_input_row(ui, *signal);
-                        ui.end_row();
-                    }
-                },
-            );
+        // The bytes of a serial port's handshake say nothing to most
+        // readers; keep them out of the way of the instruments' registers.
+        let is_port = |signal: &usize| self.description.signals[*signal].port;
+        let (port_out, own_out): (Vec<_>, Vec<_>) = analog_out.iter().partition(|s| is_port(s));
+        let (port_in, own_in): (Vec<_>, Vec<_>) = analog_in.iter().partition(|s| is_port(s));
+        self.analog_grids(ui, slave, &own_out, &own_in);
+        if !port_out.is_empty() || !port_in.is_empty() {
+            CollapsingHeader::new("Port data")
+                .id_salt(("port data", slave))
+                .show(ui, |ui| self.analog_grids(ui, slave, &port_out, &port_in));
         }
         if !digital_in.is_empty() {
             // On a terminal with analog signals the one-bit inputs are
@@ -918,6 +906,112 @@ impl Panel {
                     .show(ui, |ui| self.lamps(ui, &digital_in));
             }
         }
+    }
+
+    /// The analog outputs, then the analog inputs, a row each.
+    fn analog_grids(&mut self, ui: &mut Ui, slave: usize, outputs: &[usize], inputs: &[usize]) {
+        if !outputs.is_empty() {
+            let titles = ["Output", "Setpoint", "Actual", "Raw"];
+            grid(ui, ("analog out", slave), &titles, |ui| {
+                for signal in outputs {
+                    self.analog_output_row(ui, *signal);
+                    ui.end_row();
+                }
+            });
+        }
+        if !inputs.is_empty() {
+            let titles = ["Input", "Value", "Raw", "Status"];
+            grid(ui, ("analog in", slave), &titles, |ui| {
+                for signal in inputs {
+                    self.analog_input_row(ui, *signal);
+                    ui.end_row();
+                }
+            });
+        }
+    }
+
+    /// A row per serial port and one per instrument (Goal 17): whether it
+    /// answers, and its counters since the start. Nothing for a bus without
+    /// a port.
+    fn ports_section(&self, ui: &mut Ui) {
+        let d = &self.description;
+        if d.ports.is_empty() {
+            return;
+        }
+        let port_name = |port: usize| {
+            let slave = d.ports.get(port).and_then(|p| d.slaves.get(p.slave));
+            slave.map_or("", |s| s.name.as_str())
+        };
+        // A counter of errors stands out once it is not 0.
+        let errors = |ui: &mut Ui, n: u32, text: String| {
+            if n > 0 {
+                ui.colored_label(ui.visuals().warn_fg_color, text);
+            } else {
+                ui.weak(text);
+            }
+        };
+
+        ui.add_space(6.0);
+        ui.label(RichText::new("Serial ports").heading());
+        let mut titles = vec!["Port", "State", "Starts"];
+        titles.extend(ports::port_errors(&PortCounters::default()).map(|(title, _)| title));
+        grid(ui, ("ports", 0), &titles, |ui| {
+            for port in 0..d.ports.len() {
+                let counters = self.snapshot.ports.get(port).copied().unwrap_or_default();
+                let (state, well) = ports::port_state(d, &self.snapshot, port);
+                ui.label(port_name(port));
+                if well {
+                    ui.label(state);
+                } else {
+                    ui.colored_label(ui.visuals().warn_fg_color, state);
+                }
+                ui.label(counters.inits.to_string());
+                for (_, n) in ports::port_errors(&counters) {
+                    errors(ui, n, n.to_string());
+                }
+                ui.end_row();
+            }
+        });
+
+        ui.add_space(6.0);
+        ui.label(RichText::new("Instruments").heading());
+        let titles = [
+            "Instrument",
+            "Port",
+            "State",
+            "Poll time",
+            "Requests",
+            "No answer",
+            "Bad check",
+            "Malformed",
+            "Refused",
+        ];
+        grid(ui, ("instruments", 0), &titles, |ui| {
+            for (n, info) in d.instruments.iter().enumerate() {
+                let status = self.snapshot.instruments.get(n).copied();
+                let status = status.unwrap_or_default();
+                ui.label(format!("{} ({})", info.name, info.instrument_type));
+                ui.label(format!(
+                    "{}, address {}",
+                    port_name(info.port),
+                    info.address
+                ));
+                let state = ports::link_text(status.link);
+                match status.link {
+                    InstrumentLink::Answering => ui.label(state),
+                    InstrumentLink::Starting => ui.weak(state),
+                    InstrumentLink::Lost => ui.colored_label(ui.visuals().error_fg_color, state),
+                };
+                ui.label(ports::round_text(&status));
+                ui.label(status.polls.to_string());
+                for n in [status.timeouts, status.crc_errors, status.malformed] {
+                    errors(ui, n, n.to_string());
+                }
+                let refused = status.exceptions.iter().any(|n| *n > 0);
+                errors(ui, refused.into(), ports::refused_text(&status.exceptions));
+                ui.end_row();
+            }
+        });
     }
 
     fn digital_output_row(&mut self, ui: &mut Ui, signal: usize) {
@@ -1086,7 +1180,9 @@ impl Panel {
             .filter(|f| self.snapshot.is_on(**f))
             .map(|f| {
                 let short = self.short_name(f.index());
-                short.rsplit('.').next().unwrap_or(&short).to_owned()
+                // Of `stale.2`, an instrument's second read, the word.
+                let word = |part: &&str| part.parse::<u32>().is_err();
+                short.rsplit('.').find(word).unwrap_or(&short).to_owned()
             })
             .collect();
         Some(if set.is_empty() {
@@ -1097,15 +1193,34 @@ impl Panel {
     }
 
     fn lamps(&self, ui: &mut Ui, signals: &[usize]) {
-        ui.horizontal_wrapped(|ui| {
+        // Along the top: centred, each would stand lower than the one before.
+        let row = Layout::left_to_right(Align::Min).with_main_wrap(true);
+        let size = Vec2::new(ui.available_width(), 0.0);
+        ui.allocate_ui_with_layout(size, row, |ui| {
             for signal in signals {
                 let Ok(id) = u16::try_from(*signal).map(SignalId) else {
                     continue;
                 };
-                let name = &self.description.signals[*signal].name;
-                ui.vertical(|ui| {
-                    ui.label(self.short_name(*signal));
-                    lamp(ui, self.snapshot.is_on(id), INPUT_ON, name);
+                let info = &self.description.signals[*signal];
+                // As wide as its name, so that one with no room left goes to
+                // the next line.
+                let name = WidgetText::from(self.short_name(*signal));
+                let name = name.into_galley(
+                    ui,
+                    Some(TextWrapMode::Extend),
+                    f32::INFINITY,
+                    TextStyle::Body,
+                );
+                let size = Vec2::new(name.size().x, 0.0);
+                ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+                    ui.label(name);
+                    lamp(ui, self.snapshot.is_on(id), INPUT_ON, &info.name);
+                    // An instrument's bit is the last one read.
+                    if !info.fault.is_empty()
+                        && let Some(reason) = self.problem(*signal, info)
+                    {
+                        ui.colored_label(ui.visuals().warn_fg_color, reason);
+                    }
                     if let Some(owner) = self.owner_name(*signal) {
                         ui.weak(owner);
                     }
@@ -1373,9 +1488,14 @@ mod tests {
         for (name, raw) in forced {
             sim.force_input(bus.signal(name).unwrap(), Some(*raw));
         }
-        let (client, core) = local::link(vc_io::describe(&bus), 64);
-        let config = RunnerConfig::for_bus(&bus);
-        let runner = vc_rt::spawn(sim, &bus, core, config).unwrap();
+        harness_on(sim, &bus)
+    }
+
+    /// The panel over a real runner on `sim`.
+    fn harness_on(sim: SimBackend, bus: &vc_config::ResolvedBus) -> Harness<'static, BenchApp> {
+        let (client, core) = local::link(vc_io::describe(bus), 64);
+        let config = RunnerConfig::for_bus(bus);
+        let runner = vc_rt::spawn(sim, bus, core, config).unwrap();
         let app = BenchApp::new(client, Some(runner), "sim (loopback)".into(), RATE_HZ);
         Harness::builder()
             .with_size(Vec2::new(800.0, 1500.0))
@@ -1937,12 +2057,90 @@ mod tests {
         settle(&mut h, |s| {
             s.instruments[0].link == vc_api::InstrumentLink::Answering
         });
-        // The control word and the 22 bytes.
+        // The control word and the 22 bytes, folded away until asked for.
+        assert!(h.query_by_label("owned by the serial port").is_none());
+        h.get_by_label("Port data").click();
+        for _ in 0..30 {
+            h.step();
+        }
         assert_eq!(h.get_all_by_label("owned by the serial port").count(), 23);
         // `run` is the one digital output.
         h.get_by_label("Off").click();
         let run = id(&h, "tc_chuck.run");
         settle(&mut h, |s| s.is_on(run));
+    }
+
+    /// Goal 17 step 17.11: two instruments, one of them without power. The
+    /// one is lost and what was read from it is marked; the other answers.
+    #[test]
+    fn ports_and_instruments_say_which_one_is_lost() {
+        let text = r#"
+            [[slave]]
+            position = 0
+            type = "EL6021"
+            name = "com"
+            port = { protocol = "modbus-rtu", baud = 9600, frame = "8E1" }
+            [[instrument]]
+            name = "tc_chuck"
+            port = "com"
+            address = 1
+            type = "E5CC"
+            param = { decimals = 1 }
+            [[instrument]]
+            name = "tc_lid"
+            port = "com"
+            address = 2
+            type = "E5CC"
+            param = { decimals = 1 }
+        "#;
+        let bus = resolve("test.toml", text, &Catalogue::builtin().unwrap()).unwrap();
+        let mut sim = SimBackend::new(&bus, true);
+        let silent = vc_io::InstrumentFault {
+            silent: true,
+            ..Default::default()
+        };
+        assert!(sim.set_instrument_fault(1, silent));
+        let mut h = harness_on(sim, &bus);
+        h.set_size(Vec2::new(1000.0, 1200.0));
+        settle(&mut h, |s| {
+            s.instruments[0].link == InstrumentLink::Answering
+                && s.instruments[0].round.0 > 0
+                && s.instruments[1].link == InstrumentLink::Lost
+        });
+        h.get_by_label("Serial ports");
+        h.get_by_label("1 of 2 answering");
+        h.get_by_label("tc_chuck (E5CC)");
+        h.get_by_label("com, address 1");
+        h.get_by_label("Answering");
+        h.get_by_label("tc_lid (E5CC)");
+        h.get_by_label("com, address 2");
+        h.get_by_label("Lost");
+        // Only the lost one has no poll time.
+        h.get_by_label("—");
+        let status = h.state().snapshot.instruments[1];
+        assert!(status.timeouts > 0);
+
+        // Its bits are marked as its values are.
+        let marked = h.query_all_by_label("stale").count();
+        assert!(marked > 0);
+        h.get_by_label("Status bits").click();
+        // The section opens with an animation.
+        for _ in 0..30 {
+            h.step();
+        }
+        assert!(h.query_all_by_label("stale").count() > marked);
+        // Every bit is inside the window, on as many lines as it takes.
+        let bits = h.query_all_by_label_contains("tc_lid.status.");
+        let right = bits.map(|b| b.rect().right()).fold(0.0, f32::max);
+        assert!(right > 0.0 && right <= 1000.0, "{right}");
+    }
+
+    #[test]
+    fn without_a_port_there_is_no_serial_section() {
+        let mut h = harness();
+        settle(&mut h, |s| s.cycle > 0);
+        assert!(h.query_by_label("Serial ports").is_none());
+        assert!(h.query_by_label("Instruments").is_none());
     }
 
     #[test]

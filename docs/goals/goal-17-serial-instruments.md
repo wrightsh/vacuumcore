@@ -1,6 +1,6 @@
 # Goal 17 — Serial instruments
 
-Status: current; steps 17.1 to 17.7, 17.9, and 17.10 done (D176 to D183, 2026-12-24). The user
+Status: current; steps 17.1 to 17.7 and 17.9 to 17.11 done (D176 to D183, 2026-12-24). The user
 answered the first round of questions on 2026-12-23: a heater is two
 devices, a contactor and a controller; a chiller keeps running; a
 chiller is a kind of its own, in a later goal; this goal only keeps
@@ -37,9 +37,10 @@ As of 2026-12-24.
   0x4074 0 3 --type uint16`.
 - **The E5CC is not on hand** for a couple of days. Nothing about it
   has been checked at the bench.
-- **Next:** 17.8, which needs the E5CC; 17.11 can go before it on the
-  simulator. The terminal works under IgH (17.2), so pathway C is
-  not needed. The port's code has not yet run against the real terminal.
+- **Next:** 17.8, which needs the E5CC; 17.12 and 17.13 can go before it
+  on the simulator. The loopback wires are off the terminal
+  (2026-12-24). The terminal works under IgH (17.2), so pathway C is not
+  needed. The port's code has not yet run against the real terminal.
 - **Not verified, and written here as if likely:** the E5CC's
   defaults, and that it has no host timeout; the time of a
   poll (about 100 ms is an estimate); the EL2624 relay's rating against
@@ -994,8 +995,19 @@ Not built in this goal. What is decided here so that it fits later:
   higher or not known, which nobody can override (D183), and a behavior heats, soaks, and cools down. The
   contactor stands before the controller in the file, so it opens one
   cycle after the reading.
-- [ ] **17.11 The Maintenance tab:** ports and instruments.
+- [x] **17.11 The Maintenance tab:** ports and instruments.
   *Check:* the screen tests; the user looks at it.
+  *Done 2026-12-24 on the simulator; the user looked at it with the E5CC
+  answering and silent:*
+  under the terminals, a "Serial ports" table (how many of its
+  instruments answer, starts of the terminal, its errors) and an
+  "Instruments" table (answering or lost, the time between its last two
+  answers, requests, and each way one can fail). `vc-bench` draws the
+  same panel, so it has them too. An instrument's status bits are now
+  marked `stale` as its values are, and the mark is that word: it was
+  the number of the read. The bytes of the port's handshake are folded
+  away under "Port data", and status bits go on to a next line where they
+  ran off the window. Nothing in the cyclic task has changed.
 - [ ] **17.12 The kind's document,** with the document-device skill;
   instruments on a tool sheet.
   *Check:* the user approves the assumptions.
