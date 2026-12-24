@@ -1,7 +1,8 @@
 use vc_device::{
-    GaugeState, GaugeStatus, MfcCommand, MfcStatus, RfCommand, RfMode, RfStatus,
-    TemperatureCommand, TemperatureStatus, ThrottleValveCommand, ThrottleValveStatus, TurboCommand,
-    TurboStatus, TwoPositionCommand, TwoPositionStatus, ValveCommand, ValveStatus,
+    ContactorCommand, ContactorStatus, GaugeState, GaugeStatus, MfcCommand, MfcStatus, RfCommand,
+    RfMode, RfStatus, TemperatureCommand, TemperatureStatus, ThrottleValveCommand,
+    ThrottleValveStatus, TurboCommand, TurboStatus, TwoPositionCommand, TwoPositionStatus,
+    ValveCommand, ValveStatus,
 };
 
 use crate::SignalId;
@@ -27,6 +28,7 @@ pub enum DeviceKind {
     RfGenerator,
     ThrottleValve,
     TemperatureController,
+    Contactor,
 }
 
 /// What a client may ask of a device. Each kind accepts some of these; see
@@ -61,6 +63,10 @@ pub enum DeviceCommand {
     SetTemperature(f32),
     /// Stop a temperature controller. It may still be hot.
     TempOff,
+    /// Close a contactor.
+    SwitchOn,
+    /// Open a contactor.
+    SwitchOff,
 }
 
 impl DeviceCommand {
@@ -126,6 +132,11 @@ impl DeviceKind {
             DeviceKind::TemperatureController => &[
                 DeviceCommand::SetTemperature(0.0),
                 DeviceCommand::TempOff,
+                DeviceCommand::Reset,
+            ],
+            DeviceKind::Contactor => &[
+                DeviceCommand::SwitchOn,
+                DeviceCommand::SwitchOff,
                 DeviceCommand::Reset,
             ],
         }
@@ -268,6 +279,7 @@ pub enum DeviceStatus {
     RfGenerator(RfStatus),
     ThrottleValve(ThrottleValveStatus),
     TemperatureController(TemperatureStatus),
+    Contactor(ContactorStatus),
 }
 
 impl DeviceStatus {
@@ -283,6 +295,7 @@ impl DeviceStatus {
             DeviceStatus::RfGenerator(s) => s.fault.is_some(),
             DeviceStatus::ThrottleValve(s) => s.fault.is_some(),
             DeviceStatus::TemperatureController(s) => s.fault.is_some(),
+            DeviceStatus::Contactor(s) => s.fault.is_some(),
         }
     }
 
@@ -297,6 +310,7 @@ impl DeviceStatus {
             DeviceStatus::RfGenerator(s) => s.rf_on,
             DeviceStatus::ThrottleValve(s) => s.open_output || s.close_output || s.output != 0.0,
             DeviceStatus::TemperatureController(s) => s.run,
+            DeviceStatus::Contactor(s) => s.output,
         }
     }
 
@@ -377,6 +391,15 @@ impl DeviceStatus {
                     DeviceCommand::SetTemperature(v) => TemperatureCommand::SetTemperature(v),
                     DeviceCommand::TempOff => TemperatureCommand::Off,
                     DeviceCommand::Reset => TemperatureCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.state.refusal(command)
+            }
+            DeviceStatus::Contactor(s) => {
+                let command = match command {
+                    DeviceCommand::SwitchOn => ContactorCommand::On,
+                    DeviceCommand::SwitchOff => ContactorCommand::Off,
+                    DeviceCommand::Reset => ContactorCommand::Reset,
                     _ => return Some(NOT_THIS_KIND),
                 };
                 s.state.refusal(command)
@@ -472,6 +495,15 @@ impl DeviceStatus {
                 timeout: None,
                 last_travel: None,
                 last_settle: None,
+            }),
+            DeviceKind::Contactor => DeviceStatus::Contactor(ContactorStatus {
+                state: vc_device::ContactorState::Off,
+                fault: None,
+                output: false,
+                elapsed: None,
+                timeout: None,
+                last_on: None,
+                last_off: None,
             }),
             DeviceKind::TemperatureController => {
                 DeviceStatus::TemperatureController(TemperatureStatus {

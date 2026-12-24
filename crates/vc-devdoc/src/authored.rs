@@ -172,6 +172,7 @@ fn id_prefix(kind: DeviceKind) -> &'static str {
         DeviceKind::RfGenerator => "RF-A",
         DeviceKind::ThrottleValve => "THROTTLE-A",
         DeviceKind::TemperatureController => "TEMP-A",
+        DeviceKind::Contactor => "CONTACTOR-A",
     }
 }
 

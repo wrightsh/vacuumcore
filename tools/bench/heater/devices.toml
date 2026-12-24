@@ -10,11 +10,11 @@
 
 [[device]]
 name = "k_heater"
-type = "two_position"
+type = "contactor"
 output = "do.ch6"
-actuated_travel_ms = 100
-rest_travel_ms = 100
-on_fault = "off"
+# No auxiliary contact on the bench: it counts as switched after this time,
+# and one that is welded or does not close is not seen.
+switch_ms = 100
 
 [[device]]
 name = "tc_heater"
@@ -34,6 +34,6 @@ deviation_ms = 30000
 # No set point without power: it would only time out.
 [[device.interlock]]
 commands = ["temp.set"]
-require = [{ device = "k_heater", state = "actuated" }]
-reason = "the heater's contactor must be closed"
+require = [{ device = "k_heater", state = "on" }]
+reason = "the heater's contactor must be on"
 on_lost = "temp.off"

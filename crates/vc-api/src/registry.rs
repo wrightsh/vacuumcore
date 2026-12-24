@@ -167,6 +167,7 @@ impl CommandSpec {
             DeviceKind::RfGenerator => Some("rf"),
             DeviceKind::ThrottleValve => Some("apc"),
             DeviceKind::TemperatureController => Some("temp"),
+            DeviceKind::Contactor => Some("contactor"),
         }
     }
 }
@@ -250,6 +251,15 @@ static SPECS: &[CommandSpec] = &[
         L::Service,
     ),
     entry("apc.reset", "Reset", D(K::ThrottleValve), None, L::Service),
+    entry("contactor.on", "On", D(K::Contactor), None, L::Service),
+    entry("contactor.off", "Off", D(K::Contactor), None, L::Service),
+    entry(
+        "contactor.reset",
+        "Reset",
+        D(K::Contactor),
+        None,
+        L::Service,
+    ),
     entry(
         "temp.set",
         "Set temperature",
@@ -499,6 +509,7 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
             K::RfGenerator => Some("rf.reset"),
             K::ThrottleValve => Some("apc.reset"),
             K::TemperatureController => Some("temp.reset"),
+            K::Contactor => Some("contactor.reset"),
         },
         C::SetFlow(_) => only(K::Mfc, "mfc.set_flow"),
         C::Start => only(K::TurboPump, "turbo.start"),
@@ -507,6 +518,8 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
         C::SetPressure(_) => only(K::ThrottleValve, "apc.set_pressure"),
         C::SetTemperature(_) => only(K::TemperatureController, "temp.set"),
         C::TempOff => only(K::TemperatureController, "temp.off"),
+        C::SwitchOn => only(K::Contactor, "contactor.on"),
+        C::SwitchOff => only(K::Contactor, "contactor.off"),
         C::RfOn => only(K::RfGenerator, "rf.on"),
         C::RfOff => only(K::RfGenerator, "rf.off"),
         C::SetMode(RfMode::Forward) => only(K::RfGenerator, "rf.regulate_forward"),

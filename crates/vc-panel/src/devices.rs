@@ -1,7 +1,9 @@
 //! How a device's status reads in the "Devices" section.
 
 use vc_api::DeviceStatus;
-use vc_device::{BusDuration, GaugeState, PressureUnit};
+use vc_device::{
+    BusDuration, ContactorFault, ContactorState, GaugeState, PressureUnit, TemperatureFault,
+};
 
 /// The text for one device row, from its status.
 #[derive(Debug, PartialEq)]
@@ -29,6 +31,36 @@ fn last(a: (&str, Option<BusDuration>), b: (&str, Option<BusDuration>)) -> Strin
         None => format!("{name} —"),
     };
     format!("{} · {}", one(a), one(b))
+}
+
+/// A temperature controller's fault in words (Goal 17): what was seen,
+/// since "I/O invalid" does not say that it is the temperature.
+fn temperature_fault(fault: TemperatureFault) -> &'static str {
+    match fault {
+        TemperatureFault::SettleTimeout => "did not reach its setpoint",
+        TemperatureFault::Deviation => "off its setpoint",
+        TemperatureFault::Alarm => "alarm on",
+        TemperatureFault::IoInvalid => "no valid temperature",
+    }
+}
+
+fn contactor_state(state: ContactorState) -> &'static str {
+    match state {
+        ContactorState::Off => "Off",
+        ContactorState::SwitchingOn => "Switching on",
+        ContactorState::On => "On",
+        ContactorState::SwitchingOff => "Switching off",
+        ContactorState::Fault => "Fault",
+    }
+}
+
+fn contactor_fault(fault: ContactorFault) -> &'static str {
+    match fault {
+        ContactorFault::OnTimeout => "did not close",
+        ContactorFault::OffTimeout => "did not open, may be welded",
+        ContactorFault::ContactLost => "contact changed by itself",
+        ContactorFault::IoInvalid => "input not valid",
+    }
 }
 
 pub fn text(status: &DeviceStatus) -> DeviceText {
@@ -105,9 +137,18 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
             s.open_output || s.close_output || s.output != 0.0,
             last(("travel", s.last_travel), ("settle", s.last_settle)),
         ),
+        DeviceStatus::Contactor(s) => (
+            contactor_state(s.state).to_owned(),
+            s.fault.map(|f| contactor_fault(f).to_owned()),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.output,
+            last(("on", s.last_on), ("off", s.last_off)),
+        ),
         DeviceStatus::TemperatureController(s) => (
             format!("{:?}", s.state),
-            s.fault.map(|f| format!("{f:?}")),
+            s.fault.map(|f| temperature_fault(f).to_owned()),
             s.elapsed,
             s.timeout,
             s.fault.is_some(),

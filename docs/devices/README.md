@@ -15,6 +15,7 @@ They describe equipment protection and process correctness, not safety functions
 | [RF generator](rf_generator.md) | `rf_generator` | An RF generator with an analog interface: a digital output switches RF on, an analog output gives the power setpoint, and two analog inputs read forward and reflected power. |
 | [Throttle valve](throttle_valve.md) | `throttle_valve` | A throttle valve that holds a pressure with its own control loop, from a transducer wired to it. |
 | [Temperature controller](temperature_controller.md) | `temperature_controller` | A temperature controller that closes its own loop, such as one on a serial line. |
+| [Contactor](contactor.md) | `contactor` | A contactor that switches power, such as a heater's: one digital output closes it, and an auxiliary contact, which may be left out, says whether it is closed. |
 
 ## Tools
 

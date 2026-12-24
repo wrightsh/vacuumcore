@@ -1,6 +1,6 @@
 # Goal 17 — Serial instruments
 
-Status: current; steps 17.1 to 17.7 and 17.9 done (D176 to D181, 2026-12-24). The user
+Status: current; steps 17.1 to 17.7 and 17.9 done (D176 to D182, 2026-12-24). The user
 answered the first round of questions on 2026-12-23: a heater is two
 devices, a contactor and a controller; a chiller keeps running; a
 chiller is a kind of its own, in a later goal; this goal only keeps
@@ -330,7 +330,7 @@ The rule (D177):
   No document calls a register an output that goes off.
 - **What must be off is switched by a real output,** and that output
   is a device of its own (the user's choice): the heater's contactor,
-  a two-position device on a digital output with a watchdog. All
+  a `contactor` on a digital output with a watchdog (D182). All
   off, a lost bus, `kill -9`, and a cable pull drop it as they drop
   every output. "A heater is two devices" below has the interlocks.
 - **Stop is also sent, and not relied on.** On Off, on All off, and
@@ -357,17 +357,17 @@ it safe to heat" is written on it, where a person looks for it.
 [[device]]
 name = "k_chuck"                 # the heater's contactor
 system = "chamber"
-type = "two_position"
+type = "contactor"              # a kind of its own since D182
 output = "do.ch6"
-on_fault = "off"
+switch_ms = 100
 
 # Heat only with a valid temperature below a limit. A lost instrument
 # has no valid temperature, so a cut serial line opens the contactor.
 [[device.interlock]]
-commands = ["two_position.actuate"]
+commands = ["contactor.on"]
 require = [{ device = "tc_chuck", temperature_below = 250.0 }]
 reason = "chuck temperature known and below 250 °C"
-on_lost = "two_position.return"
+on_lost = "contactor.off"
 
 [[device]]
 name = "tc_chuck"                # the E5CC
@@ -380,7 +380,7 @@ run_output = "e5cc.run"
 # No setpoint without power: otherwise it would only time out.
 [[device.interlock]]
 commands = ["temp.set"]
-require = [{ device = "k_chuck", state = "actuated" }]
+require = [{ device = "k_chuck", state = "on" }]
 reason = "heater contactor must be closed"
 on_lost = "temp.off"
 ```
@@ -973,6 +973,11 @@ Not built in this goal. What is decided here so that it fits later:
   `temperature_above` conditions, the contactor's interlock that needs
   them, a behavior, and the user's look at the screen. The document's
   assumptions wait for the user's approval (17.12).
+- [x] **17.9a The contactor as a kind of its own** (D182), asked for by
+  the user after the first look at 17.9 on the simulator.
+  *Done 2026-12-24:* `crates/vc-device/src/contactor.rs`, on the
+  two-position device; its switch icon and On and Off in the tray; the
+  bench heater uses it. No real contactor has been tried.
 - [ ] **17.10 The kind: interlocks, trips, the temperature condition,
   behaviors, readings, icon and tray.** The rest of the skill.
   *Check:* commanded from the Manual tab on the simulator and on the

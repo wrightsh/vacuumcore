@@ -1,0 +1,157 @@
+# What the contactor is for, what its words mean, and what it takes to be
+# true (Goal 16, D169). `cargo xtask device-docs` builds
+# docs/devices/contactor.md from this file, the code, and
+# contactor.scenarios.toml.
+#
+# An assumption's id is kept for good: the id of one that is removed is
+# not used again. The two `approved` keys are written by `cargo xtask
+# device-docs --approve contactor`, which the user runs, and never by hand.
+
+format = 1
+approved = "2026-12-24"
+approved_digest = "a1d473cfad250b1d2fd534696c1053d3244fb0372ccac6664c16e2d39d799a06"
+
+summary = "A contactor that switches power, such as a heater's: one digital output closes it, and an auxiliary contact, which may be left out, says whether it is closed. VacuumCore switches the output, waits for the contact to follow, and faults when it does not close, does not open, or moves by itself."
+models = [
+  "A contactor or a power relay that is open with its coil off, with or without a normally open auxiliary contact. None has been tried yet.",
+]
+
+[state.off]
+text = "The output is off and the contactor is open: its contact says so, or `switch_ms` has gone by. It leaves on On, or on a fault."
+
+[state.switching_on]
+text = "The output is on and the contactor does not yet count as closed. It leaves when it does, on Off, All off, or on a fault."
+
+[state.on]
+text = "The output is on and the contactor is closed: its contact says so, or `switch_ms` has gone by. It leaves on Off, All off, or a fault. It does not say that there is power behind it."
+
+[state.switching_off]
+text = "The output is off and the contactor does not yet count as open. It also starts here, unless its contact is open in the first cycle."
+
+[state.fault]
+text = "The contactor did not follow, moved by itself, or its input cannot be believed. The output is off, and whether the contactor is open is not known. Only Reset is taken."
+
+[fault.on_timeout]
+text = "The contact did not close within `timeout_ms`: a coil that failed, no supply to it, or a contact that is not wired. A contactor with `switch_ms` never has it."
+
+[fault.off_timeout]
+text = "The contact did not open within `timeout_ms`, on Off, on All off, or at the start of the program. The contactor may be welded, with the power still on. It comes again after each Reset for as long as the contact is closed. A contactor with `switch_ms` never has it."
+
+[fault.contact_lost]
+text = "The contact changed with no command, for longer than `input_filter_ms`: it opened while on, as when the coil loses its supply or something else breaks its circuit, or it closed while off."
+
+[fault.io_invalid]
+text = "A terminal flagged the contact's input as invalid, or the bus was lost. It faults at once, in any state."
+
+[key.output]
+text = "The digital output of the coil: on closes the contactor."
+
+[key.contact_input]
+text = "The auxiliary contact, on while the contactor is closed. Leave it out, and give `switch_ms`, if there is none. No key inverts it, so a normally closed contact cannot be used as it is."
+
+[key.timeout_ms]
+text = "How long the contact may take to follow, on and off alike, counted from the command, the first cycle, or a Reset. At least two cycles."
+
+[key.switch_ms]
+text = "How long after the command, or the first cycle, the contactor counts as switched, with nothing to see that it is. At least two cycles."
+
+[key.input_filter_ms]
+text = "How long the contact may be wrong while the contactor is at rest, on or off, before it is a fault. It delays nothing else, and does nothing without a contact. At least two cycles."
+
+[key.on_fault]
+text = "What a fault does to the output. `off` is the only choice: this is the device that cuts the power."
+
+[command."contactor.on"]
+text = "Switches the output on, also while switching off. When it is on already it is taken and changes nothing."
+
+[command."contactor.off"]
+text = "Switches the output off, also while switching on. No interlock can block it. In a fault it is refused; the output is off then."
+
+[command."contactor.reset"]
+text = "Clears a fault. The output stays off, and the contactor counts as off when its contact is open or `switch_ms` has gone by."
+
+[[assumption]]
+id = "CONTACTOR-A1"
+about = "hardware"
+text = "The contactor is open with its coil off, and opens by itself when the coil loses its supply. One that latches stays closed when VacuumCore says off."
+source = ["D177", "D182"]
+not_checked = "Only an auxiliary contact shows it, as `off_timeout`. Without one nothing does."
+
+[[assumption]]
+id = "CONTACTOR-A2"
+about = "hardware"
+text = "With no auxiliary contact, the contactor has switched when `switch_ms` is over. One that is welded counts as off with the power still on, and an interlock that requires that state is met."
+source = ["D182"]
+not_checked = "There is no input to compare it with. Such a contactor has a ring at its icon, as a valve with no switches does."
+
+[[assumption]]
+id = "CONTACTOR-A3"
+about = "hardware"
+text = "The auxiliary contact moves with the power contacts. One that does not, as when a power pole welds and the contact still opens, shows the contactor as off."
+source = ["D182"]
+not_checked = "It is how the contactor is built: one with a mirror contact is made so that this cannot happen."
+
+[[assumption]]
+id = "CONTACTOR-A4"
+about = "hardware"
+text = "Opening the contactor is enough to take the power away: nothing else feeds the load."
+source = ["D177"]
+not_checked = "The device sees its own contact, not the load."
+
+[[assumption]]
+id = "CONTACTOR-A5"
+about = "wiring"
+text = "The output's terminal switches off by itself when process data stops, so a crash of the program opens the contactor."
+source = [
+  "D24",
+  "bench: docs/target-setup.md, Fault and shutdown checks (step 1.8) and Fault checks with the analog and relay outputs (Goal 2 step 2.7)",
+]
+not_checked = "It is the terminal's own watchdog, which the device file does not look at. The bench showed it for an EL2008 and an EL2624."
+
+[[assumption]]
+id = "CONTACTOR-A6"
+about = "process"
+text = "Off is the right place to be when the program starts, on All off, in every fault, and when the bus is lost. It stays off until it is switched on again."
+source = ["D177", "D182"]
+checked_by = [
+  "scenario: all_off",
+  "scenario: bus_lost",
+  "test: crates/vc-device/src/contactor.rs::a_lost_bus_or_an_invalid_input_switches_it_off",
+]
+
+[[assumption]]
+id = "CONTACTOR-A7"
+about = "process"
+text = "The load bears being switched off at any moment, also under full current."
+source = ["D182"]
+not_checked = "Nothing tells the load beforehand. The bench heater's controller is told to stop when its contactor opens, not before."
+
+[[does_not]]
+text = "It is no safety function, and does not take the place of a safety relay, an emergency stop, or a thermal cut-out."
+
+[[does_not]]
+text = "It does not measure current or voltage, and does not know whether the load has power."
+
+[[does_not]]
+text = "It cannot open a welded contactor. It reports one, when it has an auxiliary contact."
+
+[[does_not]]
+text = "It does not count switchings, or keep a least time between them. An On and an Off one after the other are both sent."
+
+[[does_not]]
+text = "It does not drive a latching contactor, or one with a coil for each direction."
+
+[[builder]]
+text = "Drive the coil from an output that is rated for it and has a watchdog, with a suppressor across the coil."
+
+[[builder]]
+text = "Wire a normally open auxiliary contact where a welded contactor could do harm, and give `contact_input` and `timeout_ms`. A contactor with a mirror contact is made for this."
+
+[[builder]]
+text = "Write on it the interlocks for when the power may be on, with `on_lost = \"contactor.off\"`. Off can never be blocked."
+
+[[builder]]
+text = "Put a hardware limit that must work without VacuumCore, such as a thermal cut-out, in series with the coil or the load."
+
+[[builder]]
+text = "At the bench, switch it on and off and compare it with the load; then hold the contact closed to see the fault, and pull the bus cable with it on."

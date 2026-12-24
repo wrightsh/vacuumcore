@@ -2990,6 +2990,23 @@ fault takes that fault's place; the power (`power`,
 in %) is only shown, so its input is never a fault; temperatures are in °C
 only. The icon follows the infrared heater of the user's own set.
 
+**D182 (2026-12-24) — A contactor is a kind of its own (Goal 17).** Chosen
+by the user after seeing the heater's contactor on the simulator as a
+`two_position` device, with a valve's icon and Actuate and Return. The kind
+`contactor` has On, Off, and Reset, the states `off` and `on`, and a switch
+for an icon, after the user's own set. It is the two-position device under
+its own words, as the valve is. An auxiliary contact is optional: with one,
+a contactor that does not close, does not open (welded), or moves by itself
+is a fault; without one, on and off are assumed after `switch_ms`, and the
+icon has the ring of an assumed position. The interlock tables, as
+approved: `contactor.on` can be interlocked, `contactor.off` and
+`contactor.reset` never; a condition may require `off` or `on`; `on_lost`
+may send `contactor.off`. Made in the work: one time for both directions,
+and `on_fault` is `off` with no other choice, since this is the device that
+cuts the power (D177). This is the second kind of Goal 17, which was to add
+one. With it, the faults of the temperature controller and the contactor
+are shown in words ("no valid temperature").
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

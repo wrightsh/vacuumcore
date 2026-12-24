@@ -106,7 +106,10 @@ impl DeviceKind {
             DeviceKind::TemperatureController => {
                 &[Reading::Setpoint, Reading::Temperature, Reading::Power]
             }
-            DeviceKind::TwoPosition | DeviceKind::Valve | DeviceKind::TurboPump => &[],
+            DeviceKind::TwoPosition
+            | DeviceKind::Valve
+            | DeviceKind::TurboPump
+            | DeviceKind::Contactor => &[],
         }
     }
 }
@@ -227,6 +230,7 @@ mod tests {
             DeviceKind::TwoPosition,
             DeviceKind::Valve,
             DeviceKind::TurboPump,
+            DeviceKind::Contactor,
         ] {
             assert!(names(k).is_empty(), "{k:?} has no number");
         }

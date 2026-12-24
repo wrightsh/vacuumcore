@@ -4,9 +4,10 @@
 use serde::Deserialize;
 use vc_api::DeviceKind;
 use vc_device::{
-    BusDuration, GaugeConfig, GaugeConversion, MfcConfig, MfcOnFault, Normally, OnFault,
-    PressureUnit, Regulation, RfConfig, RfMode, TemperatureConfig, TemperatureOnFault,
-    ThrottleValveConfig, TurboConfig, TurboOnFault, TwoPositionConfig, ValveConfig,
+    BusDuration, ContactorConfig, ContactorSensing, GaugeConfig, GaugeConversion, MfcConfig,
+    MfcOnFault, Normally, OnFault, PressureUnit, Regulation, RfConfig, RfMode, TemperatureConfig,
+    TemperatureOnFault, ThrottleValveConfig, TurboConfig, TurboOnFault, TwoPositionConfig,
+    ValveConfig,
 };
 
 use crate::device_keys::{KeyDefault, KeyNeed, KeyType, device_key};
@@ -102,6 +103,13 @@ pub enum DeviceSpec {
         alarm_input: Option<usize>,
         /// Analog input in %, shown only.
         power: Option<usize>,
+    },
+    /// A contactor (Goal 17, D182).
+    Contactor {
+        config: ContactorConfig,
+        output: usize,
+        /// Its auxiliary contact, on while it is closed.
+        contact_input: Option<usize>,
     },
 }
 
@@ -267,6 +275,14 @@ impl ResolvedDevice {
                 v.extend(alarm_input.map(|s| ("alarm_input", s)));
                 v.extend(power.map(|s| ("power", s)));
             }
+            DeviceSpec::Contactor {
+                output,
+                contact_input,
+                ..
+            } => {
+                v.push(("output", *output));
+                v.extend(contact_input.map(|s| ("contact_input", s)));
+            }
         }
         v
     }
@@ -395,6 +411,10 @@ struct RawDevice {
     alarm_input: Option<String>,
     power: Option<String>,
     tolerance: Option<f32>,
+    // contactor
+    contact_input: Option<String>,
+    timeout_ms: Option<u64>,
+    switch_ms: Option<u64>,
     // every type with commands
     #[serde(default)]
     interlock: Vec<RawInterlock>,
@@ -402,7 +422,7 @@ struct RawDevice {
 
 impl RawDevice {
     /// Every optional key, and whether the file gave it.
-    fn given(&self) -> [(&'static str, bool); 62] {
+    fn given(&self) -> [(&'static str, bool); 65] {
         [
             ("output", self.output.is_some()),
             ("on_fault", self.on_fault.is_some()),
@@ -469,6 +489,9 @@ impl RawDevice {
             ("alarm_input", self.alarm_input.is_some()),
             ("power", self.power.is_some()),
             ("tolerance", self.tolerance.is_some()),
+            ("contact_input", self.contact_input.is_some()),
+            ("timeout_ms", self.timeout_ms.is_some()),
+            ("switch_ms", self.switch_ms.is_some()),
         ]
     }
 
@@ -1172,6 +1195,46 @@ fn temperature_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, Strin
     })
 }
 
+/// A contactor (Goal 17, D182): one output, and an auxiliary contact or the
+/// time it takes to switch.
+fn contactor_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
+    d.only(cx)?;
+    let name = cx.required("output", d.output.as_deref(), "the output of its coil")?;
+    let output = cx.signal("output", name)?;
+    let (contact_input, timeout, after) = cx.end(
+        "contact_input",
+        &d.contact_input,
+        "timeout_ms",
+        d.timeout_ms,
+        "switch_ms",
+        d.switch_ms,
+    )?;
+    let sensing = match (timeout, after) {
+        (Some(timeout), _) => ContactorSensing::Contact { timeout },
+        (None, Some(after)) => ContactorSensing::Assumed { after },
+        // `end` gives one of the two.
+        (None, None) => return Err(cx.key("contact_input", "missing")),
+    };
+    let input_filter = match d.input_filter_ms {
+        None => cx.ms_or_default("input_filter_ms", None)?,
+        Some(ms) => cx.duration("input_filter_ms", ms)?,
+    };
+    cx.choice(
+        "on_fault",
+        d.on_fault.as_deref(),
+        |w| (w == "off").then_some(()),
+        "\"off\": a contactor's output goes off in a fault",
+    )?;
+    Ok(DeviceSpec::Contactor {
+        config: ContactorConfig {
+            sensing,
+            input_filter,
+        },
+        output,
+        contact_input,
+    })
+}
+
 /// A turbo pump: a start output, an at-speed input, and an optional
 /// accelerating input.
 fn turbo_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
@@ -1596,8 +1659,8 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
         let Some(kind) = DeviceKind::from_word(&d.ty) else {
             return Err(format!(
                 "{at}, key `type`: `{}` is not \"valve\", \"two_position\", \"gauge\", \"mfc\", \
-                 \"turbo_pump\", \"rf_generator\", \"throttle_valve\", or \
-                 \"temperature_controller\"",
+                 \"turbo_pump\", \"rf_generator\", \"throttle_valve\", \
+                 \"temperature_controller\", or \"contactor\"",
                 d.ty
             ));
         };
@@ -1618,6 +1681,7 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             DeviceKind::RfGenerator => rf_spec(&mut cx, &d)?,
             DeviceKind::ThrottleValve => throttle_valve_spec(&mut cx, &d)?,
             DeviceKind::TemperatureController => temperature_spec(&mut cx, &d)?,
+            DeviceKind::Contactor => contactor_spec(&mut cx, &d)?,
         };
         // Join the system, creating it if the file declares none.
         let group = d.system.clone().unwrap_or_default();
@@ -2832,6 +2896,47 @@ deviation_ms = 30000
     }
 
     #[test]
+    fn a_contactor_has_a_contact_or_a_time() {
+        let file = |keys: &str| {
+            let text = format!("[[device]]\nname = \"k\"\ntype = \"contactor\"\n{keys}\n");
+            load(&text, &bus())
+        };
+        let d = file("output = \"do.ch4\"\ncontact_input = \"di.ch4\"\ntimeout_ms = 200").unwrap();
+        let DeviceSpec::Contactor {
+            config,
+            contact_input,
+            ..
+        } = &d.devices[0].spec
+        else {
+            panic!("a contactor");
+        };
+        let timeout = BusDuration::from_millis(200);
+        assert_eq!(config.sensing, ContactorSensing::Contact { timeout });
+        assert!(contact_input.is_some());
+        let d = file("output = \"do.ch4\"\nswitch_ms = 100").unwrap();
+        assert_eq!(d.devices[0].signals().len(), 1);
+        for (keys, problem) in [
+            ("switch_ms = 100", "key `output`: missing"),
+            ("output = \"do.ch4\"", "key `contact_input`: missing"),
+            (
+                "output = \"do.ch4\"\ncontact_input = \"di.ch4\"",
+                "key `timeout_ms`: missing",
+            ),
+            (
+                "output = \"do.ch4\"\ncontact_input = \"di.ch4\"\nswitch_ms = 100",
+                "are both given; use one",
+            ),
+            (
+                "output = \"do.ch4\"\nswitch_ms = 100\non_fault = \"hold\"",
+                "key `on_fault`: `hold` is not \"off\"",
+            ),
+        ] {
+            let p = file(keys).unwrap_err();
+            assert!(p.contains(problem), "{keys}: {p}");
+        }
+    }
+
+    #[test]
     fn bad_temperature_controllers_say_what_is_wrong() {
         let bus = heater_bus();
         for (from, to, problem) in [
@@ -3018,6 +3123,19 @@ deviation_ms = 30000
             (K::RfGenerator, rf_bus(), bare(crate::BENCH_RF_DEVICES)),
             (K::ThrottleValve, demo_bus(), bare(APC)),
             (K::TemperatureController, heater_bus(), HEATER.to_owned()),
+            (
+                K::Contactor,
+                bus(),
+                device(K::Contactor, "output = \"do.ch4\"\nswitch_ms = 100\n"),
+            ),
+            (
+                K::Contactor,
+                bus(),
+                device(
+                    K::Contactor,
+                    "output = \"do.ch4\"\ncontact_input = \"di.ch4\"\ntimeout_ms = 200\n",
+                ),
+            ),
         ]
     }
 

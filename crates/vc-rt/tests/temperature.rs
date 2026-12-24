@@ -149,7 +149,7 @@ impl Rig {
 
     fn close_contactor(&mut self) {
         assert_eq!(
-            self.send(CONTACTOR, DeviceCommand::Actuate),
+            self.send(CONTACTOR, DeviceCommand::SwitchOn),
             CommandResult::Applied
         );
         self.steps(20);
@@ -220,7 +220,7 @@ fn no_set_point_without_the_contactor_and_off_when_it_opens() {
     assert_eq!(r.send(HEATER, set), INTERLOCKED);
     assert_eq!(r.tc().state, TemperatureState::Off);
     r.heat();
-    r.send(CONTACTOR, DeviceCommand::Return);
+    r.send(CONTACTOR, DeviceCommand::SwitchOff);
     r.steps(3);
     let s = r.tc();
     assert_eq!((s.state, s.run), (TemperatureState::Off, false), "{s:?}");
@@ -275,7 +275,7 @@ fn without_power_it_deviates_and_then_times_out() {
         "",
     );
     r.heat();
-    r.send(CONTACTOR, DeviceCommand::Return);
+    r.send(CONTACTOR, DeviceCommand::SwitchOff);
     r.steps(1000);
     let s = r.tc();
     assert_eq!((s.fault, s.run), (Some(TemperatureFault::Deviation), false));

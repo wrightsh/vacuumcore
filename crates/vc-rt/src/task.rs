@@ -14,10 +14,11 @@ use vc_config::{
     ResolvedInterlock, Scale, SignalKind,
 };
 use vc_device::{
-    BusDuration, BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator,
-    RfInputs, TemperatureCommand, TemperatureController, TemperatureInputs, ThrottleValve,
-    ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition,
-    TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
+    BusDuration, BusTime, Contactor, ContactorCommand, ContactorInputs, Gauge, GaugeInputs, Mfc,
+    MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs, TemperatureCommand,
+    TemperatureController, TemperatureInputs, ThrottleValve, ThrottleValveCommand,
+    ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand,
+    TwoPositionInputs, Valve, ValveCommand, ValveInputs,
 };
 use vc_io::{InstrumentChange, IoBackend, Ports};
 use vc_system::{Devices, System, Taken, Tool};
@@ -32,6 +33,7 @@ enum Machine {
     Rf(RfGenerator),
     ThrottleValve(ThrottleValve),
     Temperature(TemperatureController),
+    Contactor(Contactor),
 }
 
 /// What a device does at its next step.
@@ -278,6 +280,19 @@ impl Device {
                 d.raw[0] = d.to_raw(0, 0.0);
                 d
             }
+            DeviceSpec::Contactor {
+                config,
+                output,
+                contact_input,
+            } => {
+                let mut d = Self::with(
+                    Machine::Contactor(Contactor::new(*config)),
+                    DeviceKind::Contactor,
+                );
+                d.outputs[0] = Some(*output);
+                d.inputs[0] = *contact_input;
+                d
+            }
         }
     }
 
@@ -302,6 +317,7 @@ impl Device {
             Machine::Rf(m) => m.clear_output(),
             Machine::ThrottleValve(m) => m.clear_output(),
             Machine::Temperature(m) => m.clear_output(),
+            Machine::Contactor(m) => m.clear_output(),
         }
     }
 
@@ -344,6 +360,7 @@ impl Device {
             Machine::Rf(m) => DeviceStatus::RfGenerator(m.status(now)),
             Machine::ThrottleValve(m) => DeviceStatus::ThrottleValve(m.status(now)),
             Machine::Temperature(m) => DeviceStatus::TemperatureController(m.status(now)),
+            Machine::Contactor(m) => DeviceStatus::Contactor(m.status(now)),
         }
     }
 
@@ -513,6 +530,23 @@ impl Device {
                     ],
                     r.command_rejected,
                 )
+            }
+            Machine::Contactor(m) => {
+                let command = match pending {
+                    Pending::AllOff | Pending::Command(DeviceCommand::SwitchOff) => {
+                        Some(ContactorCommand::Off)
+                    }
+                    Pending::Command(DeviceCommand::SwitchOn) => Some(ContactorCommand::On),
+                    Pending::Command(DeviceCommand::Reset) => Some(ContactorCommand::Reset),
+                    Pending::Nothing | Pending::Command(_) => None,
+                };
+                let inputs = ContactorInputs {
+                    contact: on(0),
+                    valid,
+                    bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                ([i32::from(r.output), 0, 0], r.command_rejected)
             }
             Machine::Temperature(m) => {
                 let command = match pending {
