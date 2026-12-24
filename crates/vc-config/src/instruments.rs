@@ -438,6 +438,8 @@ pub struct ResolvedInstrument {
     pub name: String,
     pub ty: InstrumentType,
     pub address: u8,
+    /// What the bus file gives for each of [`InstrumentType::params`].
+    pub params: BTreeMap<String, u8>,
     pub stale_ms: u32,
     /// Its signals in [`ResolvedBus::signals`].
     pub signals: Range<usize>,
@@ -690,7 +692,7 @@ pub(crate) fn resolve_instrument(
             .ok_or_else(|| {
                 format!("{at}, param `{param}`: must be a whole number, 0 to {MAX_DECIMALS}")
             })?;
-        params.insert(param.as_str(), places);
+        params.insert(param.clone(), places);
     }
 
     let first = bus.signals.len();
@@ -772,6 +774,7 @@ pub(crate) fn resolve_instrument(
         name,
         ty: ty.clone(),
         address: raw.address,
+        params,
         stale_ms,
         signals,
         stale,

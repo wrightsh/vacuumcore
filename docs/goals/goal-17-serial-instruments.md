@@ -1,6 +1,6 @@
 # Goal 17 — Serial instruments
 
-Status: current; steps 17.1 to 17.7 and 17.9 to 17.11 done (D176 to D183, 2026-12-24). The user
+Status: current; steps 17.1 to 17.7 and 17.9 to 17.12 done (D176 to D183, 2026-12-24). The user
 answered the first round of questions on 2026-12-23: a heater is two
 devices, a contactor and a controller; a chiller keeps running; a
 chiller is a kind of its own, in a later goal; this goal only keeps
@@ -37,7 +37,7 @@ As of 2026-12-24.
   0x4074 0 3 --type uint16`.
 - **The E5CC is not on hand** for a couple of days. Nothing about it
   has been checked at the bench.
-- **Next:** 17.8, which needs the E5CC; 17.12 and 17.13 can go before it
+- **Next:** 17.8, which needs the E5CC; 17.13 can go before it
   on the simulator. The loopback wires are off the terminal
   (2026-12-24). The terminal works under IgH (17.2), so pathway C is not
   needed. The port's code has not yet run against the real terminal.
@@ -1008,9 +1008,18 @@ Not built in this goal. What is decided here so that it fits later:
   the number of the read. The bytes of the port's handshake are folded
   away under "Port data", and status bits go on to a next line where they
   ran off the window. Nothing in the cyclic task has changed.
-- [ ] **17.12 The kind's document,** with the document-device skill;
+- [x] **17.12 The kind's document,** with the document-device skill;
   instruments on a tool sheet.
   *Check:* the user approves the assumptions.
+  *Done 2026-12-24:* the documents of both kinds came with 17.9 and
+  17.9a, and the user approved them then; nothing in them has changed. A
+  tool sheet now has a part for each serial port, after the devices: the
+  line's settings and that they are checked and not set (D179), that what
+  is written is a message and not an output (D177), and for each
+  instrument its address, decimal places, when it is lost, what is
+  written to it first, and a table of its registers with the devices that
+  use them. A tool with no port has the sheet it had. The E5CC's registers
+  are from its manual and have not been read from a real one (17.8).
 - [ ] **17.13 Two instruments, and the room for a chiller.** On the
   simulator: two E5CCs on one port, and a second port; an output
   register with `at_start = "adopt"`, in the port's tests only. The

@@ -94,3 +94,56 @@ In the behaviors:
 | Behavior | Commands | Waits for or checks | Records |
 | --- | --- | --- | --- |
 | Heat, soak, and cool down (`heater.heat`) | `temp.set` setting `heat_temperature` until `at_temperature`; `temp.off` until `off`; on abort: `temp.off` until `off` | below setting `cool_below` |  |
+
+## Serial port `com`
+
+EL6021 at position 6, Modbus RTU.
+
+| Line |  |
+| --- | --- |
+| Baud rate | 9600 |
+| Data frame | 8E1 |
+| Waits for an answer | 200 ms |
+| Silence after an answer | 5 ms |
+
+The terminal stores the baud rate and the data frame. VacuumCore checks them
+at the start, and does not start when they differ from these.
+
+What is written to an instrument is a message, not an output: the instrument
+keeps what it was last told when the line is cut, the bus is lost, or the
+program ends. What must be off then is switched by an output of a terminal.
+
+The times between reads are the shortest: one request is on the line at a
+time, so a line with much on it takes longer. The Maintenance tab shows what
+it takes.
+
+### `e5cc`
+
+Omron E5CC digital temperature controller, Modbus RTU (`E5CC`), at address 1.
+
+| Decimal places |  |
+| --- | --- |
+| `decimals` | 1 |
+
+It is lost after 1000 ms without a good answer. A value is stale, and not valid, after the same time or three of its read periods, whichever is longer.
+
+Written first, at the start and whenever it comes back: `0x0001` to register `0x0000`, then `0x0401` to register `0x0000`.
+
+| Signal | Is a | Register | On the line | Scale | Used by |
+| --- | --- | --- | --- | --- | --- |
+| `e5cc.run` | digital output | `0x0000` | written on a change and every 5000 ms, `0x0100` for on and `0x0101` for off |  | [`heater.tc_heater`](#heatertc_heater), `run_output` |
+| `e5cc.sp` | analog output | `0x2103` | written on a change and every 5000 ms | -3276.8 to 3276.7 °C for raw -32768 to 32767 | [`heater.tc_heater`](#heatertc_heater), `setpoint` |
+| `e5cc.decimal_point` | analog input | `0x2410` | read every 5000 ms |  |  |
+| `e5cc.heater_current` | analog input | `0x2003` | read every 100 ms | 0 to 1 A for raw 0 to 10 |  |
+| `e5cc.internal_sp` | analog input | `0x2002` | read every 100 ms | 0 to 1 °C for raw 0 to 10 |  |
+| `e5cc.mv` | analog input | `0x2004` | read every 100 ms | 0 to 1 % for raw 0 to 10 | [`heater.tc_heater`](#heatertc_heater), `power` |
+| `e5cc.pv` | analog input | `0x2000` | read every 100 ms | 0 to 1 °C for raw 0 to 10 | [`heater.tc_heater`](#heatertc_heater), `temperature` |
+| `e5cc.status.ad_error` | digital input | `0x2001` bit 2 | read every 100 ms |  |  |
+| `e5cc.status.alarm_1` | digital input | `0x2001` bit 12 | read every 100 ms |  | [`heater.tc_heater`](#heatertc_heater), `alarm_input` |
+| `e5cc.status.alarm_2` | digital input | `0x2001` bit 13 | read every 100 ms |  |  |
+| `e5cc.status.heater_burnout` | digital input | `0x2001` bit 10 | read every 100 ms |  |  |
+| `e5cc.status.input_error` | digital input | `0x2001` bit 6 | read every 100 ms |  |  |
+| `e5cc.status.output_on` | digital input | `0x2001` bit 8 | read every 100 ms |  |  |
+| `e5cc.status.ram_mode` | digital input | `0x2407` bit 4 | read every 1000 ms |  |  |
+| `e5cc.status.stopped` | digital input | `0x2407` bit 8 | read every 1000 ms |  |  |
+| `e5cc.status.writing_on` | digital input | `0x2407` bit 9 | read every 1000 ms |  |  |
