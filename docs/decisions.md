@@ -2971,6 +2971,25 @@ temperature, Fault. An interlock may require `temperature_below` or
 does not meet it. It is shown in a bench set-up, `tools/bench/heater`, and
 not in the demo tool, which stays as it is.
 
+**D181 (2026-12-24) — How the temperature controller behaves (Goal 17).**
+Chosen by the user: `on_fault` is `off` by default, and `hold` can be
+chosen; while off, the set point stays the last one given (0 °C after a
+start), so an E5CC started from its own panel would heat to it, and the
+contactor is what prevents that; `run_output` is required, and an optional
+`alarm_input` is a fault in every state, off too, and always stops the
+controller, whatever `on_fault` says. The interlock tables, as
+approved: `temp.set` can be interlocked, `temp.off` and `temp.reset` never;
+a condition may require `off` or `at_temperature`; `on_lost` may send
+`temp.off`. `off` means told to stop, not cool: a tool that needs a cool
+part asks for a temperature (`temperature_below`, step 17.10). As for the
+other kinds: a new set point settles again, Reset leaves it off, and a lost
+bus asks for stop whatever `on_fault` says. Smaller choices made in the
+work: zero is a temperature, held to `min`, and never off; `hold` runs on
+also while the temperature is unknown; an alarm that comes on in a held
+fault takes that fault's place; the power (`power`,
+in %) is only shown, so its input is never a fault; temperatures are in °C
+only. The icon follows the infrared heater of the user's own set.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

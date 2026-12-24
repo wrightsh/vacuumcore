@@ -14,6 +14,7 @@ They describe equipment protection and process correctness, not safety functions
 | [Turbo pump](turbo_pump.md) | `turbo_pump` | A turbo pump run by its own controller: one digital output starts and stops it, one digital input says that it is at speed, and a second, which may be left out, that it is accelerating. |
 | [RF generator](rf_generator.md) | `rf_generator` | An RF generator with an analog interface: a digital output switches RF on, an analog output gives the power setpoint, and two analog inputs read forward and reflected power. |
 | [Throttle valve](throttle_valve.md) | `throttle_valve` | A throttle valve that holds a pressure with its own control loop, from a transducer wired to it. |
+| [Temperature controller](temperature_controller.md) | `temperature_controller` | A temperature controller that closes its own loop, such as one on a serial line. |
 
 ## Tools
 
@@ -25,6 +26,7 @@ interlocks, and the behaviors that use them.
 | [Bench](../tools/bench.md) | [tools/bench](../../tools/bench) | 1 |
 | [Bench: throttle valve](../tools/bench-apc.md) | [tools/bench/apc](../../tools/bench/apc) | 1 |
 | [Bench: gauge](../tools/bench-gauge.md) | [tools/bench/gauge](../../tools/bench/gauge) | 1 |
+| [Bench: heater](../tools/bench-heater.md) | [tools/bench/heater](../../tools/bench/heater) | 2 |
 | [Bench: interlocks](../tools/bench-interlocks.md) | [tools/bench/interlocks](../../tools/bench/interlocks) | 4 |
 | [Bench: MFC](../tools/bench-mfc.md) | [tools/bench/mfc](../../tools/bench/mfc) | 1 |
 | [Bench: RF generator](../tools/bench-rf.md) | [tools/bench/rf](../../tools/bench/rf) | 1 |

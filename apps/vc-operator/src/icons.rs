@@ -4,8 +4,8 @@
 use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use vc_api::{DeviceDescription, DeviceKind, DeviceStatus, InterlockStatus};
 use vc_device::{
-    GaugeState, MfcState, RfState, ThrottleValveState, ThrottleValveStatus, TurboState,
-    TwoPositionState, ValveState,
+    GaugeState, MfcState, RfState, TemperatureState, TemperatureStatus, ThrottleValveState,
+    ThrottleValveStatus, TurboState, TwoPositionState, ValveState,
 };
 use vc_theme::Theme;
 
@@ -26,15 +26,16 @@ pub enum Look {
 
 /// The look of a device in `status`.
 ///
-/// A gauge, an MFC, a turbo pump, an RF generator, and a throttle valve
-/// have their own icons and never reach this.
+/// A gauge, an MFC, a turbo pump, an RF generator, a throttle valve, and a
+/// temperature controller have their own icons and never reach this.
 pub fn look(status: &DeviceStatus) -> Look {
     match status {
         DeviceStatus::Gauge(_)
         | DeviceStatus::Mfc(_)
         | DeviceStatus::TurboPump(_)
         | DeviceStatus::RfGenerator(_)
-        | DeviceStatus::ThrottleValve(_) => Look::Inactive,
+        | DeviceStatus::ThrottleValve(_)
+        | DeviceStatus::TemperatureController(_) => Look::Inactive,
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -62,7 +63,8 @@ pub fn position_assumed(info: &DeviceDescription) -> bool {
         | DeviceKind::Mfc
         | DeviceKind::TurboPump
         | DeviceKind::RfGenerator
-        | DeviceKind::ThrottleValve => false,
+        | DeviceKind::ThrottleValve
+        | DeviceKind::TemperatureController => false,
     }
 }
 
@@ -281,6 +283,61 @@ pub fn paint_throttle_valve(
         let mirror = Vec2::new(-cross.x, cross.y);
         painter.line_segment([at(-cross), at(cross)], stroke);
         painter.line_segment([at(-mirror), at(mirror)], stroke);
+    }
+}
+
+/// A heater's waves: where each begins above the plate and how tall it is,
+/// how far it sways, and how far the outer ones are from the middle, as
+/// shares of half the size.
+const HEAT_BASE: f32 = 0.3;
+const HEAT_HEIGHT: f32 = 0.8;
+const HEAT_SWAY: f32 = 0.1;
+const HEAT_APART: f32 = 0.42;
+const HEAT_STEPS: u16 = 12;
+/// The plate's half length and its place below the centre.
+const PLATE: f32 = 0.6;
+const PLATE_AT: f32 = 0.5;
+
+/// Paint a temperature controller (Goal 17), after the user's own infrared
+/// heater: a square with a plate, and waves of heat rising from it while the
+/// controller is told to run. Off has the inactive fill; at temperature the
+/// active fill; settling the outline in the moving colour; fault a cross.
+pub fn paint_temperature(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    status: &TemperatureStatus,
+    theme: &Theme,
+) {
+    use TemperatureState as S;
+    let device = &theme.color.viewport.device;
+    let h = size / 2.0;
+    let at = |x: f32, y: f32| center + turn(Vec2::new(x * h, y * h), rotate);
+    let (outline, fill) = match status.state {
+        S::Off => (device.outline, device.inactive),
+        S::Settling => (device.moving, device.inactive),
+        S::AtTemperature => (device.outline, device.active),
+        S::Fault => (device.fault, device.inactive),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    let body = Rect::from_center_size(center, Vec2::splat(size * BODY_SQUARE));
+    painter.rect(body, theme.radius.s, fill, stroke, StrokeKind::Middle);
+    painter.line_segment([at(-PLATE, PLATE_AT), at(PLATE, PLATE_AT)], stroke);
+    if status.run {
+        for x in [-HEAT_APART, 0.0, HEAT_APART] {
+            let wave = (0..=HEAT_STEPS).map(|n| {
+                let t = f32::from(n) / f32::from(HEAT_STEPS);
+                let sway = (t * std::f32::consts::TAU).sin() * HEAT_SWAY;
+                at(x + sway, HEAT_BASE - t * HEAT_HEIGHT)
+            });
+            painter.add(Shape::line(wave.collect(), stroke));
+        }
+    }
+    if status.state == S::Fault {
+        let cross = CROSS * BODY_SQUARE;
+        painter.line_segment([at(-cross, -cross), at(cross, cross)], stroke);
+        painter.line_segment([at(-cross, cross), at(cross, -cross)], stroke);
     }
 }
 

@@ -127,6 +127,7 @@ pub(crate) fn title(kind: DeviceKind) -> &'static str {
         DeviceKind::TurboPump => "Turbo pump",
         DeviceKind::RfGenerator => "RF generator",
         DeviceKind::ThrottleValve => "Throttle valve",
+        DeviceKind::TemperatureController => "Temperature controller",
     }
 }
 

@@ -245,6 +245,9 @@ impl Manual {
                 DeviceStatus::ThrottleValve(apc) => {
                     icons::paint_throttle_valve(&painter, center, size, place.rotate, apc, theme);
                 }
+                DeviceStatus::TemperatureController(tc) => {
+                    icons::paint_temperature(&painter, center, size, place.rotate, tc, theme);
+                }
                 _ => icons::paint(
                     &painter,
                     center,

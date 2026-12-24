@@ -1,0 +1,4 @@
+# A heater with a temperature controller on the bench (Goal 17).
+format = 1
+name = "bench-heater"
+title = "Bench: heater"

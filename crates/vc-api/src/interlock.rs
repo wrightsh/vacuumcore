@@ -7,8 +7,8 @@
 //! three (the add-device skill says how).
 
 use vc_device::{
-    GaugeState, GaugeStatus, MfcState, RfState, ThrottleValveState, TurboState, TwoPositionState,
-    ValveState,
+    GaugeState, GaugeStatus, MfcState, RfState, TemperatureState, ThrottleValveState, TurboState,
+    TwoPositionState, ValveState,
 };
 
 use crate::{DeviceCommand, DeviceKind, DeviceStatus};
@@ -59,6 +59,9 @@ impl Trip {
                 matches!(s.state, TurboState::Stopped | TurboState::Decelerating)
             }
             (C::RfOff, DeviceStatus::RfGenerator(s)) => s.state == RfState::Off,
+            (C::TempOff, DeviceStatus::TemperatureController(s)) => {
+                s.state == TemperatureState::Off
+            }
             _ => false,
         }
     }
@@ -107,10 +110,13 @@ pub enum ConditionState {
     Stopped,
     /// Turbo pump.
     AtSpeed,
-    /// RF generator.
+    /// RF generator; temperature controller, which is told to stop and may
+    /// still be hot.
     Off,
     /// RF generator.
     On,
+    /// Temperature controller at its set point.
+    AtTemperature,
 }
 
 /// One device's interlocks in a snapshot.
@@ -168,6 +174,10 @@ impl ConditionState {
             (S::Controlling, DeviceStatus::ThrottleValve(s)) => {
                 s.state == ThrottleValveState::Controlling
             }
+            (S::Off, DeviceStatus::TemperatureController(s)) => s.state == TemperatureState::Off,
+            (S::AtTemperature, DeviceStatus::TemperatureController(s)) => {
+                s.state == TemperatureState::AtTemperature
+            }
             _ => false,
         }
     }
@@ -185,6 +195,7 @@ impl ConditionState {
             ConditionState::AtSpeed => "at_speed",
             ConditionState::Off => "off",
             ConditionState::On => "on",
+            ConditionState::AtTemperature => "at_temperature",
         }
     }
 }
@@ -230,6 +241,7 @@ impl DeviceKind {
             DeviceKind::RfGenerator => matches!(command, C::RfOn),
             // Two-way, and a set point moves it too (D124).
             DeviceKind::ThrottleValve => matches!(command, C::Open | C::Close | C::SetPressure(_)),
+            DeviceKind::TemperatureController => matches!(command, C::SetTemperature(_)),
             DeviceKind::Gauge => false,
         }
     }
@@ -253,12 +265,14 @@ impl DeviceKind {
         const MFC: [Trip; 1] = [trip(C::SetFlow(0.0), C::SetFlow(0.0))];
         const TURBO: [Trip; 1] = [trip(C::Stop, C::Start)];
         const RF: [Trip; 1] = [trip(C::RfOff, C::RfOn)];
+        const TEMPERATURE: [Trip; 1] = [trip(C::TempOff, C::SetTemperature(0.0))];
         match self {
             DeviceKind::Valve => &VALVE,
             DeviceKind::TwoPosition => &TWO_POSITION,
             DeviceKind::Mfc => &MFC,
             DeviceKind::TurboPump => &TURBO,
             DeviceKind::RfGenerator => &RF,
+            DeviceKind::TemperatureController => &TEMPERATURE,
             // Open and close both drive an output on (D95, D124).
             DeviceKind::ThrottleValve | DeviceKind::Gauge => &[],
         }
@@ -284,6 +298,7 @@ impl DeviceKind {
             DeviceKind::TurboPump => &[S::Stopped, S::AtSpeed],
             DeviceKind::RfGenerator => &[S::Off, S::On],
             DeviceKind::ThrottleValve => &[S::Open, S::Closed, S::Controlling],
+            DeviceKind::TemperatureController => &[S::Off, S::AtTemperature],
             DeviceKind::Gauge => &[],
         }
     }
@@ -306,6 +321,7 @@ impl DeviceKind {
             DeviceKind::Mfc => &[ValuePlace::Command(C::SetFlow(0.0))],
             DeviceKind::RfGenerator => &[ValuePlace::Command(C::SetPower(0.0))],
             DeviceKind::ThrottleValve => &[ValuePlace::Command(C::SetPressure(0.0))],
+            DeviceKind::TemperatureController => &[ValuePlace::Command(C::SetTemperature(0.0))],
             DeviceKind::Gauge => &[ValuePlace::Threshold],
             DeviceKind::Valve | DeviceKind::TwoPosition | DeviceKind::TurboPump => &[],
         }
@@ -353,6 +369,11 @@ mod tests {
             interlockable_ids(DeviceKind::ThrottleValve),
             ["apc.open", "apc.close", "apc.set_pressure"]
         );
+        // Goal 17 (D181).
+        assert_eq!(
+            interlockable_ids(DeviceKind::TemperatureController),
+            ["temp.set"]
+        );
         assert!(interlockable_ids(DeviceKind::Gauge).is_empty());
     }
 
@@ -387,6 +408,7 @@ mod tests {
                 C::Reset,
                 C::Stop,
                 C::RfOff,
+                C::TempOff,
                 C::SetPower(1.0),
                 C::SetMode(RfMode::Forward),
                 C::SetMode(RfMode::Load),
@@ -417,6 +439,10 @@ mod tests {
         assert_eq!(ids(DeviceKind::Mfc), [("mfc.set_flow", "mfc.set_flow")]);
         assert_eq!(ids(DeviceKind::TurboPump), [("turbo.stop", "turbo.start")]);
         assert_eq!(ids(DeviceKind::RfGenerator), [("rf.off", "rf.on")]);
+        assert_eq!(
+            ids(DeviceKind::TemperatureController),
+            [("temp.off", "temp.set")]
+        );
         assert!(ids(DeviceKind::ThrottleValve).is_empty());
         assert!(ids(DeviceKind::Gauge).is_empty());
     }
@@ -489,6 +515,10 @@ mod tests {
         assert_eq!(
             names(DeviceKind::ThrottleValve),
             ["open", "closed", "controlling"]
+        );
+        assert_eq!(
+            names(DeviceKind::TemperatureController),
+            ["off", "at_temperature"]
         );
         assert!(names(DeviceKind::Gauge).is_empty());
         assert_eq!(

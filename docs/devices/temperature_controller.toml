@@ -1,0 +1,206 @@
+# What the temperature controller is for, what its words mean, and what it
+# takes to be true (Goal 16, D169). `cargo xtask device-docs` builds
+# docs/devices/temperature_controller.md from this file, the code, and
+# temperature_controller.scenarios.toml.
+#
+# An assumption's id is kept for good: the id of one that is removed is
+# not used again. The two `approved` keys are written by `cargo xtask
+# device-docs --approve temperature_controller`, which the user runs, and
+# never by hand.
+
+format = 1
+approved = "2026-12-24"
+approved_digest = "a2c073227da9f24a9a9b020eff74e87cd7cce6abe34de52ea429de31dabcd05f"
+
+summary = "A temperature controller that closes its own loop, such as one on a serial line. VacuumCore gives it a set point, tells it to run or to stop, waits for the temperature to settle, and faults when it does not get there, does not stay, or cannot be read. What gives the heater its power is a device of its own."
+models = [
+  "An Omron E5CC on an EL6021, by Modbus RTU (catalog/omron/e5cc.toml). It has not been tried on a real one yet.",
+]
+
+[state.off]
+text = "The controller is told to stop. It does not mean cool: the temperature is shown and not watched, and an interlock or a behavior that needs a cool part must ask for something else. It starts here, and Off, Reset, and All off lead here. Only the alarm is watched."
+
+[state.settling]
+text = "A set point was given and the controller is told to run. The temperature has not yet stayed within `tolerance` for `settle_ms`. It leaves when it has, on Off or All off, or on a fault."
+
+[state.at_temperature]
+text = "The temperature settled on the set point. It may be out of tolerance for up to `deviation_ms` while this state still holds, also for an interlock that requires it."
+
+[state.fault]
+text = "The temperature did not settle or stay, cannot be read, or the alarm came on. With `on_fault` `off` the controller is told to stop; with `hold` it runs on at the set point it had, but for the alarm, which always stops it. Only Reset is taken; All off stops the controller and leaves the fault."
+
+[fault.settle_timeout]
+text = "The temperature did not settle within `settle_timeout_ms` of the last `temp.set`: no power to the heater, a heater that is broken or too weak, a sensor that is not on the part, or too short a time."
+
+[fault.deviation]
+text = "Once settled, the temperature was out of tolerance for `deviation_ms` without a break: the heater lost its power, or the load changed by more than the controller can make up for."
+
+[fault.alarm]
+text = "`alarm_input` was on for `input_filter_ms` without a break. It is the one fault that also comes in `off`, and it comes again after a Reset for as long as the input is on. It always stops the controller, also with `on_fault` `hold`, and also when it comes on in another fault in which the controller runs on, whose place it takes. What the alarm means is set on the instrument."
+
+[fault.io_invalid]
+text = "The temperature or the alarm could not be believed while the controller was told to run, or the bus was lost: an instrument that does not answer, a sensor it reports as open, or a cut line. It faults at once, but an instrument on a serial line is called stale only after its own limit, 1 s unless the bus file says otherwise."
+
+[key.setpoint]
+text = "The analog output that carries the set point, scaled in °C. It holds the last one given, also in `off` and after All off. After the program starts it carries 0 °C until the first `temp.set`, whatever `min` is; the controller is told to stop then."
+
+[key.temperature]
+text = "The analog input that reads the temperature, scaled in °C. It is judged only while settling and at temperature."
+
+[key.run_output]
+text = "The digital output that says run or stop: on for as long as the controller is to run. On an instrument on a serial line it is a message, which takes about a tenth of a second and can be lost."
+
+[key.alarm_input]
+text = "An alarm of the controller: a status bit it reports, or a relay on a digital input. On means alarm, and no key inverts it."
+
+[key.power]
+text = "The analog input that reads the power the controller gives, in %. It is shown, and nothing is compared with it; when it is not valid nothing happens."
+
+[key.min]
+text = "The lowest set point. A lower one, zero too, is held to it and runs; it is not Off."
+
+[key.max]
+text = "The highest set point. A higher one is held to it; a recipe with a higher one is refused. It bounds what is asked for, not what the heater reaches. It must be a value that the set point's signal can carry."
+
+[key.tolerance]
+text = "How far the temperature may be from the set point, in °C either side. Exactly on the limit is within."
+
+[key.settle_ms]
+text = "How long the temperature must stay within tolerance to have settled. Leaving the tolerance starts it again, and so does each `temp.set`."
+
+[key.settle_timeout_ms]
+text = "How long settling may take, counted from the last `temp.set`, also one of the same temperature, so setting it again puts the fault off. It must be longer than `settle_ms`. It is the same for heating a little and a lot, and for cooling down."
+
+[key.deviation_ms]
+text = "How long the temperature may be out of tolerance once settled. Coming back within tolerance starts it again, and `temp.set` goes back to settling. At least two cycles."
+
+[key.input_filter_ms]
+text = "How long the alarm must be on to be a fault. It delays nothing else. At least two cycles."
+
+[key.on_fault]
+text = "What a fault tells the controller. `off` is stop. `hold` leaves it running at the set point it had, for a part that must not cool; it runs on also when its temperature or its alarm cannot be read. The alarm and a lost bus are always stop, and so is Reset."
+
+[command."temp.set"]
+text = "Gives the set point, tells the controller to run, and starts settling, also at the temperature that is set already. In the cycle of a fault it is not sent."
+
+[command."temp.off"]
+text = "Tells the controller to stop. The set point stays where it is. It is taken in `off` and changes nothing. In a fault it is refused: Reset stops the controller, and so does All off."
+
+[command."temp.reset"]
+text = "Clears a fault and leaves the controller in `off`, told to stop, also after a held fault."
+
+[reading.setpoint]
+text = "The last set point asked for, held to `min` and `max`. It stays in `off` and in a fault, where it still shows one that was refused by the fault. There is none before the first."
+
+[reading.temperature]
+text = "The temperature the controller reports. There is none while it is not valid."
+
+[reading.power]
+text = "The power the controller gives, in %. With its contactor open it may give power that goes nowhere."
+
+[[assumption]]
+id = "TEMP-A1"
+about = "hardware"
+text = "The instrument holds the temperature with its own control loop. VacuumCore writes the set point and never corrects it; one that does not reach it or keep it faults."
+source = ["goal-17", "D180"]
+checked_by = ["scenario: settle_timeout", "scenario: deviation"]
+
+[[assumption]]
+id = "TEMP-A2"
+about = "hardware"
+text = "The sensor is on the part that is heated, and reads it right. A sensor that has come off reads low, and the controller then heats without limit while the temperature looks low."
+source = ["goal-17", "D177"]
+not_checked = "There is no second measurement. It ends in a settle timeout or a deviation, which stops the controller unless `on_fault` is `hold`; a cut-out on the heater is what protects it."
+
+[[assumption]]
+id = "TEMP-A3"
+about = "hardware"
+text = "The controller stops heating when it is told to stop. That it did is not watched."
+source = ["D177"]
+not_checked = "The device does not read back whether the instrument runs. The heater's contactor is what is relied on."
+
+[[assumption]]
+id = "TEMP-A4"
+about = "wiring"
+text = "The heater's power goes through a contactor on an output of its own, which another device switches. An instrument on a serial line keeps its last command when the line is cut, the bus is lost, or the program ends, and runs on."
+source = ["D177"]
+not_checked = "The device does not know what gives the heater its power, and nothing refuses a device file without a contactor."
+
+[[assumption]]
+id = "TEMP-A5"
+about = "wiring"
+text = "The set point and the temperature are in °C, with the instrument's decimal point as the bus file says. With a wrong one, 80.0 °C is sent as 800 or as 8."
+source = ["goal-17", "D180"]
+not_checked = "A signal scaled in another unit is refused, but one with no unit is taken as °C, and the decimal point is not compared with the instrument's."
+
+[[assumption]]
+id = "TEMP-A6"
+about = "process"
+text = "Off is not cool. A part may be at its set point when the state becomes `off`, and the state holds at any temperature."
+source = ["D180"]
+checked_by = ["scenario: settle", "test: crates/vc-rt/tests/temperature.rs::heats_settles_and_goes_off"]
+
+[[assumption]]
+id = "TEMP-A7"
+about = "process"
+text = "The set point may stay in the instrument while it is off. One that is started from its own panel, or that starts by itself after a power cut, heats to the last set point if its heater has power."
+source = ["D181"]
+not_checked = "Whether the instrument runs while it is told to stop is not watched. Stop is sent again at each refresh."
+
+[[assumption]]
+id = "TEMP-A8"
+about = "process"
+text = "Asking for stop is right whenever the bus is lost, also for a tool that chose `hold`. A controller that was running stays off until Reset and a new set point."
+source = ["D70", "D181"]
+checked_by = [
+  "test: crates/vc-device/src/temperature.rs::a_lost_bus_stops_it_whatever_on_fault_says",
+  "test: crates/vc-rt/tests/temperature.rs::a_lost_bus_is_a_fault_and_nothing_starts_when_it_is_back",
+  "scenario: bus_lost",
+]
+
+[[assumption]]
+id = "TEMP-A9"
+about = "process"
+text = "While off, a temperature that is not valid is no fault."
+source = ["D181"]
+checked_by = [
+  "test: crates/vc-device/src/temperature.rs::off_stops_and_leaves_the_set_point",
+  "scenario: invalid_temperature",
+]
+
+[[assumption]]
+id = "TEMP-A10"
+about = "process"
+text = "A set point that is at the temperature the part already has counts as reached with no heat at all."
+source = ["D180"]
+checked_by = ["scenario: already_there"]
+
+[[does_not]]
+text = "It does not protect against over-temperature, and is no safety function. That is a cut-out on the heater, in hardware."
+
+[[does_not]]
+text = "It does not switch the heater's power, and does not know whether the heater has any."
+
+[[does_not]]
+text = "It does not ramp. The set point goes to its new value at once; an instrument may have a ramp of its own, and `settle_timeout_ms` must then allow for it."
+
+[[does_not]]
+text = "It does not tune the instrument, and does not set its alarms, its input type, or its limits."
+
+[[does_not]]
+text = "It cannot cool. Going down it waits for the part to lose its heat, and that too ends in a settle timeout."
+
+[[builder]]
+text = "Put the heater's power through a contactor on a digital output of a terminal with a watchdog, and make it a `two_position` device. Protect the heater with a thermal cut-out."
+
+[[builder]]
+text = "Tie the two with an interlock on `temp.set` that requires the contactor `actuated`, with `on_lost = \"temp.off\"`, as tools/bench/heater/devices.toml does."
+
+[[builder]]
+text = "Set the input type on the instrument, and give the same decimal places in the bus file. Compare the temperature on the screen with the instrument's own display before the heater has power."
+
+[[builder]]
+text = "Take `settle_timeout_ms` from the longest heating and the longest cooling down the process asks for, with room, and `deviation_ms` from the longest disturbance that does no harm."
+
+[[builder]]
+text = "With the heater on, open the contactor and see the controller go off; pull the serial line and see the fault."

@@ -1,0 +1,39 @@
+# A heater on the bench as two devices (Goal 17, D177), for use with
+# tools/bench/heater/bus.toml: the contactor that gives it power, and the
+# temperature controller. What must be off is switched by the contactor;
+# the controller is an instrument on a serial line, which is told to stop
+# late or not at all.
+#
+# The interlocks and faults here are equipment protection, not a safety
+# function. Protection against over-temperature is hardware: a thermal
+# cut-out on the heater, outside VacuumCore.
+
+[[device]]
+name = "k_heater"
+type = "two_position"
+output = "do.ch6"
+actuated_travel_ms = 100
+rest_travel_ms = 100
+on_fault = "off"
+
+[[device]]
+name = "tc_heater"
+type = "temperature_controller"
+setpoint = "e5cc.sp"
+temperature = "e5cc.pv"
+run_output = "e5cc.run"
+alarm_input = "e5cc.status.alarm_1"
+power = "e5cc.mv"
+min = 20.0
+max = 150.0
+tolerance = 2.0
+settle_ms = 10000
+settle_timeout_ms = 1800000
+deviation_ms = 30000
+
+# No set point without power: it would only time out.
+[[device.interlock]]
+commands = ["temp.set"]
+require = [{ device = "k_heater", state = "actuated" }]
+reason = "the heater's contactor must be closed"
+on_lost = "temp.off"

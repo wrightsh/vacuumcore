@@ -1807,8 +1807,19 @@ mod tests {
         theme: Option<&str>,
         access: &str,
     ) -> OperatorApp {
-        let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
-        let devices = resolve_devices("devices.toml", BENCH_DEVICES, &bus).unwrap();
+        app_on(BENCH_CONFIG, BENCH_DEVICES, settings, theme, access)
+    }
+
+    /// The same, on another bus and device file.
+    fn app_on(
+        bus: &str,
+        devices: &str,
+        settings: Option<PathBuf>,
+        theme: Option<&str>,
+        access: &str,
+    ) -> OperatorApp {
+        let bus = resolve("bench.toml", bus, &Catalogue::builtin().unwrap()).unwrap();
+        let devices = resolve_devices("devices.toml", devices, &bus).unwrap();
         let description = vc_io::describe_with_devices(&bus, &devices);
         let policy = vc_gateway::Policy::from_toml("access.toml", access, &description).unwrap();
         let (client, core) = local::link(description, 64);
@@ -2549,6 +2560,67 @@ mod tests {
             });
             assert_eq!(apc(h.state()).unwrap().state, S::Settling);
             h.get_by_label_contains("/ 500 mTorr");
+        }
+    }
+
+    fn heater(app: &OperatorApp) -> Option<vc_device::TemperatureStatus> {
+        match app.snapshot.devices.get(1) {
+            Some(vc_api::DeviceStatus::TemperatureController(s)) => Some(*s),
+            _ => None,
+        }
+    }
+
+    /// Goal 17 step 17.9 (D181): a set point is not offered without the
+    /// contactor; then it is given, and Off stops it, from the tray.
+    #[test]
+    fn a_temperature_controller_takes_a_set_point_and_off_from_the_tray() {
+        use vc_config::{BENCH_HEATER_CONFIG, BENCH_HEATER_DEVICES};
+        use vc_device::TemperatureState as S;
+        for theme in ["dark", "light"] {
+            let a = app_on(
+                BENCH_HEATER_CONFIG,
+                BENCH_HEATER_DEVICES,
+                None,
+                Some(theme),
+                "",
+            );
+            let mut h = harness(a);
+            // The line needs a moment for its first answers.
+            settle_within(&mut h, Duration::from_secs(20), |a| {
+                heater(a).is_some_and(|s| s.temperature.is_some())
+            });
+            h.get_by_label("tc_heater Off (interlocked)").click();
+            steps(&mut h, 2);
+            h.get_by_label("Temperature controller");
+            let set = "Set temperature";
+            assert!(button(&h, set).accesskit_node().is_disabled());
+
+            let actuate = Command::Device {
+                device: vc_api::DeviceId(0),
+                command: DeviceCommand::Actuate,
+            };
+            let service = Session::login(vc_api::Level::Service);
+            let gateway = &mut h.state_mut().gateway;
+            gateway.submit(&service, None, actuate).unwrap();
+            settle(&mut h, |a| {
+                matches!(a.snapshot.devices[0], DeviceStatus::TwoPosition(s)
+                    if s.state == vc_device::TwoPositionState::Actuated)
+            });
+            steps(&mut h, 2);
+            h.get_by_role_and_label(egui::Role::SpinButton, "Setpoint")
+                .focus();
+            h.step();
+            h.get_by_role_and_label(egui::Role::SpinButton, "Setpoint")
+                .type_text("80");
+            h.step();
+            button(&h, set).click();
+            settle(&mut h, |a| {
+                heater(a).is_some_and(|s| s.setpoint == Some(80.0) && s.state == S::Settling)
+            });
+            h.get_by_label("tc_heater Settling");
+            h.get_by_label_contains("/ 80.0 °C");
+            button(&h, "Off").click();
+            settle(&mut h, |a| heater(a).is_some_and(|s| s.state == S::Off));
         }
     }
 
