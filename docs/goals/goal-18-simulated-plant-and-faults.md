@@ -1,6 +1,6 @@
 # Goal 18 — A simulated plant, and faults at run time
 
-Status: current; steps 18.1 and 18.2 done. Written 2026-12-24 from the
+Status: current; steps 18.1 to 18.3 done. Written 2026-12-24 from the
 user's description of the aim (below); accepted by the user the same day,
 row by row under "Settled" (D186 to D191).
 
@@ -11,8 +11,9 @@ was written Goal 17 reached step 17.14 (PR #157); what is left of it
 
 ## Where this stands (for whoever picks it up)
 
-- The simulator is in `vc-sim` (step 18.2), its models as they were.
-  Next is step 18.3, the three layers.
+- The simulator is in `vc-sim` (step 18.2) and its cycle is three layers
+  (step 18.3). Next is step 18.4, whose table the user reads before any
+  fault is built.
 - **Goal 17's steps 17.2a, 17.8, and 17.15 wait for the E5CC.** Step 17.8
   may change the simulated controller in `sim_port.rs`; that change is now
   made in `vc-sim`.
@@ -250,7 +251,8 @@ of the first set; step 18.4 settles each row with the user.
   last value (`watchdog = "hold_last"`) is not modelled, and `--sim-list`
   says so.
 - To put to the user with the table in step 18.4: `stuck` for the throttle
-  valve; what an MFC's `wide_open` takes as its full flow; and the targets
+  valve; a contactor that welds or does not close, and a heater that
+  follows it; what an MFC's `wide_open` takes as its full flow; and the targets
   that are not one signal's. One signal can name two models (`ai.ch1.value`
   is the demo's chamber and its gauge), so a target and a fault together
   name one; `pump_off` is set on the chamber, since a foreline need not
@@ -393,9 +395,28 @@ after_s = 40.0              # optional: from the first cycle
   simulator alone 0.43 µs a cycle, 23,000 times real time; the task with
   it, through `pump_down`, 3.8 µs a cycle, 2,700 times real time. Both are
   within the limits. No other machine was measured.
-- [ ] **18.3 Three layers.** Actuation, physics, sensing; an actuator
+- [x] **18.3 Three layers.** Actuation, physics, sensing; an actuator
   for every valve a chamber names.
   *Check:* the simulator's tests; the list of numbers that moved.
+  *Result, 2026-12-24:* `receive` is `actuate`, `step_physics`, and
+  `sense`; only `sense` writes an input. No test in the repository had to
+  change, so the list of tests whose numbers moved is empty. Four tests are
+  new: a valve conducts until it is on its seat, a failed switch against a
+  valve held shut, gas that follows the MFC and not its forced reading, and
+  a gas line with no MFC.
+  The old and the new simulator were run beside each other on the same
+  random outputs, 2,000,000 cycles for each bus file, every input of every
+  cycle compared. The demo's with its three travel times cut to one cycle,
+  and the eight of the bench: no difference. So the closing valves are the
+  only change with nothing forced. As shipped, the demo's `leak_check` takes
+  16.69 s where it took 16.72 s, and `pump_down` (40.29 s) and `vent`
+  (18.80 s) take what they took. `process` and the flow checks were not
+  timed this way; their tests pass.
+  Kept as it was: gas is in the chamber the cycle after its MFC moves.
+  A serial port, with its instruments and heater, takes its whole step in
+  `sense`, since what they are is seen only over the line; so a heater's
+  power still follows its contactor's *output*, and a welded contactor
+  cannot be shown yet. That is one more row to settle in step 18.4.
 - [ ] **18.4 The fault table,** and set and clear on `SimBackend`; the
   three setters of today as entries.
   *Check:* the user reads the table before the faults are built; then

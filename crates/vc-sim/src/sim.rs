@@ -25,16 +25,61 @@ struct Link {
     /// Where the lagging input is, in the output's electrical units (raw
     /// for a copied link).
     value: f32,
+    /// `value` as the input's raw value, before anything forces the input.
+    raw: i32,
+}
+
+impl Link {
+    /// One cycle towards the output at `out`; `range` is the input's.
+    fn step(&mut self, out: i32, (lo, hi): (i32, i32)) {
+        let raw = match &self.convert {
+            Convert::Copy if self.alpha >= 1.0 => out,
+            Convert::Copy => {
+                self.value += self.alpha * (out as f32 - self.value);
+                self.value.round() as i32
+            }
+            Convert::Scaled { from, to } => {
+                self.value += self.alpha * (from.to_eng(out) - self.value);
+                to.to_raw(self.value)
+            }
+        };
+        self.raw = raw.clamp(lo, hi);
+    }
 }
 
 /// Where an actuator is, in milliseconds of travel from rest.
 #[derive(Clone, Copy, Debug)]
 struct Actuator {
     output: usize,
-    actuated_input: usize,
-    rest_input: usize,
+    /// Its switches: actuated, then at rest. `None` for a valve that a
+    /// chamber names and the bus file gives no `[[sim.actuator]]`.
+    switches: Option<(usize, usize)>,
     travel_ms: u32,
     position_ms: u32,
+}
+
+impl Actuator {
+    /// A valve lets gas through while it is off its seat, not in proportion
+    /// to its position (D187).
+    fn off_seat(&self) -> bool {
+        self.position_ms > 0
+    }
+}
+
+/// The actuator of `output`, made with no switches and no travel time when
+/// the bus file has none.
+fn actuator_of(actuators: &mut Vec<Actuator>, output: usize) -> usize {
+    let found = actuators.iter().position(|a| a.output == output);
+    found.unwrap_or_else(|| {
+        actuators.push(Actuator {
+            output,
+            switches: None,
+            // Less than a cycle, so it is at one end or the other.
+            travel_ms: 1,
+            position_ms: 0,
+        });
+        actuators.len() - 1
+    })
 }
 
 /// How fast a pump is, in milliseconds of spin-up from stopped. It spins
@@ -103,11 +148,18 @@ impl LinearGauge {
 /// A gas line into a chamber, with its two simulator faults (Goal 13).
 #[derive(Clone, Debug)]
 struct GasLine {
-    /// The MFC's readback, its scale to sccm, and the gas valve.
+    /// The MFC's readback and its scale to sccm.
     flow: usize,
     scale: Option<Scale>,
+    /// Index into `SimBackend::links` of the MFC, the link that drives
+    /// `flow`. With none, the readback is all there is to follow.
+    mfc: Option<usize>,
+    /// Index into `SimBackend::actuators` of the gas valve.
     valve: usize,
-    /// The share of the readback that enters, 0 to 1.
+    /// What the MFC measures, in `flow`'s raw values, as the cycle began:
+    /// gas is in the chamber the cycle after the MFC lets it through.
+    measured: i32,
+    /// The share of what the MFC measures that enters, 0 to 1.
     delivers: f64,
     /// sccm that enter whatever the MFC and the valve do.
     passing_sccm: f64,
@@ -136,13 +188,15 @@ const ZERO_C_IN_K: f64 = 273.15;
 /// Vf·dPf/dt = rough·(Pc − Pf) + turbo·Pc − pump·(Pf − base)
 /// ```
 ///
-/// where `vent`, `rough`, and `turbo` are 0 while their valves are shut,
+/// where `vent`, `rough`, and `turbo` are 0 while their valves are on their
+/// seats (whatever their outputs say, D187),
 /// and `turbo` is its speed times its spin, held so `turbo·Pc` is at most
 /// its throughput, and 0 with the foreline at its limit. A chamber with no
 /// turbo, such as a load lock, has `turbo` 0 always.
 /// The step is stable at any speed and costs a two-by-two solve.
 #[derive(Clone, Debug)]
 struct Chamber {
+    // A valve is an index into `SimBackend::actuators`.
     gauge: LogGauge,
     fore_gauge: Option<LogGauge>,
     linear_gauge: Option<LinearGauge>,
@@ -248,6 +302,7 @@ impl Throttle {
 struct Turbo {
     /// Index into `SimBackend::pumps`.
     pump: usize,
+    /// Indices into `SimBackend::actuators`.
     gate: usize,
     fore: usize,
     speed: f64,
@@ -273,6 +328,11 @@ impl LogGauge {
 /// at linked inputs at the next cycle's `receive`. Unlinked inputs read
 /// their `[[sim.input]]` value, or 0, unless forced. A serial port has its
 /// terminal's side of the handshake and simulated instruments behind it.
+///
+/// Each `receive` is one cycle of the plant in three layers (D187):
+/// actuation moves what the outputs drive, physics steps the chambers from
+/// where those things are, and sensing writes the inputs from the result.
+/// Only sensing writes an input, so a wrong reading never changes the plant.
 #[derive(Debug)]
 pub struct SimBackend {
     is_input: Box<[bool]>,
@@ -325,14 +385,102 @@ impl SimBackend {
                 convert,
                 alpha: cycle / (cycle + l.lag_ms as f32),
                 value: 0.0,
+                raw: 0,
             }
         });
+        let links: Box<[Link]> = links.collect();
+        let mut actuators: Vec<Actuator> = bus
+            .sim_actuators
+            .iter()
+            .filter(|_| loopback)
+            .map(|a| Actuator {
+                output: a.output,
+                switches: Some((a.actuated_input, a.rest_input)),
+                travel_ms: a.travel_ms,
+                position_ms: 0,
+            })
+            .collect();
         let mut presets = vec![0; n];
         if loopback {
             for input in &bus.sim_inputs {
                 presets[input.signal] = input.raw;
             }
         }
+        let chambers = bus
+            .sim_chambers
+            .iter()
+            .filter(|_| loopback)
+            .map(|c| {
+                let mut valve = |output| actuator_of(&mut actuators, output);
+                let gauge = |g: &vc_config::SimLogGauge| LogGauge {
+                    input: g.input,
+                    offset_v: f64::from(g.offset_v),
+                    volts_per_decade: f64::from(g.volts_per_decade),
+                    scale: electrical(g.input).cloned(),
+                };
+                let start = f64::from(c.start);
+                let dt = f64::from(bus.cycle_ms.max(1)) / 1000.0;
+                let throttle = c.throttle.map(|t| {
+                    let with_scale = |s: usize| (s, electrical(s).cloned());
+                    Throttle {
+                        setpoint: with_scale(t.setpoint),
+                        open: t.open,
+                        close: t.close,
+                        pressure: with_scale(t.pressure),
+                        position: with_scale(t.position),
+                        open_input: t.open_input,
+                        closed_input: t.closed_input,
+                        full_scale: f64::from(t.full_scale),
+                        step: 100.0 * dt * 1000.0 / f64::from(t.travel_ms.max(1)),
+                        closed_share: f64::from(t.closed_pct) / 100.0,
+                        at: 0.0,
+                    }
+                });
+                Chamber {
+                    gauge: gauge(&c.gauge),
+                    fore_gauge: c.foreline.gauge.as_ref().map(gauge),
+                    linear_gauge: c.linear_gauge.map(|g| LinearGauge {
+                        input: g.input,
+                        full_scale: f64::from(g.full_scale),
+                        scale: electrical(g.input).cloned(),
+                    }),
+                    warmth: (ZERO_C_IN_K + f64::from(c.temperature_c)) / ZERO_C_IN_K,
+                    volume: f64::from(c.volume_l),
+                    fore_volume: f64::from(c.foreline.volume_l),
+                    atmosphere: f64::from(c.atmosphere),
+                    leak: f64::from(c.leak),
+                    vent: (valve(c.vent.valve), f64::from(c.vent.conductance)),
+                    rough: (valve(c.rough.valve), f64::from(c.rough.conductance)),
+                    pump_speed: f64::from(c.foreline.pump_speed),
+                    pump_base: f64::from(c.foreline.pump_base),
+                    turbo: c.turbo.map(|t| Turbo {
+                        pump: t.pump,
+                        gate: valve(t.gate),
+                        fore: valve(t.fore),
+                        speed: f64::from(t.speed),
+                        max_foreline: f64::from(t.max_foreline),
+                        max_throughput: f64::from(t.max_throughput),
+                    }),
+                    throttle,
+                    gas: c
+                        .gas
+                        .iter()
+                        .map(|g| GasLine {
+                            flow: g.flow,
+                            scale: bus.signals[g.flow].scale.clone(),
+                            mfc: links.iter().position(|l| l.to == g.flow),
+                            valve: valve(g.valve),
+                            measured: 0,
+                            delivers: f64::from(g.delivers_pct) / 100.0,
+                            passing_sccm: f64::from(g.passing_sccm),
+                        })
+                        .collect(),
+                    dt: f64::from(bus.cycle_ms.max(1)) / 1000.0,
+                    pressure: start,
+                    fore_pressure: start,
+                }
+            })
+            .collect();
         Self {
             is_input: bus
                 .signals
@@ -340,24 +488,11 @@ impl SimBackend {
                 .map(|s| s.direction == Direction::Input)
                 .collect(),
             range: bus.signals.iter().map(|s| s.raw_type.range()).collect(),
-            links: links.collect(),
             forced: vec![None; n].into(),
             inputs: presets.clone().into(),
             presets: presets.into(),
             pending: vec![0; n].into(),
             on_bus: vec![0; n].into(),
-            actuators: bus
-                .sim_actuators
-                .iter()
-                .filter(|_| loopback)
-                .map(|a| Actuator {
-                    output: a.output,
-                    actuated_input: a.actuated_input,
-                    rest_input: a.rest_input,
-                    travel_ms: a.travel_ms,
-                    position_ms: 0,
-                })
-                .collect(),
             pumps: bus
                 .sim_pumps
                 .iter()
@@ -402,78 +537,9 @@ impl SimBackend {
                     }
                 })
                 .collect(),
-            chambers: bus
-                .sim_chambers
-                .iter()
-                .filter(|_| loopback)
-                .map(|c| {
-                    let gauge = |g: &vc_config::SimLogGauge| LogGauge {
-                        input: g.input,
-                        offset_v: f64::from(g.offset_v),
-                        volts_per_decade: f64::from(g.volts_per_decade),
-                        scale: electrical(g.input).cloned(),
-                    };
-                    let start = f64::from(c.start);
-                    let dt = f64::from(bus.cycle_ms.max(1)) / 1000.0;
-                    let throttle = c.throttle.map(|t| {
-                        let with_scale = |s: usize| (s, electrical(s).cloned());
-                        Throttle {
-                            setpoint: with_scale(t.setpoint),
-                            open: t.open,
-                            close: t.close,
-                            pressure: with_scale(t.pressure),
-                            position: with_scale(t.position),
-                            open_input: t.open_input,
-                            closed_input: t.closed_input,
-                            full_scale: f64::from(t.full_scale),
-                            step: 100.0 * dt * 1000.0 / f64::from(t.travel_ms.max(1)),
-                            closed_share: f64::from(t.closed_pct) / 100.0,
-                            at: 0.0,
-                        }
-                    });
-                    Chamber {
-                        gauge: gauge(&c.gauge),
-                        fore_gauge: c.foreline.gauge.as_ref().map(gauge),
-                        linear_gauge: c.linear_gauge.map(|g| LinearGauge {
-                            input: g.input,
-                            full_scale: f64::from(g.full_scale),
-                            scale: electrical(g.input).cloned(),
-                        }),
-                        warmth: (ZERO_C_IN_K + f64::from(c.temperature_c)) / ZERO_C_IN_K,
-                        volume: f64::from(c.volume_l),
-                        fore_volume: f64::from(c.foreline.volume_l),
-                        atmosphere: f64::from(c.atmosphere),
-                        leak: f64::from(c.leak),
-                        vent: (c.vent.valve, f64::from(c.vent.conductance)),
-                        rough: (c.rough.valve, f64::from(c.rough.conductance)),
-                        pump_speed: f64::from(c.foreline.pump_speed),
-                        pump_base: f64::from(c.foreline.pump_base),
-                        turbo: c.turbo.map(|t| Turbo {
-                            pump: t.pump,
-                            gate: t.gate,
-                            fore: t.fore,
-                            speed: f64::from(t.speed),
-                            max_foreline: f64::from(t.max_foreline),
-                            max_throughput: f64::from(t.max_throughput),
-                        }),
-                        throttle,
-                        gas: c
-                            .gas
-                            .iter()
-                            .map(|g| GasLine {
-                                flow: g.flow,
-                                scale: bus.signals[g.flow].scale.clone(),
-                                valve: g.valve,
-                                delivers: f64::from(g.delivers_pct) / 100.0,
-                                passing_sccm: f64::from(g.passing_sccm),
-                            })
-                            .collect(),
-                        dt: f64::from(bus.cycle_ms.max(1)) / 1000.0,
-                        pressure: start,
-                        fore_pressure: start,
-                    }
-                })
-                .collect(),
+            chambers,
+            links,
+            actuators: actuators.into(),
             ports: bus
                 .ports
                 .iter()
@@ -555,90 +621,66 @@ impl SimBackend {
         all.nth(n)
     }
 
-    /// The raw value of output `signal` as last sent onto the simulated
-    /// bus; 0 for inputs and unknown signals.
-    pub fn bus_output(&self, signal: usize) -> i32 {
-        self.on_bus.get(signal).copied().unwrap_or(0)
-    }
-}
-
-impl IoBackend for SimBackend {
-    fn receive(&mut self) {
-        self.exchanges += 1;
-        // An actuator moves one cycle's worth toward where the output sent
-        // last cycle points it. Its inputs are on only at the ends.
+    /// The first layer: each thing an output drives moves one cycle towards
+    /// where the output sent last cycle points it.
+    fn actuate(&mut self) {
         for a in &mut self.actuators {
-            if self.on_bus[a.output] != 0 {
-                a.position_ms = a.position_ms.saturating_add(self.cycle_ms).min(a.travel_ms);
+            a.position_ms = if self.on_bus[a.output] != 0 {
+                a.position_ms.saturating_add(self.cycle_ms).min(a.travel_ms)
             } else {
-                a.position_ms = a.position_ms.saturating_sub(self.cycle_ms);
-            }
-            self.inputs[a.actuated_input] = i32::from(a.position_ms == a.travel_ms);
-            self.inputs[a.rest_input] = i32::from(a.position_ms == 0);
+                a.position_ms.saturating_sub(self.cycle_ms)
+            };
         }
         // A pump spins up while its start output is on, down while off.
         let cycle_us = u64::from(self.cycle_ms) * 1000;
         for p in &mut self.pumps {
-            let on = self.on_bus[p.output] != 0;
-            p.speed_us = if on {
+            p.speed_us = if self.on_bus[p.output] != 0 {
                 (p.speed_us + cycle_us).min(p.full_us)
             } else {
                 p.speed_us.saturating_sub(p.down_us)
             };
-            let full = p.speed_us == p.full_us;
-            self.inputs[p.at_speed_input] = i32::from(full);
-            if let Some(input) = p.accelerating_input {
-                self.inputs[input] = i32::from(on && !full);
-            }
         }
-        // An RF generator: forward follows the setpoint while RF is on.
+        // An RF generator's forward power follows the setpoint while RF is
+        // on.
         for g in &mut self.rf {
-            let on = self.on_bus[g.rf_on] != 0;
             let out = self.on_bus[g.setpoint];
-            let target = match (&g.scales, on) {
+            let target = match (&g.scales, self.on_bus[g.rf_on] != 0) {
                 (_, false) => 0.0,
                 (Some((from, _, _)), true) => from.to_eng(out),
                 (None, true) => out as f32,
             };
             g.value += g.alpha * (target - g.value);
-            let reflected = g.value * g.reflected_share;
-            let (forward_raw, reflected_raw) = match &g.scales {
-                Some((_, to, refl)) => (
-                    to.to_raw(g.value),
-                    refl.as_ref()
-                        .map_or(reflected.round() as i32, |s| s.to_raw(reflected)),
-                ),
-                None => (g.value.round() as i32, reflected.round() as i32),
-            };
-            let (lo, hi) = self.range[g.forward];
-            self.inputs[g.forward] = forward_raw.clamp(lo, hi);
-            if let Some(input) = g.reflected {
-                let (lo, hi) = self.range[input];
-                self.inputs[input] = reflected_raw.clamp(lo, hi);
+        }
+        for c in &mut self.chambers {
+            // The throttle moves on last cycle's pressure.
+            if let Some(t) = &mut c.throttle {
+                t.step(&self.on_bus, c.pressure, c.dt);
             }
-            if let Some(input) = g.rf_status {
-                self.inputs[input] = i32::from(on);
+            for line in &mut c.gas {
+                line.measured = match line.mfc {
+                    Some(mfc) => self.links[mfc].raw,
+                    None => self.inputs[line.flow],
+                };
             }
         }
-        // A chamber and its foreline: one implicit step of both pressures.
-        // Gas flows are last cycle's readbacks, as forced or linked.
+        for link in &mut self.links {
+            link.step(self.on_bus[link.from], self.range[link.to]);
+        }
+    }
+
+    /// The second layer: one implicit step of both pressures of each
+    /// chamber, from where its valves and its pump are.
+    fn step_physics(&mut self) {
         for c in &mut self.chambers {
-            let on = |signal: usize| self.on_bus[signal] != 0;
-            let conductance = |(valve, c): (usize, f64)| if on(valve) { c } else { 0.0 };
+            let open = |valve: usize| self.actuators[valve].off_seat();
+            let conductance = |(valve, c): (usize, f64)| if open(valve) { c } else { 0.0 };
             let vent = conductance(c.vent);
             let rough = conductance(c.rough);
-            // The throttle moves on last cycle's pressure, then sets how
-            // much of the turbo's speed reaches the chamber.
-            let share = match &mut c.throttle {
-                Some(t) => {
-                    t.step(&self.on_bus, c.pressure, c.dt);
-                    t.share()
-                }
-                None => 1.0,
-            };
+            // How much of the turbo's speed reaches the chamber.
+            let share = c.throttle.as_ref().map_or(1.0, Throttle::share);
             // Its speed, held to its throughput at last cycle's pressure.
             let turbo = match c.turbo {
-                Some(t) if on(t.gate) && on(t.fore) && c.fore_pressure < t.max_foreline => {
+                Some(t) if open(t.gate) && open(t.fore) && c.fore_pressure < t.max_foreline => {
                     let spin = self
                         .pumps
                         .get(t.pump)
@@ -649,11 +691,11 @@ impl IoBackend for SimBackend {
             };
             // sccm, taken at 0 °C, enter at the chamber's temperature.
             let mut sccm = 0.0;
-            for line in c.gas.iter() {
-                if on(line.valve) {
-                    let raw = self.inputs[line.flow];
-                    let read = line.scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw));
-                    sccm += f64::from(read.max(0.0)) * line.delivers;
+            for line in &c.gas {
+                if open(line.valve) {
+                    let raw = line.measured;
+                    let flow = line.scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw));
+                    sccm += f64::from(flow.max(0.0)) * line.delivers;
                 }
                 sccm += line.passing_sccm;
             }
@@ -668,35 +710,61 @@ impl IoBackend for SimBackend {
             let det = a11 * a22 - a12 * a21;
             c.pressure = (b1 * a22 - a12 * b2) / det;
             c.fore_pressure = (a11 * b2 - a21 * b1) / det;
-            let fore = c.fore_gauge.as_ref().map(|g| (g, c.fore_pressure));
-            for (gauge, torr) in std::iter::once((&c.gauge, c.pressure)).chain(fore) {
-                let (lo, hi) = self.range[gauge.input];
-                self.inputs[gauge.input] = gauge.raw(torr).clamp(lo, hi);
-            }
-            if let Some(g) = &c.linear_gauge {
-                let (lo, hi) = self.range[g.input];
-                self.inputs[g.input] = g.raw(c.pressure).clamp(lo, hi);
-            }
-            if let Some(t) = &c.throttle {
-                t.write(&mut self.inputs, &self.range, c.pressure);
+        }
+    }
+
+    /// The third layer: every input is written from the plant, and a forced
+    /// one last. The serial ports, with their instruments and heaters, take
+    /// their whole step here: what they are is only seen over the line.
+    fn sense(&mut self) {
+        let range = &self.range;
+        let clamp = |signal: usize, raw: i32| raw.clamp(range[signal].0, range[signal].1);
+        for a in &self.actuators {
+            // On only at the ends of travel.
+            if let Some((actuated, rest)) = a.switches {
+                self.inputs[actuated] = i32::from(a.position_ms == a.travel_ms);
+                self.inputs[rest] = i32::from(a.position_ms == 0);
             }
         }
-        for link in &mut self.links {
-            let out = self.on_bus[link.from];
-            let (lo, hi) = self.range[link.to];
-            let value = match &link.convert {
-                Convert::Copy if link.alpha >= 1.0 => out,
-                Convert::Copy => {
-                    link.value += link.alpha * (out as f32 - link.value);
-                    link.value.round() as i32
-                }
-                Convert::Scaled { from, to } => {
-                    let target = from.to_eng(out);
-                    link.value += link.alpha * (target - link.value);
-                    to.to_raw(link.value)
-                }
+        for p in &self.pumps {
+            let full = p.speed_us == p.full_us;
+            self.inputs[p.at_speed_input] = i32::from(full);
+            if let Some(input) = p.accelerating_input {
+                self.inputs[input] = i32::from(self.on_bus[p.output] != 0 && !full);
+            }
+        }
+        for g in &self.rf {
+            let reflected = g.value * g.reflected_share;
+            let (forward_raw, reflected_raw) = match &g.scales {
+                Some((_, to, refl)) => (
+                    to.to_raw(g.value),
+                    refl.as_ref()
+                        .map_or(reflected.round() as i32, |s| s.to_raw(reflected)),
+                ),
+                None => (g.value.round() as i32, reflected.round() as i32),
             };
-            self.inputs[link.to] = value.clamp(lo, hi);
+            self.inputs[g.forward] = clamp(g.forward, forward_raw);
+            if let Some(input) = g.reflected {
+                self.inputs[input] = clamp(input, reflected_raw);
+            }
+            if let Some(input) = g.rf_status {
+                self.inputs[input] = i32::from(self.on_bus[g.rf_on] != 0);
+            }
+        }
+        for c in &self.chambers {
+            let fore = c.fore_gauge.as_ref().map(|g| (g, c.fore_pressure));
+            for (gauge, torr) in std::iter::once((&c.gauge, c.pressure)).chain(fore) {
+                self.inputs[gauge.input] = clamp(gauge.input, gauge.raw(torr));
+            }
+            if let Some(g) = &c.linear_gauge {
+                self.inputs[g.input] = clamp(g.input, g.raw(c.pressure));
+            }
+            if let Some(t) = &c.throttle {
+                t.write(&mut self.inputs, range, c.pressure);
+            }
+        }
+        for link in &self.links {
+            self.inputs[link.to] = link.raw;
         }
         for port in &mut self.ports {
             port.step(self.cycle_ms, &self.on_bus, &mut self.inputs);
@@ -706,6 +774,21 @@ impl IoBackend for SimBackend {
                 *input = *raw;
             }
         }
+    }
+
+    /// The raw value of output `signal` as last sent onto the simulated
+    /// bus; 0 for inputs and unknown signals.
+    pub fn bus_output(&self, signal: usize) -> i32 {
+        self.on_bus.get(signal).copied().unwrap_or(0)
+    }
+}
+
+impl IoBackend for SimBackend {
+    fn receive(&mut self) {
+        self.exchanges += 1;
+        self.actuate();
+        self.step_physics();
+        self.sense();
     }
 
     fn read_inputs(&self, image: &mut [i32]) {
@@ -1042,6 +1125,93 @@ mod tests {
         );
         let passing = rise(&mut rig, &[(GATE, 0)], 1.0, 20.0);
         assert!((passing / rise_of(2.0) - 1.0).abs() < 0.02, "{passing}");
+    }
+
+    /// A valve with a travel time passes gas until it is back on its seat,
+    /// and one with none stops in the cycle its output is seen off.
+    #[test]
+    fn a_valve_conducts_while_it_is_off_its_seat() {
+        let mut rig = demo();
+        pump_down(&mut rig);
+        let argon = [(GATE, 0), ("ao.ar_setpoint", 16384), ("do.ch3", 1)];
+        run(&mut rig, &argon, 3.0);
+        // The pressures of 30 cycles after the valve's output goes off.
+        let after = |rig: &mut Rig, valve: &str| {
+            let mut last = rig.sim.chambers[0].pressure;
+            let mut risen = 0;
+            for _ in 0..30 {
+                rig.cycle(&[(valve, 0)]);
+                let now = rig.sim.chambers[0].pressure;
+                // 100 sccm raises it 6.8e-4 Torr a cycle, the leak 1.25e-6.
+                risen += u32::from(now - last > 1e-5);
+                last = now;
+            }
+            risen
+        };
+        // Its output is seen off a cycle after it was written; then 200 ms
+        // of travel, on its seat in the last cycle of it.
+        assert_eq!(after(&mut rig, "do.ch3"), 1 + 19);
+        // Oxygen's valve has no switches, and so no travel time.
+        run(&mut rig, &[("ao.o2_setpoint", 32767), ("do.ch4", 1)], 3.0);
+        assert_eq!(after(&mut rig, "do.ch4"), 1);
+    }
+
+    /// The chamber follows where a valve is, not its output or its
+    /// switches (D187).
+    #[test]
+    fn a_failed_switch_does_not_stop_the_gas_and_a_valve_held_shut_does() {
+        // The open switch forced off: it reads as if it had not opened,
+        // and the chamber is roughed all the same.
+        let mut rig = demo();
+        let switch = rig.id("di.ch1");
+        rig.sim.force_input(switch, Some(0));
+        run(&mut rig, &[(ROUGH, 1)], 5.0);
+        assert_eq!(rig.get("di.ch1"), 0);
+        assert!(chamber(&rig) < 400.0, "{}", chamber(&rig));
+        // The valve on its seat with its output on: nothing is pumped.
+        let mut rig = demo();
+        let rough = rig.sim.chambers[0].rough.0;
+        rig.cycle(&[(ROUGH, 1)]);
+        for _ in 0..500 {
+            rig.sim.actuators[rough].position_ms = 0;
+            rig.sim.step_physics();
+        }
+        assert!(rig.sim.chambers[0].pressure > 759.0);
+    }
+
+    /// Forcing an MFC's reading changes what is read and not the gas
+    /// (D190), in both directions.
+    #[test]
+    fn gas_follows_the_mfc_and_not_its_forced_reading() {
+        let mut rig = demo();
+        pump_down(&mut rig);
+        let flow = rig.id("ai_mfc.ar_flow");
+        let argon = [(GATE, 0), ("ao.ar_setpoint", 16384), ("do.ch3", 1)];
+        rig.sim.force_input(flow, Some(0));
+        let dead = rise(&mut rig, &argon, 2.0, 3.0);
+        assert_eq!(rig.get("ai_mfc.ar_flow"), 0);
+        assert!((dead / rise_of(100.0) - 1.0).abs() < 0.01, "{dead}");
+        // It reads 100 sccm with nothing set: only the leak.
+        rig.sim.force_input(flow, Some(16384));
+        run(&mut rig, &[(GATE, 1), ("ao.ar_setpoint", 0)], 5.0);
+        let still = rise(&mut rig, &[(GATE, 0)], 2.0, 10.0);
+        assert!(still < 1.5 * rise_of(0.0), "{still}");
+    }
+
+    /// A gas line whose flow no link drives has only its reading.
+    #[test]
+    fn a_gas_line_with_no_mfc_follows_its_reading() {
+        let link =
+            "[[sim.link]]\nfrom = \"ao.ar_setpoint\"\nto = \"ai_mfc.ar_flow\"\nlag_ms = 300\n";
+        let text = vc_config::DEMO_BUS.replace(link, "");
+        assert_ne!(text, vc_config::DEMO_BUS);
+        let bus = resolve("bus.toml", &text, &Catalogue::builtin().unwrap()).unwrap();
+        let mut rig = Rig::new(bus, true);
+        pump_down(&mut rig);
+        let flow = rig.id("ai_mfc.ar_flow");
+        rig.sim.force_input(flow, Some(16384));
+        let risen = rise(&mut rig, &[(GATE, 0), ("do.ch3", 1)], 2.0, 3.0);
+        assert!((risen / rise_of(100.0) - 1.0).abs() < 0.01, "{risen}");
     }
 
     #[test]

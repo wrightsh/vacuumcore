@@ -300,7 +300,8 @@ signal = "di_rf.arm_home"
 raw = 1
 
 # Simulator only: each MFC's flow follows its setpoint with a first-order
-# lag. Hold or break one with --sim-force ai_mfc.ar_flow=<raw>.
+# lag. Hold or break its reading with --sim-force ai_mfc.ar_flow=<raw>;
+# the gas follows the MFC and not the reading (Goal 18, D190).
 [[sim.link]]
 from = "ao.ar_setpoint"
 to = "ai_mfc.ar_flow"
