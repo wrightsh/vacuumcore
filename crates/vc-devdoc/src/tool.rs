@@ -1,6 +1,6 @@
 //! The sheet of a tool folder (Goal 16, D170): its devices by system,
-//! with their settings, signals, ranges, and interlocks, and what else in
-//! the tool names each. It is built from the folder's files alone, by the
+//! with their settings, signals, ranges, and interlocks, what else in the
+//! tool names each, and its serial ports with the instruments on them. It is built from the folder's files alone, by the
 //! code that loads them; nothing in it is authored.
 
 use std::collections::BTreeMap;
@@ -9,8 +9,11 @@ use vc_api::{DeviceCommand, DeviceKind, ValuePlace, registry};
 use vc_config::{
     BehaviorDef, CommandDef, Condition, ConditionDef, Direction, KeyDefault, KeyNeed, KeyType,
     KeyWhen, NodeDef, Number, ResolvedBehaviors, ResolvedBus, ResolvedDevice, ResolvedDevices,
-    ResolvedInterlock, ResolvedSystem, SignalKind, ToolDef, device_keys, join_relative,
+    ResolvedInstrument, ResolvedInterlock, ResolvedPort, ResolvedSignal, ResolvedSystem,
+    SignalKind, ToolDef, device_keys, join_relative,
 };
+use vc_device::BusDuration;
+use vc_serial::rtu::Function;
 
 use crate::facts::Facts;
 use crate::markdown::{code, codes, line, number, table};
@@ -52,6 +55,9 @@ pub fn tool_sheet(tool: &Tool<'_>) -> Result<String, String> {
         for n in &system.devices {
             out.push_str(&device(tool, *n, &given[*n]));
         }
+    }
+    for p in &tool.bus.ports {
+        out.push_str(&port(tool, p));
     }
     Ok(out)
 }
@@ -173,6 +179,28 @@ fn device(tool: &Tool<'_>, n: usize, given: &Given) -> String {
     out
 }
 
+fn what(direction: Direction, kind: SignalKind) -> &'static str {
+    match (direction, kind) {
+        (Direction::Input, SignalKind::Digital) => "digital input",
+        (Direction::Input, SignalKind::Analog) => "analog input",
+        (Direction::Output, SignalKind::Digital) => "digital output",
+        (Direction::Output, SignalKind::Analog) => "analog output",
+    }
+}
+
+fn scale(signal: &ResolvedSignal) -> String {
+    signal.scale.as_ref().map_or_else(String::new, |s| {
+        format!(
+            "{} to {} {} for raw {} to {}",
+            number(s.eng[0]),
+            number(s.eng[1]),
+            s.unit,
+            s.raw[0],
+            s.raw[1]
+        )
+    })
+}
+
 fn signals(tool: &Tool<'_>, d: &ResolvedDevice) -> String {
     let wired: BTreeMap<&str, usize> = d.signals().into_iter().collect();
     let rows: Vec<Vec<String>> = device_keys(d.kind())
@@ -181,13 +209,7 @@ fn signals(tool: &Tool<'_>, d: &ResolvedDevice) -> String {
             let KeyType::Signal(direction, kind) = key.ty else {
                 return None;
             };
-            let what = match (direction, kind) {
-                (Direction::Input, SignalKind::Digital) => "digital input",
-                (Direction::Input, SignalKind::Analog) => "analog input",
-                (Direction::Output, SignalKind::Digital) => "digital output",
-                (Direction::Output, SignalKind::Analog) => "analog output",
-            };
-            let mut row = vec![code(key.name), what.to_owned()];
+            let mut row = vec![code(key.name), what(direction, kind).to_owned()];
             let Some(n) = wired.get(key.name) else {
                 row.extend(["not wired".to_owned(), String::new(), String::new()]);
                 return Some(row);
@@ -218,16 +240,7 @@ fn signals(tool: &Tool<'_>, d: &ResolvedDevice) -> String {
                     code(channel)
                 ),
             });
-            row.push(signal.scale.as_ref().map_or_else(String::new, |s| {
-                format!(
-                    "{} to {} {} for raw {} to {}",
-                    number(s.eng[0]),
-                    number(s.eng[1]),
-                    s.unit,
-                    s.raw[0],
-                    s.raw[1]
-                )
-            }));
+            row.push(scale(signal));
             Some(row)
         })
         .collect();
@@ -235,6 +248,151 @@ fn signals(tool: &Tool<'_>, d: &ResolvedDevice) -> String {
         &["Signal", "Is a", "On the bus", "Terminal", "Scale"],
         &rows,
     )
+}
+
+/// A serial port, its line, and the instruments on it (Goal 17).
+fn port(tool: &Tool<'_>, port: &ResolvedPort) -> String {
+    let slave = &tool.bus.slaves[port.slave];
+    let ms = |d: BusDuration| format!("{} ms", d.as_nanos() / 1_000_000);
+    let rows = vec![
+        vec!["Baud rate".to_owned(), port.baud.name.clone()],
+        vec!["Data frame".to_owned(), port.frame.name.clone()],
+        vec!["Waits for an answer".to_owned(), ms(port.timing.timeout)],
+        vec!["Silence after an answer".to_owned(), ms(port.timing.gap)],
+    ];
+    let mut out = format!(
+        "\n## Serial port {}\n\n{} at position {}, Modbus RTU.\n\n{}{PORT}",
+        code(&slave.name),
+        slave.terminal.name,
+        slave.position,
+        table(&["Line", ""], &rows)
+    );
+    if port.instruments.is_empty() {
+        out.push_str("\nThere is no instrument on it.\n");
+    }
+    for i in &port.instruments {
+        out.push_str(&instrument(tool, i));
+    }
+    out
+}
+
+const PORT: &str = "
+The terminal stores the baud rate and the data frame. VacuumCore checks them
+at the start, and does not start when they differ from these.
+
+What is written to an instrument is a message, not an output: the instrument
+keeps what it was last told when the line is cut, the bus is lost, or the
+program ends. What must be off then is switched by an output of a terminal.
+
+The times between reads are the shortest: one request is on the line at a
+time, so a line with much on it takes longer. The Maintenance tab shows what
+it takes.
+";
+
+fn instrument(tool: &Tool<'_>, i: &ResolvedInstrument) -> String {
+    let mut out = format!(
+        "\n### {}\n\n{} ({}), at address {}.\n",
+        code(&i.name),
+        line(&i.ty.description),
+        code(&i.ty.name),
+        i.address
+    );
+    if !i.params.is_empty() {
+        let rows = i
+            .params
+            .iter()
+            .map(|(name, places)| vec![code(name), places.to_string()]);
+        out.push('\n');
+        out.push_str(&table(&["Decimal places", ""], &rows.collect::<Vec<_>>()));
+    }
+    out.push_str(&format!(
+        "\nIt is lost after {} ms without a good answer. A value is stale, and not valid, after the \
+         same time or three of its read periods, whichever is longer.\n",
+        i.stale_ms
+    ));
+    if !i.ty.setup.is_empty() {
+        let writes = i.ty.setup.iter();
+        let writes: Vec<_> = writes
+            .map(|w| format!("{} to register {}", hex(w.value), hex(w.register)))
+            .collect();
+        out.push_str(&format!(
+            "\nWritten first, at the start and whenever it comes back: {}.\n",
+            writes.join(", then ")
+        ));
+    }
+
+    let inputs = i.inputs.iter().map(|l| {
+        let read = &i.ty.reads[l.read];
+        // Within the read, which is checked to end at 0xffff.
+        let mut at = hex(read.register.saturating_add(l.index as u16));
+        if let Some(bit) = l.bit {
+            at.push_str(&format!(" bit {bit}"));
+        }
+        let of = match read.function {
+            Function::HoldingRegisters => "",
+            Function::InputRegisters => "input register ",
+            Function::Coils => "coil ",
+            Function::DiscreteInputs => "discrete input ",
+        };
+        let every = read.every.as_nanos() / 1_000_000;
+        (
+            l.signal,
+            format!("{of}{at}"),
+            format!("read every {every} ms"),
+        )
+    });
+    let outputs = i.outputs.iter().map(|l| {
+        let mut how = format!("written on a change and every {} ms", l.refresh_ms);
+        if let Some((on, off)) = l.words {
+            how.push_str(&format!(", {} for on and {} for off", hex(on), hex(off)));
+        }
+        (l.signal, hex(l.register), how)
+    });
+    let rows: Vec<Vec<String>> = outputs
+        .chain(inputs)
+        .map(|(n, register, how)| {
+            let signal = &tool.bus.signals[n];
+            vec![
+                code(&signal.name),
+                what(signal.direction, signal.kind()).to_owned(),
+                register,
+                how,
+                scale(signal),
+                owners(tool, n),
+            ]
+        })
+        .collect();
+    out.push('\n');
+    out.push_str(&table(
+        &[
+            "Signal",
+            "Is a",
+            "Register",
+            "On the line",
+            "Scale",
+            "Used by",
+        ],
+        &rows,
+    ));
+    out
+}
+
+/// A register or a word, as the manuals write them.
+fn hex(value: u16) -> String {
+    code(&format!("0x{value:04x}"))
+}
+
+/// The devices that have a signal, and as what.
+fn owners(tool: &Tool<'_>, signal: usize) -> String {
+    let mut of = Vec::new();
+    for d in &tool.devices.devices {
+        for (key, n) in d.signals() {
+            if n == signal {
+                of.push(format!("{}, {}", link(d), code(key)));
+            }
+        }
+    }
+    of.join("; ")
 }
 
 /// A value as the device file writes it.
@@ -708,6 +866,30 @@ mod tests {
         .unwrap()
     }
 
+    /// The bench heater's, which is not a built-in tool, with its bus file
+    /// changed by `edit`.
+    fn heater(edit: impl Fn(&str) -> String) -> String {
+        let def = ToolDef {
+            name: "bench-heater".to_owned(),
+            title: "Bench: heater".to_owned(),
+            bus: "bus.toml".to_owned(),
+            devices: "devices.toml".to_owned(),
+            catalog: Vec::new(),
+        };
+        let catalogue = Catalogue::builtin().unwrap();
+        let bus = resolve("bus", &edit(vc_config::BENCH_HEATER_CONFIG), &catalogue).unwrap();
+        let text = vc_config::BENCH_HEATER_DEVICES;
+        tool_sheet(&Tool {
+            def: &def,
+            folder: Some("tools/bench/heater"),
+            bus: &bus,
+            devices: &resolve_devices("devices", text, &bus).unwrap(),
+            device_text: text,
+            behaviors: &ResolvedBehaviors::default(),
+        })
+        .unwrap()
+    }
+
     fn rie() -> String {
         sheet("rie", Some("tools/rie"), str::to_owned)
     }
@@ -864,6 +1046,52 @@ mod tests {
             lock.contains("(`loadlock.") && !lock.contains("(`chamber."),
             "{lock}"
         );
+    }
+
+    /// Goal 17 step 17.12.
+    #[test]
+    fn a_serial_port_has_its_line_and_each_instruments_registers() {
+        let sheet = heater(str::to_owned);
+        has(
+            &sheet,
+            &[
+                "## Serial port `com`\n\nEL6021 at position 6, Modbus RTU.",
+                "| Baud rate | 9600 |\n| Data frame | 8E1 |\n| Waits for an answer | 200 ms |",
+            ],
+        );
+        let e5cc = part(&sheet, "e5cc");
+        has(
+            e5cc,
+            &[
+                "(`E5CC`), at address 1.",
+                "| `decimals` | 1 |",
+                "It is lost after 1000 ms",
+                "comes back: `0x0001` to register `0x0000`, then `0x0401` to register \
+                 `0x0000`.",
+                "| `e5cc.run` | digital output | `0x0000` | written on a change and every 5000 ms, \
+                 `0x0100` for on and `0x0101` for off |  | \
+                 [`heater.tc_heater`](#heatertc_heater), `run_output` |",
+                "| `e5cc.pv` | analog input | `0x2000` | read every 100 ms | 0 to 1 °C for raw 0 to \
+                 10 | [`heater.tc_heater`](#heatertc_heater), `temperature` |",
+                "| `e5cc.status.alarm_2` | digital input | `0x2001` bit 13 | read every 100 ms |  |  |",
+            ],
+        );
+        assert!(!rie().contains("Serial port"));
+    }
+
+    #[test]
+    fn each_instrument_on_a_line_has_its_own_part() {
+        let second = "\n[[instrument]]\nname = \"lid\"\nport = \"com\"\naddress = 2\n\
+                      type = \"E5CC\"\nstale_ms = 2500\nparam = { decimals = 0 }\n";
+        let sheet = heater(|bus| format!("{bus}{second}"));
+        assert_eq!(sheet.matches("## Serial port").count(), 1);
+        let lid = part(&sheet, "lid");
+        has(
+            lid,
+            &["at address 2.", "| `decimals` | 0 |", "after 2500 ms"],
+        );
+        assert!(!lid.contains("heater.tc_heater"));
+        has(part(&sheet, "e5cc"), &["at address 1."]);
     }
 
     /// A folder elsewhere is not named, and nothing links into the
