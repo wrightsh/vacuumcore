@@ -46,7 +46,8 @@ pub use device_keys::{
     DeviceKey, KeyDefault, KeyNeed, KeyType, KeyWhen, RangeEnd, device_keys, value_range_keys,
 };
 pub use devices::{
-    DeviceSpec, RF_STATUS_INPUTS, ResolvedDevice, ResolvedDevices, ResolvedSystem, resolve_devices,
+    DeviceSpec, RF_STATUS_INPUTS, ResolvedDevice, ResolvedDevices, ResolvedSystem,
+    TEMPERATURE_UNIT, resolve_devices,
 };
 pub use error::Error;
 pub use instruments::{
@@ -104,6 +105,12 @@ pub const BENCH_RF_DEVICES: &str = include_str!("../../../tools/bench/rf/devices
 pub const BENCH_APC_CONFIG: &str = include_str!("../../../tools/bench/apc/bus.toml");
 /// A throttle valve on [`BENCH_APC_CONFIG`].
 pub const BENCH_APC_DEVICES: &str = include_str!("../../../tools/bench/apc/devices.toml");
+
+/// The bench with an Omron E5CC on the EL6021 (Goal 17).
+pub const BENCH_HEATER_CONFIG: &str = include_str!("../../../tools/bench/heater/bus.toml");
+/// A heater's contactor and temperature controller on
+/// [`BENCH_HEATER_CONFIG`].
+pub const BENCH_HEATER_DEVICES: &str = include_str!("../../../tools/bench/heater/devices.toml");
 
 /// Software interlocks on the bench (Goal 6 step 6.8): two valves that
 /// block each other, and a gate valve on a played gauge and arm switch.

@@ -1,0 +1,199 @@
+# What the temperature controller does, as named scenarios (Goal 16, D168).
+# Each is run through the real state machine of
+# crates/vc-device/src/temperature.rs every 10 ms, and its timeline is
+# written into docs/devices/temperature_controller.md. Times are bus time
+# from 0; the inputs are 0 and valid until a step changes them. The times
+# are far shorter than a heater's, so that the tables can be read.
+
+[device]
+min = 20.0
+max = 200.0
+tolerance = 2.0
+settle_ms = 1000
+settle_timeout_ms = 10000
+deviation_ms = 2000
+alarm_input = true
+
+[[scenario]]
+name = "settle"
+title = "A set point is given, the temperature settles on it, and Off stops the controller and leaves the set point"
+steps = [
+  { at_ms = 0, input = { temperature = 22.0 } },
+  { at_ms = 100, command = "temp.set", value = 80.0 },
+  { at_ms = 3000, input = { temperature = 79.0 } },
+  { at_ms = 5000, command = "temp.off" },
+  { until_ms = 5100 },
+]
+
+[[scenario]]
+name = "settle_starts_again"
+title = "The temperature overshoots while settling, and the settle time starts again"
+steps = [
+  { at_ms = 0, command = "temp.set", value = 80.0 },
+  { at_ms = 2000, input = { temperature = 79.0 } },
+  { at_ms = 2500, input = { temperature = 85.0 } },
+  { at_ms = 4000, input = { temperature = 81.0 } },
+  { until_ms = 5500 },
+]
+
+[[scenario]]
+name = "settle_timeout"
+title = "The temperature never reaches the set point; Reset leaves the controller off"
+steps = [
+  { at_ms = 0, command = "temp.set", value = 80.0 },
+  { at_ms = 0, input = { temperature = 22.0 } },
+  { at_ms = 11000, command = "temp.reset" },
+  { until_ms = 11100 },
+]
+
+[[scenario]]
+name = "deviation"
+title = "A short deviation is nothing; one of the deviation time is a fault"
+steps = [
+  { at_ms = 0, command = "temp.set", value = 80.0 },
+  { at_ms = 0, input = { temperature = 80.0 } },
+  { at_ms = 2000, input = { temperature = 70.0 } },
+  { at_ms = 3900, input = { temperature = 80.0 } },
+  { at_ms = 5000, input = { temperature = 70.0 } },
+  { until_ms = 7500 },
+]
+
+[[scenario]]
+name = "invalid_temperature"
+title = "A temperature that is not valid is nothing while off, and a fault at once while running"
+steps = [
+  { at_ms = 0, input = { valid = false } },
+  { at_ms = 500, input = { valid = true, temperature = 80.0 } },
+  { at_ms = 600, command = "temp.set", value = 80.0 },
+  { at_ms = 2000, input = { valid = false } },
+  { at_ms = 2500, input = { valid = true } },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "alarm_at_temperature"
+title = "The alarm comes on at temperature: a flicker is nothing, and one that stays is a fault"
+steps = [
+  { at_ms = 0, command = "temp.set", value = 80.0 },
+  { at_ms = 0, input = { temperature = 80.0 } },
+  { at_ms = 2000, input = { alarm_input = true } },
+  { at_ms = 2030, input = { alarm_input = false } },
+  { at_ms = 3000, input = { alarm_input = true } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "alarm_while_off"
+title = "The alarm is a fault while off too, and again after a Reset while it is still on"
+steps = [
+  { at_ms = 0, input = { alarm_input = true } },
+  { at_ms = 1000, command = "temp.reset" },
+  { at_ms = 2000, input = { alarm_input = false } },
+  { at_ms = 2100, command = "temp.reset" },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "held_then_bus_lost"
+title = "With `on_fault = \"hold\"` a deviation leaves the controller running; losing the bus asks for stop"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, command = "temp.set", value = 80.0 },
+  { at_ms = 0, input = { temperature = 80.0 } },
+  { at_ms = 2000, input = { temperature = 70.0 } },
+  { at_ms = 5000, input = { bus_lost = true } },
+  { at_ms = 6000, input = { bus_lost = false } },
+  { until_ms = 6500 },
+]
+
+[[scenario]]
+name = "alarm_in_a_held_fault"
+title = "With `on_fault = \"hold\"` a deviation leaves the controller running; the alarm then stops it"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, command = "temp.set", value = 80.0 },
+  { at_ms = 0, input = { temperature = 80.0 } },
+  { at_ms = 2000, input = { temperature = 90.0 } },
+  { at_ms = 5000, input = { alarm_input = true } },
+  { at_ms = 6000, input = { alarm_input = false } },
+  { until_ms = 6500 },
+]
+
+[[scenario]]
+name = "all_off_in_a_held_fault"
+title = "All off in a held fault stops the controller; the fault stays until Reset"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, command = "temp.set", value = 80.0 },
+  { at_ms = 0, input = { temperature = 80.0 } },
+  { at_ms = 2000, input = { valid = false } },
+  { at_ms = 3000, command = "all_off" },
+  { at_ms = 4000, input = { valid = true } },
+  { at_ms = 4000, command = "temp.reset" },
+  { until_ms = 4100 },
+]
+
+[[scenario]]
+name = "set_point_in_the_cycle_of_a_fault"
+title = "With `on_fault = \"hold\"`, a set point given while the temperature is invalid is not sent"
+device = { on_fault = "hold" }
+steps = [
+  { at_ms = 0, command = "temp.set", value = 80.0 },
+  { at_ms = 0, input = { temperature = 80.0 } },
+  { at_ms = 2000, input = { valid = false } },
+  { at_ms = 2000, command = "temp.set", value = 150.0 },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "bus_lost"
+title = "The bus is lost at temperature and comes back; the controller stays off until it is given a set point"
+steps = [
+  { at_ms = 0, command = "temp.set", value = 80.0 },
+  { at_ms = 0, input = { temperature = 80.0 } },
+  { at_ms = 2000, input = { bus_lost = true } },
+  { at_ms = 2500, input = { bus_lost = false } },
+  { at_ms = 3000, command = "temp.reset" },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "all_off"
+title = "All off at temperature"
+steps = [
+  { at_ms = 0, command = "temp.set", value = 80.0 },
+  { at_ms = 0, input = { temperature = 80.0 } },
+  { at_ms = 2000, command = "all_off" },
+  { until_ms = 2100 },
+]
+
+[[scenario]]
+name = "set_point_changes"
+title = "A new set point settles again, zero is held to `min` and does not switch off, and one above `max` is held to it"
+steps = [
+  { at_ms = 0, command = "temp.set", value = 80.0 },
+  { at_ms = 0, input = { temperature = 80.0 } },
+  { at_ms = 2000, command = "temp.set", value = 0.0 },
+  { at_ms = 3000, command = "temp.set", value = 500.0 },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "refused"
+title = "What is refused changes nothing"
+steps = [
+  { at_ms = 0, command = "temp.reset" },
+  { at_ms = 100, command = "temp.set", value = nan },
+  { at_ms = 200, command = "temp.set", value = 80.0 },
+  { at_ms = 11000, command = "temp.off" },
+  { until_ms = 11100 },
+]
+
+[[scenario]]
+name = "already_there"
+title = "A set point at the temperature it already has settles with no heat at all"
+steps = [
+  { at_ms = 0, input = { temperature = 22.0 } },
+  { at_ms = 100, command = "temp.set", value = 22.0 },
+  { until_ms = 1500 },
+]

@@ -7,8 +7,9 @@
 //! list too.
 
 use vc_device::{
-    FaultCause, GaugeState, MfcFault, MfcState, RfFault, RfState, ThrottleValveFault,
-    ThrottleValveState, TurboFault, TurboState, TwoPositionState, ValveFault, ValveState,
+    FaultCause, GaugeState, MfcFault, MfcState, RfFault, RfState, TemperatureFault,
+    TemperatureState, ThrottleValveFault, ThrottleValveState, TurboFault, TurboState,
+    TwoPositionState, ValveFault, ValveState,
 };
 
 use crate::{DeviceKind, DeviceStatus};
@@ -39,6 +40,7 @@ listed! { DeviceKind, KIND_WORDS, KINDS, kind_word:
     TurboPump => "turbo_pump",
     RfGenerator => "rf_generator",
     ThrottleValve => "throttle_valve",
+    TemperatureController => "temperature_controller",
 }
 
 // A settled state's name is its `ConditionState`'s; a test compares them.
@@ -93,6 +95,13 @@ listed! { ThrottleValveState, THROTTLE_VALVE_STATES, THROTTLE_VALVE_STATE_VALUES
     Fault => "fault",
 }
 
+listed! { TemperatureState, TEMPERATURE_STATES, TEMPERATURE_STATE_VALUES, temperature_state:
+    Off => "off",
+    Settling => "settling",
+    AtTemperature => "at_temperature",
+    Fault => "fault",
+}
+
 listed! { #[cfg(test)] FaultCause, TWO_POSITION_FAULTS, TWO_POSITION_FAULT_VALUES, two_position_fault:
     ActuateTimeout => "actuate_timeout",
     ReturnTimeout => "return_timeout",
@@ -135,6 +144,13 @@ listed! { #[cfg(test)] ThrottleValveFault, THROTTLE_VALVE_FAULTS, THROTTLE_VALVE
     BothLimits => "both_limits",
     IoInvalid => "io_invalid",
 }
+listed! { #[cfg(test)] TemperatureFault, TEMPERATURE_FAULTS, TEMPERATURE_FAULT_VALUES,
+          temperature_fault:
+    SettleTimeout => "settle_timeout",
+    Deviation => "deviation",
+    Alarm => "alarm",
+    IoInvalid => "io_invalid",
+}
 
 impl DeviceKind {
     /// Every kind, in the order they are declared.
@@ -163,6 +179,7 @@ impl DeviceKind {
             DeviceKind::TurboPump => TURBO_STATES,
             DeviceKind::RfGenerator => RF_STATES,
             DeviceKind::ThrottleValve => THROTTLE_VALVE_STATES,
+            DeviceKind::TemperatureController => TEMPERATURE_STATES,
         }
     }
 
@@ -182,6 +199,7 @@ impl DeviceKind {
             DeviceKind::TurboPump => TURBO_FAULTS,
             DeviceKind::RfGenerator => RF_FAULTS,
             DeviceKind::ThrottleValve => THROTTLE_VALVE_FAULTS,
+            DeviceKind::TemperatureController => TEMPERATURE_FAULTS,
         }
     }
 }
@@ -202,6 +220,7 @@ impl DeviceStatus {
             DeviceStatus::TurboPump(_) => DeviceKind::TurboPump,
             DeviceStatus::RfGenerator(_) => DeviceKind::RfGenerator,
             DeviceStatus::ThrottleValve(_) => DeviceKind::ThrottleValve,
+            DeviceStatus::TemperatureController(_) => DeviceKind::TemperatureController,
         }
     }
 
@@ -215,6 +234,7 @@ impl DeviceStatus {
             DeviceStatus::TurboPump(s) => turbo_state(s.state),
             DeviceStatus::RfGenerator(s) => rf_state(s.state),
             DeviceStatus::ThrottleValve(s) => throttle_valve_state(s.state),
+            DeviceStatus::TemperatureController(s) => temperature_state(s.state),
         }
     }
 
@@ -229,6 +249,7 @@ impl DeviceStatus {
             DeviceStatus::TurboPump(s) => s.fault.map(turbo_fault),
             DeviceStatus::RfGenerator(s) => s.fault.map(rf_fault),
             DeviceStatus::ThrottleValve(s) => s.fault.map(throttle_valve_fault),
+            DeviceStatus::TemperatureController(s) => s.fault.map(temperature_fault),
         }
     }
 
@@ -249,6 +270,9 @@ impl DeviceStatus {
             DeviceStatus::RfGenerator(s) => s.state = named(RF_STATES, RF_STATE_VALUES, state)?,
             DeviceStatus::ThrottleValve(s) => {
                 s.state = named(THROTTLE_VALVE_STATES, THROTTLE_VALVE_STATE_VALUES, state)?;
+            }
+            DeviceStatus::TemperatureController(s) => {
+                s.state = named(TEMPERATURE_STATES, TEMPERATURE_STATE_VALUES, state)?;
             }
         }
         Some(status)
@@ -280,7 +304,7 @@ mod tests {
 
     #[test]
     fn kinds_and_their_words() {
-        assert_eq!(DeviceKind::ALL.len(), 7);
+        assert_eq!(DeviceKind::ALL.len(), 8);
         assert!(unique(KIND_WORDS));
         for kind in DeviceKind::ALL.iter().copied() {
             assert_eq!(DeviceKind::from_word(kind.word()), Some(kind));
@@ -358,6 +382,7 @@ mod tests {
         check!(TurboPump, TURBO_FAULT_VALUES);
         check!(RfGenerator, RF_FAULT_VALUES);
         check!(ThrottleValve, THROTTLE_VALVE_FAULT_VALUES);
+        check!(TemperatureController, TEMPERATURE_FAULT_VALUES);
         for kind in DeviceKind::ALL.iter().copied() {
             assert_eq!(DeviceStatus::initial(kind).fault_name(), None);
             // Fault is a state of exactly the kinds that have faults.

@@ -15,6 +15,7 @@ mod gauge;
 mod mfc;
 mod pressure;
 mod rf;
+mod temperature;
 mod throttle_valve;
 mod time;
 mod turbo;
@@ -29,6 +30,10 @@ pub use pressure::PressureUnit;
 pub use rf::{
     Regulation, RfCommand, RfConfig, RfFault, RfGenerator, RfInputs, RfMode, RfState, RfStatus,
     RfStep,
+};
+pub use temperature::{
+    TemperatureCommand, TemperatureConfig, TemperatureController, TemperatureFault,
+    TemperatureInputs, TemperatureOnFault, TemperatureState, TemperatureStatus, TemperatureStep,
 };
 pub use throttle_valve::{
     ThrottleValve, ThrottleValveCommand, ThrottleValveConfig, ThrottleValveFault,

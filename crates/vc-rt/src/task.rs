@@ -15,9 +15,9 @@ use vc_config::{
 };
 use vc_device::{
     BusDuration, BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator,
-    RfInputs, ThrottleValve, ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand,
-    TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand,
-    ValveInputs,
+    RfInputs, TemperatureCommand, TemperatureController, TemperatureInputs, ThrottleValve,
+    ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition,
+    TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
 };
 use vc_io::{InstrumentChange, IoBackend, Ports};
 use vc_system::{Devices, System, Taken, Tool};
@@ -31,6 +31,7 @@ enum Machine {
     Turbo(Turbo),
     Rf(RfGenerator),
     ThrottleValve(ThrottleValve),
+    Temperature(TemperatureController),
 }
 
 /// What a device does at its next step.
@@ -55,7 +56,8 @@ struct Device {
     kind: DeviceKind,
     /// Image slots of the outputs, `None` for one the device lacks. An RF
     /// generator has RF on, its setpoint, then its regulation mode; a
-    /// throttle valve its set point, then the open and close lines; others
+    /// throttle valve its set point, then the open and close lines; a
+    /// temperature controller its set point, then run or stop; others
     /// have one at most.
     outputs: [Option<usize>; OUTPUTS],
     output_scales: [OutputScale; OUTPUTS],
@@ -66,12 +68,15 @@ struct Device {
     /// the analog input for a gauge or an MFC; at speed then accelerating
     /// for a turbo pump; forward, reflected, then the four status inputs
     /// for an RF generator; pressure, position, then the open and closed
-    /// limit switches for a throttle valve.
+    /// limit switches for a throttle valve; temperature, alarm, then power
+    /// for a temperature controller.
     inputs: [Option<usize>; INPUTS],
     /// How each analog input's raw value becomes engineering units.
     scales: [Option<Scale>; INPUTS],
     /// Digital inputs that read 0 when asserted.
     invert: [bool; INPUTS],
+    /// Inputs that are only shown: one that is not valid is no fault.
+    shown: [bool; INPUTS],
     pending: Pending,
     /// The request that set `pending` to a command, for its outcome.
     pending_seq: Option<u32>,
@@ -124,6 +129,7 @@ impl Device {
             inputs: [None; INPUTS],
             scales: Default::default(),
             invert: [false; INPUTS],
+            shown: [false; INPUTS],
             pending: Pending::Nothing,
             pending_seq: None,
             from_tree: false,
@@ -251,6 +257,27 @@ impl Device {
                 d.raw[0] = d.to_raw(0, 0.0);
                 d
             }
+            DeviceSpec::TemperatureController {
+                config,
+                setpoint,
+                temperature,
+                run_output,
+                alarm_input,
+                power,
+            } => {
+                let mut d = Self::with(
+                    Machine::Temperature(TemperatureController::new(*config)),
+                    DeviceKind::TemperatureController,
+                );
+                d.outputs[..2].copy_from_slice(&[Some(*setpoint), Some(*run_output)]);
+                d.output_scales[0] = output_scale(bus, *setpoint);
+                d.inputs[..3].copy_from_slice(&[Some(*temperature), *alarm_input, *power]);
+                d.scales[0] = scale_of(bus, *temperature);
+                d.scales[2] = power.and_then(|p| scale_of(bus, p));
+                d.shown[2] = true;
+                d.raw[0] = d.to_raw(0, 0.0);
+                d
+            }
         }
     }
 
@@ -274,6 +301,7 @@ impl Device {
             Machine::Turbo(m) => m.clear_output(),
             Machine::Rf(m) => m.clear_output(),
             Machine::ThrottleValve(m) => m.clear_output(),
+            Machine::Temperature(m) => m.clear_output(),
         }
     }
 
@@ -284,6 +312,11 @@ impl Device {
         self.overridden = false;
         self.forget_trips();
         self.clear_output();
+        if let Machine::Temperature(_) = self.machine {
+            // Stop, and the set point stays.
+            self.raw[1] = 0;
+            return;
+        }
         self.raw = [0; OUTPUTS];
         if let Machine::Mfc(_) | Machine::ThrottleValve(_) = self.machine {
             self.raw[0] = self.to_raw(0, 0.0);
@@ -310,11 +343,25 @@ impl Device {
             Machine::Turbo(m) => DeviceStatus::TurboPump(m.status(now)),
             Machine::Rf(m) => DeviceStatus::RfGenerator(m.status(now)),
             Machine::ThrottleValve(m) => DeviceStatus::ThrottleValve(m.status(now)),
+            Machine::Temperature(m) => DeviceStatus::TemperatureController(m.status(now)),
         }
     }
 
-    /// One step. Returns whether a command was rejected.
-    fn step(&mut self, now: BusTime, image: &[i32], valid: bool, bus_lost: bool) -> bool {
+    /// One step. `input_ok` says whether a slot can be believed. Returns
+    /// whether a command was rejected.
+    fn step(
+        &mut self,
+        now: BusTime,
+        image: &[i32],
+        input_ok: impl Fn(usize) -> bool,
+        bus_lost: bool,
+    ) -> bool {
+        let ok = |n: usize| self.inputs[n].is_none_or(&input_ok);
+        // Without process data nothing a device reads is valid, including a
+        // device with no inputs at all (a valve with travel times), so a
+        // lost bus faults every device and its outputs stay off when the
+        // bus comes back.
+        let valid = !bus_lost && (0..INPUTS).all(|n| self.shown[n] || ok(n));
         let raw_of = |n: usize| self.inputs[n].and_then(|slot| image.get(slot)).copied();
         // A digital input, asserted or not; `None` when not wired.
         let digital = |n: usize| raw_of(n).map(|v| (v != 0) != self.invert[n]);
@@ -466,6 +513,29 @@ impl Device {
                     ],
                     r.command_rejected,
                 )
+            }
+            Machine::Temperature(m) => {
+                let command = match pending {
+                    Pending::AllOff | Pending::Command(DeviceCommand::TempOff) => {
+                        Some(TemperatureCommand::Off)
+                    }
+                    Pending::Command(DeviceCommand::SetTemperature(v)) => {
+                        Some(TemperatureCommand::SetTemperature(v))
+                    }
+                    Pending::Command(DeviceCommand::Reset) => Some(TemperatureCommand::Reset),
+                    Pending::Nothing | Pending::Command(_) => None,
+                };
+                let inputs = TemperatureInputs {
+                    temperature: analog(0),
+                    alarm: digital(1).filter(|_| !bus_lost && ok(1)),
+                    power: (self.inputs[2].is_some() && !bus_lost && ok(2)).then(|| analog(2)),
+                    valid,
+                    bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                // The slot keeps what it has until a set point is given.
+                let setpoint = r.setpoint.map_or(self.raw[0], |v| self.to_raw(0, v));
+                ([setpoint, i32::from(r.run), 0], r.command_rejected)
             }
         };
         self.raw = raw;
@@ -877,14 +947,8 @@ impl<B: IoBackend> CyclicTask<B> {
                     }
                 }
                 let device = &mut self.devices[n];
-                // Without process data nothing a device reads is valid,
-                // including a device with no inputs at all (a valve with
-                // travel times), so a lost bus faults every device and its
-                // outputs stay off when the bus comes back.
-                let valid =
-                    bus.wkc_ok && device.inputs.iter().flatten().all(|slot| input_ok(*slot));
                 let from_tree = std::mem::take(&mut device.from_tree);
-                let rejected = device.step(now, image, valid, !bus.wkc_ok);
+                let rejected = device.step(now, image, input_ok, !bus.wkc_ok);
                 if rejected {
                     self.rejected += 1;
                 }

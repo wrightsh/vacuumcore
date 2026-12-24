@@ -7,12 +7,29 @@ use vc_config::{
 
 fn bus() -> ResolvedBus {
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
-    resolve("bus.toml", DEMO_BUS, &catalogue).expect("demo bus")
+    let text = format!("{DEMO_BUS}\n{PORT}");
+    resolve("bus.toml", &text, &catalogue).expect("demo bus")
 }
+
+/// The demo tool has no temperature controller (Goal 17): a port and an
+/// instrument for one.
+const PORT: &str = r#"
+[[slave]]
+position = 12
+type = "EL6021"
+name = "com"
+port = { protocol = "modbus-rtu", baud = 9600, frame = "8E1" }
+[[instrument]]
+name = "e5cc"
+port = "com"
+address = 1
+type = "E5CC"
+param = { decimals = 1 }
+"#;
 
 /// One device of every kind with commands, and a gauge, as
 /// `(full name, block)`.
-const DEVICES: [(&str, &str); 9] = [
+const DEVICES: [(&str, &str); 10] = [
     (
         "chamber.v_gate",
         r#"
@@ -155,6 +172,24 @@ settle_ms = 500
 settle_timeout_ms = 10000
 deviation_ms = 2000
 travel_timeout_ms = 3000
+"#,
+    ),
+    (
+        "chamber.tc",
+        r#"
+[[device]]
+name = "tc"
+system = "chamber"
+type = "temperature_controller"
+setpoint = "e5cc.sp"
+temperature = "e5cc.pv"
+run_output = "e5cc.run"
+min = 20.0
+max = 150.0
+tolerance = 2.0
+settle_ms = 1000
+settle_timeout_ms = 60000
+deviation_ms = 5000
 "#,
     ),
 ];
@@ -337,6 +372,16 @@ require = [{ device = "tmp", state = "at_speed" }]"#,
             r#"commands = ["valve.close"]
 require = [{ device = "apc", state = "open" }, { device = "apc", state = "closed" }, { device = "apc", state = "controlling" }]"#,
         ),
+        (
+            "chamber.tc",
+            r#"commands = ["temp.set"]
+require = [{ device = "pins", state = "actuated" }]"#,
+        ),
+        (
+            "gasbox.v_h2",
+            r#"commands = ["valve.open"]
+require = [{ device = "chamber.tc", state = "off" }, { device = "chamber.tc", state = "at_temperature" }]"#,
+        ),
     ]);
     let commands = |name: &str| d.devices[index(&d, name)].interlocks[0].commands.clone();
     assert_eq!(
@@ -358,6 +403,20 @@ require = [{ device = "apc", state = "open" }, { device = "apc", state = "closed
             DeviceCommand::SetPressure(_)
         ]
     ));
+    assert!(matches!(
+        commands("chamber.tc")[..],
+        [DeviceCommand::SetTemperature(_)]
+    ));
+    let tc = index(&d, "chamber.tc");
+    let h2 = &d.devices[index(&d, "gasbox.v_h2")].interlocks[0];
+    let state = |state| Condition::State { device: tc, state };
+    assert_eq!(
+        h2.require,
+        [
+            state(ConditionState::Off),
+            state(ConditionState::AtTemperature)
+        ]
+    );
     let gate = &d.devices[index(&d, "chamber.v_gate")].interlocks[0];
     let apc = index(&d, "chamber.apc");
     assert_eq!(
@@ -437,6 +496,17 @@ fn bad_interlocks_say_what_is_wrong() {
             "commands = [\"apc.reset\"]\nrequire = [{ device = \"v_gate\", state = \"open\" }]"
                 .into(),
             "`apc.reset` cannot be interlocked",
+        ),
+        (
+            "chamber.tc",
+            "commands = [\"temp.off\"]\nrequire = [{ device = \"v_gate\", state = \"open\" }]"
+                .into(),
+            "`temp.off` cannot be interlocked",
+        ),
+        (
+            o2,
+            with("{ device = \"chamber.tc\", state = \"settling\" }"),
+            "`settling` is not a state of `chamber.tc`; use \"off\" or \"at_temperature\"",
         ),
         // The conditions.
         (o2, open.into(), "key `require`: missing"),
@@ -693,6 +763,12 @@ fn every_trip_of_every_kind_loads() {
             "rf.off",
             DeviceCommand::RfOff,
             DeviceCommand::RfOn,
+        ),
+        (
+            "chamber.tc",
+            "temp.off",
+            DeviceCommand::TempOff,
+            DeviceCommand::SetTemperature(0.0),
         ),
     ];
     for (device, on_lost, sent, blocked) in cases {

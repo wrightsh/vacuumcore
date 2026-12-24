@@ -105,6 +105,18 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
             s.open_output || s.close_output || s.output != 0.0,
             last(("travel", s.last_travel), ("settle", s.last_settle)),
         ),
+        DeviceStatus::TemperatureController(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| format!("{f:?}")),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.run,
+            match s.last_settle {
+                Some(d) => format!("settled in {} s", secs(d)),
+                None => "settled in —".to_owned(),
+            },
+        ),
     };
     let timing = match (elapsed, timeout, faulted) {
         (Some(e), _, true) => format!("timed out after {} s", secs(e)),
@@ -232,6 +244,14 @@ pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -
             "{} / {}, {position} % open",
             pressure(s.pressure),
             pressure(s.setpoint)
+        ));
+    }
+    if let DeviceStatus::TemperatureController(s) = status {
+        let number = |v: Option<f32>| v.map_or("—".to_owned(), |v| format!("{v:.1}"));
+        return Some(format!(
+            "{} / {} {unit}",
+            number(s.temperature),
+            number(s.setpoint)
         ));
     }
     if let DeviceStatus::Mfc(s) = status {

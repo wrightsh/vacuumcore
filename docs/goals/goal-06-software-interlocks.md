@@ -196,6 +196,7 @@ nothing, so it is never interlocked.
 | Turbo pump | `turbo.start` | `turbo.stop`, `turbo.reset` |
 | RF generator | `rf.on` | `rf.off`, `rf.set_power` (D175), `rf.regulate_forward` and `rf.regulate_load` (only while off), `rf.reset` |
 | Throttle valve (Goal 11, D124) | `apc.open`, `apc.close`, `apc.set_pressure` (any value: zero opens it) | `apc.reset` |
+| Temperature controller (Goal 17, D181) | `temp.set` (any value: zero is a temperature) | `temp.off`, `temp.reset` |
 | Gauge | (no commands) | |
 
 The states a condition can name:
@@ -208,6 +209,7 @@ The states a condition can name:
 | Turbo pump | `stopped`, `at_speed` |
 | RF generator | `off`, `on` |
 | Throttle valve (Goal 11, D124) | `open`, `closed`, `controlling`; never `idle` (every output off, the valve left to itself) |
+| Temperature controller (Goal 17, D181) | `off` (told to stop, which is not cool), `at_temperature` |
 | Gauge | none; use `below` / `above` |
 
 Moving states (`opening`, `accelerating`, …) and `fault` cannot be named:

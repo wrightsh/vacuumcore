@@ -242,6 +242,26 @@ const THROTTLE_VALVE: &[DeviceKey] = &[
     key("on_fault", KeyType::Choice(&["off"]), Default(Word("off"))),
 ];
 
+const TEMPERATURE_CONTROLLER: &[DeviceKey] = &[
+    key("setpoint", ANALOG_OUT, Required),
+    key("temperature", ANALOG_IN, Required),
+    key("run_output", DIGITAL_OUT, Required),
+    key("alarm_input", DIGITAL_IN, Optional),
+    key("power", ANALOG_IN, Optional),
+    key("min", NUMBER, Required),
+    key("max", NUMBER, Required),
+    key("tolerance", NUMBER, Required),
+    key("settle_ms", DURATION, Required),
+    key("settle_timeout_ms", DURATION, Required),
+    key("deviation_ms", DURATION, Required),
+    key("input_filter_ms", DURATION, Default(Ms(50))),
+    key(
+        "on_fault",
+        KeyType::Choice(&["off", "hold"]),
+        Default(Word("off")),
+    ),
+];
+
 /// The keys of a `[[device]]` of `kind`, besides those every kind has:
 /// `name`, `system`, `type`, and `[[device.interlock]]`.
 pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
@@ -253,6 +273,7 @@ pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
         DeviceKind::TurboPump => TURBO_PUMP,
         DeviceKind::RfGenerator => RF_GENERATOR,
         DeviceKind::ThrottleValve => THROTTLE_VALVE,
+        DeviceKind::TemperatureController => TEMPERATURE_CONTROLLER,
     }
 }
 
@@ -284,6 +305,9 @@ pub fn value_range_keys(kind: DeviceKind, place: ValuePlace) -> Option<(RangeEnd
         (DeviceKind::Gauge, ValuePlace::Threshold) => Some((Key("min"), Key("max"))),
         (DeviceKind::ThrottleValve, ValuePlace::Command(C::SetPressure(_))) => {
             Some((Zero, Key("full_scale")))
+        }
+        (DeviceKind::TemperatureController, ValuePlace::Command(C::SetTemperature(_))) => {
+            Some((Key("min"), Key("max")))
         }
         _ => None,
     }

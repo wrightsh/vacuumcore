@@ -11,9 +11,9 @@ use vc_api::{DeviceCommand, DeviceKind, DeviceStatus, registry};
 use vc_config::{DeviceSpec, KeyType, device_keys};
 use vc_device::{
     BusDuration, BusTime, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator,
-    RfInputs, ThrottleValve, ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand,
-    TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand,
-    ValveInputs,
+    RfInputs, TemperatureCommand, TemperatureController, TemperatureInputs, ThrottleValve,
+    ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition,
+    TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
 };
 
 use crate::markdown::{code, number};
@@ -130,6 +130,11 @@ enum Machine {
         load_when_off: Option<bool>,
     },
     ThrottleValve(ThrottleValve),
+    Temperature {
+        machine: TemperatureController,
+        /// The set point's slot, which keeps what it has until one is given.
+        slot: f32,
+    },
     Valve(Valve),
 }
 
@@ -154,6 +159,10 @@ impl Machine {
             DeviceSpec::ThrottleValve { config, .. } => {
                 Ok(Machine::ThrottleValve(ThrottleValve::new(*config)))
             }
+            DeviceSpec::TemperatureController { config, .. } => Ok(Machine::Temperature {
+                machine: TemperatureController::new(*config),
+                slot: 0.0,
+            }),
         }
     }
 
@@ -169,6 +178,7 @@ impl Machine {
                 outputs
             }
             Machine::ThrottleValve(_) => vec!["setpoint", "open_output", "close_output"],
+            Machine::Temperature { .. } => vec!["setpoint", "run_output"],
         }
     }
 
@@ -319,6 +329,33 @@ impl Machine {
                 let r = m.step(now, inputs, command);
                 vec![number(r.setpoint), on_off(r.open), on_off(r.close)]
             }
+            Machine::Temperature { machine: m, slot } => {
+                let command = match action {
+                    Some(Action::AllOff) => {
+                        m.clear_output();
+                        Some(TemperatureCommand::Off)
+                    }
+                    Some(Action::Command(DeviceCommand::SetTemperature(v))) => {
+                        Some(TemperatureCommand::SetTemperature(v))
+                    }
+                    Some(Action::Command(DeviceCommand::TempOff)) => Some(TemperatureCommand::Off),
+                    Some(Action::Command(DeviceCommand::Reset)) => Some(TemperatureCommand::Reset),
+                    Some(Action::Command(_)) | None => None,
+                };
+                // None for one that is not wired or not valid, as in the
+                // task; there each input has a validity of its own.
+                let known = |role: &str| inputs.wired(role) && inputs.valid();
+                let inputs = TemperatureInputs {
+                    temperature: inputs.analog("temperature"),
+                    alarm: known("alarm_input").then(|| inputs.digital("alarm_input")),
+                    power: known("power").then(|| inputs.analog("power")),
+                    valid: inputs.valid(),
+                    bus_lost: inputs.bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                *slot = r.setpoint.unwrap_or(*slot);
+                vec![number(*slot), on_off(r.run)]
+            }
             Machine::Valve(m) => {
                 let command = match action {
                     Some(Action::AllOff) => {
@@ -349,6 +386,9 @@ impl Machine {
             Machine::Turbo(m) => DeviceStatus::TurboPump(m.status(now)),
             Machine::Rf { machine, .. } => DeviceStatus::RfGenerator(machine.status(now)),
             Machine::ThrottleValve(m) => DeviceStatus::ThrottleValve(m.status(now)),
+            Machine::Temperature { machine, .. } => {
+                DeviceStatus::TemperatureController(machine.status(now))
+            }
             Machine::Valve(m) => DeviceStatus::Valve(m.status(now)),
         }
     }
@@ -944,6 +984,37 @@ mod tests {
         assert_eq!(row_at(&runs, closed, 1000), ("idle", off(), None));
         let fault = ("fault", off(), Some("travel_timeout"));
         assert_eq!(row_at(&runs, "all_off_in_a_fault", 3500), fault);
+    }
+
+    const TEMPERATURE: &str =
+        include_str!("../../../docs/devices/temperature_controller.scenarios.toml");
+
+    fn temperature_runs() -> Runs {
+        let kind = DeviceKind::TemperatureController;
+        let scenarios = parse_scenarios(kind, TEMPERATURE).unwrap();
+        Runs::of(kind, &scenarios).unwrap()
+    }
+
+    #[test]
+    fn the_temperature_controllers_scenarios_reach_everything() {
+        let runs = temperature_runs();
+        assert_eq!(runs.uncovered(), Vec::<String>::new());
+        assert_eq!(runs.initial(), ["off"]);
+    }
+
+    /// All off asks for stop in the same cycle and leaves the set point, as
+    /// in the cyclic task, also in a fault that holds.
+    #[test]
+    fn all_off_stops_a_temperature_controller_and_leaves_its_set_point() {
+        let runs = temperature_runs();
+        let held = "all_off_in_a_held_fault";
+        assert_eq!(
+            row_at(&runs, "all_off", 2000),
+            ("off", vec!["80", "off"], None)
+        );
+        let fault = |run| ("fault", vec!["80", run], Some("io_invalid"));
+        assert_eq!(row_at(&runs, held, 2000), fault("on"));
+        assert_eq!(row_at(&runs, held, 3000), fault("off"));
     }
 
     #[test]

@@ -5,8 +5,8 @@ use serde::Deserialize;
 use vc_api::DeviceKind;
 use vc_device::{
     BusDuration, GaugeConfig, GaugeConversion, MfcConfig, MfcOnFault, Normally, OnFault,
-    PressureUnit, Regulation, RfConfig, RfMode, ThrottleValveConfig, TurboConfig, TurboOnFault,
-    TwoPositionConfig, ValveConfig,
+    PressureUnit, Regulation, RfConfig, RfMode, TemperatureConfig, TemperatureOnFault,
+    ThrottleValveConfig, TurboConfig, TurboOnFault, TwoPositionConfig, ValveConfig,
 };
 
 use crate::device_keys::{KeyDefault, KeyNeed, KeyType, device_key};
@@ -90,7 +90,23 @@ pub enum DeviceSpec {
         /// give, or Torr unscaled. Full scale and tolerance are in it.
         unit: PressureUnit,
     },
+    /// A temperature controller (Goal 17, D180), in °C through its scales.
+    TemperatureController {
+        config: TemperatureConfig,
+        /// Analog output.
+        setpoint: usize,
+        /// Analog input.
+        temperature: usize,
+        /// Digital output: run or stop.
+        run_output: usize,
+        alarm_input: Option<usize>,
+        /// Analog input in %, shown only.
+        power: Option<usize>,
+    },
 }
+
+/// The unit of every temperature.
+pub const TEMPERATURE_UNIT: &str = "°C";
 
 /// The RF generator's optional status inputs, in the order of
 /// `DeviceSpec::RfGenerator::status`.
@@ -133,6 +149,10 @@ impl ResolvedDevice {
             (DeviceSpec::ThrottleValve { config, .. }, P::Command(C::SetPressure(_))) => {
                 Some((0.0, config.full_scale))
             }
+            (
+                DeviceSpec::TemperatureController { config, .. },
+                P::Command(C::SetTemperature(_)),
+            ) => Some((config.min, config.max)),
             _ => None,
         }
     }
@@ -144,6 +164,7 @@ impl ResolvedDevice {
             DeviceSpec::Gauge { unit, .. } => Some(unit.name()),
             DeviceSpec::Mfc { unit, .. } | DeviceSpec::RfGenerator { unit, .. } => Some(unit),
             DeviceSpec::ThrottleValve { unit, .. } => Some(unit.name()),
+            DeviceSpec::TemperatureController { .. } => Some(TEMPERATURE_UNIT),
             _ => None,
         }
     }
@@ -231,6 +252,20 @@ impl ResolvedDevice {
                 v.push(("close_output", *close_output));
                 v.push(("open_input", *open_input));
                 v.push(("closed_input", *closed_input));
+            }
+            DeviceSpec::TemperatureController {
+                setpoint,
+                temperature,
+                run_output,
+                alarm_input,
+                power,
+                ..
+            } => {
+                v.push(("setpoint", *setpoint));
+                v.push(("temperature", *temperature));
+                v.push(("run_output", *run_output));
+                v.extend(alarm_input.map(|s| ("alarm_input", s)));
+                v.extend(power.map(|s| ("power", s)));
             }
         }
         v
@@ -354,6 +389,12 @@ struct RawDevice {
     close_output: Option<String>,
     min_tolerance: Option<f32>,
     travel_timeout_ms: Option<u64>,
+    // temperature_controller
+    temperature: Option<String>,
+    run_output: Option<String>,
+    alarm_input: Option<String>,
+    power: Option<String>,
+    tolerance: Option<f32>,
     // every type with commands
     #[serde(default)]
     interlock: Vec<RawInterlock>,
@@ -361,7 +402,7 @@ struct RawDevice {
 
 impl RawDevice {
     /// Every optional key, and whether the file gave it.
-    fn given(&self) -> [(&'static str, bool); 57] {
+    fn given(&self) -> [(&'static str, bool); 62] {
         [
             ("output", self.output.is_some()),
             ("on_fault", self.on_fault.is_some()),
@@ -423,6 +464,11 @@ impl RawDevice {
             ("close_output", self.close_output.is_some()),
             ("min_tolerance", self.min_tolerance.is_some()),
             ("travel_timeout_ms", self.travel_timeout_ms.is_some()),
+            ("temperature", self.temperature.is_some()),
+            ("run_output", self.run_output.is_some()),
+            ("alarm_input", self.alarm_input.is_some()),
+            ("power", self.power.is_some()),
+            ("tolerance", self.tolerance.is_some()),
         ]
     }
 
@@ -998,6 +1044,134 @@ fn throttle_valve_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, St
     })
 }
 
+/// A temperature controller (Goal 17): a set point and run or stop out, a
+/// temperature in, and optionally an alarm and the power it gives.
+fn temperature_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
+    d.only(cx)?;
+    let name = cx.required(
+        "setpoint",
+        d.setpoint.as_deref(),
+        "the set point, an analog output",
+    )?;
+    let setpoint = cx.signal("setpoint", name)?;
+    let name = cx.required(
+        "temperature",
+        d.temperature.as_deref(),
+        "the measured temperature, an analog input",
+    )?;
+    let temperature = cx.signal("temperature", name)?;
+    let name = cx.required(
+        "run_output",
+        d.run_output.as_deref(),
+        "run or stop, a digital output",
+    )?;
+    let run_output = cx.signal("run_output", name)?;
+    let alarm_input = match &d.alarm_input {
+        Some(name) => Some(cx.signal("alarm_input", name)?),
+        None => None,
+    };
+    let power = match &d.power {
+        Some(name) => Some(cx.signal("power", name)?),
+        None => None,
+    };
+    let scaled_in = |key: &str, signal: usize, unit: &str| {
+        let scale = cx.bus.signals[signal].scale.as_ref();
+        match scale.map(|s| s.unit.as_str()) {
+            None | Some("") => Ok(()),
+            Some(found) if found == unit => Ok(()),
+            Some(found) => Err(cx.key(key, format!("scaled in {found}; this needs {unit}"))),
+        }
+    };
+    scaled_in("setpoint", setpoint, TEMPERATURE_UNIT)?;
+    scaled_in("temperature", temperature, TEMPERATURE_UNIT)?;
+    if let Some(power) = power {
+        scaled_in("power", power, "%")?;
+    }
+
+    let finite = |key: &str, v: Option<f32>, why: &str| {
+        let v = cx.required(key, v, why)?;
+        if v.is_finite() {
+            Ok(v)
+        } else {
+            Err(cx.key(key, "must be a finite number"))
+        }
+    };
+    let min = finite("min", d.min, "the lowest set point, in °C")?;
+    let max = finite("max", d.max, "the highest set point, in °C")?;
+    if min >= max {
+        return Err(cx.key("max", format!("{max} must be above `min` ({min})")));
+    }
+    if let Some(scale) = &cx.bus.signals[setpoint].scale {
+        let (lo, hi) = scale.eng_range();
+        for (key, v) in [("min", min), ("max", max)] {
+            if !(lo..=hi).contains(&v) {
+                let name = &cx.bus.signals[setpoint].name;
+                return Err(cx.key(key, format!("`{name}` can carry only {lo} to {hi} °C")));
+            }
+        }
+    }
+    let tolerance = finite(
+        "tolerance",
+        d.tolerance,
+        "how far the temperature may be from the set point, in °C",
+    )?;
+    if tolerance <= 0.0 {
+        return Err(cx.key("tolerance", "must be above zero"));
+    }
+    let ms = |key: &str, v: Option<u64>, why: &str| {
+        cx.required(key, v, why).and_then(|ms| cx.duration(key, ms))
+    };
+    let settle = ms(
+        "settle_ms",
+        d.settle_ms,
+        "how long the temperature must stay within tolerance",
+    )?;
+    let settle_timeout = ms(
+        "settle_timeout_ms",
+        d.settle_timeout_ms,
+        "how long settling may take",
+    )?;
+    if settle_timeout <= settle {
+        return Err(cx.key("settle_timeout_ms", "must be longer than `settle_ms`"));
+    }
+    let deviation = ms(
+        "deviation_ms",
+        d.deviation_ms,
+        "how long the temperature may be out of tolerance once settled",
+    )?;
+    let input_filter = match d.input_filter_ms {
+        None => cx.ms_or_default("input_filter_ms", None)?,
+        Some(ms) => cx.duration("input_filter_ms", ms)?,
+    };
+    let on_fault = cx.choice(
+        "on_fault",
+        d.on_fault.as_deref(),
+        |w| match w {
+            "off" => Some(TemperatureOnFault::Off),
+            "hold" => Some(TemperatureOnFault::Hold),
+            _ => None,
+        },
+        "\"off\" or \"hold\"",
+    )?;
+    Ok(DeviceSpec::TemperatureController {
+        config: TemperatureConfig {
+            min,
+            max,
+            tolerance,
+            settle,
+            settle_timeout,
+            deviation,
+            input_filter,
+            on_fault,
+        },
+        setpoint,
+        temperature,
+        run_output,
+        alarm_input,
+        power,
+    })
+}
+
 /// A turbo pump: a start output, an at-speed input, and an optional
 /// accelerating input.
 fn turbo_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
@@ -1422,7 +1596,8 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
         let Some(kind) = DeviceKind::from_word(&d.ty) else {
             return Err(format!(
                 "{at}, key `type`: `{}` is not \"valve\", \"two_position\", \"gauge\", \"mfc\", \
-                 \"turbo_pump\", \"rf_generator\", or \"throttle_valve\"",
+                 \"turbo_pump\", \"rf_generator\", \"throttle_valve\", or \
+                 \"temperature_controller\"",
                 d.ty
             ));
         };
@@ -1442,6 +1617,7 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             DeviceKind::TurboPump => turbo_spec(&mut cx, &d)?,
             DeviceKind::RfGenerator => rf_spec(&mut cx, &d)?,
             DeviceKind::ThrottleValve => throttle_valve_spec(&mut cx, &d)?,
+            DeviceKind::TemperatureController => temperature_spec(&mut cx, &d)?,
         };
         // Join the system, creating it if the file declares none.
         let group = d.system.clone().unwrap_or_default();
@@ -2594,6 +2770,133 @@ travel_timeout_ms = 3000
         assert!(resolve_devices("devices.toml", &off, &demo_bus()).is_ok());
     }
 
+    const HEATER: &str = r#"[[device]]
+name = "tc"
+type = "temperature_controller"
+setpoint = "e5cc.sp"
+temperature = "e5cc.pv"
+run_output = "e5cc.run"
+alarm_input = "e5cc.status.alarm_1"
+power = "e5cc.mv"
+min = 20.0
+max = 150.0
+tolerance = 2.0
+settle_ms = 10000
+settle_timeout_ms = 1800000
+deviation_ms = 30000
+"#;
+
+    fn heater_bus() -> ResolvedBus {
+        let catalogue = Catalogue::builtin().unwrap();
+        resolve("bench-heater.toml", crate::BENCH_HEATER_CONFIG, &catalogue).unwrap()
+    }
+
+    #[test]
+    fn the_bench_heater_resolves() {
+        let bus = heater_bus();
+        let d = resolve_devices("devices.toml", crate::BENCH_HEATER_DEVICES, &bus).unwrap();
+        let tc = &d.devices[1];
+        let DeviceSpec::TemperatureController {
+            config,
+            alarm_input,
+            power,
+            ..
+        } = &tc.spec
+        else {
+            panic!("a temperature controller: {:?}", tc.spec);
+        };
+        assert_eq!(
+            (config.min, config.max, config.tolerance),
+            (20.0, 150.0, 2.0)
+        );
+        assert_eq!(config.settle_timeout, BusDuration::from_millis(1_800_000));
+        assert_eq!(config.input_filter, BusDuration::from_millis(50));
+        assert_eq!(config.on_fault, TemperatureOnFault::Off);
+        assert!(alarm_input.is_some() && power.is_some());
+        let roles: Vec<_> = tc.signals().iter().map(|(r, _)| *r).collect();
+        let all = [
+            "setpoint",
+            "temperature",
+            "run_output",
+            "alarm_input",
+            "power",
+        ];
+        assert_eq!(roles, all);
+        assert_eq!(tc.unit(), Some("°C"));
+        let place = vc_api::ValuePlace::Command(vc_api::DeviceCommand::SetTemperature(0.0));
+        assert_eq!(tc.value_range(place), Some((20.0, 150.0)));
+        assert_eq!(
+            tc.interlocks[0].on_lost,
+            Some(vc_api::DeviceCommand::TempOff)
+        );
+    }
+
+    #[test]
+    fn bad_temperature_controllers_say_what_is_wrong() {
+        let bus = heater_bus();
+        for (from, to, problem) in [
+            (
+                "\"e5cc.sp\"",
+                "\"ao.ch1.value\"",
+                "key `setpoint`: scaled in V",
+            ),
+            (
+                "\"e5cc.pv\"",
+                "\"e5cc.heater_current\"",
+                "key `temperature`: scaled in A",
+            ),
+            (
+                "\"e5cc.mv\"",
+                "\"e5cc.internal_sp\"",
+                "key `power`: scaled in °C",
+            ),
+            (
+                "\"e5cc.run\"",
+                "\"e5cc.sp\"",
+                "key `run_output`: `e5cc.sp` is analog",
+            ),
+            (
+                "min = 20.0",
+                "min = 150.0",
+                "key `max`: 150 must be above `min` (150)",
+            ),
+            (
+                "max = 150.0",
+                "max = nan",
+                "key `max`: must be a finite number",
+            ),
+            (
+                "max = 150.0",
+                "max = 5000.0",
+                "key `max`: `e5cc.sp` can carry only",
+            ),
+            (
+                "tolerance = 2.0",
+                "tolerance = 0.0",
+                "key `tolerance`: must be above zero",
+            ),
+            (
+                "settle_timeout_ms = 1800000",
+                "settle_timeout_ms = 10000",
+                "key `settle_timeout_ms`: must be longer",
+            ),
+            (
+                "deviation_ms = 30000",
+                "deviation_ms = 5",
+                "key `deviation_ms`: 5 ms is too short",
+            ),
+            (
+                "min = ",
+                "on_fault = \"zero\"\nmin = ",
+                "key `on_fault`: `zero` is not",
+            ),
+        ] {
+            assert!(HEATER.contains(from), "{from}");
+            let p = load(&HEATER.replacen(from, to, 1), &bus).unwrap_err();
+            assert!(p.contains(problem), "{from} -> {to}: {p}");
+        }
+    }
+
     #[test]
     fn a_throttle_valves_keys_are_refused_on_another_type() {
         let mfc = "[[device]]\nname = \"m\"\ntype = \"mfc\"\nsetpoint = \"ao.ar_setpoint\"\n\
@@ -2714,6 +3017,7 @@ travel_timeout_ms = 3000
             (K::TurboPump, bus(), bare(crate::BENCH_TURBO_DEVICES)),
             (K::RfGenerator, rf_bus(), bare(crate::BENCH_RF_DEVICES)),
             (K::ThrottleValve, demo_bus(), bare(APC)),
+            (K::TemperatureController, heater_bus(), HEATER.to_owned()),
         ]
     }
 

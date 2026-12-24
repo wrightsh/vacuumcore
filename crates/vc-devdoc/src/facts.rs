@@ -182,7 +182,8 @@ fn refusals(kind: DeviceKind) -> Vec<RefusalTable> {
         | DeviceKind::Valve
         | DeviceKind::Mfc
         | DeviceKind::TurboPump
-        | DeviceKind::ThrottleValve => vec![table(None, &|_| {})],
+        | DeviceKind::ThrottleValve
+        | DeviceKind::TemperatureController => vec![table(None, &|_| {})],
     }
 }
 
@@ -195,6 +196,7 @@ fn source(kind: DeviceKind) -> &'static str {
         DeviceKind::TurboPump => "crates/vc-device/src/turbo.rs",
         DeviceKind::RfGenerator => "crates/vc-device/src/rf.rs",
         DeviceKind::ThrottleValve => "crates/vc-device/src/throttle_valve.rs",
+        DeviceKind::TemperatureController => "crates/vc-device/src/temperature.rs",
     }
 }
 
@@ -214,6 +216,10 @@ fn example(kind: DeviceKind) -> Option<(&'static str, String)> {
         ),
         DeviceKind::RfGenerator => ("tools/bench/rf/devices.toml", vc_config::BENCH_RF_DEVICES),
         DeviceKind::ThrottleValve => ("tools/bench/apc/devices.toml", vc_config::BENCH_APC_DEVICES),
+        DeviceKind::TemperatureController => (
+            "tools/bench/heater/devices.toml",
+            vc_config::BENCH_HEATER_DEVICES,
+        ),
     };
     Some((file, device_of(kind, text)?))
 }

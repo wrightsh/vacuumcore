@@ -25,19 +25,26 @@ pub enum Reading {
     Forward,
     /// A generator's reflected power.
     Reflected,
-    /// A throttle valve's position, in % open: the one reading not in its
-    /// device's unit ([`Reading::unit`]).
+    /// A throttle valve's position, in % open: not in its device's unit
+    /// ([`Reading::unit`]).
     Position,
+    /// What a temperature controller measures.
+    Temperature,
+    /// The power a temperature controller gives its heater, in %: not in
+    /// its device's unit.
+    Power,
 }
 
 impl Reading {
-    pub const ALL: [Reading; 6] = [
+    pub const ALL: [Reading; 8] = [
         Reading::Pressure,
         Reading::Setpoint,
         Reading::Flow,
         Reading::Forward,
         Reading::Reflected,
         Reading::Position,
+        Reading::Temperature,
+        Reading::Power,
     ];
 
     /// The name in a variable's name.
@@ -49,6 +56,8 @@ impl Reading {
             Reading::Forward => "forward",
             Reading::Reflected => "reflected",
             Reading::Position => "position",
+            Reading::Temperature => "temperature",
+            Reading::Power => "power",
         }
     }
 
@@ -61,14 +70,16 @@ impl Reading {
             Reading::Forward => "Forward power",
             Reading::Reflected => "Reflected power",
             Reading::Position => "Position",
+            Reading::Temperature => "Temperature",
+            Reading::Power => "Heating power",
         }
     }
 
     /// The reading's own unit, for one not in its device's: a valve's
-    /// position in %. `None` for every other reading.
+    /// position or a heater's power in %. `None` for every other reading.
     pub fn unit(self) -> Option<&'static str> {
         match self {
-            Reading::Position => Some("%"),
+            Reading::Position | Reading::Power => Some("%"),
             _ => None,
         }
     }
@@ -92,6 +103,9 @@ impl DeviceKind {
             DeviceKind::Mfc => &[Reading::Setpoint, Reading::Flow],
             DeviceKind::RfGenerator => &[Reading::Setpoint, Reading::Forward, Reading::Reflected],
             DeviceKind::ThrottleValve => &[Reading::Setpoint, Reading::Pressure, Reading::Position],
+            DeviceKind::TemperatureController => {
+                &[Reading::Setpoint, Reading::Temperature, Reading::Power]
+            }
             DeviceKind::TwoPosition | DeviceKind::Valve | DeviceKind::TurboPump => &[],
         }
     }
@@ -112,6 +126,9 @@ impl DeviceStatus {
             (DeviceStatus::ThrottleValve(s), Reading::Setpoint) => s.setpoint,
             (DeviceStatus::ThrottleValve(s), Reading::Pressure) => s.pressure,
             (DeviceStatus::ThrottleValve(s), Reading::Position) => s.position,
+            (DeviceStatus::TemperatureController(s), Reading::Setpoint) => s.setpoint,
+            (DeviceStatus::TemperatureController(s), Reading::Temperature) => s.temperature,
+            (DeviceStatus::TemperatureController(s), Reading::Power) => s.power,
             _ => None,
         }
     }
@@ -200,6 +217,11 @@ mod tests {
         assert_eq!(
             names(DeviceKind::ThrottleValve),
             ["setpoint", "pressure", "position"]
+        );
+        // Goal 17 (D181).
+        assert_eq!(
+            names(DeviceKind::TemperatureController),
+            ["setpoint", "temperature", "power"]
         );
         for k in [
             DeviceKind::TwoPosition,

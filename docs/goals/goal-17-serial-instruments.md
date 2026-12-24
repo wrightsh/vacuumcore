@@ -1,6 +1,6 @@
 # Goal 17 — Serial instruments
 
-Status: current; steps 17.1 to 17.7 done (D176 to D180, 2026-12-24). The user
+Status: current; steps 17.1 to 17.7 and 17.9 done (D176 to D181, 2026-12-24). The user
 answered the first round of questions on 2026-12-23: a heater is two
 devices, a contactor and a controller; a chiller keeps running; a
 chiller is a kind of its own, in a later goal; this goal only keeps
@@ -37,8 +37,8 @@ As of 2026-12-24.
   0x4074 0 3 --type uint16`.
 - **The E5CC is not on hand** for a couple of days. Nothing about it
   has been checked at the bench.
-- **Next:** 17.8, which needs the E5CC; 17.9 (the kind) can go before it
-  on the simulator. The terminal works under IgH (17.2), so pathway C is
+- **Next:** 17.8, which needs the E5CC; 17.10 can go before it on the
+  simulator. The terminal works under IgH (17.2), so pathway C is
   not needed. The port's code has not yet run against the real terminal.
 - **Not verified, and written here as if likely:** the E5CC's
   defaults, and that it has no host timeout; the time of a
@@ -631,9 +631,9 @@ the following; the tables are proposals to start from.
 |---|---|---|---|
 | `setpoint` | analog out | yes | `sp` (2103) |
 | `temperature` | analog in | yes | `pv` (2000) |
-| `run_output` | digital out | no | `run` (the RUN/STOP operation command) |
+| `run_output` | digital out | yes (D181) | `run` (the RUN/STOP operation command) |
 | `alarm_input` | digital in | no | An auxiliary relay on a digital input, or a status bit |
-| `output` | analog in | no; shown only | `mv` (2004) |
+| `power` | analog in | no; shown only | `mv` (2004) |
 
 - **Device file keys:** `min` and `max` (the setpoint's range, °C);
   `tolerance` (°C, absolute); `settle_ms`; `settle_timeout_ms`
@@ -644,14 +644,15 @@ the following; the tables are proposals to start from.
   `at_temperature` are settled.
 - **Faults:** settle timeout; deviation while At temperature; no
   valid temperature (the instrument's input error, or its signals
-  stale: the instrument is lost); the alarm input.
+  stale: the instrument is lost); the alarm input, which is a fault in
+  every state, Off too, and always stops the controller (D181).
 - **Outputs.** Off and Fault with `"off"`: `run_output` off, the
   setpoint left as it is. `"hold"`: both kept, for a chuck that must
   not cool in a deviation. All off: `run_output` off, sent when the
   line allows. The kind has no output on a terminal; the heater's
   power is the contactor's.
 - **Readings:** temperature (a measurement), setpoint (what it was
-  told), output in % where there is one.
+  told), power in % where there is one.
 - **Recipes:** `temp.set` is a value place; its range is `min` to
   `max`.
 - **Interlocks, to review with the user as for every kind:**
@@ -959,8 +960,19 @@ Not built in this goal. What is decided here so that it fits later:
   with the bus file's `decimals`, which could then be checked at run
   time.
   *Check:* from the raw panel, with no device yet.
-- [ ] **17.9 The kind: state machine, device file, simulator.** The
+- [x] **17.9 The kind: state machine, device file, simulator.** The
   add-device skill, as far as the cyclic task.
+  *Done 2026-12-24 (D181):* `crates/vc-device/src/temperature.rs`, the
+  device-file section, and the task, tested on the simulated E5CC and
+  heater (`crates/vc-rt/tests/temperature.rs`). The bench set-up
+  `tools/bench/heater`: the contactor, the controller, and the interlock
+  that ties them. The tests and the CI ask for a kind in every table, so
+  parts of 17.10 and 17.12 came with it: the interlock and trip tables,
+  the commands in behaviors and recipes, the readings, an icon and tray,
+  and the kind's document. Left to 17.10: the `temperature_below` and
+  `temperature_above` conditions, the contactor's interlock that needs
+  them, a behavior, and the user's look at the screen. The document's
+  assumptions wait for the user's approval (17.12).
 - [ ] **17.10 The kind: interlocks, trips, the temperature condition,
   behaviors, readings, icon and tray.** The rest of the skill.
   *Check:* commanded from the Manual tab on the simulator and on the

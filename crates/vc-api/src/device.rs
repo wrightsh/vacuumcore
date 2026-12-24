@@ -1,7 +1,7 @@
 use vc_device::{
     GaugeState, GaugeStatus, MfcCommand, MfcStatus, RfCommand, RfMode, RfStatus,
-    ThrottleValveCommand, ThrottleValveStatus, TurboCommand, TurboStatus, TwoPositionCommand,
-    TwoPositionStatus, ValveCommand, ValveStatus,
+    TemperatureCommand, TemperatureStatus, ThrottleValveCommand, ThrottleValveStatus, TurboCommand,
+    TurboStatus, TwoPositionCommand, TwoPositionStatus, ValveCommand, ValveStatus,
 };
 
 use crate::SignalId;
@@ -26,6 +26,7 @@ pub enum DeviceKind {
     TurboPump,
     RfGenerator,
     ThrottleValve,
+    TemperatureController,
 }
 
 /// What a client may ask of a device. Each kind accepts some of these; see
@@ -54,6 +55,12 @@ pub enum DeviceCommand {
     /// the valve. Clamped to the device's range; not a finite number is
     /// rejected.
     SetPressure(f32),
+    /// A temperature controller's set point in °C, and run. Zero is a
+    /// temperature like any other. Clamped to the device's range; not a
+    /// finite number is rejected.
+    SetTemperature(f32),
+    /// Stop a temperature controller. It may still be hot.
+    TempOff,
 }
 
 impl DeviceCommand {
@@ -62,7 +69,8 @@ impl DeviceCommand {
         match self {
             DeviceCommand::SetFlow(v)
             | DeviceCommand::SetPower(v)
-            | DeviceCommand::SetPressure(v) => Some(v),
+            | DeviceCommand::SetPressure(v)
+            | DeviceCommand::SetTemperature(v) => Some(v),
             _ => None,
         }
     }
@@ -73,6 +81,7 @@ impl DeviceCommand {
             DeviceCommand::SetFlow(_) => DeviceCommand::SetFlow(value),
             DeviceCommand::SetPower(_) => DeviceCommand::SetPower(value),
             DeviceCommand::SetPressure(_) => DeviceCommand::SetPressure(value),
+            DeviceCommand::SetTemperature(_) => DeviceCommand::SetTemperature(value),
             other => other,
         }
     }
@@ -112,6 +121,11 @@ impl DeviceKind {
                 DeviceCommand::Open,
                 DeviceCommand::Close,
                 DeviceCommand::SetPressure(0.0),
+                DeviceCommand::Reset,
+            ],
+            DeviceKind::TemperatureController => &[
+                DeviceCommand::SetTemperature(0.0),
+                DeviceCommand::TempOff,
                 DeviceCommand::Reset,
             ],
         }
@@ -253,6 +267,7 @@ pub enum DeviceStatus {
     TurboPump(TurboStatus),
     RfGenerator(RfStatus),
     ThrottleValve(ThrottleValveStatus),
+    TemperatureController(TemperatureStatus),
 }
 
 impl DeviceStatus {
@@ -267,6 +282,7 @@ impl DeviceStatus {
             DeviceStatus::TurboPump(s) => s.fault.is_some(),
             DeviceStatus::RfGenerator(s) => s.fault.is_some(),
             DeviceStatus::ThrottleValve(s) => s.fault.is_some(),
+            DeviceStatus::TemperatureController(s) => s.fault.is_some(),
         }
     }
 
@@ -280,6 +296,7 @@ impl DeviceStatus {
             DeviceStatus::TurboPump(s) => s.output,
             DeviceStatus::RfGenerator(s) => s.rf_on,
             DeviceStatus::ThrottleValve(s) => s.open_output || s.close_output || s.output != 0.0,
+            DeviceStatus::TemperatureController(s) => s.run,
         }
     }
 
@@ -355,6 +372,15 @@ impl DeviceStatus {
                 };
                 s.state.refusal(command)
             }
+            DeviceStatus::TemperatureController(s) => {
+                let command = match command {
+                    DeviceCommand::SetTemperature(v) => TemperatureCommand::SetTemperature(v),
+                    DeviceCommand::TempOff => TemperatureCommand::Off,
+                    DeviceCommand::Reset => TemperatureCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.state.refusal(command)
+            }
         }
     }
 
@@ -365,6 +391,7 @@ impl DeviceStatus {
             DeviceStatus::Mfc(s) => Some(s.setpoint),
             DeviceStatus::RfGenerator(s) => Some(s.setpoint),
             DeviceStatus::ThrottleValve(s) => s.setpoint,
+            DeviceStatus::TemperatureController(s) => s.setpoint,
             _ => None,
         }
     }
@@ -446,6 +473,20 @@ impl DeviceStatus {
                 last_travel: None,
                 last_settle: None,
             }),
+            DeviceKind::TemperatureController => {
+                DeviceStatus::TemperatureController(TemperatureStatus {
+                    state: vc_device::TemperatureState::Off,
+                    fault: None,
+                    setpoint: None,
+                    run: false,
+                    temperature: None,
+                    power: None,
+                    alarm: None,
+                    elapsed: None,
+                    timeout: None,
+                    last_settle: None,
+                })
+            }
         }
     }
 }

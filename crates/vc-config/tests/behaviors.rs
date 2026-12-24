@@ -1152,6 +1152,42 @@ fn a_system_cannot_be_named_tool() {
     );
 }
 
+/// The demo tool has no temperature controller (Goal 17, D180): the demo bus
+/// with a port and an instrument for one, and the device.
+fn with_a_heater(devices: &str) -> (vc_config::ResolvedBus, String) {
+    let port = r#"
+[[slave]]
+position = 12
+type = "EL6021"
+name = "com"
+port = { protocol = "modbus-rtu", baud = 9600, frame = "8E1" }
+[[instrument]]
+name = "e5cc"
+port = "com"
+address = 1
+type = "E5CC"
+param = { decimals = 1 }
+"#;
+    let device = r#"
+[[device]]
+name = "tc"
+system = "chamber"
+type = "temperature_controller"
+setpoint = "e5cc.sp"
+temperature = "e5cc.pv"
+run_output = "e5cc.run"
+min = 20.0
+max = 150.0
+tolerance = 2.0
+settle_ms = 1000
+settle_timeout_ms = 60000
+deviation_ms = 5000
+"#;
+    let catalogue = Catalogue::builtin().expect("built-in catalogue");
+    let bus = resolve("bus.toml", &format!("{DEMO_BUS}{port}"), &catalogue).expect("demo bus");
+    (bus, format!("{devices}{device}"))
+}
+
 /// Where a kind sits in [`every_command_and_settled_state_of_every_kind_reaches_a_command_node`]'s
 /// list. A new kind does not compile here until it is added, and the test
 /// then fails until the demo tool (or the device added below) has one.
@@ -1165,6 +1201,7 @@ fn kind_index(kind: vc_api::DeviceKind) -> usize {
         K::TurboPump => 4,
         K::RfGenerator => 5,
         K::ThrottleValve => 6,
+        K::TemperatureController => 7,
     }
 }
 
@@ -1176,8 +1213,6 @@ fn kind_index(kind: vc_api::DeviceKind) -> usize {
 /// compiles to the command and state it names.
 #[test]
 fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
-    let catalogue = Catalogue::builtin().expect("built-in catalogue");
-    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).expect("demo bus");
     // The two-system tool has no two-position device: one on a spare
     // output, with travel times so it needs no inputs. Nor a throttle
     // valve: one on the demo bus's signals for it.
@@ -1193,8 +1228,9 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
          min_tolerance = 1.0\nsettle_ms = 500\nsettle_timeout_ms = 10000\n\
          deviation_ms = 2000\ntravel_timeout_ms = 3000\n"
     );
+    let (bus, text) = with_a_heater(&text);
     let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
-    let mut seen = [false; 7];
+    let mut seen = [false; 8];
     // Per system: the nodes, and what each command node must compile to.
     let mut nodes: Vec<(String, Vec<String>, Vec<vc_api::behavior::NodeCommand>)> = Vec::new();
     for (n, d) in devices.devices.iter().enumerate() {
@@ -1318,10 +1354,9 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
 #[test]
 fn every_value_of_every_kind_reaches_a_recipe_with_its_devices_range() {
     use vc_api::ValuePlace;
-    let catalogue = Catalogue::builtin().expect("built-in catalogue");
-    let bus = resolve("bus.toml", DEMO_BUS, &catalogue).expect("demo bus");
-    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).expect("demo devices");
-    let mut seen = [false; 7];
+    let (bus, text) = with_a_heater(DEMO_DEVICES);
+    let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
+    let mut seen = [false; 8];
     for d in &devices.devices {
         let kind = d.kind();
         let places = kind.value_places();
@@ -1400,12 +1435,13 @@ fn every_value_of_every_kind_reaches_a_recipe_with_its_devices_range() {
             );
         }
     }
-    // Each kind that takes a value is in the demo tool.
+    // Each kind that takes a value is in the demo tool, or added above.
     for (kind, n) in [
         (vc_api::DeviceKind::Gauge, 2),
         (vc_api::DeviceKind::Mfc, 3),
         (vc_api::DeviceKind::RfGenerator, 5),
         (vc_api::DeviceKind::ThrottleValve, 6),
+        (vc_api::DeviceKind::TemperatureController, 7),
     ] {
         assert!(seen[n], "{kind:?} has a value place but no demo device");
         assert_eq!(kind_index(kind), n);
