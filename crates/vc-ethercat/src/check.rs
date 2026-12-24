@@ -74,7 +74,7 @@ pub fn check_bus(
 }
 
 /// Compare the settings stored in each serial port's terminal with the bus
-/// file (decision D179). `read` gets an object from the slave at a position.
+/// file and with what the protocol needs (decision D179). `read` gets an object from the slave at a position.
 /// Nothing is written.
 pub fn check_ports(
     bus: &ResolvedBus,
@@ -83,7 +83,7 @@ pub fn check_ports(
     for port in &bus.ports {
         let slave = &bus.slaves[port.slave];
         let (mut problems, mut commands) = (Vec::new(), Vec::new());
-        for setting in [&port.baud, &port.frame] {
+        for setting in port.stored() {
             let def = &setting.def;
             let Some(problem) = setting.problem(read(slave.position, def)?) else {
                 continue;
@@ -309,19 +309,32 @@ the bus does not match the bus file (4 differences):
         let bus = resolve("bus.toml", text, &catalogue()).unwrap();
         let mut asked = Vec::new();
         check_ports(&bus, |position, def| {
-            asked.push((position, def.index));
-            Ok(if def.index == 0x4073 { 6 } else { 4 })
+            asked.push((position, def.index, def.subindex));
+            Ok(match def.index {
+                0x4073 => 6,
+                0x4074 => 4,
+                _ => 1,
+            })
         })
         .unwrap();
-        assert_eq!(asked, [(1, 0x4073), (1, 0x4074)]);
+        assert_eq!(asked, [(1, 0x4073, 0), (1, 0x4074, 0), (1, 0x4075, 1)]);
 
-        let as_shipped = |_, def: &ParamDef| Ok(if def.index == 0x4073 { 6 } else { 3 });
+        // As Beckhoff gives the defaults: 9600, 8N1, full duplex.
+        let as_shipped = |_, def: &ParamDef| {
+            Ok(match def.index {
+                0x4073 => 6,
+                0x4074 => 3,
+                _ => 0,
+            })
+        };
         let err = check_ports(&bus, as_shipped).unwrap_err().to_string();
         for part in [
             "`com` (position 1)",
             "stored frame is 8N1",
             "bus file asks for 8E1",
             "ethercat download -p 1 0x4074 0 4 --type uint16",
+            "stored duplex is full, and Modbus RTU needs half",
+            "ethercat download -p 1 0x4075 1 1 --type uint8",
         ] {
             assert!(err.contains(part), "{part}: {err}");
         }

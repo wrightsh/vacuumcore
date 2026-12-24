@@ -35,29 +35,32 @@ boundary onto a socket without changing either side.
                 │   └─> command log           │   2. take the bus time
   behavior      ├──── loads ─────────────────>│   3. apply requests
   library ──────┘ <── old trees, freed ───────│   4. read inputs into image
-                                              │   5. tick the tool's tree
-  config loader                               │   6. tick each system's tree
-  data recorder <──── log rows ───────────────│   7. step device state machines
-                                              │   8. write outputs to image
-                                              │   9. send process data
-                                              │  10. publish the snapshot
+                                              │   5. serial ports: take answers
+  config loader                               │   6. tick the tool's tree
+  data recorder <──── log rows ───────────────│   7. tick each system's tree
+                                              │   8. step device state machines
+                                              │   9. write outputs to image
+                                              │  10. serial ports: next request
+                                              │  11. send process data
+                                              │  12. publish the snapshot
 ```
 
-In steps 1 and 9, process data is EtherCAT's: the bus's inputs and
+In steps 1 and 11, process data is EtherCAT's: the bus's inputs and
 outputs. The data recorder's log rows are Goal 12's process data, on a
-ring of their own, made after step 7.
+ring of their own, made after step 11.
 
 - **Cyclic task (Goal 1).** One thread, `SCHED_FIFO`, fixed period on
   `CLOCK_MONOTONIC` with absolute sleeps. Owns the EtherCAT domain.
 - **Process image (Goal 1).** A typed view of all inputs and outputs for one
   cycle. Devices and the UI see the image, never the bus.
-- **Serial ports (Goal 17).** Between the backend and the image, in steps 4
-  and 8: a port takes the bytes its terminal received and writes its
+- **Serial ports (Goal 17).** Between the backend and the image, in steps 5
+  and 10: a port takes the bytes its terminal received and writes its
   instruments' registers into the image, then makes the output registers
   into requests and hands the terminal its bytes. At most 22 bytes each way
   and one step of one request in a cycle. A register with no recent answer
   is an input that is not valid. The terminal's own signals belong to the
-  port, and nobody else writes them.
+  port, and nobody else writes them. See
+  [Serial instruments](#serial-instruments-goal-17).
 - **Command queue / snapshot (Goal 1).** The main crossing between the
   two sides; the behavior rings below are the only others. Commands are small `Copy` values, each numbered as a `Request`, in
   a bounded SPSC queue; a second SPSC ring returns one `Outcome` per
@@ -558,6 +561,63 @@ a tool folder ──→ vc-config, as at startup ──→ docs/tools/<name>.md
 - The same code gives the same bytes, so `--check` compares. It is part
   of `cargo xtask ci`, and names what is stale, missing, or not approved.
 
+## Serial instruments (Goal 17)
+
+An instrument on an RS-485 line, such as a temperature controller, is
+polled by Modbus RTU through a serial terminal, the EL6021, in the cyclic
+task (D176). There is no second thread and no serial port on the host.
+
+```
+device ── signals ── image ── Ports ── Port ──── Master      one request at a time
+                              (vc-io)  (vc-serial)  Handshake   22 bytes each way
+                                                      │
+                                       image: ctrl, out.*, status, in.*
+                                                      │
+                                                   EL6021 ══ RS-485 ══ instruments
+```
+
+- **A register is a signal.** `catalog/omron/e5cc.toml` says what an
+  instrument type is asked for and which part of it is which signal; the
+  bus file puts one on a port with an address. From there on it is a signal
+  of the image, `tc_chuck.pv`, and devices, interlocks, sheets, and the raw
+  panel treat it as any other. Nothing after the port knows Modbus, and no
+  code names an instrument type but the simulator's model of it.
+- **A register is not an output** (D177). It is what the instrument was
+  last told, and stands when the line is cut, the bus is lost, or the
+  program ends. What must be off is switched by a real output, a device of
+  its own: a heater is a contactor and a temperature controller, tied by
+  interlocks.
+- **Late is not valid.** Each read has a `stale` signal, on when there has
+  been no good answer for `stale_ms`, and every input of that read has it
+  among its faults. So a silent instrument is an invalid input, which
+  devices and interlocks already handle. It is also `lost`, tried once a
+  second, and logged when it goes and when it is back.
+- **What is asked next** is decided in `vc-serial`'s `Master` (D185): the
+  set-up of an instrument that is new or back; a new value for an output;
+  an instrument's first read once it has waited half its stale limit; then
+  the slower reads and the repeats of what was written, each in its turn.
+  One request takes about 100 ms, so three E5CCs fit on a line with the
+  default limit of 1 s, on the simulator.
+- **What starting and stopping sends.** At the start, and after a lost bus,
+  every output register is sent its safe value, so an instrument left
+  running is told to stop. One with `at_start = "adopt"` is asked for its
+  own value instead and is left alone when the program ends (D184); no kind
+  uses it yet.
+- **The terminal's settings are checked, not written** (D179). Its stored
+  baud rate, data frame, and duplex are read before the cyclic thread
+  starts, and a difference stops startup, naming both and the command that sets it.
+- **Bounded work.** `Ports::receive` and `Ports::send` allocate and wait for
+  nothing: at most 22 bytes each way and one step of one request for each
+  port in a cycle.
+- **The simulator** has the terminal's side of the handshake, the time bytes
+  take, an E5CC with a heater, and each way an instrument can fail
+  (`--sim-instrument`), so the port's own code runs in every test.
+
+`vc-serial` has no I/O and knows no bus file: it is given bytes and bus
+time. `vc-io`'s `Ports` ties it to the image, and `vc-config` reads both
+files. Another framing, Modbus ASCII for one, would be a second frame in
+`vc-serial`.
+
 ## Workspace
 
 ```
@@ -598,7 +658,7 @@ tools/             a folder per tool, each with tool.toml   (Goal 15)
   bench/           the bench: bus.toml, devices.toml, the
                    bus-*.toml variants of Goal 2, and a folder
                    per set-up (gauge, turbo, interlocks, mfc,
-                   rf, apc, small-tool)
+                   rf, apc, small-tool, heater)
 docs/examples/     the access example
 docs/devices/      a document per device kind, built          (Goal 16)
 docs/tools/        a sheet per tool folder, built             (Goal 16)

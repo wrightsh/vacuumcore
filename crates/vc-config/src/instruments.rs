@@ -18,7 +18,7 @@ use vc_serial::rtu::Function;
 use vc_serial::{Instrument, Master, Output, PollError, Read, Timing, Write};
 
 use crate::bus::{ResolvedBus, ResolvedSignal};
-use crate::catalogue::RawScale;
+use crate::catalogue::{HALF_DUPLEX, RawScale};
 use crate::{Direction, Error, ParamDef, RawType, Scale, TerminalType};
 
 /// The one protocol of Goal 17.
@@ -438,19 +438,21 @@ fn decimal_scale(decimals: u8, unit: &str, ty: RawType, output: bool) -> Scale {
 }
 
 /// A setting stored in a port's terminal, which must be what the bus file
-/// says. It is read back at start and never written (D179).
+/// says or the protocol needs. It is read back at start and never written (D179).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredSetting {
     pub def: ParamDef,
-    /// What the bus file asks for, as it writes it: `9600`, `8E1`.
+    /// What is wanted, by its name: `9600`, `8E1`.
     pub name: String,
     /// The object's value for it.
     pub value: u32,
+    /// Who wants it, for the message: "the bus file asks for".
+    wanted_by: &'static str,
 }
 
 impl StoredSetting {
-    /// `None` when `found` is what the bus file asks for; otherwise what is
-    /// wrong, naming both.
+    /// `None` when `found` is what is wanted; otherwise what is wrong, naming
+    /// both.
     pub fn problem(&self, found: u32) -> Option<String> {
         if found == self.value {
             return None;
@@ -458,8 +460,8 @@ impl StoredSetting {
         let known = self.def.values.iter().find(|(_, v)| **v == found);
         let found = known.map_or_else(|| format!("the unknown value {found}"), |(n, _)| n.clone());
         Some(format!(
-            "its stored {} is {found}, and the bus file asks for {}",
-            self.def.name, self.name
+            "its stored {} is {found}, and {} {}",
+            self.def.name, self.wanted_by, self.name
         ))
     }
 }
@@ -472,6 +474,11 @@ pub struct ResolvedPort {
     pub slave: usize,
     pub baud: StoredSetting,
     pub frame: StoredSetting,
+    /// Half duplex, for a terminal that has the setting. In full duplex on
+    /// two wires a terminal hears its own requests, and a Modbus write is
+    /// answered by its own repetition: it would look taken with no
+    /// instrument there.
+    pub duplex: Option<StoredSetting>,
     pub timing: Timing,
     pub control: usize,
     pub status: usize,
@@ -481,6 +488,11 @@ pub struct ResolvedPort {
 }
 
 impl ResolvedPort {
+    /// Every setting that its terminal must have stored.
+    pub fn stored(&self) -> impl Iterator<Item = &StoredSetting> {
+        [&self.baud, &self.frame].into_iter().chain(&self.duplex)
+    }
+
     /// The master that polls this port's instruments, in their order here.
     pub fn master(&self) -> Result<Master, PollError> {
         let instruments = self.instruments.iter().map(ResolvedInstrument::poll);
@@ -630,7 +642,7 @@ pub(crate) fn resolve_port(
             raw.protocol
         ));
     }
-    let stored = |def: &ParamDef, name: String| {
+    let stored = |def: &ParamDef, name: String, wanted_by| {
         let value = *def.values.get(&name).ok_or_else(|| {
             let mut known: Vec<_> = def.values.iter().map(|(n, v)| (*v, n.as_str())).collect();
             known.sort_unstable();
@@ -646,10 +658,14 @@ pub(crate) fn resolve_port(
             def: def.clone(),
             name,
             value,
+            wanted_by,
         })
     };
-    let baud = stored(&def.baud, raw.baud.to_string())?;
-    let frame = stored(&def.frame, raw.frame)?;
+    let bus_file = "the bus file asks for";
+    let baud = stored(&def.baud, raw.baud.to_string(), bus_file)?;
+    let frame = stored(&def.frame, raw.frame, bus_file)?;
+    let half = |d| stored(d, HALF_DUPLEX.to_owned(), "Modbus RTU needs");
+    let duplex = def.duplex.as_ref().map(half).transpose()?;
     if !frame.name.starts_with('8') {
         return Err(format!(
             "{at}: `frame`: {MODBUS_RTU} needs 8 data bits, not {}",
@@ -664,6 +680,7 @@ pub(crate) fn resolve_port(
         slave,
         baud,
         frame,
+        duplex,
         timing: Timing {
             timeout: BusDuration::from_millis(raw.timeout_ms.into()),
             gap: BusDuration::from_millis(raw.gap_ms.into()),

@@ -103,11 +103,12 @@ EL6021 at position 6, Modbus RTU.
 | --- | --- |
 | Baud rate | 9600 |
 | Data frame | 8E1 |
+| Duplex | half |
 | Waits for an answer | 200 ms |
 | Silence after an answer | 5 ms |
 
-The terminal stores the baud rate and the data frame. VacuumCore checks them
-at the start, and does not start when they differ from these.
+The terminal stores the baud rate, the data frame, and the duplex. VacuumCore
+checks them at the start, and does not start when they differ from these.
 
 What is written to an instrument is a message, not an output: the instrument
 keeps what it was last told when the line is cut, the bus is lost, or the

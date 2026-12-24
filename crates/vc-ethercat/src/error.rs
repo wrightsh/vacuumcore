@@ -28,7 +28,7 @@ pub enum Error {
     #[error(
         "serial port `{port}` (position {position}): {problems}. VacuumCore does not \
          write these settings; with the program stopped, set the terminal once:\n{commands}\n\
-         or correct the bus file"
+         or correct what the bus file asks for"
     )]
     PortSettings {
         port: String,

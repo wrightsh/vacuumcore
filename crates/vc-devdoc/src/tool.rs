@@ -257,6 +257,12 @@ fn port(tool: &Tool<'_>, port: &ResolvedPort) -> String {
     let rows = vec![
         vec!["Baud rate".to_owned(), port.baud.name.clone()],
         vec!["Data frame".to_owned(), port.frame.name.clone()],
+        vec![
+            "Duplex".to_owned(),
+            port.duplex
+                .as_ref()
+                .map_or_else(String::new, |d| d.name.clone()),
+        ],
         vec!["Waits for an answer".to_owned(), ms(port.timing.timeout)],
         vec!["Silence after an answer".to_owned(), ms(port.timing.gap)],
     ];
@@ -277,8 +283,8 @@ fn port(tool: &Tool<'_>, port: &ResolvedPort) -> String {
 }
 
 const PORT: &str = "
-The terminal stores the baud rate and the data frame. VacuumCore checks them
-at the start, and does not start when they differ from these.
+The terminal stores the baud rate, the data frame, and the duplex. VacuumCore
+checks them at the start, and does not start when they differ from these.
 
 What is written to an instrument is a message, not an output: the instrument
 keeps what it was last told when the line is cut, the bus is lost, or the
@@ -1060,7 +1066,7 @@ mod tests {
             &sheet,
             &[
                 "## Serial port `com`\n\nEL6021 at position 6, Modbus RTU.",
-                "| Baud rate | 9600 |\n| Data frame | 8E1 |\n| Waits for an answer | 200 ms |",
+                "| Baud rate | 9600 |\n| Data frame | 8E1 |\n| Duplex | half |\n| Waits for an answer | 200 ms |",
             ],
         );
         let e5cc = part(&sheet, "e5cc");

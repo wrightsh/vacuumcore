@@ -37,7 +37,7 @@ Read this before changing anything. Then read the current goal document in
   device-docs`. No device changes what it does; where the code and the
   intent disagree the finding is listed, and a fix is its own change.
   No kind is added, and nothing is shown in the applications. Goal 17
-  is serial instruments (D176 to D183): Modbus RTU on an EL6021, stepped
+  is serial instruments (D176 to D185): Modbus RTU on an EL6021, stepped
   in the cyclic task, and two device kinds, the temperature
   controller and the contactor (D182).
   A register is not an output: what must be off is switched by a real
@@ -90,6 +90,11 @@ These apply to everything that runs inside the cyclic task.
 - Software interlocks in VacuumCore are for equipment protection and process
   correctness. Personnel safety belongs in hardwired interlocks and safety
   relays. Never document a software feature as a safety function.
+- A register of an instrument on a serial line is not an output: it stands
+  when the line is cut, the bus is lost, or the program ends (D177). What
+  must be off is switched by a real output, which is a device of its own.
+  Never rely on a stop sent over a line, and never write that one makes
+  anything safe.
 - Bench hardware in early goals drives indicator loads only.
 - Behaviors are sequencing, like interlocks, not a safety function. A
   behavior's commands go through the interlocks as a person's do. All off
@@ -122,6 +127,30 @@ These apply to everything that runs inside the cyclic task.
   patch. The last step of a goal sets the version and updates `Cargo.lock`;
   the user tags `vX.Y.Z` on `main` after the merge. Below 1.0 a minor
   release may change a file format; say so in the goal document.
+
+## Serial instruments
+
+Decisions D176 to D185 hold the reasons; the design is in
+`docs/goals/goal-17-serial-instruments.md`, and how it fits together in
+`docs/architecture.md`.
+
+- An instrument type is a file in `catalog/`, written from a public manual
+  that the file names with its sections, and says what has not been checked
+  on a real one. No code names a type but the simulator's model.
+- Its registers are signals. A device takes them as it takes any; do not
+  give a device, a screen, or an interlock a way of its own to a port.
+- The port is stepped in the cyclic task and obeys its rules: at most one
+  chunk each way and one step of one request per port and cycle.
+- An instrument file's first `[[read]]` is the one that matters, and goes
+  first on a full line (D185). A change to what is asked next is measured
+  with several instruments on the line: nothing may starve, and a new value
+  goes before every repeat.
+- A value that is not recent is not valid. Never show or use the last one as
+  if it were.
+- A terminal's stored settings are read and compared, never written (D179).
+- `at_start = "adopt"` is for an instrument that must run on (D184). A kind
+  that takes such a register has to begin in the instrument's state; until
+  there is one, the device file refuses it.
 
 ## Themes and the operator screens
 
@@ -442,7 +471,8 @@ Decisions D166 to D171 hold the reasons; the design is in
 ```
 apps/        binaries: vc-operator, vc-bench
 crates/      libraries
-catalog/     terminal type descriptions (data), shared by every tool
+catalog/     terminal and instrument type descriptions (data), shared by
+             every tool
 themes/      theme files, shared
 tools/       a folder per tool (D157):
   rie/                the demo tool, built in: tool.toml, bus.toml,
@@ -452,7 +482,7 @@ tools/       a folder per tool (D157):
   bench/              the bench: bus.toml, devices.toml, the
                       bus-*.toml variants, and a folder per set-up
                       (gauge, turbo, interlocks, mfc, rf, apc,
-                      small-tool)
+                      small-tool, heater)
 xtask/       CI and developer tasks
 docs/        architecture, goals, setup, decisions; examples/;
              devices/ (a document per device kind) and tools/ (a
