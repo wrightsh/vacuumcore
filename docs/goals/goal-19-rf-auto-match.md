@@ -1,6 +1,6 @@
 # Goal 19 — RF auto match
 
-Status: current; steps 19.1 to 19.5 done. Written 2026-12-24 from the user's
+Status: current; steps 19.1 to 19.8 done. Written 2026-12-24 from the user's
 description: an RF match with a load and a tune capacitor that tunes by
 itself, with analog and digital lines. The user accepted the hardware and
 the design the same day (D192 to D195; "Settled").
@@ -14,12 +14,10 @@ Written against the repository at 0.16.0 with Goal 18 done but for step
   kind is in the API, the device file, and the task, with the bench set-up
   `tools/bench/match`, whose wires play a match (step 19.4). A new kind does
   not compile, nor pass CI, without its interlock lists, an icon, and its
-  document, so 19.4 has those too. What is left of 19.6, 19.7, and 19.9 is
-  said there.
+  document, so 19.4 has those too. What is left of 19.9 is said there.
 - The simulator's model is `Match` in `crates/vc-sim/src/sim.rs`, from a
-  `[[sim.match]]` (step 19.5). The demo tool has no match yet: the tests put
-  `crates/vc-sim/src/sim/match.toml` behind its bus file. Step 19.8 gives the
-  demo one and takes that file away.
+  `[[sim.match]]` (step 19.5). The demo tool has one, `chamber.match`, and
+  `process` strikes on it (step 19.8).
 - **No match is on the bench, and which one comes is open.** The design is
   for an interface that several makers share ("The hardware"), so nothing
   up to step 19.9 needs one.
@@ -373,13 +371,27 @@ As the add-device skill lists for every kind. And for this kind:
   the demo changes.
   *Check:* the user has read the fault rows before they are built; the
   simulator's tests; `--sim-list` shows the match; `sim_cost`.
-- [ ] **19.6 Interlocks, behaviors, recipes,** with `ready`. The lists are
-  done; left is an interlock on `ready` tried through the task.
-- [ ] **19.7 Screens:** the icon, the tray, the panel. All are drawn.
-  *Check:* the user looks at it on screen.
-- [ ] **19.8 The demo tool.**
-  *Check:* the user runs `process` with `auto` and with `strike`, and sets
-  `no_auto` during a step.
+- [x] **19.6 Interlocks, behaviors, recipes,** with `ready`. The lists came
+  with 19.4. The demo's interlock on `ready` is tried through the task in
+  `crates/vc-rt/tests/interlocks.rs`: refused while `moving` and in `fault`,
+  RF taken off by either, and left on through a strike that is let go.
+- [x] **19.7 Screens:** the icon, the tray, the panel. All are drawn. After
+  the user's first look: a line each for load and tune in the tray and under
+  the icon, and the icon green in auto and blue while it holds (D196).
+  After the second: the icon's corners rounded like the throttle valve's,
+  and the outer corners of the bowtie of valves and two-position devices too.
+  *Check:* the user looked at it on screen on 2026-12-25.
+- [x] **19.8 The demo tool.** `tuning` is
+  wired too, to a spare input of the generator's terminal. Every step first
+  puts the match in auto, and then holds it if the step strikes from RF off.
+  `oxide_etch` strikes at 45 and 58 %; `descum` starts in auto. The tests are
+  in `crates/vc-gateway/tests/demo_faults.rs`.
+  Found: the tree of `process` is about as wide as the Behaviors tab can show
+  at its smallest zoom in a window 1200 points wide. A few more branches and
+  it has to be dragged to be seen.
+  *Check:* the user ran `process` with `auto` and with `strike`, and with
+  `no_auto` set from the start: the generator faulted with RF on and the step
+  was held. `no_auto` during a step is tried by the tests.
 - [ ] **19.9 The kind's document,** with the document-device skill. Written
   in 19.4; left is what the simulator and the demo add to it.
   *Check:* the user approves the assumptions; what was found is listed

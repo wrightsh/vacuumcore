@@ -77,6 +77,9 @@ pub struct Device {
     pub outline: Color32,
     pub inactive: Color32,
     pub active: Color32,
+    /// Working, but held by hand or by a sequence where it would else work
+    /// by itself: an RF match told to hold (Goal 19).
+    pub manual: Color32,
     pub moving: Color32,
     pub fault: Color32,
     pub selected: Color32,
@@ -395,6 +398,7 @@ colors! {
     "viewport.device.outline" => viewport.device.outline,
     "viewport.device.inactive" => viewport.device.inactive,
     "viewport.device.active" => viewport.device.active,
+    "viewport.device.manual" => viewport.device.manual,
     "viewport.device.moving" => viewport.device.moving,
     "viewport.device.fault" => viewport.device.fault,
     "viewport.device.selected" => viewport.device.selected,

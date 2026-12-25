@@ -291,7 +291,7 @@ fn the_behavior_the_task_runs_carries_the_log_in_cycles() {
         ]
     );
     assert_eq!((spec.period(), spec.held_period()), (2, 500));
-    // The demo's own (step 12.12): `chamber.process` records its 11
+    // The demo's own (step 12.12): `chamber.process` records its 13
     // readings and `chamber.pump_down` the gauge, every 100 ms, and 1 s
     // while Held; the checks (Goal 13) the gauge, and the flow checks the
     // manometer and the MFC too; nothing else records.
@@ -301,7 +301,7 @@ fn the_behavior_the_task_runs_carries_the_log_in_cycles() {
             let log = b.behavior().log;
             let name = format!("{}.{}", owner.name, b.name);
             let n = match name.as_str() {
-                "chamber.process" => Some(11),
+                "chamber.process" => Some(13),
                 "chamber.pump_down" | "chamber.leak_check" => Some(1),
                 "chamber.flow_check_ar" | "chamber.flow_check_o2" => Some(4),
                 _ => None,

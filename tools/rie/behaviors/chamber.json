@@ -181,6 +181,8 @@
           { "variable": "rf.setpoint", "title": "RF setpoint" },
           { "variable": "rf.forward", "title": "RF forward" },
           { "variable": "rf.reflected", "title": "RF reflected" },
+          { "variable": "match.load_position", "title": "Load position" },
+          { "variable": "match.tune_position", "title": "Tune position" },
           { "variable": "g_chamber.pressure", "title": "Chamber pressure" }
         ]
       },
@@ -194,7 +196,9 @@
           { "name": "rf_mode", "title": "RF regulation", "type": "choice",
             "options": [ { "name": "forward", "title": "Forward" },
                          { "name": "load", "title": "Load" } ],
-            "default": "forward" }
+            "default": "forward" },
+          { "name": "strike_time", "title": "Strike time", "type": "time",
+            "min": 0.5, "max": 60, "default": 2 }
         ],
         "step": [
           { "name": "time", "title": "Step time", "type": "time",
@@ -210,7 +214,15 @@
           { "name": "plasma", "title": "Plasma", "type": "choice",
             "options": [ { "name": "on", "title": "On" },
                          { "name": "off", "title": "Off" } ],
-            "default": "on" }
+            "default": "on" },
+          { "name": "match_start", "title": "Match start", "type": "choice",
+            "options": [ { "name": "auto", "title": "Auto" },
+                         { "name": "strike", "title": "Strike" } ],
+            "default": "auto" },
+          { "name": "strike_load", "title": "Strike load", "type": "float",
+            "unit": "%", "min": 0, "max": 100, "default": 50 },
+          { "name": "strike_tune", "title": "Strike tune", "type": "float",
+            "unit": "%", "min": 0, "max": 100, "default": 50 }
         ]
       },
       "root": {
@@ -263,6 +275,33 @@
                         "value": { "param": "pressure" }, "until": "controlling" }
                     ],
                     "timeout_ms": 15000 },
+                  { "kind": "command", "title": "Match in auto",
+                    "commands": [ { "device": "match", "command": "match.auto", "until": "auto" } ] },
+                  { "kind": "selector", "title": "Strike or auto",
+                    "children": [
+                      { "kind": "sequence", "title": "Hold for the strike",
+                        "children": [
+                          { "kind": "check", "title": "Strike, from RF off?",
+                            "conditions": [ { "param": "plasma", "is": "on" },
+                                            { "param": "match_start", "is": "strike" },
+                                            { "device": "rf", "state": "off" } ] },
+                          { "kind": "command", "title": "Strike load",
+                            "commands": [
+                              { "device": "match", "command": "match.set_load",
+                                "value": { "param": "strike_load" } }
+                            ] },
+                          { "kind": "command", "title": "Strike tune",
+                            "commands": [
+                              { "device": "match", "command": "match.set_tune",
+                                "value": { "param": "strike_tune" } }
+                            ] },
+                          { "kind": "command", "title": "Hold the match",
+                            "commands": [ { "device": "match", "command": "match.hold", "until": "holding" } ],
+                            "timeout_ms": 10000 }
+                        ] },
+                      { "kind": "check", "title": "Left in auto?",
+                        "conditions": [ { "device": "match", "state": "auto" } ] }
+                    ] },
                   { "kind": "command", "title": "Set power",
                     "commands": [
                       { "device": "rf", "command": "rf.set_power",
@@ -276,7 +315,20 @@
                             "conditions": [ { "param": "plasma", "is": "on" } ] },
                           { "kind": "command", "title": "RF on",
                             "commands": [ { "device": "rf", "command": "rf.on", "until": "on" } ],
-                            "timeout_ms": 5000 }
+                            "timeout_ms": 5000 },
+                          { "kind": "selector", "title": "Let the match go",
+                            "children": [
+                              { "kind": "sequence",
+                                "children": [
+                                  { "kind": "check", "title": "Held for the strike?",
+                                    "conditions": [ { "device": "match", "state": "holding" } ] },
+                                  { "kind": "wait", "title": "Strike time", "ms": { "param": "strike_time" } },
+                                  { "kind": "command", "title": "Match in auto",
+                                    "commands": [ { "device": "match", "command": "match.auto", "until": "auto" } ] }
+                                ] },
+                              { "kind": "check", "title": "In auto already?",
+                                "conditions": [ { "device": "match", "state": "auto" } ] }
+                            ] }
                         ] },
                       { "kind": "sequence",
                         "children": [
@@ -298,9 +350,14 @@
                 "on_hold":
               { "kind": "all", "title": "Bring to rest",
                 "children": [
-                  { "kind": "command", "title": "RF off",
-                    "commands": [ { "device": "rf", "command": "rf.off", "until": "off" } ],
-                    "timeout_ms": 5000 },
+                  { "kind": "sequence", "title": "RF off, match let go",
+                    "children": [
+                      { "kind": "command", "title": "RF off",
+                        "commands": [ { "device": "rf", "command": "rf.off", "until": "off" } ],
+                        "timeout_ms": 5000 },
+                      { "kind": "command", "title": "Match in auto",
+                        "commands": [ { "device": "match", "command": "match.auto", "until": "auto" } ] }
+                    ] },
                   { "kind": "command", "title": "Flows to zero",
                     "commands": [
                       { "device": "mfc_ar", "command": "mfc.set_flow", "value": 0.0, "until": "idle" },
@@ -337,9 +394,14 @@
         "children": [
           { "kind": "all", "title": "Each on its own",
             "children": [
-              { "kind": "command", "title": "RF off",
-                "commands": [ { "device": "rf", "command": "rf.off", "until": "off" } ],
-                "timeout_ms": 5000 },
+              { "kind": "sequence", "title": "RF off, match let go",
+                "children": [
+                  { "kind": "command", "title": "RF off",
+                    "commands": [ { "device": "rf", "command": "rf.off", "until": "off" } ],
+                    "timeout_ms": 5000 },
+                  { "kind": "command", "title": "Match in auto",
+                    "commands": [ { "device": "match", "command": "match.auto", "until": "auto" } ] }
+                ] },
               { "kind": "sequence", "title": "Gases off",
                 "children": [
                   { "kind": "command", "title": "Flows to zero",

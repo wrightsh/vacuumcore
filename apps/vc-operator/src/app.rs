@@ -2658,7 +2658,19 @@ mod tests {
             });
             h.get_by_label("match1 Holding");
             h.get_by_label_contains("load 40.0 / 40.0 %, tune 60.0 / 60.0 %");
-            // Each capacitor has a field of its own. A device takes one
+            // Each capacitor has a line of its own: the field, then its button.
+            let middle = |h: &Harness<'static, OperatorApp>, field: &str, send: &str| {
+                let field = h.get_by_role_and_label(egui::Role::SpinButton, field);
+                let (field, send) = (field.rect(), button(h, send).rect());
+                assert!(field.right() < send.left());
+                assert!((field.center().y - send.center().y).abs() < 2.0);
+                field.center().y
+            };
+            let hold = button(&h, "Hold").rect().bottom();
+            let load = middle(&h, "Load setpoint", "Set load");
+            let tune = middle(&h, "Tune setpoint", "Set tune");
+            assert!(hold < load && load + 10.0 < tune, "{hold} {load} {tune}");
+            // A device takes one
             // command a cycle, and two frames can be faster than that: wait
             // for the first to be taken, as a person would.
             for (field, send, value, set) in [
@@ -6588,12 +6600,14 @@ mod tests {
 
     /// The demo's `process` with short times, for a test that runs it.
     const QUICK_ETCH: &str = r#"{ "for": "chamber.process", "title": "Quick etch",
-      "run": { "base_pressure": 5e-5, "settle": 1, "rf_mode": "load" },
+      "run": { "base_pressure": 5e-5, "settle": 1, "rf_mode": "load", "strike_time": 2 },
       "steps": [
         { "name": "Strike", "time": 1, "ar_flow": 100, "o2_flow": 5, "pressure": 20,
-          "rf_power": 50, "plasma": "on" },
+          "rf_power": 50, "plasma": "on",
+          "match_start": "auto", "strike_load": 50, "strike_tune": 50 },
         { "name": "Etch", "time": 1, "ar_flow": 100, "o2_flow": 20, "pressure": 20,
-          "rf_power": 300, "plasma": "on" } ] }"#;
+          "rf_power": 300, "plasma": "on",
+          "match_start": "auto", "strike_load": 50, "strike_tune": 50 } ] }"#;
 
     /// 20 mTorr on the throttle valve's 0 to 1000 mTorr transducer, raw.
     const APC_20_MTORR: i32 = 655;

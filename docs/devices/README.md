@@ -35,5 +35,5 @@ interlocks, and the behaviors that use them.
 | [Bench: RF generator](../tools/bench-rf.md) | [tools/bench/rf](../../tools/bench/rf) | 1 |
 | [Bench as a small tool](../tools/bench-small-tool.md) | [tools/bench/small-tool](../../tools/bench/small-tool) | 5 |
 | [Bench: turbo pump](../tools/bench-turbo.md) | [tools/bench/turbo](../../tools/bench/turbo) | 1 |
-| [RIE (demo)](../tools/rie.md) | [tools/rie](../../tools/rie) | 18 |
+| [RIE (demo)](../tools/rie.md) | [tools/rie](../../tools/rie) | 19 |
 | [Two systems (test)](../tools/test-two-systems.md) | [tools/test-two-systems](../../tools/test-two-systems) | 13 |

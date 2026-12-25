@@ -3129,6 +3129,13 @@ fault, All off, and a lost bus. Motors that run are shown and are no fault.
 In the demo a step starts in `auto` or with a `strike`, and `rf.on` requires
 `ready`, with `rf.off` when it is lost.
 
+**D196 (2026-12-24) — A match's icon is green in auto and has a colour of its
+own while it holds (Goal 19).** Asked for by the user. Auto is where a match
+works, so it has the fill that on has elsewhere, `viewport.device.active`,
+also with RF off. Held, it has the new `viewport.device.manual`, from the
+accent. The capacitors are drawn in the inactive fill on either, to be seen
+on them. Moving and fault are as for the other icons.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

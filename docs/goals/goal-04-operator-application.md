@@ -207,6 +207,7 @@ is, and by default they refer to the semantic colours:
 | `viewport.device.outline` | `{text.primary}` |
 | `viewport.device.inactive` | `{panel.sunken}` |
 | `viewport.device.active` | `{success.text}` |
+| `viewport.device.manual` | `{accent.300}` dark, `{accent.700}` light (D196) |
 | `viewport.device.moving` | `{warning.text}` |
 | `viewport.device.fault` | `{error.text}` |
 | `viewport.device.selected` | `{selection.border}` |

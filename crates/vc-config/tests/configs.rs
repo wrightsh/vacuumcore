@@ -49,7 +49,7 @@ fn the_demo_tool_files_on_disk_resolve() {
         vc_config::resolve_layout("layout.json", &read("layout.json"), &devices).expect("layout");
     let titles: Vec<_> = devices.systems.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(titles, ["Chamber", "Load lock"], "D102, D104");
-    assert_eq!(devices.devices.len(), 18, "the manometer: 18 (Goal 13)");
+    assert_eq!(devices.devices.len(), 19, "the RF match: 19 (Goal 19)");
     assert!(layout.warnings.is_empty());
     let interlocks = |name: &str| {
         let d = devices.devices.iter().find(|d| d.full_name() == name);
@@ -63,6 +63,8 @@ fn the_demo_tool_files_on_disk_resolve() {
     assert_eq!(interlocks("chamber.v_rough"), 1);
     assert_eq!(interlocks("chamber.v_fore"), 1);
     assert_eq!(interlocks("chamber.tmp"), 1);
+    // The turbo and the gate, and the match (Goal 19).
+    assert_eq!(interlocks("chamber.rf"), 2);
     // The load lock's: never roughed while venting, nor the reverse.
     assert_eq!(interlocks("loadlock.v_vent"), 1);
     assert_eq!(interlocks("loadlock.v_rough"), 1);

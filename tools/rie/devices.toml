@@ -195,6 +195,25 @@ commands = ["turbo.start"]
 require = [{ device = "g_fore", below = 1.0 }]
 reason = "foreline below 1 Torr"
 
+# The RF match (Goal 19, D192 to D195). It tunes by itself. Told to hold, it
+# goes to its set positions, for a strike. Here before the generator, whose
+# interlock asks for it.
+[[device]]
+name = "match"
+system = "chamber"
+type = "rf_match"
+hold = "relay_m.ch1"
+load_setpoint = "ao_m.load"
+tune_setpoint = "ao_m.tune"
+load_position = "ai_m.load"
+tune_position = "ai_m.tune"
+tuning = "di_rf.match_tuning"
+load_preset = 50.0
+tune_preset = 50.0
+tolerance = 2.0
+move_timeout_ms = 5000
+deviation_ms = 1000
+
 [[device]]
 name = "rf"
 system = "chamber"
@@ -225,6 +244,14 @@ reflected_ms = 500
 commands = ["rf.on"]
 require = [{ device = "tmp", state = "at_speed" }, { device = "v_gate", state = "open" }]
 reason = "turbo at speed and gate valve open"
+on_lost = "rf.off"
+
+# And only while the match is in auto or holds where it was told to: a match
+# in fault, or one moving to a set position, takes RF off (D195).
+[[device.interlock]]
+commands = ["rf.on"]
+require = [{ device = "match", state = "ready" }]
+reason = "match in auto or holding"
 on_lost = "rf.off"
 
 # The vent valve (Goal 7), on the second output terminal. No position

@@ -377,6 +377,11 @@ fn the_log_has_the_cause_and_what_cannot_be_overridden() {
                 "interlock 1 on_lost",
                 "turbo at speed and gate valve open: sends rf.off when lost; can be overridden"
             ),
+            (
+                "device.\"chamber.rf\"",
+                "interlock 2 on_lost",
+                "match in auto or holding: sends rf.off when lost; can be overridden"
+            ),
         ]
     );
     assert!(notes.iter().all(|n| n["kind"] == "policy"));

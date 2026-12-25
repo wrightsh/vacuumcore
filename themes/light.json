@@ -68,6 +68,7 @@
         "outline": "{text.primary}",
         "inactive": "{panel.sunken}",
         "active": "{success.text}",
+        "manual": "{accent.700}",
         "moving": "{warning.text}",
         "fault": "{error.text}",
         "selected": "{selection.border}"
