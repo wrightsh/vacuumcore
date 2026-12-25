@@ -156,8 +156,9 @@ scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
 # 0.1 Torr; the base is about 1e-5 Torr; venting takes about 13 s.
 #
 # Both gauges put out 6 V at 1 Torr and 1 V per decade, as the device file
-# reads them. Hold a reading with --sim-force ai.ch1.value=<raw> (the
-# chamber) or ai.ch2.value=<raw> (the foreline), where 32767 is 10 V.
+# reads them. --sim-list prints every fault of what is modelled here, and
+# --sim-fault sets one: ai.ch1.value:leak=5 on the chamber, or
+# ai.ch1.value:dead on its gauge (Goal 18).
 #
 # The chamber also has a 1 Torr capacitance manometer (Goal 13), linear,
 # 0 to 10 V for 0 to 1 Torr, on the load lock's free channel. Gas enters
@@ -216,7 +217,7 @@ closed_pct = 2.0
 # Each gas line can be made faulty, simulator only (Goal 13):
 # `delivers_pct` (100) is the share of the MFC's readback that enters, and
 # `passing_sccm` (0) enters whatever the MFC and the valve do. Or from the
-# command line: --sim-gas ai_mfc.ar_flow:delivers_pct=95.
+# command line: --sim-fault ai_mfc.ar_flow:delivers_pct=95.
 [[sim.chamber.gas]]
 flow = "ai_mfc.ar_flow"
 valve = "do.ch3"
@@ -246,8 +247,10 @@ volume_l = 1.0
 pump_speed = 4.0
 pump_base = 0.02
 
-# Simulator only: each valve with switches is an actuator. The oxygen and
-# hydrogen valves (do.ch4, do_h2.ch1) have no switches, so they need no model.
+# Simulator only: each valve with switches is an actuator. One without that
+# the chamber names, such as the oxygen valve (do.ch4), needs no entry: the
+# simulator gives it a position with no travel time. The hydrogen valve
+# (do_h2.ch1) has no gas line, so nothing follows it.
 [[sim.actuator]]
 output = "do.ch1"
 actuated_input = "di.ch1"
@@ -267,8 +270,8 @@ rest_input = "di.ch6"
 travel_ms = 200
 
 # Simulator only: the turbo pump (do.ch5) spins up in 6 s and down in 4 s;
-# at speed is di.ch7 and accelerating di.ch8. Stop it reaching speed with
-# --sim-force di.ch7=0.
+# at speed is di.ch7 and accelerating di.ch8. Stop it with
+# --sim-fault do.ch5:stalled.
 [[sim.pump]]
 output = "do.ch5"
 at_speed_input = "di.ch7"

@@ -158,6 +158,36 @@ Decisions D176 to D185 hold the reasons; the design is in
   that takes such a register has to begin in the instrument's state; until
   there is one, the device file refuses it.
 
+## The simulator
+
+Decisions D186 to D191 hold the reasons; the design is in
+`docs/goals/goal-18-simulated-plant-and-faults.md`, and how it fits together
+in `docs/architecture.md`.
+
+- A model is written in the three layers of `crates/vc-sim/src/sim.rs`:
+  `actuate`, `step_physics`, `sense`. Physics reads where a thing is, never
+  the output that drives it, nor an input, but for a gas line that no MFC
+  drives and so has only its reading. Only `sense` writes an input.
+- A fault is a row of `FAULTS` (`fault.rs`) before it is code: a layer, a
+  range, one line of what it does, and a test of what it does and of what is
+  left when it is cleared. The user reads a new row before it is built. A
+  value out of range is refused, never clamped.
+- `vc-sim` names signals and instruments, never a device. A screen or a list
+  that shows a device's name looks it up outside.
+- It runs in the cyclic task: the real-time rules hold for all of it, and a
+  new fault or command is covered by `a_simulator_fault_does_not_allocate`.
+- Nothing in `vc-rt`, `vc-system`, or `vc-gateway` is given the plant
+  snapshot or the handle, but in tests. No fault can be set on the real bus.
+- A new part of the plant is in `--sim-list` and the snapshot
+  (`sim/plant.rs`) in the same change. What the simulator leaves out on every
+  tool is in `NOT_MODELLED`; keep it true.
+- With no fault set, a change that moves a number is named and listed. One
+  that was not meant is a finding.
+- A pass on the simulator is never documented as proof of the hardware, or as
+  a safety case. A fault that shows a tool reacting badly is a finding: list
+  it, pin what happens today in a test that says so, and fix it in a change
+  of its own.
+
 ## Themes and the operator screens
 
 Decisions D30, D35, D37 and D41 in `docs/decisions.md` hold the reasons;

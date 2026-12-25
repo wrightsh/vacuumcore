@@ -1,6 +1,6 @@
 ---
 name: add-device
-description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12; its device document from Goal 16; a kind on the registers of a serial instrument from Goal 17 (temperature controller).
+description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12; its device document from Goal 16; a kind on the registers of a serial instrument from Goal 17 (temperature controller); the simulator's layers and faults from Goal 18.
 ---
 
 # Adding a device type
@@ -106,8 +106,9 @@ the same. What differs:
   command, and what removes the power.
 - **Simulator** (step 4): without a model an instrument is only its
   registers, which read back what was written. A model goes in
-  `crates/vc-sim/src/sim_port.rs`, and its faults are played with
-  `--sim-instrument`, not `--sim-force`.
+  `crates/vc-sim/src/sim_port.rs`, and its faults are rows of the table
+  on `Model::Instrument`, set with `--sim-fault <name>:<fault>`; `force`
+  does not take a serial port's inputs.
 - **Tests** (step 5): the line needs seconds of bus time for its first
   answers. Beside the usual faults: the instrument silent, back, and
   power-cycled; see `crates/vc-rt/tests/temperature.rs`.
@@ -211,12 +212,32 @@ the same. What differs:
 ## 4. Description and simulator (`crates/vc-io`, `crates/vc-sim`)
 
 - `describe.rs`: the kind, unit, `range`, and any command filtering.
-- A simulator model if the device needs one: a `Sim<Model>` in
+- A simulator model if the device needs one. Read "The simulator" in
+  `AGENTS.md` first. Its bus file entry is a `Sim<Model>` in
   `vc-config/src/bus.rs` (raw struct, checks, and `driven()` so no input
-  has two sources) and its behaviour in `vc-sim/src/sim.rs`, each with a
-  test. An analog link can lag (`lag_ms`). `--sim-force` must be able to
-  hold or break the model so every fault can be produced with no
-  hardware.
+  has two sources). A plain input that follows an output is a `[[sim.link]]`
+  and needs no model; it can lag (`lag_ms`).
+- The model is in `vc-sim/src/sim.rs`, in three layers (D187): what the
+  output drives moves in `actuate`, what follows from where it is goes in
+  `step_physics`, and its inputs are written in `sense`. A valve or a
+  contactor it depends on is an `Actuator` (`actuator_of`), not an output,
+  so that one that sticks is felt.
+- **Its faults, as a table for the user first** (`AskUserQuestion` or a
+  table in chat): for each, whether the thing itself fails or only its
+  reading, its value and range, and what the device then sees. Every fault
+  of the state machine should have a fault of the plant that causes it.
+  Leave out one that ends as another does.
+- Then for each: a `FaultKind` if none fits, a row in `FAULTS`
+  (`fault.rs`), its `Model` in `names`, and what it changes in `put`. A
+  gauge or a link takes `dead`, `frozen`, and `offset_v` by being a
+  `Sensor`. A test sets it, checks the true plant and the reading, clears
+  it, and checks both again.
+- Its part in `sim/plant.rs`: a `PartKind`, its true values in `walk`, its
+  entry in `part`, and `is_of`. The tests `every_row_of_the_table_has_a_target`
+  and `a_description_covers_the_table_and_the_snapshot` fail until a bus
+  file they read has one. Show the user the new part of `--sim-list`.
+- Run `sim_cost` (`cargo run --release -p vc-rt --example sim_cost`) before
+  and after: under 10 µs a cycle for the simulator alone.
 
 ## 5. Cyclic task (`crates/vc-rt/src/task.rs`)
 
@@ -228,6 +249,10 @@ the same. What differs:
   backend (copy one): every fault, All off, bus loss, and for an output
   device, shutdown and drop leaving outputs safe on the wire.
 - A case in `tests/no_alloc.rs` that drives every state and fault.
+- For a device of the demo tool, the plant's new faults through the whole
+  task in `crates/vc-gateway/tests/demo_faults.rs`: what the tool did, and
+  the true plant beside it. What it handles badly is a finding for the user,
+  not a fix to slip in.
 
 ## 6. Interlocks and trips (Goals 6 and 8)
 

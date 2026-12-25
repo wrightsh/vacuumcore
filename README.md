@@ -128,6 +128,25 @@ was first done on Debian 12 (bookworm); the script works on both.
    cargo run --release -p vc-operator -- --where
    ```
 
+   The simulator models the plant behind the terminals. To see what it has
+   of a tool, and what can go wrong with each part:
+
+   ```bash
+   cargo run --release -p vc-operator -- --sim-list
+   ```
+
+   Set a fault from that list with `--sim-fault`, from the start or a number
+   of seconds after it. This one leaks 5 Torr·l/s into the chamber at 150 s,
+   by when `Pump down` can have reached high vacuum:
+
+   ```bash
+   cargo run --release -p vc-operator -- --sim-fault ai.ch1.value:leak=5@150
+   ```
+
+   It may repeat. A tool's bus file can hold the same as `[[sim.fault]]`
+   entries (`target`, `fault`, `value`, `after_s`). What a tool does on the
+   simulator shows its logic against a model, not against the hardware.
+
 ### Bench target
 
 Do the development steps first, then:
