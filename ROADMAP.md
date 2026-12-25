@@ -267,6 +267,18 @@ behavior trees; devices run state machines.
   target run and the version, waits for 0.17.0.
   Plan: [docs/goals/goal-18-simulated-plant-and-faults.md](docs/goals/goal-18-simulated-plant-and-faults.md)
 
+- **Goal 19 — RF auto match.** Current; steps 19.1 to 19.3 done (D192 to
+  D195).
+  A kind for a matching network that tunes by itself, on analog and
+  digital lines: left in auto, or told to hold, at two set positions where
+  they are wired and where it is without them. In the simulator, reflected
+  power comes from how far the capacitors are from a matched point, so the
+  generator's `reflected_high` is reached for a physical reason. The demo
+  RIE gains one, with a strike before it is left to tune. VacuumCore closes
+  no loop on the match. No match is on the bench yet, and 0.19.0 comes after
+  0.18.0.
+  Plan: [docs/goals/goal-19-rf-auto-match.md](docs/goals/goal-19-rf-auto-match.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
@@ -274,15 +286,6 @@ Future goals have no number until one becomes current (D130).
 **Next, in this order** (chosen by the user 2026-12-24; each has a
 draft or a sketch, none has a number, and nothing in them is accepted
 but what its "To settle" table marks):
-
-- **RF auto match.** A kind for a matching network with a load and a
-  tune capacitor: told to tune by itself, or to hold two positions. In
-  the simulator, reflected power comes from how far the capacitors are
-  from a matched point, so the generator's `reflected_high` is reached
-  for a physical reason. The demo RIE gains one. The hardware and its
-  interface are not named yet; the draft's first questions come before
-  its design.
-  Draft: [docs/goals/goal-NN-rf-auto-match.md](docs/goals/goal-NN-rf-auto-match.md)
 
 - **Evaporator devices: cryo pump, crucible indexer, dome drive.**
   Three kinds, their simulator models, and a first tool folder,

@@ -16,6 +16,7 @@ mod gauge;
 mod mfc;
 mod pressure;
 mod rf;
+mod rf_match;
 mod temperature;
 mod throttle_valve;
 mod time;
@@ -35,6 +36,10 @@ pub use pressure::PressureUnit;
 pub use rf::{
     Regulation, RfCommand, RfConfig, RfFault, RfGenerator, RfInputs, RfMode, RfState, RfStatus,
     RfStep,
+};
+pub use rf_match::{
+    RfMatch, RfMatchCommand, RfMatchConfig, RfMatchFault, RfMatchInputs, RfMatchPositioning,
+    RfMatchState, RfMatchStatus, RfMatchStep,
 };
 pub use temperature::{
     TemperatureCommand, TemperatureConfig, TemperatureController, TemperatureFault,
