@@ -3094,6 +3094,41 @@ log does. On the demo tool the simulator stays under 10 µs a cycle, and the
 task with it above 1,000 times real time. What a fault shows about the tool
 is listed as a finding, and a fix is its own change.
 
+**D192 (2026-12-24) — Goal 19 is the RF auto match, on analog and digital
+lines.** Chosen by the user, after reading the manuals of matches by ENI,
+RFPP, Seren, and Advanced Energy. One kind for a match that tunes by its own
+magnitude and phase loop; VacuumCore closes none. Its two set position
+outputs are optional as a pair: with them it holds at the positions it is
+given, as an ENI MW-5D or an RFPP AMN PS-2A does, and without them where it
+is, as an AE Navio. Raise and lower contacts are not driven: that would be a
+loop on a position, through relays held to one change a second. Serial and
+fieldbus matches are not in it.
+
+**D193 (2026-12-24) — A match is told to hold, not to tune (Goal 19).**
+Accepted by the user. The digital output is `hold`, off for auto. The
+manuals that say what an open mode line does say that the match tunes, so
+off, which is where a fault, All off, a lost bus, and a crash leave an
+output, is a match left to itself. The draft had it the other way round.
+Whether an RFPP PS-2A set to REM does the same is not stated and is checked
+on a real one. The line is switched by a relay contact, never by 24 V.
+
+**D194 (2026-12-24) — A match's magnitude and phase errors are readings only
+(Goal 19).** Accepted by the user. They are optional, shown, and logged; no
+state, fault, or interlock uses them. They are zero with RF off and grow
+with RF power, so a small one does not say that the match is tuned. That is
+judged where reflected power is read, by the generator.
+
+**D195 (2026-12-24) — What the match kind does (Goal 19).** Accepted by the
+user, row by row in the goal document. `rf_match` starts in `auto` and has
+`auto`, `moving`, `holding`, and `fault`. `ready`, which is `auto` or
+`holding`, is a word for conditions only, since a condition names one state
+and a strike goes from one to the other with RF on. Every fault lets go;
+there is no `on_fault`. The set position outputs keep their values in auto,
+so that letting go does not pull a capacitor towards 0, and are 0 after a
+fault, All off, and a lost bus. Motors that run are shown and are no fault.
+In the demo a step starts in `auto` or with a `strike`, and `rf.on` requires
+`ready`, with `rf.off` when it is lost.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

@@ -48,7 +48,11 @@ Read this before changing anything. Then read the current goal document in
   added, and nothing a device, a behavior, or an interlock does changes:
   what a fault shows is listed as a finding, and a fix is its own change.
   Nothing in control reads the plant's truth, and no fault can be set on
-  the real bus.
+  the real bus. Goal 19 is the RF auto match (D192 to D195): one device
+  kind for a match that tunes by itself, its simulator model, and its
+  place in the demo. VacuumCore closes no loop on a match, neither on
+  reflected power nor on a position, and nothing acts on its magnitude and
+  phase errors. The output is `hold`: off leaves the match to tune.
   Whole-tool configuration (with the device and I/O editor),
   alarms, retention, and the service split are future goals with no
   number yet (D130, D151).
