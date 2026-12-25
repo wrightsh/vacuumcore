@@ -92,6 +92,33 @@ fn turn(v: Vec2, degrees: u16) -> Vec2 {
     }
 }
 
+/// How many segments draw one rounded corner of the bowtie.
+const CORNER_SEGMENTS: usize = 6;
+
+/// The left half of a bowtie whose half width is `h`, from its centre, with
+/// its two outer corners rounded by `radius`. The point at the centre stays
+/// sharp, so the halves still meet there.
+fn half_bowtie(h: f32, radius: f32) -> Vec<Vec2> {
+    use std::f32::consts::PI;
+    // The angle at an outer corner, between the end and the slanted edge.
+    let corner = 1f32.atan2(WAIST);
+    let half = (corner / 2.0).tan();
+    // Two corners share the end, so each has at most half of it.
+    let radius = radius.clamp(0.0, h * WAIST * half);
+    let middle = Vec2::new(radius - h, radius / half - h * WAIST);
+    let mut points = vec![Vec2::ZERO];
+    // From the slanted edge round to the end; then the same, mirrored.
+    let arc: Vec<Vec2> = (0..=CORNER_SEGMENTS)
+        .map(|i| {
+            let share = i as f32 / CORNER_SEGMENTS as f32;
+            middle + Vec2::angled(-corner - (PI - corner) * share) * radius
+        })
+        .collect();
+    points.extend(&arc);
+    points.extend(arc.iter().rev().map(|p| Vec2::new(p.x, -p.y)));
+    points
+}
+
 /// Paint a two-position icon of `size` points centred on `center`.
 pub fn paint(
     painter: &Painter,
@@ -113,16 +140,12 @@ pub fn paint(
         Look::Fault => (device.fault, device.inactive, device.inactive),
     };
     let stroke = Stroke::new(theme.size.focus_width, outline);
-    painter.add(Shape::convex_polygon(
-        vec![at(-1.0, -WAIST), at(0.0, 0.0), at(-1.0, WAIST)],
-        left,
-        stroke,
-    ));
-    painter.add(Shape::convex_polygon(
-        vec![at(1.0, -WAIST), at(1.0, WAIST), at(0.0, 0.0)],
-        right,
-        stroke,
-    ));
+    let half = half_bowtie(h, theme.radius.s);
+    for (side, fill) in [(1.0, left), (-1.0, right)] {
+        // The other half is this one turned about the centre.
+        let points = half.iter().map(|p| center + turn(*p * side, rotate));
+        painter.add(Shape::convex_polygon(points.collect(), fill, stroke));
+    }
     if look == Look::Fault {
         painter.line_segment([at(-CROSS, -CROSS), at(CROSS, CROSS)], stroke);
         painter.line_segment([at(-CROSS, CROSS), at(CROSS, -CROSS)], stroke);
@@ -458,9 +481,9 @@ const LEADS: f32 = 0.55;
 /// How far the stroke of a variable capacitor reaches from its centre.
 const VARIES: f32 = 0.38;
 
-/// Paint an RF match: a box with its two variable capacitors. Auto has the
-/// inactive fill, as nothing is asked of it; holding the active fill; moving
-/// the outline in the moving colour; fault a cross.
+/// Paint an RF match: a rounded box with its two variable capacitors. Auto, where it
+/// works by itself, has the active fill; holding the manual fill; moving the
+/// outline in the moving colour; fault a cross (D196).
 pub fn paint_match(
     painter: &Painter,
     center: Pos2,
@@ -473,20 +496,28 @@ pub fn paint_match(
     let r = size / 2.0;
     let at = |x: f32, y: f32| center + turn(Vec2::new(x * r, y * r), rotate);
     let (outline, fill) = match state {
-        RfMatchState::Auto => (device.outline, device.inactive),
+        RfMatchState::Auto => (device.outline, device.active),
         RfMatchState::Moving => (device.moving, device.inactive),
-        RfMatchState::Holding => (device.outline, device.active),
+        RfMatchState::Holding => (device.outline, device.manual),
         RfMatchState::Fault => (device.fault, device.inactive),
     };
     let stroke = Stroke::new(theme.size.focus_width, outline);
     let (w, h) = BOX;
-    let corners = vec![at(-w, -h), at(w, -h), at(w, h), at(-w, h)];
-    painter.add(Shape::convex_polygon(corners, fill, stroke));
+    let body = Rect::from_two_pos(at(-w, -h), at(w, h));
+    painter.rect(body, theme.radius.s, fill, stroke, StrokeKind::Middle);
     if state == RfMatchState::Fault {
-        painter.line_segment([at(-w, -h), at(w, h)], stroke);
-        painter.line_segment([at(-w, h), at(w, -h)], stroke);
+        // Inside the rounded corners, as on a throttle valve.
+        let (x, y) = (w * CROSS, h * CROSS);
+        painter.line_segment([at(-x, -y), at(x, y)], stroke);
+        painter.line_segment([at(-x, y), at(x, -y)], stroke);
         return;
     }
+    // The outline's colour is lost on a filled box.
+    let mark = match state {
+        RfMatchState::Auto | RfMatchState::Holding => device.inactive,
+        RfMatchState::Moving | RfMatchState::Fault => outline,
+    };
+    let stroke = Stroke::new(theme.size.focus_width, mark);
     let (apart, plate) = CAPACITOR;
     for x in [-apart, apart] {
         for side in [-1.0, 1.0] {
@@ -947,6 +978,34 @@ mod tests {
         assert_eq!(turn(v, 90), Vec2::new(0.0, 1.0));
         assert_eq!(turn(v, 180), Vec2::new(-1.0, 0.0));
         assert_eq!(turn(v, 270), Vec2::new(0.0, -1.0));
+    }
+
+    #[test]
+    fn a_bowties_outer_corners_are_rounded_and_its_centre_is_not() {
+        let (h, radius) = (24.0, 2.0);
+        for radius in [radius, 100.0] {
+            let half = half_bowtie(h, radius);
+            assert_eq!(half[0], Vec2::ZERO);
+            let far = |f: fn(&Vec2) -> f32| half.iter().map(f).fold(f32::MIN, f32::max);
+            // It still reaches its end, and stays inside the sharp one.
+            assert!((far(|p| -p.x) - h).abs() < 1e-3);
+            for p in &half {
+                assert!(p.y.abs() <= -p.x * WAIST + 1e-3, "{p:?}");
+            }
+            // Convex, and turning one way, which the painter needs.
+            for i in 0..half.len() {
+                let at = |k: usize| half[(i + k) % half.len()];
+                let (a, b) = (at(1) - at(0), at(2) - at(1));
+                assert!(a.x * b.y - a.y * b.x < 1e-3, "{i}: {a:?} {b:?}");
+            }
+        }
+        // The first point of the arc is on the slanted edge.
+        let edge = half_bowtie(h, radius)[1];
+        assert!((edge.y - edge.x * WAIST).abs() < 1e-3, "{edge:?}");
+        assert!(
+            (edge - Vec2::new(-20.97, -12.58)).length() < 0.01,
+            "{edge:?}"
+        );
     }
 
     #[test]

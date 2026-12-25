@@ -5,13 +5,15 @@
     { "type": "button", "at": [2, 6], "size": [8, 3], "behavior": "loadlock.pump_down" },
     { "type": "recipe_button", "at": [12, 6], "size": [8, 3], "behavior": "tool.run_recipe", "recipe": "descum", "text": "Clean" },
     { "type": "recipe_select", "at": [2, 10], "size": [18, 8], "behavior": "tool.run_recipe", "asked": "table" },
-    { "type": "variables", "at": [24, 2], "size": [22, 6],
+    { "type": "variables", "at": [24, 2], "size": [22, 8],
       "rows": [
         { "name": "Chamber pressure", "readback": "chamber.g_chamber.pressure" },
         { "name": "Foreline pressure", "readback": "chamber.g_fore.pressure" },
         { "name": "Ar flow", "setpoint": "chamber.mfc_ar.setpoint", "readback": "chamber.mfc_ar.flow" },
         { "name": "O2 flow", "setpoint": "chamber.mfc_o2.setpoint", "readback": "chamber.mfc_o2.flow" },
-        { "name": "RF power", "setpoint": "chamber.rf.setpoint", "readback": "chamber.rf.forward" } ] },
+        { "name": "RF power", "setpoint": "chamber.rf.setpoint", "readback": "chamber.rf.forward" },
+        { "name": "Match load", "setpoint": "chamber.match.load_setpoint", "readback": "chamber.match.load_position" },
+        { "name": "Match tune", "setpoint": "chamber.match.tune_setpoint", "readback": "chamber.match.tune_position" } ] },
     { "type": "status", "at": [24, 10], "size": [22, 2], "owner": "tool" },
     { "type": "status", "at": [24, 13], "size": [22, 2], "owner": "chamber" },
     { "type": "status", "at": [24, 16], "size": [22, 2], "owner": "loadlock" } ] }

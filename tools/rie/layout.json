@@ -10,7 +10,8 @@
         {"name":"v_o2","at":[12,5]},
         {"name":"v_h2","at":[12,8]},
         {"name":"v_vent","at":[22,6],"rotate":90},
-        {"name":"rf","at":[10,13],"value":"below"},
+        {"name":"rf","at":[4,13],"value":"below"},
+        {"name":"match","at":[10,13],"value":"below"},
         {"name":"g_chamber","at":[28,13]},
         {"name":"g_baratron","at":[28,11]},
         {"name":"v_gate","at":[19,18],"rotate":90},
@@ -21,7 +22,7 @@
         {"name":"v_rough","at":[15,21],"rotate":90}
       ],
       "shapes": [
-        {"kind":"rect","from":[14,10],"to":[24,16],"label":"Chamber","note":"The chamber in the middle. Into its top: the gas lines (argon, oxygen, and hydrogen to one line) and the vent. Off its sides: the RF generator on the left and its gauge on the right. Off its bottom, the pumping (D89): the gate valve, the throttle valve (D124), the turbo pump, the foreline valve, the foreline with its gauge, and the roughing pump; the roughing valve is on a line from the chamber's bottom down to the foreline."},
+        {"kind":"rect","from":[14,10],"to":[24,16],"label":"Chamber","note":"The chamber in the middle. Into its top: the gas lines (argon, oxygen, and hydrogen to one line) and the vent. Off its sides: the RF generator and its match (Goal 19) on the left and its gauge on the right. Off its bottom, the pumping (D89): the gate valve, the throttle valve (D124), the turbo pump, the foreline valve, the foreline with its gauge, and the roughing pump; the roughing valve is on a line from the chamber's bottom down to the foreline."},
         {"kind":"text","at":[0,0],"label":"Argon","note":"Gas lines, from the top."},
         {"kind":"line","points":[[2,1],[17,1],[17,10]]},
         {"kind":"text","at":[0,4],"label":"Oxygen"},
@@ -30,7 +31,7 @@
         {"kind":"line","points":[[2,8],[17,8]]},
         {"kind":"line","points":[[22,10],[22,3]],"note":"The vent, also into the top."},
         {"kind":"text","at":[21,2],"label":"Vent"},
-        {"kind":"line","points":[[10,13],[14,13]],"note":"Off the sides: the RF generator and the chamber gauge."},
+        {"kind":"line","points":[[4,13],[14,13]],"note":"Off the sides: the RF generator through its match, and the chamber gauge."},
         {"kind":"line","points":[[24,13],[28,13]]},
         {"kind":"line","points":[[24,11],[28,11]],"note":"The 1 Torr capacitance manometer (Goal 13), above the gauge."},
         {"kind":"line","points":[[19,16],[19,28]],"note":"Off the bottom: the turbo stack and the foreline."},

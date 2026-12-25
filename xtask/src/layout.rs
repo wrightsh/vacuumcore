@@ -182,7 +182,7 @@ mod tests {
     const FILES: [(&str, &str); 2] = [
         (
             include_str!("../fixtures/demo-tool-layout-0.13.toml"),
-            include_str!("../../tools/rie/layout.json"),
+            include_str!("../fixtures/demo-tool-layout-0.13.json"),
         ),
         (
             include_str!("../fixtures/test-two-systems-layout-0.13.toml"),
@@ -190,8 +190,16 @@ mod tests {
         ),
     ];
 
+    /// The demo tool's own has an RF match since (Goal 19), and is still
+    /// written as the converter writes.
     #[test]
-    fn the_shipped_layouts_are_the_files_of_0_13_converted() {
+    fn the_demo_layout_is_written_as_the_converter_writes() {
+        let json = include_str!("../../tools/rie/layout.json");
+        assert_eq!(vc_config::parse_layout(json).unwrap().to_json(), json);
+    }
+
+    #[test]
+    fn the_layouts_of_0_13_are_converted() {
         for (toml, json) in FILES {
             let converted = convert(toml).unwrap();
             assert_eq!(converted, vc_config::parse_layout(json).unwrap());

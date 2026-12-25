@@ -1026,6 +1026,91 @@ fn a_turbo_fault_switches_rf_off_and_the_manometer_the_gases() {
     }
 }
 
+/// The demo's RF needs its match `ready` (Goal 19, D195): in auto or
+/// holding. A match on its way to a set position, or in fault, refuses RF
+/// and takes it off, and a strike that is let go does not.
+#[test]
+fn rf_is_on_only_with_the_match_in_auto_or_holding() {
+    use vc_device::{RfMatchState as M, RfState};
+    const RF: &str = "chamber.rf";
+    const MATCH: &str = "chamber.match";
+    let mut r = rig();
+    for (signal, raw) in vc_config::DEMO_PUMPED {
+        r.force(signal, Some(raw));
+    }
+    r.steps(3);
+    assert_eq!(r.one("chamber.tmp", DeviceCommand::Start), Applied);
+    assert_eq!(r.one("chamber.v_gate", DeviceCommand::Open), Applied);
+    r.settle("chamber.v_gate", ValveState::Open);
+    let state = |r: &Rig| match r.snap.devices[r.id(MATCH).index()] {
+        DeviceStatus::RfMatch(m) => m.state,
+        other => panic!("not a match: {other:?}"),
+    };
+    let rf = |r: &Rig| match r.snap.devices[r.id(RF).index()] {
+        DeviceStatus::RfGenerator(g) => g.state,
+        other => panic!("not a generator: {other:?}"),
+    };
+    let until = |r: &mut Rig, wanted: M| {
+        for _ in 0..500 {
+            if state(r) == wanted {
+                return;
+            }
+            r.steps(1);
+        }
+        panic!("the match is {:?}, not {wanted:?}", state(r));
+    };
+    let tripped = |r: &Rig| r.snap.interlocks[r.id(RF).index()].tripped;
+
+    // In auto it is ready. The capacitors are at 50 % each by now.
+    r.steps(200);
+    assert_eq!((state(&r), r.unmet(RF)), (M::Auto, 0));
+    assert_eq!(r.one(RF, DeviceCommand::SetPower(50.0)), Applied);
+    // On its way to a set position it is not; there it is again.
+    assert_eq!(r.one(MATCH, DeviceCommand::SetLoad(20.0)), Applied);
+    assert_eq!(r.one(MATCH, DeviceCommand::MatchHold), Applied);
+    r.steps(2);
+    assert_eq!((state(&r), r.unmet(RF)), (M::Moving, 0b10));
+    assert_eq!(r.one(RF, DeviceCommand::RfOn), INTERLOCKED);
+    assert_eq!(tripped(&r), 0, "RF was off");
+    until(&mut r, M::Holding);
+    r.steps(1);
+    assert_eq!(r.unmet(RF), 0);
+
+    // A strike: RF on while held, and on through the letting go.
+    assert_eq!(r.one(RF, DeviceCommand::RfOn), Applied);
+    r.steps(100);
+    assert_eq!((state(&r), rf(&r)), (M::Holding, RfState::On));
+    assert_eq!(r.one(MATCH, DeviceCommand::MatchAuto), Applied);
+    for _ in 0..300 {
+        r.steps(1);
+        assert_eq!((state(&r), rf(&r), r.unmet(RF)), (M::Auto, RfState::On, 0));
+    }
+
+    // Told to hold away from there with RF on, it takes RF off.
+    assert_eq!(r.one(MATCH, DeviceCommand::MatchHold), Applied);
+    r.steps(3);
+    assert_eq!((state(&r), rf(&r)), (M::Moving, RfState::Off));
+    assert_eq!(tripped(&r), 0b10);
+
+    // A held match that loses its position faults: RF off, and it stays
+    // refused until the match is reset. Nothing comes on by itself.
+    until(&mut r, M::Holding);
+    r.steps(1);
+    assert_eq!(r.one(RF, DeviceCommand::RfOn), Applied);
+    r.steps(50);
+    assert_eq!(rf(&r), RfState::On);
+    r.force("ai_m.tune", Some(0));
+    until(&mut r, M::Fault);
+    r.steps(2);
+    assert_eq!((rf(&r), r.unmet(RF)), (RfState::Off, 0b10));
+    assert_eq!(r.one(RF, DeviceCommand::RfOn), INTERLOCKED);
+    r.force("ai_m.tune", None);
+    assert_eq!(r.one(MATCH, DeviceCommand::Reset), Applied);
+    r.steps(100);
+    assert_eq!((state(&r), rf(&r), r.unmet(RF)), (M::Auto, RfState::Off, 0));
+    assert_eq!(r.one(RF, DeviceCommand::RfOn), Applied);
+}
+
 /// D95 and D68: whatever a file may have trip, a lost condition switches
 /// nothing on: not at startup, not after All off, and not when a lost bus
 /// returns and the device is reset.

@@ -2704,6 +2704,7 @@ fn every_reading_of_the_demo_is_listed_and_read() {
         vc_api::DeviceKind::Mfc,
         vc_api::DeviceKind::RfGenerator,
         vc_api::DeviceKind::ThrottleValve,
+        vc_api::DeviceKind::RfMatch,
     ] {
         assert!(
             r.description.devices.iter().any(|d| d.kind == kind),
@@ -2718,7 +2719,11 @@ fn every_reading_of_the_demo_is_listed_and_read() {
             v.name
         );
         let value = r.snap.devices[v.device.index()].reading(v.reading);
-        assert!(value.is_some(), "{} reads {value:?}", v.name);
+        // The demo's match has no bias and no errors wired (Goal 19).
+        let unwired = ["dc_bias", "mag_error", "phase_error"]
+            .iter()
+            .any(|name| v.name == format!("chamber.match.{name}"));
+        assert_eq!(value.is_none(), unwired, "{} reads {value:?}", v.name);
     }
     let names: Vec<&str> = variables.iter().map(|v| v.name.as_str()).collect();
     for name in [
@@ -2730,6 +2735,8 @@ fn every_reading_of_the_demo_is_listed_and_read() {
         "chamber.apc.setpoint",
         "chamber.apc.pressure",
         "chamber.apc.position",
+        "chamber.match.load_position",
+        "chamber.match.tune_setpoint",
         "loadlock.g_lock.pressure",
     ] {
         assert!(names.contains(&name), "{name} in {names:?}");

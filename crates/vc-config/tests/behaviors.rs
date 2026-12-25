@@ -1162,13 +1162,12 @@ fn a_system_cannot_be_named_tool() {
     );
 }
 
-/// The demo tool has no temperature controller and no contactor (Goal 17),
-/// and no RF match yet (Goal 19): the demo bus with what they need, and the
-/// three devices.
+/// The demo tool has no temperature controller and no contactor (Goal 17):
+/// the demo bus with what they need, and the two devices.
 fn with_a_heater(devices: &str) -> (vc_config::ResolvedBus, String) {
     let port = r#"
 [[slave]]
-position = 12
+position = 15
 type = "EL6021"
 name = "com"
 port = { protocol = "modbus-rtu", baud = 9600, frame = "8E1" }
@@ -1179,25 +1178,9 @@ address = 1
 type = "E5CC"
 param = { decimals = 1 }
 [[slave]]
-position = 13
+position = 16
 type = "EL2008"
 name = "do_k"
-[[slave]]
-position = 14
-type = "EL4002"
-name = "ao_m"
-[slave.signal."ch1.value"]
-scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
-[slave.signal."ch2.value"]
-scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
-[[slave]]
-position = 15
-type = "EL3062"
-name = "ai_m"
-[slave.signal."ch1.value"]
-scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
-[slave.signal."ch2.value"]
-scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
 "#;
     let device = r#"
 [[device]]
@@ -1220,20 +1203,6 @@ system = "chamber"
 type = "contactor"
 output = "do_k.ch1"
 switch_ms = 100
-
-[[device]]
-name = "match"
-system = "chamber"
-type = "rf_match"
-hold = "do_k.ch2"
-load_setpoint = "ao_m.ch1.value"
-tune_setpoint = "ao_m.ch2.value"
-load_position = "ai_m.ch1.value"
-tune_position = "ai_m.ch2.value"
-load_preset = 40.0
-tune_preset = 60.0
-move_timeout_ms = 5000
-deviation_ms = 1000
 "#;
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
     let bus = resolve("bus.toml", &format!("{DEMO_BUS}{port}"), &catalogue).expect("demo bus");
@@ -1269,7 +1238,7 @@ fn kind_index(kind: vc_api::DeviceKind) -> usize {
 fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
     // The two-system tool has no two-position device: one on a spare
     // output, with travel times so it needs no inputs. Nor a throttle
-    // valve: one on the demo bus's signals for it.
+    // valve or an RF match: one each on the demo bus's signals for it.
     let text = format!(
         "{TWO_SYSTEM_DEVICES}\n[[device]]\nname = \"lift\"\nsystem = \"chamber\"\n\
          type = \"two_position\"\noutput = \"do.ch8\"\nactuated_travel_ms = 100\n\
@@ -1280,7 +1249,11 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
          close_output = \"do_h2.apc_close\"\nopen_input = \"di_rf.apc_open\"\n\
          closed_input = \"di_rf.apc_closed\"\nfull_scale = 1000.0\ntolerance_pct = 5.0\n\
          min_tolerance = 1.0\nsettle_ms = 500\nsettle_timeout_ms = 10000\n\
-         deviation_ms = 2000\ntravel_timeout_ms = 3000\n"
+         deviation_ms = 2000\ntravel_timeout_ms = 3000\n\
+         [[device]]\nname = \"match\"\nsystem = \"chamber\"\ntype = \"rf_match\"\n\
+         hold = \"relay_m.ch1\"\nload_setpoint = \"ao_m.load\"\ntune_setpoint = \"ao_m.tune\"\n\
+         load_position = \"ai_m.load\"\ntune_position = \"ai_m.tune\"\nload_preset = 40.0\n\
+         tune_preset = 60.0\nmove_timeout_ms = 5000\ndeviation_ms = 1000\n"
     );
     let (bus, text) = with_a_heater(&text);
     let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");

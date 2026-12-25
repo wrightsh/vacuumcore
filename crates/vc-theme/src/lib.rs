@@ -104,6 +104,19 @@ mod tests {
         }
     }
 
+    /// A match's capacitors are drawn in the inactive fill on either (D196).
+    #[test]
+    fn a_mark_in_the_inactive_fill_is_seen_on_active_and_manual() {
+        for name in BUILTIN_NAMES {
+            let device = builtin(name).color.viewport.device;
+            assert_ne!(device.active, device.manual, "{name}");
+            for fill in [device.active, device.manual] {
+                let ratio = contrast_ratio(device.inactive, fill);
+                assert!(ratio >= 3.0, "{name}: {ratio}");
+            }
+        }
+    }
+
     #[test]
     fn light_and_dark_differ_where_they_should() {
         let (light, dark) = (builtin("light"), builtin("dark"));

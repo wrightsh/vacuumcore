@@ -310,6 +310,11 @@ impl Manual {
             if let Some(value) =
                 reading.or_else(|| vc_panel::value_text(status, &info.unit, pressure))
             {
+                // A match's two capacitors are too wide for one line here.
+                let value = match status {
+                    DeviceStatus::RfMatch(_) => value.replace(", ", "\n"),
+                    _ => value,
+                };
                 let beside = size / 2.0 + theme.space.s * scale;
                 let (at, align) = match place.value {
                     ValueSide::Right => (center + Vec2::X * beside, Align2::LEFT_CENTER),

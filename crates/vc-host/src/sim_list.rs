@@ -253,8 +253,7 @@ mod tests {
     /// for reflected power on the input the line names.
     #[test]
     fn every_listed_fault_is_taken_by_the_name_beside_it() {
-        let text = with_a_match();
-        let bus = resolve("bus.toml", &text, &Catalogue::builtin().unwrap()).unwrap();
+        let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
         let mut sim = SimBackend::new(&bus, true);
         for part in sim.describe(&bus).parts {
             for row in &part.faults {
@@ -278,20 +277,14 @@ mod tests {
         }
     }
 
-    /// The demo tool with an RF match, until it has one (Goal 19).
-    fn with_a_match() -> String {
-        let more = include_str!("../../vc-sim/src/sim/match.toml");
-        format!("{DEMO_BUS}{more}")
-    }
-
     #[test]
     fn a_match_and_its_capacitors_are_listed_apart() {
-        let text = list(&with_a_match(), DEMO_DEVICES, true);
+        let text = list(DEMO_BUS, DEMO_DEVICES, true);
         for line in [
             "reflects 3 %, and more while its match is off\n",
-            "\nRF matches\n  relay_m.ch1: tunes by itself from 0.5 % of full power",
+            "\nRF matches\n  relay_m.ch1 (chamber.match): tunes by itself from 0.5 % of full power",
             "on the generator of do.ch6 (chamber.rf)\n",
-            "\nCapacitors of an RF match\n  ai_m.load: load, 3 s from end to end\n",
+            "\nCapacitors of an RF match\n  ai_m.load (chamber.match): load, 3 s from end to end\n",
             "    no_auto  ",
             "    matched_pct=<0 to 100 %>  ",
         ] {

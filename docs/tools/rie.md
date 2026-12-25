@@ -29,7 +29,8 @@ hardwired interlocks and safety relays.
 | [`chamber.mfc_ar`](#chambermfc_ar) | [Mass flow controller (MFC)](../devices/mfc.md) | 1 |
 | [`chamber.mfc_o2`](#chambermfc_o2) | [Mass flow controller (MFC)](../devices/mfc.md) | 1 |
 | [`chamber.tmp`](#chambertmp) | [Turbo pump](../devices/turbo_pump.md) | 1 |
-| [`chamber.rf`](#chamberrf) | [RF generator](../devices/rf_generator.md) | 1 |
+| [`chamber.match`](#chambermatch) | [RF match](../devices/rf_match.md) |  |
+| [`chamber.rf`](#chamberrf) | [RF generator](../devices/rf_generator.md) | 2 |
 | [`chamber.v_vent`](#chamberv_vent) | [Valve](../devices/valve.md) |  |
 | [`chamber.v_fore`](#chamberv_fore) | [Valve](../devices/valve.md) | 1 |
 | [`chamber.g_fore`](#chamberg_fore) | [Gauge](../devices/gauge.md) |  |
@@ -375,6 +376,46 @@ In the behaviors:
 | Gases off (`chamber.gas_off`) |  | `at_speed` |  |
 | Leak-up check (`chamber.leak_check`) |  | `at_speed` |  |
 
+### `chamber.match`
+
+[RF match](../devices/rf_match.md).
+
+| Signal | Is a | On the bus | Terminal | Scale |
+| --- | --- | --- | --- | --- |
+| `hold` | digital output | `relay_m.ch1` | EL2624 at position 12, `ch1` |  |
+| `load_setpoint` | analog output | `ao_m.load` | EL4002 at position 13, `ch1.value` | 0 to 100 % for raw 0 to 32767 |
+| `tune_setpoint` | analog output | `ao_m.tune` | EL4002 at position 13, `ch2.value` | 0 to 100 % for raw 0 to 32767 |
+| `load_position` | analog input | `ai_m.load` | EL3062 at position 14, `ch1.value` | 0 to 100 % for raw 0 to 32767 |
+| `tune_position` | analog input | `ai_m.tune` | EL3062 at position 14, `ch2.value` | 0 to 100 % for raw 0 to 32767 |
+| `tuning` | digital input | `di_rf.match_tuning` | EL1008 at position 8, `ch8` |  |
+| `failed` | digital input | not wired |  |  |
+| `dc_bias` | analog input | not wired |  |  |
+| `mag_error` | analog input | not wired |  |  |
+| `phase_error` | analog input | not wired |  |  |
+
+| Setting | Value |
+| --- | --- |
+| `active_low` | not given |
+| `load_preset` | 50 |
+| `tune_preset` | 50 |
+| `tolerance` | 2 |
+| `move_timeout_ms` | 5000 |
+| `deviation_ms` | 1000 |
+| `input_filter_ms` | 50 (default) |
+
+`match.set_load` takes 0 to 100 %.
+`match.set_tune` takes 0 to 100 %.
+
+Named by the interlocks of:
+
+- [`chamber.rf`](#chamberrf), interlock 2: [`chamber.match`](#chambermatch) is `ready`
+
+In the behaviors:
+
+| Behavior | Commands | Waits for or checks | Records |
+| --- | --- | --- | --- |
+| Run process (`chamber.process`) | `match.auto` until `auto`; `match.set_load` recipe `strike_load`; `match.set_tune` recipe `strike_tune`; `match.hold` until `holding`; on abort: `match.auto` until `auto` | `auto`; `holding` | `load_position`; `tune_position` |
+
 ### `chamber.rf`
 
 [RF generator](../devices/rf_generator.md).
@@ -414,13 +455,14 @@ Its interlocks. All that one requires must hold, or it blocks.
 |  | Blocks | Requires | Reason shown | When lost | Can be overridden |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `rf.on` | [`chamber.tmp`](#chambertmp) is `at_speed`; [`chamber.v_gate`](#chamberv_gate) is `open` | turbo at speed and gate valve open | sends `rf.off` | yes |
+| 2 | `rf.on` | [`chamber.match`](#chambermatch) is `ready` | match in auto or holding | sends `rf.off` | yes |
 
 In the behaviors:
 
 | Behavior | Commands | Waits for or checks | Records |
 | --- | --- | --- | --- |
 | Vent (`chamber.vent`) | `rf.off` until `off` |  |  |
-| Run process (`chamber.process`) | `rf.regulate_load`; `rf.regulate_forward`; `rf.set_power` recipe `rf_power`; `rf.on` until `on`; `rf.off` until `off`; on abort: `rf.off` until `off` |  | `setpoint`; `forward`; `reflected` |
+| Run process (`chamber.process`) | `rf.regulate_load`; `rf.regulate_forward`; `rf.set_power` recipe `rf_power`; `rf.on` until `on`; `rf.off` until `off`; on abort: `rf.off` until `off` | `off` | `setpoint`; `forward`; `reflected` |
 
 ### `chamber.v_vent`
 

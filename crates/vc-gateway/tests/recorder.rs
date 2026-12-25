@@ -38,12 +38,14 @@ const PROCESS_LOG: &str = r#"{ "entries": [
 
 /// A short descum: one second of purge, two of plasma.
 const QUICK: &str = r#"{ "for": "chamber.process", "title": "Quick descum",
-  "run": { "base_pressure": 5e-5, "settle": 2, "rf_mode": "forward" },
+  "run": { "base_pressure": 5e-5, "settle": 2, "rf_mode": "forward", "strike_time": 2 },
   "steps": [
     { "name": "Purge", "time": 1, "ar_flow": 50, "o2_flow": 5, "pressure": 10,
-      "rf_power": 10, "plasma": "off" },
+      "rf_power": 10, "plasma": "off",
+      "match_start": "auto", "strike_load": 50, "strike_tune": 50 },
     { "name": "Descum", "time": 2, "ar_flow": 5, "o2_flow": 50, "pressure": 10,
-      "rf_power": 500, "plasma": "on" } ] }"#;
+      "rf_power": 500, "plasma": "on",
+      "match_start": "auto", "strike_load": 50, "strike_tune": 50 } ] }"#;
 
 /// The demo chamber's file with a log on `process`, its period while
 /// Held `held_ms` if given, and on `pump_down`.

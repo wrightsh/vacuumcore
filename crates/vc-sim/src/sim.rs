@@ -2242,9 +2242,13 @@ mod tests {
         assert!((share - 0.03).abs() < 0.01, "{share}");
     }
 
-    /// The demo tool with a match on its generator, until it has one.
+    /// The demo tool with its match's two errors wired as well.
     fn matched_text() -> String {
-        format!("{}{}", vc_config::DEMO_BUS, include_str!("sim/match.toml"))
+        let tuning = "tuning = \"di_rf.match_tuning\"\n";
+        assert!(vc_config::DEMO_BUS.contains(tuning));
+        let errors = "mag_error = \"ai_e.ch1.value\"\nphase_error = \"ai_e.ch2.value\"\n";
+        let demo = vc_config::DEMO_BUS.replace(tuning, &format!("{tuning}{errors}"));
+        format!("{demo}\n[[slave]]\nposition = 15\ntype = \"EL3062\"\nname = \"ai_e\"\n")
     }
 
     fn matched_from(text: &str) -> Rig {
@@ -2284,10 +2288,10 @@ mod tests {
         let mut rig = matched();
         // Half its travel, at 3 s from end to end, to where it waits.
         run(&mut rig, &[], 1.0);
-        assert_eq!(rig.get("di_m.ch1"), 1, "the motors run");
+        assert_eq!(rig.get("di_rf.match_tuning"), 1, "the motors run");
         run(&mut rig, &[], 1.0);
         near(capacitors(&rig), (50.0, 50.0));
-        assert_eq!(rig.get("di_m.ch1"), 0);
+        assert_eq!(rig.get("di_rf.match_tuning"), 0);
         // 8 % and 11 % away: 3 % and 0.25 times 185.
         rig.sim.set_fault(no_auto(&rig)).unwrap();
         run(&mut rig, &RF, 1.0);
@@ -2300,8 +2304,8 @@ mod tests {
         // of the way at half power is 10 mV. The other is negative, which a
         // 0-10 V terminal reads as 0.
         let volts = |name: &str| f64::from(rig.get(name)) / 3276.7;
-        assert!((volts("ai_m.ch3.value") - 0.08).abs() < 0.002);
-        assert_eq!(rig.get("ai_m.ch4.value"), 0);
+        assert!((volts("ai_e.ch1.value") - 0.08).abs() < 0.002);
+        assert_eq!(rig.get("ai_e.ch2.value"), 0);
         rig.clear(HOLD, FaultKind::NoAuto);
         let took = seconds_until(&mut rig, &[], 5.0, |r| reflected(r) < 0.031);
         assert!((0.2..0.5).contains(&took), "{took} s for 11 %");
@@ -2309,7 +2313,7 @@ mod tests {
         near(capacitors(&rig), (42.0, 61.0));
         assert!((reflected(&rig) - 0.03).abs() < 0.001);
         assert_eq!(
-            (rig.get("ai_m.ch3.value"), rig.get("ai_m.ch4.value")),
+            (rig.get("ai_e.ch1.value"), rig.get("ai_e.ch2.value")),
             (0, 0)
         );
         // RF off: back to where it waits.
@@ -2387,7 +2391,7 @@ mod tests {
         run(&mut rig, &[], 3.0);
         near(capacitors(&rig), (42.0, 91.0));
         assert!((reflected(&rig) - 1.0).abs() < 0.001);
-        assert_eq!(rig.get("di_m.ch1"), 0);
+        assert_eq!(rig.get("di_rf.match_tuning"), 0);
         rig.clear("ai_m.tune", FaultKind::Stuck);
         run(&mut rig, &[], 3.0);
         near(capacitors(&rig), (42.0, 61.0));
@@ -2439,7 +2443,9 @@ mod tests {
     /// With no match in the bus file the generator does what it did.
     #[test]
     fn a_generator_with_no_match_reflects_its_own_share() {
-        let mut rig = demo();
+        let (before, rest) = vc_config::DEMO_BUS.split_once("[[sim.match]]").unwrap();
+        let (_, after) = rest.split_once("\n\n").unwrap();
+        let mut rig = matched_from(&format!("{before}{after}"));
         run(&mut rig, &RF, 2.0);
         assert!((reflected(&rig) - 0.03).abs() < 0.001);
         assert!(rig.sim.matches.is_empty());

@@ -15,7 +15,7 @@ fn bus() -> ResolvedBus {
 /// instrument for one.
 const PORT: &str = r#"
 [[slave]]
-position = 12
+position = 15
 type = "EL6021"
 name = "com"
 port = { protocol = "modbus-rtu", baud = 9600, frame = "8E1" }
@@ -26,7 +26,7 @@ address = 1
 type = "E5CC"
 param = { decimals = 1 }
 [[slave]]
-position = 13
+position = 16
 type = "EL2008"
 name = "do_k"
 "#;

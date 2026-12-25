@@ -2000,10 +2000,14 @@ mod tests {
         );
     }
 
-    /// The demo tool's bus file with a match on its generator (Goal 19).
+    /// The demo tool's bus file with its match's two errors wired as well
+    /// (Goal 19).
     fn matched() -> String {
-        let more = include_str!("../../vc-sim/src/sim/match.toml");
-        format!("{}{more}", crate::DEMO_BUS)
+        let tuning = "tuning = \"di_rf.match_tuning\"\n";
+        assert!(crate::DEMO_BUS.contains(tuning));
+        let errors = "mag_error = \"ai_e.ch1.value\"\nphase_error = \"ai_e.ch2.value\"\n";
+        let demo = crate::DEMO_BUS.replace(tuning, &format!("{tuning}{errors}"));
+        format!("{demo}\n[[slave]]\nposition = 15\ntype = \"EL3062\"\nname = \"ai_e\"\n")
     }
 
     #[test]
@@ -2018,8 +2022,8 @@ mod tests {
                 hold: id("relay_m.ch1"),
                 setpoints: Some([id("ao_m.load"), id("ao_m.tune")]),
                 positions: [id("ai_m.load"), id("ai_m.tune")],
-                tuning: Some(id("di_m.ch1")),
-                errors: [Some(id("ai_m.ch3.value")), Some(id("ai_m.ch4.value"))],
+                tuning: Some(id("di_rf.match_tuning")),
+                errors: [Some(id("ai_e.ch1.value")), Some(id("ai_e.ch2.value"))],
                 travel_ms: 3000,
                 matched: [42.0, 61.0],
                 rf_off: Some([50.0, 50.0]),
@@ -2030,8 +2034,8 @@ mod tests {
         for line in [
             "load_setpoint = \"ao_m.load\"\n",
             "tune_setpoint = \"ao_m.tune\"\n",
-            "tuning = \"di_m.ch1\"\n",
-            "mag_error = \"ai_m.ch3.value\"\n",
+            "tuning = \"di_rf.match_tuning\"\n",
+            "mag_error = \"ai_e.ch1.value\"\n",
             "rf_off = { load = 50.0, tune = 50.0 }\n",
         ] {
             assert!(text.contains(line), "{line}");
@@ -2055,8 +2059,8 @@ mod tests {
             ),
             (
                 "hold = \"relay_m.ch1\"",
-                "hold = \"di_m.ch2\"",
-                "`hold`: `di_m.ch2` must be a digital output",
+                "hold = \"di_rf.ch3\"",
+                "`hold`: `di_rf.ch3` must be a digital output",
             ),
             (
                 "load_setpoint = \"ao_m.load\"\n",
@@ -2065,8 +2069,8 @@ mod tests {
             ),
             (
                 "load_position = \"ai_m.load\"",
-                "load_position = \"ai_m.ch3.value\"",
-                "`load_position`: `ai_m.ch3.value` must be scaled in %",
+                "load_position = \"ai_e.ch1.value\"",
+                "`load_position`: `ai_e.ch1.value` must be scaled in %",
             ),
             (
                 "tune_position = \"ai_m.tune\"",
@@ -2074,7 +2078,7 @@ mod tests {
                 "`ai_m.load` already has a source",
             ),
             (
-                "tuning = \"di_m.ch1\"",
+                "tuning = \"di_rf.match_tuning\"",
                 "tuning = \"di_rf.ch1\"",
                 "`di_rf.ch1` already has a source",
             ),
@@ -2105,6 +2109,7 @@ mod tests {
             assert!(err.contains(problem), "{from} -> {to}: {err}");
         }
         let (_, one) = text.split_once("[[sim.match]]").unwrap();
+        let (one, _) = one.split_once("\n\n").unwrap();
         let two = format!("{text}\n[[sim.match]]{one}");
         let err = resolve("bus.toml", &two, &catalogue)
             .unwrap_err()

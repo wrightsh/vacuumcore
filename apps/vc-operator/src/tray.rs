@@ -101,12 +101,20 @@ pub fn show(
     // command that takes a value has its field first.
     let mut clicked = None;
     ui.horizontal_wrapped(|ui| {
+        // A match's two set positions have a line each.
+        let own_line =
+            |c: &DeviceCommand| matches!(c, DeviceCommand::SetLoad(_) | DeviceCommand::SetTune(_));
+        let mut after_own_line = false;
         for command in &info.commands {
             // Reset shows only when the device has something to reset;
             // whether this session may press it is `check`'s.
             if *command == DeviceCommand::Reset && status.refusal(*command).is_some() {
                 continue;
             }
+            if own_line(command) || after_own_line {
+                ui.end_row();
+            }
+            after_own_line = own_line(command);
             let mut reason = check(checked_as(*command));
             // The generator takes the mode it is in, with RF off, and does
             // nothing (D103); a person pressing it would expect a change.

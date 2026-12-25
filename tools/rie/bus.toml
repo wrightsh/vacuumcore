@@ -99,6 +99,10 @@ name = "apc_open"
 [slave.signal."ch7"]
 name = "apc_closed"
 
+# On while the RF match moves its capacitors (Goal 19).
+[slave.signal."ch8"]
+name = "match_tuning"
+
 # The hydrogen valve's output (ch1), the vent valve's (ch2), and the
 # foreline valve's (ch3), on a
 # terminal of their own at the end of the bus, so do.ch8 stays free for
@@ -142,6 +146,40 @@ scale = { raw = [0, 32767], eng = [0.0, 1000.0], unit = "mTorr" }
 
 [slave.signal."ch2.value"]
 name = "position"
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+
+# The RF match (Goal 19, D192): the relay that tells it to hold, its two
+# set positions, and where its capacitors are, 0-10 V for 0-100 % of
+# travel.
+[[slave]]
+position = 12
+type = "EL2624"
+name = "relay_m"
+
+[[slave]]
+position = 13
+type = "EL4002"
+name = "ao_m"
+
+[slave.signal."ch1.value"]
+name = "load"
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+
+[slave.signal."ch2.value"]
+name = "tune"
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+
+[[slave]]
+position = 14
+type = "EL3062"
+name = "ai_m"
+
+[slave.signal."ch1.value"]
+name = "load"
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+
+[slave.signal."ch2.value"]
+name = "tune"
 scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
 
 # Simulator only: the chamber and its foreline (D89), both starting at
@@ -280,7 +318,8 @@ accel_ms = 6000
 rundown_ms = 4000
 
 # Simulator only: the RF generator's forward power follows its setpoint in
-# about 0.2 s while RF is on (do.ch6), with 3 % reflected. AC is on, and
+# about 0.2 s while RF is on (do.ch6), with 3 % reflected once its match is
+# tuned, and more until then. AC is on, and
 # overtemp and at limit are off. Make it reflect with
 # --sim-force ai_rf.reflected=<raw>, or lose RF with --sim-force di_rf.ch1=0.
 [[sim.rf]]
@@ -291,6 +330,24 @@ reflected = "ai_rf.reflected"
 rf_status = "di_rf.ch1"
 reflected_pct = 3.0
 lag_ms = 50
+
+# Simulator only: the match on that generator (Goal 19). In auto with RF on
+# it moves to 42 % load and 61 % tune, 3 s for all of its travel, and with RF
+# off to 50 % each. Away from there more is reflected: 25 % at 10 % of travel.
+# Keep it from tuning with --sim-fault relay_m.ch1:no_auto, or move where it
+# has to be with --sim-fault ai_m.load:matched_pct=80.
+[[sim.match]]
+generator = "do.ch6"
+hold = "relay_m.ch1"
+load_setpoint = "ao_m.load"
+tune_setpoint = "ao_m.tune"
+load_position = "ai_m.load"
+tune_position = "ai_m.tune"
+tuning = "di_rf.match_tuning"
+travel_ms = 3000
+matched = { load = 42.0, tune = 61.0 }
+rf_off = { load = 50.0, tune = 50.0 }
+reflected_per_pct2 = 0.25
 
 [[sim.input]]
 signal = "di_rf.ch2"

@@ -162,19 +162,37 @@ impl Rig {
 
     /// `process` on the descum recipe, with its second step's time counting.
     fn in_process(&mut self) {
+        self.start_process("descum");
+        self.until(60, |r| r.counting(1));
+    }
+
+    fn start_process(&mut self, recipe: &str) {
         let (owner, id) = (self.chamber().1, self.behavior("process"));
         let from = Some(Tab::Behaviors);
         let started = self
             .gateway
-            .start_recipe(&service(), from, owner, id, "descum", &[]);
+            .start_recipe(&service(), from, owner, id, recipe, &[]);
         started.unwrap();
         self.cycles(2);
+    }
+
+    /// Whether the node of `process` titled `title` is running.
+    fn at(&self, title: &str) -> bool {
+        let id = self.behavior("process");
         let b = &self.gateway.description().owners[self.chamber().0].behaviors[usize::from(id.0)];
-        let wait = b.nodes.iter().position(|t| t == "Step time").unwrap();
-        self.until(60, |r| {
-            let s = r.status();
-            s.step == Some(1) && s.nodes[wait] == vc_bt::NodeStatus::Running
-        });
+        let node = b.nodes.iter().position(|t| t == title).unwrap();
+        self.status().nodes[node] == vc_bt::NodeStatus::Running
+    }
+
+    /// Whether the time of step `step` of `process` is counting.
+    fn counting(&self, step: u8) -> bool {
+        self.status().step == Some(step) && self.at("Step time")
+    }
+
+    /// Where the load and the tune capacitor truly are, in %.
+    fn capacitors(&self) -> (f64, f64) {
+        let at = |name| self.truth(PartKind::MatchCapacitor, name, "position");
+        (at("ai_m.load"), at("ai_m.tune"))
     }
 
     fn pumped(&mut self) {
@@ -228,6 +246,7 @@ impl Rig {
             DeviceStatus::Mfc(d) => of!(d),
             DeviceStatus::RfGenerator(d) => of!(d),
             DeviceStatus::ThrottleValve(d) => of!(d),
+            DeviceStatus::RfMatch(d) => of!(d),
             other => format!("{other:?}"),
         }
     }
@@ -245,7 +264,7 @@ impl Rig {
         );
         for d in [
             "v_rough", "v_gate", "v_fore", "v_vent", "v_ar", "v_o2", "tmp", "mfc_ar", "mfc_o2",
-            "rf", "apc",
+            "match", "rf", "apc",
         ] {
             out += &format!(" | {d} {}", self.device(d));
         }
@@ -371,6 +390,128 @@ fn finding_air_lost_in_the_process_is_not_seen_on_valves_without_switches() {
     assert!(r.open("do_h2.ch3") && r.open("do.ch4"));
     // The gate and the argon valve, which faulted, stay shut.
     assert!(!r.open("do.ch2") && !r.open("do.ch3"));
+}
+
+/// The oxide etch (Goal 19): its first step holds the match at 45 % and
+/// 58 %, RF comes on there, and after the strike time the match tunes with
+/// RF on. The next step finds RF on and leaves the match in auto.
+#[test]
+fn a_strike_brings_rf_on_with_the_match_held_and_lets_it_go() {
+    let mut r = demo("strike");
+    r.pumped();
+    r.start_process("oxide_etch");
+    r.until(60, |r| r.at("Strike time"));
+    assert_eq!(
+        (r.device("match"), r.device("rf")),
+        ("Holding".into(), "On".into())
+    );
+    let (load, tune) = r.capacitors();
+    assert!(
+        (load - 45.0).abs() < 2.1 && (tune - 58.0).abs() < 2.1,
+        "{load} {tune}"
+    );
+    let held = r.until(5, |r| r.device("match") == "Auto");
+    assert!((1.9..2.1).contains(&held), "{held} s");
+    // On from here to the end of the etch, in both steps.
+    r.until(5, |r| r.counting(0));
+    while r.status().step == Some(0) || !r.counting(1) {
+        assert_eq!(
+            (r.device("match"), r.device("rf")),
+            ("Auto".into(), "On".into())
+        );
+        r.cycles(1);
+        if r.device("rf") == "Ramping" {
+            r.until(2, |r| r.device("rf") == "On");
+        }
+    }
+    r.seconds(2.0);
+    let (load, tune) = r.capacitors();
+    assert!(
+        (load - 42.0).abs() < 0.1 && (tune - 61.0).abs() < 0.1,
+        "{load} {tune}"
+    );
+    r.until(90, |r| r.status().run == RunStatus::Succeeded);
+    assert_eq!(
+        (r.device("match"), r.device("rf")),
+        ("Auto".into(), "Off".into())
+    );
+}
+
+/// Aborted in the strike, the match is let go once RF is off.
+#[test]
+fn an_abort_in_the_strike_lets_the_match_go() {
+    let mut r = demo("strike-abort");
+    r.pumped();
+    r.start_process("oxide_etch");
+    r.until(60, |r| r.at("Strike time"));
+    let command = Command::Behavior {
+        owner: r.chamber().1,
+        behavior: r.behavior("process"),
+        action: BehaviorAction::Abort,
+        recipe: None,
+    };
+    r.send(command);
+    r.until(2, |r| r.device("match") == "Auto");
+    assert_eq!(r.device("rf"), "Off");
+    r.until(20, |r| r.status().run == RunStatus::Aborted);
+    assert_eq!(r.state(), Some("process_aborted"));
+}
+
+/// A capacitor that sticks on its way to the strike: the match faults, RF
+/// never comes on, and the step is held. Freed, Retry strikes again.
+#[test]
+fn a_match_that_does_not_arrive_holds_the_step_before_rf() {
+    let mut r = demo("strike-stuck");
+    r.pumped();
+    r.fault("ai_m.load:stuck");
+    r.start_process("oxide_etch");
+    while r.status().held.is_none_or(|h| !h.waiting) {
+        r.cycles(1);
+        assert_eq!(r.device("rf"), "Off", "{}", r.line());
+        assert_ne!(r.status().run, RunStatus::Failed, "{}", r.line());
+    }
+    assert_eq!(r.device("match"), "Fault MoveTimeout");
+    assert_eq!(r.status().run, RunStatus::Held);
+    r.task.backend_mut().clear_faults();
+    let command = Command::Behavior {
+        owner: r.chamber().1,
+        behavior: r.behavior("process"),
+        action: BehaviorAction::Retry,
+        recipe: None,
+    };
+    r.send(command);
+    r.until(30, |r| r.at("Strike time"));
+    assert_eq!(
+        (r.device("match"), r.device("rf")),
+        ("Holding".into(), "On".into())
+    );
+}
+
+/// A match that does not tune, set before the step or in it, or one that
+/// a plasma far from it leaves behind: the generator faults on reflected
+/// power, and the step is held (Goal 11).
+#[test]
+fn a_match_that_does_not_tune_holds_the_step() {
+    for early in [true, false] {
+        let mut r = demo(if early { "no-auto" } else { "no-auto-late" });
+        r.pumped();
+        if early {
+            r.fault("relay_m.ch1:no_auto");
+            r.start_process("descum");
+        } else {
+            r.in_process();
+            r.seconds(5.0);
+            assert_eq!(r.device("rf"), "On");
+            r.fault("relay_m.ch1:no_auto");
+            r.seconds(5.0);
+            assert_eq!(r.device("rf"), "On", "it is tuned, and stays there");
+            r.fault("ai_m.load:matched_pct=80");
+        }
+        r.until(60, |r| r.status().held.is_some_and(|h| h.waiting));
+        assert_eq!(r.device("rf"), "Fault ReflectedHigh", "early {early}");
+        assert_eq!(r.device("match"), "Auto");
+        assert_eq!(r.status().run, RunStatus::Held);
+    }
 }
 
 /// The bus lost in the process: the run is halted, every device is in
