@@ -1,6 +1,6 @@
 # Goal 18 — A simulated plant, and faults at run time
 
-Status: current; steps 18.1 to 18.8 done. Written 2026-12-24 from the
+Status: current; steps 18.1 to 18.9 done. Written 2026-12-24 from the
 user's description of the aim (below); accepted by the user the same day,
 row by row under "Settled" (D186 to D191).
 
@@ -19,11 +19,10 @@ was written Goal 17 reached step 17.14 (PR #157); what is left of it
   `crates/vc-sim/src/link.rs`, and `open_backend` gives its handle (step
   18.7). Faults by name and at a time are `crates/vc-sim/src/named.rs`, and
   the demo tool with faults `crates/vc-gateway/tests/demo_faults.rs` (step
-  18.8). Next is step 18.9, the documents.
+  18.8). All that is left is step 18.10, which waits for 0.17.0 (D186).
 - **Goal 17's steps 17.2a, 17.8, and 17.15 wait for the E5CC.** Step 17.8
   may change the simulated controller in `sim_port.rs`; that change is now
   made in `vc-sim`.
-- Step 18.10 waits for 0.17.0 (D186).
 - This is the first of four goals with one aim. The other three are
   sketches in `ROADMAP.md`: the simulator window, trials, and state
   definitions. Read them before changing the scope of this one, since
@@ -526,11 +525,14 @@ after_s = 40.0              # optional: from the first cycle
      the foreline valve is shut behind a turbo at full speed and nothing
      says so. Its output stays on, so with the air back it opens by itself,
      and so does the oxygen valve.
-- [ ] **18.9 Documents:** architecture (a section "The simulator");
+- [x] **18.9 Documents:** architecture (a section "The simulator");
   AGENTS.md (a section of the same name); the README's simulator
   flags; the roadmap. The add-device skill's simulator step: a new
   kind's model is written in the three layers, with its rows in the
   fault table and a test for each.
+  *Result, 2026-12-24:* written, with the comments of the demo's bus file
+  that this goal made wrong. Findings 2 and 3 of step 18.8 are in the
+  roadmap under "Not yet placed"; finding 1 is the state definitions goal's.
 - [ ] **18.10 On the target. The version.**
   *Check:* the acceptance criteria below.
 

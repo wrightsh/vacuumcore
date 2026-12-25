@@ -88,8 +88,8 @@ ring of their own, made after step 11.
   time it happened. Anything the task dropped, or the drain had no room
   for, is logged as a `lost` entry with the counts.
 - **I/O backend (Goal 1).** A trait with two implementations: `igh` (real
-  bus) and `sim` (in-memory, optional output-to-input loopback). The rest of
-  the program does not know which is in use.
+  bus) and `sim` (a simulated plant behind the terminals, in `vc-sim`; see
+  "The simulator"). The rest of the program does not know which is in use.
 
 ## The tool tree
 
@@ -617,6 +617,51 @@ device ── signals ── image ── Ports ── Port ──── Master 
 time. `vc-io`'s `Ports` ties it to the image, and `vc-config` reads both
 files. Another framing, Modbus ASCII for one, would be a second frame in
 `vc-serial`.
+
+## The simulator (Goal 18)
+
+`vc-sim` is a backend like the real bus's, with a model of a plant behind
+its terminals: chambers, valves, pumps, MFCs, an RF generator, serial
+instruments. The bus file's `[sim]` entries say what a tool has; `--sim-list`
+prints it, with every fault each part can have and what is left out. It
+knows the bus and nothing of devices (D186 to D191).
+
+```
+                     one cycle of `receive`
+faults at a time ─┐
+handle ── ring ───┴► actuation ──► physics ──► sensing ──► image
+  ▲                  valves,       pressures   every input
+  │                  pumps, MFCs
+  └─ triple buffer ◄── the plant as it is, and the faults in force
+```
+
+- **Three layers** (D187). Actuation moves what the outputs drive; physics
+  steps the chambers from where those things *are*; sensing writes the
+  inputs, and nothing else does. So a valve that sticks and a switch that
+  fails are different faults, and a wrong reading never changes the plant:
+  gas follows an MFC's real flow, not what it reads (D190). A serial port,
+  with its instruments and heater, takes its whole step in sensing.
+- **Faults are data** (D188). `FAULTS` in `fault.rs` has every fault with its
+  model, layer, unit, range, and one line of what it does. A fault is a
+  target, a kind, and at most one value, and is refused when the table does
+  not allow it, never clamped. Cleared, a model goes on by its healthy rule
+  from where it is. At most 32 are in force at once.
+- **How one is set.** `--sim-fault <target>:<fault>[=<value>][@<seconds>]`,
+  or `[[sim.fault]]` in the bus file, from the start or at a bus time; or
+  while it runs, through the handle. The older `--sim-force`, `--sim-gas`,
+  and `--sim-instrument` set entries of the same table.
+- **The link** (D191). `vc_sim::link` gives the simulator and a `SimHandle`:
+  commands go in on a wait-free ring, taken at the start of a cycle, and the
+  plant's true values come out each cycle. `open_backend` gives the handle to
+  the application with the `sim` backend and none with the real bus.
+  Nothing in control is given it, and nothing is drawn from it yet.
+- **Real time and repeatable.** It runs inside the cyclic task, so nothing in
+  a cycle allocates or waits. It has no clock: the same faults at the same
+  times give the same run, cycle for cycle. `sim_cost`, an example of
+  `vc-rt`, measures it; it is to stay under 10 µs a cycle on the demo tool.
+
+A run on it shows the logic against the model and not the hardware. What the
+demo tool does with seven faults is in `crates/vc-gateway/tests/demo_faults.rs`.
 
 ## Workspace
 

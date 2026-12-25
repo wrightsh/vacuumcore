@@ -256,14 +256,15 @@ behavior trees; devices run state machines.
   Plan: [docs/goals/goal-17-serial-instruments.md](docs/goals/goal-17-serial-instruments.md)
 
 - **Goal 18 — A simulated plant, and faults at run time.** Current; steps
-  18.1 to 18.8 done (D186 to D191).
+  18.1 to 18.9 done (D186 to D191).
   The simulator in a crate of its own, `vc-sim`, in three layers
   (actuation, physics, sensing), so that a valve that does not move and a
   switch that does not report are different faults. One table of faults as
   data; a fault set and cleared while the task runs, or at a given bus
   time; the plant's true values readable each cycle; `--sim-list` prints
   what is modelled. No run is judged, and nothing a device or a behavior
-  does changes: what a fault shows is listed as a finding.
+  does changes: what a fault shows is listed as a finding. Step 18.10, the
+  target run and the version, waits for 0.17.0.
   Plan: [docs/goals/goal-18-simulated-plant-and-faults.md](docs/goals/goal-18-simulated-plant-and-faults.md)
 
 ## Later (sketch, order negotiable)
@@ -418,6 +419,15 @@ and the trials each need only the simulated plant.
   is closed when the program starts, or after Reset, does; and whether
   the open end and the two-position device have one too. Until then a
   `wait` after the close gives a behavior the time, but not an interlock.
+- **Valves without switches when the air is lost.** A valve with no switches
+  is shown where it was told to be. On the demo tool with its air lost, the
+  foreline valve is shut behind a turbo at full speed and shown open, and so
+  is the oxygen valve; their outputs stay on, so both open by themselves
+  when the air is back (found on the simulator, Goal 18, 2026-12-24). To
+  settle first: whether a tool has an air pressure switch, which interlocks
+  can ask today as any input; whether the demo tool should have one; what
+  such a trip sends each valve; and whether one that was open may open again
+  by itself.
 - **An MFC purge.** A command that opens an MFC fully to pump out an
   empty gas line, for hours if need be (raised 2026-12-23, in the cold
   read of the MFC's document). Today a normal setpoint faults with
@@ -437,10 +447,15 @@ and the trials each need only the simulated plant.
   optional key for the lowest signal the gauge can really give, below which
   it is `invalid`. Today a gauge at 0 V reads as its lowest pressure, so a
   condition with only a `below` holds and does not trip; the demo tool's
-  `g_chamber` is `ok` there. Without the key a gauge does what it does
-  today. To settle first: what an unplugged gauge reads at the bench;
-  whether there is a highest signal too; and what to do for a linear gauge
-  whose 0 V is a real reading, which the key cannot help.
+  `g_chamber` is `ok` there. What that can cost, on the simulator (Goal 18,
+  2026-12-24): with `g_chamber` dead and a leak of 5 Torr·l/s the gate stays
+  open, the turbo runs at full speed into 9 Torr after a minute, and the
+  chamber says `high_vacuum`. The capacitance manometer sees it, and the
+  gate's interlock does not ask that one; asking it too is a change to the
+  demo's device file that needs no new key. Without the key a gauge does
+  what it does today. To settle first: what an unplugged gauge reads at the
+  bench; whether there is a highest signal too; and what to do for a linear
+  gauge whose 0 V is a real reading, which the key cannot help.
 - **A chiller.** An SMC HRZ over its serial line: its instrument file, a
   kind of its own that keeps running when VacuumCore stops (D178), and
   Modbus ASCII if it needs it. SMC's communication specification is needed
