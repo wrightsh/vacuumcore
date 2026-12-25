@@ -37,6 +37,10 @@ pub enum Model {
     Rf,
     /// An RF generator's reflected power, by that input.
     RfReflected,
+    /// An RF match, by its hold output.
+    Match,
+    /// One of its two capacitors, by that one's position input.
+    MatchCapacitor,
     /// A chamber with its foreline, by its log gauge's input.
     Chamber,
     /// A chamber's or a foreline's gauge, by its input.
@@ -70,6 +74,8 @@ pub enum FaultKind {
     DeliversPct,
     PassingSccm,
     ReflectedPct,
+    NoAuto,
+    MatchedPct,
     Dead,
     Frozen,
     OffsetV,
@@ -100,6 +106,8 @@ impl FaultKind {
             Self::DeliversPct => "delivers_pct",
             Self::PassingSccm => "passing_sccm",
             Self::ReflectedPct => "reflected_pct",
+            Self::NoAuto => "no_auto",
+            Self::MatchedPct => "matched_pct",
             Self::Dead => "dead",
             Self::Frozen => "frozen",
             Self::OffsetV => "offset_v",
@@ -187,8 +195,8 @@ const SCCM: FaultValue = number("sccm", 0.0, 100_000.0);
 const VOLTS: FaultValue = number("V", -10.0, 10.0);
 const NONE: FaultValue = FaultValue::None;
 
-/// Every fault of every model, as accepted by the user (step 18.4). A model
-/// has a fault once.
+/// Every fault of every model, as accepted by the user (step 18.4, and 19.2
+/// for a match). A model has a fault once.
 #[rustfmt::skip]
 pub const FAULTS: &[FaultRow] = {
     use FaultKind::*;
@@ -227,6 +235,18 @@ pub const FAULTS: &[FaultRow] = {
             "gives no power with RF on"),
         row(RfReflected, ReflectedPct, "Reflects", Physics, number("%", 0.0, 100.0),
             "the share of forward power that is reflected, in place of the bus file's"),
+        row(Match, NoAuto, "Does not tune", Actuation, NONE,
+            "left to tune by itself it does not move, and held it does"),
+        row(MatchCapacitor, Stuck, "Stuck", Actuation, NONE,
+            "stays where it is, whatever it is told"),
+        row(MatchCapacitor, MatchedPct, "Matched at", Physics, number("%", 0.0, 100.0),
+            "where it has to be for the least reflected power, as with another plasma"),
+        row(MatchCapacitor, Dead, "Reading dead", Sensing, NONE,
+            "its position reads 0 V; the capacitor is right"),
+        row(MatchCapacitor, Frozen, "Reading frozen", Sensing, NONE,
+            "its position reads what it did; the capacitor is right"),
+        row(MatchCapacitor, OffsetV, "Reading off", Sensing, VOLTS,
+            "its position reads that much off; the capacitor is right"),
         row(Chamber, Leak, "Leak", Physics, number("Torr·l/s", 0.0, 1000.0),
             "air that leaks in, in place of the bus file's"),
         row(Chamber, PumpOff, "Roughing pump off", Actuation, NONE,

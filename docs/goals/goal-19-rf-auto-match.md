@@ -1,6 +1,6 @@
 # Goal 19 — RF auto match
 
-Status: current; steps 19.1 to 19.4 done. Written 2026-12-24 from the user's
+Status: current; steps 19.1 to 19.5 done. Written 2026-12-24 from the user's
 description: an RF match with a load and a tune capacitor that tunes by
 itself, with analog and digital lines. The user accepted the hardware and
 the design the same day (D192 to D195; "Settled").
@@ -16,7 +16,10 @@ Written against the repository at 0.16.0 with Goal 18 done but for step
   not compile, nor pass CI, without its interlock lists, an icon, and its
   document, so 19.4 has those too. What is left of 19.6, 19.7, and 19.9 is
   said there.
-- The simulator has no model of a match yet, and the demo tool has none.
+- The simulator's model is `Match` in `crates/vc-sim/src/sim.rs`, from a
+  `[[sim.match]]` (step 19.5). The demo tool has no match yet: the tests put
+  `crates/vc-sim/src/sim/match.toml` behind its bus file. Step 19.8 gives the
+  demo one and takes that file away.
 - **No match is on the bench, and which one comes is open.** The design is
   for an interface that several makers share ("The hardware"), so nothing
   up to step 19.9 needs one.
@@ -264,11 +267,14 @@ Written in the three layers of `vc-sim`.
 ```toml
 [[sim.match]]
 generator = "do.ch6"          # the [[sim.rf]] it sits on, by its rf_on
-hold = "do_m.ch1"
-load_setpoint = "ao_m.load"   # both or neither
+hold = "relay_m.ch1"
+load_setpoint = "ao_m.load"   # both or neither; positions scaled in %
 tune_setpoint = "ao_m.tune"
 load_position = "ai_m.load"
 tune_position = "ai_m.tune"
+tuning = "di_m.ch1"           # these three may be left out
+mag_error = "ai_m.mag"
+phase_error = "ai_m.phase"
 travel_ms = 3000              # end to end
 matched = { load = 42.0, tune = 61.0 }
 rf_off = { load = 50.0, tune = 50.0 }   # left out: it stays where it is
@@ -276,14 +282,17 @@ reflected_per_pct2 = 0.25     # % reflected, per % away, squared
 ```
 
 - **Actuation:** each capacitor moves at its travel speed. Held, towards its
-  set position, or not at all without one. In auto with forward power,
-  towards the matched point; with none, to `rf_off`.
+  set position, or not at all without one. In auto with forward power of at
+  least 0.5 % of the generator's full power, towards the matched point; with
+  less, to `rf_off`.
 - **Physics:** the reflected share is the generator's `reflected_pct` plus
   the distance from the matched point, squared, times the factor, at most
   100 %. So a tuned match reflects what the demo reflects today. A generator
   with no `[[sim.match]]` does what it does today.
 - **Sensing:** the two positions; `tuning` while a capacitor moves; the two
-  errors, where wired, by the signed distance times forward power.
+  errors, where wired, by the signed distance times forward power: 2 V with
+  all of the travel away at full power. A 0 to 10 V terminal reads a negative
+  one as 0. A DC bias is not modelled.
 - `NOT_MODELLED` changes its line on reflected power.
 
 The fault rows, read and accepted by the user (step 19.2):
@@ -356,7 +365,12 @@ As the add-device skill lists for every kind. And for this kind:
   first icon, the tray, `tools/bench/match`, and the kind's document.
   Found: a capacitor that passes its set position for one cycle counts as
   arrived, as the RF generator's power does (assumption MATCH-A12).
-- [ ] **19.5 The simulator model and its faults.**
+- [x] **19.5 The simulator model and its faults.** Measured on the
+  development machine, the demo tool with the match behind it against
+  without, one simulated hour, five times: the simulator alone 0.88 µs a
+  cycle against 0.69, and the task with it, through `pump_down`, 6.2 µs
+  against 5.4, 1,600 times real time. With no `[[sim.match]]` no number of
+  the demo changes.
   *Check:* the user has read the fault rows before they are built; the
   simulator's tests; `--sim-list` shows the match; `sim_cost`.
 - [ ] **19.6 Interlocks, behaviors, recipes,** with `ready`. The lists are

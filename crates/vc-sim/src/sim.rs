@@ -242,6 +242,10 @@ struct Rf {
     reflected_share: f32,
     /// The share a fault has put in its place.
     reflected_fault: Option<f32>,
+    /// What its match adds to the share, being off the matched point.
+    mismatch: f32,
+    /// Full power, in the units of `value`.
+    full: f32,
     no_forward: bool,
     alpha: f32,
     value: f32,
@@ -250,7 +254,115 @@ struct Rf {
 impl Rf {
     /// The share of forward power that is reflected.
     fn share(&self) -> f32 {
-        self.reflected_fault.unwrap_or(self.reflected_share)
+        let healthy = (self.reflected_share + self.mismatch).min(1.0);
+        self.reflected_fault.unwrap_or(healthy)
+    }
+
+    /// Forward power as a share of full power.
+    fn power(&self) -> f32 {
+        self.value / self.full
+    }
+}
+
+/// The least power a match tunes at, as a share of the generator's full
+/// power: about 6 W of the demo's 1250.
+const TUNES_FROM: f32 = 0.005;
+/// What a match's error reads with its capacitor all of its travel away and
+/// the generator at full power, in volts.
+const ERROR_V: f64 = 2.0;
+
+/// One of a match's two capacitors, in % of travel.
+#[derive(Clone, Debug)]
+struct Capacitor {
+    /// The output it is set by, with its scale to %.
+    setpoint: Option<(usize, Option<Scale>)>,
+    /// The input it reads on, with its scale to %.
+    position: (usize, Option<Scale>),
+    /// The input of the error it is tuned by, with its electrical scale.
+    error: Option<(usize, Option<Scale>)>,
+    matched: Rule,
+    rf_off: Option<f64>,
+    at: f64,
+    stuck: bool,
+}
+
+/// An RF match that tunes by itself, as [`vc_config::SimMatch`].
+#[derive(Clone, Debug)]
+struct Match {
+    /// Index into `SimBackend::rf`.
+    generator: usize,
+    hold: usize,
+    tuning: Option<usize>,
+    /// Load, then tune.
+    capacitors: [Capacitor; 2],
+    /// % a cycle.
+    step: f64,
+    /// The share of forward power reflected, per % away, squared.
+    per_pct2: f64,
+    no_auto: bool,
+    /// A capacitor moved in this cycle.
+    moving: bool,
+}
+
+impl Match {
+    /// One cycle: held, to the set positions, and with none nowhere; let
+    /// go, to the matched point while there is `rf`, and else to where it
+    /// waits.
+    fn step(&mut self, on_bus: &[i32], rf: bool) {
+        let held = on_bus[self.hold] != 0;
+        self.moving = false;
+        for c in &mut self.capacitors {
+            let target = if held {
+                c.setpoint.as_ref().map(|(signal, scale)| {
+                    let raw = on_bus[*signal];
+                    let set = scale.as_ref().map_or(raw as f32, |s| s.to_eng(raw));
+                    f64::from(set).clamp(0.0, 100.0)
+                })
+            } else if self.no_auto {
+                None
+            } else if rf {
+                Some(c.matched.get())
+            } else {
+                c.rf_off
+            };
+            let Some(target) = target.filter(|_| !c.stuck) else {
+                continue;
+            };
+            let delta = (target - c.at).clamp(-self.step, self.step);
+            c.at += delta;
+            // Less than a motor would turn for.
+            self.moving |= delta.abs() > 1e-6;
+        }
+    }
+
+    /// The share of forward power that is reflected for being off the
+    /// matched point.
+    fn mismatch(&self) -> f32 {
+        let off = |c: &Capacitor| (c.at - c.matched.get()).powi(2);
+        let sum: f64 = self.capacitors.iter().map(off).sum();
+        (sum * self.per_pct2) as f32
+    }
+
+    /// Write its inputs, with the generator at `power` of full.
+    fn write(&self, inputs: &mut [i32], range: &[(i32, i32)], power: f32) {
+        let mut put = |(signal, scale): &(usize, Option<Scale>), value: f64| {
+            let raw = match scale {
+                Some(s) => s.to_raw(value as f32),
+                None => value.round() as i32,
+            };
+            let (lo, hi) = range[*signal];
+            inputs[*signal] = raw.clamp(lo, hi);
+        };
+        for c in &self.capacitors {
+            put(&c.position, c.at);
+            if let Some(error) = &c.error {
+                let off = (c.at - c.matched.get()) / 100.0;
+                put(error, off * f64::from(power) * ERROR_V);
+            }
+        }
+        if let Some(tuning) = self.tuning {
+            inputs[tuning] = i32::from(self.moving);
+        }
     }
 }
 
@@ -529,6 +641,7 @@ pub struct SimBackend {
     actuators: Box<[Actuator]>,
     pumps: Box<[Pump]>,
     rf: Box<[Rf]>,
+    matches: Box<[Match]>,
     chambers: Box<[Chamber]>,
     ports: Box<[SimPort]>,
     slaves: u16,
@@ -680,6 +793,33 @@ impl SimBackend {
                 }
             })
             .collect();
+        let matches: Box<[Match]> = bus
+            .sim_matches
+            .iter()
+            .filter(|_| loopback)
+            .map(|m| {
+                let in_pct = |s: usize| (s, bus.signals[s].scale.clone());
+                let capacitor = |n: usize| Capacitor {
+                    setpoint: m.setpoints.map(|both| in_pct(both[n])),
+                    position: in_pct(m.positions[n]),
+                    error: m.errors[n].map(|s| (s, electrical(s).cloned())),
+                    matched: Rule::new(f64::from(m.matched[n])),
+                    rf_off: m.rf_off.map(|both| f64::from(both[n])),
+                    at: 0.0,
+                    stuck: false,
+                };
+                Match {
+                    generator: m.generator,
+                    hold: m.hold,
+                    tuning: m.tuning,
+                    capacitors: [capacitor(0), capacitor(1)],
+                    step: 100.0 * f64::from(bus.cycle_ms.max(1)) / f64::from(m.travel_ms.max(1)),
+                    per_pct2: f64::from(m.reflected_per_pct2) / 100.0,
+                    no_auto: false,
+                    moving: false,
+                }
+            })
+            .collect();
         let mut contactor = |output| {
             let n = actuator_of(&mut actuators, output);
             actuators[n].contactor = true;
@@ -695,6 +835,11 @@ impl SimBackend {
             .iter()
             .flat_map(Chamber::gauges)
             .chain(links.iter().map(|l| l.to))
+            .chain(
+                matches
+                    .iter()
+                    .flat_map(|m| m.capacitors.iter().map(|c| c.position.0)),
+            )
             .map(|input| Sensor {
                 input,
                 scale: electrical(input).cloned(),
@@ -751,6 +896,10 @@ impl SimBackend {
                         _ => None,
                     };
                     let cycle = bus.cycle_ms.max(1) as f32;
+                    let full = electrical(g.setpoint).map_or_else(
+                        || bus.signals[g.setpoint].raw_type.range().1 as f32,
+                        |s| s.eng_range().1,
+                    );
                     Rf {
                         rf_on: g.rf_on,
                         setpoint: g.setpoint,
@@ -760,12 +909,15 @@ impl SimBackend {
                         scales,
                         reflected_share: g.reflected_pct / 100.0,
                         reflected_fault: None,
+                        mismatch: 0.0,
+                        full: full.max(f32::MIN_POSITIVE),
                         no_forward: false,
                         alpha: cycle / (cycle + g.lag_ms as f32),
                         value: 0.0,
                     }
                 })
                 .collect(),
+            matches,
             chambers,
             links,
             actuators: actuators.into(),
@@ -854,6 +1006,11 @@ impl SimBackend {
             Model::GasLine => lines.any(|g| g.flow == s),
             Model::Rf => self.rf.iter().any(|g| g.forward == s),
             Model::RfReflected => self.rf.iter().any(|g| g.reflected == Some(s)),
+            Model::Match => self.matches.iter().any(|m| m.hold == s),
+            Model::MatchCapacitor => {
+                let mut all = self.matches.iter().flat_map(|m| m.capacitors.iter());
+                all.any(|c| c.position.0 == s)
+            }
             Model::Chamber => chambers.any(|c| c.gauge.input == s),
             Model::Gauge => chambers.any(|c| c.gauges().any(|g| g == s)),
             Model::Link => self.links.iter().any(|l| l.to == s) && !lines.any(|g| g.flow == s),
@@ -1022,6 +1179,7 @@ impl SimBackend {
                         t.stuck = on;
                     }
                 }
+                self.capacitors_at(s).for_each(|c| c.stuck = on);
                 self.put_mfc(s, |mfc, _| mfc.stuck = on);
             }
             FaultKind::Slow => actuators.for_each(|a| a.slow = to),
@@ -1064,6 +1222,13 @@ impl SimBackend {
                 let rf = self.rf.iter_mut().filter(|g| g.reflected == Some(s));
                 rf.for_each(|g| g.reflected_fault = to.map(|pct| pct as f32 / 100.0));
             }
+            FaultKind::NoAuto => {
+                let matches = self.matches.iter_mut().filter(|m| m.hold == s);
+                matches.for_each(|m| m.no_auto = on);
+            }
+            FaultKind::MatchedPct => {
+                self.capacitors_at(s).for_each(|c| c.matched.fault = to);
+            }
             FaultKind::Leak | FaultKind::PumpOff => {
                 for c in self.chambers.iter_mut().filter(|c| c.gauge.input == s) {
                     if kind == FaultKind::Leak {
@@ -1090,6 +1255,15 @@ impl SimBackend {
             | FaultKind::Lost
             | FaultKind::AirLost => {}
         }
+    }
+
+    /// The match's capacitor that reads on `position`.
+    fn capacitors_at(&mut self, position: usize) -> impl Iterator<Item = &mut Capacitor> {
+        let all = self
+            .matches
+            .iter_mut()
+            .flat_map(|m| m.capacitors.iter_mut());
+        all.filter(move |c| c.position.0 == position)
     }
 
     /// Change the faults of the MFC of flow input `flow`, given the flow's
@@ -1156,6 +1330,11 @@ impl SimBackend {
             };
             g.value += g.alpha * (target - g.value);
         }
+        // Its match tunes while there is power to tune by.
+        for m in &mut self.matches {
+            let rf = self.rf[m.generator].power() >= TUNES_FROM;
+            m.step(&self.on_bus, rf);
+        }
         for c in &mut self.chambers {
             // The throttle moves on last cycle's pressure.
             if let Some(t) = &mut c.throttle {
@@ -1173,9 +1352,13 @@ impl SimBackend {
         }
     }
 
-    /// The second layer: one implicit step of both pressures of each
+    /// The second layer: how much each match lets through, from where its
+    /// capacitors are; and one implicit step of both pressures of each
     /// chamber, from where its valves and its pump are.
     fn step_physics(&mut self) {
+        for m in &self.matches {
+            self.rf[m.generator].mismatch = m.mismatch();
+        }
         for c in &mut self.chambers {
             let open = |valve: usize| self.actuators[valve].open();
             let vent = c.vent.1 * open(c.vent.0);
@@ -1254,6 +1437,10 @@ impl SimBackend {
             if let Some(input) = g.rf_status {
                 self.inputs[input] = i32::from(self.on_bus[g.rf_on] != 0);
             }
+        }
+        for m in &self.matches {
+            let power = self.rf[m.generator].power();
+            m.write(&mut self.inputs, range, power);
         }
         for c in &self.chambers {
             let fore = c.fore_gauge.as_ref().map(|g| (g, c.fore_pressure));
@@ -2055,6 +2242,209 @@ mod tests {
         assert!((share - 0.03).abs() < 0.01, "{share}");
     }
 
+    /// The demo tool with a match on its generator, until it has one.
+    fn matched_text() -> String {
+        format!("{}{}", vc_config::DEMO_BUS, include_str!("sim/match.toml"))
+    }
+
+    fn matched_from(text: &str) -> Rig {
+        let bus = resolve("bus.toml", text, &Catalogue::builtin().unwrap()).unwrap();
+        Rig::new(bus, true)
+    }
+
+    fn matched() -> Rig {
+        matched_from(&matched_text())
+    }
+
+    /// Half of full power: 625 W on the demo.
+    const RF: [(&str, i32); 2] = [("ao_rf.setpoint", 16384), ("do.ch6", 1)];
+    const HOLD: &str = "relay_m.ch1";
+
+    /// The share of forward power that reads as reflected.
+    fn reflected(rig: &Rig) -> f64 {
+        f64::from(rig.get("ai_rf.reflected")) / f64::from(rig.get("ai_rf.forward"))
+    }
+
+    /// Where the load and the tune capacitor read to be, in %.
+    fn capacitors(rig: &Rig) -> (f64, f64) {
+        let pct = |name: &str| f64::from(rig.get(name)) / 327.67;
+        (pct("ai_m.load"), pct("ai_m.tune"))
+    }
+
+    #[track_caller]
+    fn near(a: (f64, f64), b: (f64, f64)) {
+        let close = (a.0 - b.0).abs() < 0.1 && (a.1 - b.1).abs() < 0.1;
+        assert!(close, "{a:?} is not {b:?}");
+    }
+
+    /// Reflected power falls as the match tunes, to what the generator
+    /// reflects with no match in the model (Goal 19).
+    #[test]
+    fn a_match_let_go_tunes_while_there_is_rf() {
+        let mut rig = matched();
+        // Half its travel, at 3 s from end to end, to where it waits.
+        run(&mut rig, &[], 1.0);
+        assert_eq!(rig.get("di_m.ch1"), 1, "the motors run");
+        run(&mut rig, &[], 1.0);
+        near(capacitors(&rig), (50.0, 50.0));
+        assert_eq!(rig.get("di_m.ch1"), 0);
+        // 8 % and 11 % away: 3 % and 0.25 times 185.
+        rig.sim.set_fault(no_auto(&rig)).unwrap();
+        run(&mut rig, &RF, 1.0);
+        assert!(
+            (reflected(&rig) - 0.4925).abs() < 0.005,
+            "{}",
+            reflected(&rig)
+        );
+        // Its errors: 2 V for all of its travel at full power, so a hundredth
+        // of the way at half power is 10 mV. The other is negative, which a
+        // 0-10 V terminal reads as 0.
+        let volts = |name: &str| f64::from(rig.get(name)) / 3276.7;
+        assert!((volts("ai_m.ch3.value") - 0.08).abs() < 0.002);
+        assert_eq!(rig.get("ai_m.ch4.value"), 0);
+        rig.clear(HOLD, FaultKind::NoAuto);
+        let took = seconds_until(&mut rig, &[], 5.0, |r| reflected(r) < 0.031);
+        assert!((0.2..0.5).contains(&took), "{took} s for 11 %");
+        run(&mut rig, &[], 1.0);
+        near(capacitors(&rig), (42.0, 61.0));
+        assert!((reflected(&rig) - 0.03).abs() < 0.001);
+        assert_eq!(
+            (rig.get("ai_m.ch3.value"), rig.get("ai_m.ch4.value")),
+            (0, 0)
+        );
+        // RF off: back to where it waits.
+        run(&mut rig, &[("do.ch6", 0)], 3.0);
+        near(capacitors(&rig), (50.0, 50.0));
+    }
+
+    fn no_auto(rig: &Rig) -> Fault {
+        Fault::on(rig.id(HOLD), FaultKind::NoAuto, None)
+    }
+
+    #[test]
+    fn a_match_does_not_tune_at_a_power_too_small() {
+        // 0.4 % of full power, then 0.6 %.
+        let mut rig = matched();
+        run(&mut rig, &[], 2.0);
+        run(&mut rig, &[("ao_rf.setpoint", 131), ("do.ch6", 1)], 3.0);
+        near(capacitors(&rig), (50.0, 50.0));
+        run(&mut rig, &[("ao_rf.setpoint", 197)], 3.0);
+        near(capacitors(&rig), (42.0, 61.0));
+        // With nowhere to wait, it stays where it tuned to.
+        let text = matched_text().replace("rf_off = { load = 50.0, tune = 50.0 }\n", "");
+        let mut rig = matched_from(&text);
+        run(&mut rig, &[], 2.0);
+        near(capacitors(&rig), (0.0, 0.0));
+        run(&mut rig, &RF, 4.0);
+        run(&mut rig, &[("do.ch6", 0)], 4.0);
+        near(capacitors(&rig), (42.0, 61.0));
+    }
+
+    #[test]
+    fn a_held_match_goes_to_its_set_positions_and_reflects_for_it() {
+        let mut rig = matched();
+        let held = [(HOLD, 1), ("ao_m.load", 9830), ("ao_m.tune", 19987)];
+        run(&mut rig, &[&held[..], &RF].concat(), 4.0);
+        // 12 % away with one: 3 % and 0.25 times 144.
+        near(capacitors(&rig), (30.0, 61.0));
+        assert!(
+            (reflected(&rig) - 0.39).abs() < 0.005,
+            "{}",
+            reflected(&rig)
+        );
+        // All of it, and no more, far away.
+        run(&mut rig, &[("ao_m.load", 32767)], 4.0);
+        assert!((reflected(&rig) - 1.0).abs() < 0.001, "{}", reflected(&rig));
+        // Let go, it tunes, whatever its set positions still say.
+        run(&mut rig, &[(HOLD, 0)], 4.0);
+        assert!((reflected(&rig) - 0.03).abs() < 0.001);
+        // One without set positions stays where it is.
+        let wires = "load_setpoint = \"ao_m.load\"\ntune_setpoint = \"ao_m.tune\"\n";
+        let text = matched_text();
+        assert!(text.contains(wires));
+        let mut rig = matched_from(&text.replace(wires, ""));
+        run(&mut rig, &[], 2.0);
+        run(&mut rig, &[&held[..], &RF].concat(), 4.0);
+        near(capacitors(&rig), (50.0, 50.0));
+    }
+
+    /// Each fault of a match: what the plant does, what reads, and what is
+    /// left once it is cleared.
+    #[test]
+    fn a_match_that_sticks_or_does_not_tune_or_whose_plasma_changes() {
+        let mut rig = matched();
+        run(&mut rig, &RF, 4.0);
+        // Another plasma: it follows, and reflects on the way there.
+        rig.fault("ai_m.tune", FaultKind::MatchedPct, Some(91.0));
+        run(&mut rig, &[], 0.1);
+        assert!(reflected(&rig) > 0.5, "{}", reflected(&rig));
+        run(&mut rig, &[], 2.0);
+        near(capacitors(&rig), (42.0, 91.0));
+        assert!((reflected(&rig) - 0.03).abs() < 0.001);
+        // Stuck there, the old plasma back: 30 % away is all of it.
+        rig.fault("ai_m.tune", FaultKind::Stuck, None);
+        rig.clear("ai_m.tune", FaultKind::MatchedPct);
+        run(&mut rig, &[], 3.0);
+        near(capacitors(&rig), (42.0, 91.0));
+        assert!((reflected(&rig) - 1.0).abs() < 0.001);
+        assert_eq!(rig.get("di_m.ch1"), 0);
+        rig.clear("ai_m.tune", FaultKind::Stuck);
+        run(&mut rig, &[], 3.0);
+        near(capacitors(&rig), (42.0, 61.0));
+        // It does not tune, and still goes where it is held.
+        rig.sim.set_fault(no_auto(&rig)).unwrap();
+        run(&mut rig, &[("do.ch6", 0)], 3.0);
+        near(capacitors(&rig), (42.0, 61.0));
+        let held = [(HOLD, 1), ("ao_m.load", 16384), ("ao_m.tune", 16384)];
+        run(&mut rig, &held, 3.0);
+        near(capacitors(&rig), (50.0, 50.0));
+        run(&mut rig, &[&[(HOLD, 0)][..], &RF].concat(), 3.0);
+        assert!(reflected(&rig) > 0.4, "{}", reflected(&rig));
+        // The generator's own share stands above what its match does.
+        rig.fault("ai_rf.reflected", FaultKind::ReflectedPct, Some(10.0));
+        run(&mut rig, &[], 0.1);
+        assert!((reflected(&rig) - 0.1).abs() < 0.001);
+    }
+
+    /// A reading that is wrong leaves the capacitor, and what is reflected,
+    /// as they are.
+    #[test]
+    fn a_position_that_reads_wrong_does_not_move_the_capacitor() {
+        let mut rig = matched();
+        run(&mut rig, &RF, 4.0);
+        let is = |rig: &Rig| truth(rig, PartKind::MatchCapacitor, "ai_m.load", "position");
+        for (kind, value, reads) in [
+            (FaultKind::Dead, None, 0.0),
+            (FaultKind::OffsetV, Some(1.0), 52.0),
+        ] {
+            rig.fault("ai_m.load", kind, value);
+            run(&mut rig, &[], 0.1);
+            near(capacitors(&rig), (reads, 61.0));
+            assert!((is(&rig) - 42.0).abs() < 0.01);
+            assert!((reflected(&rig) - 0.03).abs() < 0.001);
+            rig.clear("ai_m.load", kind);
+            run(&mut rig, &[], 0.1);
+        }
+        rig.fault("ai_m.load", FaultKind::Frozen, None);
+        run(&mut rig, &[("do.ch6", 0)], 3.0);
+        near(capacitors(&rig), (42.0, 50.0));
+        assert!((is(&rig) - 50.0).abs() < 0.01);
+        rig.clear("ai_m.load", FaultKind::Frozen);
+        run(&mut rig, &[], 0.1);
+        near(capacitors(&rig), (50.0, 50.0));
+        let adds = truth(&rig, PartKind::Match, HOLD, "adds to reflected");
+        assert!((adds - 46.25).abs() < 0.1, "{adds}");
+    }
+
+    /// With no match in the bus file the generator does what it did.
+    #[test]
+    fn a_generator_with_no_match_reflects_its_own_share() {
+        let mut rig = demo();
+        run(&mut rig, &RF, 2.0);
+        assert!((reflected(&rig) - 0.03).abs() < 0.001);
+        assert!(rig.sim.matches.is_empty());
+    }
+
     /// The bench heater's contactor, on `do.ch6`, sticks like a valve: that
     /// is a weld when it is on. The controller is told to run and to heat.
     #[test]
@@ -2341,7 +2731,7 @@ mod tests {
         let catalogue = Catalogue::builtin().unwrap();
         let heater = include_str!("../../../tools/bench/heater/bus.toml");
         let mut left: Vec<&FaultRow> = FAULTS.iter().collect();
-        for text in [vc_config::DEMO_BUS, BENCH_CONFIG, heater] {
+        for text in [&matched_text(), BENCH_CONFIG, heater] {
             let bus = resolve("bus.toml", text, &catalogue).unwrap();
             let sim = SimBackend::new(&bus, true);
             let plant = sim.describe(&bus);
@@ -2442,7 +2832,8 @@ mod tests {
     fn every_row_of_the_table_has_a_target() {
         let catalogue = Catalogue::builtin().unwrap();
         let heater = include_str!("../../../tools/bench/heater/bus.toml");
-        let buses = [vc_config::DEMO_BUS, BENCH_CONFIG, heater];
+        let demo = matched_text();
+        let buses = [&demo, BENCH_CONFIG, heater];
         let mut seen = vec![false; FAULTS.len()];
         for text in buses {
             let bus = resolve("bus.toml", text, &catalogue).unwrap();

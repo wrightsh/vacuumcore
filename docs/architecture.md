@@ -621,8 +621,8 @@ files. Another framing, Modbus ASCII for one, would be a second frame in
 ## The simulator (Goal 18)
 
 `vc-sim` is a backend like the real bus's, with a model of a plant behind
-its terminals: chambers, valves, pumps, MFCs, an RF generator, serial
-instruments. The bus file's `[sim]` entries say what a tool has; `--sim-list`
+its terminals: chambers, valves, pumps, MFCs, an RF generator and its match,
+serial instruments. The bus file's `[sim]` entries say what a tool has; `--sim-list`
 prints it, with every fault each part can have and what is left out. It
 knows the bus and nothing of devices (D186 to D191).
 
@@ -639,7 +639,8 @@ handle ── ring ───┴► actuation ──► physics ──► sensing
   steps the chambers from where those things *are*; sensing writes the
   inputs, and nothing else does. So a valve that sticks and a switch that
   fails are different faults, and a wrong reading never changes the plant:
-  gas follows an MFC's real flow, not what it reads (D190). A serial port,
+  gas follows an MFC's real flow, not what it reads (D190), and reflected
+  power where a match's capacitors are (Goal 19). A serial port,
   with its instruments and heater, takes its whole step in sensing.
 - **Faults are data** (D188). `FAULTS` in `fault.rs` has every fault with its
   model, layer, unit, range, and one line of what it does. A fault is a
