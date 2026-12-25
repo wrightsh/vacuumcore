@@ -256,7 +256,7 @@ behavior trees; devices run state machines.
   Plan: [docs/goals/goal-17-serial-instruments.md](docs/goals/goal-17-serial-instruments.md)
 
 - **Goal 18 — A simulated plant, and faults at run time.** Current; steps
-  18.1 to 18.7 done (D186 to D191).
+  18.1 to 18.8 done (D186 to D191).
   The simulator in a crate of its own, `vc-sim`, in three layers
   (actuation, physics, sensing), so that a valve that does not move and a
   switch that does not report are different faults. One table of faults as

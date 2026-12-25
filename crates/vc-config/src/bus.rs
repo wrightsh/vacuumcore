@@ -284,6 +284,55 @@ pub struct SimHeater {
     pub time_constant_s: f32,
 }
 
+/// Simulator only: a fault to set, by name (Goal 18, D188). What the names
+/// are is the simulator's to say, when it is the backend.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimFault {
+    pub target: String,
+    pub fault: String,
+    pub value: Option<f64>,
+    /// Seconds of bus time from the first cycle.
+    pub after_s: f64,
+}
+
+impl SimFault {
+    /// `<target>:<fault>[=<value>][@<seconds>]`, as `--sim-fault` takes it.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let form = || format!("`{text}` is not <target>:<fault>[=<value>][@<seconds>]");
+        let number = |what: &str, text: &str| {
+            text.parse::<f64>()
+                .map_err(|_| format!("{what} `{text}` is not a number"))
+        };
+        let (rest, after_s) = match text.split_once('@') {
+            Some((rest, after)) => (rest, number("the time", after)?),
+            None => (text, 0.0),
+        };
+        let (rest, value) = match rest.split_once('=') {
+            Some((rest, value)) => (rest, Some(number("the value", value)?)),
+            None => (rest, None),
+        };
+        let (target, fault) = rest.split_once(':').ok_or_else(form)?;
+        if target.is_empty() || fault.is_empty() {
+            return Err(form());
+        }
+        let fault = Self {
+            target: target.to_owned(),
+            fault: fault.to_owned(),
+            value,
+            after_s,
+        };
+        fault.check_time().map(|()| fault)
+    }
+
+    fn check_time(&self) -> Result<(), String> {
+        if self.after_s.is_finite() && self.after_s >= 0.0 {
+            Ok(())
+        } else {
+            Err(format!("the time {} s must be 0 or more", self.after_s))
+        }
+    }
+}
+
 /// A bus file checked against a catalogue.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedBus {
@@ -304,6 +353,8 @@ pub struct ResolvedBus {
     pub sim_chambers: Vec<SimChamber>,
     pub sim_inputs: Vec<SimInput>,
     pub sim_heaters: Vec<SimHeater>,
+    /// In file order.
+    pub sim_faults: Vec<SimFault>,
 }
 
 impl ResolvedBus {
@@ -416,6 +467,18 @@ struct RawSim {
     input: Vec<RawSimInput>,
     #[serde(default)]
     heater: Vec<RawHeater>,
+    #[serde(default)]
+    fault: Vec<RawSimFault>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSimFault {
+    target: String,
+    fault: String,
+    value: Option<f64>,
+    #[serde(default)]
+    after_s: f64,
 }
 
 #[derive(Deserialize)]
@@ -615,6 +678,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         sim_chambers: Vec::new(),
         sim_inputs: Vec::new(),
         sim_heaters: Vec::new(),
+        sim_faults: Vec::new(),
     };
 
     for (n, s) in raw.slave.into_iter().enumerate() {
@@ -963,6 +1027,18 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
     for h in raw.sim.heater {
         let heater = resolve_heater(&bus, h)?;
         bus.sim_heaters.push(heater);
+    }
+
+    for f in raw.sim.fault {
+        let fault = SimFault {
+            target: f.target,
+            fault: f.fault,
+            value: f.value,
+            after_s: f.after_s,
+        };
+        let at = format!("sim fault `{}` on `{}`", fault.fault, fault.target);
+        fault.check_time().map_err(|why| format!("{at}: {why}"))?;
+        bus.sim_faults.push(fault);
     }
 
     // What the port and its instruments fill in, no model may.
@@ -1685,6 +1761,36 @@ mod tests {
             problem(&format!("{TC}speed = 1\n")),
             "slave `tc` (position 0): `speed` is not a parameter of EL3314"
         );
+    }
+
+    #[test]
+    fn sim_faults_from_a_file_and_from_text_are_the_same() {
+        let text = format!(
+            "{}\n[[sim.fault]]\ntarget = \"ai.ch1.value\"\nfault = \"leak\"\nvalue = 5\n\
+             after_s = 40.0\n\n[[sim.fault]]\ntarget = \"bus\"\nfault = \"lost\"\n",
+            crate::DEMO_BUS
+        );
+        let bus = resolve("bus.toml", &text, &catalogue()).unwrap();
+        let parsed = ["ai.ch1.value:leak=5@40", "bus:lost"].map(|t| SimFault::parse(t).unwrap());
+        assert_eq!(bus.sim_faults, parsed);
+        let wrong = text.replace("after_s = 40.0", "after_s = -1.0");
+        let err = resolve("bus.toml", &wrong, &catalogue()).unwrap_err();
+        assert!(
+            err.to_string().contains("the time -1 s must be 0 or more"),
+            "{err}"
+        );
+        for (text, why) in [
+            ("leak", "is not <target>:<fault>"),
+            (":leak", "is not <target>:<fault>"),
+            ("a:", "is not <target>:<fault>"),
+            ("a:leak=x", "the value `x` is not a number"),
+            ("a:leak=1@", "the time `` is not a number"),
+            ("a:leak=1@-3", "must be 0 or more"),
+            ("a:leak=1@nan", "must be 0 or more"),
+        ] {
+            let err = SimFault::parse(text).unwrap_err();
+            assert!(err.contains(why), "{text}: {err}");
+        }
     }
 
     #[test]

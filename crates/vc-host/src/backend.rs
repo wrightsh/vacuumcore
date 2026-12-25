@@ -20,6 +20,16 @@ pub fn open_backend(args: &CommonArgs, bus: &ResolvedBus, catalogue: &Catalogue)
     match args.backend {
         Backend::Sim => {
             let (handle, mut sim) = vc_sim::link(bus, args.loopback);
+            // The bus file's, but not without what it models; then the
+            // command line's, which can give one of them another value.
+            let mut faults = if args.loopback {
+                bus.sim_faults.clone()
+            } else {
+                vec![]
+            };
+            faults.extend(args.sim_fault.iter().cloned());
+            sim.set_named(bus, &faults)
+                .context("--sim-fault, or [[sim.fault]] in the bus file")?;
             for (name, raw) in &args.sim_force {
                 let signal = bus
                     .signal(name)
@@ -121,13 +131,15 @@ mod tests {
         // handle's snapshot.
         let mut sim = opened.sim.unwrap();
         let faults = sim.plant().faults.iter().flatten();
-        assert!(faults.clone().all(|f| f.since == 0));
-        assert_eq!(
-            faults.count(),
-            usize::from(!args.sim_force.is_empty())
-                + args.sim_gas.len()
-                + usize::from(!args.sim_instrument.is_empty())
-        );
+        if args.sim_fault.is_empty() && bus.sim_faults.is_empty() {
+            assert!(faults.clone().all(|f| f.since == 0));
+            assert_eq!(
+                faults.count(),
+                usize::from(!args.sim_force.is_empty())
+                    + args.sim_gas.len()
+                    + usize::from(!args.sim_instrument.is_empty())
+            );
+        }
         Ok(image[bus.signal(signal).unwrap()])
     }
 
@@ -166,5 +178,38 @@ mod tests {
         );
         // Only the last one for an instrument counts, so this is not read.
         assert!(e5cc(&[flag, "e5cc:exception=300", flag, "e5cc:silent"]).is_ok());
+    }
+
+    #[test]
+    fn faults_come_from_the_flag_and_from_the_bus_file() {
+        let demo = vc_config::DEMO_BUS;
+        let gauge = |bus: &str, flags: &[&str]| reads(bus, flags, "ai.ch1.value");
+        let healthy = gauge(demo, &[]).unwrap();
+        let flag = |v: &str| gauge(demo, &["--sim-fault", v]);
+        assert_eq!(flag("ai.ch1.value:dead"), Ok(0));
+        // 5 s are run: this one's time comes, and that one's does not.
+        assert_eq!(flag("ai.ch1.value:dead@4"), Ok(0));
+        assert_eq!(flag("ai.ch1.value:dead@6"), Ok(healthy));
+        let why = flag("ai.ch1.value:asleep").unwrap_err();
+        assert!(why.starts_with("--sim-fault, or [[sim.fault]] in the bus file: "));
+        assert!(why.contains("has no fault `asleep`; it has "), "{why}");
+
+        let with = |fault: &str| format!("{demo}\n[[sim.fault]]\n{fault}");
+        let force = with("target = \"ai.ch1.value\"\nfault = \"force\"\nvalue = 100\n");
+        assert_eq!(gauge(&force, &[]), Ok(100));
+        // The command line comes after the file.
+        assert_eq!(
+            gauge(&force, &["--sim-fault", "ai.ch1.value:force=7"]),
+            Ok(7)
+        );
+        assert_eq!(gauge(&force, &["--sim-force", "ai.ch1.value=8"]), Ok(8));
+        // With nothing modelled the file's are left out.
+        assert_eq!(gauge(&force, &["--no-loopback"]), Ok(0));
+        let wrong = with("target = \"v_rough\"\nfault = \"stuck\"\n");
+        assert!(
+            gauge(&wrong, &[])
+                .unwrap_err()
+                .contains("`v_rough` is nothing")
+        );
     }
 }

@@ -484,6 +484,13 @@ impl LogGauge {
     }
 }
 
+/// A fault to be set at a bus time.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TimedFault {
+    pub(crate) after_ms: u64,
+    pub(crate) fault: Fault,
+}
+
 /// How long an output stands with nothing sent to it: the terminals'
 /// watchdogs. One set to hold its last value is not modelled (D189).
 const WATCHDOG_MS: u32 = 100;
@@ -536,6 +543,8 @@ pub struct SimBackend {
     air_lost: bool,
     in_force: [Option<FaultInForce>; MAX_FAULTS],
     refused: u32,
+    /// Faults for later, the first last, so that each is taken off the end.
+    timed: Vec<TimedFault>,
     /// Its end of a [`crate::link`], if it was made by one.
     end: Option<SimEnd>,
 }
@@ -779,6 +788,7 @@ impl SimBackend {
             air_lost: false,
             in_force: [None; MAX_FAULTS],
             refused: 0,
+            timed: Vec::new(),
             end: None,
         }
     }
@@ -861,17 +871,41 @@ impl SimBackend {
     /// value. Several may be in force at once, also on one model. Allocates
     /// nothing.
     pub fn set_fault(&mut self, fault: Fault) -> Result<(), FaultError> {
-        let row = self.row(fault.target, fault.kind)?;
-        let raw = match fault.target {
-            Target::Signal(s) => self.range[s],
-            Target::Instrument(_) | Target::Bus | Target::Plant => (0, 0),
-        };
-        row.check(fault.value, raw)?;
+        self.check_fault(fault)?;
         if !self.note(fault) {
             return Err(FaultError::TooMany);
         }
         self.put(fault.target, fault.kind, Some(fault.value.unwrap_or(1.0)));
         Ok(())
+    }
+
+    /// Whether the table allows `fault`.
+    pub(crate) fn check_fault(&self, fault: Fault) -> Result<(), FaultError> {
+        let row = self.row(fault.target, fault.kind)?;
+        let raw = match fault.target {
+            Target::Signal(s) => self.range[s],
+            Target::Instrument(_) | Target::Bus | Target::Plant => (0, 0),
+        };
+        row.check(fault.value, raw)
+    }
+
+    /// Set each of `faults` at its time from now on, and those of one time
+    /// in their order.
+    pub(crate) fn set_timed(&mut self, mut faults: Vec<TimedFault>) {
+        faults.sort_by_key(|f| f.after_ms);
+        faults.reverse();
+        self.timed = faults;
+    }
+
+    /// Set the faults whose time this cycle reaches.
+    fn take_timed(&mut self) {
+        let now_ms = self.exchanges * u64::from(self.cycle_ms);
+        while self.timed.last().is_some_and(|f| f.after_ms <= now_ms) {
+            let due = self.timed.pop();
+            if due.is_some_and(|f| self.set_fault(f.fault).is_err()) {
+                self.refused = self.refused.saturating_add(1);
+            }
+        }
     }
 
     /// Take that fault away: the model goes on by its healthy rule from
@@ -1260,6 +1294,7 @@ impl SimBackend {
 
 impl IoBackend for SimBackend {
     fn receive(&mut self) {
+        self.take_timed();
         self.take_commands();
         self.exchanges += 1;
         if self.lost {

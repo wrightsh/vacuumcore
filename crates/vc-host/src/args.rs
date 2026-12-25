@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
+use vc_config::SimFault;
 use vc_sim::FaultKind;
 
 pub const COMMON_USAGE: &str = "\
@@ -44,6 +45,10 @@ pub const COMMON_USAGE: &str = "\
   --backend igh         EtherCAT through the IgH master (Linux, `igh` feature)
   --no-loopback         simulator only: ignore the bus file's sim links and
                         actuators
+  --sim-fault <target>:<fault>[=<value>][@<seconds>]
+                        simulator only: a fault of --sim-list, from the start
+                        or that long after the first cycle, e.g.
+                        ai.ch1.value:leak=5@40; may repeat
   --sim-force <signal>=<raw>
                         simulator only: hold an input at a raw value that its
                         type can carry, e.g. tc.ch3.error=1; may repeat
@@ -99,6 +104,8 @@ pub struct CommonArgs {
     pub set_password: Option<String>,
     pub backend: Backend,
     pub loopback: bool,
+    /// `--sim-fault`: faults for the simulator, by name (Goal 18).
+    pub sim_fault: Vec<SimFault>,
     /// (signal name, raw value) pairs for the simulator.
     pub sim_force: Vec<(String, i32)>,
     /// (MFC readback signal, fault, value) for the simulator (Goal 13).
@@ -140,6 +147,7 @@ impl CommonArgs {
             sim_list: false,
             backend: Backend::Sim,
             loopback: true,
+            sim_fault: Vec::new(),
             sim_force: Vec::new(),
             sim_gas: Vec::new(),
             sim_instrument: Vec::new(),
@@ -178,6 +186,11 @@ impl CommonArgs {
                     }
                 }
                 "--no-loopback" => parsed.loopback = false,
+                "--sim-fault" => {
+                    let fault = SimFault::parse(&value()?);
+                    let fault = fault.map_err(|why| anyhow!("--sim-fault: {why}\n\n{usage}"))?;
+                    parsed.sim_fault.push(fault);
+                }
                 "--sim-force" => {
                     let v = value()?;
                     let Some((signal, raw)) = v.split_once('=') else {
@@ -392,6 +405,8 @@ mod tests {
             &["--recipes"],
             &["--run-screen"],
             &["--sim-force", "nope"],
+            &["--sim-fault", "nope"],
+            &["--sim-fault", "a:leak=x"],
             &["--sim-force", "a=b"],
             &["--sim-gas", "ai_mfc.ar_flow"],
             &["--sim-instrument", "tc_chuck"],
