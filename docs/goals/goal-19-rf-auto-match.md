@@ -1,6 +1,6 @@
 # Goal 19 — RF auto match
 
-Status: current; steps 19.1 to 19.8 done. Written 2026-12-24 from the user's
+Status: current; steps 19.1 to 19.9 done. Written 2026-12-24 from the user's
 description: an RF match with a load and a tune capacitor that tunes by
 itself, with analog and digital lines. The user accepted the hardware and
 the design the same day (D192 to D195; "Settled").
@@ -14,7 +14,7 @@ Written against the repository at 0.16.0 with Goal 18 done but for step
   kind is in the API, the device file, and the task, with the bench set-up
   `tools/bench/match`, whose wires play a match (step 19.4). A new kind does
   not compile, nor pass CI, without its interlock lists, an icon, and its
-  document, so 19.4 has those too. What is left of 19.9 is said there.
+  document, so 19.4 has those too.
 - The simulator's model is `Match` in `crates/vc-sim/src/sim.rs`, from a
   `[[sim.match]]` (step 19.5). The demo tool has one, `chamber.match`, and
   `process` strikes on it (step 19.8).
@@ -392,8 +392,22 @@ As the add-device skill lists for every kind. And for this kind:
   *Check:* the user ran `process` with `auto` and with `strike`, and with
   `no_auto` set from the start: the generator faulted with RF on and the step
   was held. `no_auto` during a step is tried by the tests.
-- [ ] **19.9 The kind's document,** with the document-device skill. Written
-  in 19.4; left is what the simulator and the demo add to it.
+- [x] **19.9 The kind's document,** with the document-device skill. Written
+  in 19.4; what the simulator and the demo add to it came with this step.
+  MATCH-A1 and MATCH-A10 say more than they did; the user approved the
+  assumptions anew on 2026-12-25.
+  Found, on the simulator through the whole task, and nothing changed for it:
+  1. `oxide_etch` strikes at 50 W, and the demo's generator allows 100 W
+     reflected. A strike that is reflected whole is no fault: its step runs
+     its 5 s, and the next one, at 300 W, is held on `reflected_high`
+     (`finding_a_strike_below_the_reflected_limit_is_not_seen_to_fail` in
+     `crates/vc-gateway/tests/demo_faults.rs`).
+  2. With `no_auto`, `oxide_etch` runs to its end: 45 and 58 % are near
+     enough to the matched point that 22 W of 300 W are reflected.
+  3. The document said that `tuning` is off with no RF. It is on while the
+     match goes to where it waits. Its line is corrected.
+  4. `holding` comes when both capacitors are within `tolerance`, with the
+     motors still on for the last of the way, and RF comes on then.
   *Check:* the user approves the assumptions; what was found is listed
   here.
 - [ ] **19.10 On the bench,** with the match, or with outputs looped to

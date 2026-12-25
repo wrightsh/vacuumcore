@@ -267,7 +267,7 @@ behavior trees; devices run state machines.
   target run and the version, waits for 0.17.0.
   Plan: [docs/goals/goal-18-simulated-plant-and-faults.md](docs/goals/goal-18-simulated-plant-and-faults.md)
 
-- **Goal 19 — RF auto match.** Current; steps 19.1 to 19.8 done (D192 to
+- **Goal 19 — RF auto match.** Current; steps 19.1 to 19.9 done (D192 to
   D196).
   A kind for a matching network that tunes by itself, on analog and
   digital lines: left in auto, or told to hold, at two set positions where
