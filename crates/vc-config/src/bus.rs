@@ -128,6 +128,32 @@ pub struct SimRf {
     pub lag_ms: u32,
 }
 
+/// Simulator model of an RF match that tunes by itself, on an RF generator
+/// (Goal 19). Held, its two capacitors go to their set positions, or stay
+/// with none wired; let go, they go to the matched point while there is RF,
+/// and to `rf_off` or nowhere without. Each percent a capacitor is away from
+/// the matched point adds reflected power, squared. Positions are in % of
+/// travel through the signals' own scales. Indices are into
+/// [`ResolvedBus::signals`], and arrays are load, then tune.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimMatch {
+    /// Index into [`ResolvedBus::sim_rf`].
+    pub generator: usize,
+    pub hold: usize,
+    pub setpoints: Option<[usize; 2]>,
+    pub positions: [usize; 2],
+    pub tuning: Option<usize>,
+    /// Its magnitude and phase errors, in volts.
+    pub errors: [Option<usize>; 2],
+    /// From end to end.
+    pub travel_ms: u32,
+    pub matched: [f32; 2],
+    /// Where it goes with RF off.
+    pub rf_off: Option<[f32; 2]>,
+    /// % of forward power reflected, per percent away, squared.
+    pub reflected_per_pct2: f32,
+}
+
 /// A log gauge the simulator drives: `offset_v` volts at a pressure of 1
 /// and `volts_per_decade` more for each decade above, as a log gauge
 /// device reads it.
@@ -350,6 +376,7 @@ pub struct ResolvedBus {
     pub sim_actuators: Vec<SimActuator>,
     pub sim_pumps: Vec<SimPump>,
     pub sim_rf: Vec<SimRf>,
+    pub sim_matches: Vec<SimMatch>,
     pub sim_chambers: Vec<SimChamber>,
     pub sim_inputs: Vec<SimInput>,
     pub sim_heaters: Vec<SimHeater>,
@@ -371,6 +398,11 @@ impl ResolvedBus {
                 .any(|p| p.at_speed_input == signal || p.accelerating_input == Some(signal))
             || self.sim_rf.iter().any(|g| {
                 g.forward == signal || g.reflected == Some(signal) || g.rf_status == Some(signal)
+            })
+            || self.sim_matches.iter().any(|m| {
+                m.positions.contains(&signal)
+                    || m.tuning == Some(signal)
+                    || m.errors.contains(&Some(signal))
             })
             || self.sim_chambers.iter().any(|c| {
                 c.gauge.input == signal
@@ -461,6 +493,8 @@ struct RawSim {
     pump: Vec<RawPump>,
     #[serde(default)]
     rf: Vec<RawRf>,
+    #[serde(default, rename = "match")]
+    matches: Vec<RawMatch>,
     #[serde(default)]
     chamber: Vec<RawChamber>,
     #[serde(default)]
@@ -590,6 +624,32 @@ struct RawSimInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawMatch {
+    generator: String,
+    hold: String,
+    load_setpoint: Option<String>,
+    tune_setpoint: Option<String>,
+    load_position: String,
+    tune_position: String,
+    tuning: Option<String>,
+    mag_error: Option<String>,
+    phase_error: Option<String>,
+    travel_ms: u32,
+    matched: RawPositions,
+    rf_off: Option<RawPositions>,
+    reflected_per_pct2: f32,
+}
+
+/// Where a match's two capacitors are, in % of travel.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPositions {
+    load: f32,
+    tune: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawRf {
     rf_on: String,
     setpoint: String,
@@ -675,6 +735,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         sim_actuators: Vec::new(),
         sim_pumps: Vec::new(),
         sim_rf: Vec::new(),
+        sim_matches: Vec::new(),
         sim_chambers: Vec::new(),
         sim_inputs: Vec::new(),
         sim_heaters: Vec::new(),
@@ -1000,6 +1061,11 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         });
     }
 
+    for m in raw.sim.matches {
+        let found = resolve_match(&bus, &m)?;
+        bus.sim_matches.push(found);
+    }
+
     for c in raw.sim.chamber {
         let chamber = resolve_chamber(&bus, c)?;
         bus.sim_chambers.push(chamber);
@@ -1055,6 +1121,113 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
     }
 
     Ok(bus)
+}
+
+/// One `[[sim.match]]`, checked against the bus as resolved so far.
+fn resolve_match(bus: &ResolvedBus, m: &RawMatch) -> Result<SimMatch, String> {
+    let at = format!("sim match on `{}`", m.hold);
+    let find = |key: &str, name: &str, dir: Direction, kind: SignalKind| {
+        let idx = bus
+            .signal(name)
+            .ok_or_else(|| format!("{at}: `{key}`: there is no signal `{name}`"))?;
+        let sig = &bus.signals[idx];
+        if sig.kind() != kind || sig.direction != dir {
+            let want = match (kind, dir) {
+                (SignalKind::Digital, Direction::Output) => "a digital output",
+                (SignalKind::Digital, Direction::Input) => "a digital input",
+                (SignalKind::Analog, Direction::Output) => "an analog output",
+                (SignalKind::Analog, Direction::Input) => "an analog input",
+            };
+            return Err(format!("{at}: `{key}`: `{name}` must be {want}"));
+        }
+        Ok(idx)
+    };
+    // The model takes the same scale as the device, so that a match of 5 V
+    // and one of 10 V are both written in %.
+    let position = |key: &str, name: &str, dir: Direction| {
+        let idx = find(key, name, dir, SignalKind::Analog)?;
+        match &bus.signals[idx].scale {
+            Some(scale) if scale.unit == "%" => Ok(idx),
+            _ => Err(format!("{at}: `{key}`: `{name}` must be scaled in %")),
+        }
+    };
+    let input = |key: &str, name: &Option<String>, kind: SignalKind| match name {
+        Some(name) => find(key, name, Direction::Input, kind).map(Some),
+        None => Ok(None),
+    };
+    let generator = bus
+        .sim_rf
+        .iter()
+        .position(|g| bus.signals[g.rf_on].name == m.generator)
+        .ok_or_else(|| {
+            format!(
+                "{at}: `generator`: no [[sim.rf]] has `{}` as its `rf_on`",
+                m.generator
+            )
+        })?;
+    if bus.sim_matches.iter().any(|o| o.generator == generator) {
+        return Err(format!("{at}: `{}` has a match already", m.generator));
+    }
+    let hold = find("hold", &m.hold, Direction::Output, SignalKind::Digital)?;
+    let setpoints = match (&m.load_setpoint, &m.tune_setpoint) {
+        (Some(load), Some(tune)) => Some([
+            position("load_setpoint", load, Direction::Output)?,
+            position("tune_setpoint", tune, Direction::Output)?,
+        ]),
+        (None, None) => None,
+        _ => {
+            return Err(format!(
+                "{at}: `load_setpoint` and `tune_setpoint` go together"
+            ));
+        }
+    };
+    let positions = [
+        position("load_position", &m.load_position, Direction::Input)?,
+        position("tune_position", &m.tune_position, Direction::Input)?,
+    ];
+    let tuning = input("tuning", &m.tuning, SignalKind::Digital)?;
+    let errors = [
+        input("mag_error", &m.mag_error, SignalKind::Analog)?,
+        input("phase_error", &m.phase_error, SignalKind::Analog)?,
+    ];
+    let mut written: Vec<usize> = Vec::new();
+    for signal in positions
+        .into_iter()
+        .chain(tuning)
+        .chain(errors.into_iter().flatten())
+    {
+        if bus.driven(signal) || written.contains(&signal) {
+            let name = &bus.signals[signal].name;
+            return Err(format!("{at}: `{name}` already has a source"));
+        }
+        written.push(signal);
+    }
+    if m.travel_ms == 0 {
+        return Err(format!("{at}: `travel_ms` must be at least 1"));
+    }
+    let in_travel = |key: &str, p: RawPositions| {
+        let both = [p.load, p.tune];
+        if both.iter().all(|v| (0.0..=100.0).contains(v)) {
+            Ok(both)
+        } else {
+            Err(format!("{at}: `{key}` must be 0 to 100, in % of travel"))
+        }
+    };
+    if !(m.reflected_per_pct2.is_finite() && m.reflected_per_pct2 >= 0.0) {
+        return Err(format!("{at}: `reflected_per_pct2` must be 0 or more"));
+    }
+    Ok(SimMatch {
+        generator,
+        hold,
+        setpoints,
+        positions,
+        tuning,
+        errors,
+        travel_ms: m.travel_ms,
+        matched: in_travel("matched", m.matched)?,
+        rf_off: m.rf_off.map(|p| in_travel("rf_off", p)).transpose()?,
+        reflected_per_pct2: m.reflected_per_pct2,
+    })
 }
 
 /// One `[[sim.heater]]`, checked against the bus as resolved so far.
@@ -1825,5 +1998,117 @@ mod tests {
             problem(&twice),
             "sim link `ao.ch2.value` -> `ai.ch1.value`: `ai.ch1.value` already has a source"
         );
+    }
+
+    /// The demo tool's bus file with a match on its generator (Goal 19).
+    fn matched() -> String {
+        let more = include_str!("../../vc-sim/src/sim/match.toml");
+        format!("{}{more}", crate::DEMO_BUS)
+    }
+
+    #[test]
+    fn a_sim_match_resolves_with_and_without_set_positions() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let bus = resolve("bus.toml", &matched(), &catalogue).unwrap();
+        let id = |name: &str| bus.signal(name).unwrap();
+        assert_eq!(
+            bus.sim_matches,
+            [SimMatch {
+                generator: 0,
+                hold: id("relay_m.ch1"),
+                setpoints: Some([id("ao_m.load"), id("ao_m.tune")]),
+                positions: [id("ai_m.load"), id("ai_m.tune")],
+                tuning: Some(id("di_m.ch1")),
+                errors: [Some(id("ai_m.ch3.value")), Some(id("ai_m.ch4.value"))],
+                travel_ms: 3000,
+                matched: [42.0, 61.0],
+                rf_off: Some([50.0, 50.0]),
+                reflected_per_pct2: 0.25,
+            }]
+        );
+        let mut text = matched();
+        for line in [
+            "load_setpoint = \"ao_m.load\"\n",
+            "tune_setpoint = \"ao_m.tune\"\n",
+            "tuning = \"di_m.ch1\"\n",
+            "mag_error = \"ai_m.ch3.value\"\n",
+            "rf_off = { load = 50.0, tune = 50.0 }\n",
+        ] {
+            assert!(text.contains(line), "{line}");
+            text = text.replace(line, "");
+        }
+        let bus = resolve("bus.toml", &text, &catalogue).unwrap();
+        let m = bus.sim_matches[0];
+        assert_eq!((m.setpoints, m.tuning, m.rf_off), (None, None, None));
+        assert!(m.errors[0].is_none() && m.errors[1].is_some());
+    }
+
+    #[test]
+    fn bad_sim_matches_say_what_is_wrong() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let text = matched();
+        for (from, to, problem) in [
+            (
+                "generator = \"do.ch6\"",
+                "generator = \"do.ch1\"",
+                "`generator`: no [[sim.rf]] has `do.ch1` as its `rf_on`",
+            ),
+            (
+                "hold = \"relay_m.ch1\"",
+                "hold = \"di_m.ch2\"",
+                "`hold`: `di_m.ch2` must be a digital output",
+            ),
+            (
+                "load_setpoint = \"ao_m.load\"\n",
+                "",
+                "`load_setpoint` and `tune_setpoint` go together",
+            ),
+            (
+                "load_position = \"ai_m.load\"",
+                "load_position = \"ai_m.ch3.value\"",
+                "`load_position`: `ai_m.ch3.value` must be scaled in %",
+            ),
+            (
+                "tune_position = \"ai_m.tune\"",
+                "tune_position = \"ai_m.load\"",
+                "`ai_m.load` already has a source",
+            ),
+            (
+                "tuning = \"di_m.ch1\"",
+                "tuning = \"di_rf.ch1\"",
+                "`di_rf.ch1` already has a source",
+            ),
+            (
+                "travel_ms = 3000\nmatched",
+                "travel_ms = 0\nmatched",
+                "`travel_ms` must be at least 1",
+            ),
+            (
+                "matched = { load = 42.0, tune = 61.0 }",
+                "matched = { load = 142.0, tune = 61.0 }",
+                "`matched` must be 0 to 100",
+            ),
+            (
+                "rf_off = { load = 50.0, tune = 50.0 }",
+                "rf_off = { load = 50.0, tune = -1.0 }",
+                "`rf_off` must be 0 to 100",
+            ),
+            (
+                "reflected_per_pct2 = 0.25",
+                "reflected_per_pct2 = nan",
+                "`reflected_per_pct2` must be 0 or more",
+            ),
+        ] {
+            assert_eq!(text.matches(from).count(), 1, "{from}");
+            let err = resolve("bus.toml", &text.replace(from, to), &catalogue).unwrap_err();
+            let err = err.to_string();
+            assert!(err.contains(problem), "{from} -> {to}: {err}");
+        }
+        let (_, one) = text.split_once("[[sim.match]]").unwrap();
+        let two = format!("{text}\n[[sim.match]]{one}");
+        let err = resolve("bus.toml", &two, &catalogue)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("`do.ch6` has a match already"), "{err}");
     }
 }

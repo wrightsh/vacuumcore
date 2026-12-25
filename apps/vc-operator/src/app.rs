@@ -2658,10 +2658,12 @@ mod tests {
             });
             h.get_by_label("match1 Holding");
             h.get_by_label_contains("load 40.0 / 40.0 %, tune 60.0 / 60.0 %");
-            // Each capacitor has a field of its own.
-            for (field, send, value) in [
-                ("Load setpoint", "Set load", "25"),
-                ("Tune setpoint", "Set tune", "75"),
+            // Each capacitor has a field of its own. A device takes one
+            // command a cycle, and two frames can be faster than that: wait
+            // for the first to be taken, as a person would.
+            for (field, send, value, set) in [
+                ("Load setpoint", "Set load", "25", (25.0, 60.0)),
+                ("Tune setpoint", "Set tune", "75", (25.0, 75.0)),
             ] {
                 h.get_by_role_and_label(egui::Role::SpinButton, field)
                     .focus();
@@ -2670,14 +2672,13 @@ mod tests {
                     .type_text(value);
                 h.step();
                 button(&h, send).click();
-                h.step();
+                settle(&mut h, |a| {
+                    rf_match(a).is_some_and(|s| {
+                        s.state == S::Holding
+                            && (s.load_setpoint, s.tune_setpoint) == (Some(set.0), Some(set.1))
+                    })
+                });
             }
-            settle(&mut h, |a| {
-                rf_match(a).is_some_and(|s| {
-                    s.state == S::Holding
-                        && (s.load_setpoint, s.tune_setpoint) == (Some(25.0), Some(75.0))
-                })
-            });
             button(&h, "Auto").click();
             settle(&mut h, |a| rf_match(a).is_some_and(|s| s.state == S::Auto));
         }

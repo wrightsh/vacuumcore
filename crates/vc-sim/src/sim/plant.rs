@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use vc_config::{Direction, ResolvedBus};
 
-use super::SimBackend;
+use super::{SimBackend, TUNES_FROM};
 use crate::fault::{Fault, FaultRow, Target};
 use crate::sim_port::Model as InstrumentModel;
 
@@ -15,7 +15,7 @@ pub const MAX_FAULTS: usize = 32;
 /// What the simulator leaves out on every tool, for a person who asks how it
 /// differs from a real one.
 pub const NOT_MODELLED: &[&str] = &[
-    "plasma: reflected power is a fixed share, and gas does not change it",
+    "plasma: gas, pressure, and power do not move the point a match tunes to, and a generator with no match reflects a fixed share",
     "cooling water, wafers, and anything a person does at the tool",
     "noise on a reading",
     "a terminal set to hold its last value: a lost bus switches its outputs off too",
@@ -33,6 +33,10 @@ pub enum PartKind {
     Mfc,
     GasLine,
     Rf,
+    /// An RF match, by its hold output.
+    Match,
+    /// One of its two capacitors, by its position.
+    MatchCapacitor,
     Gauge,
     Contactor,
     Instrument,
@@ -53,6 +57,8 @@ impl PartKind {
             Self::Mfc => "MFCs",
             Self::GasLine => "Gas lines",
             Self::Rf => "RF generators",
+            Self::Match => "RF matches",
+            Self::MatchCapacitor => "Capacitors of an RF match",
             Self::Gauge => "Gauges",
             Self::Contactor => "Contactors",
             Self::Instrument => "Serial instruments",
@@ -158,6 +164,9 @@ enum Place {
     Link(usize),
     GasLine(usize, usize),
     Rf(usize),
+    Match(usize),
+    /// A match, and which of its capacitors.
+    MatchCapacitor(usize, usize),
     /// A chamber, and which of its gauges.
     Gauge(usize, usize),
     Instrument(usize),
@@ -219,6 +228,16 @@ impl SimBackend {
                     ("reflected", unit, forward * f64::from(g.share())),
                 ],
             );
+        }
+        for (n, m) in self.matches.iter().enumerate() {
+            let adds = f64::from(m.mismatch().min(1.0)) * 100.0;
+            see(Place::Match(n), &[("adds to reflected", "%", adds)]);
+        }
+        for (n, m) in self.matches.iter().enumerate() {
+            for (k, c) in m.capacitors.iter().enumerate() {
+                let truths = [("position", "%", c.at), ("matched", "%", c.matched.get())];
+                see(Place::MatchCapacitor(n, k), &truths);
+            }
         }
         for (n, c) in self.chambers.iter().enumerate() {
             for m in 0..c.gauges().count() {
@@ -419,7 +438,12 @@ impl SimBackend {
                 let mut writes = vec![("forward", g.forward)];
                 writes.extend(g.reflected.map(|s| ("reflected", s)));
                 writes.extend(g.rf_status.map(|s| ("RF is on", s)));
-                let details = format!("reflects {} %", bus.sim_rf[n].reflected_pct);
+                let more = if self.matches.iter().any(|m| m.generator == n) {
+                    ", and more while its match is off"
+                } else {
+                    ""
+                };
+                let details = format!("reflects {} %{more}", bus.sim_rf[n].reflected_pct);
                 let follows = vec![("set by", g.setpoint), ("switched by", g.rf_on)];
                 (
                     PartKind::Rf,
@@ -427,6 +451,51 @@ impl SimBackend {
                     details,
                     follows,
                     writes,
+                )
+            }
+            Place::Match(n) => {
+                let (m, file) = (&self.matches[n], &bus.sim_matches[n]);
+                let waits = match file.rf_off {
+                    Some([load, tune]) => format!("goes to {load} % and {tune} %"),
+                    None => "stays where it is".to_owned(),
+                };
+                let details = format!(
+                    "tunes by itself from {} % of full power, matched at a load of {} % and a \
+                     tune of {} %; with RF off it {waits}; {} % reflected for each % away, squared",
+                    TUNES_FROM * 100.0,
+                    file.matched[0],
+                    file.matched[1],
+                    file.reflected_per_pct2,
+                );
+                let follows = vec![
+                    ("held by", m.hold),
+                    ("on the generator of", self.rf[m.generator].rf_on),
+                ];
+                let errors = m.capacitors.iter().zip(["magnitude error", "phase error"]);
+                let mut writes: Vec<_> = errors
+                    .filter_map(|(c, what)| c.error.as_ref().map(|(s, _)| (what, *s)))
+                    .collect();
+                writes.extend(m.tuning.map(|s| ("motors run", s)));
+                (
+                    PartKind::Match,
+                    Target::Signal(m.hold),
+                    details,
+                    follows,
+                    writes,
+                )
+            }
+            Place::MatchCapacitor(n, k) => {
+                let c = &self.matches[n].capacitors[k];
+                let travel = f64::from(bus.sim_matches[n].travel_ms) / 1000.0;
+                let details = format!("{}, {travel} s from end to end", ["load", "tune"][k]);
+                let follows = c.setpoint.iter().map(|(s, _)| ("set by", *s)).collect();
+                let position = c.position.0;
+                (
+                    PartKind::MatchCapacitor,
+                    Target::Signal(position),
+                    details,
+                    follows,
+                    vec![("position", position)],
                 )
             }
             Place::Gauge(n, m) => {
@@ -520,6 +589,8 @@ impl crate::fault::Model {
             Self::Mfc => kind == PartKind::Mfc,
             Self::GasLine => kind == PartKind::GasLine,
             Self::Rf | Self::RfReflected => kind == PartKind::Rf,
+            Self::Match => kind == PartKind::Match,
+            Self::MatchCapacitor => kind == PartKind::MatchCapacitor,
             Self::Chamber => kind == PartKind::Chamber,
             Self::Gauge => kind == PartKind::Gauge,
             Self::Link => kind == PartKind::Link,

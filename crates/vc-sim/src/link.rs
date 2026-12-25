@@ -183,7 +183,8 @@ mod tests {
     #[test]
     fn the_handle_refuses_what_the_simulator_would() {
         let heater = include_str!("../../../tools/bench/heater/bus.toml");
-        for text in [DEMO_BUS, heater] {
+        let demo = format!("{DEMO_BUS}{}", include_str!("sim/match.toml"));
+        for text in [&demo, heater] {
             let bus = bus(text);
             let (mut handle, mut sim) = link(&bus, true);
             let instruments = (0..=bus.instruments().count()).map(Target::Instrument);
