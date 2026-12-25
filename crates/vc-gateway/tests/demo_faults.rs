@@ -514,6 +514,31 @@ fn a_match_that_does_not_tune_holds_the_step() {
     }
 }
 
+/// Finding (Goal 19 step 19.9): the oxide etch strikes at 50 W, and the
+/// generator allows 100 W reflected. A strike that is reflected whole is no
+/// fault, its step runs to its end, and the next one, at 300 W, is held.
+#[test]
+fn finding_a_strike_below_the_reflected_limit_is_not_seen_to_fail() {
+    let mut r = demo("strike-dark");
+    r.pumped();
+    r.fault("relay_m.ch1:no_auto");
+    r.fault("ai_m.load:matched_pct=80");
+    r.start_process("oxide_etch");
+    r.until(60, |r| r.counting(0));
+    while r.status().step == Some(0) {
+        assert_eq!(
+            (r.device("match"), r.device("rf")),
+            ("Auto".into(), "On".into())
+        );
+        let adds = r.truth(PartKind::Match, "relay_m.ch1", "adds to reflected");
+        assert!(adds > 99.0, "{adds} %");
+        r.cycles(1);
+    }
+    r.until(60, |r| r.status().held.is_some_and(|h| h.waiting));
+    assert_eq!(r.status().step, Some(1));
+    assert_eq!(r.device("rf"), "Fault ReflectedHigh");
+}
+
 /// The bus lost in the process: the run is halted, every device is in
 /// fault, every valve shuts and the power goes, and nothing comes back.
 #[test]

@@ -7,7 +7,7 @@
 | In a device file | `type = "rf_match"` |
 | State machine | [crates/vc-device/src/rf_match.rs](../../crates/vc-device/src/rf_match.rs) |
 | VacuumCore | 0.16.0 |
-| [Assumptions](#assumptions) | approved 2026-12-24 |
+| [Assumptions](#assumptions) | approved 2026-12-25 |
 
 ## What it is
 
@@ -38,7 +38,7 @@ are as VacuumCore sees them. One signal belongs to one device.
 | `tune_setpoint` | output | analog | with `load_setpoint`; refused otherwise | The same for the tune capacitor. |
 | `load_position` | input | analog | yes | The analog input that reads where the load capacitor is, scaled in % of travel in the bus file. Which end is 0 is the match's: least capacitance on one, not meshed on another. |
 | `tune_position` | input | analog | yes | The same for the tune capacitor. |
-| `tuning` | input | digital | no | The input that is on while the match moves its capacitors. It is shown, and nothing acts on it: it is off with no RF and with no supply too, so off does not mean matched. |
+| `tuning` | input | digital | no | The input that is on while the match moves its capacitors. It is shown, and nothing acts on it. Off does not mean matched: it is off with no supply too, and with no RF once the match is where it waits. On does not mean that it tunes: it is on while the match goes to a set position, or with RF off to where it waits. |
 | `failed` | input | digital | no | The input that is on while the match reports a failure. |
 | `dc_bias` | input | analog | no | The analog input of the match's DC bias output, in volts at the connector. The match divides the bias, and may drop its sign; what 1 V stands for is in its manual. |
 | `mag_error` | input | analog | no | An analog input tapped from the magnitude detector, in volts. It takes both signs, so it needs a terminal that reads them. Shown and logged only. |
@@ -87,7 +87,7 @@ An interlock's condition or a behavior can require a settled state, or `ready`, 
 | --- | --- | --- |
 | `auto` | yes | The `hold` output is off and the match tunes by itself. Where the capacitors are is shown and not judged, and that it is here does not say that it is matched. It starts here, and `match.auto`, Reset, All off, and a lost bus lead here. It leaves on `match.hold` or on `match_failed`. |
 | `moving` | no | The `hold` output is on, and a capacitor has not yet been within `tolerance` of its set position. It leaves in the first cycle in which both are, on `match.auto`, on All off, or on a fault. A match without set positions is never in it. |
-| `holding` | yes | The `hold` output is on, and both capacitors reached their set positions; without set positions, they stay where they were. A capacitor may be out of tolerance for up to `deviation_ms` while this state still holds, also for an interlock that requires it. |
+| `holding` | yes | The `hold` output is on, and both capacitors came within `tolerance` of their set positions, where the motors may still run for the rest of the way; without set positions, they stay where they were. A capacitor may be out of tolerance for up to `deviation_ms` while this state still holds, also for an interlock that requires it. |
 | `fault` | no | A capacitor did not arrive or did not stay, the match reports a failure, or the inputs cannot be believed. `hold` is off and both set positions are 0, so the match tunes by itself as in `auto`. Only Reset is taken. |
 
 ```mermaid
@@ -420,7 +420,7 @@ About the hardware:
 
 | Id | Assumption | Source | Checked by |
 | --- | --- | --- | --- |
-| MATCH-A1 | With `hold` off the match tunes by itself whenever it sees enough RF. One that does nothing then, as after a mode was changed at its panel, is in `auto` and looks healthy. | [D193](../decisions.md) | **not checked.** In `auto` no input is judged but `failed`. A match that does not tune shows only as reflected power at the generator. |
+| MATCH-A1 | With `hold` off the match tunes by itself whenever it sees enough RF. One that does nothing then, as after a mode was changed at its panel, is in `auto` and looks healthy. | [D193](../decisions.md) | **not checked.** In `auto` no input is judged but `failed`. A match that does not tune shows only as reflected power at the generator, and as a fault only above the generator's `reflected_limit_w`. Near enough to the matched point, a whole process runs with no fault. |
 | MATCH-A2 | While held it does not tune, and goes to the positions it is given, or stays where it is. With set positions, one that goes on tuning is `position_lost` or a `move_timeout`; without them nothing shows it. | [D192](../decisions.md), [D193](../decisions.md) | **not checked.** Without set positions there is nothing to compare a position with. The scenario `without_set_positions` shows one that moves with no fault. |
 | MATCH-A3 | It limits its own travel: a set position of 0 or 100 % does it no harm, also when it is held there for long. | [goal-19](../goals/goal-19-rf-auto-match.md) | **not checked.** End stops and limit outputs are the match's own and are not read. |
 | MATCH-A4 | Moving a capacitor does no harm, with RF off or on, at the speed the match has. | [goal-19](../goals/goal-19-rf-auto-match.md) | **not checked.** The device does not know whether RF is on, and takes a new set position in either case. |
@@ -440,7 +440,7 @@ About the process:
 | Id | Assumption | Source | Checked by |
 | --- | --- | --- | --- |
 | MATCH-A9 | Letting go is right in every fault, on All off, and when the bus is lost, also with RF on: the match then tunes from wherever it is. Taking RF off is an interlock's to do. | [D24](../decisions.md), [D195](../decisions.md) | scenario [`all_off`](#all_off), scenario [`bus_lost`](#bus_lost), test [`all_off_lets_go_with_every_output_off`](../../crates/vc-rt/tests/rf_match.rs), test [`a_lost_bus_faults_a_held_match_and_leaves_one_in_auto`](../../crates/vc-rt/tests/rf_match.rs) |
-| MATCH-A10 | A strike is long enough once its time is over. Whether the plasma lit is not known here: the generator's reflected power is all that shows it. | [D192](../decisions.md), [D194](../decisions.md) | **not checked.** The device has no input that says so. |
+| MATCH-A10 | A strike is long enough once its time is over. Whether the plasma lit is not known here: the generator's reflected power is all that shows it, and a strike at a power below the generator's `reflected_limit_w` may be reflected whole with no fault. | [D192](../decisions.md), [D194](../decisions.md) | **not checked.** The device has no input that says so. |
 | MATCH-A12 | Two capacitors that are within tolerance for one cycle have arrived. There is no time to settle: one that only passes its set position counts as `holding`, and what waits for that state, such as RF on, goes on. | [D195](../decisions.md) | scenario [`passes_through`](#passes_through) |
 
 ## What it does not do
@@ -460,8 +460,11 @@ About the process:
 - Set the match to take its commands from its analog connector, and see at the bench that it tunes with the hold line open and stops with it closed. For an RFPP PS-2A in REM the manual does not say what an open line does.
 - Scale the set positions and the readings in % of travel in the bus file, from the voltages in the manual: 5 V or 10 V for all of it, and for a Navio about 0.3 to 9.7 V. Signals left in volts are refused.
 - Set the set positions' channels to drive zero when process data stops, as tools/bench/match/bus.toml does.
-- Take `move_timeout_ms` from the slowest move end to end, with room, and `deviation_ms` longer than the capacitors need to come to rest.
+- Take `move_timeout_ms` from the slowest move end to end, with room, and `deviation_ms` longer than the capacitors need to come to rest. Keep `deviation_ms` shorter than a strike, or a match that tunes although it is held is not seen in it.
 - Interlock `rf.on` of the generator on this device being `ready`, with `on_lost = "rf.off"`: a match in fault then takes RF off, and going from a hold to auto does not. A new set position with RF on does.
+- To strike, as the `process` behavior of tools/rie does: with RF off, set both positions while in `auto`, hold, wait for `holding`, turn RF on, wait the strike time, and send `match.auto`. Give the wait for `holding` longer than `move_timeout_ms`, so that the match's own fault says why. On hold and on abort, turn RF off first and then send `match.auto`.
+- Strike at a power above the generator's `reflected_limit_w`, and longer than its `reflected_ms`, if a plasma that does not light is to stop the process there. Below it, the first step with more power finds it.
+- Before the match is there, try the tool against a simulated one: a `[[sim.match]]` in the bus file, as tools/rie/bus.toml has. `--sim-fault` keeps it from tuning (`no_auto` on the `hold` signal), sticks a capacitor or moves its matched point (`stuck`, `matched_pct` on a position), or spoils a reading (`dead`, `frozen`, `offset_v`). It is no plasma model: its matched point and its speed are numbers you give it, so take no strike position or time from it.
 - At the bench, hold at two positions and compare them with the match's own display; let go and see it tune; then pull the bus cable while it is held.
 
 ## Where it was decided
