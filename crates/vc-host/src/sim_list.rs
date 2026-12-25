@@ -24,7 +24,7 @@ pub fn sim_list(bus: &ResolvedBus, devices: &ResolvedDevices, loopback: bool) ->
     let plant = SimBackend::new(bus, loopback).describe(bus);
     let list = List { bus, devices };
     let mut out = "What the simulator models of this tool. What is not here is not modelled.\n\
-                   A fault is <name>:<fault>, or <name>:<fault>=<value>.\n"
+                   Set a fault with --sim-fault <name>:<fault>[=<value>][@<seconds>].\n"
         .to_owned();
     let mut kinds = Vec::new();
     for part in &plant.parts {

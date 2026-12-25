@@ -258,6 +258,7 @@ fn resolve(kind: DeviceKind, keys: &Table) -> Result<(DeviceSpec, Wired), String
         sim_chambers: Vec::new(),
         sim_inputs: Vec::new(),
         sim_heaters: Vec::new(),
+        sim_faults: Vec::new(),
     };
     let resolved =
         resolve_devices("[device]", &file.to_string(), &bus).map_err(|e| e.to_string())?;

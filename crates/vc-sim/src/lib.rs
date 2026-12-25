@@ -10,11 +10,13 @@
 
 mod fault;
 mod link;
+mod named;
 mod sim;
 mod sim_port;
 
 pub use fault::{FAULTS, Fault, FaultError, FaultKind, FaultRow, FaultValue, Layer, Model, Target};
 pub use link::{COMMAND_CAPACITY, SimCommand, SimError, SimHandle, link};
+pub use named::NamedFaultError;
 pub use sim::{
     FaultInForce, MAX_FAULTS, NOT_MODELLED, Part, PartKind, PlantDescription, PlantSnapshot,
     SimBackend, Truth,

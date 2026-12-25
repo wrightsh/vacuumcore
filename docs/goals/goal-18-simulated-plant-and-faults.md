@@ -1,6 +1,6 @@
 # Goal 18 — A simulated plant, and faults at run time
 
-Status: current; steps 18.1 to 18.7 done. Written 2026-12-24 from the
+Status: current; steps 18.1 to 18.8 done. Written 2026-12-24 from the
 user's description of the aim (below); accepted by the user the same day,
 row by row under "Settled" (D186 to D191).
 
@@ -17,8 +17,9 @@ was written Goal 17 reached step 17.14 (PR #157); what is left of it
   description are in `crates/vc-sim/src/sim/plant.rs`, and `--sim-list` in
   `crates/vc-host/src/sim_list.rs` (step 18.6). The link is
   `crates/vc-sim/src/link.rs`, and `open_backend` gives its handle (step
-  18.7). Next is step 18.8, the flag, the bus file, and the demo tool with
-  faults.
+  18.7). Faults by name and at a time are `crates/vc-sim/src/named.rs`, and
+  the demo tool with faults `crates/vc-gateway/tests/demo_faults.rs` (step
+  18.8). Next is step 18.9, the documents.
 - **Goal 17's steps 17.2a, 17.8, and 17.15 wait for the E5CC.** Step 17.8
   may change the simulated controller in `sim_port.rs`; that change is now
   made in `vc-sim`.
@@ -361,7 +362,10 @@ after_s = 40.0              # optional: from the first cycle
 - `--sim-force`, `--sim-gas`, and `--sim-instrument` keep working and
   mean what they mean; each is one entry of the table.
 - An unknown target or fault is refused by name, with the targets or
-  the faults there are.
+  the faults there are. The bus and the plant are `bus` and `plant`.
+- The bus file's faults are set first, then `--sim-fault`'s, then the
+  older flags'. `--no-loopback` leaves the bus file's out, as it does all
+  that the file models. On the real bus none of them is read.
 - `--sim-list` prints the description and exits, as `--where` does:
   each model, what drives it, what it writes, and its faults with their
   lines. It is the first answer to "what differs from a real tool":
@@ -483,7 +487,7 @@ after_s = 40.0              # optional: from the first cycle
   Taking any command and publishing the snapshot allocate nothing.
   With a snapshot each cycle the simulator takes 0.64 µs on the target, was
   0.51, and the task with it runs at 2,200 to 2,400 times real time.
-- [ ] **18.8 The command line and the bus file; the demo tool with
+- [x] **18.8 The command line and the bus file; the demo tool with
   faults.** Each of these through the whole task, with the result and
   anything found written here:
   a leak of 5 Torr·l/s at high vacuum; a leak of 1 Torr·l/s at high
@@ -493,6 +497,35 @@ after_s = 40.0              # optional: from the first cycle
   `process`.
   *Check:* the user watches two of them in `vc-operator` with
   `--sim-fault …@<seconds>`.
+  *Result, 2026-12-24:* the flag and `[[sim.fault]]`, and each case run
+  through the whole task with the demo's own behaviors and recipes. "True"
+  is the plant snapshot. The user watched two in `vc-operator` and found
+  them right: the leak of 5 at high vacuum, whose trip came 0.68 s after
+  it by the command log, and air lost at high vacuum.
+
+  | Fault | What the tool did | True plant |
+  |---|---|---|
+  | Leak of 5 at high vacuum | The gate's trip after 0.7 s, shut 0.8 s later; state unknown | 0.1 Torr at the trip; the leak goes on behind a shut gate |
+  | Leak of 1 at high vacuum | Nothing; state `high_vacuum` (finding 1) | 4 mTorr, 400 times the base |
+  | Roughing valve stuck shut, `pump_down` | Failed after 2 s, `OpenTimeout` | Atmosphere |
+  | Roughing valve stuck open, `pump_down` | Failed when it should close, `CloseTimeout`; foreline valve and turbo never started | The roughing pump goes on pumping |
+  | Turbo stalled, `pump_down` | Failed 15 s after its start, `AccelTimeout`; the gate never opened | 0.05 Torr |
+  | Chamber gauge dead, then a leak of 5 | Nothing; state `high_vacuum`, gate open, turbo at speed (finding 2) | 9 Torr after a minute |
+  | Air lost in `process` | RF off within 0.1 s, the step held, flows to zero; gate and argon valve in fault; foreline and oxygen valves shown open (finding 3) | Every valve shut |
+  | Bus lost in `process` | Halted in 3 cycles, every device in fault, Manual; nothing back with the bus | Every valve shut, RF off, turbo run down |
+
+  Findings, listed and not changed:
+  1. A state says what was reached and not what is: a chamber that drifts
+     without a trip stays `high_vacuum`. This is the state definitions
+     goal's.
+  2. A gauge at 0 V reads as its lowest pressure (found in Goal 16), and
+     here is what it can cost: the turbo at full speed open to 9 Torr. The
+     capacitance manometer sees the pressure, and the gate's interlock does
+     not ask it.
+  3. A valve without switches is shown where it was told to be. With no air
+     the foreline valve is shut behind a turbo at full speed and nothing
+     says so. Its output stays on, so with the air back it opens by itself,
+     and so does the oxygen valve.
 - [ ] **18.9 Documents:** architecture (a section "The simulator");
   AGENTS.md (a section of the same name); the README's simulator
   flags; the roadmap. The add-device skill's simulator step: a new

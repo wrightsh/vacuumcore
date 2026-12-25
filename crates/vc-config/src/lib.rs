@@ -35,8 +35,8 @@ pub use behaviors::{
 };
 pub use bus::{
     InstrumentRef, ResolvedBus, ResolvedSignal, ResolvedSlave, SIM_CONTROLLER, Sdo, SimActuator,
-    SimChamber, SimForeline, SimGas, SimHeater, SimInput, SimLine, SimLinearGauge, SimLink,
-    SimLogGauge, SimThrottle, SimTurbo, resolve,
+    SimChamber, SimFault, SimForeline, SimGas, SimHeater, SimInput, SimLine, SimLinearGauge,
+    SimLink, SimLogGauge, SimThrottle, SimTurbo, resolve,
 };
 pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, PortDef, RawType, SignalDef,
