@@ -1,0 +1,105 @@
+# The VacuumCore bench for the RF match check (Goal 19), without the
+# EL3314. There is no match on it: the bench wires play one, with 0-10 V for
+# 0-100 % of travel, as an ENI MW-5D has it.
+#
+# - EL4002 channels 1 and 2 are the load and tune set positions. The
+#   loopback wires to EL3062 channels 1 and 2, the match's position
+#   outputs, are a match that is where it is told at once. Pulling one is a
+#   capacitor that leaves its place.
+# - The match's hold line is the EL2624's relay 1: a contact, since such a
+#   line is pulled to ground or takes 5 V logic. Never wire a 24 V output to
+#   one.
+# - Its failure and motors-running outputs are EL1008 inputs 2 and 3, played
+#   through the extra wires from EL2008 outputs 2 and 3.
+
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[slave]]
+position = 3
+type = "EL3062"
+name = "ai"
+
+[slave.signal."ch1.value"]
+name = "load"
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+
+[slave.signal."ch2.value"]
+name = "tune"
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+
+[[slave]]
+position = 4
+type = "EL4002"
+name = "ao"
+
+[slave.param]
+# Outputs to 0 V if process data stops (Goal 2 step 2.7).
+"ch1.watchdog" = "default_output"
+"ch2.watchdog" = "default_output"
+"ch1.default_output" = 0
+"ch2.default_output" = 0
+
+[slave.signal."ch1.value"]
+name = "load"
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+
+[slave.signal."ch2.value"]
+name = "tune"
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+
+[[slave]]
+position = 5
+type = "EL2624"
+name = "relay"
+
+# Simulator only: the bench loopback wiring.
+[[sim.link]]
+from = "do.ch1"
+to = "di.ch1"
+
+[[sim.link]]
+from = "do.ch2"
+to = "di.ch2"
+
+[[sim.link]]
+from = "do.ch3"
+to = "di.ch3"
+
+[[sim.link]]
+from = "relay.ch1"
+to = "di.ch5"
+
+[[sim.link]]
+from = "relay.ch2"
+to = "di.ch6"
+
+[[sim.link]]
+from = "relay.ch3"
+to = "di.ch7"
+
+[[sim.link]]
+from = "relay.ch4"
+to = "di.ch8"
+
+[[sim.link]]
+from = "ao.load"
+to = "ai.load"
+
+[[sim.link]]
+from = "ao.tune"
+to = "ai.tune"

@@ -168,6 +168,7 @@ impl CommandSpec {
             DeviceKind::ThrottleValve => Some("apc"),
             DeviceKind::TemperatureController => Some("temp"),
             DeviceKind::Contactor => Some("contactor"),
+            DeviceKind::RfMatch => Some("match"),
         }
     }
 }
@@ -310,6 +311,11 @@ static SPECS: &[CommandSpec] = &[
         L::Service,
     ),
     entry("rf.reset", "Reset", D(K::RfGenerator), None, L::Service),
+    entry("match.auto", "Auto", D(K::RfMatch), None, L::Service),
+    entry("match.hold", "Hold", D(K::RfMatch), None, L::Service),
+    entry("match.set_load", "Set load", D(K::RfMatch), NUM, L::Service),
+    entry("match.set_tune", "Set tune", D(K::RfMatch), NUM, L::Service),
+    entry("match.reset", "Reset", D(K::RfMatch), None, L::Service),
     entry(
         "interlock.override",
         "Override",
@@ -510,6 +516,7 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
             K::ThrottleValve => Some("apc.reset"),
             K::TemperatureController => Some("temp.reset"),
             K::Contactor => Some("contactor.reset"),
+            K::RfMatch => Some("match.reset"),
         },
         C::SetFlow(_) => only(K::Mfc, "mfc.set_flow"),
         C::Start => only(K::TurboPump, "turbo.start"),
@@ -520,6 +527,10 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
         C::TempOff => only(K::TemperatureController, "temp.off"),
         C::SwitchOn => only(K::Contactor, "contactor.on"),
         C::SwitchOff => only(K::Contactor, "contactor.off"),
+        C::MatchAuto => only(K::RfMatch, "match.auto"),
+        C::MatchHold => only(K::RfMatch, "match.hold"),
+        C::SetLoad(_) => only(K::RfMatch, "match.set_load"),
+        C::SetTune(_) => only(K::RfMatch, "match.set_tune"),
         C::RfOn => only(K::RfGenerator, "rf.on"),
         C::RfOff => only(K::RfGenerator, "rf.off"),
         C::SetMode(RfMode::Forward) => only(K::RfGenerator, "rf.regulate_forward"),

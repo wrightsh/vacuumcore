@@ -7,7 +7,7 @@
 
 use vc_api::{DeviceCommand, DeviceKind, ValuePlace};
 
-use crate::devices::RF_STATUS_INPUTS;
+use crate::devices::{MATCH_STATUS_INPUTS, RF_STATUS_INPUTS};
 use crate::{Direction, SignalKind};
 
 /// One key of a device kind.
@@ -276,6 +276,29 @@ const TEMPERATURE_CONTROLLER: &[DeviceKey] = &[
     ),
 ];
 
+/// With the two set position outputs, which are given together (D192).
+const POSITIONED: KeyWhen = KeyWhen::Given("load_setpoint");
+
+const RF_MATCH: &[DeviceKey] = &[
+    key("hold", DIGITAL_OUT, Required),
+    key("load_setpoint", ANALOG_OUT, Optional),
+    key_when("tune_setpoint", ANALOG_OUT, Required, POSITIONED),
+    key("load_position", ANALOG_IN, Required),
+    key("tune_position", ANALOG_IN, Required),
+    key("tuning", DIGITAL_IN, Optional),
+    key("failed", DIGITAL_IN, Optional),
+    key("active_low", KeyType::Keys(&MATCH_STATUS_INPUTS), Optional),
+    key("dc_bias", ANALOG_IN, Optional),
+    key("mag_error", ANALOG_IN, Optional),
+    key("phase_error", ANALOG_IN, Optional),
+    key_when("load_preset", NUMBER, Required, POSITIONED),
+    key_when("tune_preset", NUMBER, Required, POSITIONED),
+    key_when("tolerance", NUMBER, Default(Num(2.0)), POSITIONED),
+    key_when("move_timeout_ms", DURATION, Required, POSITIONED),
+    key_when("deviation_ms", DURATION, Required, POSITIONED),
+    key("input_filter_ms", DURATION, Default(Ms(50))),
+];
+
 /// The keys of a `[[device]]` of `kind`, besides those every kind has:
 /// `name`, `system`, `type`, and `[[device.interlock]]`.
 pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
@@ -289,6 +312,7 @@ pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
         DeviceKind::ThrottleValve => THROTTLE_VALVE,
         DeviceKind::TemperatureController => TEMPERATURE_CONTROLLER,
         DeviceKind::Contactor => CONTACTOR,
+        DeviceKind::RfMatch => RF_MATCH,
     }
 }
 
@@ -301,6 +325,8 @@ pub(crate) fn device_key(kind: DeviceKind, name: &str) -> Option<&'static Device
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RangeEnd {
     Zero,
+    /// All of a capacitor's travel, 100 %.
+    FullTravel,
     /// What this key of the device says.
     Key(&'static str),
 }
@@ -311,7 +337,7 @@ pub enum RangeEnd {
 /// [`ResolvedDevice::value_range`]: crate::ResolvedDevice::value_range
 pub fn value_range_keys(kind: DeviceKind, place: ValuePlace) -> Option<(RangeEnd, RangeEnd)> {
     use DeviceCommand as C;
-    use RangeEnd::{Key, Zero};
+    use RangeEnd::{FullTravel, Key, Zero};
     match (kind, place) {
         (DeviceKind::Mfc, ValuePlace::Command(C::SetFlow(_))) => Some((Zero, Key("full_scale"))),
         (DeviceKind::RfGenerator, ValuePlace::Command(C::SetPower(_))) => {
@@ -325,6 +351,10 @@ pub fn value_range_keys(kind: DeviceKind, place: ValuePlace) -> Option<(RangeEnd
         }
         (DeviceKind::TemperatureController, ValuePlace::Command(C::SetTemperature(_))) => {
             Some((Key("min"), Key("max")))
+        }
+        // On a match with the two set positions.
+        (DeviceKind::RfMatch, ValuePlace::Command(C::SetLoad(_) | C::SetTune(_))) => {
+            Some((Zero, FullTravel))
         }
         _ => None,
     }

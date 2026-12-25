@@ -1,0 +1,182 @@
+# What the RF match does, as named scenarios (Goal 16, D168). Each is run
+# through the real state machine of crates/vc-device/src/rf_match.rs every
+# 10 ms, and its timeline is written into docs/devices/rf_match.md. Times
+# are bus time from 0; the inputs are 0 and valid until a step changes
+# them.
+
+[device]
+load_setpoint = true
+tune_setpoint = true
+load_preset = 40.0
+tune_preset = 60.0
+tolerance = 2.0
+move_timeout_ms = 5000
+deviation_ms = 1000
+failed = true
+tuning = true
+
+[[scenario]]
+name = "hold"
+title = "The match is held: the capacitors go to their set positions, both have to be there, and a new one moves again"
+steps = [
+  { at_ms = 0, input = { load_position = 10.0, tune_position = 60.0 } },
+  { at_ms = 100, command = "match.hold" },
+  { at_ms = 1500, input = { load_position = 41.0 } },
+  { at_ms = 3000, command = "match.set_tune", value = 30.0 },
+  { at_ms = 4000, input = { tune_position = 30.0 } },
+  { until_ms = 4500 },
+]
+
+[[scenario]]
+name = "strike"
+title = "A strike: held at its presets, then let go, and the match tunes to where it likes with the set positions left on the outputs"
+steps = [
+  { at_ms = 0, input = { load_position = 40.0, tune_position = 60.0 } },
+  { at_ms = 0, command = "match.hold" },
+  { at_ms = 2000, command = "match.auto" },
+  { at_ms = 2100, input = { tuning = true, load_position = 55.0, tune_position = 20.0 } },
+  { at_ms = 4000, input = { tuning = false } },
+  { until_ms = 9000 },
+]
+
+[[scenario]]
+name = "move_timeout"
+title = "A capacitor does not arrive; Reset leaves the match in auto, and the next hold goes to the same set positions"
+steps = [
+  { at_ms = 0, input = { load_position = 40.0, tune_position = 10.0 } },
+  { at_ms = 0, command = "match.hold" },
+  { at_ms = 6000, command = "match.reset" },
+  { at_ms = 6500, input = { tune_position = 60.0 } },
+  { at_ms = 7000, command = "match.hold" },
+  { until_ms = 7500 },
+]
+
+[[scenario]]
+name = "position_lost"
+title = "A short time out of tolerance is nothing; one of the deviation time is a fault"
+steps = [
+  { at_ms = 0, input = { load_position = 40.0, tune_position = 60.0 } },
+  { at_ms = 0, command = "match.hold" },
+  { at_ms = 1000, input = { load_position = 45.0 } },
+  { at_ms = 1900, input = { load_position = 40.0 } },
+  { at_ms = 3000, input = { load_position = 45.0 } },
+  { until_ms = 4500 },
+]
+
+[[scenario]]
+name = "match_failed"
+title = "The match reports a failure while held: a flicker is nothing, and one that stays is a fault"
+steps = [
+  { at_ms = 0, input = { load_position = 40.0, tune_position = 60.0 } },
+  { at_ms = 0, command = "match.hold" },
+  { at_ms = 1000, input = { failed = true } },
+  { at_ms = 1030, input = { failed = false } },
+  { at_ms = 2000, input = { failed = true } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "match_failed_in_auto"
+title = "A failure is a fault in auto too, and again after a Reset while it is still there"
+steps = [
+  { at_ms = 0, input = { failed = true } },
+  { at_ms = 1000, command = "match.reset" },
+  { at_ms = 2000, input = { failed = false } },
+  { at_ms = 2100, command = "match.reset" },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "invalid_input"
+title = "An input that is not valid is nothing in auto, and a fault after the filter while held"
+steps = [
+  { at_ms = 0, input = { load_position = 40.0, tune_position = 60.0, valid = false } },
+  { at_ms = 1000, input = { valid = true } },
+  { at_ms = 1000, command = "match.hold" },
+  { at_ms = 2000, input = { valid = false } },
+  { at_ms = 2030, input = { valid = true } },
+  { at_ms = 3000, input = { valid = false } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "bus_lost"
+title = "The bus is lost while held, a fault at once"
+steps = [
+  { at_ms = 0, input = { load_position = 40.0, tune_position = 60.0 } },
+  { at_ms = 0, command = "match.hold" },
+  { at_ms = 1000, input = { bus_lost = true } },
+  { at_ms = 2000, input = { bus_lost = false } },
+  { at_ms = 2500, command = "match.reset" },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "bus_lost_in_auto"
+title = "The bus is lost in auto: no fault, and the set positions left on the outputs are 0 from then on"
+steps = [
+  { at_ms = 0, input = { load_position = 40.0, tune_position = 60.0 } },
+  { at_ms = 0, command = "match.hold" },
+  { at_ms = 1000, command = "match.auto" },
+  { at_ms = 2000, input = { bus_lost = true } },
+  { at_ms = 3000, input = { bus_lost = false } },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "all_off"
+title = "All off while held lets go at once, with the set positions at 0"
+steps = [
+  { at_ms = 0, input = { load_position = 40.0, tune_position = 60.0 } },
+  { at_ms = 0, command = "match.hold" },
+  { at_ms = 1000, command = "all_off" },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "set_in_auto"
+title = "A set position given in auto is kept for the next hold; one above 100 is held to 100"
+steps = [
+  { at_ms = 0, command = "match.set_load", value = 25.0 },
+  { at_ms = 100, command = "match.set_tune", value = 120.0 },
+  { at_ms = 1000, input = { load_position = 25.0, tune_position = 100.0 } },
+  { at_ms = 1000, command = "match.hold" },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "passes_through"
+title = "A capacitor that only passes its set position counts as there, until the deviation time is over"
+steps = [
+  { at_ms = 0, input = { load_position = 40.0, tune_position = 10.0 } },
+  { at_ms = 0, command = "match.hold" },
+  { at_ms = 1000, input = { tune_position = 60.0 } },
+  { at_ms = 1010, input = { tune_position = 90.0 } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "refused"
+title = "What is refused changes nothing"
+steps = [
+  { at_ms = 0, input = { load_position = 40.0, tune_position = 60.0 } },
+  { at_ms = 0, command = "match.reset" },
+  { at_ms = 100, command = "match.set_load", value = nan },
+  { at_ms = 200, command = "match.hold" },
+  { at_ms = 1000, input = { failed = true } },
+  { at_ms = 2000, command = "match.auto" },
+  { until_ms = 2100 },
+]
+
+[[scenario]]
+name = "without_set_positions"
+title = "A match without set positions holds where it is, and a capacitor that then moves is no fault"
+device = { load_setpoint = false, tune_setpoint = false, load_preset = false, tune_preset = false, tolerance = false, move_timeout_ms = false, deviation_ms = false }
+steps = [
+  { at_ms = 0, input = { load_position = 33.0, tune_position = 71.0 } },
+  { at_ms = 0, command = "match.hold" },
+  { at_ms = 1000, input = { load_position = 90.0 } },
+  { at_ms = 5000, command = "match.set_load", value = 50.0 },
+  { at_ms = 6000, command = "match.auto" },
+  { until_ms = 6500 },
+]

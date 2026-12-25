@@ -7,9 +7,9 @@
 //! list too.
 
 use vc_device::{
-    ContactorFault, ContactorState, FaultCause, GaugeState, MfcFault, MfcState, RfFault, RfState,
-    TemperatureFault, TemperatureState, ThrottleValveFault, ThrottleValveState, TurboFault,
-    TurboState, TwoPositionState, ValveFault, ValveState,
+    ContactorFault, ContactorState, FaultCause, GaugeState, MfcFault, MfcState, RfFault,
+    RfMatchFault, RfMatchState, RfState, TemperatureFault, TemperatureState, ThrottleValveFault,
+    ThrottleValveState, TurboFault, TurboState, TwoPositionState, ValveFault, ValveState,
 };
 
 use crate::{DeviceKind, DeviceStatus};
@@ -42,6 +42,7 @@ listed! { DeviceKind, KIND_WORDS, KINDS, kind_word:
     ThrottleValve => "throttle_valve",
     TemperatureController => "temperature_controller",
     Contactor => "contactor",
+    RfMatch => "rf_match",
 }
 
 // A settled state's name is its `ConditionState`'s; a test compares them.
@@ -111,6 +112,13 @@ listed! { ContactorState, CONTACTOR_STATES, CONTACTOR_STATE_VALUES, contactor_st
     Fault => "fault",
 }
 
+listed! { RfMatchState, RF_MATCH_STATES, RF_MATCH_STATE_VALUES, rf_match_state:
+    Auto => "auto",
+    Moving => "moving",
+    Holding => "holding",
+    Fault => "fault",
+}
+
 listed! { #[cfg(test)] FaultCause, TWO_POSITION_FAULTS, TWO_POSITION_FAULT_VALUES, two_position_fault:
     ActuateTimeout => "actuate_timeout",
     ReturnTimeout => "return_timeout",
@@ -166,6 +174,12 @@ listed! { #[cfg(test)] ContactorFault, CONTACTOR_FAULTS, CONTACTOR_FAULT_VALUES,
     ContactLost => "contact_lost",
     IoInvalid => "io_invalid",
 }
+listed! { #[cfg(test)] RfMatchFault, RF_MATCH_FAULTS, RF_MATCH_FAULT_VALUES, rf_match_fault:
+    MoveTimeout => "move_timeout",
+    PositionLost => "position_lost",
+    MatchFailed => "match_failed",
+    IoInvalid => "io_invalid",
+}
 
 impl DeviceKind {
     /// Every kind, in the order they are declared.
@@ -196,6 +210,7 @@ impl DeviceKind {
             DeviceKind::ThrottleValve => THROTTLE_VALVE_STATES,
             DeviceKind::TemperatureController => TEMPERATURE_STATES,
             DeviceKind::Contactor => CONTACTOR_STATES,
+            DeviceKind::RfMatch => RF_MATCH_STATES,
         }
     }
 
@@ -217,6 +232,7 @@ impl DeviceKind {
             DeviceKind::ThrottleValve => THROTTLE_VALVE_FAULTS,
             DeviceKind::TemperatureController => TEMPERATURE_FAULTS,
             DeviceKind::Contactor => CONTACTOR_FAULTS,
+            DeviceKind::RfMatch => RF_MATCH_FAULTS,
         }
     }
 }
@@ -239,6 +255,7 @@ impl DeviceStatus {
             DeviceStatus::ThrottleValve(_) => DeviceKind::ThrottleValve,
             DeviceStatus::TemperatureController(_) => DeviceKind::TemperatureController,
             DeviceStatus::Contactor(_) => DeviceKind::Contactor,
+            DeviceStatus::RfMatch(_) => DeviceKind::RfMatch,
         }
     }
 
@@ -254,6 +271,7 @@ impl DeviceStatus {
             DeviceStatus::ThrottleValve(s) => throttle_valve_state(s.state),
             DeviceStatus::TemperatureController(s) => temperature_state(s.state),
             DeviceStatus::Contactor(s) => contactor_state(s.state),
+            DeviceStatus::RfMatch(s) => rf_match_state(s.state),
         }
     }
 
@@ -270,6 +288,7 @@ impl DeviceStatus {
             DeviceStatus::ThrottleValve(s) => s.fault.map(throttle_valve_fault),
             DeviceStatus::TemperatureController(s) => s.fault.map(temperature_fault),
             DeviceStatus::Contactor(s) => s.fault.map(contactor_fault),
+            DeviceStatus::RfMatch(s) => s.fault.map(rf_match_fault),
         }
     }
 
@@ -296,6 +315,9 @@ impl DeviceStatus {
             }
             DeviceStatus::Contactor(s) => {
                 s.state = named(CONTACTOR_STATES, CONTACTOR_STATE_VALUES, state)?;
+            }
+            DeviceStatus::RfMatch(s) => {
+                s.state = named(RF_MATCH_STATES, RF_MATCH_STATE_VALUES, state)?;
             }
         }
         Some(status)
@@ -327,7 +349,7 @@ mod tests {
 
     #[test]
     fn kinds_and_their_words() {
-        assert_eq!(DeviceKind::ALL.len(), 9);
+        assert_eq!(DeviceKind::ALL.len(), 10);
         assert!(unique(KIND_WORDS));
         for kind in DeviceKind::ALL.iter().copied() {
             assert_eq!(DeviceKind::from_word(kind.word()), Some(kind));
@@ -350,11 +372,23 @@ mod tests {
     }
 
     /// A settled state is exactly one a condition can require, and the
-    /// condition of its name holds in it and in no other state.
+    /// condition of its name holds in it and in no other state. A word that
+    /// stands for several states is no state, and holds in settled ones only.
     #[test]
     fn settled_states_are_the_condition_states() {
         for kind in DeviceKind::ALL.iter().copied() {
             for condition in kind.condition_states() {
+                if condition.is_group() {
+                    assert!(!kind.states().contains(&condition.name()), "{condition:?}");
+                    let holds: Vec<_> = kind
+                        .states()
+                        .iter()
+                        .filter(|s| condition.holds(&DeviceStatus::in_state(kind, s).unwrap()))
+                        .collect();
+                    assert!(holds.len() > 1, "{kind:?} {condition:?}");
+                    assert!(holds.iter().all(|s| kind.is_settled(s)), "{holds:?}");
+                    continue;
+                }
                 assert!(kind.states().contains(&condition.name()), "{condition:?}");
                 for state in kind.states() {
                     let status = DeviceStatus::in_state(kind, state).unwrap();
@@ -366,7 +400,9 @@ mod tests {
                 }
             }
             let settled = kind.states().iter().filter(|s| kind.is_settled(s)).count();
-            assert_eq!(settled, kind.condition_states().len(), "{kind:?}");
+            let conditions = kind.condition_states().iter();
+            let named = conditions.filter(|c| !c.is_group()).count();
+            assert_eq!(settled, named, "{kind:?}");
             assert!(!kind.is_settled("fault"));
         }
     }
@@ -407,6 +443,7 @@ mod tests {
         check!(ThrottleValve, THROTTLE_VALVE_FAULT_VALUES);
         check!(TemperatureController, TEMPERATURE_FAULT_VALUES);
         check!(Contactor, CONTACTOR_FAULT_VALUES);
+        check!(RfMatch, RF_MATCH_FAULT_VALUES);
         for kind in DeviceKind::ALL.iter().copied() {
             assert_eq!(DeviceStatus::initial(kind).fault_name(), None);
             // Fault is a state of exactly the kinds that have faults.

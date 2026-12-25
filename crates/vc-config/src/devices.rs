@@ -5,9 +5,9 @@ use serde::Deserialize;
 use vc_api::DeviceKind;
 use vc_device::{
     BusDuration, ContactorConfig, ContactorSensing, GaugeConfig, GaugeConversion, MfcConfig,
-    MfcOnFault, Normally, OnFault, PressureUnit, Regulation, RfConfig, RfMode, TemperatureConfig,
-    TemperatureOnFault, ThrottleValveConfig, TurboConfig, TurboOnFault, TwoPositionConfig,
-    ValveConfig,
+    MfcOnFault, Normally, OnFault, PressureUnit, Regulation, RfConfig, RfMatchConfig,
+    RfMatchPositioning, RfMode, TemperatureConfig, TemperatureOnFault, ThrottleValveConfig,
+    TurboConfig, TurboOnFault, TwoPositionConfig, ValveConfig,
 };
 
 use crate::device_keys::{KeyDefault, KeyNeed, KeyType, device_key};
@@ -111,6 +111,25 @@ pub enum DeviceSpec {
         /// Its auxiliary contact, on while it is closed.
         contact_input: Option<usize>,
     },
+    /// A matching network that tunes by itself (Goal 19, D192), its
+    /// positions in % of travel through their scales.
+    RfMatch {
+        config: RfMatchConfig,
+        /// Digital output: on to hold, off to leave it to tune.
+        hold: usize,
+        /// Analog outputs, load then tune; both, or a match that holds
+        /// where it is.
+        setpoints: Option<[usize; 2]>,
+        /// Analog inputs, load then tune.
+        positions: [usize; 2],
+        /// Optional digital inputs, in [`MATCH_STATUS_INPUTS`] order.
+        status: [Option<usize>; 2],
+        /// Which of `status` read 0 when asserted.
+        active_low: [bool; 2],
+        /// Optional analog inputs in volts, in [`MATCH_READINGS`] order,
+        /// shown only.
+        readings: [Option<usize>; 3],
+    },
 }
 
 /// The unit of every temperature.
@@ -119,6 +138,14 @@ pub const TEMPERATURE_UNIT: &str = "°C";
 /// The RF generator's optional status inputs, in the order of
 /// `DeviceSpec::RfGenerator::status`.
 pub const RF_STATUS_INPUTS: [&str; 4] = ["rf_status", "ac_on", "overtemp", "at_limit"];
+
+/// An RF match's optional status inputs, in the order of
+/// `DeviceSpec::RfMatch::status`.
+pub const MATCH_STATUS_INPUTS: [&str; 2] = ["tuning", "failed"];
+
+/// An RF match's optional readings, in the order of
+/// `DeviceSpec::RfMatch::readings`.
+pub const MATCH_READINGS: [&str; 3] = ["dc_bias", "mag_error", "phase_error"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedDevice {
@@ -164,6 +191,12 @@ impl ResolvedDevice {
                 DeviceSpec::TemperatureController { config, .. },
                 P::Command(C::SetTemperature(_)),
             ) => Some((config.min, config.max)),
+            (
+                DeviceSpec::RfMatch {
+                    setpoints: Some(_), ..
+                },
+                P::Command(C::SetLoad(_) | C::SetTune(_)),
+            ) => Some((0.0, 100.0)),
             _ => None,
         }
     }
@@ -176,6 +209,7 @@ impl ResolvedDevice {
             DeviceSpec::Mfc { unit, .. } | DeviceSpec::RfGenerator { unit, .. } => Some(unit),
             DeviceSpec::ThrottleValve { unit, .. } => Some(unit.name()),
             DeviceSpec::TemperatureController { .. } => Some(TEMPERATURE_UNIT),
+            DeviceSpec::RfMatch { .. } => Some("%"),
             _ => None,
         }
     }
@@ -285,6 +319,28 @@ impl ResolvedDevice {
             } => {
                 v.push(("output", *output));
                 v.extend(contact_input.map(|s| ("contact_input", s)));
+            }
+            DeviceSpec::RfMatch {
+                hold,
+                setpoints,
+                positions,
+                status,
+                readings,
+                ..
+            } => {
+                v.push(("hold", *hold));
+                if let Some([load, tune]) = setpoints {
+                    v.push(("load_setpoint", *load));
+                    v.push(("tune_setpoint", *tune));
+                }
+                v.push(("load_position", positions[0]));
+                v.push(("tune_position", positions[1]));
+                for (role, s) in MATCH_STATUS_INPUTS.iter().zip(status) {
+                    v.extend(s.map(|s| (*role, s)));
+                }
+                for (role, s) in MATCH_READINGS.iter().zip(readings) {
+                    v.extend(s.map(|s| (*role, s)));
+                }
             }
         }
         v
@@ -418,6 +474,20 @@ struct RawDevice {
     contact_input: Option<String>,
     timeout_ms: Option<u64>,
     switch_ms: Option<u64>,
+    // rf_match
+    hold: Option<String>,
+    load_setpoint: Option<String>,
+    tune_setpoint: Option<String>,
+    load_position: Option<String>,
+    tune_position: Option<String>,
+    tuning: Option<String>,
+    failed: Option<String>,
+    dc_bias: Option<String>,
+    mag_error: Option<String>,
+    phase_error: Option<String>,
+    load_preset: Option<f32>,
+    tune_preset: Option<f32>,
+    move_timeout_ms: Option<u64>,
     // every type with commands
     #[serde(default)]
     interlock: Vec<RawInterlock>,
@@ -425,7 +495,7 @@ struct RawDevice {
 
 impl RawDevice {
     /// Every optional key, and whether the file gave it.
-    fn given(&self) -> [(&'static str, bool); 65] {
+    fn given(&self) -> [(&'static str, bool); 78] {
         [
             ("output", self.output.is_some()),
             ("on_fault", self.on_fault.is_some()),
@@ -495,6 +565,19 @@ impl RawDevice {
             ("contact_input", self.contact_input.is_some()),
             ("timeout_ms", self.timeout_ms.is_some()),
             ("switch_ms", self.switch_ms.is_some()),
+            ("hold", self.hold.is_some()),
+            ("load_setpoint", self.load_setpoint.is_some()),
+            ("tune_setpoint", self.tune_setpoint.is_some()),
+            ("load_position", self.load_position.is_some()),
+            ("tune_position", self.tune_position.is_some()),
+            ("tuning", self.tuning.is_some()),
+            ("failed", self.failed.is_some()),
+            ("dc_bias", self.dc_bias.is_some()),
+            ("mag_error", self.mag_error.is_some()),
+            ("phase_error", self.phase_error.is_some()),
+            ("load_preset", self.load_preset.is_some()),
+            ("tune_preset", self.tune_preset.is_some()),
+            ("move_timeout_ms", self.move_timeout_ms.is_some()),
         ]
     }
 
@@ -1480,6 +1563,170 @@ fn rf_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
     })
 }
 
+/// A matching network that tunes by itself (Goal 19): a hold output, its two
+/// positions in, and optionally the two positions to hold out, together.
+fn rf_match_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
+    d.only(cx)?;
+    let name = cx.required(
+        "hold",
+        d.hold.as_deref(),
+        "the output that holds the match, off to let it tune",
+    )?;
+    let hold = cx.signal("hold", name)?;
+    let setpoints = match (&d.load_setpoint, &d.tune_setpoint) {
+        (Some(load), Some(tune)) => Some([
+            cx.signal("load_setpoint", load)?,
+            cx.signal("tune_setpoint", tune)?,
+        ]),
+        (None, None) => None,
+        (None, Some(_)) => {
+            return Err(cx.key(
+                "load_setpoint",
+                "missing; `tune_setpoint` is given, and the two go together",
+            ));
+        }
+        (Some(_), None) => {
+            return Err(cx.key(
+                "tune_setpoint",
+                "missing; `load_setpoint` is given, and the two go together",
+            ));
+        }
+    };
+    let name = cx.required(
+        "load_position",
+        d.load_position.as_deref(),
+        "where the load capacitor is, an analog input",
+    )?;
+    let load = cx.signal("load_position", name)?;
+    let name = cx.required(
+        "tune_position",
+        d.tune_position.as_deref(),
+        "where the tune capacitor is, an analog input",
+    )?;
+    let positions = [load, cx.signal("tune_position", name)?];
+
+    let mut status = [None; 2];
+    let given = [&d.tuning, &d.failed];
+    for ((slot, key), name) in status.iter_mut().zip(MATCH_STATUS_INPUTS).zip(given) {
+        if let Some(name) = name {
+            *slot = Some(cx.signal(key, name)?);
+        }
+    }
+    let mut active_low = [false; 2];
+    for role in d.active_low.iter().flatten() {
+        let Some(n) = MATCH_STATUS_INPUTS.iter().position(|r| r == role) else {
+            return Err(cx.key(
+                "active_low",
+                format!("`{role}` is not one of {}", MATCH_STATUS_INPUTS.join(", ")),
+            ));
+        };
+        if status[n].is_none() {
+            return Err(cx.key("active_low", format!("`{role}` is not wired")));
+        }
+        active_low[n] = true;
+    }
+    let mut readings = [None; 3];
+    let given = [&d.dc_bias, &d.mag_error, &d.phase_error];
+    for ((slot, key), name) in readings.iter_mut().zip(MATCH_READINGS).zip(given) {
+        if let Some(name) = name {
+            *slot = Some(cx.signal(key, name)?);
+        }
+    }
+
+    // A terminal scales in volts by itself, so a position left alone is
+    // refused rather than taken for a percentage.
+    let scaled_in = |key: &str, signal: usize, unit: &str| {
+        let scale = cx.bus.signals[signal].scale.as_ref();
+        match scale.map(|s| s.unit.as_str()) {
+            None | Some("") => Ok(()),
+            Some(found) if found == unit => Ok(()),
+            Some(found) => Err(cx.key(key, format!("scaled in {found}; this needs {unit}"))),
+        }
+    };
+    if let Some([load, tune]) = setpoints {
+        scaled_in("load_setpoint", load, "%")?;
+        scaled_in("tune_setpoint", tune, "%")?;
+    }
+    scaled_in("load_position", positions[0], "%")?;
+    scaled_in("tune_position", positions[1], "%")?;
+    for (key, signal) in MATCH_READINGS.iter().zip(readings) {
+        if let Some(signal) = signal {
+            scaled_in(key, signal, "V")?;
+        }
+    }
+
+    let positioning = if setpoints.is_some() {
+        let preset = |key: &str, v: Option<f32>, why: &str| {
+            let v = cx.required(key, v, why)?;
+            if (0.0..=100.0).contains(&v) {
+                Ok(v)
+            } else {
+                Err(cx.key(key, "must be 0 to 100, in % of travel"))
+            }
+        };
+        let tolerance = cx.number_or_default("tolerance", d.tolerance)?;
+        if !(tolerance.is_finite() && tolerance > 0.0) {
+            return Err(cx.key("tolerance", "must be a number above zero"));
+        }
+        let ms = |key: &str, v: Option<u64>, why: &str| {
+            cx.required(key, v, why).and_then(|ms| cx.duration(key, ms))
+        };
+        Some(RfMatchPositioning {
+            load_preset: preset(
+                "load_preset",
+                d.load_preset,
+                "the load position to hold until another is set",
+            )?,
+            tune_preset: preset(
+                "tune_preset",
+                d.tune_preset,
+                "the tune position to hold until another is set",
+            )?,
+            tolerance,
+            move_timeout: ms(
+                "move_timeout_ms",
+                d.move_timeout_ms,
+                "how long the capacitors may take to arrive",
+            )?,
+            deviation: ms(
+                "deviation_ms",
+                d.deviation_ms,
+                "how long a capacitor may be out of tolerance once held",
+            )?,
+        })
+    } else {
+        for (key, given) in [
+            ("load_preset", d.load_preset.is_some()),
+            ("tune_preset", d.tune_preset.is_some()),
+            ("tolerance", d.tolerance.is_some()),
+            ("move_timeout_ms", d.move_timeout_ms.is_some()),
+            ("deviation_ms", d.deviation_ms.is_some()),
+        ] {
+            if given {
+                let problem = "applies only with `load_setpoint` and `tune_setpoint`";
+                return Err(cx.key(key, problem));
+            }
+        }
+        None
+    };
+    let input_filter = match d.input_filter_ms {
+        None => cx.ms_or_default("input_filter_ms", None)?,
+        Some(ms) => cx.duration("input_filter_ms", ms)?,
+    };
+    Ok(DeviceSpec::RfMatch {
+        config: RfMatchConfig {
+            positioning,
+            input_filter,
+        },
+        hold,
+        setpoints,
+        positions,
+        status,
+        active_low,
+        readings,
+    })
+}
+
 /// What a valve and a two-position device have in common: the output, what
 /// it does in a fault, and the input filter.
 fn two_ended(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<(usize, OnFault, BusDuration), String> {
@@ -1671,7 +1918,7 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             return Err(format!(
                 "{at}, key `type`: `{}` is not \"valve\", \"two_position\", \"gauge\", \"mfc\", \
                  \"turbo_pump\", \"rf_generator\", \"throttle_valve\", \
-                 \"temperature_controller\", or \"contactor\"",
+                 \"temperature_controller\", \"contactor\", or \"rf_match\"",
                 d.ty
             ));
         };
@@ -1693,6 +1940,7 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             DeviceKind::ThrottleValve => throttle_valve_spec(&mut cx, &d)?,
             DeviceKind::TemperatureController => temperature_spec(&mut cx, &d)?,
             DeviceKind::Contactor => contactor_spec(&mut cx, &d)?,
+            DeviceKind::RfMatch => rf_match_spec(&mut cx, &d)?,
         };
         // Join the system, creating it if the file declares none.
         let group = d.system.clone().unwrap_or_default();
@@ -3075,6 +3323,166 @@ deviation_ms = 30000
         assert!(bus.slaves.iter().all(|s| s.terminal.name != "EL3314"));
     }
 
+    /// The bench match's bus, with an EL4002 and an EL3062 to spare for the
+    /// keys the bench does not wire.
+    fn match_bus() -> ResolvedBus {
+        let more = "\n[[slave]]\nposition = 6\ntype = \"EL4002\"\nname = \"ao2\"\n\
+                    [[slave]]\nposition = 7\ntype = \"EL3064\"\nname = \"ai2\"\n";
+        let text = format!("{}{more}", crate::BENCH_MATCH_CONFIG);
+        resolve("match.toml", &text, &Catalogue::builtin().unwrap()).unwrap()
+    }
+
+    /// A match without set positions, as an AE Navio (D192).
+    const FREEZES: &str = "[[device]]\nname = \"m\"\ntype = \"rf_match\"\nhold = \"relay.ch1\"\n\
+         load_position = \"ai.load\"\ntune_position = \"ai.tune\"\n\
+         tuning = \"di.ch3\"\nactive_low = [\"tuning\"]\ndc_bias = \"ai2.ch1.value\"\n";
+
+    #[test]
+    fn the_bench_match_resolves() {
+        let bus = match_bus();
+        let d = resolve_devices("d.toml", crate::BENCH_MATCH_DEVICES, &bus).unwrap();
+        let m = &d.devices[0];
+        assert_eq!(m.kind(), DeviceKind::RfMatch);
+        let names: Vec<(&str, &str)> = m
+            .signals()
+            .into_iter()
+            .map(|(role, s)| (role, bus.signals[s].name.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("hold", "relay.ch1"),
+                ("load_setpoint", "ao.load"),
+                ("tune_setpoint", "ao.tune"),
+                ("load_position", "ai.load"),
+                ("tune_position", "ai.tune"),
+                ("tuning", "di.ch3"),
+                ("failed", "di.ch2"),
+            ]
+        );
+        let DeviceSpec::RfMatch { config, .. } = &m.spec else {
+            panic!("a match: {:?}", m.spec);
+        };
+        assert_eq!(
+            config.positioning,
+            Some(RfMatchPositioning {
+                load_preset: 40.0,
+                tune_preset: 60.0,
+                tolerance: 2.0,
+                move_timeout: BusDuration::from_millis(5000),
+                deviation: BusDuration::from_millis(1000),
+            })
+        );
+        assert_eq!(config.input_filter, BusDuration::from_millis(50));
+        assert_eq!(m.unit(), Some("%"));
+        use vc_api::{DeviceCommand as C, ValuePlace as P};
+        for c in [C::SetLoad(0.0), C::SetTune(0.0)] {
+            assert_eq!(m.value_range(P::Command(c)), Some((0.0, 100.0)));
+        }
+    }
+
+    #[test]
+    fn a_match_without_set_positions_resolves() {
+        let bus = match_bus();
+        let d = load(FREEZES, &bus).unwrap();
+        let DeviceSpec::RfMatch {
+            config,
+            setpoints,
+            status,
+            active_low,
+            readings,
+            ..
+        } = &d.devices[0].spec
+        else {
+            panic!("a match");
+        };
+        assert_eq!((config.positioning, *setpoints), (None, None));
+        assert_eq!(*status, [bus.signal("di.ch3"), None]);
+        assert_eq!(*active_low, [true, false]);
+        assert_eq!(*readings, [bus.signal("ai2.ch1.value"), None, None]);
+        // No recipe can set a position it does not have.
+        for place in DeviceKind::RfMatch.value_places() {
+            assert_eq!(d.devices[0].value_range(*place), None);
+        }
+    }
+
+    #[test]
+    fn bad_matches_say_what_is_wrong() {
+        let bus = match_bus();
+        let bench = crate::BENCH_MATCH_DEVICES;
+        for (from, to, problem) in [
+            (
+                "load_setpoint = \"ao.load\"\n",
+                "",
+                "key `load_setpoint`: missing; `tune_setpoint` is given",
+            ),
+            (
+                "tune_setpoint = \"ao.tune\"\n",
+                "",
+                "key `tune_setpoint`: missing; `load_setpoint` is given",
+            ),
+            (
+                "\"ao.load\"",
+                "\"ao2.ch1.value\"",
+                "key `load_setpoint`: scaled in V; this needs %",
+            ),
+            (
+                "\"ai.tune\"",
+                "\"ai2.ch1.value\"",
+                "key `tune_position`: scaled in V; this needs %",
+            ),
+            (
+                "\"ai.tune\"",
+                "\"ai.load\"",
+                "key `tune_position`: `ai.load` is already used by this device's",
+            ),
+            (
+                "\"relay.ch1\"",
+                "\"di.ch1\"",
+                "key `hold`: `di.ch1` is not an output",
+            ),
+            (
+                "load_preset = 40.0",
+                "load_preset = 140.0",
+                "key `load_preset`: must be 0 to 100",
+            ),
+            (
+                "tune_preset = 60.0",
+                "tune_preset = nan",
+                "key `tune_preset`: must be 0 to 100",
+            ),
+            (
+                "tolerance = 2.0",
+                "tolerance = 0.0",
+                "key `tolerance`: must be a number above zero",
+            ),
+            (
+                "move_timeout_ms = 5000",
+                "move_timeout_ms = 10",
+                "key `move_timeout_ms`: 10 ms is too short",
+            ),
+            (
+                "tuning = \"di.ch3\"",
+                "active_low = [\"tuning\"]",
+                "key `active_low`: `tuning` is not wired",
+            ),
+            (
+                "tuning = \"di.ch3\"",
+                "active_low = [\"hold\"]",
+                "key `active_low`: `hold` is not one of tuning, failed",
+            ),
+        ] {
+            assert!(bench.contains(from), "{from}");
+            let p = load(&bench.replacen(from, to, 1), &bus).unwrap_err();
+            assert!(p.contains(problem), "{from} -> {to}: {p}");
+        }
+        let p = load(&format!("{FREEZES}mag_error = \"ao.load\"\n"), &bus).unwrap_err();
+        assert!(
+            p.contains("key `mag_error`: `ao.load` is not an input"),
+            "{p}"
+        );
+    }
+
     /// A small file of each kind on a bus with signals to spare. A kind
     /// with two forms is here in both.
     fn samples() -> Vec<(DeviceKind, ResolvedBus, String)> {
@@ -3147,6 +3555,8 @@ deviation_ms = 30000
                     "output = \"do.ch4\"\ncontact_input = \"di.ch4\"\ntimeout_ms = 200\n",
                 ),
             ),
+            (K::RfMatch, match_bus(), bare(crate::BENCH_MATCH_DEVICES)),
+            (K::RfMatch, match_bus(), FREEZES.to_owned()),
         ]
     }
 
@@ -3273,8 +3683,14 @@ deviation_ms = 30000
                     }
                     KeyNeed::Optional => {
                         // `active_low` names the inputs, so it is not here
-                        // to be wrong when one of them goes.
-                        let less = without(&less, "active_low");
+                        // to be wrong when one of them goes. Nor are the
+                        // keys that apply only with this one.
+                        let mut less = without(&less, "active_low");
+                        for other in device_keys(kind) {
+                            if other.when == Some(KeyWhen::Given(name)) {
+                                less = without(&less, other.name);
+                            }
+                        }
                         load(&less, &bus).unwrap();
                     }
                     KeyNeed::Default(default) => {
@@ -3388,11 +3804,16 @@ deviation_ms = 30000
             let d = load(&text, &bus).unwrap();
             let end = |end: RangeEnd| match end {
                 RangeEnd::Zero => 0.0,
+                RangeEnd::FullTravel => 100.0,
                 RangeEnd::Key(key) => {
                     let line = line_of(&text, key).unwrap();
                     line.split('=').nth(1).unwrap().trim().parse().unwrap()
                 }
             };
+            // A match without set positions takes no value (D192).
+            if kind == DeviceKind::RfMatch && line_of(&text, "load_setpoint").is_none() {
+                continue;
+            }
             for place in kind.value_places() {
                 let (low, high) = value_range_keys(kind, *place).unwrap();
                 assert_eq!(

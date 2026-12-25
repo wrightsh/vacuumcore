@@ -16,6 +16,7 @@ They describe equipment protection and process correctness, not safety functions
 | [Throttle valve](throttle_valve.md) | `throttle_valve` | A throttle valve that holds a pressure with its own control loop, from a transducer wired to it. |
 | [Temperature controller](temperature_controller.md) | `temperature_controller` | A temperature controller that closes its own loop, such as one on a serial line. |
 | [Contactor](contactor.md) | `contactor` | A contactor that switches power, such as a heater's: one digital output closes it, and an auxiliary contact, which may be left out, says whether it is closed. |
+| [RF match](rf_match.md) | `rf_match` | An RF matching network that tunes by itself, from its own magnitude and phase detector. |
 
 ## Tools
 
@@ -29,6 +30,7 @@ interlocks, and the behaviors that use them.
 | [Bench: gauge](../tools/bench-gauge.md) | [tools/bench/gauge](../../tools/bench/gauge) | 1 |
 | [Bench: heater](../tools/bench-heater.md) | [tools/bench/heater](../../tools/bench/heater) | 2 |
 | [Bench: interlocks](../tools/bench-interlocks.md) | [tools/bench/interlocks](../../tools/bench/interlocks) | 4 |
+| [Bench: RF match](../tools/bench-match.md) | [tools/bench/match](../../tools/bench/match) | 1 |
 | [Bench: MFC](../tools/bench-mfc.md) | [tools/bench/mfc](../../tools/bench/mfc) | 1 |
 | [Bench: RF generator](../tools/bench-rf.md) | [tools/bench/rf](../../tools/bench/rf) | 1 |
 | [Bench as a small tool](../tools/bench-small-tool.md) | [tools/bench/small-tool](../../tools/bench/small-tool) | 5 |

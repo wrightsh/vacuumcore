@@ -2,7 +2,8 @@
 
 use vc_api::DeviceStatus;
 use vc_device::{
-    BusDuration, ContactorFault, ContactorState, GaugeState, PressureUnit, TemperatureFault,
+    BusDuration, ContactorFault, ContactorState, GaugeState, PressureUnit, RfMatchFault,
+    TemperatureFault,
 };
 
 /// The text for one device row, from its status.
@@ -60,6 +61,15 @@ fn contactor_fault(fault: ContactorFault) -> &'static str {
         ContactorFault::OffTimeout => "did not open, may be welded",
         ContactorFault::ContactLost => "contact changed by itself",
         ContactorFault::IoInvalid => "input not valid",
+    }
+}
+
+fn match_fault(fault: RfMatchFault) -> &'static str {
+    match fault {
+        RfMatchFault::MoveTimeout => "did not reach its set position",
+        RfMatchFault::PositionLost => "off its set position",
+        RfMatchFault::MatchFailed => "the match reports a failure",
+        RfMatchFault::IoInvalid => "input not valid",
     }
 }
 
@@ -156,6 +166,20 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
             match s.last_settle {
                 Some(d) => format!("settled in {} s", secs(d)),
                 None => "settled in —".to_owned(),
+            },
+        ),
+        DeviceStatus::RfMatch(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| match_fault(f).to_owned()),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.hold,
+            match s.last_move {
+                Some(d) => format!("moved in {} s", secs(d)),
+                // One that holds where it is never moves to a position.
+                None if !s.positioned => String::new(),
+                None => "moved in —".to_owned(),
             },
         ),
     };
@@ -295,6 +319,18 @@ pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -
             number(s.setpoint)
         ));
     }
+    if let DeviceStatus::RfMatch(s) = status {
+        let number = |v: Option<f32>| v.map_or("—".to_owned(), |v| format!("{v:.1}"));
+        let one = |name: &str, position, setpoint: Option<f32>| match setpoint {
+            Some(set) => format!("{name} {} / {set:.1} {unit}", number(position)),
+            None => format!("{name} {} {unit}", number(position)),
+        };
+        return Some(format!(
+            "{}, {}",
+            one("load", s.load_position, s.load_setpoint),
+            one("tune", s.tune_position, s.tune_setpoint)
+        ));
+    }
     if let DeviceStatus::Mfc(s) = status {
         let text = format!("{} / {:.1} {unit}", flow_number(s.flow), s.setpoint);
         return Some(text.trim_end().to_owned());
@@ -412,6 +448,41 @@ mod tests {
         assert_eq!(show(0.000_999_6), "1.00 mTorr");
         assert_eq!(show(0.000_5), "5.00e-4 Torr");
         assert_eq!(show(2e-7), "2.00e-7 Torr");
+    }
+
+    #[test]
+    fn a_match_shows_its_set_positions_where_it_has_them() {
+        let DeviceStatus::RfMatch(s) = DeviceStatus::initial(vc_api::DeviceKind::RfMatch) else {
+            unreachable!()
+        };
+        let show = |s| value_text(&DeviceStatus::RfMatch(s), "%", PressureDisplay::default());
+        let there = vc_device::RfMatchStatus {
+            load_position: Some(41.96),
+            tune_position: Some(60.0),
+            ..s
+        };
+        assert_eq!(show(there).unwrap(), "load 42.0 %, tune 60.0 %");
+        assert_eq!(text(&DeviceStatus::RfMatch(there)).last, "");
+        let positioned = vc_device::RfMatchStatus {
+            positioned: true,
+            load_setpoint: Some(40.0),
+            tune_setpoint: Some(60.0),
+            tune_position: None,
+            ..there
+        };
+        assert_eq!(
+            show(positioned).unwrap(),
+            "load 42.0 / 40.0 %, tune — / 60.0 %"
+        );
+        let fault = Some(RfMatchFault::MoveTimeout);
+        let faulted = text(&DeviceStatus::RfMatch(vc_device::RfMatchStatus {
+            fault,
+            ..positioned
+        }));
+        assert_eq!(
+            faulted.fault.as_deref(),
+            Some("did not reach its set position")
+        );
     }
 
     #[test]

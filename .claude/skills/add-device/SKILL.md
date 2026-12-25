@@ -268,6 +268,8 @@ the lists from the answers in step 0:
   state, a `ConditionState` variant, its `name()` (the device-file word),
   and its arm in `ConditionState::holds` (the state machine's own state,
   so a fault or a move never holds).
+  A word for several settled states (`ready`, for a match in auto or
+  holding) is one too, listed in `ConditionState::is_group`.
 - `DeviceKind::trips`: the kind's arm, a `Trip { command, blocks }` per
   command, and its states in `Trip::done` (already there, or on the way;
   never Fault). `done` falls through to false, so the compiler does not

@@ -117,9 +117,8 @@ pub fn show(
                 reason = reason.or(Some("already in this mode".to_owned()));
             }
             if command.value().is_some() {
-                let label = vc_api::registry::device_label(info.kind, *command);
                 if let Some(value) =
-                    setpoint_field(ui, device, info, status, label, reason.as_deref())
+                    setpoint_field(ui, device, info, status, *command, reason.as_deref())
                 {
                     clicked = Some(Action::Device(command.with_value(value)));
                 }
@@ -259,15 +258,21 @@ fn setpoint_field(
     device: DeviceId,
     info: &vc_api::DeviceDescription,
     status: &vc_api::DeviceStatus,
-    button: &str,
+    command: DeviceCommand,
     reason: Option<&str>,
 ) -> Option<f32> {
     let enabled = reason.is_none();
-    let id = ui.make_persistent_id(("tray setpoint", device.0));
-    let current = status.setpoint().unwrap_or(0.0);
+    // A match has two, each with an edit of its own.
+    let (name, slot) = match command {
+        DeviceCommand::SetLoad(_) => ("Load setpoint", 0),
+        DeviceCommand::SetTune(_) => ("Tune setpoint", 1),
+        _ => ("Setpoint", 0),
+    };
+    let id = ui.make_persistent_id(("tray setpoint", device.0, slot));
+    let current = status.setpoint(command).unwrap_or(0.0);
     let mut value = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(current);
     let (lo, hi) = info.range.unwrap_or((0.0, f32::MAX));
-    let label = ui.label("Setpoint");
+    let label = ui.label(name);
     let unit = if info.unit.is_empty() {
         String::new()
     } else {
@@ -287,7 +292,8 @@ fn setpoint_field(
         ui.data_mut(|d| d.insert_temp(id, value));
     }
     let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-    let mut button = ui.add_enabled(enabled, Button::new(button));
+    let button = Button::new(vc_api::registry::device_label(info.kind, command));
+    let mut button = ui.add_enabled(enabled, button);
     if let Some(reason) = reason {
         button = button.on_disabled_hover_text(reason);
     }
@@ -346,5 +352,6 @@ pub(crate) fn kind_title(kind: DeviceKind) -> &'static str {
         DeviceKind::ThrottleValve => "Throttle valve",
         DeviceKind::TemperatureController => "Temperature controller",
         DeviceKind::Contactor => "Contactor",
+        DeviceKind::RfMatch => "RF match",
     }
 }

@@ -198,6 +198,7 @@ nothing, so it is never interlocked.
 | Throttle valve (Goal 11, D124) | `apc.open`, `apc.close`, `apc.set_pressure` (any value: zero opens it) | `apc.reset` |
 | Temperature controller (Goal 17, D181) | `temp.set` (any value: zero is a temperature) | `temp.off`, `temp.reset` |
 | Contactor (Goal 17, D182) | `contactor.on` | `contactor.off`, `contactor.reset` |
+| RF match (Goal 19, D195) | none | all of them: none brings a power on or opens anything |
 | Gauge | (no commands) | |
 
 The states a condition can name:

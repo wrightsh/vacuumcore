@@ -106,6 +106,11 @@ pub const BENCH_APC_CONFIG: &str = include_str!("../../../tools/bench/apc/bus.to
 /// A throttle valve on [`BENCH_APC_CONFIG`].
 pub const BENCH_APC_DEVICES: &str = include_str!("../../../tools/bench/apc/devices.toml");
 
+/// The bench for the RF match check (Goal 19); its wires play a match.
+pub const BENCH_MATCH_CONFIG: &str = include_str!("../../../tools/bench/match/bus.toml");
+/// An RF match on [`BENCH_MATCH_CONFIG`].
+pub const BENCH_MATCH_DEVICES: &str = include_str!("../../../tools/bench/match/devices.toml");
+
 /// The bench with an Omron E5CC on the EL6021 (Goal 17).
 pub const BENCH_HEATER_CONFIG: &str = include_str!("../../../tools/bench/heater/bus.toml");
 /// A heater's contactor and temperature controller on

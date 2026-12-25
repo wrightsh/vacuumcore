@@ -177,6 +177,19 @@ fn refusals(kind: DeviceKind) -> Vec<RefusalTable> {
                 table(Some("With `regulation` `selectable`"), &selectable(true)),
             ]
         }
+        DeviceKind::RfMatch => {
+            let positioned = |to: bool| {
+                move |status: &mut DeviceStatus| {
+                    if let DeviceStatus::RfMatch(s) = status {
+                        s.positioned = to;
+                    }
+                }
+            };
+            vec![
+                table(Some("With set positions wired"), &positioned(true)),
+                table(Some("Without set positions"), &positioned(false)),
+            ]
+        }
         DeviceKind::Gauge => Vec::new(),
         DeviceKind::TwoPosition
         | DeviceKind::Valve
@@ -199,6 +212,7 @@ fn source(kind: DeviceKind) -> &'static str {
         DeviceKind::ThrottleValve => "crates/vc-device/src/throttle_valve.rs",
         DeviceKind::TemperatureController => "crates/vc-device/src/temperature.rs",
         DeviceKind::Contactor => "crates/vc-device/src/contactor.rs",
+        DeviceKind::RfMatch => "crates/vc-device/src/rf_match.rs",
     }
 }
 
@@ -221,6 +235,10 @@ fn example(kind: DeviceKind) -> Option<(&'static str, String)> {
         DeviceKind::TemperatureController | DeviceKind::Contactor => (
             "tools/bench/heater/devices.toml",
             vc_config::BENCH_HEATER_DEVICES,
+        ),
+        DeviceKind::RfMatch => (
+            "tools/bench/match/devices.toml",
+            vc_config::BENCH_MATCH_DEVICES,
         ),
     };
     Some((file, device_of(kind, text)?))

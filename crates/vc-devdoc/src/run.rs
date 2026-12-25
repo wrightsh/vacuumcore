@@ -11,10 +11,10 @@ use vc_api::{DeviceCommand, DeviceKind, DeviceStatus, registry};
 use vc_config::{DeviceSpec, KeyType, device_keys};
 use vc_device::{
     BusDuration, BusTime, Contactor, ContactorCommand, ContactorInputs, Gauge, GaugeInputs, Mfc,
-    MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs, TemperatureCommand,
-    TemperatureController, TemperatureInputs, ThrottleValve, ThrottleValveCommand,
-    ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand,
-    TwoPositionInputs, Valve, ValveCommand, ValveInputs,
+    MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs, RfMatch, RfMatchCommand,
+    RfMatchInputs, TemperatureCommand, TemperatureController, TemperatureInputs, ThrottleValve,
+    ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition,
+    TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
 };
 
 use crate::markdown::{code, number};
@@ -137,6 +137,11 @@ enum Machine {
         slot: f32,
     },
     Contactor(Contactor),
+    Match {
+        machine: RfMatch,
+        /// It has the two set position outputs.
+        positioned: bool,
+    },
     Valve(Valve),
 }
 
@@ -166,6 +171,12 @@ impl Machine {
                 slot: 0.0,
             }),
             DeviceSpec::Contactor { config, .. } => Ok(Machine::Contactor(Contactor::new(*config))),
+            DeviceSpec::RfMatch {
+                config, setpoints, ..
+            } => Ok(Machine::Match {
+                machine: RfMatch::new(*config),
+                positioned: setpoints.is_some(),
+            }),
         }
     }
 
@@ -185,6 +196,10 @@ impl Machine {
             }
             Machine::ThrottleValve(_) => vec!["setpoint", "open_output", "close_output"],
             Machine::Temperature { .. } => vec!["setpoint", "run_output"],
+            Machine::Match { positioned, .. } => match positioned {
+                true => vec!["hold", "load_setpoint", "tune_setpoint"],
+                false => vec!["hold"],
+            },
         }
     }
 
@@ -353,6 +368,50 @@ impl Machine {
                 };
                 vec![on_off(m.step(now, inputs, command).output)]
             }
+            Machine::Match {
+                machine: m,
+                positioned,
+            } => {
+                let command = match action {
+                    // Not a command, as for a throttle valve.
+                    Some(Action::AllOff) => {
+                        m.clear_output();
+                        m.rest();
+                        None
+                    }
+                    Some(Action::Command(DeviceCommand::MatchAuto)) => Some(RfMatchCommand::Auto),
+                    Some(Action::Command(DeviceCommand::MatchHold)) => Some(RfMatchCommand::Hold),
+                    Some(Action::Command(DeviceCommand::SetLoad(v))) => {
+                        Some(RfMatchCommand::SetLoad(v))
+                    }
+                    Some(Action::Command(DeviceCommand::SetTune(v))) => {
+                        Some(RfMatchCommand::SetTune(v))
+                    }
+                    Some(Action::Command(DeviceCommand::Reset)) => Some(RfMatchCommand::Reset),
+                    Some(Action::Command(_)) | None => None,
+                };
+                // None for one that is not wired or not valid, as in the
+                // task; there each input has a validity of its own.
+                let known = |role: &str| inputs.wired(role) && inputs.valid();
+                let reading = |role: &str| known(role).then(|| inputs.analog(role));
+                let inputs = RfMatchInputs {
+                    load_position: inputs.analog("load_position"),
+                    tune_position: inputs.analog("tune_position"),
+                    tuning: known("tuning").then(|| inputs.digital("tuning")),
+                    failed: inputs.wired("failed").then(|| inputs.digital("failed")),
+                    dc_bias: reading("dc_bias"),
+                    mag_error: reading("mag_error"),
+                    phase_error: reading("phase_error"),
+                    valid: inputs.valid(),
+                    bus_lost: inputs.bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                let mut outputs = vec![on_off(r.hold)];
+                if *positioned {
+                    outputs.extend([number(r.load_setpoint), number(r.tune_setpoint)]);
+                }
+                outputs
+            }
             Machine::Temperature { machine: m, slot } => {
                 let command = match action {
                     Some(Action::AllOff) => {
@@ -411,6 +470,7 @@ impl Machine {
             Machine::Rf { machine, .. } => DeviceStatus::RfGenerator(machine.status(now)),
             Machine::ThrottleValve(m) => DeviceStatus::ThrottleValve(m.status(now)),
             Machine::Contactor(m) => DeviceStatus::Contactor(m.status(now)),
+            Machine::Match { machine, .. } => DeviceStatus::RfMatch(machine.status(now)),
             Machine::Temperature { machine, .. } => {
                 DeviceStatus::TemperatureController(machine.status(now))
             }
@@ -1053,6 +1113,33 @@ mod tests {
         assert_eq!(runs.uncovered(), Vec::<String>::new());
         let opening = ("switching_off", vec!["off"], None);
         assert_eq!(row_at(&runs, "all_off", 1000), opening);
+    }
+
+    const RF_MATCH: &str = include_str!("../../../docs/devices/rf_match.scenarios.toml");
+
+    fn rf_match_runs() -> Runs {
+        let scenarios = parse_scenarios(DeviceKind::RfMatch, RF_MATCH).unwrap();
+        Runs::of(DeviceKind::RfMatch, &scenarios).unwrap()
+    }
+
+    #[test]
+    fn the_rf_matchs_scenarios_reach_everything() {
+        let runs = rf_match_runs();
+        assert_eq!(runs.uncovered(), Vec::<String>::new());
+        assert_eq!(runs.initial(), ["auto"]);
+    }
+
+    /// All off lets go in the same cycle, with the set positions at 0,
+    /// which letting go by itself leaves as they are.
+    #[test]
+    fn all_off_lets_an_rf_match_go() {
+        let runs = rf_match_runs();
+        let row = |hold, load, tune| vec![hold, load, tune];
+        assert_eq!(row_at(&runs, "all_off", 0).1, row("on", "40", "60"));
+        let off = ("auto", row("off", "0", "0"), None);
+        assert_eq!(row_at(&runs, "all_off", 1000), off);
+        let let_go = ("auto", row("off", "40", "60"), None);
+        assert_eq!(row_at(&runs, "strike", 2000), let_go);
     }
 
     #[test]

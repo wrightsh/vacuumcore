@@ -15,10 +15,10 @@ use vc_config::{
 };
 use vc_device::{
     BusDuration, BusTime, Contactor, ContactorCommand, ContactorInputs, Gauge, GaugeInputs, Mfc,
-    MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs, TemperatureCommand,
-    TemperatureController, TemperatureInputs, ThrottleValve, ThrottleValveCommand,
-    ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand,
-    TwoPositionInputs, Valve, ValveCommand, ValveInputs,
+    MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs, RfMatch, RfMatchCommand,
+    RfMatchInputs, TemperatureCommand, TemperatureController, TemperatureInputs, ThrottleValve,
+    ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition,
+    TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
 };
 use vc_io::{InstrumentChange, IoBackend, Ports};
 use vc_system::{Devices, System, Taken, Tool};
@@ -34,6 +34,7 @@ enum Machine {
     ThrottleValve(ThrottleValve),
     Temperature(TemperatureController),
     Contactor(Contactor),
+    Match(RfMatch),
 }
 
 /// What a device does at its next step.
@@ -45,8 +46,8 @@ enum Pending {
     AllOff,
 }
 
-/// The most inputs and outputs a device has (an RF generator's).
-const INPUTS: usize = 6;
+/// The most inputs (an RF match's) and outputs a device has.
+const INPUTS: usize = 7;
 const OUTPUTS: usize = 3;
 
 /// How an analog output's value becomes raw, and the raw range of its type.
@@ -59,8 +60,8 @@ struct Device {
     /// Image slots of the outputs, `None` for one the device lacks. An RF
     /// generator has RF on, its setpoint, then its regulation mode; a
     /// throttle valve its set point, then the open and close lines; a
-    /// temperature controller its set point, then run or stop; others
-    /// have one at most.
+    /// temperature controller its set point, then run or stop; an RF match
+    /// hold, then its load and tune set positions; others have one at most.
     outputs: [Option<usize>; OUTPUTS],
     output_scales: [OutputScale; OUTPUTS],
     /// Digital outputs that are on when the device asks for off.
@@ -71,7 +72,8 @@ struct Device {
     /// for a turbo pump; forward, reflected, then the four status inputs
     /// for an RF generator; pressure, position, then the open and closed
     /// limit switches for a throttle valve; temperature, alarm, then power
-    /// for a temperature controller.
+    /// for a temperature controller; the load and tune positions, tuning,
+    /// failed, then the DC bias and the two errors for an RF match.
     inputs: [Option<usize>; INPUTS],
     /// How each analog input's raw value becomes engineering units.
     scales: [Option<Scale>; INPUTS],
@@ -226,8 +228,8 @@ impl Device {
                 d.inputs[1] = Some(*reflected);
                 d.scales[0] = scale_of(bus, *forward);
                 d.scales[1] = scale_of(bus, *reflected);
-                d.inputs[2..].copy_from_slice(status);
-                d.invert[2..].copy_from_slice(active_low);
+                d.inputs[2..6].copy_from_slice(status);
+                d.invert[2..6].copy_from_slice(active_low);
                 d.raw[1] = d.to_raw(1, 0.0);
                 d
             }
@@ -293,6 +295,36 @@ impl Device {
                 d.inputs[0] = *contact_input;
                 d
             }
+            DeviceSpec::RfMatch {
+                config,
+                hold,
+                setpoints,
+                positions,
+                status,
+                active_low,
+                readings,
+            } => {
+                let mut d = Self::with(Machine::Match(RfMatch::new(*config)), DeviceKind::RfMatch);
+                d.outputs[0] = Some(*hold);
+                for (n, s) in setpoints.iter().flatten().enumerate() {
+                    d.outputs[n + 1] = Some(*s);
+                    d.output_scales[n + 1] = output_scale(bus, *s);
+                    d.raw[n + 1] = d.to_raw(n + 1, 0.0);
+                }
+                d.inputs[..2].copy_from_slice(&positions.map(Some));
+                d.inputs[2..4].copy_from_slice(status);
+                d.inputs[4..].copy_from_slice(readings);
+                d.invert[2..4].copy_from_slice(active_low);
+                for n in 0..INPUTS {
+                    d.scales[n] = d.inputs[n].and_then(|s| scale_of(bus, s));
+                }
+                // Nothing acts on that the motors run, nor on the readings
+                // (D194, D195).
+                for n in [2, 4, 5, 6] {
+                    d.shown[n] = true;
+                }
+                d
+            }
         }
     }
 
@@ -318,6 +350,7 @@ impl Device {
             Machine::ThrottleValve(m) => m.clear_output(),
             Machine::Temperature(m) => m.clear_output(),
             Machine::Contactor(m) => m.clear_output(),
+            Machine::Match(m) => m.clear_output(),
         }
     }
 
@@ -337,8 +370,11 @@ impl Device {
         if let Machine::Mfc(_) | Machine::ThrottleValve(_) = self.machine {
             self.raw[0] = self.to_raw(0, 0.0);
         }
-        if let Machine::Rf(_) = self.machine {
+        if let Machine::Rf(_) | Machine::Match(_) = self.machine {
             self.raw[1] = self.to_raw(1, 0.0);
+        }
+        if let Machine::Match(_) = self.machine {
+            self.raw[2] = self.to_raw(2, 0.0);
         }
     }
 
@@ -361,6 +397,7 @@ impl Device {
             Machine::ThrottleValve(m) => DeviceStatus::ThrottleValve(m.status(now)),
             Machine::Temperature(m) => DeviceStatus::TemperatureController(m.status(now)),
             Machine::Contactor(m) => DeviceStatus::Contactor(m.status(now)),
+            Machine::Match(m) => DeviceStatus::RfMatch(m.status(now)),
         }
     }
 
@@ -547,6 +584,45 @@ impl Device {
                 };
                 let r = m.step(now, inputs, command);
                 ([i32::from(r.output), 0, 0], r.command_rejected)
+            }
+            Machine::Match(m) => {
+                let command = match pending {
+                    Pending::AllOff => {
+                        m.rest();
+                        None
+                    }
+                    Pending::Command(DeviceCommand::MatchAuto) => Some(RfMatchCommand::Auto),
+                    Pending::Command(DeviceCommand::MatchHold) => Some(RfMatchCommand::Hold),
+                    Pending::Command(DeviceCommand::SetLoad(v)) => Some(RfMatchCommand::SetLoad(v)),
+                    Pending::Command(DeviceCommand::SetTune(v)) => Some(RfMatchCommand::SetTune(v)),
+                    Pending::Command(DeviceCommand::Reset) => Some(RfMatchCommand::Reset),
+                    Pending::Nothing | Pending::Command(_) => None,
+                };
+                // None for one that is not wired, or not valid: that is no
+                // fault, as nothing acts on it.
+                let reading =
+                    |n: usize| (self.inputs[n].is_some() && !bus_lost && ok(n)).then(|| analog(n));
+                let inputs = RfMatchInputs {
+                    load_position: analog(0),
+                    tune_position: analog(1),
+                    tuning: digital(2).filter(|_| !bus_lost && ok(2)),
+                    failed: digital(3),
+                    dc_bias: reading(4),
+                    mag_error: reading(5),
+                    phase_error: reading(6),
+                    valid,
+                    bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                let set = |n: usize, v: f32| self.outputs[n].map_or(0, |_| self.to_raw(n, v));
+                (
+                    [
+                        i32::from(r.hold),
+                        set(1, r.load_setpoint),
+                        set(2, r.tune_setpoint),
+                    ],
+                    r.command_rejected,
+                )
             }
             Machine::Temperature(m) => {
                 let command = match pending {
