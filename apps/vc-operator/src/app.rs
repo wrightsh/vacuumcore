@@ -2624,6 +2624,65 @@ mod tests {
         }
     }
 
+    fn rf_match(app: &OperatorApp) -> Option<vc_device::RfMatchStatus> {
+        match app.snapshot.devices.first() {
+            Some(vc_api::DeviceStatus::RfMatch(s)) => Some(*s),
+            _ => None,
+        }
+    }
+
+    /// Goal 19 (D192, D195): a match is held, takes a set position for each
+    /// capacitor, and is let go, from the tray.
+    #[test]
+    fn an_rf_match_holds_moves_and_is_let_go_from_the_tray() {
+        use vc_config::{BENCH_MATCH_CONFIG, BENCH_MATCH_DEVICES};
+        use vc_device::RfMatchState as S;
+        for theme in ["dark", "light"] {
+            let a = app_on(
+                BENCH_MATCH_CONFIG,
+                BENCH_MATCH_DEVICES,
+                None,
+                Some(theme),
+                "",
+            );
+            let mut h = harness(a);
+            settle(&mut h, |a| {
+                rf_match(a).is_some_and(|s| s.load_position.is_some())
+            });
+            h.get_by_label("match1 Auto").click();
+            steps(&mut h, 2);
+            h.get_by_label("RF match");
+            button(&h, "Hold").click();
+            settle(&mut h, |a| {
+                rf_match(a).is_some_and(|s| s.state == S::Holding)
+            });
+            h.get_by_label("match1 Holding");
+            h.get_by_label_contains("load 40.0 / 40.0 %, tune 60.0 / 60.0 %");
+            // Each capacitor has a field of its own.
+            for (field, send, value) in [
+                ("Load setpoint", "Set load", "25"),
+                ("Tune setpoint", "Set tune", "75"),
+            ] {
+                h.get_by_role_and_label(egui::Role::SpinButton, field)
+                    .focus();
+                h.step();
+                h.get_by_role_and_label(egui::Role::SpinButton, field)
+                    .type_text(value);
+                h.step();
+                button(&h, send).click();
+                h.step();
+            }
+            settle(&mut h, |a| {
+                rf_match(a).is_some_and(|s| {
+                    s.state == S::Holding
+                        && (s.load_setpoint, s.tune_setpoint) == (Some(25.0), Some(75.0))
+                })
+            });
+            button(&h, "Auto").click();
+            settle(&mut h, |a| rf_match(a).is_some_and(|s| s.state == S::Auto));
+        }
+    }
+
     #[test]
     fn a_gauge_shows_its_value_on_the_icon_and_in_a_tray_with_no_commands() {
         for theme in ["dark", "light"] {

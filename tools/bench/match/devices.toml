@@ -1,0 +1,21 @@
+# An RF match on the bench (Goal 19), for use with
+# tools/bench/match/bus.toml, which says which wire plays which part of it.
+# There is no match on the bench yet: whether one tunes with the hold line
+# open waits for it (docs/goals/goal-19-rf-auto-match.md, step 19.10).
+# No interlock to try: no command of a match can be interlocked (D195).
+
+[[device]]
+name = "match1"
+type = "rf_match"
+hold = "relay.ch1"
+load_setpoint = "ao.load"
+tune_setpoint = "ao.tune"
+load_position = "ai.load"
+tune_position = "ai.tune"
+failed = "di.ch2"
+tuning = "di.ch3"
+load_preset = 40.0
+tune_preset = 60.0
+tolerance = 2.0
+move_timeout_ms = 5000
+deviation_ms = 1000

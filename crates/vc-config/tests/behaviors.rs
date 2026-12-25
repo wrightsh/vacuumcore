@@ -1162,8 +1162,9 @@ fn a_system_cannot_be_named_tool() {
     );
 }
 
-/// The demo tool has no temperature controller and no contactor (Goal 17):
-/// the demo bus with what they need, and the two devices.
+/// The demo tool has no temperature controller and no contactor (Goal 17),
+/// and no RF match yet (Goal 19): the demo bus with what they need, and the
+/// three devices.
 fn with_a_heater(devices: &str) -> (vc_config::ResolvedBus, String) {
     let port = r#"
 [[slave]]
@@ -1181,6 +1182,22 @@ param = { decimals = 1 }
 position = 13
 type = "EL2008"
 name = "do_k"
+[[slave]]
+position = 14
+type = "EL4002"
+name = "ao_m"
+[slave.signal."ch1.value"]
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+[slave.signal."ch2.value"]
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+[[slave]]
+position = 15
+type = "EL3062"
+name = "ai_m"
+[slave.signal."ch1.value"]
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
+[slave.signal."ch2.value"]
+scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
 "#;
     let device = r#"
 [[device]]
@@ -1203,6 +1220,20 @@ system = "chamber"
 type = "contactor"
 output = "do_k.ch1"
 switch_ms = 100
+
+[[device]]
+name = "match"
+system = "chamber"
+type = "rf_match"
+hold = "do_k.ch2"
+load_setpoint = "ao_m.ch1.value"
+tune_setpoint = "ao_m.ch2.value"
+load_position = "ai_m.ch1.value"
+tune_position = "ai_m.ch2.value"
+load_preset = 40.0
+tune_preset = 60.0
+move_timeout_ms = 5000
+deviation_ms = 1000
 "#;
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
     let bus = resolve("bus.toml", &format!("{DEMO_BUS}{port}"), &catalogue).expect("demo bus");
@@ -1224,6 +1255,7 @@ fn kind_index(kind: vc_api::DeviceKind) -> usize {
         K::ThrottleValve => 6,
         K::TemperatureController => 7,
         K::Contactor => 8,
+        K::RfMatch => 9,
     }
 }
 
@@ -1252,7 +1284,7 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
     );
     let (bus, text) = with_a_heater(&text);
     let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
-    let mut seen = [false; 9];
+    let mut seen = [false; 10];
     // Per system: the nodes, and what each command node must compile to.
     let mut nodes: Vec<(String, Vec<String>, Vec<vc_api::behavior::NodeCommand>)> = Vec::new();
     for (n, d) in devices.devices.iter().enumerate() {
@@ -1378,7 +1410,7 @@ fn every_value_of_every_kind_reaches_a_recipe_with_its_devices_range() {
     use vc_api::ValuePlace;
     let (bus, text) = with_a_heater(DEMO_DEVICES);
     let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
-    let mut seen = [false; 9];
+    let mut seen = [false; 10];
     for d in &devices.devices {
         let kind = d.kind();
         let places = kind.value_places();
@@ -1467,6 +1499,7 @@ fn every_value_of_every_kind_reaches_a_recipe_with_its_devices_range() {
         (vc_api::DeviceKind::RfGenerator, 5),
         (vc_api::DeviceKind::ThrottleValve, 6),
         (vc_api::DeviceKind::TemperatureController, 7),
+        (vc_api::DeviceKind::RfMatch, 9),
     ] {
         assert!(seen[n], "{kind:?} has a value place but no demo device");
         assert_eq!(kind_index(kind), n);

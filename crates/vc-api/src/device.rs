@@ -1,8 +1,8 @@
 use vc_device::{
     ContactorCommand, ContactorStatus, GaugeState, GaugeStatus, MfcCommand, MfcStatus, RfCommand,
-    RfMode, RfStatus, TemperatureCommand, TemperatureStatus, ThrottleValveCommand,
-    ThrottleValveStatus, TurboCommand, TurboStatus, TwoPositionCommand, TwoPositionStatus,
-    ValveCommand, ValveStatus,
+    RfMatchCommand, RfMatchStatus, RfMode, RfStatus, TemperatureCommand, TemperatureStatus,
+    ThrottleValveCommand, ThrottleValveStatus, TurboCommand, TurboStatus, TwoPositionCommand,
+    TwoPositionStatus, ValveCommand, ValveStatus,
 };
 
 use crate::SignalId;
@@ -29,6 +29,7 @@ pub enum DeviceKind {
     ThrottleValve,
     TemperatureController,
     Contactor,
+    RfMatch,
 }
 
 /// What a client may ask of a device. Each kind accepts some of these; see
@@ -67,6 +68,15 @@ pub enum DeviceCommand {
     SwitchOn,
     /// Open a contactor.
     SwitchOff,
+    /// Let an RF match go: it tunes by itself.
+    MatchAuto,
+    /// Hold an RF match, at its set positions if it has them.
+    MatchHold,
+    /// Where an RF match holds its load capacitor, in % of travel. Not a
+    /// finite number is rejected.
+    SetLoad(f32),
+    /// The same for its tune capacitor.
+    SetTune(f32),
 }
 
 impl DeviceCommand {
@@ -76,7 +86,9 @@ impl DeviceCommand {
             DeviceCommand::SetFlow(v)
             | DeviceCommand::SetPower(v)
             | DeviceCommand::SetPressure(v)
-            | DeviceCommand::SetTemperature(v) => Some(v),
+            | DeviceCommand::SetTemperature(v)
+            | DeviceCommand::SetLoad(v)
+            | DeviceCommand::SetTune(v) => Some(v),
             _ => None,
         }
     }
@@ -88,6 +100,8 @@ impl DeviceCommand {
             DeviceCommand::SetPower(_) => DeviceCommand::SetPower(value),
             DeviceCommand::SetPressure(_) => DeviceCommand::SetPressure(value),
             DeviceCommand::SetTemperature(_) => DeviceCommand::SetTemperature(value),
+            DeviceCommand::SetLoad(_) => DeviceCommand::SetLoad(value),
+            DeviceCommand::SetTune(_) => DeviceCommand::SetTune(value),
             other => other,
         }
     }
@@ -137,6 +151,13 @@ impl DeviceKind {
             DeviceKind::Contactor => &[
                 DeviceCommand::SwitchOn,
                 DeviceCommand::SwitchOff,
+                DeviceCommand::Reset,
+            ],
+            DeviceKind::RfMatch => &[
+                DeviceCommand::MatchAuto,
+                DeviceCommand::MatchHold,
+                DeviceCommand::SetLoad(0.0),
+                DeviceCommand::SetTune(0.0),
                 DeviceCommand::Reset,
             ],
         }
@@ -280,6 +301,7 @@ pub enum DeviceStatus {
     ThrottleValve(ThrottleValveStatus),
     TemperatureController(TemperatureStatus),
     Contactor(ContactorStatus),
+    RfMatch(RfMatchStatus),
 }
 
 impl DeviceStatus {
@@ -296,6 +318,7 @@ impl DeviceStatus {
             DeviceStatus::ThrottleValve(s) => s.fault.is_some(),
             DeviceStatus::TemperatureController(s) => s.fault.is_some(),
             DeviceStatus::Contactor(s) => s.fault.is_some(),
+            DeviceStatus::RfMatch(s) => s.fault.is_some(),
         }
     }
 
@@ -311,6 +334,9 @@ impl DeviceStatus {
             DeviceStatus::ThrottleValve(s) => s.open_output || s.close_output || s.output != 0.0,
             DeviceStatus::TemperatureController(s) => s.run,
             DeviceStatus::Contactor(s) => s.output,
+            // Its set position outputs keep their values in auto, where the
+            // match does not look at them.
+            DeviceStatus::RfMatch(s) => s.hold,
         }
     }
 
@@ -404,13 +430,29 @@ impl DeviceStatus {
                 };
                 s.state.refusal(command)
             }
+            DeviceStatus::RfMatch(s) => {
+                let command = match command {
+                    DeviceCommand::MatchAuto => RfMatchCommand::Auto,
+                    DeviceCommand::MatchHold => RfMatchCommand::Hold,
+                    DeviceCommand::SetLoad(v) => RfMatchCommand::SetLoad(v),
+                    DeviceCommand::SetTune(v) => RfMatchCommand::SetTune(v),
+                    DeviceCommand::Reset => RfMatchCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.state.refusal(command, s.positioned)
+            }
         }
     }
 
-    /// The setpoint a device holds, for one with a command that takes a
-    /// value.
-    pub fn setpoint(&self) -> Option<f32> {
+    /// The setpoint a device holds that `command`, one that takes a value,
+    /// would change. An RF match has two.
+    pub fn setpoint(&self, command: DeviceCommand) -> Option<f32> {
         match self {
+            DeviceStatus::RfMatch(s) => match command {
+                DeviceCommand::SetLoad(_) => s.load_setpoint,
+                DeviceCommand::SetTune(_) => s.tune_setpoint,
+                _ => None,
+            },
             DeviceStatus::Mfc(s) => Some(s.setpoint),
             DeviceStatus::RfGenerator(s) => Some(s.setpoint),
             DeviceStatus::ThrottleValve(s) => s.setpoint,
@@ -496,6 +538,24 @@ impl DeviceStatus {
                 last_travel: None,
                 last_settle: None,
             }),
+            DeviceKind::RfMatch => DeviceStatus::RfMatch(RfMatchStatus {
+                state: vc_device::RfMatchState::Auto,
+                fault: None,
+                hold: false,
+                positioned: false,
+                load_setpoint: None,
+                tune_setpoint: None,
+                load_position: None,
+                tune_position: None,
+                tuning: None,
+                failed: None,
+                dc_bias: None,
+                mag_error: None,
+                phase_error: None,
+                elapsed: None,
+                timeout: None,
+                last_move: None,
+            }),
             DeviceKind::Contactor => DeviceStatus::Contactor(ContactorStatus {
                 state: vc_device::ContactorState::Off,
                 fault: None,
@@ -552,6 +612,31 @@ mod tests {
             ..closed
         });
         assert!(faulted.is_alarm() && faulted.is_fault());
+    }
+
+    /// An RF match has two setpoints, and refuses both without the outputs
+    /// for them (Goal 19, D192).
+    #[test]
+    fn a_match_has_a_setpoint_for_each_capacitor() {
+        use DeviceCommand as C;
+        let DeviceStatus::RfMatch(freezes) = DeviceStatus::initial(DeviceKind::RfMatch) else {
+            unreachable!()
+        };
+        let positioned = DeviceStatus::RfMatch(RfMatchStatus {
+            positioned: true,
+            load_setpoint: Some(40.0),
+            tune_setpoint: Some(60.0),
+            ..freezes
+        });
+        assert_eq!(positioned.setpoint(C::SetLoad(0.0)), Some(40.0));
+        assert_eq!(positioned.setpoint(C::SetTune(0.0)), Some(60.0));
+        assert_eq!(positioned.setpoint(C::MatchHold), None);
+        assert_eq!(positioned.refusal(C::SetLoad(1.0)), None);
+        for c in [C::SetLoad(1.0), C::SetTune(1.0)] {
+            assert!(DeviceStatus::RfMatch(freezes).refusal(c).is_some());
+        }
+        assert_eq!(DeviceStatus::RfMatch(freezes).refusal(C::MatchHold), None);
+        assert!(positioned.refusal(C::RfOn).is_some());
     }
 
     #[test]

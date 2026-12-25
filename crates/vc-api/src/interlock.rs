@@ -7,7 +7,7 @@
 //! three (the add-device skill says how).
 
 use vc_device::{
-    ContactorState, GaugeState, GaugeStatus, MfcState, RfState, TemperatureState,
+    ContactorState, GaugeState, GaugeStatus, MfcState, RfMatchState, RfState, TemperatureState,
     ThrottleValveState, TurboState, TwoPositionState, ValveState,
 };
 
@@ -121,6 +121,14 @@ pub enum ConditionState {
     On,
     /// Temperature controller at its set point.
     AtTemperature,
+    /// RF match left to tune by itself.
+    Auto,
+    /// RF match held, where it was told to be.
+    Holding,
+    /// RF match in `auto` or `holding`: not a state, but a word for both,
+    /// since a condition names one and a strike goes from one to the other
+    /// with RF on (D195).
+    Ready,
 }
 
 /// One device's interlocks in a snapshot.
@@ -184,6 +192,9 @@ impl ConditionState {
             (S::AtTemperature, DeviceStatus::TemperatureController(s)) => {
                 s.state == TemperatureState::AtTemperature
             }
+            (S::Auto, DeviceStatus::RfMatch(s)) => s.state == RfMatchState::Auto,
+            (S::Holding, DeviceStatus::RfMatch(s)) => s.state == RfMatchState::Holding,
+            (S::Ready, DeviceStatus::RfMatch(s)) => s.state.is_ready(),
             _ => false,
         }
     }
@@ -202,7 +213,15 @@ impl ConditionState {
             ConditionState::Off => "off",
             ConditionState::On => "on",
             ConditionState::AtTemperature => "at_temperature",
+            ConditionState::Auto => "auto",
+            ConditionState::Holding => "holding",
+            ConditionState::Ready => "ready",
         }
+    }
+
+    /// It stands for several settled states, and is not itself one.
+    pub fn is_group(self) -> bool {
+        self == ConditionState::Ready
     }
 }
 
@@ -279,6 +298,8 @@ impl DeviceKind {
             DeviceKind::TemperatureController => matches!(command, C::SetTemperature(_)),
             // Off cuts the power, so nothing keeps it from that (D182).
             DeviceKind::Contactor => matches!(command, C::SwitchOn),
+            // None brings a power on or opens anything (D195).
+            DeviceKind::RfMatch => false,
             DeviceKind::Gauge => false,
         }
     }
@@ -313,7 +334,8 @@ impl DeviceKind {
             DeviceKind::TemperatureController => &TEMPERATURE,
             DeviceKind::Contactor => &CONTACTOR,
             // Open and close both drive an output on (D95, D124).
-            DeviceKind::ThrottleValve | DeviceKind::Gauge => &[],
+            // No command of a match is interlockable, so none is undone.
+            DeviceKind::ThrottleValve | DeviceKind::RfMatch | DeviceKind::Gauge => &[],
         }
     }
 
@@ -339,6 +361,7 @@ impl DeviceKind {
             DeviceKind::ThrottleValve => &[S::Open, S::Closed, S::Controlling],
             DeviceKind::TemperatureController => &[S::Off, S::AtTemperature],
             DeviceKind::Contactor => &[S::Off, S::On],
+            DeviceKind::RfMatch => &[S::Auto, S::Holding, S::Ready],
             DeviceKind::Gauge => &[],
         }
     }
@@ -364,6 +387,10 @@ impl DeviceKind {
             DeviceKind::TemperatureController => &[
                 ValuePlace::Command(C::SetTemperature(0.0)),
                 ValuePlace::Threshold,
+            ],
+            DeviceKind::RfMatch => &[
+                ValuePlace::Command(C::SetLoad(0.0)),
+                ValuePlace::Command(C::SetTune(0.0)),
             ],
             DeviceKind::Gauge => &[ValuePlace::Threshold],
             DeviceKind::Valve
@@ -421,6 +448,8 @@ mod tests {
             ["temp.set"]
         );
         assert_eq!(interlockable_ids(DeviceKind::Contactor), ["contactor.on"]);
+        // Goal 19 (D195).
+        assert!(interlockable_ids(DeviceKind::RfMatch).is_empty());
         assert!(interlockable_ids(DeviceKind::Gauge).is_empty());
     }
 
@@ -496,6 +525,7 @@ mod tests {
             [("contactor.off", "contactor.on")]
         );
         assert!(ids(DeviceKind::ThrottleValve).is_empty());
+        assert!(ids(DeviceKind::RfMatch).is_empty());
         assert!(ids(DeviceKind::Gauge).is_empty());
     }
 
@@ -573,6 +603,7 @@ mod tests {
             ["off", "at_temperature"]
         );
         assert_eq!(names(DeviceKind::Contactor), ["off", "on"]);
+        assert_eq!(names(DeviceKind::RfMatch), ["auto", "holding", "ready"]);
         assert!(names(DeviceKind::Gauge).is_empty());
         assert_eq!(
             DeviceKind::Valve.condition_state("closed"),
@@ -607,18 +638,20 @@ mod tests {
         for kind in DeviceKind::ALL.iter().copied() {
             let initial = DeviceStatus::initial(kind);
             let resting = kind.condition_states().first();
-            // Each kind starts at rest: closed, rest, idle, stopped, off.
+            // Each kind starts at rest: closed, rest, idle, stopped, off,
+            // auto.
             let at_rest = [
                 ConditionState::Closed,
                 ConditionState::Rest,
                 ConditionState::Idle,
                 ConditionState::Stopped,
                 ConditionState::Off,
+                ConditionState::Auto,
             ];
             let held: Vec<_> = kind
                 .condition_states()
                 .iter()
-                .filter(|s| s.holds(&initial))
+                .filter(|s| !s.is_group() && s.holds(&initial))
                 .collect();
             if kind == DeviceKind::ThrottleValve {
                 // Idle, left to itself, is no state a condition names.

@@ -33,10 +33,22 @@ pub enum Reading {
     /// The power a temperature controller gives its heater, in %: not in
     /// its device's unit.
     Power,
+    /// Where an RF match is told to hold its load capacitor, in % of travel.
+    LoadSetpoint,
+    TuneSetpoint,
+    /// Where its capacitors are, in % of travel.
+    LoadPosition,
+    TunePosition,
+    /// What an RF match gives for the DC bias, in volts at its connector.
+    DcBias,
+    /// An RF match's magnitude and phase errors, in volts, for the record
+    /// only: near zero they do not say that it is matched (D194).
+    MagError,
+    PhaseError,
 }
 
 impl Reading {
-    pub const ALL: [Reading; 8] = [
+    pub const ALL: [Reading; 15] = [
         Reading::Pressure,
         Reading::Setpoint,
         Reading::Flow,
@@ -45,6 +57,13 @@ impl Reading {
         Reading::Position,
         Reading::Temperature,
         Reading::Power,
+        Reading::LoadSetpoint,
+        Reading::TuneSetpoint,
+        Reading::LoadPosition,
+        Reading::TunePosition,
+        Reading::DcBias,
+        Reading::MagError,
+        Reading::PhaseError,
     ];
 
     /// The name in a variable's name.
@@ -58,6 +77,13 @@ impl Reading {
             Reading::Position => "position",
             Reading::Temperature => "temperature",
             Reading::Power => "power",
+            Reading::LoadSetpoint => "load_setpoint",
+            Reading::TuneSetpoint => "tune_setpoint",
+            Reading::LoadPosition => "load_position",
+            Reading::TunePosition => "tune_position",
+            Reading::DcBias => "dc_bias",
+            Reading::MagError => "mag_error",
+            Reading::PhaseError => "phase_error",
         }
     }
 
@@ -72,14 +98,28 @@ impl Reading {
             Reading::Position => "Position",
             Reading::Temperature => "Temperature",
             Reading::Power => "Heating power",
+            Reading::LoadSetpoint => "Load setpoint",
+            Reading::TuneSetpoint => "Tune setpoint",
+            Reading::LoadPosition => "Load position",
+            Reading::TunePosition => "Tune position",
+            Reading::DcBias => "DC bias",
+            Reading::MagError => "Magnitude error",
+            Reading::PhaseError => "Phase error",
         }
     }
 
     /// The reading's own unit, for one not in its device's: a valve's
-    /// position or a heater's power in %. `None` for every other reading.
+    /// position or a heater's power in %, a match's signals in V. `None` for
+    /// every other reading.
     pub fn unit(self) -> Option<&'static str> {
         match self {
-            Reading::Position | Reading::Power => Some("%"),
+            Reading::Position
+            | Reading::Power
+            | Reading::LoadSetpoint
+            | Reading::TuneSetpoint
+            | Reading::LoadPosition
+            | Reading::TunePosition => Some("%"),
+            Reading::DcBias | Reading::MagError | Reading::PhaseError => Some("V"),
             _ => None,
         }
     }
@@ -87,7 +127,10 @@ impl Reading {
     /// What a device is told rather than what it measures: listed first
     /// for a table's Setpoint column, last for its Readback.
     pub fn is_setpoint(self) -> bool {
-        self == Reading::Setpoint
+        matches!(
+            self,
+            Reading::Setpoint | Reading::LoadSetpoint | Reading::TuneSetpoint
+        )
     }
 
     pub fn of_name(name: &str) -> Option<Self> {
@@ -106,6 +149,15 @@ impl DeviceKind {
             DeviceKind::TemperatureController => {
                 &[Reading::Setpoint, Reading::Temperature, Reading::Power]
             }
+            DeviceKind::RfMatch => &[
+                Reading::LoadSetpoint,
+                Reading::TuneSetpoint,
+                Reading::LoadPosition,
+                Reading::TunePosition,
+                Reading::DcBias,
+                Reading::MagError,
+                Reading::PhaseError,
+            ],
             DeviceKind::TwoPosition
             | DeviceKind::Valve
             | DeviceKind::TurboPump
@@ -132,6 +184,13 @@ impl DeviceStatus {
             (DeviceStatus::TemperatureController(s), Reading::Setpoint) => s.setpoint,
             (DeviceStatus::TemperatureController(s), Reading::Temperature) => s.temperature,
             (DeviceStatus::TemperatureController(s), Reading::Power) => s.power,
+            (DeviceStatus::RfMatch(s), Reading::LoadSetpoint) => s.load_setpoint,
+            (DeviceStatus::RfMatch(s), Reading::TuneSetpoint) => s.tune_setpoint,
+            (DeviceStatus::RfMatch(s), Reading::LoadPosition) => s.load_position,
+            (DeviceStatus::RfMatch(s), Reading::TunePosition) => s.tune_position,
+            (DeviceStatus::RfMatch(s), Reading::DcBias) => s.dc_bias,
+            (DeviceStatus::RfMatch(s), Reading::MagError) => s.mag_error,
+            (DeviceStatus::RfMatch(s), Reading::PhaseError) => s.phase_error,
             _ => None,
         }
     }
@@ -225,6 +284,19 @@ mod tests {
         assert_eq!(
             names(DeviceKind::TemperatureController),
             ["setpoint", "temperature", "power"]
+        );
+        // Goal 19 (D194).
+        assert_eq!(
+            names(DeviceKind::RfMatch),
+            [
+                "load_setpoint",
+                "tune_setpoint",
+                "load_position",
+                "tune_position",
+                "dc_bias",
+                "mag_error",
+                "phase_error"
+            ]
         );
         for k in [
             DeviceKind::TwoPosition,

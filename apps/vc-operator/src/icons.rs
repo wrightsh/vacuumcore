@@ -4,8 +4,9 @@
 use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use vc_api::{DeviceDescription, DeviceKind, DeviceStatus, InterlockStatus};
 use vc_device::{
-    ContactorState, GaugeState, MfcState, RfState, TemperatureState, TemperatureStatus,
-    ThrottleValveState, ThrottleValveStatus, TurboState, TwoPositionState, ValveState,
+    ContactorState, GaugeState, MfcState, RfMatchState, RfState, TemperatureState,
+    TemperatureStatus, ThrottleValveState, ThrottleValveStatus, TurboState, TwoPositionState,
+    ValveState,
 };
 use vc_theme::Theme;
 
@@ -27,7 +28,8 @@ pub enum Look {
 /// The look of a device in `status`.
 ///
 /// A gauge, an MFC, a turbo pump, an RF generator, a throttle valve, a
-/// temperature controller, and a contactor have their own icons and never reach this.
+/// temperature controller, a contactor, and an RF match have their own icons
+/// and never reach this.
 pub fn look(status: &DeviceStatus) -> Look {
     match status {
         DeviceStatus::Gauge(_)
@@ -36,7 +38,8 @@ pub fn look(status: &DeviceStatus) -> Look {
         | DeviceStatus::RfGenerator(_)
         | DeviceStatus::ThrottleValve(_)
         | DeviceStatus::TemperatureController(_)
-        | DeviceStatus::Contactor(_) => Look::Inactive,
+        | DeviceStatus::Contactor(_)
+        | DeviceStatus::RfMatch(_) => Look::Inactive,
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -67,7 +70,8 @@ pub fn position_assumed(info: &DeviceDescription) -> bool {
         | DeviceKind::TurboPump
         | DeviceKind::RfGenerator
         | DeviceKind::ThrottleValve
-        | DeviceKind::TemperatureController => false,
+        | DeviceKind::TemperatureController
+        | DeviceKind::RfMatch => false,
     }
 }
 
@@ -439,6 +443,58 @@ pub fn paint_rf(
     if state == RfState::Fault {
         painter.line_segment([at(-CROSS, -CROSS), at(CROSS, CROSS)], stroke);
         painter.line_segment([at(-CROSS, CROSS), at(CROSS, -CROSS)], stroke);
+    }
+}
+
+/// Half the width and height of a match's box, as shares of half its size.
+const BOX: (f32, f32) = (1.0, 0.8);
+/// How far a match's two capacitors are from its centre, and half the length
+/// of their plates, as shares of half its size.
+const CAPACITOR: (f32, f32) = (0.45, 0.3);
+/// Half the gap between a capacitor's plates.
+const GAP: f32 = 0.12;
+/// Half the length of a capacitor with its leads.
+const LEADS: f32 = 0.55;
+/// How far the stroke of a variable capacitor reaches from its centre.
+const VARIES: f32 = 0.38;
+
+/// Paint an RF match: a box with its two variable capacitors. Auto has the
+/// inactive fill, as nothing is asked of it; holding the active fill; moving
+/// the outline in the moving colour; fault a cross.
+pub fn paint_match(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    state: RfMatchState,
+    theme: &Theme,
+) {
+    let device = &theme.color.viewport.device;
+    let r = size / 2.0;
+    let at = |x: f32, y: f32| center + turn(Vec2::new(x * r, y * r), rotate);
+    let (outline, fill) = match state {
+        RfMatchState::Auto => (device.outline, device.inactive),
+        RfMatchState::Moving => (device.moving, device.inactive),
+        RfMatchState::Holding => (device.outline, device.active),
+        RfMatchState::Fault => (device.fault, device.inactive),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    let (w, h) = BOX;
+    let corners = vec![at(-w, -h), at(w, -h), at(w, h), at(-w, h)];
+    painter.add(Shape::convex_polygon(corners, fill, stroke));
+    if state == RfMatchState::Fault {
+        painter.line_segment([at(-w, -h), at(w, h)], stroke);
+        painter.line_segment([at(-w, h), at(w, -h)], stroke);
+        return;
+    }
+    let (apart, plate) = CAPACITOR;
+    for x in [-apart, apart] {
+        for side in [-1.0, 1.0] {
+            let y = GAP * side;
+            painter.line_segment([at(x - plate, y), at(x + plate, y)], stroke);
+            painter.line_segment([at(x, y), at(x, LEADS * side)], stroke);
+        }
+        painter.line_segment([at(x - VARIES, VARIES), at(x + VARIES, -VARIES)], stroke);
     }
 }
 

@@ -60,16 +60,24 @@ pub fn describe_tool(
                         .commands()
                         .iter()
                         .copied()
-                        .filter(|c| {
+                        .filter(|c| match c {
                             // Only a selectable regulation offers its modes.
-                            !matches!(c, DeviceCommand::SetMode(_))
-                                || matches!(
-                                    &d.spec,
-                                    DeviceSpec::RfGenerator {
-                                        mode_output: Some(_),
-                                        ..
-                                    }
-                                )
+                            DeviceCommand::SetMode(_) => matches!(
+                                &d.spec,
+                                DeviceSpec::RfGenerator {
+                                    mode_output: Some(_),
+                                    ..
+                                }
+                            ),
+                            // Only a match with set positions takes one.
+                            DeviceCommand::SetLoad(_) | DeviceCommand::SetTune(_) => matches!(
+                                &d.spec,
+                                DeviceSpec::RfMatch {
+                                    setpoints: Some(_),
+                                    ..
+                                }
+                            ),
+                            _ => true,
                         })
                         .collect(),
                     signals: d

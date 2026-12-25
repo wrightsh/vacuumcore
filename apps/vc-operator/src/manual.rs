@@ -260,6 +260,9 @@ impl Manual {
                 DeviceStatus::TemperatureController(tc) => {
                     icons::paint_temperature(&painter, center, size, place.rotate, tc, theme);
                 }
+                DeviceStatus::RfMatch(m) => {
+                    icons::paint_match(&painter, center, size, place.rotate, m.state, theme);
+                }
                 _ => icons::paint(
                     &painter,
                     center,

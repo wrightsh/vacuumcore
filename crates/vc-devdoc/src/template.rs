@@ -129,6 +129,7 @@ pub(crate) fn title(kind: DeviceKind) -> &'static str {
         DeviceKind::ThrottleValve => "Throttle valve",
         DeviceKind::TemperatureController => "Temperature controller",
         DeviceKind::Contactor => "Contactor",
+        DeviceKind::RfMatch => "RF match",
     }
 }
 
@@ -391,8 +392,19 @@ fn states(f: &Facts, runs: Option<&Runs>, authored: Option<&Authored>) -> String
              reading\n({words})."
         ),
         (_, None) => {
-            "An interlock's condition or a behavior can require a settled state, and no other."
-                .to_owned()
+            let groups = groups(f);
+            let last = match groups.as_slice() {
+                [] => "and no other".to_owned(),
+                groups => groups
+                    .iter()
+                    .map(|(name, states)| {
+                        let states: Vec<String> = states.iter().map(|s| code(s)).collect();
+                        format!("or {}, which is {}", code(name), states.join(" or "))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
+            format!("An interlock's condition or a behavior can require a settled state, {last}.")
         }
     };
     format!(
@@ -451,6 +463,7 @@ fn yes_no(yes: bool) -> String {
 fn range(range: Option<(RangeEnd, RangeEnd)>) -> String {
     let end = |e| match e {
         RangeEnd::Zero => "0".to_owned(),
+        RangeEnd::FullTravel => "100".to_owned(),
         RangeEnd::Key(key) => code(key),
     };
     range.map_or_else(String::new, |(low, high)| {
@@ -670,8 +683,28 @@ fn readings(f: &Facts, authored: Option<&Authored>) -> String {
     )
 }
 
+/// What a condition can require: the settled states, and each word for
+/// several of them.
 fn settled(f: &Facts) -> String {
-    codes(f.states.iter().filter(|s| s.settled).map(|s| s.name))
+    let states = f.states.iter().filter(|s| s.settled).map(|s| s.name);
+    codes(states.chain(groups(f).into_iter().map(|(name, _)| name)))
+}
+
+/// Each word a condition can require that stands for several states, with
+/// those states.
+fn groups(f: &Facts) -> Vec<(&'static str, Vec<&'static str>)> {
+    f.kind
+        .condition_states()
+        .iter()
+        .filter(|c| c.is_group())
+        .map(|c| {
+            let holds = |s: &&str| {
+                vc_api::DeviceStatus::in_state(f.kind, s).is_some_and(|status| c.holds(&status))
+            };
+            let states = f.kind.states().iter().copied().filter(holds).collect();
+            (c.name(), states)
+        })
+        .collect()
 }
 
 /// The words of a condition that compares its reading, for a kind that has

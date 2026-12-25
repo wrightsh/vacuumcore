@@ -1214,6 +1214,79 @@ fn a_cycle_with_a_throttle_valve_does_not_allocate() {
     assert_eq!(violation_count(), before, "the cyclic path allocated");
 }
 
+/// An RF match in the cycle (Goal 19): held, moved, let go, every fault,
+/// a refused value, Reset, and All off.
+#[test]
+fn a_cycle_with_an_rf_match_does_not_allocate() {
+    use vc_api::{DeviceCommand as C, DeviceId, DeviceStatus};
+    use vc_config::{BENCH_MATCH_CONFIG, BENCH_MATCH_DEVICES, resolve_devices};
+    use vc_device::RfMatchFault as F;
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bench-match.toml", BENCH_MATCH_CONFIG, &catalogue).unwrap();
+    let devices = resolve_devices("match.toml", BENCH_MATCH_DEVICES, &bus).unwrap();
+    let device = DeviceId(0);
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let load = bus.signal("ai.load").unwrap();
+    let failed = bus.signal("di.ch2").unwrap();
+    let error = bus.signal("ai.ch1.error").unwrap();
+
+    let mut faults = Vec::with_capacity(4);
+    let before = violation_count();
+    for cycle in 0..1600u32 {
+        let (force, command) = match cycle {
+            0 => (None, Some(C::MatchHold)),
+            50 => (None, Some(C::SetLoad(70.0))),
+            100 => (None, Some(C::SetTune(f32::NAN))),
+            // It leaves its place.
+            150 => (Some((load, Some(0))), None),
+            // It does not arrive.
+            300 => (None, Some(C::Reset)),
+            310 => (None, Some(C::MatchHold)),
+            900 => (Some((load, None)), Some(C::Reset)),
+            910 => (Some((failed, Some(1))), None),
+            1000 => (Some((failed, None)), Some(C::Reset)),
+            1010 => (None, Some(C::MatchHold)),
+            1050 => (Some((error, Some(1))), None),
+            1100 => (Some((error, None)), Some(C::Reset)),
+            1110 => (None, Some(C::MatchHold)),
+            1200 => (None, Some(C::MatchAuto)),
+            1300 => (None, Some(C::MatchHold)),
+            _ => (None, None),
+        };
+        if let Some((signal, raw)) = force {
+            task.backend_mut().force_input(signal, raw);
+        }
+        if let Some(command) = command {
+            client.send(Command::Device { device, command }).unwrap();
+        }
+        if cycle == 1400 {
+            client.send(Command::AllOff).unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        });
+        if let DeviceStatus::RfMatch(s) = client.latest().devices[0]
+            && let Some(fault) = s.fault
+            && faults.last() != Some(&fault)
+        {
+            faults.push(fault);
+        }
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+    let every = [
+        F::PositionLost,
+        F::MoveTimeout,
+        F::MatchFailed,
+        F::IoInvalid,
+    ];
+    assert_eq!(faults, every);
+}
+
 /// The bench throttle valve with its bench interlock (Goal 6): apc.open
 /// blocked for a stretch, then let through.
 #[test]

@@ -37,7 +37,7 @@ pub struct Panel {
     setpoints: Vec<Option<f32>>,
     /// Value entered per device for a command that takes one. `None`
     /// follows the device's own setpoint.
-    device_values: Vec<Option<f32>>,
+    device_values: Vec<[Option<f32>; 2]>,
     /// The snapshot shown in the current frame.
     pub snapshot: Snapshot,
     /// Last problem worth telling the operator about.
@@ -132,7 +132,7 @@ impl Panel {
             by_slave,
             requested_hz: vec![DEFAULT_HZ; signals],
             setpoints: vec![None; signals],
-            device_values: vec![None; devices],
+            device_values: vec![[None; 2]; devices],
             snapshot,
             notice: None,
             outbox: Vec::new(),
@@ -273,7 +273,7 @@ impl Panel {
             // The task has switched everything off; forget the setpoints
             // so the panel does not suggest otherwise.
             self.setpoints.fill(None);
-            self.device_values.fill(None);
+            self.device_values.fill([None; 2]);
             self.notice = Some(
                 "process data lost: every output was switched off and stays off until commanded"
                     .to_owned(),
@@ -432,8 +432,8 @@ impl Panel {
                             // button beside it does (and as in the tray).
                             let mut submitted = false;
                             if command.value().is_some() {
-                                let own = status.setpoint().unwrap_or(0.0);
-                                let entered = self.device_values.get_mut(n);
+                                let own = status.setpoint(command).unwrap_or(0.0);
+                                let entered = value_slot(&mut self.device_values, n, command);
                                 let mut value = entered.as_ref().and_then(|v| **v).unwrap_or(own);
                                 let (lo, hi) = info.range.unwrap_or((0.0, f32::MAX));
                                 let label = ui.label("setpoint");
@@ -465,7 +465,8 @@ impl Panel {
                             if (response.clicked() || submitted)
                                 && let Ok(id) = u16::try_from(n)
                             {
-                                if let Some(slot) = self.device_values.get_mut(n) {
+                                if let Some(slot) = value_slot(&mut self.device_values, n, command)
+                                {
                                     *slot = None;
                                 }
                                 commands.push((DeviceId(id), command));
@@ -1313,6 +1314,20 @@ fn lamp(ui: &mut Ui, on: bool, color: Color32, name: &str) -> Response {
     response
 }
 
+/// Where the value entered for `command` of device `n` is kept until it is
+/// sent. An RF match has two commands that take one.
+fn value_slot(
+    values: &mut [[Option<f32>; 2]],
+    n: usize,
+    command: vc_api::DeviceCommand,
+) -> Option<&mut Option<f32>> {
+    let [first, second] = values.get_mut(n)?;
+    Some(match command {
+        vc_api::DeviceCommand::SetTune(_) => second,
+        _ => first,
+    })
+}
+
 fn kind_text(kind: vc_api::DeviceKind) -> &'static str {
     match kind {
         vc_api::DeviceKind::TwoPosition => "two-position",
@@ -1324,6 +1339,7 @@ fn kind_text(kind: vc_api::DeviceKind) -> &'static str {
         vc_api::DeviceKind::ThrottleValve => "throttle valve",
         vc_api::DeviceKind::TemperatureController => "temperature controller",
         vc_api::DeviceKind::Contactor => "contactor",
+        vc_api::DeviceKind::RfMatch => "RF match",
     }
 }
 

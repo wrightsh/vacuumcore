@@ -1,6 +1,6 @@
 # Goal 19 — RF auto match
 
-Status: current; steps 19.1 to 19.3 done. Written 2026-12-24 from the user's
+Status: current; steps 19.1 to 19.4 done. Written 2026-12-24 from the user's
 description: an RF match with a load and a tune capacitor that tunes by
 itself, with analog and digital lines. The user accepted the hardware and
 the design the same day (D192 to D195; "Settled").
@@ -10,8 +10,13 @@ Written against the repository at 0.16.0 with Goal 18 done but for step
 
 ## Where this stands (for whoever picks it up)
 
-- The state machine is `crates/vc-device/src/rf_match.rs` (step 19.3).
-  Nothing uses it yet: the API, the device file, and the task are 19.4.
+- The state machine is `crates/vc-device/src/rf_match.rs` (step 19.3). The
+  kind is in the API, the device file, and the task, with the bench set-up
+  `tools/bench/match`, whose wires play a match (step 19.4). A new kind does
+  not compile, nor pass CI, without its interlock lists, an icon, and its
+  document, so 19.4 has those too. What is left of 19.6, 19.7, and 19.9 is
+  said there.
+- The simulator has no model of a match yet, and the demo tool has none.
 - **No match is on the bench, and which one comes is open.** The design is
   for an interface that several makers share ("The hardware"), so nothing
   up to step 19.9 needs one.
@@ -220,7 +225,7 @@ docs/devices            + rf_match.toml, .scenarios.toml, .md (built)
 | `move_timeout` | A capacitor is not within tolerance `move_timeout_ms` after `match.hold` or a new set position |
 | `position_lost` | While `holding`, a capacitor is out of tolerance for longer than `deviation_ms` |
 | `match_failed` | The `failed` input is on for `input_filter_ms`, in any state |
-| `io_invalid` | A position or a digital input is not valid for `input_filter_ms`, or the bus is lost (at once), while `moving` or `holding` |
+| `io_invalid` | A position or `failed` is not valid for `input_filter_ms`, or the bus is lost (at once), while `moving` or `holding` |
 
 - **Every fault lets go:** `hold` off and both set positions at 0, as after
   All off and a lost bus (D24). There is no `on_fault` key.
@@ -346,17 +351,23 @@ As the add-device skill lists for every kind. And for this kind:
   *Check:* the user's yes to each table (2026-12-24).
 - [x] **19.3 The state machine and its tests.** `rf_match.rs` in
   `vc-device`, 23 tests.
-- [ ] **19.4 API, device file, the task;** the readings by name.
+- [x] **19.4 API, device file, the task;** the readings by name.
+  Done with the interlock lists (`ready` is `ConditionState::is_group`), a
+  first icon, the tray, `tools/bench/match`, and the kind's document.
+  Found: a capacitor that passes its set position for one cycle counts as
+  arrived, as the RF generator's power does (assumption MATCH-A12).
 - [ ] **19.5 The simulator model and its faults.**
   *Check:* the user has read the fault rows before they are built; the
   simulator's tests; `--sim-list` shows the match; `sim_cost`.
-- [ ] **19.6 Interlocks, behaviors, recipes,** with `ready`.
-- [ ] **19.7 Screens:** the icon, the tray, the panel.
+- [ ] **19.6 Interlocks, behaviors, recipes,** with `ready`. The lists are
+  done; left is an interlock on `ready` tried through the task.
+- [ ] **19.7 Screens:** the icon, the tray, the panel. All are drawn.
   *Check:* the user looks at it on screen.
-- [ ] **19.8 The demo tool,** and `tools/bench/match`.
+- [ ] **19.8 The demo tool.**
   *Check:* the user runs `process` with `auto` and with `strike`, and sets
   `no_auto` during a step.
-- [ ] **19.9 The kind's document,** with the document-device skill.
+- [ ] **19.9 The kind's document,** with the document-device skill. Written
+  in 19.4; left is what the simulator and the demo add to it.
   *Check:* the user approves the assumptions; what was found is listed
   here.
 - [ ] **19.10 On the bench,** with the match, or with outputs looped to
