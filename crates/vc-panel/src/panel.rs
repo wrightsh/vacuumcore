@@ -1576,7 +1576,8 @@ mod tests {
         settle(&mut h, |s| s.is_on(di1));
         h.get_by_label("do.ch1 on");
         h.get_by_label("di.ch1 on");
-        h.get_by_label("di.ch2 off");
+        // Not inputs 2 and 3: they are the switches of a valve on output 1.
+        h.get_by_label("di.ch4 off");
         h.get_by_label("On").click();
         settle(&mut h, |s| !s.is_on(di1));
         h.get_by_label("do.ch1 off");
