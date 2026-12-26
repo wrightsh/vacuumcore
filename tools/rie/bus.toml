@@ -318,8 +318,8 @@ accel_ms = 6000
 rundown_ms = 4000
 
 # Simulator only: the RF generator's forward power follows its setpoint in
-# about 0.2 s while RF is on (do.ch6), with 3 % reflected once its match is
-# tuned, and more until then. AC is on, and
+# about 0.2 s while RF is on (do.ch6), with 3 % reflected once its plasma is
+# lit and its match is tuned, and more until then. AC is on, and
 # overtemp and at limit are off. Make it reflect with
 # --sim-force ai_rf.reflected=<raw>, or lose RF with --sim-force di_rf.ch1=0.
 [[sim.rf]]
@@ -348,6 +348,29 @@ travel_ms = 3000
 matched = { load = 42.0, tune = 61.0 }
 rf_off = { load = 50.0, tune = 50.0 }
 reflected_per_pct2 = 0.25
+
+# Simulator only: the plasma (Goal 20), lit or dark. It lights once the
+# chamber is at 15 mTorr or more, 30 W or more is forward, and the match is
+# within 5 % of 45 % load and 58 % tune, all of it for 0.2 s. It goes out
+# below 5 mTorr or with less than 10 W delivered. Dark, 95 % is reflected, and
+# the match in auto finds only where it waits. The numbers are chosen, not
+# measured. Put it out with --sim-fault do.ch6:dark, or make it harder to
+# strike with --sim-fault do.ch6:strikes_at=0.03 (Torr).
+[[sim.plasma]]
+generator = "do.ch6"
+chamber = "ai.ch1.value"
+strike_pressure = 0.015
+sustain_pressure = 0.005
+highest_pressure = 10.0
+strike_power_pct = 2.4
+sustain_power_pct = 0.8
+strike_delay_ms = 200
+dark_reflected_pct = 95.0
+
+[sim.plasma.match]
+strike = { load = 45.0, tune = 58.0 }
+within = 5.0
+dark = { load = 50.0, tune = 50.0 }
 
 [[sim.input]]
 signal = "di_rf.ch2"

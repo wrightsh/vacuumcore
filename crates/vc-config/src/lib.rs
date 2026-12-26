@@ -208,6 +208,16 @@ pub const DEMO_PUMPED: [(&str, i32); 5] = [
     ("ai_ll.ch2.value", 33),
 ];
 
+/// A test fixture: [`DEMO_BUS`] without its `[[sim.plasma]]` (Goal 20), so
+/// that RF needs no strike. For tests that hold the chamber's readings where
+/// they want them, and not the chamber.
+pub fn demo_bus_without_plasma() -> String {
+    let start = DEMO_BUS.find("[[sim.plasma]]").unwrap_or(DEMO_BUS.len());
+    let (before, rest) = DEMO_BUS.split_at(start);
+    let end = rest.find("[[sim.input]]").unwrap_or(rest.len());
+    format!("{before}{}", &rest[end..])
+}
+
 /// A test fixture, not a demo: the demo tool as it was before Goal 9, with
 /// its gases in a second system, `gasbox` (D102). For tests about two
 /// systems; it runs on [`DEMO_BUS`]. The applications never load it.

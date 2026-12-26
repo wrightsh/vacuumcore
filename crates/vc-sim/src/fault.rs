@@ -41,6 +41,8 @@ pub enum Model {
     Match,
     /// One of its two capacitors, by that one's position input.
     MatchCapacitor,
+    /// A plasma, by the RF output of its generator.
+    Plasma,
     /// A chamber with its foreline, by its log gauge's input.
     Chamber,
     /// A chamber's or a foreline's gauge, by its input.
@@ -76,6 +78,8 @@ pub enum FaultKind {
     ReflectedPct,
     NoAuto,
     MatchedPct,
+    Dark,
+    StrikesAt,
     Dead,
     Frozen,
     OffsetV,
@@ -108,6 +112,8 @@ impl FaultKind {
             Self::ReflectedPct => "reflected_pct",
             Self::NoAuto => "no_auto",
             Self::MatchedPct => "matched_pct",
+            Self::Dark => "dark",
+            Self::StrikesAt => "strikes_at",
             Self::Dead => "dead",
             Self::Frozen => "frozen",
             Self::OffsetV => "offset_v",
@@ -195,8 +201,8 @@ const SCCM: FaultValue = number("sccm", 0.0, 100_000.0);
 const VOLTS: FaultValue = number("V", -10.0, 10.0);
 const NONE: FaultValue = FaultValue::None;
 
-/// Every fault of every model, as accepted by the user (step 18.4, and 19.2
-/// for a match). A model has a fault once.
+/// Every fault of every model, as accepted by the user (step 18.4, 19.2 for
+/// a match, and 20.1 for a plasma). A model has a fault once.
 #[rustfmt::skip]
 pub const FAULTS: &[FaultRow] = {
     use FaultKind::*;
@@ -247,6 +253,10 @@ pub const FAULTS: &[FaultRow] = {
             "its position reads what it did; the capacitor is right"),
         row(MatchCapacitor, OffsetV, "Reading off", Sensing, VOLTS,
             "its position reads that much off; the capacitor is right"),
+        row(Plasma, Dark, "Dark", Physics, NONE,
+            "goes out, and does not light"),
+        row(Plasma, StrikesAt, "Strikes at", Physics, number("Torr", 0.0, 10.0),
+            "the pressure it lights at, in place of the bus file's"),
         row(Chamber, Leak, "Leak", Physics, number("Torr·l/s", 0.0, 1000.0),
             "air that leaks in, in place of the bus file's"),
         row(Chamber, PumpOff, "Roughing pump off", Actuation, NONE,

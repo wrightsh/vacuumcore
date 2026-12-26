@@ -154,6 +154,43 @@ pub struct SimMatch {
     pub reflected_per_pct2: f32,
 }
 
+/// Simulator model of a plasma, lit or dark (Goal 20), fed by an RF
+/// generator in a chamber. It lights once its pressure, its power, and the
+/// place of the generator's match have been right for the delay, and goes
+/// out below the lower limits. Dark, nearly all power is reflected.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimPlasma {
+    /// Index into [`ResolvedBus::sim_rf`].
+    pub generator: usize,
+    /// Index into [`ResolvedBus::sim_chambers`].
+    pub chamber: usize,
+    /// In Torr: it lights at or above the first, and goes out below the
+    /// second and above the third.
+    pub strike_pressure: f32,
+    pub sustain_pressure: f32,
+    pub highest_pressure: f32,
+    /// Forward power it lights at, in % of the generator's full power.
+    pub strike_power_pct: f32,
+    /// Delivered power, forward less reflected, it goes out below.
+    pub sustain_power_pct: f32,
+    pub strike_delay_ms: u32,
+    pub dark_reflected_pct: f32,
+    /// `None`: it lights wherever the match is.
+    pub strike: Option<SimStrike>,
+}
+
+/// Where a match must be for a plasma to light, load then tune, in % of
+/// travel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimStrike {
+    pub at: [f32; 2],
+    /// How far each capacitor may be from there.
+    pub within: f32,
+    /// Where a match in auto goes while the plasma is dark; `None` leaves it
+    /// where it is.
+    pub dark: Option<[f32; 2]>,
+}
+
 /// A log gauge the simulator drives: `offset_v` volts at a pressure of 1
 /// and `volts_per_decade` more for each decade above, as a log gauge
 /// device reads it.
@@ -377,6 +414,7 @@ pub struct ResolvedBus {
     pub sim_pumps: Vec<SimPump>,
     pub sim_rf: Vec<SimRf>,
     pub sim_matches: Vec<SimMatch>,
+    pub sim_plasmas: Vec<SimPlasma>,
     pub sim_chambers: Vec<SimChamber>,
     pub sim_inputs: Vec<SimInput>,
     pub sim_heaters: Vec<SimHeater>,
@@ -495,6 +533,8 @@ struct RawSim {
     rf: Vec<RawRf>,
     #[serde(default, rename = "match")]
     matches: Vec<RawMatch>,
+    #[serde(default)]
+    plasma: Vec<RawPlasma>,
     #[serde(default)]
     chamber: Vec<RawChamber>,
     #[serde(default)]
@@ -640,6 +680,30 @@ struct RawMatch {
     reflected_per_pct2: f32,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPlasma {
+    generator: String,
+    chamber: String,
+    strike_pressure: f32,
+    sustain_pressure: f32,
+    highest_pressure: f32,
+    strike_power_pct: f32,
+    sustain_power_pct: f32,
+    strike_delay_ms: u32,
+    dark_reflected_pct: f32,
+    #[serde(rename = "match")]
+    strike: Option<RawStrike>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStrike {
+    strike: RawPositions,
+    within: f32,
+    dark: Option<RawPositions>,
+}
+
 /// Where a match's two capacitors are, in % of travel.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -736,6 +800,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         sim_pumps: Vec::new(),
         sim_rf: Vec::new(),
         sim_matches: Vec::new(),
+        sim_plasmas: Vec::new(),
         sim_chambers: Vec::new(),
         sim_inputs: Vec::new(),
         sim_heaters: Vec::new(),
@@ -1071,6 +1136,11 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         bus.sim_chambers.push(chamber);
     }
 
+    for p in raw.sim.plasma {
+        let plasma = resolve_plasma(&bus, &p)?;
+        bus.sim_plasmas.push(plasma);
+    }
+
     for i in raw.sim.input {
         let at = format!("sim input `{}`", i.signal);
         let signal = bus
@@ -1227,6 +1297,93 @@ fn resolve_match(bus: &ResolvedBus, m: &RawMatch) -> Result<SimMatch, String> {
         matched: in_travel("matched", m.matched)?,
         rf_off: m.rf_off.map(|p| in_travel("rf_off", p)).transpose()?,
         reflected_per_pct2: m.reflected_per_pct2,
+    })
+}
+
+/// One `[[sim.plasma]]`, checked against the bus as resolved so far.
+fn resolve_plasma(bus: &ResolvedBus, p: &RawPlasma) -> Result<SimPlasma, String> {
+    let at = format!("sim plasma on `{}`", p.generator);
+    let name = |signal: usize| &bus.signals[signal].name;
+    let mut generators = bus.sim_rf.iter();
+    let generator = generators
+        .position(|g| *name(g.rf_on) == p.generator)
+        .ok_or_else(|| format!("{at}: no [[sim.rf]] has it as its `rf_on`"))?;
+    let mut chambers = bus.sim_chambers.iter();
+    let chamber = chambers
+        .position(|c| *name(c.gauge.input) == p.chamber)
+        .ok_or_else(|| {
+            format!(
+                "{at}: `chamber`: no [[sim.chamber]] has `{}` as its `gauge`",
+                p.chamber
+            )
+        })?;
+    for other in &bus.sim_plasmas {
+        if other.generator == generator {
+            return Err(format!("{at}: it has a plasma already"));
+        }
+        if other.chamber == chamber {
+            return Err(format!("{at}: `{}` has a plasma already", p.chamber));
+        }
+    }
+    if !(p.sustain_pressure > 0.0 && p.sustain_pressure <= p.strike_pressure) {
+        return Err(format!(
+            "{at}: `sustain_pressure` must be above 0 and not above `strike_pressure`"
+        ));
+    }
+    if !(p.highest_pressure.is_finite() && p.highest_pressure > p.strike_pressure) {
+        return Err(format!(
+            "{at}: `highest_pressure` must be above `strike_pressure`"
+        ));
+    }
+    for (key, pct) in [
+        ("strike_power_pct", p.strike_power_pct),
+        ("sustain_power_pct", p.sustain_power_pct),
+        ("dark_reflected_pct", p.dark_reflected_pct),
+    ] {
+        if !(0.0..=100.0).contains(&pct) {
+            return Err(format!("{at}: `{key}` must be 0 to 100"));
+        }
+    }
+    // At 0 it would stay lit with RF off.
+    if !(p.sustain_power_pct > 0.0 && p.sustain_power_pct <= p.strike_power_pct) {
+        return Err(format!(
+            "{at}: `sustain_power_pct` must be above 0 and not above `strike_power_pct`"
+        ));
+    }
+    let strike = p.strike.as_ref().map(|s| {
+        if !bus.sim_matches.iter().any(|m| m.generator == generator) {
+            return Err(format!("{at}: `match`: the generator has no [[sim.match]]"));
+        }
+        if !(s.within > 0.0 && s.within <= 100.0) {
+            return Err(format!(
+                "{at}: `within` must be above 0 and at most 100, in % of travel"
+            ));
+        }
+        let in_travel = |key: &str, p: RawPositions| {
+            let both = [p.load, p.tune];
+            if both.iter().all(|v| (0.0..=100.0).contains(v)) {
+                Ok(both)
+            } else {
+                Err(format!("{at}: `{key}` must be 0 to 100, in % of travel"))
+            }
+        };
+        Ok(SimStrike {
+            at: in_travel("strike", s.strike)?,
+            within: s.within,
+            dark: s.dark.map(|p| in_travel("dark", p)).transpose()?,
+        })
+    });
+    Ok(SimPlasma {
+        generator,
+        chamber,
+        strike_pressure: p.strike_pressure,
+        sustain_pressure: p.sustain_pressure,
+        highest_pressure: p.highest_pressure,
+        strike_power_pct: p.strike_power_pct,
+        sustain_power_pct: p.sustain_power_pct,
+        strike_delay_ms: p.strike_delay_ms,
+        dark_reflected_pct: p.dark_reflected_pct,
+        strike: strike.transpose()?,
     })
 }
 
@@ -2001,12 +2158,13 @@ mod tests {
     }
 
     /// The demo tool's bus file with its match's two errors wired as well
-    /// (Goal 19).
+    /// (Goal 19), and without its plasma.
     fn matched() -> String {
+        let demo = crate::demo_bus_without_plasma();
         let tuning = "tuning = \"di_rf.match_tuning\"\n";
-        assert!(crate::DEMO_BUS.contains(tuning));
+        assert!(demo.contains(tuning));
         let errors = "mag_error = \"ai_e.ch1.value\"\nphase_error = \"ai_e.ch2.value\"\n";
-        let demo = crate::DEMO_BUS.replace(tuning, &format!("{tuning}{errors}"));
+        let demo = demo.replace(tuning, &format!("{tuning}{errors}"));
         format!("{demo}\n[[slave]]\nposition = 15\ntype = \"EL3062\"\nname = \"ai_e\"\n")
     }
 
@@ -2045,6 +2203,107 @@ mod tests {
         let m = bus.sim_matches[0];
         assert_eq!((m.setpoints, m.tuning, m.rf_off), (None, None, None));
         assert!(m.errors[0].is_none() && m.errors[1].is_some());
+    }
+
+    #[test]
+    fn a_sim_plasma_resolves_with_and_without_a_strike_position() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let bus = resolve("bus.toml", crate::DEMO_BUS, &catalogue).unwrap();
+        let demo = SimPlasma {
+            generator: 0,
+            chamber: 0,
+            strike_pressure: 0.015,
+            sustain_pressure: 0.005,
+            highest_pressure: 10.0,
+            strike_power_pct: 2.4,
+            sustain_power_pct: 0.8,
+            strike_delay_ms: 200,
+            dark_reflected_pct: 95.0,
+            strike: Some(SimStrike {
+                at: [45.0, 58.0],
+                within: 5.0,
+                dark: Some([50.0, 50.0]),
+            }),
+        };
+        assert_eq!(bus.sim_plasmas, [demo]);
+        let (before, rest) = crate::DEMO_BUS.split_once("[sim.plasma.match]").unwrap();
+        let (_, after) = rest.split_once("[[sim.input]]").unwrap();
+        let text = format!("{before}[[sim.input]]{after}");
+        let bus = resolve("bus.toml", &text, &catalogue).unwrap();
+        let strike = None;
+        assert_eq!(bus.sim_plasmas, [SimPlasma { strike, ..demo }]);
+    }
+
+    #[test]
+    fn bad_sim_plasmas_say_what_is_wrong() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let (before, rest) = crate::DEMO_BUS.split_once("[[sim.plasma]]").unwrap();
+        let (one, after) = rest.split_once("[[sim.input]]").unwrap();
+        let problem = |section: &str| {
+            let text = format!("{before}[[sim.plasma]]{section}[[sim.input]]{after}");
+            let err = resolve("bus.toml", &text, &catalogue).unwrap_err();
+            err.to_string()
+        };
+        let sustain = "`sustain_pressure` must be above 0 and not above `strike_pressure`";
+        let highest = "`highest_pressure` must be above `strike_pressure`";
+        let power = "`sustain_power_pct` must be above 0 and not above `strike_power_pct`";
+        for (from, to, wanted) in [
+            (
+                "\"do.ch6\"",
+                "\"do.ch1\"",
+                "on `do.ch1`: no [[sim.rf]] has it",
+            ),
+            (
+                "\"ai.ch1.value\"",
+                "\"ai.ch2.value\"",
+                "`chamber`: no [[sim.chamber]] has `ai.ch2.value` as its `gauge`",
+            ),
+            (
+                "sustain_pressure = 0.005",
+                "sustain_pressure = 0.02",
+                sustain,
+            ),
+            (
+                "sustain_pressure = 0.005",
+                "sustain_pressure = nan",
+                sustain,
+            ),
+            (
+                "highest_pressure = 10.0",
+                "highest_pressure = 0.01",
+                highest,
+            ),
+            ("strike_power_pct = 2.4", "strike_power_pct = 0.5", power),
+            ("sustain_power_pct = 0.8", "sustain_power_pct = 0.0", power),
+            (
+                "dark_reflected_pct = 95.0",
+                "dark_reflected_pct = 101.0",
+                "`dark_reflected_pct` must be 0 to 100",
+            ),
+            ("within = 5.0", "within = 0.0", "`within` must be above 0"),
+            ("load = 45.0", "load = 145.0", "`strike` must be 0 to 100"),
+            (
+                "dark = { load = 50.0",
+                "dark = { load = -1.0",
+                "`dark` must be 0 to 100",
+            ),
+        ] {
+            assert_eq!(one.matches(from).count(), 1, "{from}");
+            let err = problem(&one.replace(from, to));
+            assert!(err.contains(wanted), "{from} -> {to}: {err}");
+        }
+        let err = problem(&format!("{one}[[sim.plasma]]{one}"));
+        assert!(err.contains("it has a plasma already"), "{err}");
+        // No match on the generator to be anywhere.
+        let (start, rest) = crate::DEMO_BUS.split_once("[[sim.match]]").unwrap();
+        let (_, end) = rest.split_once("[[sim.plasma]]").unwrap();
+        let text = format!("{start}[[sim.plasma]]{end}");
+        let err = resolve("bus.toml", &text, &catalogue).unwrap_err();
+        let err = err.to_string();
+        assert!(
+            err.contains("`match`: the generator has no [[sim.match]]"),
+            "{err}"
+        );
     }
 
     #[test]

@@ -219,6 +219,8 @@
             "options": [ { "name": "auto", "title": "Auto" },
                          { "name": "strike", "title": "Strike" } ],
             "default": "auto" },
+          { "name": "strike_pressure", "title": "Strike pressure", "type": "float",
+            "unit": "mTorr", "min": 5, "max": 500, "default": 20 },
           { "name": "strike_load", "title": "Strike load", "type": "float",
             "unit": "%", "min": 0, "max": 100, "default": 50 },
           { "name": "strike_tune", "title": "Strike tune", "type": "float",
@@ -269,12 +271,6 @@
                         "value": { "param": "o2_flow" }, "until": "controlling" }
                     ],
                     "timeout_ms": 10000 },
-                  { "kind": "command", "title": "Set pressure",
-                    "commands": [
-                      { "device": "apc", "command": "apc.set_pressure",
-                        "value": { "param": "pressure" }, "until": "controlling" }
-                    ],
-                    "timeout_ms": 15000 },
                   { "kind": "command", "title": "Match in auto",
                     "commands": [ { "device": "match", "command": "match.auto", "until": "auto" } ] },
                   { "kind": "selector", "title": "Strike or auto",
@@ -295,12 +291,25 @@
                               { "device": "match", "command": "match.set_tune",
                                 "value": { "param": "strike_tune" } }
                             ] },
-                          { "kind": "command", "title": "Hold the match",
-                            "commands": [ { "device": "match", "command": "match.hold", "until": "holding" } ],
-                            "timeout_ms": 10000 }
+                          { "kind": "command", "title": "Hold, strike pressure",
+                            "commands": [
+                              { "device": "match", "command": "match.hold", "until": "holding" },
+                              { "device": "apc", "command": "apc.set_pressure",
+                                "value": { "param": "strike_pressure" }, "until": "controlling" }
+                            ],
+                            "timeout_ms": 15000 }
                         ] },
-                      { "kind": "check", "title": "Left in auto?",
-                        "conditions": [ { "device": "match", "state": "auto" } ] }
+                      { "kind": "sequence", "title": "No strike",
+                        "children": [
+                          { "kind": "check", "title": "Left in auto?",
+                            "conditions": [ { "device": "match", "state": "auto" } ] },
+                          { "kind": "command", "title": "Set pressure",
+                            "commands": [
+                              { "device": "apc", "command": "apc.set_pressure",
+                                "value": { "param": "pressure" }, "until": "controlling" }
+                            ],
+                            "timeout_ms": 15000 }
+                        ] }
                     ] },
                   { "kind": "command", "title": "Set power",
                     "commands": [
@@ -323,8 +332,13 @@
                                   { "kind": "check", "title": "Held for the strike?",
                                     "conditions": [ { "device": "match", "state": "holding" } ] },
                                   { "kind": "wait", "title": "Strike time", "ms": { "param": "strike_time" } },
-                                  { "kind": "command", "title": "Match in auto",
-                                    "commands": [ { "device": "match", "command": "match.auto", "until": "auto" } ] }
+                                  { "kind": "command", "title": "Auto, step pressure",
+                                    "commands": [
+                                      { "device": "match", "command": "match.auto", "until": "auto" },
+                                      { "device": "apc", "command": "apc.set_pressure",
+                                        "value": { "param": "pressure" }, "until": "controlling" }
+                                    ],
+                                    "timeout_ms": 15000 }
                                 ] },
                               { "kind": "check", "title": "In auto already?",
                                 "conditions": [ { "device": "match", "state": "auto" } ] }

@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use vc_config::{Direction, ResolvedBus};
 
-use super::{SimBackend, TUNES_FROM};
+use super::{Glow, SimBackend, TUNES_FROM};
 use crate::fault::{Fault, FaultRow, Target};
 use crate::sim_port::Model as InstrumentModel;
 
@@ -15,7 +15,7 @@ pub const MAX_FAULTS: usize = 32;
 /// What the simulator leaves out on every tool, for a person who asks how it
 /// differs from a real one.
 pub const NOT_MODELLED: &[&str] = &[
-    "plasma: gas, pressure, and power do not move the point a match tunes to, and a generator with no match reflects a fixed share",
+    "plasma, but for one that is lit or dark: gas, pressure, and power do not move the point a match tunes to, there is no DC bias, and a generator with no plasma of its own has one at any pressure",
     "cooling water, wafers, and anything a person does at the tool",
     "noise on a reading",
     "a terminal set to hold its last value: a lost bus switches its outputs off too",
@@ -37,6 +37,8 @@ pub enum PartKind {
     Match,
     /// One of its two capacitors, by its position.
     MatchCapacitor,
+    /// A plasma, by its generator's RF output.
+    Plasma,
     Gauge,
     Contactor,
     Instrument,
@@ -59,6 +61,7 @@ impl PartKind {
             Self::Rf => "RF generators",
             Self::Match => "RF matches",
             Self::MatchCapacitor => "Capacitors of an RF match",
+            Self::Plasma => "Plasmas",
             Self::Gauge => "Gauges",
             Self::Contactor => "Contactors",
             Self::Instrument => "Serial instruments",
@@ -167,6 +170,7 @@ enum Place {
     Match(usize),
     /// A match, and which of its capacitors.
     MatchCapacitor(usize, usize),
+    Plasma(usize),
     /// A chamber, and which of its gauges.
     Gauge(usize, usize),
     Instrument(usize),
@@ -238,6 +242,16 @@ impl SimBackend {
                 let truths = [("position", "%", c.at), ("matched", "%", c.matched.get())];
                 see(Place::MatchCapacitor(n, k), &truths);
             }
+        }
+        for (n, p) in self.plasmas.iter().enumerate() {
+            let (lit, striking) = match p.glow {
+                Glow::Lit => (1.0, 0.0),
+                Glow::Dark { striking_ms } => (0.0, f64::from(striking_ms)),
+            };
+            see(
+                Place::Plasma(n),
+                &[("lit", "", lit), ("striking", "ms", striking)],
+            );
         }
         for (n, c) in self.chambers.iter().enumerate() {
             for m in 0..c.gauges().count() {
@@ -443,7 +457,13 @@ impl SimBackend {
                 } else {
                     ""
                 };
-                let details = format!("reflects {} %{more}", bus.sim_rf[n].reflected_pct);
+                let mut plasmas = bus.sim_plasmas.iter();
+                let dark = plasmas
+                    .find(|p| p.generator == n)
+                    .map_or_else(String::new, |p| {
+                        format!("; {} % while its plasma is dark", p.dark_reflected_pct)
+                    });
+                let details = format!("reflects {} %{more}{dark}", bus.sim_rf[n].reflected_pct);
                 let follows = vec![("set by", g.setpoint), ("switched by", g.rf_on)];
                 (
                     PartKind::Rf,
@@ -496,6 +516,37 @@ impl SimBackend {
                     details,
                     follows,
                     vec![("position", position)],
+                )
+            }
+            Place::Plasma(n) => {
+                let (p, file) = (&self.plasmas[n], &bus.sim_plasmas[n]);
+                let mut details = format!(
+                    "lights from {} Torr and {} % of full power after {} s, and goes out below \
+                     {} Torr, above {} Torr, or with less than {} % delivered",
+                    file.strike_pressure,
+                    file.strike_power_pct,
+                    f64::from(file.strike_delay_ms) / 1000.0,
+                    file.sustain_pressure,
+                    file.highest_pressure,
+                    file.sustain_power_pct,
+                );
+                let mut follows = vec![
+                    ("fed by", p.rf_on),
+                    ("in the chamber of", self.chambers[p.chamber].gauge.input),
+                ];
+                if let (Some((m, ..)), Some(s)) = (p.strike, file.strike) {
+                    details += &format!(
+                        "; its match must be within {} % of a load of {} % and a tune of {} %",
+                        s.within, s.at[0], s.at[1]
+                    );
+                    follows.push(("lit through the match of", self.matches[m].hold));
+                }
+                (
+                    PartKind::Plasma,
+                    Target::Signal(p.rf_on),
+                    details,
+                    follows,
+                    vec![],
                 )
             }
             Place::Gauge(n, m) => {
@@ -591,6 +642,7 @@ impl crate::fault::Model {
             Self::Rf | Self::RfReflected => kind == PartKind::Rf,
             Self::Match => kind == PartKind::Match,
             Self::MatchCapacitor => kind == PartKind::MatchCapacitor,
+            Self::Plasma => kind == PartKind::Plasma,
             Self::Chamber => kind == PartKind::Chamber,
             Self::Gauge => kind == PartKind::Gauge,
             Self::Link => kind == PartKind::Link,
