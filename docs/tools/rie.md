@@ -581,7 +581,7 @@ In the behaviors:
 
 | Behavior | Commands | Waits for or checks | Records |
 | --- | --- | --- | --- |
-| Run process (`chamber.process`) | `apc.set_pressure` recipe `pressure` until `controlling`; `apc.open` until `open`; on abort: `apc.open` until `open` | `controlling` | `setpoint`; `pressure`; `position` |
+| Run process (`chamber.process`) | `apc.set_pressure` recipe `strike_pressure` until `controlling`; `apc.set_pressure` recipe `pressure` until `controlling`; `apc.open` until `open`; on abort: `apc.open` until `open` | `controlling` | `setpoint`; `pressure`; `position` |
 
 ## Load lock (`loadlock`)
 

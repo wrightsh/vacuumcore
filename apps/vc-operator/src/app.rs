@@ -1985,7 +1985,9 @@ mod tests {
         recipes: &[(&str, &str)],
     ) -> OperatorApp {
         let catalogue = Catalogue::builtin().unwrap();
-        let bus = resolve("bus.toml", vc_config::DEMO_BUS, &catalogue).unwrap();
+        // The readings are forced, and not the pressure a plasma would be in.
+        let bus = vc_config::demo_bus_without_plasma();
+        let bus = resolve("bus.toml", &bus, &catalogue).unwrap();
         let devices = resolve_devices("devices.toml", devices_text, &bus).unwrap();
         // The two-system fixture (the demo tool before Goal 9, D102) is
         // drawn with its own layout.
@@ -6604,10 +6606,10 @@ mod tests {
       "steps": [
         { "name": "Strike", "time": 1, "ar_flow": 100, "o2_flow": 5, "pressure": 20,
           "rf_power": 50, "plasma": "on",
-          "match_start": "auto", "strike_load": 50, "strike_tune": 50 },
+          "match_start": "auto", "strike_pressure": 20, "strike_load": 50, "strike_tune": 50 },
         { "name": "Etch", "time": 1, "ar_flow": 100, "o2_flow": 20, "pressure": 20,
           "rf_power": 300, "plasma": "on",
-          "match_start": "auto", "strike_load": 50, "strike_tune": 50 } ] }"#;
+          "match_start": "auto", "strike_pressure": 20, "strike_load": 50, "strike_tune": 50 } ] }"#;
 
     /// 20 mTorr on the throttle valve's 0 to 1000 mTorr transducer, raw.
     const APC_20_MTORR: i32 = 655;

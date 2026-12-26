@@ -279,6 +279,14 @@ behavior trees; devices run state machines.
   0.18.0.
   Plan: [docs/goals/goal-19-rf-auto-match.md](docs/goals/goal-19-rf-auto-match.md)
 
+- **Goal 20 — A simulated plasma that has to be struck.** Done; steps
+  20.1 to 20.5 (D197 to D200).
+  Lit or dark: it lights above a pressure and a power with the match near
+  its strike position, after a delay, and goes out below lower ones. Dark,
+  nearly all power is reflected. Only the simulator and the demo's recipes
+  change.
+  Plan: [docs/goals/goal-20-simulated-plasma.md](docs/goals/goal-20-simulated-plasma.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
@@ -394,6 +402,17 @@ and the trials each need only the simulated plant.
   that changes control.
 
 **Not yet placed:**
+
+- **DC bias as an interlock's condition.** A condition compares the reading
+  of a gauge or a temperature controller with a number, and not a match's
+  `dc_bias`. Today a bias signal can be wired as a linear gauge, and
+  `rf.on` can require it `below` a limit with `on_lost = "rf.off"`; tried on
+  the simulator 2026-12-25, RF was off two cycles after the limit was
+  passed. But it is then shown as a pressure, and the match cannot have the
+  same signal as its `dc_bias`. To do: a condition with words of its own,
+  as the temperature has, so that no file takes it for a pressure; and what
+  a bias of either sign, or a wire that is off and reads 0 V, means for it.
+  It is equipment protection, not a safety function.
 
 - **To place in a goal: timing with the screen black.** The station's screen
   can blank, and wake, with no effect on the cyclic thread; and a log of

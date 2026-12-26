@@ -640,7 +640,8 @@ handle ── ring ───┴► actuation ──► physics ──► sensing
   inputs, and nothing else does. So a valve that sticks and a switch that
   fails are different faults, and a wrong reading never changes the plant:
   gas follows an MFC's real flow, not what it reads (D190), and reflected
-  power where a match's capacitors are (Goal 19). A serial port,
+  power where a match's capacitors are (Goal 19) and whether the plasma is
+  lit (Goal 20). A serial port,
   with its instruments and heater, takes its whole step in sensing.
 - **Faults are data** (D188). `FAULTS` in `fault.rs` has every fault with its
   model, layer, unit, range, and one line of what it does. A fault is a

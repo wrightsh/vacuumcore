@@ -256,6 +256,7 @@ fn resolve(kind: DeviceKind, keys: &Table) -> Result<(DeviceSpec, Wired), String
         sim_pumps: Vec::new(),
         sim_rf: Vec::new(),
         sim_matches: Vec::new(),
+        sim_plasmas: Vec::new(),
         sim_chambers: Vec::new(),
         sim_inputs: Vec::new(),
         sim_heaters: Vec::new(),

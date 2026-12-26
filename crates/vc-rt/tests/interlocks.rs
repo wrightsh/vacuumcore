@@ -14,7 +14,9 @@ use vc_api::{
     BusState, Command, CommandResult, CycleStats, DeviceCommand, DeviceId, DeviceStatus,
     InterlockAction, IoDescription, RejectReason, Request, Snapshot,
 };
-use vc_config::{Catalogue, DEMO_BUS, DEMO_DEVICES, ResolvedBus, resolve, resolve_devices};
+use vc_config::{
+    Catalogue, DEMO_DEVICES, ResolvedBus, demo_bus_without_plasma, resolve, resolve_devices,
+};
 use vc_device::{BusTime, ValveState};
 use vc_io::{IoBackend, describe_with_devices};
 use vc_rt::CyclicTask;
@@ -65,8 +67,15 @@ fn gauge_raw(volts: f32) -> i32 {
     (volts / 10.0 * 32767.0) as i32
 }
 
+/// Without the demo's plasma: the readings are forced, and not the pressure
+/// it would be in.
 fn rig_with(devices: &str) -> Rig {
-    let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
+    let bus = resolve(
+        "bus.toml",
+        &demo_bus_without_plasma(),
+        &Catalogue::builtin().unwrap(),
+    )
+    .unwrap();
     let devices = resolve_devices("devices.toml", devices, &bus).unwrap();
     let description = describe_with_devices(&bus, &devices);
     let plugged = Arc::new(AtomicBool::new(true));
@@ -319,7 +328,12 @@ fn the_gate_valve_closes_only_with_the_arm_home_but_all_off_still_closes_it() {
 
 #[test]
 fn a_valve_with_no_switches_is_not_closed_until_its_travel_time_has_passed() {
-    let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
+    let bus = resolve(
+        "bus.toml",
+        &demo_bus_without_plasma(),
+        &Catalogue::builtin().unwrap(),
+    )
+    .unwrap();
     let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
     let description = describe_with_devices(&bus, &devices);
     let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);

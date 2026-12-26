@@ -160,7 +160,8 @@ impl Rig {
         assert_eq!(self.status().run, RunStatus::Running);
     }
 
-    /// `process` on the descum recipe, with its second step's time counting.
+    /// `process` on the descum recipe, with its second step's time
+    /// counting, struck and down at its own pressure.
     fn in_process(&mut self) {
         self.start_process("descum");
         self.until(60, |r| r.counting(1));
@@ -193,6 +194,21 @@ impl Rig {
     fn capacitors(&self) -> (f64, f64) {
         let at = |name| self.truth(PartKind::MatchCapacitor, name, "position");
         (at("ai_m.load"), at("ai_m.tune"))
+    }
+
+    /// Whether the plasma is truly lit.
+    fn lit(&self) -> bool {
+        self.truth(PartKind::Plasma, "do.ch6", "lit") > 0.5
+    }
+
+    fn retry(&mut self) {
+        let command = Command::Behavior {
+            owner: self.chamber().1,
+            behavior: self.behavior("process"),
+            action: BehaviorAction::Retry,
+            recipe: None,
+        };
+        self.send(command);
     }
 
     fn pumped(&mut self) {
@@ -487,9 +503,9 @@ fn a_match_that_does_not_arrive_holds_the_step_before_rf() {
     );
 }
 
-/// A match that does not tune, set before the step or in it, or one that
-/// a plasma far from it leaves behind: the generator faults on reflected
-/// power, and the step is held (Goal 11).
+/// A match that does not tune with a plasma far from it, set before the
+/// strike or in the descum: the plasma goes out, the generator faults on
+/// reflected power, and the step is held (Goal 11).
 #[test]
 fn a_match_that_does_not_tune_holds_the_step() {
     for early in [true, false] {
@@ -497,6 +513,7 @@ fn a_match_that_does_not_tune_holds_the_step() {
         r.pumped();
         if early {
             r.fault("relay_m.ch1:no_auto");
+            r.fault("ai_m.load:matched_pct=80");
             r.start_process("descum");
         } else {
             r.in_process();
@@ -505,38 +522,101 @@ fn a_match_that_does_not_tune_holds_the_step() {
             r.fault("relay_m.ch1:no_auto");
             r.seconds(5.0);
             assert_eq!(r.device("rf"), "On", "it is tuned, and stays there");
+            assert!(r.lit());
             r.fault("ai_m.load:matched_pct=80");
         }
         r.until(60, |r| r.status().held.is_some_and(|h| h.waiting));
         assert_eq!(r.device("rf"), "Fault ReflectedHigh", "early {early}");
         assert_eq!(r.device("match"), "Auto");
         assert_eq!(r.status().run, RunStatus::Held);
+        assert_eq!(r.status().step, Some(1));
+        assert!(!r.lit());
     }
 }
 
-/// Finding (Goal 19 step 19.9): the oxide etch strikes at 50 W, and the
-/// generator allows 100 W reflected. A strike that is reflected whole is no
-/// fault, its step runs to its end, and the next one, at 300 W, is held.
+/// Both recipes as shipped light where they strike, stay lit to their end,
+/// and succeed (Goal 20).
 #[test]
-fn finding_a_strike_below_the_reflected_limit_is_not_seen_to_fail() {
-    let mut r = demo("strike-dark");
+fn both_recipes_strike_and_stay_lit() {
+    for (recipe, strike) in [("descum", 1), ("oxide_etch", 0)] {
+        let mut r = demo(&format!("lit-{recipe}"));
+        r.pumped();
+        r.start_process(recipe);
+        r.until(60, |r| r.counting(strike));
+        assert!(r.lit(), "{recipe}");
+        while r.device("rf") != "Off" {
+            assert!(r.lit(), "{recipe}: {}", r.line());
+            r.cycles(1);
+        }
+        r.until(10, |r| r.status().run == RunStatus::Succeeded);
+        assert!(!r.lit());
+    }
+}
+
+/// A strike that does not light, for whatever reason, is held in the step it
+/// strikes in, with RF off and the match let go.
+#[test]
+fn a_strike_that_does_not_light_is_held_in_its_step() {
+    for (recipe, strike) in [("descum", 1), ("oxide_etch", 0)] {
+        for fault in ["do.ch6:dark", "do.ch6:strikes_at=0.03"] {
+            let mut r = demo(&format!("dark-{recipe}-{}", fault.len()));
+            r.pumped();
+            r.fault(fault);
+            r.start_process(recipe);
+            r.until(60, |r| r.status().held.is_some_and(|h| h.waiting));
+            assert_eq!(r.status().step, Some(strike), "{recipe} {fault}");
+            assert_eq!(r.device("rf"), "Fault ReflectedHigh");
+            assert_eq!(r.device("match"), "Auto");
+            // With the fault gone, Retry strikes again.
+            r.task.backend_mut().clear_faults();
+            r.retry();
+            r.until(30, |r| r.counting(strike));
+            assert!(r.lit(), "{recipe} {fault}");
+        }
+    }
+}
+
+/// A step held with RF off strikes again on Retry, at its strike pressure,
+/// also one that was reached with RF on; then it goes on at its own (D200).
+#[test]
+fn retry_strikes_again_before_the_steps_own_pressure() {
+    for (recipe, step, own) in [("descum", 1, 10.0), ("oxide_etch", 1, 20.0)] {
+        let mut r = demo(&format!("retry-{recipe}"));
+        r.pumped();
+        r.start_process(recipe);
+        r.until(60, |r| r.counting(step));
+        r.seconds(3.0);
+        r.fault("ai_rf.forward:no_forward");
+        r.until(20, |r| r.status().held.is_some_and(|h| h.waiting));
+        assert!(!r.lit());
+        r.task.backend_mut().clear_faults();
+        r.retry();
+        r.until(30, |r| r.at("Strike time"));
+        let mtorr = r.pressure() * 1000.0;
+        assert!((mtorr - 20.0).abs() < 1.5, "{recipe}: {mtorr} mTorr");
+        r.until(20, |r| r.counting(step));
+        let mtorr = r.pressure() * 1000.0;
+        assert!((mtorr - own).abs() < 1.5, "{recipe}: {mtorr} mTorr");
+        assert!(r.lit(), "{recipe}");
+        r.until(90, |r| r.status().run == RunStatus::Succeeded);
+    }
+}
+
+/// A chamber that does not get to the strike pressure: the step is held with
+/// the match, and RF never comes on.
+#[test]
+fn a_strike_pressure_that_is_not_reached_keeps_rf_off() {
+    let mut r = demo("strike-pressure");
     r.pumped();
-    r.fault("relay_m.ch1:no_auto");
-    r.fault("ai_m.load:matched_pct=80");
-    r.start_process("oxide_etch");
+    r.start_process("descum");
     r.until(60, |r| r.counting(0));
-    while r.status().step == Some(0) {
-        assert_eq!(
-            (r.device("match"), r.device("rf")),
-            ("Auto".into(), "On".into())
-        );
-        let adds = r.truth(PartKind::Match, "relay_m.ch1", "adds to reflected");
-        assert!(adds > 99.0, "{adds} %");
+    r.fault("ai_apc.position:stuck");
+    while r.status().held.is_none_or(|h| !h.waiting) {
+        assert_eq!(r.device("rf"), "Off", "{}", r.line());
         r.cycles(1);
     }
-    r.until(60, |r| r.status().held.is_some_and(|h| h.waiting));
     assert_eq!(r.status().step, Some(1));
-    assert_eq!(r.device("rf"), "Fault ReflectedHigh");
+    assert_eq!(r.device("match"), "Auto");
 }
 
 /// The bus lost in the process: the run is halted, every device is in

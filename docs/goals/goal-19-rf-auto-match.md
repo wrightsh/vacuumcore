@@ -400,8 +400,8 @@ As the add-device skill lists for every kind. And for this kind:
   1. `oxide_etch` strikes at 50 W, and the demo's generator allows 100 W
      reflected. A strike that is reflected whole is no fault: its step runs
      its 5 s, and the next one, at 300 W, is held on `reflected_high`
-     (`finding_a_strike_below_the_reflected_limit_is_not_seen_to_fail` in
-     `crates/vc-gateway/tests/demo_faults.rs`).
+     (a test pinned it until Goal 20, which strikes at 150 W and holds a
+     failed strike in its own step, D198).
   2. With `no_auto`, `oxide_etch` runs to its end: 45 and 58 % are near
      enough to the matched point that 22 W of 300 W are reflected.
   3. The document said that `tuning` is off with no RF. It is on while the

@@ -244,6 +244,8 @@ struct Rf {
     reflected_fault: Option<f32>,
     /// What its match adds to the share, being off the matched point.
     mismatch: f32,
+    /// The share while its plasma is dark, in place of both.
+    dark: Option<f32>,
     /// Full power, in the units of `value`.
     full: f32,
     no_forward: bool,
@@ -254,8 +256,8 @@ struct Rf {
 impl Rf {
     /// The share of forward power that is reflected.
     fn share(&self) -> f32 {
-        let healthy = (self.reflected_share + self.mismatch).min(1.0);
-        self.reflected_fault.unwrap_or(healthy)
+        let lit = (self.reflected_share + self.mismatch).min(1.0);
+        self.reflected_fault.or(self.dark).unwrap_or(lit)
     }
 
     /// Forward power as a share of full power.
@@ -282,6 +284,8 @@ struct Capacitor {
     error: Option<(usize, Option<Scale>)>,
     matched: Rule,
     rf_off: Option<f64>,
+    /// Where it goes with RF on and the plasma dark.
+    dark: Option<f64>,
     at: f64,
     stuck: bool,
 }
@@ -304,11 +308,83 @@ struct Match {
     moving: bool,
 }
 
+/// What a match that is let go has to tune by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Load {
+    /// No RF, or too little of it.
+    None,
+    /// RF, and its plasma dark.
+    Dark,
+    Plasma,
+}
+
+/// Whether a plasma is lit. An enum and not a flag: an ICP's second mode
+/// would be another variant (Goal 20).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Glow {
+    /// For how long all that it lights by has held.
+    Dark {
+        striking_ms: u32,
+    },
+    Lit,
+}
+
+/// A plasma, as [`vc_config::SimPlasma`]. Powers are shares of the
+/// generator's full power, and pressures are the chamber's true ones.
+#[derive(Clone, Debug)]
+struct Plasma {
+    /// Index into `SimBackend::rf`.
+    generator: usize,
+    /// The generator's RF output, which names it.
+    rf_on: usize,
+    /// Index into `SimBackend::chambers`.
+    chamber: usize,
+    /// Index into `SimBackend::matches`, with where its capacitors must be
+    /// and how near.
+    strike: Option<(usize, [f64; 2], f64)>,
+    strike_pressure: Rule,
+    sustain_pressure: f64,
+    highest_pressure: f64,
+    strike_power: f32,
+    sustain_power: f32,
+    delay_ms: u32,
+    dark_share: f32,
+    put_out: bool,
+    glow: Glow,
+}
+
+impl Plasma {
+    /// One cycle, with its chamber at `pressure`, its generator giving
+    /// `forward` and delivering `delivered`, and the match `placed` or not
+    /// where it has to be to light it.
+    fn step(&mut self, pressure: f64, forward: f32, delivered: f32, placed: bool, cycle_ms: u32) {
+        let dark = Glow::Dark { striking_ms: 0 };
+        let holds = (self.sustain_pressure..=self.highest_pressure).contains(&pressure);
+        self.glow = match self.glow {
+            _ if self.put_out || !holds => dark,
+            Glow::Lit if delivered < self.sustain_power => dark,
+            Glow::Lit => Glow::Lit,
+            Glow::Dark { striking_ms } => {
+                let strikes = pressure >= self.strike_pressure.get()
+                    && forward >= self.strike_power
+                    && placed;
+                match strikes {
+                    false => dark,
+                    true if striking_ms >= self.delay_ms => Glow::Lit,
+                    true => Glow::Dark {
+                        striking_ms: striking_ms.saturating_add(cycle_ms),
+                    },
+                }
+            }
+        };
+    }
+}
+
 impl Match {
     /// One cycle: held, to the set positions, and with none nowhere; let
-    /// go, to the matched point while there is `rf`, and else to where it
-    /// waits.
-    fn step(&mut self, on_bus: &[i32], rf: bool) {
+    /// go, to the matched point while there is a plasma to tune to, and else
+    /// to where it waits or what it finds in the dark.
+    fn step(&mut self, on_bus: &[i32], load: Load) {
         let held = on_bus[self.hold] != 0;
         self.moving = false;
         for c in &mut self.capacitors {
@@ -320,10 +396,12 @@ impl Match {
                 })
             } else if self.no_auto {
                 None
-            } else if rf {
-                Some(c.matched.get())
             } else {
-                c.rf_off
+                match load {
+                    Load::None => c.rf_off,
+                    Load::Dark => c.dark,
+                    Load::Plasma => Some(c.matched.get()),
+                }
             };
             let Some(target) = target.filter(|_| !c.stuck) else {
                 continue;
@@ -343,8 +421,9 @@ impl Match {
         (sum * self.per_pct2) as f32
     }
 
-    /// Write its inputs, with the generator at `power` of full.
-    fn write(&self, inputs: &mut [i32], range: &[(i32, i32)], power: f32) {
+    /// Write its inputs, with the generator at `power` of full. Its errors
+    /// are from the point it tunes to: `dark`, from what it finds there.
+    fn write(&self, inputs: &mut [i32], range: &[(i32, i32)], power: f32, dark: bool) {
         let mut put = |(signal, scale): &(usize, Option<Scale>), value: f64| {
             let raw = match scale {
                 Some(s) => s.to_raw(value as f32),
@@ -356,7 +435,12 @@ impl Match {
         for c in &self.capacitors {
             put(&c.position, c.at);
             if let Some(error) = &c.error {
-                let off = (c.at - c.matched.get()) / 100.0;
+                let point = if dark {
+                    c.dark.unwrap_or(c.at)
+                } else {
+                    c.matched.get()
+                };
+                let off = (c.at - point) / 100.0;
                 put(error, off * f64::from(power) * ERROR_V);
             }
         }
@@ -642,6 +726,7 @@ pub struct SimBackend {
     pumps: Box<[Pump]>,
     rf: Box<[Rf]>,
     matches: Box<[Match]>,
+    plasmas: Box<[Plasma]>,
     chambers: Box<[Chamber]>,
     ports: Box<[SimPort]>,
     slaves: u16,
@@ -799,12 +884,16 @@ impl SimBackend {
             .filter(|_| loopback)
             .map(|m| {
                 let in_pct = |s: usize| (s, bus.signals[s].scale.clone());
+                let mut plasmas = bus.sim_plasmas.iter();
+                let plasma = plasmas.find(|p| p.generator == m.generator);
+                let dark = plasma.and_then(|p| p.strike).and_then(|s| s.dark);
                 let capacitor = |n: usize| Capacitor {
                     setpoint: m.setpoints.map(|both| in_pct(both[n])),
                     position: in_pct(m.positions[n]),
                     error: m.errors[n].map(|s| (s, electrical(s).cloned())),
                     matched: Rule::new(f64::from(m.matched[n])),
                     rf_off: m.rf_off.map(|both| f64::from(both[n])),
+                    dark: dark.map(|both| f64::from(both[n])),
                     at: 0.0,
                     stuck: false,
                 };
@@ -818,6 +907,29 @@ impl SimBackend {
                     no_auto: false,
                     moving: false,
                 }
+            })
+            .collect();
+        let plasmas = bus
+            .sim_plasmas
+            .iter()
+            .filter(|_| loopback)
+            .map(|p| Plasma {
+                generator: p.generator,
+                rf_on: bus.sim_rf[p.generator].rf_on,
+                chamber: p.chamber,
+                strike: p.strike.and_then(|s| {
+                    let n = matches.iter().position(|m| m.generator == p.generator)?;
+                    Some((n, s.at.map(f64::from), f64::from(s.within)))
+                }),
+                strike_pressure: Rule::new(f64::from(p.strike_pressure)),
+                sustain_pressure: f64::from(p.sustain_pressure),
+                highest_pressure: f64::from(p.highest_pressure),
+                strike_power: p.strike_power_pct / 100.0,
+                sustain_power: p.sustain_power_pct / 100.0,
+                delay_ms: p.strike_delay_ms,
+                dark_share: p.dark_reflected_pct / 100.0,
+                put_out: false,
+                glow: Glow::Dark { striking_ms: 0 },
             })
             .collect();
         let mut contactor = |output| {
@@ -910,6 +1022,7 @@ impl SimBackend {
                         reflected_share: g.reflected_pct / 100.0,
                         reflected_fault: None,
                         mismatch: 0.0,
+                        dark: None,
                         full: full.max(f32::MIN_POSITIVE),
                         no_forward: false,
                         alpha: cycle / (cycle + g.lag_ms as f32),
@@ -918,6 +1031,7 @@ impl SimBackend {
                 })
                 .collect(),
             matches,
+            plasmas,
             chambers,
             links,
             actuators: actuators.into(),
@@ -1011,6 +1125,7 @@ impl SimBackend {
                 let mut all = self.matches.iter().flat_map(|m| m.capacitors.iter());
                 all.any(|c| c.position.0 == s)
             }
+            Model::Plasma => self.plasmas.iter().any(|p| p.rf_on == s),
             Model::Chamber => chambers.any(|c| c.gauge.input == s),
             Model::Gauge => chambers.any(|c| c.gauges().any(|g| g == s)),
             Model::Link => self.links.iter().any(|l| l.to == s) && !lines.any(|g| g.flow == s),
@@ -1229,6 +1344,15 @@ impl SimBackend {
             FaultKind::MatchedPct => {
                 self.capacitors_at(s).for_each(|c| c.matched.fault = to);
             }
+            FaultKind::Dark | FaultKind::StrikesAt => {
+                for p in self.plasmas.iter_mut().filter(|p| p.rf_on == s) {
+                    if kind == FaultKind::Dark {
+                        p.put_out = on;
+                    } else {
+                        p.strike_pressure.fault = to;
+                    }
+                }
+            }
             FaultKind::Leak | FaultKind::PumpOff => {
                 for c in self.chambers.iter_mut().filter(|c| c.gauge.input == s) {
                     if kind == FaultKind::Leak {
@@ -1330,10 +1454,16 @@ impl SimBackend {
             };
             g.value += g.alpha * (target - g.value);
         }
-        // Its match tunes while there is power to tune by.
+        // Its match tunes while there is power to tune by, and a plasma as
+        // the last cycle left it.
         for m in &mut self.matches {
-            let rf = self.rf[m.generator].power() >= TUNES_FROM;
-            m.step(&self.on_bus, rf);
+            let g = &self.rf[m.generator];
+            let load = match (g.power() >= TUNES_FROM, g.dark) {
+                (false, _) => Load::None,
+                (true, Some(_)) => Load::Dark,
+                (true, None) => Load::Plasma,
+            };
+            m.step(&self.on_bus, load);
         }
         for c in &mut self.chambers {
             // The throttle moves on last cycle's pressure.
@@ -1353,8 +1483,8 @@ impl SimBackend {
     }
 
     /// The second layer: how much each match lets through, from where its
-    /// capacitors are; and one implicit step of both pressures of each
-    /// chamber, from where its valves and its pump are.
+    /// capacitors are; one implicit step of both pressures of each chamber,
+    /// from where its valves and its pump are; and each plasma, from both.
     fn step_physics(&mut self) {
         for m in &self.matches {
             self.rf[m.generator].mismatch = m.mismatch();
@@ -1398,6 +1528,21 @@ impl SimBackend {
             c.pressure = (b1 * a22 - a12 * b2) / det;
             c.fore_pressure = (a11 * b2 - a21 * b1) / det;
         }
+        for p in &mut self.plasmas {
+            let g = &mut self.rf[p.generator];
+            let forward = g.power();
+            // Dark, nothing is asked of it.
+            let delivered = forward * (1.0 - g.share());
+            let placed = p.strike.is_none_or(|(n, at, within)| {
+                let capacitors = self.matches[n].capacitors.iter();
+                capacitors
+                    .zip(at)
+                    .all(|(c, at)| (c.at - at).abs() <= within)
+            });
+            let pressure = self.chambers[p.chamber].pressure;
+            p.step(pressure, forward, delivered, placed, self.cycle_ms);
+            g.dark = (p.glow != Glow::Lit).then_some(p.dark_share);
+        }
     }
 
     /// The third layer: every input is written from the plant, and a forced
@@ -1439,8 +1584,8 @@ impl SimBackend {
             }
         }
         for m in &self.matches {
-            let power = self.rf[m.generator].power();
-            m.write(&mut self.inputs, range, power);
+            let g = &self.rf[m.generator];
+            m.write(&mut self.inputs, range, g.power(), g.dark.is_some());
         }
         for c in &self.chambers {
             let fore = c.fore_gauge.as_ref().map(|g| (g, c.fore_pressure));
@@ -2223,7 +2368,7 @@ mod tests {
 
     #[test]
     fn a_generator_with_no_forward_power_or_too_much_reflected() {
-        let mut rig = demo();
+        let mut rig = matched();
         let on = [("ao_rf.setpoint", 16384), ("do.ch6", 1)];
         run(&mut rig, &on, 2.0);
         let forward = rig.get("ai_rf.forward");
@@ -2242,12 +2387,22 @@ mod tests {
         assert!((share - 0.03).abs() < 0.01, "{share}");
     }
 
-    /// The demo tool with its match's two errors wired as well.
+    /// The demo tool with its match's two errors wired as well, and with no
+    /// plasma to strike.
     fn matched_text() -> String {
+        with_errors(&vc_config::demo_bus_without_plasma())
+    }
+
+    /// The same with its plasma.
+    fn plasma_text() -> String {
+        with_errors(vc_config::DEMO_BUS)
+    }
+
+    fn with_errors(demo: &str) -> String {
         let tuning = "tuning = \"di_rf.match_tuning\"\n";
-        assert!(vc_config::DEMO_BUS.contains(tuning));
+        assert!(demo.contains(tuning));
         let errors = "mag_error = \"ai_e.ch1.value\"\nphase_error = \"ai_e.ch2.value\"\n";
-        let demo = vc_config::DEMO_BUS.replace(tuning, &format!("{tuning}{errors}"));
+        let demo = demo.replace(tuning, &format!("{tuning}{errors}"));
         format!("{demo}\n[[slave]]\nposition = 15\ntype = \"EL3062\"\nname = \"ai_e\"\n")
     }
 
@@ -2440,10 +2595,188 @@ mod tests {
         assert!((adds - 46.25).abs() < 0.1, "{adds}");
     }
 
+    const PLASMA: &str = "do.ch6";
+    /// 150 W of 1250.
+    const STRIKE: [(&str, i32); 2] = [("ao_rf.setpoint", 3932), ("do.ch6", 1)];
+    /// The match held at 45 % and 58 %.
+    const HELD: [(&str, i32); 3] = [(HOLD, 1), ("ao_m.load", 14745), ("ao_m.tune", 19005)];
+
+    /// The demo tool with the match held where the plasma lights and the
+    /// chamber at `mtorr`, which it stays at with nothing pumping.
+    fn at(mtorr: f64) -> Rig {
+        at_in(&plasma_text(), mtorr)
+    }
+
+    fn at_in(text: &str, mtorr: f64) -> Rig {
+        let mut rig = matched_from(text);
+        rig.fault("ai.ch1.value", FaultKind::Leak, Some(0.0));
+        run(&mut rig, &HELD, 2.0);
+        rig.sim.chambers[0].pressure = mtorr / 1000.0;
+        rig
+    }
+
+    fn lit(rig: &Rig) -> bool {
+        truth(rig, PartKind::Plasma, PLASMA, "lit") > 0.5
+    }
+
+    /// It is dark, and nearly all is reflected, until all that it lights by
+    /// has held for the delay; and it goes out with RF.
+    #[test]
+    fn a_plasma_lights_after_its_delay_and_goes_out_with_rf() {
+        let mut rig = at(20.0);
+        assert!(!lit(&rig));
+        // 30 W of 150 is there in the second cycle.
+        run(&mut rig, &STRIKE, 0.2);
+        assert!(!lit(&rig));
+        assert!((reflected(&rig) - 0.95).abs() < 0.01, "{}", reflected(&rig));
+        run(&mut rig, &STRIKE, 0.05);
+        assert!(lit(&rig));
+        // 3 %, and 0.25 times 18.
+        assert!(
+            (reflected(&rig) - 0.075).abs() < 0.005,
+            "{}",
+            reflected(&rig)
+        );
+        run(&mut rig, &[("do.ch6", 0)], 0.5);
+        assert!(!lit(&rig));
+    }
+
+    #[test]
+    fn a_plasma_lights_at_a_pressure_and_stays_lit_below_it() {
+        for (mtorr, lights) in [(14.0, false), (16.0, true), (9e3, true), (11e3, false)] {
+            let mut rig = at(mtorr);
+            run(&mut rig, &STRIKE, 1.0);
+            assert_eq!(lit(&rig), lights, "{mtorr} mTorr");
+        }
+        let mut rig = at(20.0);
+        run(&mut rig, &STRIKE, 1.0);
+        for (mtorr, stays) in [(6.0, true), (4.0, false), (6.0, false), (16.0, true)] {
+            rig.sim.chambers[0].pressure = mtorr / 1000.0;
+            run(&mut rig, &[], 1.0);
+            assert_eq!(lit(&rig), stays, "{mtorr} mTorr");
+        }
+        rig.sim.chambers[0].pressure = 11.0;
+        run(&mut rig, &[], 0.1);
+        assert!(!lit(&rig), "over its highest pressure");
+    }
+
+    /// 2.4 % of full power to light, and 0.8 % delivered to stay lit.
+    #[test]
+    fn a_plasma_lights_at_a_power_and_stays_lit_below_it() {
+        let raw = |pct: f64| (pct * 327.67) as i32;
+        let mut rig = at(20.0);
+        run(
+            &mut rig,
+            &[("ao_rf.setpoint", raw(2.2)), ("do.ch6", 1)],
+            2.0,
+        );
+        assert!(!lit(&rig));
+        run(&mut rig, &[("ao_rf.setpoint", raw(2.6))], 2.0);
+        assert!(lit(&rig));
+        // 7.5 % of it is reflected.
+        run(&mut rig, &[("ao_rf.setpoint", raw(1.0))], 2.0);
+        assert!(lit(&rig));
+        run(&mut rig, &[("ao_rf.setpoint", raw(0.8))], 2.0);
+        assert!(!lit(&rig), "0.74 % is delivered");
+        // All of its power reflected, by a match far off, it goes out too.
+        run(&mut rig, &STRIKE, 2.0);
+        assert!(lit(&rig));
+        rig.fault("ai_m.load", FaultKind::MatchedPct, Some(90.0));
+        run(&mut rig, &[], 0.1);
+        assert!(!lit(&rig));
+    }
+
+    /// A strike needs the match where it is given, and in auto a match finds
+    /// its matched point only once the plasma is lit.
+    #[test]
+    fn a_plasma_lights_only_with_the_match_near_its_strike_position() {
+        // Told to hold at 38 % load, 7 away.
+        let mut rig = at(20.0);
+        run(&mut rig, &[("ao_m.load", 12451)], 1.0);
+        run(&mut rig, &STRIKE, 1.0);
+        assert!(!lit(&rig));
+        // 41 % is near enough.
+        run(&mut rig, &[("ao_m.load", 13434)], 1.0);
+        assert!(lit(&rig));
+        run(&mut rig, &[(HOLD, 0)], 1.0);
+        near(capacitors(&rig), (42.0, 61.0));
+        assert!(lit(&rig));
+        // Out, it goes to what it finds in the dark, and does not come back.
+        rig.fault(PLASMA, FaultKind::Dark, None);
+        run(&mut rig, &[], 1.0);
+        near(capacitors(&rig), (50.0, 50.0));
+        rig.clear(PLASMA, FaultKind::Dark);
+        run(&mut rig, &[], 2.0);
+        assert!(!lit(&rig));
+        // Let go at once, it is too far away before the delay is over: 0.15 s
+        // from 5 % away.
+        let mut rig = at(20.0);
+        run(&mut rig, &STRIKE, 0.02);
+        run(&mut rig, &[(HOLD, 0)], 2.0);
+        assert!(!lit(&rig));
+        // With no point to find in the dark, it stays where it is.
+        let line = "\ndark = { load = 50.0, tune = 50.0 }";
+        let text = plasma_text();
+        assert!(text.contains(line));
+        let mut rig = at_in(&text.replace(line, ""), 10.0);
+        run(&mut rig, &STRIKE, 0.5);
+        run(&mut rig, &[(HOLD, 0)], 1.0);
+        near(capacitors(&rig), (45.0, 58.0));
+    }
+
+    #[test]
+    fn a_plasma_that_goes_dark_or_is_harder_to_strike() {
+        let mut rig = at(20.0);
+        rig.fault(PLASMA, FaultKind::StrikesAt, Some(0.03));
+        run(&mut rig, &STRIKE, 1.0);
+        assert!(!lit(&rig));
+        rig.clear(PLASMA, FaultKind::StrikesAt);
+        run(&mut rig, &[], 1.0);
+        assert!(lit(&rig));
+        // Lit, it does not matter where it would light.
+        rig.fault(PLASMA, FaultKind::StrikesAt, Some(0.03));
+        run(&mut rig, &[], 1.0);
+        assert!(lit(&rig));
+        rig.fault(PLASMA, FaultKind::Dark, None);
+        run(&mut rig, &[], 0.1);
+        assert!(!lit(&rig) && reflected(&rig) > 0.9);
+        // The generator's own share stands above this too.
+        rig.fault("ai_rf.reflected", FaultKind::ReflectedPct, Some(10.0));
+        run(&mut rig, &[], 0.1);
+        assert!((reflected(&rig) - 0.1).abs() < 0.001);
+    }
+
+    /// A plasma with no `[sim.plasma.match]` lights wherever its match is,
+    /// and one on a generator with no match lights too.
+    #[test]
+    fn a_plasma_lights_without_a_strike_position() {
+        let (text, _) = split_plasma_match(&plasma_text());
+        let mut rig = at_in(&text, 20.0);
+        run(&mut rig, &[("ao_m.load", 0)], 3.0);
+        run(&mut rig, &STRIKE, 0.5);
+        assert!(rig.sim.plasmas[0].strike.is_none());
+        // Lit, all is reflected this far away, and it goes out again.
+        run(&mut rig, &[("ao_m.load", 11468)], 3.0);
+        assert!(lit(&rig));
+        let (before, rest) = text.split_once("[[sim.match]]").unwrap();
+        let (_, after) = rest.split_once("[[sim.plasma]]").unwrap();
+        let mut rig = at_in(&format!("{before}[[sim.plasma]]{after}"), 20.0);
+        run(&mut rig, &STRIKE, 1.0);
+        assert!(lit(&rig) && (reflected(&rig) - 0.03).abs() < 0.002);
+    }
+
+    /// `text` without its `[sim.plasma.match]`, and that.
+    fn split_plasma_match(text: &str) -> (String, String) {
+        let (before, rest) = text.split_once("[sim.plasma.match]").unwrap();
+        let (section, after) = rest.split_once("[[sim.input]]").unwrap();
+        (format!("{before}[[sim.input]]{after}"), section.to_owned())
+    }
+
     /// With no match in the bus file the generator does what it did.
     #[test]
     fn a_generator_with_no_match_reflects_its_own_share() {
-        let (before, rest) = vc_config::DEMO_BUS.split_once("[[sim.match]]").unwrap();
+        let demo = vc_config::demo_bus_without_plasma();
+        let (before, rest) = demo.split_once("[[sim.match]]").unwrap();
         let (_, after) = rest.split_once("\n\n").unwrap();
         let mut rig = matched_from(&format!("{before}{after}"));
         run(&mut rig, &RF, 2.0);
@@ -2623,7 +2956,7 @@ mod tests {
     #[test]
     fn a_snapshot_has_the_true_values_whatever_the_inputs_say() {
         let near = |a: f64, b: f64, by: f64| assert!((a - b).abs() <= by, "{a} is not {b}");
-        let mut rig = demo();
+        let mut rig = matched();
         pump_down(&mut rig);
         let argon = [("ao.ar_setpoint", 16384), ("do.ch3", 1)];
         let rf = [("ao_rf.setpoint", 16384), ("do.ch6", 1)];
@@ -2737,7 +3070,7 @@ mod tests {
         let catalogue = Catalogue::builtin().unwrap();
         let heater = include_str!("../../../tools/bench/heater/bus.toml");
         let mut left: Vec<&FaultRow> = FAULTS.iter().collect();
-        for text in [&matched_text(), BENCH_CONFIG, heater] {
+        for text in [&plasma_text(), BENCH_CONFIG, heater] {
             let bus = resolve("bus.toml", text, &catalogue).unwrap();
             let sim = SimBackend::new(&bus, true);
             let plant = sim.describe(&bus);
@@ -2838,7 +3171,7 @@ mod tests {
     fn every_row_of_the_table_has_a_target() {
         let catalogue = Catalogue::builtin().unwrap();
         let heater = include_str!("../../../tools/bench/heater/bus.toml");
-        let demo = matched_text();
+        let demo = plasma_text();
         let buses = [&demo, BENCH_CONFIG, heater];
         let mut seen = vec![false; FAULTS.len()];
         for text in buses {

@@ -3136,6 +3136,39 @@ also with RF off. Held, it has the new `viewport.device.manual`, from the
 accent. The capacitors are drawn in the inactive fill on either, to be seen
 on them. Moving and fault are as for the other icons.
 
+**D197 (2026-12-25) — Goal 20 is a simulated plasma, lit or dark.** Accepted
+by the user. In the simulator RF was a plasma at any pressure, so a strike
+could not fail. It now lights at or above a pressure and a forward power,
+with the match near a strike position, once all of that has held for a fixed
+delay; it goes out below a lower pressure, below a lower delivered power
+(forward less reflected), and above a highest pressure. Dark, nearly all
+power is reflected and a match in auto does not find its matched point. The
+matched point does not move with pressure or power, and there is no DC bias,
+until there is a match to compare with. It is no plasma model. With no
+`[[sim.plasma]]` in the bus file nothing changes.
+
+**D198 (2026-12-25) — The demo strikes before it processes (Goal 20).**
+Accepted by the user: 15 mTorr to strike and 5 to sustain. `descum` gains a
+strike step at 20 mTorr and 150 W before its 10 mTorr, and `oxide_etch`
+strikes at 150 W where it was 50, above the 100 W its generator may have
+reflected, so that a failed strike is held in the step it fails in.
+
+**D199 (2026-12-25) — A dark plasma is two faults (Goal 20).** Accepted by
+the user. `dark` puts it out and keeps it out; `strikes_at` takes the place
+of its strike pressure. Both are set on the generator's RF output.
+
+**D200 (2026-12-25) — A step of the demo's process has a strike pressure
+(Goal 20).** Chosen by the user; revises D198. A step that is held has its RF
+off and its plasma out, and Retry at the step's own pressure found nothing to
+light it. With `match_start = "strike"` and RF off, a step now holds the match
+at its strike position, goes to `strike_pressure`, switches RF on at the
+step's own power, and after the strike time lets the match go and goes to its
+own pressure. With RF on already it does none of that. So `descum` needs no
+strike step, and the etch of `oxide_etch` strikes only when it is retried. A
+strike pressure that is not reached holds the step before RF. A recipe saved
+before it lacks `strike_pressure`, and has to be opened and saved again
+(D99).
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

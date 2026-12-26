@@ -53,6 +53,9 @@ Read this before changing anything. Then read the current goal document in
   place in the demo. VacuumCore closes no loop on a match, neither on
   reflected power nor on a position, and nothing acts on its magnitude and
   phase errors. The output is `hold`: off leaves the match to tune.
+  Goal 20 is a simulated plasma, lit or dark (D197 to D200): only the
+  simulator and the demo's recipes change, and nothing in control says
+  "lit".
   Whole-tool configuration (with the device and I/O editor),
   alarms, retention, and the service split are future goals with no
   number yet (D130, D151).

@@ -13,8 +13,8 @@ use vc_api::behavior::{
 use vc_api::local::{self, CoreEnd};
 use vc_api::{Command, CycleStats, DeviceCommand, DeviceId, DeviceStatus, Level};
 use vc_config::{
-    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, DEMO_PUMPED, DEMO_RECIPES,
-    ResolvedBus, resolve, resolve_behaviors, resolve_devices,
+    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_DEVICES, DEMO_PUMPED, DEMO_RECIPES,
+    ResolvedBus, demo_bus_without_plasma, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_device::{MfcState, RfState, ThrottleValveState, ValveState};
 use vc_gateway::{Gateway, Library, Policy, RecipeLibrary, Session, Tab};
@@ -40,6 +40,15 @@ const RF_250_W: i32 = 6553;
 /// The chamber's gauge at 1e-5 Torr (1 V), raw.
 const GAUGE_1E5_TORR: i32 = 3277;
 
+/// The demo's descum left in auto: the chamber's readings are held where the
+/// descum is, so nothing here goes to a strike pressure, and there is no
+/// plasma to strike (Goal 20).
+fn descum() -> String {
+    let (_, text) = DEMO_RECIPES.iter().find(|(f, _)| *f == "descum").unwrap();
+    assert!(text.contains(r#""match_start": "strike""#));
+    text.replace(r#""match_start": "strike""#, r#""match_start": "auto""#)
+}
+
 struct Rig {
     gateway: Gateway,
     core: CoreEnd,
@@ -57,7 +66,12 @@ impl Drop for Rig {
 /// The demo tool with its own files, held pumped down with the turbo at
 /// speed and the gate valve open, and the chamber in Behavior.
 fn demo(name: &str) -> Rig {
-    let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
+    let bus = resolve(
+        "bus.toml",
+        &demo_bus_without_plasma(),
+        &Catalogue::builtin().unwrap(),
+    )
+    .unwrap();
     let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
     let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
         .iter()
@@ -86,6 +100,7 @@ fn demo(name: &str) -> Rig {
     for (file, text) in DEMO_RECIPES {
         std::fs::write(dir.join("recipes").join(format!("{file}.json")), text).unwrap();
     }
+    std::fs::write(dir.join("recipes").join("descum.json"), descum()).unwrap();
     let mut gateway = Gateway::new(client, policy, "test", f64::from(HZ));
     gateway.set_library(Library::new(
         dir.join("behaviors"),

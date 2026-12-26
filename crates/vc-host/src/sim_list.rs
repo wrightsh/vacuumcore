@@ -236,7 +236,7 @@ mod tests {
             // The hydrogen valve moves nothing, and the arm is always home.
             "  do_h2.ch1 (chamber.v_h2)\n",
             "  di_rf.arm_home = 1\n",
-            "  plasma: ",
+            "  plasma, but for one that is lit or dark: ",
         ] {
             assert!(text.contains(line), "{line:?} is not in\n{text}");
         }
@@ -281,7 +281,9 @@ mod tests {
     fn a_match_and_its_capacitors_are_listed_apart() {
         let text = list(DEMO_BUS, DEMO_DEVICES, true);
         for line in [
-            "reflects 3 %, and more while its match is off\n",
+            "reflects 3 %, and more while its match is off; 95 % while its plasma is dark\n",
+            "\nPlasmas\n  do.ch6 (chamber.rf): lights from 0.015 Torr and 2.4 % of full power after 0.2 s",
+            "    strikes_at=<0 to 10 Torr>  ",
             "\nRF matches\n  relay_m.ch1 (chamber.match): tunes by itself from 0.5 % of full power",
             "on the generator of do.ch6 (chamber.rf)\n",
             "\nCapacitors of an RF match\n  ai_m.load (chamber.match): load, 3 s from end to end\n",

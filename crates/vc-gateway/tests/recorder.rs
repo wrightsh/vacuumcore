@@ -15,8 +15,8 @@ use vc_api::local::{self, CoreEnd};
 use vc_api::process_data::{NO_STEP, RowStatus};
 use vc_api::{Command, CycleStats, DeviceCommand, DeviceId, Level};
 use vc_config::{
-    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, DEMO_PUMPED, DEMO_RECIPES,
-    ResolvedBus, resolve, resolve_behaviors, resolve_devices,
+    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_DEVICES, DEMO_PUMPED, DEMO_RECIPES,
+    ResolvedBus, demo_bus_without_plasma, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_gateway::run_file::{self, RunFile};
 use vc_gateway::{CommandLog, Gateway, Library, Policy, RecipeLibrary, Recorder, Session, Tab};
@@ -42,10 +42,10 @@ const QUICK: &str = r#"{ "for": "chamber.process", "title": "Quick descum",
   "steps": [
     { "name": "Purge", "time": 1, "ar_flow": 50, "o2_flow": 5, "pressure": 10,
       "rf_power": 10, "plasma": "off",
-      "match_start": "auto", "strike_load": 50, "strike_tune": 50 },
+      "match_start": "auto", "strike_pressure": 20, "strike_load": 50, "strike_tune": 50 },
     { "name": "Descum", "time": 2, "ar_flow": 5, "o2_flow": 50, "pressure": 10,
       "rf_power": 500, "plasma": "on",
-      "match_start": "auto", "strike_load": 50, "strike_tune": 50 } ] }"#;
+      "match_start": "auto", "strike_pressure": 20, "strike_load": 50, "strike_tune": 50 } ] }"#;
 
 /// The demo chamber's file with a log on `process`, its period while
 /// Held `held_ms` if given, and on `pump_down`.
@@ -67,6 +67,15 @@ fn chamber_with_logs(held_ms: Option<u32>) -> String {
         }
     }
     file.to_string()
+}
+
+/// The demo's descum left in auto: the chamber's readings are held where the
+/// descum is, so nothing here goes to a strike pressure, and there is no
+/// plasma to strike (Goal 20).
+fn descum() -> String {
+    let (_, text) = DEMO_RECIPES.iter().find(|(f, _)| *f == "descum").unwrap();
+    assert!(text.contains(r#""match_start": "strike""#));
+    text.replace(r#""match_start": "strike""#, r#""match_start": "auto""#)
 }
 
 struct Rig {
@@ -120,7 +129,12 @@ fn demo_held(name: &str, held_ms: u32) -> Rig {
 }
 
 fn demo_with(dir: PathBuf, recorder: bool, held_ms: Option<u32>) -> Rig {
-    let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
+    let bus = resolve(
+        "bus.toml",
+        &demo_bus_without_plasma(),
+        &Catalogue::builtin().unwrap(),
+    )
+    .unwrap();
     let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
     let chamber = chamber_with_logs(held_ms);
     let texts = [DEMO_BEHAVIORS[0].1, &chamber, DEMO_BEHAVIORS[2].1];
@@ -149,6 +163,7 @@ fn demo_with(dir: PathBuf, recorder: bool, held_ms: Option<u32>) -> Rig {
     for (file, text) in DEMO_RECIPES {
         std::fs::write(dir.join("recipes").join(format!("{file}.json")), text).unwrap();
     }
+    std::fs::write(dir.join("recipes").join("descum.json"), descum()).unwrap();
     std::fs::write(dir.join("recipes").join("quick.json"), QUICK).unwrap();
     let mut gateway = Gateway::new(client, policy, "test", f64::from(HZ));
     gateway.set_log(CommandLog::start(dir.join("log")).unwrap());

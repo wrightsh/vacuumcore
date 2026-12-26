@@ -22,8 +22,8 @@ use vc_api::{
 };
 use vc_bt::NodeStatus;
 use vc_config::{
-    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, ResolvedBus,
-    TWO_SYSTEM_BEHAVIORS, TWO_SYSTEM_DEVICES, resolve, resolve_behaviors, resolve_devices,
+    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_DEVICES, ResolvedBus, TWO_SYSTEM_BEHAVIORS,
+    TWO_SYSTEM_DEVICES, demo_bus_without_plasma, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_device::{BusTime, MfcState, TurboState, ValveState};
 use vc_io::{IoBackend, describe_tool};
@@ -161,7 +161,12 @@ fn rig_devices(
     others: &[(&'static str, &str)],
     tool: Option<&str>,
 ) -> Rig {
-    let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
+    let bus = resolve(
+        "bus.toml",
+        &demo_bus_without_plasma(),
+        &Catalogue::builtin().unwrap(),
+    )
+    .unwrap();
     let devices = resolve_devices("devices.toml", devices, &bus).unwrap();
     // The demo tool's own file names chamber behaviors the test file does
     // not have, so the tool's file is the caller's to give.
@@ -1172,7 +1177,12 @@ fn a_lost_bus_stops_every_behavior_and_nothing_restarts() {
 
 #[test]
 fn a_task_built_without_behaviors_stays_manual() {
-    let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
+    let bus = resolve(
+        "bus.toml",
+        &demo_bus_without_plasma(),
+        &Catalogue::builtin().unwrap(),
+    )
+    .unwrap();
     let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus).unwrap();
     let description = vc_io::describe_with_devices(&bus, &devices);
     let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
