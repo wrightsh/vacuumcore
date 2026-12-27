@@ -134,6 +134,7 @@ fn every_bench_file_sets_the_el4002_watchdog_to_zero_volts() {
         "bench/cryo/bus.toml",
         "bench/geneva/bus.toml",
         "bench/drive/bus.toml",
+        "evaporator/bus.toml",
     ] {
         let bus = load(name);
         let ao = bus
@@ -379,7 +380,10 @@ fn every_tool_folder_loads() {
             assert!(drawn.warnings.is_empty(), "{name}: {:?}", drawn.warnings);
         }
     }
-    assert_eq!(found, 15, "rie, test-two-systems, and the bench's thirteen");
+    assert_eq!(
+        found, 16,
+        "rie, evaporator, test-two-systems, and the bench's thirteen"
+    );
 }
 
 #[test]
@@ -402,6 +406,36 @@ fn the_built_in_list_is_the_folders_on_disk() {
     for (path, text) in vc_config::BUILT_IN_FILES {
         let disk = std::fs::read_to_string(base.join(path)).expect("read a built-in file");
         assert_eq!(text, disk, "{path}");
+    }
+}
+
+/// What a built-in tool's run screen may name. Its recipes are not looked at.
+struct Named {
+    devices: vc_config::ResolvedDevices,
+    behaviors: vc_config::ResolvedBehaviors,
+}
+
+impl vc_config::RunContext for Named {
+    fn behavior(&self, behavior: &str) -> Option<bool> {
+        let (owner, name) = behavior.split_once('.')?;
+        let list = &self.behaviors.owner(owner)?.behaviors;
+        let found = list.iter().find(|b| b.name == name)?;
+        Some(found.recipe.is_some() || found.passes.is_some())
+    }
+
+    fn recipe_problem(&self, _: &str, _: &str) -> Option<String> {
+        None
+    }
+
+    fn has_reading(&self, reading: &str) -> bool {
+        self.devices.devices.iter().any(|d| {
+            let mut readings = d.kind().readings().iter();
+            readings.any(|r| format!("{}.{}", d.full_name(), r.name()) == reading)
+        })
+    }
+
+    fn has_owner(&self, owner: &str) -> bool {
+        self.behaviors.owner(owner).is_some()
     }
 }
 
@@ -432,7 +466,12 @@ fn every_built_in_tool_is_whole() {
                 text,
             })
             .collect();
-        vc_config::resolve_behaviors(&sources, &devices, &bus).expect("behaviors");
+        let behaviors = vc_config::resolve_behaviors(&sources, &devices, &bus).expect("behaviors");
+        if let Some(text) = tool.file("run.json") {
+            let screen = vc_config::parse_run_screen(text).expect("run.json");
+            let named = Named { devices, behaviors };
+            assert_eq!(vc_config::check_run_screen(&screen, &named), []);
+        }
         assert_eq!(
             vc_config::built_in_tool(&def.name).map(|t| t.folder),
             Some(tool.folder)
@@ -440,7 +479,7 @@ fn every_built_in_tool_is_whole() {
         names.push(def.name);
     }
     names.sort();
-    assert_eq!(names, ["rie", "test-two-systems"]);
+    assert_eq!(names, ["evaporator", "rie", "test-two-systems"]);
     assert!(
         vc_config::built_in_tool("bench").is_none(),
         "the bench is not built in (D157)"

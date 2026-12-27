@@ -1,9 +1,10 @@
 //! What the simulator costs (Goal 18): its own time in a cycle, and how
 //! many times real time the cyclic task runs with it when nothing paces it,
-//! on the demo tool, with a handle on it as in the applications. Run it in release, on a quiet machine:
+//! on the demo tool or the evaporator (Goal 21), with a handle on it as in
+//! the applications. Run it in release, on a quiet machine:
 //!
 //! ```text
-//! cargo run --release -p vc-rt --example sim_cost -- [simulated minutes]
+//! cargo run --release -p vc-rt --example sim_cost -- [simulated minutes] [evaporator]
 //! ```
 
 use std::error::Error;
@@ -12,8 +13,8 @@ use std::time::Instant;
 use vc_api::behavior::{BehaviorAction, BehaviorId, Mode, Owner};
 use vc_api::{Command, CommandResult, CycleStats, Request, Snapshot};
 use vc_config::{
-    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, resolve, resolve_behaviors,
-    resolve_devices,
+    BehaviorSource, Catalogue, DEMO_BEHAVIORS, DEMO_BUS, DEMO_DEVICES, EVAPORATOR_BEHAVIORS,
+    EVAPORATOR_BUS, EVAPORATOR_DEVICES, resolve, resolve_behaviors, resolve_devices,
 };
 use vc_io::{IoBackend, describe_tool};
 use vc_rt::CyclicTask;
@@ -23,9 +24,27 @@ const ROUNDS: usize = 5;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let minutes: u32 = std::env::args().nth(1).map_or(Ok(60), |a| a.parse())?;
-    let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin()?)?;
-    let devices = resolve_devices("devices.toml", DEMO_DEVICES, &bus)?;
-    let sources: Vec<BehaviorSource<'_>> = DEMO_BEHAVIORS
+    // Its files, and the behavior that runs: one that leaves outputs on.
+    let (tool, bus, devices, files, (system, behavior)) = match std::env::args().nth(2).as_deref() {
+        None => (
+            "demo tool",
+            DEMO_BUS,
+            DEMO_DEVICES,
+            &DEMO_BEHAVIORS[..],
+            ("chamber", "pump_down"),
+        ),
+        Some("evaporator") => (
+            "evaporator",
+            EVAPORATOR_BUS,
+            EVAPORATOR_DEVICES,
+            &EVAPORATOR_BEHAVIORS[..],
+            ("chamber", "cool_down"),
+        ),
+        Some(other) => return Err(format!("no tool `{other}` here").into()),
+    };
+    let bus = resolve("bus.toml", bus, &Catalogue::builtin()?)?;
+    let devices = resolve_devices("devices.toml", devices, &bus)?;
+    let sources: Vec<BehaviorSource<'_>> = files
         .iter()
         .map(|(owner, text)| BehaviorSource {
             owner,
@@ -39,12 +58,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let cycles = minutes.max(1) * 60_000 / bus.cycle_ms;
 
     let systems = &description.systems;
-    let chamber = systems.iter().position(|s| s.name == "chamber");
-    let chamber = u16::try_from(chamber.ok_or("no chamber")?)?;
-    let owner = description.owners.iter().find(|o| o.name == "chamber");
+    let chamber = systems.iter().position(|s| s.name == system);
+    let chamber = u16::try_from(chamber.ok_or("no such system")?)?;
+    let owner = description.owners.iter().find(|o| o.name == system);
     let pump_down = owner
-        .and_then(|o| o.behaviors.iter().position(|b| b.name == "pump_down"))
-        .ok_or("no pump_down")?;
+        .and_then(|o| o.behaviors.iter().position(|b| b.name == behavior))
+        .ok_or("no such behavior")?;
     let commands = [
         Command::System {
             system: chamber,
@@ -59,7 +78,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     ];
 
     println!(
-        "The demo tool: {} signals, {} devices, a {} ms cycle; {minutes} simulated minutes, \
+        "The {tool}: {} signals, {} devices, a {} ms cycle; {minutes} simulated minutes, \
          {ROUNDS} times",
         bus.signals.len(),
         devices.devices.len(),
@@ -78,7 +97,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             task.step([request], stats, &mut snapshot, &mut outcomes);
         }
         if outcomes.iter().any(|o| o.result != CommandResult::Applied) {
-            return Err(format!("pump_down did not start: {outcomes:?}").into());
+            return Err(format!("{behavior} did not start: {outcomes:?}").into());
         }
         let start = Instant::now();
         for _ in 0..cycles {
@@ -90,16 +109,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     if outputs.iter().all(|raw| *raw == 0) {
-        return Err("pump_down left nothing on".into());
+        return Err("it left nothing on".into());
     }
     report(
-        "The cyclic task with it, through pump_down",
+        &format!("The cyclic task with it, through {behavior}"),
         times,
         cycles,
         rate,
     );
 
-    // With the outputs a pumped-down chamber has.
+    // With the outputs it left.
     let mut times = Vec::new();
     for _ in 0..ROUNDS {
         let (_handle, mut sim) = vc_sim::link(&bus, true);

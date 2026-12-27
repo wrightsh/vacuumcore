@@ -171,8 +171,11 @@ impl BuiltInTool {
 
 /// The built-in tools, one entry per folder. A test holds this list and
 /// [`BUILT_IN_FILES`] to the folders in the repository.
-pub const BUILT_IN_TOOLS: [BuiltInTool; 2] = [
+pub const BUILT_IN_TOOLS: [BuiltInTool; 3] = [
     BuiltInTool { folder: "rie" },
+    BuiltInTool {
+        folder: "evaporator",
+    },
     BuiltInTool {
         folder: "test-two-systems",
     },
@@ -195,7 +198,7 @@ pub fn built_in_file(path: &str) -> Option<&'static str> {
 
 /// Every file of every built-in tool, as `(path under the tools
 /// directory, text)`.
-pub const BUILT_IN_FILES: [(&str, &str); 18] = [
+pub const BUILT_IN_FILES: [(&str, &str); 24] = [
     (
         "rie/tool.toml",
         include_str!("../../../tools/rie/tool.toml"),
@@ -211,6 +214,24 @@ pub const BUILT_IN_FILES: [(&str, &str); 18] = [
     ("rie/recipes/descum.json", crate::DEMO_RECIPES[1].1),
     ("rie/recipes/ar_points.json", crate::DEMO_RECIPES[2].1),
     ("rie/recipes/o2_points.json", crate::DEMO_RECIPES[3].1),
+    (
+        "evaporator/tool.toml",
+        include_str!("../../../tools/evaporator/tool.toml"),
+    ),
+    ("evaporator/bus.toml", crate::EVAPORATOR_BUS),
+    ("evaporator/devices.toml", crate::EVAPORATOR_DEVICES),
+    (
+        "evaporator/layout.json",
+        include_str!("../../../tools/evaporator/layout.json"),
+    ),
+    (
+        "evaporator/run.json",
+        include_str!("../../../tools/evaporator/run.json"),
+    ),
+    (
+        "evaporator/behaviors/chamber.json",
+        crate::EVAPORATOR_BEHAVIORS[0].1,
+    ),
     (
         "test-two-systems/tool.toml",
         include_str!("../../../tools/test-two-systems/tool.toml"),

@@ -303,6 +303,24 @@ pub struct SimCryo {
     pub warmup_s: f32,
     /// It pumps at or below this.
     pub pumps_below_k: f32,
+    /// The room inside it. Without one it pumps the chamber as if its valve
+    /// were its mouth.
+    pub inside: Option<SimCryoInside>,
+}
+
+/// The inside of a cryo pump, behind the high-vacuum valve (Goal 21, D213): a
+/// volume that the cold pump pumps out itself, valve open or shut. Regen joins
+/// it to the chamber's foreline and the purge lets gas in at `atmosphere`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimCryoInside {
+    pub gauge: SimLogGauge,
+    pub volume_l: f32,
+    /// Torr·l/s into it at all times.
+    pub leak: f32,
+    /// Through the open high-vacuum valve, in l/s.
+    pub valve_conductance: f32,
+    pub purge: SimLine,
+    pub regen: SimLine,
 }
 
 /// A linear gauge the simulator drives (Goal 13): 0 V at 0 and 10 V at
@@ -526,9 +544,11 @@ impl ResolvedBus {
                     || c.throttle.is_some_and(|t| {
                         [t.pressure, t.position, t.open_input, t.closed_input].contains(&signal)
                     })
-                    || c.cryo
-                        .as_ref()
-                        .is_some_and(|p| p.temperature == signal || p.running_input == Some(signal))
+                    || c.cryo.as_ref().is_some_and(|p| {
+                        p.temperature == signal
+                            || p.running_input == Some(signal)
+                            || p.inside.is_some_and(|i| i.gauge.input == signal)
+                    })
             })
     }
 
@@ -773,6 +793,20 @@ struct RawCryo {
     cooldown_s: f32,
     warmup_s: f32,
     pumps_below_k: f32,
+    inside: Option<RawCryoInside>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCryoInside {
+    gauge: String,
+    volts_per_decade: f32,
+    offset_v: f32,
+    volume_l: f32,
+    leak: f32,
+    valve_conductance: f32,
+    purge: RawLine,
+    regen: RawLine,
 }
 
 #[derive(Deserialize)]
@@ -1814,13 +1848,37 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
                     p.temperature
                 ));
             }
+            let running_input = match &p.running_input {
+                None => None,
+                Some(name) => Some(input("cryo.running_input", name, SignalKind::Digital)?),
+            };
+            let inside = match &p.inside {
+                None => None,
+                Some(i) => {
+                    let key = "cryo.inside.gauge";
+                    if input(key, &i.gauge, SignalKind::Analog)? == temperature {
+                        return Err(format!("{at}: `{key}`: `{}` already has a source", i.gauge));
+                    }
+                    if !(i.leak.is_finite() && i.leak >= 0.0) {
+                        return Err(format!("{at}: `cryo.inside.leak` must be 0 or more"));
+                    }
+                    Some(SimCryoInside {
+                        gauge: gauge(key, &i.gauge, i.volts_per_decade, i.offset_v)?,
+                        volume_l: positive("cryo.inside.volume_l", i.volume_l)?,
+                        leak: i.leak,
+                        valve_conductance: positive(
+                            "cryo.inside.valve_conductance",
+                            i.valve_conductance,
+                        )?,
+                        purge: line("cryo.inside.purge", &i.purge)?,
+                        regen: line("cryo.inside.regen", &i.regen)?,
+                    })
+                }
+            };
             let cryo = SimCryo {
                 compressor: output("cryo.compressor", &p.compressor)?,
                 temperature,
-                running_input: match &p.running_input {
-                    None => None,
-                    Some(name) => Some(input("cryo.running_input", name, SignalKind::Digital)?),
-                },
+                running_input,
                 valve: output("cryo.valve", &p.valve)?,
                 speed: positive("cryo.speed", p.speed)?,
                 cold_k: positive("cryo.cold_k", p.cold_k)?,
@@ -1829,6 +1887,7 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
                 warmup_s: positive("cryo.warmup_s", p.warmup_s)?,
                 pumps_below_k: positive("cryo.pumps_below_k", p.pumps_below_k)?,
                 curve,
+                inside,
             };
             if !(cryo.cold_k < cryo.pumps_below_k && cryo.pumps_below_k < cryo.warm_k) {
                 return Err(format!(
@@ -1851,6 +1910,9 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
     let mut valves = vec![vent.valve, rough.valve];
     if let Some(p) = &cryo {
         valves.extend([p.valve, p.compressor]);
+        if let Some(i) = &p.inside {
+            valves.extend([i.purge.valve, i.regen.valve]);
+        }
     }
     if let Some(t) = &turbo {
         valves.extend([t.gate, t.fore]);
@@ -1861,7 +1923,8 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
     if (1..valves.len()).any(|i| valves[..i].contains(&valves[i])) {
         return Err(format!(
             "{at}: `vent.valve`, `rough.valve`, `turbo.gate`, `turbo.fore`, `throttle.open`, \
-             `throttle.close`, `cryo.valve`, and `cryo.compressor` must differ"
+             `throttle.close`, `cryo.valve`, `cryo.compressor`, `cryo.inside.purge.valve`, and \
+             `cryo.inside.regen.valve` must differ"
         ));
     }
     let mut gas = Vec::with_capacity(c.gas.len());
@@ -2126,6 +2189,40 @@ mod tests {
             let p = problem(&text.replace(from, to));
             assert!(p.contains(want), "{to}: {p}");
         }
+        // The room inside it (D213).
+        let room = "\n[sim.chamber.cryo.inside]\ngauge = \"ai.ch3.value\"\n\
+                    volts_per_decade = 1.0\noffset_v = 6.0\nvolume_l = 10.0\nleak = 0.0\n\
+                    valve_conductance = 6000.0\n\
+                    purge = { valve = \"do.ch5\", conductance = 5.0 }\n\
+                    regen = { valve = \"do.ch6\", conductance = 20.0 }\n";
+        let whole = format!("{text}{room}");
+        let bus = resolve("bus.toml", &whole, &catalogue()).unwrap();
+        let cryo = bus.sim_chambers[0].cryo.as_ref().unwrap();
+        assert_eq!(cryo.inside.unwrap().volume_l, 10.0);
+        for (from, to, want) in [
+            ("ai.ch3.value", "ai.ch1.value", "already has a source"),
+            ("ai.ch3.value", "ai.ch2.value", "already has a source"),
+            (
+                "volume_l = 10.0",
+                "volume_l = 0.0",
+                "`cryo.inside.volume_l` must be more than 0",
+            ),
+            (
+                "leak = 0.0",
+                "leak = -1.0",
+                "`cryo.inside.leak` must be 0 or more",
+            ),
+            (
+                "valve_conductance = 6000.0",
+                "valve_conductance = nan",
+                "`cryo.inside.valve_conductance` must be",
+            ),
+            ("do.ch5", "do.ch6", "must differ"),
+            ("do.ch6", "do.ch2", "must differ"),
+        ] {
+            let p = problem(&format!("{text}{}", room.replace(from, to)));
+            assert!(p.contains(want), "{to}: {p}");
+        }
         // Its inputs have a source, and a turbo is not beside it.
         let linked = format!("{text}\n[[sim.link]]\nfrom = \"do.ch5\"\nto = \"di.ch1\"\n");
         assert!(resolve("bus.toml", &linked, &catalogue()).is_err());
@@ -2335,8 +2432,8 @@ mod tests {
             (
                 "fore = \"do_h2.ch3\"",
                 "fore = \"do.ch1\"",
-                "`turbo.fore`, `throttle.open`, `throttle.close`, `cryo.valve`, and `cryo.compressor` \
-                 must differ",
+                "`turbo.fore`, `throttle.open`, `throttle.close`, `cryo.valve`, `cryo.compressor`, \
+                 `cryo.inside.purge.valve`, and `cryo.inside.regen.valve` must differ",
             ),
             (
                 "pump = \"do.ch5\"",
@@ -2437,7 +2534,8 @@ mod tests {
             (
                 "close = \"do_h2.apc_close\"",
                 "close = \"do_h2.ch3\"",
-                "`throttle.close`, `cryo.valve`, and `cryo.compressor` must differ",
+                "`throttle.close`, `cryo.valve`, `cryo.compressor`, `cryo.inside.purge.valve`, and \
+                 `cryo.inside.regen.valve` must differ",
             ),
             (
                 "pressure = \"ai_apc.pressure\"\nposition",

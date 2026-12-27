@@ -1,0 +1,278 @@
+{
+  "states": ["cooling", "pump_cold", "pumping_down", "high_vacuum", "venting",
+             "vented", "warming", "pumping_out", "checking", "stopped"],
+  "settings": [
+    { "name": "crossover_pressure", "title": "Crossover pressure", "type": "float",
+      "unit": "Torr", "min": 1e-3, "max": 0.09, "default": 0.05 },
+    { "name": "base_pressure", "title": "Base pressure", "type": "float", "unit": "Torr",
+      "min": 2e-7, "max": 1e-2, "default": 1e-5 },
+    { "name": "warm_temperature", "title": "Cryo warm above", "type": "float", "unit": "K",
+      "min": 200, "max": 320, "default": 280 },
+    { "name": "cryo_rough_pressure", "title": "Pump the cryo out to", "type": "float", "unit": "Torr",
+      "min": 0.02, "max": 1, "default": 0.05 },
+    { "name": "rise_settle", "title": "Rate of rise settle time", "type": "time",
+      "min": 0.1, "max": 600, "default": 2 },
+    { "name": "rise_time", "title": "Rate of rise time", "type": "time",
+      "min": 5, "max": 3600, "default": 10 },
+    { "name": "rise_max_pressure", "title": "Pressure allowed after the rise",
+      "type": "float", "unit": "Torr", "min": 0.02, "max": 10, "default": 0.1 },
+    { "name": "rise_rate_limit", "title": "Rate of rise limit", "type": "float",
+      "unit": "mTorr/min", "min": 0, "max": 1000, "default": 10 }
+  ],
+  "behaviors": [
+    {
+      "name": "pump_down",
+      "title": "Pump down",
+      "log": {
+        "period_ms": 100,
+        "entries": [ { "variable": "g_chamber.pressure", "title": "Chamber pressure" } ]
+      },
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "check", "title": "Cryo pump cold",
+            "conditions": [ { "device": "cryo", "state": "cold" } ] },
+          { "kind": "set_state", "state": "pumping_down" },
+          { "kind": "command", "title": "Close vent and high-vacuum valves",
+            "commands": [
+              { "device": "v_vent", "command": "valve.close", "until": "closed" },
+              { "device": "v_hivac", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "command", "title": "Open Rough",
+            "commands": [
+              { "device": "v_rough", "command": "valve.open", "until": "open" }
+            ] },
+          { "kind": "wait_until", "title": "Wait for the crossover pressure",
+            "conditions": [ { "device": "g_chamber", "below": { "setting": "crossover_pressure" } } ],
+            "timeout_ms": 1800000 },
+          { "kind": "command", "title": "Close Rough",
+            "commands": [
+              { "device": "v_rough", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "command", "title": "Open high-vacuum valve",
+            "commands": [
+              { "device": "v_hivac", "command": "valve.open", "until": "open" }
+            ] },
+          { "kind": "wait_until", "title": "Wait for the base pressure",
+            "conditions": [ { "device": "g_chamber", "below": { "setting": "base_pressure" } } ],
+            "timeout_ms": 7200000 },
+          { "kind": "set_state", "state": "high_vacuum" }
+        ]
+      },
+      "on_abort": {
+        "kind": "sequence", "title": "Close the chamber",
+        "children": [
+          { "kind": "command", "title": "Close Rough and high-vacuum valves",
+            "commands": [
+              { "device": "v_rough", "command": "valve.close", "until": "closed" },
+              { "device": "v_hivac", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "set_state", "state": "stopped" }
+        ]
+      }
+    },
+    {
+      "name": "vent",
+      "title": "Vent",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "venting" },
+          { "kind": "command", "title": "Close shutter, stop dome",
+            "commands": [
+              { "device": "shutter", "command": "valve.close", "until": "closed" },
+              { "device": "dome", "command": "drive.stop" }
+            ] },
+          { "kind": "command", "title": "Close high-vacuum valve and Rough",
+            "commands": [
+              { "device": "v_hivac", "command": "valve.close", "until": "closed" },
+              { "device": "v_rough", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "command", "title": "Open vent valve",
+            "commands": [
+              { "device": "v_vent", "command": "valve.open", "until": "open" }
+            ] },
+          { "kind": "wait_until", "title": "Wait for 700 Torr",
+            "conditions": [ { "device": "g_chamber", "above": 700.0 } ],
+            "timeout_ms": 1800000 },
+          { "kind": "set_state", "state": "vented" }
+        ]
+      },
+      "on_abort": {
+        "kind": "sequence", "title": "Stop venting",
+        "children": [
+          { "kind": "command", "title": "Close vent valve",
+            "commands": [
+              { "device": "v_vent", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "set_state", "state": "stopped" }
+        ]
+      }
+    },
+    {
+      "name": "park_dome",
+      "title": "Park the dome",
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "command", "title": "Dome's contactor on",
+            "commands": [
+              { "device": "k_dome", "command": "contactor.on", "until": "on" }
+            ] },
+          { "kind": "command", "title": "Park the dome",
+            "commands": [
+              { "device": "dome", "command": "drive.park", "until": "parked" }
+            ],
+            "timeout_ms": 60000 },
+          { "kind": "command", "title": "Dome's contactor off",
+            "commands": [
+              { "device": "k_dome", "command": "contactor.off", "until": "off" }
+            ] }
+        ]
+      },
+      "on_abort": { "kind": "command", "title": "Dome stopped, contactor off",
+        "commands": [
+          { "device": "dome", "command": "drive.stop" },
+          { "device": "k_dome", "command": "contactor.off", "until": "off" }
+        ] }
+    },
+    {
+      "name": "cool_down",
+      "title": "Cool down",
+      "log": {
+        "period_ms": 1000,
+        "entries": [
+          { "variable": "cryo.temperature", "title": "Pump temperature" },
+          { "variable": "g_cryo.pressure", "title": "Pressure in the pump" }
+        ]
+      },
+      "root": {
+        "kind": "selector",
+        "children": [
+          { "kind": "sequence", "title": "Cold already",
+            "children": [
+              { "kind": "check", "title": "Cold?",
+                "conditions": [ { "device": "cryo", "state": "cold" } ] }
+            ] },
+          { "kind": "sequence", "title": "Pump out and cool",
+            "children": [
+              { "kind": "set_state", "state": "pumping_out" },
+              { "kind": "command", "title": "Close Cryo Purge, high-vacuum valve, Rough",
+                "commands": [
+                  { "device": "v_purge", "command": "valve.close", "until": "closed" },
+                  { "device": "v_hivac", "command": "valve.close", "until": "closed" },
+                  { "device": "v_rough", "command": "valve.close", "until": "closed" }
+                ] },
+              { "kind": "command", "title": "Open Regen",
+                "commands": [
+                  { "device": "v_regen", "command": "valve.open", "until": "open" }
+                ] },
+              { "kind": "wait_until", "title": "Pump out",
+                "conditions": [ { "device": "g_cryo", "below": { "setting": "cryo_rough_pressure" } } ],
+                "timeout_ms": 3600000 },
+              { "kind": "command", "title": "Close Regen",
+                "commands": [
+                  { "device": "v_regen", "command": "valve.close", "until": "closed" }
+                ] },
+              { "kind": "set_state", "state": "cooling" },
+              { "kind": "command", "title": "Start the compressor",
+                "commands": [
+                  { "device": "cryo", "command": "cryo.start", "until": "cold" }
+                ],
+                "timeout_ms": 10800000 },
+              { "kind": "set_state", "state": "pump_cold" }
+            ] }
+        ]
+      },
+      "on_abort": {
+        "kind": "sequence", "title": "Close the pump",
+        "children": [
+          { "kind": "command", "title": "Close Regen",
+            "commands": [
+              { "device": "v_regen", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "set_state", "state": "stopped" }
+        ]
+      }
+    },
+    {
+      "name": "regenerate",
+      "title": "Regenerate",
+      "log": {
+        "period_ms": 1000,
+        "entries": [
+          { "variable": "cryo.temperature", "title": "Pump temperature" },
+          { "variable": "g_cryo.pressure", "title": "Pressure in the pump" }
+        ]
+      },
+      "results": [
+        { "name": "rise_rate", "title": "Rate of rise", "kind": "rate",
+          "variable": "g_cryo.pressure", "window": "rise", "unit": "mTorr/min",
+          "max": { "setting": "rise_rate_limit" } }
+      ],
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "set_state", "state": "warming" },
+          { "kind": "command", "title": "Close high-vacuum valve and Rough",
+            "commands": [
+              { "device": "v_hivac", "command": "valve.close", "until": "closed" },
+              { "device": "v_rough", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "command", "title": "Stop the compressor, close Regen",
+            "commands": [
+              { "device": "cryo", "command": "cryo.stop", "until": "off" },
+              { "device": "v_regen", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "command", "title": "Open Cryo Purge",
+            "commands": [
+              { "device": "v_purge", "command": "valve.open", "until": "open" }
+            ] },
+          { "kind": "wait_until", "title": "Warm up",
+            "conditions": [ { "device": "cryo", "temperature_above": { "setting": "warm_temperature" } } ],
+            "timeout_ms": 21600000 },
+          { "kind": "command", "title": "Close Cryo Purge",
+            "commands": [
+              { "device": "v_purge", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "set_state", "state": "pumping_out" },
+          { "kind": "command", "title": "Open Regen",
+            "commands": [
+              { "device": "v_regen", "command": "valve.open", "until": "open" }
+            ] },
+          { "kind": "wait_until", "title": "Pump out",
+            "conditions": [ { "device": "g_cryo", "below": { "setting": "cryo_rough_pressure" } } ],
+            "timeout_ms": 7200000 },
+          { "kind": "command", "title": "Close Regen",
+            "commands": [
+              { "device": "v_regen", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "set_state", "state": "checking" },
+          { "kind": "wait", "title": "Settle", "ms": { "setting": "rise_settle" } },
+          { "kind": "wait", "title": "Rate of rise", "ms": { "setting": "rise_time" },
+            "window": "rise" },
+          { "kind": "check", "title": "Rise within its pressure",
+            "conditions": [ { "device": "g_cryo", "below": { "setting": "rise_max_pressure" } } ] },
+          { "kind": "set_state", "state": "cooling" },
+          { "kind": "command", "title": "Start the compressor",
+            "commands": [
+              { "device": "cryo", "command": "cryo.start", "until": "cold" }
+            ],
+            "timeout_ms": 10800000 },
+          { "kind": "set_state", "state": "pump_cold" }
+        ]
+      },
+      "on_abort": {
+        "kind": "sequence", "title": "Close the pump",
+        "children": [
+          { "kind": "command", "title": "Close Cryo Purge and Regen",
+            "commands": [
+              { "device": "v_purge", "command": "valve.close", "until": "closed" },
+              { "device": "v_regen", "command": "valve.close", "until": "closed" }
+            ] },
+          { "kind": "set_state", "state": "stopped" }
+        ]
+      }
+    }
+  ]
+}

@@ -8,8 +8,8 @@ use vc_sim::FaultKind;
 
 pub const COMMON_USAGE: &str = "\
   --tool <name|folder>  the tool: a built-in tool by name (simulator only:
-                        rie, test-two-systems) or a tool folder with a
-                        tool.toml (default: rie on the simulator, and
+                        rie, evaporator, test-two-systems) or a tool
+                        folder with a tool.toml (default: rie on the simulator, and
                         /etc/vacuumcore/tool on the real bus if it exists,
                         unless --config or --devices is given); the flags
                         below come first, file by file

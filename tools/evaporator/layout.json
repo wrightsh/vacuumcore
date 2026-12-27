@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "systems": {
+    "chamber": {
+      "grid": [42, 38],
+      "devices": [
+        {"name":"dome","at":[18,5],"size":[14,3],"value":"below"},
+        {"name":"k_dome","at":[31,2]},
+        {"name":"shutter","at":[18,11]},
+        {"name":"crucible","at":[18,15],"size":[6,3],"value":"below"},
+        {"name":"g_chamber","at":[31,7]},
+        {"name":"v_vent","at":[31,11]},
+        {"name":"v_rough","at":[13,21],"rotate":90},
+        {"name":"v_hivac","at":[22,21],"rotate":90},
+        {"name":"cryo","at":[22,26],"size":[4,4],"value":"below"},
+        {"name":"v_purge","at":[31,26]},
+        {"name":"g_cryo","at":[27,30]},
+        {"name":"v_regen","at":[17,29],"rotate":90},
+        {"name":"g_fore","at":[25,33]}
+      ],
+      "shapes": [
+        {"kind":"text","at":[10,1],"label":"Chamber"},
+        {"kind":"rect","from":[10,2],"to":[26,18],"note":"The dome at the top of the chamber, almost as wide as it is, and the crucible at its bottom under the shutter. Below it the cryo pump behind the high-vacuum valve, and the foreline to the backing pump, which Rough and Regen share."},
+        {"kind":"line","points":[[26,7],[31,7]]},
+        {"kind":"line","points":[[26,11],[35,11]]},
+        {"kind":"text","at":[36,11],"label":"Vent"},
+        {"kind":"line","points":[[22,18],[22,26]]},
+        {"kind":"line","points":[[22,26],[35,26]],"note":"Cryo Purge, and the gauge on the inside of the pump."},
+        {"kind":"text","at":[36,26],"label":"Nitrogen"},
+        {"kind":"line","points":[[27,26],[27,30]]},
+        {"kind":"line","points":[[22,26],[17,26],[17,33]],"note":"Regen, from the pump to the foreline."},
+        {"kind":"line","points":[[13,18],[13,35]],"note":"Rough, from the chamber to the backing pump."},
+        {"kind":"line","points":[[13,33],[25,33]]},
+        {"kind":"text","at":[19,34],"label":"Foreline"},
+        {"kind":"rect","from":[10,35],"to":[16,37],"label":"Backing pump"}
+      ]
+    }
+  }
+}

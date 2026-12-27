@@ -218,8 +218,14 @@ impl SimBackend {
         }
         for (n, c) in self.chambers.iter().enumerate() {
             if let Some(p) = &c.cryo {
-                let truths = [("temperature", "K", p.at), ("speed", "l/s", p.pumping())];
-                see(Place::Cryo(n), &truths);
+                let inside = p.inside.as_ref().map(|i| i.pressure);
+                let truths = [
+                    ("temperature", "K", p.at),
+                    ("speed", "l/s", p.pumping()),
+                    ("pressure", "Torr", inside.unwrap_or(0.0)),
+                ];
+                let shown = if inside.is_some() { 3 } else { 2 };
+                see(Place::Cryo(n), &truths[..shown]);
             }
         }
         for (n, g) in self.genevas.iter().enumerate() {
@@ -437,7 +443,7 @@ impl SimBackend {
                 )
             }
             Place::Cryo(n) => {
-                let (mut details, mut writes) = (String::new(), vec![]);
+                let (mut details, mut writes, mut follows) = (String::new(), vec![], vec![]);
                 let mut compressor = self.chambers[n].gauge.input;
                 if let (Some(p), Some(file)) = (&self.chambers[n].cryo, &bus.sim_chambers[n].cryo) {
                     compressor = p.compressor;
@@ -453,9 +459,18 @@ impl SimBackend {
                         file.cooldown_s,
                         file.warmup_s,
                     );
+                    if let (Some(i), Some(room)) = (&p.inside, &file.inside) {
+                        writes.push(("inside", i.gauge.input));
+                        follows.push(("purged by", output(i.purge.0)));
+                        follows.push(("to the foreline by", output(i.regen.0)));
+                        details += &format!(
+                            ", with {} l inside it, leaking {} Torr·l/s",
+                            room.volume_l, room.leak
+                        );
+                    }
                 }
                 let target = Target::Signal(compressor);
-                (PartKind::CryoPump, target, details, vec![], writes)
+                (PartKind::CryoPump, target, details, follows, writes)
             }
             Place::Throttle(n) => {
                 let (chamber, file) = (&self.chambers[n], &bus.sim_chambers[n]);
@@ -653,7 +668,9 @@ impl SimBackend {
                 let input = c.gauges().nth(m).unwrap_or(c.gauge.input);
                 let foreline = c.fore_gauge.as_ref().is_some_and(|g| g.input == input);
                 let linear = c.linear_gauge.as_ref().filter(|g| g.input == input);
+                let inside = c.inside().is_some_and(|i| i.gauge.input == input);
                 let details = match (foreline, linear) {
+                    _ if inside => "the pressure inside the cryo pump".to_owned(),
                     (true, _) => "the foreline's pressure".to_owned(),
                     (_, Some(g)) => format!("the chamber's pressure up to {} Torr", g.full_scale),
                     _ => "the chamber's pressure".to_owned(),
@@ -713,7 +730,7 @@ impl SimBackend {
                     PartKind::Geneva => *what == "index",
                     PartKind::Drive => true,
                     PartKind::Rf => *what == "reflected",
-                    PartKind::CryoPump => *what == "temperature",
+                    PartKind::CryoPump => matches!(*what, "temperature" | "inside"),
                     _ => false,
                 })
                 .flat_map(|(_, s)| self.faults_of(Target::Signal(*s))),
@@ -742,7 +759,7 @@ impl crate::fault::Model {
             ),
             Self::Valve => kind == PartKind::Valve,
             Self::Pump => kind == PartKind::Pump,
-            Self::Cryo | Self::CryoSensor => kind == PartKind::CryoPump,
+            Self::Cryo | Self::CryoSensor | Self::CryoInside => kind == PartKind::CryoPump,
             Self::Geneva | Self::GenevaSensor => kind == PartKind::Geneva,
             Self::Drive | Self::DriveSensor => kind == PartKind::Drive,
             Self::Throttle => kind == PartKind::ThrottleValve,

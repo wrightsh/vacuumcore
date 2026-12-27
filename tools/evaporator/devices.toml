@@ -1,0 +1,258 @@
+# The devices of the evaporator (Goal 21), after the SJ-26's drawings: a
+# chamber on a cryo pump, with what regenerates the pump. They are one system,
+# so one of its behaviors runs at a time.
+#
+# Interlocks (`[[device.interlock]]`) belong to the device whose commands they
+# block. They are equipment protection, not a safety function. An evaporator's
+# high voltage and hot source are made safe for people by hardware.
+
+[[system]]
+name = "chamber"
+title = "Chamber"
+
+# Rough joins the chamber to the backing pump. No valve here has position
+# switches: its position is assumed from the travel time.
+[[device]]
+name = "v_rough"
+system = "chamber"
+type = "valve"
+normally = "closed"
+output = "do_110.rough"
+open_travel_ms = 500
+close_travel_ms = 500
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [
+  { device = "v_hivac", state = "closed" },
+  { device = "v_vent", state = "closed" },
+]
+reason = "high-vacuum and vent valves must be closed"
+
+# Rough and Regen share the backing pump, so they are never open together.
+[[device.interlock]]
+commands = ["valve.open"]
+require = [{ device = "v_regen", state = "closed" }]
+reason = "Regen must be closed"
+
+# The high-vacuum valve, between the chamber and the cryo pump. The drawings
+# have a second line for it, hi_vac_2, which nothing switches (question 6).
+[[device]]
+name = "v_hivac"
+system = "chamber"
+type = "valve"
+normally = "closed"
+output = "do_108.hi_vac"
+open_travel_ms = 500
+close_travel_ms = 500
+on_fault = "off"
+
+# It closes by itself when the pump is no longer cold or the chamber is above
+# the limit: a warm pump gives back what it has frozen, and gas at a high
+# pressure warms it.
+[[device.interlock]]
+commands = ["valve.open"]
+require = [
+  { device = "cryo", state = "cold" },
+  { device = "g_chamber", below = 0.1 },
+]
+reason = "cryo pump cold and chamber below 0.1 Torr"
+on_lost = "valve.close"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [
+  { device = "v_rough", state = "closed" },
+  { device = "v_vent", state = "closed" },
+]
+reason = "Rough and vent valves must be closed"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [
+  { device = "v_regen", state = "closed" },
+  { device = "v_purge", state = "closed" },
+]
+reason = "Regen and Cryo Purge must be closed"
+
+# Its output is a stand-in: drawn as a spare (question 7).
+[[device]]
+name = "v_vent"
+system = "chamber"
+type = "valve"
+normally = "closed"
+output = "do_109.vent"
+open_travel_ms = 500
+close_travel_ms = 500
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [
+  { device = "v_hivac", state = "closed" },
+  { device = "v_rough", state = "closed" },
+]
+reason = "high-vacuum and Rough valves must be closed"
+
+# 1 V a decade, with 6 V at 1 Torr: a wide-range gauge, which the simulator
+# has and the SJ-26 has not.
+[[device]]
+name = "g_chamber"
+system = "chamber"
+type = "gauge"
+input = "ai_101.chamber_gauge"
+conversion = "log"
+volts_per_decade = 1.0
+offset_v = 6.0
+min = 1e-7
+max = 1000.0
+unit = "Torr"
+
+# Shutter 1, over the source: open is away from it.
+[[device]]
+name = "shutter"
+system = "chamber"
+type = "valve"
+normally = "closed"
+output = "do_108.shutter_1"
+open_travel_ms = 500
+close_travel_ms = 500
+on_fault = "off"
+
+# The crucible. The codes are stand-ins (question 1), and so is the way the
+# numbers go (question 4). Its Forward/Rev relay is given to no device, so it
+# turns one way only. It has no interlock (question 9, answered 2026-12-27):
+# there is no beam here that must be off while it turns.
+[[device]]
+name = "crucible"
+system = "chamber"
+type = "geneva_indexer"
+run = "do_110.crucible_on"
+index_input = "di_105.crucible_index"
+position_inputs = ["di_105.crucible_bit_1", "di_106.crucible_bit_2", "di_106.crucible_bit_3"]
+codes = [1, 2, 3, 4, 5, 6]
+step_timeout_ms = 8000
+
+# The mains contactor of the dome's drive, with no contact back.
+[[device]]
+name = "k_dome"
+system = "chamber"
+type = "contactor"
+output = "do_108.dome_power"
+switch_ms = 200
+
+# The dome. Its speeds are stand-ins (question 3).
+[[device]]
+name = "dome"
+system = "chamber"
+type = "rotation_drive"
+speed = "ao_104.dome_speed"
+turn_input = "di_106.dome_prox"
+min_speed = 7.5
+start_timeout_ms = 20000
+turn_timeout_ms = 12000
+stop_ms = 3000
+park_speed = 7.5
+
+[[device.interlock]]
+commands = ["drive.start", "drive.park"]
+require = [{ device = "k_dome", state = "on" }]
+reason = "the dome's contactor must be on"
+on_lost = "drive.stop"
+
+# A dome that turns while someone loads it is made safe by hardware, not by
+# this.
+[[device.interlock]]
+commands = ["drive.start", "drive.park"]
+require = [{ signal = "di_105.door_closed", on = true }]
+reason = "the door must be closed"
+on_lost = "drive.stop"
+
+# The cryo pump. Its sensor's curve is a stand-in until its monitor has been
+# looked at (question 2). A real pump takes hours to get cold, and the
+# simulated one a minute.
+[[device]]
+name = "cryo"
+system = "chamber"
+type = "cryo_pump"
+compressor = "do_108.cryo_compressor"
+temperature = "ai_102.cryo_sensor"
+curve = "DT-500DRC-E1"
+cold_below_k = 20.0
+warm_above_k = 25.0
+cooldown_timeout_ms = 10800000
+warm_ms = 5000
+on_fault = "hold"
+
+# A cold pump would freeze the purge gas. The compressor is cooled by air, so
+# Water Ok is no condition.
+[[device.interlock]]
+commands = ["cryo.start"]
+require = [{ device = "v_purge", state = "closed" }]
+reason = "Cryo Purge must be closed"
+
+# Cryo Purge: nitrogen into the pump, to warm it.
+[[device]]
+name = "v_purge"
+system = "chamber"
+type = "valve"
+normally = "closed"
+output = "do_110.cryo_purge"
+open_travel_ms = 500
+close_travel_ms = 500
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [
+  { device = "v_hivac", state = "closed" },
+  { device = "cryo", state = "off" },
+]
+reason = "high-vacuum valve closed and compressor off"
+
+# Regen joins the inside of the pump to the backing pump.
+[[device]]
+name = "v_regen"
+system = "chamber"
+type = "valve"
+normally = "closed"
+output = "do_108.regen"
+open_travel_ms = 500
+close_travel_ms = 500
+on_fault = "off"
+
+[[device.interlock]]
+commands = ["valve.open"]
+require = [
+  { device = "v_rough", state = "closed" },
+  { device = "v_hivac", state = "closed" },
+]
+reason = "Rough and high-vacuum valves must be closed"
+
+# The inside of the pump, on its Regen port: once the pump is cold it pumps
+# this out too.
+[[device]]
+name = "g_cryo"
+system = "chamber"
+type = "gauge"
+input = "ai_101.cryo_gauge"
+conversion = "log"
+volts_per_decade = 1.0
+offset_v = 6.0
+min = 1e-7
+max = 1000.0
+unit = "Torr"
+
+# The foreline, at the backing pump.
+[[device]]
+name = "g_fore"
+system = "chamber"
+type = "gauge"
+input = "ai_101.foreline_gauge"
+conversion = "log"
+volts_per_decade = 1.0
+offset_v = 6.0
+min = 1e-4
+max = 1000.0
+unit = "Torr"

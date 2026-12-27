@@ -1,0 +1,300 @@
+# An evaporator laid out like the SJ-26 (Goal 21), entirely on the simulator:
+# a chamber on a cryo pump, a crucible of six pockets on a Geneva mechanism,
+# and a dome that turns.
+#
+# The terminals are those of the SJ-26's drawing 18 in their order, and a
+# terminal's name ends in its number there: `do_108` is terminal 108, and its
+# `ch1` is 108x00. A signal that a drawing names has that name here. It has
+# not run on the SJ-26, and this is not yet its bus file.
+#
+# Stand-ins until the user has looked at the tool, by the question's number in
+# docs/goals/goal-21-evaporator-devices.md: the pocket codes (1), the sensor's
+# curve (2), the dome's speeds (3), and the vent valve's output (7).
+#
+# What no device takes: the backing pump, which always runs; the foreline's
+# purge; the second line of the high-vacuum valve (question 6); the Aux Valve
+# (question 5); both Forward/Rev relays; and all of the heater, the e-beam
+# supply, the deposition controller, the ion gauge, and the MFCs, which are
+# for later goals.
+
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+# The thermocouple gauges, through their controller. Which of the four is
+# where is not known for channels 1 and 4 (question 5).
+[[slave]]
+position = 1
+type = "EL3064"
+name = "ai_101"
+
+[slave.signal."ch1.value"]
+name = "chamber_gauge"
+
+[slave.signal."ch2.value"]
+name = "foreline_gauge"
+
+[slave.signal."ch3.value"]
+name = "cryo_gauge"
+
+# The voltage of the cryo pump's temperature sensor, from the DRC-80 (102x03).
+# The others are the ion gauge's and the e-beam supply's.
+[[slave]]
+position = 2
+type = "EL3064"
+name = "ai_102"
+
+[slave.signal."ch4.value"]
+name = "cryo_sensor"
+
+# The MFCs' set points.
+[[slave]]
+position = 3
+type = "EL4104"
+name = "ao_103"
+
+# The dome's speed. Scaled to turns a minute by a stand-in, 60 at 10 V
+# (question 3). The drive stands still below 1.25 V, which is 7.5 here.
+[[slave]]
+position = 4
+type = "EL4002"
+name = "ao_104"
+
+[slave.param]
+# Outputs to 0 V if process data stops (Goal 2 step 2.7).
+"ch1.watchdog" = "default_output"
+"ch2.watchdog" = "default_output"
+"ch1.default_output" = 0
+"ch2.default_output" = 0
+
+[slave.signal."ch1.value"]
+name = "dome_speed"
+scale = { raw = [0, 32767], eng = [0.0, 60.0], unit = "rpm" }
+
+[[slave]]
+position = 5
+type = "EL1008"
+name = "di_105"
+
+[slave.signal."ch1"]
+name = "water_ok"
+
+[slave.signal."ch2"]
+name = "tank_ok"
+
+[slave.signal."ch4"]
+name = "at_atmo"
+
+[slave.signal."ch5"]
+name = "door_closed"
+
+[slave.signal."ch7"]
+name = "crucible_index"
+
+[slave.signal."ch8"]
+name = "crucible_bit_1"
+
+[[slave]]
+position = 6
+type = "EL1008"
+name = "di_106"
+
+[slave.signal."ch1"]
+name = "crucible_bit_2"
+
+[slave.signal."ch2"]
+name = "crucible_bit_3"
+
+[slave.signal."ch3"]
+name = "dome_prox"
+
+# The e-beam supply's and the deposition controller's.
+[[slave]]
+position = 7
+type = "EL1008"
+name = "di_107"
+
+[[slave]]
+position = 8
+type = "EL2008"
+name = "do_108"
+
+[slave.signal."ch1"]
+name = "backing_pump"
+
+[slave.signal."ch2"]
+name = "cryo_compressor"
+
+[slave.signal."ch3"]
+name = "heater"
+
+[slave.signal."ch4"]
+name = "dome_power"
+
+[slave.signal."ch5"]
+name = "accessory"
+
+[slave.signal."ch6"]
+name = "shutter_1"
+
+[slave.signal."ch7"]
+name = "regen"
+
+[slave.signal."ch8"]
+name = "hi_vac"
+
+[[slave]]
+position = 9
+type = "EL2008"
+name = "do_109"
+
+[slave.signal."ch1"]
+name = "hi_vac_2"
+
+[slave.signal."ch2"]
+name = "aux_valve"
+
+[slave.signal."ch3"]
+name = "vent"
+
+[[slave]]
+position = 10
+type = "EL2008"
+name = "do_110"
+
+[slave.signal."ch1"]
+name = "foreline_purge"
+
+[slave.signal."ch2"]
+name = "cryo_purge"
+
+[slave.signal."ch3"]
+name = "rough"
+
+[slave.signal."ch4"]
+name = "simba_power"
+
+[slave.signal."ch5"]
+name = "crucible_on"
+
+[slave.signal."ch6"]
+name = "crucible_reverse"
+
+[slave.signal."ch7"]
+name = "dome_reverse"
+
+# Spare.
+[[slave]]
+position = 11
+type = "EL2008"
+name = "do_111"
+
+# The ion gauge's.
+[[slave]]
+position = 12
+type = "EL2624"
+name = "relay_112"
+
+# The e-beam supply's.
+[[slave]]
+position = 13
+type = "EL2624"
+name = "relay_113"
+
+# The MFCs' flows.
+[[slave]]
+position = 14
+type = "EL3064"
+name = "ai_114"
+
+# Simulator only: the chamber, which starts at atmosphere. The backing pump
+# always runs. Rough joins the chamber to it, and the cryo pump pumps the
+# chamber while it is cold and the high-vacuum valve is open. The times are
+# far shorter than a real tool's: about 50 s to rough, 60 s to cool the pump,
+# 2 minutes to warm it, and about 25 s to vent. Pressures are in Torr, volumes
+# in litres, speeds and conductances in l/s, the leak in Torr·l/s.
+#
+# The gauges are of the kind the demo tool has, 6 V at 1 Torr and 1 V a
+# decade, and not the thermocouple gauges of the SJ-26, which do not read high
+# vacuum. --sim-list prints every fault, and --sim-fault sets one:
+# do_108.cryo_compressor:compressor_off at high vacuum lets the pump warm.
+[[sim.chamber]]
+gauge = "ai_101.chamber_gauge"
+volts_per_decade = 1.0
+offset_v = 6.0
+volume_l = 100.0
+atmosphere = 760.0
+leak = 1e-4
+vent = { valve = "do_109.vent", conductance = 10.0 }
+rough = { valve = "do_110.rough", conductance = 100.0 }
+
+[sim.chamber.foreline]
+gauge = "ai_101.foreline_gauge"
+volts_per_decade = 1.0
+offset_v = 6.0
+volume_l = 5.0
+pump_speed = 25.0
+pump_base = 0.01
+
+[sim.chamber.cryo]
+compressor = "do_108.cryo_compressor"
+temperature = "ai_102.cryo_sensor"
+curve = "DT-500DRC-E1"
+valve = "do_108.hi_vac"
+speed = 1500.0
+cold_k = 15.0
+warm_k = 290.0
+cooldown_s = 60.0
+warmup_s = 120.0
+pumps_below_k = 20.0
+
+# Simulator only: the room inside the pump, behind the high-vacuum valve, with
+# the gauge on its Regen port. The pump pumps it out as soon as it is cold,
+# valve open or shut. Cryo Purge lets nitrogen in, and Regen joins it to the
+# foreline that Rough is on too. The purge does not warm the pump any faster,
+# and a pump that warms gives back none of what it has frozen.
+[sim.chamber.cryo.inside]
+gauge = "ai_101.cryo_gauge"
+volts_per_decade = 1.0
+offset_v = 6.0
+volume_l = 10.0
+leak = 1e-4
+valve_conductance = 6000.0
+purge = { valve = "do_110.cryo_purge", conductance = 5.0 }
+regen = { valve = "do_108.regen", conductance = 20.0 }
+
+# Simulator only: the crucible. The codes are stand-ins (question 1).
+[[sim.geneva]]
+run = "do_110.crucible_on"
+index_input = "di_105.crucible_index"
+position_inputs = ["di_105.crucible_bit_1", "di_106.crucible_bit_2", "di_106.crucible_bit_3"]
+codes = [1, 2, 3, 4, 5, 6]
+turn_ms = 5000
+index_deg = 20.0
+
+# Simulator only: the dome. It turns whether or not its contactor is on.
+[[sim.drive]]
+speed = "ao_104.dome_speed"
+turn_input = "di_106.dome_prox"
+runs_above = 7.4
+full_speed_rpm = 60.0
+start_ms = 2000
+stop_ms = 3000
+pulse_deg = 15.0
+
+# Simulator only: the door is closed, and water and tank are well. Open the
+# door with --sim-force di_105.door_closed=0.
+[[sim.input]]
+signal = "di_105.door_closed"
+raw = 1
+
+[[sim.input]]
+signal = "di_105.water_ok"
+raw = 1
+
+[[sim.input]]
+signal = "di_105.tank_ok"
+raw = 1

@@ -1,0 +1,4 @@
+# An evaporator, on the simulator (Goal 21), laid out like the SJ-26.
+format = 1
+name = "evaporator"
+title = "Evaporator (demo)"

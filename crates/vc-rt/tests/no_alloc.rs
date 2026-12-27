@@ -65,7 +65,8 @@ fn a_cycle_does_not_allocate() {
 
 /// Every simulator fault set and cleared in a running cycle (Goal 18), on
 /// the demo tool, on the bench heater with its instrument, and on a chamber
-/// with a cryo pump, and on an indexer.
+/// with a cryo pump, on an indexer, and on the evaporator, which has two
+/// chambers with these.
 #[test]
 fn a_simulator_fault_does_not_allocate() {
     use vc_io::IoBackend;
@@ -78,6 +79,7 @@ fn a_simulator_fault_does_not_allocate() {
         vc_config::CRYO_CHAMBER_BUS,
         vc_config::GENEVA_BUS,
         vc_config::BENCH_DRIVE_CONFIG,
+        vc_config::EVAPORATOR_BUS,
     ] {
         let bus = resolve("bus.toml", text, &Catalogue::builtin().unwrap()).unwrap();
         let mut sim = SimBackend::new(&bus, true);

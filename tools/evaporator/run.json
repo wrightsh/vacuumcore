@@ -1,0 +1,16 @@
+{ "grid": [48, 27],
+  "objects": [
+    { "type": "button", "at": [2, 2], "size": [8, 3], "behavior": "chamber.cool_down" },
+    { "type": "button", "at": [12, 2], "size": [8, 3], "behavior": "chamber.pump_down" },
+    { "type": "button", "at": [2, 6], "size": [8, 3], "behavior": "chamber.vent" },
+    { "type": "button", "at": [12, 6], "size": [8, 3], "behavior": "chamber.park_dome" },
+    { "type": "button", "at": [2, 10], "size": [8, 3], "behavior": "chamber.regenerate" },
+    { "type": "variables", "at": [24, 2], "size": [22, 8],
+      "rows": [
+        { "name": "Chamber pressure", "readback": "chamber.g_chamber.pressure" },
+        { "name": "Cryo temperature", "readback": "chamber.cryo.temperature" },
+        { "name": "Cryo pressure", "readback": "chamber.g_cryo.pressure" },
+        { "name": "Foreline pressure", "readback": "chamber.g_fore.pressure" },
+        { "name": "Crucible pocket", "setpoint": "chamber.crucible.setpoint", "readback": "chamber.crucible.pocket" },
+        { "name": "Dome speed", "setpoint": "chamber.dome.setpoint", "readback": "chamber.dome.rpm" } ] },
+    { "type": "status", "at": [24, 11], "size": [22, 2], "owner": "chamber" } ] }
