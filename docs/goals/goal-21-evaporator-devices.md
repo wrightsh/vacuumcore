@@ -208,7 +208,7 @@ only tightens what `parked` means.
 | 6 | Hi Vac has two lines (108x07 and 109x00). Two coils of one valve, open and close? The user is checking | A valve has one output today |
 | 7 | Is the vent valve on 109x02 (drawn as a spare)? The user is checking | One line of the tool folder's device file |
 | 8 | Does the Helix 9600 need a least time off before it is started again? *No (the user, 2026-12-27)* | A key of the cryo pump |
-| 9 | Must anything be off while the crucible turns, before there is a beam to name? | The indexer's interlocks in the tool folder |
+| 9 | Must anything be off while the crucible turns, before there is a beam to name? *Nothing for now (the user, 2026-12-27)* | The indexer's interlocks in the tool folder |
 
 ## Design for this goal
 
@@ -588,6 +588,9 @@ the drawings have and this goal does not model (the supply, the deposition
 controller, the ion gauge, the MFCs) is left as signals that no device
 takes.
 
+*As built (D212):* one system, `chamber`, with all of it and no tool
+behavior, and `load` is `chamber.park_dome`. What was planned:
+
 - **Systems:** `chamber` (Rough, the high-vacuum valve, its gauge, the
   crucible, the dome's contactor and drive, the shutter, and the
   vent valve) and `cryo` (the pump, Cryo Purge, Regen, its gauge).
@@ -702,11 +705,19 @@ As the add-device skill lists for every kind, three times. And:
   *Added (2026-12-27), asked for by the user:* an icon may have a size of its
   own in the layout, in cells (D211), so that the dome is as wide as its
   chamber. `tools/bench/drive/layout.json` shows one.
-- [ ] **21.8 The tool folder:** bus, devices, interlocks, behaviors,
+- [x] **21.8 The tool folder:** bus, devices, interlocks, behaviors,
   layout, run screen, sheet.
   *Check:* the user runs `pump_down`, `regenerate`, `vent`, and `load` on
   the simulator, sends the crucible to each pocket, and sets
   `compressor_off` at high vacuum.
+  *Result (2026-12-27), looked at and approved by the user:* D212, with the
+  interlocks as approved. `crates/vc-rt/tests/evaporator.rs` runs every
+  behavior on the simulator and tries every interlock. Changed by the user the
+  same day: one system in place of two, with no tool behavior, and `load` is
+  `park_dome`, which may run under vacuum; and a cold pump pumps out its own
+  inside, which the gauge on the Regen port reads (D213). The stand-ins are the
+  pocket codes, the curve, the dome's speeds, and the vent's output; the Aux
+  Valve and the second high-vacuum line are given to no device.
 - [ ] **21.9 On the bench,** each kind with outputs looped to inputs.
 - [ ] **21.10 Documents, the version.**
 

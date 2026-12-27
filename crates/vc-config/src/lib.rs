@@ -36,8 +36,9 @@ pub use behaviors::{
 };
 pub use bus::{
     InstrumentRef, ResolvedBus, ResolvedSignal, ResolvedSlave, SIM_CONTROLLER, Sdo, SimActuator,
-    SimChamber, SimCryo, SimDrive, SimFault, SimForeline, SimGas, SimGeneva, SimHeater, SimInput,
-    SimLine, SimLinearGauge, SimLink, SimLogGauge, SimThrottle, SimTurbo, resolve,
+    SimChamber, SimCryo, SimCryoInside, SimDrive, SimFault, SimForeline, SimGas, SimGeneva,
+    SimHeater, SimInput, SimLine, SimLinearGauge, SimLink, SimLogGauge, SimThrottle, SimTurbo,
+    resolve,
 };
 pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, PortDef, RawType, SignalDef,
@@ -213,6 +214,16 @@ pub const DEMO_RECIPES: [(&str, &str); 4] = [
 
 /// The demo tool's run screen (Goal 10): used until a `run.json` exists.
 pub const DEMO_RUN_SCREEN: &str = include_str!("../../../tools/rie/run.json");
+
+/// The evaporator (Goal 21): a chamber on a cryo pump, a crucible, and a
+/// dome, on the simulator.
+pub const EVAPORATOR_BUS: &str = include_str!("../../../tools/evaporator/bus.toml");
+pub const EVAPORATOR_DEVICES: &str = include_str!("../../../tools/evaporator/devices.toml");
+/// Its behavior files, as `(owner, text)` like [`DEMO_BEHAVIORS`].
+pub const EVAPORATOR_BEHAVIORS: [(&str, &str); 1] = [(
+    "chamber",
+    include_str!("../../../tools/evaporator/behaviors/chamber.json"),
+)];
 
 /// Simulator inputs, as `(signal, raw)`, that stand the demo chamber
 /// pumped down: the chamber at 1 mTorr (3 V), the foreline at 10 mTorr

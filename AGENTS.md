@@ -472,7 +472,7 @@ Decisions D157 to D159 and D164 hold the reasons; the design is in
   new flag. A set-up that shares another's bus names it in `tool.toml`
   (`bus = "../bus.toml"`) rather than copying it.
 - A file added under a built-in tool (`tools/rie/`,
-  `tools/test-two-systems/`) is added to `BUILT_IN_FILES` in
+  `tools/evaporator/`, `tools/test-two-systems/`) is added to `BUILT_IN_FILES` in
   `vc-config/src/tool.rs`; a test fails until it is.
 - Every place a file is read or written comes from `Locations` in
   `vc-host`. Do not work a path out of the arguments, a home
@@ -527,6 +527,8 @@ tools/       a folder per tool (D157):
   rie/                the demo tool, built in: tool.toml, bus.toml,
                       devices.toml, layout.json, run.json,
                       behaviors/, recipes/
+  evaporator/         an evaporator after the SJ-26, built in, on the
+                      simulator (Goal 21)
   test-two-systems/   a test fixture, built in, on rie's bus
   bench/              the bench: bus.toml, devices.toml, the
                       bus-*.toml variants, and a folder per set-up

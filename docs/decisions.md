@@ -3295,6 +3295,48 @@ of, a smaller one that stands on it. Lines keep their width. The layout editor
 has the two numbers; dragging a corner is not there. AGENTS.md said that the
 layout file has no sizes: it has none in points, and may have them in cells.
 
+**D212 (2026-12-27) — The evaporator's interlocks and behaviors (Goal 21).** The
+interlocks of `tools/evaporator`, as approved by the user. The high-vacuum valve
+opens only with the pump `cold`, the chamber below 0.1 Torr, and Rough, the
+vent, Regen, and Cryo Purge closed; it closes by itself when the pump is no
+longer cold or the chamber is above the limit. Rough opens only with the
+high-vacuum valve, Regen, and the vent closed; the vent only with the
+high-vacuum valve and Rough closed; Regen only with Rough and the high-vacuum
+valve closed; Cryo Purge only with the high-vacuum valve closed and the
+compressor off. The compressor starts only with Cryo Purge closed. It is cooled
+by air, so Water Ok is no condition. The dome starts and parks only with its
+contactor on and the door closed, and stops by itself when either is lost: it
+never turns with the door open, so for loading it is parked and turned by hand,
+and there is no jog. This takes the place of the jog in A5. The crucible has no
+interlock (question 9) until there is a beam.
+
+Asked for by the user after a look at it: the chamber and the cryo pump are one
+system, on one screen, where the goal had two; and the dome may be parked under
+vacuum. So one behavior runs at a time: while the pump cools down or
+regenerates, which takes hours on a real tool, the chamber cannot be vented or
+pumped down by a behavior. There is no tool behavior: `pump_down` itself checks
+that the pump is `cold`, and `regenerate` closes the high-vacuum valve itself.
+
+Chosen in the work: `cool_down` first pumps the cryo pump out through Regen, and
+does nothing when the pump is cold already. `park_dome`, the goal's `load`,
+switches the drive's power on, parks, and switches it off, and leaves the
+system's state as it is.
+
+**D213 (2026-12-27) — The room inside a cryo pump, in the simulator (Goal 21).**
+From the user: the gauge on the Regen port is on the same volume as the front of
+the cryo pump, so a pump roughed to 50 mTorr and then cooled pumps that space
+out. `[sim.chamber.cryo.inside]` is that volume, with its gauge, leak, purge, and
+Regen. The cold pump pumps it at `speed`, with the high-vacuum valve open or
+shut, and the chamber through that valve (`valve_conductance`) and then this
+volume; Regen joins it to the foreline that Rough is on, so that gauge moves too.
+It is a third pressure, put into the two there were. Left out, a cryo pump is as
+it was, so no other bus file changes. Its leak can be set as a fault, `leak` on
+its gauge, as a chamber's can. A pump that warms still gives back nothing.
+
+In the layout editor an icon that keeps its shape has one number for its size,
+not two (adds to D211): it is drawn at the smaller, so a change of one of them did
+nothing that could be seen.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

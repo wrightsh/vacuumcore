@@ -114,6 +114,7 @@ was first done on Debian 12 (bookworm); the script works on both.
    (a built-in tool) or its folder:
 
    ```bash
+   cargo run --release -p vc-operator -- --tool evaporator
    cargo run --release -p vc-operator -- --tool test-two-systems
    cargo run --release -p vc-operator -- --tool tools/bench/small-tool
    ```

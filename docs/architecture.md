@@ -488,7 +488,8 @@ design is in `docs/goals/goal-15-tool-folders-and-files.md`.
   files, `layout.json`, `run.json`, `behaviors/`, and `recipes/`. All
   but `tool.toml` and the bus and device files may be missing. `vc-config`
   parses `tool.toml` (`tool.rs`) and holds the built-in tools, `rie`
-  (the demo) and `test-two-systems`, compiled in for the simulator; a
+  (the demo), `evaporator` (Goal 21), and `test-two-systems`, compiled in
+  for the simulator; a
   test fails when a file under one of them is not in the list.
   `tool.toml` is the folder's; `behaviors/tool.json` is the behaviors
   of the tool as an owner.
@@ -702,6 +703,7 @@ tools/             a folder per tool, each with tool.toml   (Goal 15)
   rie/             the demo tool: bus, devices, layout.json
                    (Goal 14), behaviors/, recipes/ (Goal 9),
                    run.json (Goal 10)
+  evaporator/      an evaporator after the SJ-26             (Goal 21)
   test-two-systems/ a test fixture with two systems          (Goal 9)
   bench/           the bench: bus.toml, devices.toml, the
                    bus-*.toml variants of Goal 2, and a folder

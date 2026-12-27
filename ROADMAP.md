@@ -288,7 +288,7 @@ behavior trees; devices run state machines.
   Plan: [docs/goals/goal-20-simulated-plasma.md](docs/goals/goal-20-simulated-plasma.md)
 
 - **Goal 21 — Evaporator devices: cryo pump, Geneva indexer, dome drive.**
-  Current (D201 to D206).
+  Current (D201 to D213).
   Three kinds, their simulator models, and a simulated tool folder,
   `tools/evaporator`, laid out like the user's SJ-26, with vacuum and
   motion only. A cryo pump is a small kind (a compressor, a temperature,

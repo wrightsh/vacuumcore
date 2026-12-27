@@ -531,6 +531,17 @@ const ZERO_C_IN_K: f64 = 273.15;
 /// turbo, such as a load lock, has `turbo` 0 always. `cryo` is a cryo pump's
 /// speed, 0 while it is not cold; what it takes is gone, not in the foreline.
 /// The step is stable at any speed and costs a two-by-two solve.
+///
+/// A cryo pump with an [`Inside`] is a third pressure, `Pp`, between them, and
+/// pumps that one (D213):
+///
+/// ```text
+/// Vp·dPp/dt = leak + purge·(atm − Pp) − regen·(Pp − Pf) − cryo·Pp + valve·(Pc − Pp)
+/// ```
+///
+/// with `−valve·(Pc − Pp)` in the chamber in place of `−cryo·Pc`, and
+/// `+regen·(Pp − Pf)` in the foreline. `Pp` is put into the other two, so it
+/// is still a two-by-two solve.
 #[derive(Clone, Debug)]
 struct Chamber {
     // A valve is an index into `SimBackend::actuators`.
@@ -583,6 +594,21 @@ struct Cryo {
     /// Its compressor runs.
     running: bool,
     at: f64,
+    inside: Option<Inside>,
+}
+
+/// The room in a cryo pump, as [`vc_config::SimCryoInside`]. The valves are
+/// indices into `SimBackend::actuators`.
+#[derive(Clone, Debug)]
+struct Inside {
+    gauge: LogGauge,
+    volume: f64,
+    leak: Rule,
+    /// Through the open high-vacuum valve.
+    valve: f64,
+    purge: (usize, f64),
+    regen: (usize, f64),
+    pressure: f64,
 }
 
 impl Cryo {
@@ -640,7 +666,14 @@ impl Chamber {
     fn gauges(&self) -> impl Iterator<Item = usize> {
         let fore = self.fore_gauge.as_ref().map(|g| g.input);
         let linear = self.linear_gauge.as_ref().map(|g| g.input);
-        std::iter::once(self.gauge.input).chain(fore).chain(linear)
+        let inside = self.inside().map(|i| i.gauge.input);
+        let own = std::iter::once(self.gauge.input).chain(fore).chain(linear);
+        own.chain(inside)
+    }
+
+    /// The room in its cryo pump, when that has one.
+    fn inside(&self) -> Option<&Inside> {
+        self.cryo.as_ref().and_then(|p| p.inside.as_ref())
     }
 
     /// Its throttle valve, when `position` is that one's input.
@@ -1078,6 +1111,15 @@ impl SimBackend {
                             heat_load: Rule::new(0.0),
                             running: false,
                             at: f64::from(p.warm_k),
+                            inside: p.inside.as_ref().map(|i| Inside {
+                                gauge: gauge(&i.gauge),
+                                volume: f64::from(i.volume_l),
+                                leak: Rule::new(f64::from(i.leak)),
+                                valve: f64::from(i.valve_conductance),
+                                purge: (valve(i.purge.valve), f64::from(i.purge.conductance)),
+                                regen: (valve(i.regen.valve), f64::from(i.regen.conductance)),
+                                pressure: start,
+                            }),
                         }
                     }),
                     gas: c
@@ -1399,6 +1441,7 @@ impl SimBackend {
             Model::CryoSensor => {
                 chambers.any(|c| c.cryo.as_ref().is_some_and(|p| p.temperature == s))
             }
+            Model::CryoInside => chambers.any(|c| c.inside().is_some_and(|i| i.gauge.input == s)),
             Model::Drive => self.drives.iter().any(|d| d.speed == s),
             Model::DriveSensor => self.drives.iter().any(|d| d.sensor.input == s),
             Model::Geneva => self.genevas.iter().any(|g| g.run == s),
@@ -1670,6 +1713,12 @@ impl SimBackend {
                 }
             }
             FaultKind::Leak | FaultKind::PumpOff => {
+                let pumps = self.chambers.iter_mut().filter_map(|c| c.cryo.as_mut());
+                let mut rooms = pumps.filter_map(|p| p.inside.as_mut());
+                if let Some(i) = rooms.find(|i| i.gauge.input == s) {
+                    i.leak.fault = to;
+                    return;
+                }
                 for c in self.chambers.iter_mut().filter(|c| c.gauge.input == s) {
                     if kind == FaultKind::Leak {
                         c.leak.fault = to;
@@ -1843,13 +1892,25 @@ impl SimBackend {
                 }
                 _ => 0.0,
             };
-            let cryo = match &mut c.cryo {
-                Some(p) => {
-                    p.step();
-                    p.pumping() * open(p.valve)
+            // The cryo pump on the chamber, or its room between the two.
+            let (mut cryo, mut room) = (0.0, None);
+            if let Some(p) = &mut c.cryo {
+                p.step();
+                let (pumping, seat) = (p.pumping(), open(p.valve));
+                match &mut p.inside {
+                    None => cryo = pumping * seat,
+                    Some(i) => {
+                        let k = c.dt / i.volume;
+                        let purge = i.purge.1 * open(i.purge.0);
+                        let (valve, regen) = (i.valve * seat, i.regen.1 * open(i.regen.0));
+                        // What leaves it other than into those two.
+                        let away = 1.0 + k * (purge + pumping);
+                        let whole = away + k * (valve + regen);
+                        let holds = i.pressure + k * (i.leak.get() + purge * c.atmosphere);
+                        room = Some((k, valve, regen, away, whole, holds));
+                    }
                 }
-                None => 0.0,
-            };
+            }
             // sccm, taken at 0 °C, enter at the chamber's temperature.
             let mut sccm = 0.0;
             for line in &mut c.gas {
@@ -1860,15 +1921,30 @@ impl SimBackend {
             }
             let gas = sccm * TORR_L_PER_S_PER_SCCM * c.warmth;
             let (kc, kf) = (c.dt / c.volume, c.dt / c.fore_volume);
-            let a11 = 1.0 + kc * (vent + rough + turbo + cryo);
-            let a12 = -kc * rough;
-            let a21 = -kf * (rough + turbo);
-            let a22 = 1.0 + kf * (rough + pump_speed);
-            let b1 = c.pressure + kc * (c.leak.get() + gas + vent * c.atmosphere);
-            let b2 = c.fore_pressure + kf * pump_speed * c.pump_base;
+            let mut a11 = 1.0 + kc * (vent + rough + turbo + cryo);
+            let mut a12 = -kc * rough;
+            let mut a21 = -kf * (rough + turbo);
+            let mut a22 = 1.0 + kf * (rough + pump_speed);
+            let mut b1 = c.pressure + kc * (c.leak.get() + gas + vent * c.atmosphere);
+            let mut b2 = c.fore_pressure + kf * pump_speed * c.pump_base;
+            // Pp = (holds + k·valve·Pc + k·regen·Pf) / whole, put into both.
+            // Written so that nothing nearly equal is subtracted.
+            if let Some((k, valve, regen, away, whole, holds)) = room {
+                a11 += kc * valve * (away + k * regen) / whole;
+                a12 -= kc * valve * k * regen / whole;
+                a21 -= kf * regen * k * valve / whole;
+                a22 += kf * regen * (away + k * valve) / whole;
+                b1 += kc * valve * holds / whole;
+                b2 += kf * regen * holds / whole;
+            }
             let det = a11 * a22 - a12 * a21;
             c.pressure = (b1 * a22 - a12 * b2) / det;
             c.fore_pressure = (a11 * b2 - a21 * b1) / det;
+            let inside = c.cryo.as_mut().and_then(|p| p.inside.as_mut());
+            if let (Some(i), Some((k, valve, regen, _, whole, holds))) = (inside, room) {
+                let back = k * (valve * c.pressure + regen * c.fore_pressure);
+                i.pressure = (holds + back) / whole;
+            }
         }
         for p in &mut self.plasmas {
             let g = &mut self.rf[p.generator];
@@ -1937,7 +2013,9 @@ impl SimBackend {
         }
         for c in &self.chambers {
             let fore = c.fore_gauge.as_ref().map(|g| (g, c.fore_pressure));
-            for (gauge, torr) in std::iter::once((&c.gauge, c.pressure)).chain(fore) {
+            let inside = c.inside().map(|i| (&i.gauge, i.pressure));
+            let own = std::iter::once((&c.gauge, c.pressure));
+            for (gauge, torr) in own.chain(fore).chain(inside) {
                 self.inputs[gauge.input] = clamp(gauge.input, gauge.raw(torr));
             }
             if let Some(g) = &c.linear_gauge {
@@ -2647,6 +2725,99 @@ mod tests {
         run(&mut rig, &[(VENT_C, 1)], 5.0);
         let after = truth(&rig, PartKind::Chamber, "ai.ch1.value", "foreline");
         assert!((after - before).abs() < 1e-6);
+    }
+
+    const PURGE_C: &str = "do.ch5";
+    const REGEN_C: &str = "do.ch6";
+    const INSIDE: &str = "ai.ch3.value";
+
+    /// [`cryo_chamber`] with the room inside its pump (D213).
+    fn cryo_with_inside() -> Rig {
+        let text = format!(
+            "{}\n[sim.chamber.cryo.inside]\ngauge = \"{INSIDE}\"\nvolts_per_decade = 1.0\n\
+             offset_v = 6.0\nvolume_l = 10.0\nleak = 1e-4\nvalve_conductance = 6000.0\n\
+             purge = {{ valve = \"{PURGE_C}\", conductance = 5.0 }}\n\
+             regen = {{ valve = \"{REGEN_C}\", conductance = 20.0 }}\n",
+            vc_config::CRYO_CHAMBER_BUS
+        );
+        let bus = resolve("bus.toml", &text, &Catalogue::builtin().unwrap()).unwrap();
+        Rig::new(bus, true)
+    }
+
+    fn inside(rig: &Rig) -> f64 {
+        truth(rig, PartKind::CryoPump, COMPRESSOR, "pressure")
+    }
+
+    /// As the user described it: roughed to 50 mTorr and shut, it stays
+    /// there until the pump is cold, and then pumps its own room out, and so
+    /// what the gauge on its Regen port reads.
+    #[test]
+    fn a_cold_cryo_pump_pumps_out_its_own_inside() {
+        let mut rig = cryo_with_inside();
+        let roughed = |rig: &Rig| inside(rig) < 0.05;
+        assert!(seconds_until(&mut rig, &[(REGEN_C, 1)], 60.0, roughed) < 60.0);
+        run(&mut rig, &[(REGEN_C, 0), (COMPRESSOR, 1)], 30.0);
+        assert!((0.04..0.06).contains(&inside(&rig)), "{}", inside(&rig));
+        let warm = rig.get(INSIDE);
+        run(&mut rig, &[], 31.0);
+        // Its base is its leak over its speed.
+        let base = inside(&rig);
+        assert!((base / (1e-4 / 1500.0) - 1.0).abs() < 0.02, "{base}");
+        // From 4.7 V to its bottom.
+        assert!(rig.get(INSIDE) < warm - 13_000);
+        assert!((torr_c(&rig) / 760.0 - 1.0).abs() < 0.01, "not the chamber");
+
+        // Warm again, its leak shows: 1e-4 Torr·l/s into 10 l.
+        run(&mut rig, &[(COMPRESSOR, 0)], 5.0);
+        let before = inside(&rig);
+        run(&mut rig, &[], 100.0);
+        let rate = (inside(&rig) - before) / 100.0;
+        assert!((rate / 1e-5 - 1.0).abs() < 0.01, "{rate}");
+        rig.fault(INSIDE, FaultKind::Leak, Some(1e-2));
+        let before = inside(&rig);
+        run(&mut rig, &[], 10.0);
+        let rate = (inside(&rig) - before) / 10.0;
+        assert!((rate / 1e-3 - 1.0).abs() < 0.01, "{rate}");
+    }
+
+    /// The chamber is pumped through the valve and then the pump's room.
+    #[test]
+    fn the_chamber_and_the_cryo_pumps_inside_are_joined_by_the_valve() {
+        let mut rig = cryo_with_inside();
+        run(&mut rig, &[(ROUGH_C, 1), (REGEN_C, 1)], 60.0);
+        run(
+            &mut rig,
+            &[(ROUGH_C, 0), (REGEN_C, 0), (COMPRESSOR, 1)],
+            61.0,
+        );
+        run(&mut rig, &[(HI_VAC, 1)], 20.0);
+        // Both leaks into the pump, and the chamber's through the valve.
+        let (pump, chamber) = (inside(&rig), torr_c(&rig));
+        assert!((pump / (2e-4 / 1500.0) - 1.0).abs() < 0.02, "{pump}");
+        let across = 1e-4 / 6000.0;
+        assert!(((chamber - pump) / across - 1.0).abs() < 0.02, "{chamber}");
+
+        // Warm with the valve open, the two are one volume: 100 l and 10 l.
+        run(&mut rig, &[(COMPRESSOR, 0)], 5.0);
+        run(&mut rig, &[(PURGE_C, 1)], 1.0);
+        run(&mut rig, &[(PURGE_C, 0)], 0.5);
+        assert!((inside(&rig) / torr_c(&rig) - 1.0).abs() < 0.01);
+        assert!((torr_c(&rig) - 760.0 * 5.0 / 110.0).abs() < 1.0);
+    }
+
+    /// Regen and Rough share the foreline, whose gauge sees both.
+    #[test]
+    fn regen_pumps_the_cryo_into_the_foreline() {
+        let mut rig = cryo_with_inside();
+        let foreline = |rig: &Rig| truth(rig, PartKind::Chamber, "ai.ch1.value", "foreline");
+        run(&mut rig, &[], 20.0);
+        let base = foreline(&rig);
+        assert!(base < 2e-3, "{base}");
+        run(&mut rig, &[(REGEN_C, 1)], 0.2);
+        assert!(foreline(&rig) > 100.0, "{}", foreline(&rig));
+        run(&mut rig, &[], 60.0);
+        assert!(inside(&rig) < 2e-3 && foreline(&rig) < 2e-3);
+        assert!((torr_c(&rig) / 760.0 - 1.0).abs() < 0.01, "not the chamber");
     }
 
     #[test]
@@ -3589,7 +3760,16 @@ mod tests {
         let cryo = vc_config::CRYO_CHAMBER_BUS;
         let geneva = vc_config::GENEVA_BUS;
         let drive = vc_config::BENCH_DRIVE_CONFIG;
-        for text in [&plasma_text(), BENCH_CONFIG, heater, cryo, geneva, drive] {
+        let evaporator = vc_config::EVAPORATOR_BUS;
+        for text in [
+            &plasma_text(),
+            BENCH_CONFIG,
+            heater,
+            cryo,
+            geneva,
+            drive,
+            evaporator,
+        ] {
             let bus = resolve("bus.toml", text, &catalogue).unwrap();
             let sim = SimBackend::new(&bus, true);
             let plant = sim.describe(&bus);
@@ -3693,7 +3873,8 @@ mod tests {
         let demo = plasma_text();
         let (cryo, geneva) = (vc_config::CRYO_CHAMBER_BUS, vc_config::GENEVA_BUS);
         let drive = vc_config::BENCH_DRIVE_CONFIG;
-        let buses = [&demo, BENCH_CONFIG, heater, cryo, geneva, drive];
+        let evaporator = vc_config::EVAPORATOR_BUS;
+        let buses = [&demo, BENCH_CONFIG, heater, cryo, geneva, drive, evaporator];
         let mut seen = vec![false; FAULTS.len()];
         for text in buses {
             let bus = resolve("bus.toml", text, &catalogue).unwrap();

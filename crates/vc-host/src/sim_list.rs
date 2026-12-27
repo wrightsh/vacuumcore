@@ -119,6 +119,7 @@ impl List<'_> {
             let second = match row.model {
                 Model::RfReflected => Some("reflected"),
                 Model::CryoSensor => Some("temperature"),
+                Model::CryoInside => Some("inside"),
                 // Its index, and each pocket sensor.
                 Model::GenevaSensor | Model::DriveSensor => Some(""),
                 _ => None,

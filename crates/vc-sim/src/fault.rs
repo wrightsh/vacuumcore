@@ -31,6 +31,8 @@ pub enum Model {
     Cryo,
     /// Its temperature sensor, by that input.
     CryoSensor,
+    /// The room inside it, by that one's gauge.
+    CryoInside,
     /// A Geneva indexer, by its motor's output.
     Geneva,
     /// Its index or one of its pocket sensors, by that input.
@@ -252,6 +254,8 @@ pub const FAULTS: &[FaultRow] = {
             "its temperature reads 0 V; the pump is right"),
         row(CryoSensor, Frozen, "Reading frozen", Sensing, NONE,
             "its temperature reads what it did; the pump is right"),
+        row(CryoInside, Leak, "Leak inside", Physics, number("Torr·l/s", 0.0, 1000.0),
+            "air that leaks into it, in place of the bus file's"),
         row(Geneva, MotorDead, "Motor dead", Actuation, NONE,
             "its motor does not turn, whatever its output"),
         row(Geneva, RunsOn, "Runs on", Actuation, NONE,

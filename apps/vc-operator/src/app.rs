@@ -8308,7 +8308,8 @@ mod tests {
             .click();
         steps(&mut h, 3);
         assert_eq!(drafted_place(&h, "tmp").1.size, Some([2, 2]));
-        h.get_by_label("It keeps its shape, as large as fits.");
+        h.get_by_label("It keeps its shape.");
+        assert!(h.query_by_label("Width").is_none(), "one number");
         let icon = |h: &Harness<'static, OperatorApp>| {
             h.query_all_by_label_contains("chamber.tmp ")
                 .next()
@@ -8332,6 +8333,34 @@ mod tests {
         steps(&mut h, 3);
         assert_eq!(drafted_place(&h, "tmp").1.size, None);
         assert!((icon(&h).width() - usual).abs() < 0.1);
+    }
+
+    /// A valve's one number makes it larger, and a file with two shows the one
+    /// that it is drawn at.
+    #[test]
+    fn a_valve_is_made_larger_by_one_number() {
+        let mut h = layout_editing();
+        let cell = layout_cell(&h);
+        let valve = "chamber.v_ar Closed";
+        h.get_by_label(valve).click();
+        steps(&mut h, 3);
+        h.get_by_role_and_label(egui::Role::CheckBox, "Its own size")
+            .click();
+        steps(&mut h, 3);
+        enter(&mut h, "Size", "4");
+        let (n, place) = drafted_place(&h, "v_ar");
+        assert_eq!(place.size, Some([4, 4]));
+        assert!((h.get_by_label(valve).rect().width() - 4.0 * cell).abs() < 1.0);
+
+        let uneven = vc_config::LayoutPlace {
+            size: Some([6, 3]),
+            ..place
+        };
+        let system = h.state().manual.system;
+        let edit = h.state_mut().manual.edit.as_mut().unwrap();
+        edit.draft.set_place(system, n, uneven).unwrap();
+        steps(&mut h, 3);
+        assert_eq!(spin(&h, "Size").value().as_deref(), Some("3"));
     }
 
     #[test]

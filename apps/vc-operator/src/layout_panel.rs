@@ -291,8 +291,29 @@ fn device_panel(
             },
         );
     } else if let Some(size) = place.size {
-        let names = ["Width", "Height"];
-        if let Some(size) = point_fields(ui, theme, id.with("size"), names, size, out) {
+        let wanted = if stretches {
+            let names = ["Width", "Height"];
+            point_fields(ui, theme, id.with("size"), names, size, out)
+        } else {
+            // One number: the icon keeps its shape at the smaller of the two,
+            // so that one of them alone would do nothing.
+            let mut wanted = None;
+            egui::Grid::new(id.with("size"))
+                .num_columns(2)
+                .show(ui, |ui| {
+                    cells_field(
+                        ui,
+                        theme,
+                        "Size",
+                        id.with("size").with("both"),
+                        size[0].min(size[1]),
+                        |v| wanted = Some([v, v]),
+                        &mut out.note,
+                    );
+                });
+            wanted
+        };
+        if let Some(size) = wanted {
             set(
                 draft,
                 out,
@@ -303,7 +324,7 @@ fn device_panel(
             );
         }
         if !stretches {
-            ui.weak("It keeps its shape, as large as fits.");
+            ui.weak("It keeps its shape.");
         }
     }
     if let Some(note) = note_field(ui, theme, id.with("note"), place.note.as_deref()) {
