@@ -153,6 +153,7 @@ pub(crate) fn kind_of(spec: &DeviceSpec) -> DeviceKind {
         DeviceSpec::TemperatureController { .. } => DeviceKind::TemperatureController,
         DeviceSpec::Contactor { .. } => DeviceKind::Contactor,
         DeviceSpec::RfMatch { .. } => DeviceKind::RfMatch,
+        DeviceSpec::CryoPump { .. } => DeviceKind::CryoPump,
     }
 }
 
@@ -367,7 +368,7 @@ fn switches_on(spec: &DeviceSpec, command: DeviceCommand) -> bool {
         DeviceSpec::TwoPosition { .. } => command == C::Actuate,
         DeviceSpec::Contactor { .. } => command == C::SwitchOn,
         DeviceSpec::RfMatch { .. } => command == C::MatchHold,
-        DeviceSpec::TurboPump { .. } => command == C::Start,
+        DeviceSpec::TurboPump { .. } | DeviceSpec::CryoPump { .. } => command == C::Start,
         DeviceSpec::RfGenerator { .. } => command == C::RfOn,
         // Each drives its own line on (D124).
         DeviceSpec::ThrottleValve { .. } => matches!(command, C::Open | C::Close),

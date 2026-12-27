@@ -6,8 +6,8 @@ use serde::Deserialize;
 use toml::{Table, Value};
 use vc_api::{DeviceCommand, DeviceKind};
 use vc_config::{
-    DeviceKey, DeviceSpec, Direction, KeyDefault, KeyNeed, KeyType, KeyWhen, RawType, ResolvedBus,
-    ResolvedSignal, Scale, SignalKind, device_keys, resolve_devices,
+    Catalogue, DeviceKey, DeviceSpec, Direction, KeyDefault, KeyNeed, KeyType, KeyWhen, RawType,
+    ResolvedBus, ResolvedSignal, Scale, SignalKind, device_keys, resolve_devices,
 };
 
 /// The runner's cycle, in ms of bus time.
@@ -211,9 +211,11 @@ fn resolve(kind: DeviceKind, keys: &Table) -> Result<(DeviceSpec, Wired), String
             continue;
         }
         device.insert(key.name.into(), Value::String(format!("s.{}", key.name)));
-        // A log gauge takes volts; every other scale is left out, so a
-        // value in a scenario is in the device's unit.
-        let volts = is("conversion", "log").then(|| Scale {
+        // A log gauge takes volts, and so does a sensor with a curve; every
+        // other scale is left out, so a value in a scenario is in the
+        // device's unit.
+        let through_curve = key.name == "temperature" && keys.contains_key("curve");
+        let volts = (is("conversion", "log") || through_curve).then(|| Scale {
             raw: [0, 1],
             eng: [0.0, 1.0],
             unit: "V".into(),
@@ -245,7 +247,9 @@ fn resolve(kind: DeviceKind, keys: &Table) -> Result<(DeviceSpec, Wired), String
     device.insert("type".into(), Value::String(kind.word().into()));
     let mut file = Table::new();
     file.insert("device".into(), Value::Array(vec![Value::Table(device)]));
+    let catalogue = Catalogue::builtin().map_err(|e| e.to_string())?;
     let bus = ResolvedBus {
+        curves: catalogue.curves().cloned().collect(),
         cycle_ms: CYCLE_MS as u32,
         slaves: Vec::new(),
         signals,

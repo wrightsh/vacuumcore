@@ -10,15 +10,16 @@ use vc_api::{
     SignalId, Snapshot, toggle,
 };
 use vc_config::{
-    Condition, DeviceSpec, Direction, ResolvedBehaviors, ResolvedBus, ResolvedDevices,
+    Condition, Curve, DeviceSpec, Direction, ResolvedBehaviors, ResolvedBus, ResolvedDevices,
     ResolvedInterlock, Scale, SignalKind,
 };
 use vc_device::{
-    BusDuration, BusTime, Contactor, ContactorCommand, ContactorInputs, Gauge, GaugeInputs, Mfc,
-    MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs, RfMatch, RfMatchCommand,
-    RfMatchInputs, TemperatureCommand, TemperatureController, TemperatureInputs, ThrottleValve,
-    ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition,
-    TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
+    BusDuration, BusTime, Contactor, ContactorCommand, ContactorInputs, CryoCommand, CryoInputs,
+    CryoPump, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs,
+    RfMatch, RfMatchCommand, RfMatchInputs, TemperatureCommand, TemperatureController,
+    TemperatureInputs, ThrottleValve, ThrottleValveCommand, ThrottleValveInputs, Turbo,
+    TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve,
+    ValveCommand, ValveInputs,
 };
 use vc_io::{InstrumentChange, IoBackend, Ports};
 use vc_system::{Devices, System, Taken, Tool};
@@ -35,6 +36,11 @@ enum Machine {
     Temperature(TemperatureController),
     Contactor(Contactor),
     Match(RfMatch),
+    Cryo {
+        machine: CryoPump,
+        /// Its sensor's, when the input is in volts (D204).
+        curve: Option<Curve>,
+    },
 }
 
 /// What a device does at its next step.
@@ -73,7 +79,8 @@ struct Device {
     /// for an RF generator; pressure, position, then the open and closed
     /// limit switches for a throttle valve; temperature, alarm, then power
     /// for a temperature controller; the load and tune positions, tuning,
-    /// failed, then the DC bias and the two errors for an RF match.
+    /// failed, then the DC bias and the two errors for an RF match;
+    /// temperature then running for a cryo pump.
     inputs: [Option<usize>; INPUTS],
     /// How each analog input's raw value becomes engineering units.
     scales: [Option<Scale>; INPUTS],
@@ -295,6 +302,23 @@ impl Device {
                 d.inputs[0] = *contact_input;
                 d
             }
+            DeviceSpec::CryoPump {
+                config,
+                compressor,
+                temperature,
+                curve,
+                running_input,
+            } => {
+                let machine = Machine::Cryo {
+                    machine: CryoPump::new(*config),
+                    curve: curve.clone(),
+                };
+                let mut d = Self::with(machine, DeviceKind::CryoPump);
+                d.outputs[0] = Some(*compressor);
+                d.inputs[..2].copy_from_slice(&[Some(*temperature), *running_input]);
+                d.scales[0] = scale_of(bus, *temperature);
+                d
+            }
             DeviceSpec::RfMatch {
                 config,
                 hold,
@@ -351,6 +375,7 @@ impl Device {
             Machine::Temperature(m) => m.clear_output(),
             Machine::Contactor(m) => m.clear_output(),
             Machine::Match(m) => m.clear_output(),
+            Machine::Cryo { machine, .. } => machine.clear_output(),
         }
     }
 
@@ -398,6 +423,7 @@ impl Device {
             Machine::Temperature(m) => DeviceStatus::TemperatureController(m.status(now)),
             Machine::Contactor(m) => DeviceStatus::Contactor(m.status(now)),
             Machine::Match(m) => DeviceStatus::RfMatch(m.status(now)),
+            Machine::Cryo { machine, .. } => DeviceStatus::CryoPump(machine.status(now)),
         }
     }
 
@@ -623,6 +649,28 @@ impl Device {
                     ],
                     r.command_rejected,
                 )
+            }
+            Machine::Cryo { machine: m, curve } => {
+                let command = match pending {
+                    Pending::AllOff | Pending::Command(DeviceCommand::Stop) => {
+                        Some(CryoCommand::Stop)
+                    }
+                    Pending::Command(DeviceCommand::Start) => Some(CryoCommand::Start),
+                    Pending::Command(DeviceCommand::Reset) => Some(CryoCommand::Reset),
+                    Pending::Nothing | Pending::Command(_) => None,
+                };
+                let inputs = CryoInputs {
+                    // Off its curve it is no temperature.
+                    temperature: match curve {
+                        Some(curve) => curve.kelvin(analog(0)),
+                        None => Some(analog(0)),
+                    },
+                    running: digital(1),
+                    valid,
+                    bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                ([i32::from(r.compressor), 0, 0], r.command_rejected)
             }
             Machine::Temperature(m) => {
                 let command = match pending {

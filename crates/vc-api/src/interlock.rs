@@ -7,8 +7,8 @@
 //! three (the add-device skill says how).
 
 use vc_device::{
-    ContactorState, GaugeState, GaugeStatus, MfcState, RfMatchState, RfState, TemperatureState,
-    ThrottleValveState, TurboState, TwoPositionState, ValveState,
+    ContactorState, CryoState, GaugeState, GaugeStatus, MfcState, RfMatchState, RfState,
+    TemperatureState, ThrottleValveState, TurboState, TwoPositionState, ValveState,
 };
 
 use crate::{DeviceCommand, DeviceKind, DeviceStatus};
@@ -65,6 +65,7 @@ impl Trip {
             (C::SwitchOff, DeviceStatus::Contactor(s)) => {
                 matches!(s.state, ContactorState::Off | ContactorState::SwitchingOff)
             }
+            (C::Stop, DeviceStatus::CryoPump(s)) => s.state == CryoState::Off,
             _ => false,
         }
     }
@@ -115,12 +116,14 @@ pub enum ConditionState {
     /// Turbo pump.
     AtSpeed,
     /// RF generator; contactor; temperature controller, which is told to
-    /// stop and may still be hot.
+    /// stop and may still be hot; cryo pump, which may still be cold.
     Off,
     /// RF generator; contactor.
     On,
     /// Temperature controller at its set point.
     AtTemperature,
+    /// Cryo pump that pumps: its compressor runs and it is cold enough.
+    Cold,
     /// RF match left to tune by itself.
     Auto,
     /// RF match held, where it was told to be.
@@ -192,6 +195,8 @@ impl ConditionState {
             (S::AtTemperature, DeviceStatus::TemperatureController(s)) => {
                 s.state == TemperatureState::AtTemperature
             }
+            (S::Off, DeviceStatus::CryoPump(s)) => s.state == CryoState::Off,
+            (S::Cold, DeviceStatus::CryoPump(s)) => s.state == CryoState::Cold,
             (S::Auto, DeviceStatus::RfMatch(s)) => s.state == RfMatchState::Auto,
             (S::Holding, DeviceStatus::RfMatch(s)) => s.state == RfMatchState::Holding,
             (S::Ready, DeviceStatus::RfMatch(s)) => s.state.is_ready(),
@@ -213,6 +218,7 @@ impl ConditionState {
             ConditionState::Off => "off",
             ConditionState::On => "on",
             ConditionState::AtTemperature => "at_temperature",
+            ConditionState::Cold => "cold",
             ConditionState::Auto => "auto",
             ConditionState::Holding => "holding",
             ConditionState::Ready => "ready",
@@ -241,6 +247,10 @@ pub fn pressure_holds(status: &GaugeStatus, above: Option<f32>, below: Option<f3
     below_ok && above_ok
 }
 
+fn in_band(v: f32, above: Option<f32>, below: Option<f32>) -> bool {
+    below.is_none_or(|b| v < b) && above.is_none_or(|a| v > a)
+}
+
 impl DeviceStatus {
     /// What the device measures is valid, above `above`, and below `below`
     /// (either may be left out), for a kind with
@@ -250,9 +260,11 @@ impl DeviceStatus {
             DeviceStatus::Gauge(s) => pressure_holds(s, above, below),
             // None while the controller does not answer or its sensor is
             // open (Goal 17, D180).
-            DeviceStatus::TemperatureController(s) => s
-                .temperature
-                .is_some_and(|t| below.is_none_or(|b| t < b) && above.is_none_or(|a| t > a)),
+            DeviceStatus::TemperatureController(s) => {
+                s.temperature.is_some_and(|t| in_band(t, above, below))
+            }
+            // None off its sensor's curve (Goal 21, D203).
+            DeviceStatus::CryoPump(s) => s.temperature.is_some_and(|t| in_band(t, above, below)),
             _ => false,
         }
     }
@@ -262,11 +274,14 @@ impl DeviceKind {
     /// The words of a condition on what a device of this kind measures, for
     /// below and for above. `None` for a kind with no such condition. A
     /// temperature has words of its own, so that no file can take it for a
-    /// pressure.
+    /// pressure. It is in the device's own unit: °C, or K for a cryo pump
+    /// (D203).
     pub fn threshold_keys(self) -> Option<(&'static str, &'static str)> {
         match self {
             DeviceKind::Gauge => Some(("below", "above")),
-            DeviceKind::TemperatureController => Some(("temperature_below", "temperature_above")),
+            DeviceKind::TemperatureController | DeviceKind::CryoPump => {
+                Some(("temperature_below", "temperature_above"))
+            }
             _ => None,
         }
     }
@@ -288,7 +303,7 @@ impl DeviceKind {
             DeviceKind::Valve => matches!(command, C::Open | C::Close),
             DeviceKind::TwoPosition => matches!(command, C::Actuate | C::Return),
             DeviceKind::Mfc => matches!(command, C::SetFlow(_)),
-            DeviceKind::TurboPump => matches!(command, C::Start),
+            DeviceKind::TurboPump | DeviceKind::CryoPump => matches!(command, C::Start),
             // The regulation mode changes only while RF is off. Set power
             // reaches the output while RF is on, and is still not here:
             // `on_lost` on the interlock of RF on switches RF off (D175).
@@ -321,7 +336,7 @@ impl DeviceKind {
         const TWO_POSITION: [Trip; 1] = [trip(C::Return, C::Actuate)];
         // Flow zero; what it blocks is a flow above zero.
         const MFC: [Trip; 1] = [trip(C::SetFlow(0.0), C::SetFlow(0.0))];
-        const TURBO: [Trip; 1] = [trip(C::Stop, C::Start)];
+        const PUMP: [Trip; 1] = [trip(C::Stop, C::Start)];
         const RF: [Trip; 1] = [trip(C::RfOff, C::RfOn)];
         const TEMPERATURE: [Trip; 1] = [trip(C::TempOff, C::SetTemperature(0.0))];
         const CONTACTOR: [Trip; 1] = [trip(C::SwitchOff, C::SwitchOn)];
@@ -329,7 +344,7 @@ impl DeviceKind {
             DeviceKind::Valve => &VALVE,
             DeviceKind::TwoPosition => &TWO_POSITION,
             DeviceKind::Mfc => &MFC,
-            DeviceKind::TurboPump => &TURBO,
+            DeviceKind::TurboPump | DeviceKind::CryoPump => &PUMP,
             DeviceKind::RfGenerator => &RF,
             DeviceKind::TemperatureController => &TEMPERATURE,
             DeviceKind::Contactor => &CONTACTOR,
@@ -361,6 +376,7 @@ impl DeviceKind {
             DeviceKind::ThrottleValve => &[S::Open, S::Closed, S::Controlling],
             DeviceKind::TemperatureController => &[S::Off, S::AtTemperature],
             DeviceKind::Contactor => &[S::Off, S::On],
+            DeviceKind::CryoPump => &[S::Off, S::Cold],
             DeviceKind::RfMatch => &[S::Auto, S::Holding, S::Ready],
             DeviceKind::Gauge => &[],
         }
@@ -392,7 +408,7 @@ impl DeviceKind {
                 ValuePlace::Command(C::SetLoad(0.0)),
                 ValuePlace::Command(C::SetTune(0.0)),
             ],
-            DeviceKind::Gauge => &[ValuePlace::Threshold],
+            DeviceKind::Gauge | DeviceKind::CryoPump => &[ValuePlace::Threshold],
             DeviceKind::Valve
             | DeviceKind::TwoPosition
             | DeviceKind::TurboPump
@@ -448,6 +464,8 @@ mod tests {
             ["temp.set"]
         );
         assert_eq!(interlockable_ids(DeviceKind::Contactor), ["contactor.on"]);
+        // Goal 21 (D202).
+        assert_eq!(interlockable_ids(DeviceKind::CryoPump), ["cryo.start"]);
         // Goal 19 (D195).
         assert!(interlockable_ids(DeviceKind::RfMatch).is_empty());
         assert!(interlockable_ids(DeviceKind::Gauge).is_empty());
@@ -515,6 +533,7 @@ mod tests {
         );
         assert_eq!(ids(DeviceKind::Mfc), [("mfc.set_flow", "mfc.set_flow")]);
         assert_eq!(ids(DeviceKind::TurboPump), [("turbo.stop", "turbo.start")]);
+        assert_eq!(ids(DeviceKind::CryoPump), [("cryo.stop", "cryo.start")]);
         assert_eq!(ids(DeviceKind::RfGenerator), [("rf.off", "rf.on")]);
         assert_eq!(
             ids(DeviceKind::TemperatureController),
@@ -603,6 +622,7 @@ mod tests {
             ["off", "at_temperature"]
         );
         assert_eq!(names(DeviceKind::Contactor), ["off", "on"]);
+        assert_eq!(names(DeviceKind::CryoPump), ["off", "cold"]);
         assert_eq!(names(DeviceKind::RfMatch), ["auto", "holding", "ready"]);
         assert!(names(DeviceKind::Gauge).is_empty());
         assert_eq!(

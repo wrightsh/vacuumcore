@@ -29,7 +29,7 @@ was written Goal 17 reached step 17.14 (PR #157); what is left of it
   each later goal rests on something here.
 - **The order, chosen by the user 2026-12-24:** Goal 17; this goal; the
   RF auto match (`goal-19-rf-auto-match.md`); the evaporator devices
-  (`goal-NN-evaporator-devices.md`); then the window, trials, and state
+  (`goal-21-evaporator-devices.md`); then the window, trials, and state
   definitions in the order the user wants them. The device goals come
   after this one so that each new kind's simulator model is written
   once, in three layers, with its faults.

@@ -1,8 +1,8 @@
 use vc_device::{
-    ContactorCommand, ContactorStatus, GaugeState, GaugeStatus, MfcCommand, MfcStatus, RfCommand,
-    RfMatchCommand, RfMatchStatus, RfMode, RfStatus, TemperatureCommand, TemperatureStatus,
-    ThrottleValveCommand, ThrottleValveStatus, TurboCommand, TurboStatus, TwoPositionCommand,
-    TwoPositionStatus, ValveCommand, ValveStatus,
+    ContactorCommand, ContactorStatus, CryoCommand, CryoStatus, GaugeState, GaugeStatus,
+    MfcCommand, MfcStatus, RfCommand, RfMatchCommand, RfMatchStatus, RfMode, RfStatus,
+    TemperatureCommand, TemperatureStatus, ThrottleValveCommand, ThrottleValveStatus, TurboCommand,
+    TurboStatus, TwoPositionCommand, TwoPositionStatus, ValveCommand, ValveStatus,
 };
 
 use crate::SignalId;
@@ -30,6 +30,7 @@ pub enum DeviceKind {
     TemperatureController,
     Contactor,
     RfMatch,
+    CryoPump,
 }
 
 /// What a client may ask of a device. Each kind accepts some of these; see
@@ -44,6 +45,7 @@ pub enum DeviceCommand {
     /// Flow in the device's unit; zero is off. Clamped to the device's
     /// range by the cyclic task; not a finite number is rejected.
     SetFlow(f32),
+    /// Start a turbo pump, or a cryo pump's compressor.
     Start,
     Stop,
     /// Watts; stored while RF is off. Clamped to the device's range; not a
@@ -124,7 +126,7 @@ impl DeviceKind {
             DeviceKind::Gauge => &[],
             // The value of a command in this list means nothing.
             DeviceKind::Mfc => &[DeviceCommand::SetFlow(0.0), DeviceCommand::Reset],
-            DeviceKind::TurboPump => &[
+            DeviceKind::TurboPump | DeviceKind::CryoPump => &[
                 DeviceCommand::Start,
                 DeviceCommand::Stop,
                 DeviceCommand::Reset,
@@ -302,6 +304,7 @@ pub enum DeviceStatus {
     TemperatureController(TemperatureStatus),
     Contactor(ContactorStatus),
     RfMatch(RfMatchStatus),
+    CryoPump(CryoStatus),
 }
 
 impl DeviceStatus {
@@ -319,6 +322,7 @@ impl DeviceStatus {
             DeviceStatus::TemperatureController(s) => s.fault.is_some(),
             DeviceStatus::Contactor(s) => s.fault.is_some(),
             DeviceStatus::RfMatch(s) => s.fault.is_some(),
+            DeviceStatus::CryoPump(s) => s.fault.is_some(),
         }
     }
 
@@ -337,6 +341,7 @@ impl DeviceStatus {
             // Its set position outputs keep their values in auto, where the
             // match does not look at them.
             DeviceStatus::RfMatch(s) => s.hold,
+            DeviceStatus::CryoPump(s) => s.compressor,
         }
     }
 
@@ -440,6 +445,15 @@ impl DeviceStatus {
                     _ => return Some(NOT_THIS_KIND),
                 };
                 s.state.refusal(command, s.positioned)
+            }
+            DeviceStatus::CryoPump(s) => {
+                let command = match command {
+                    DeviceCommand::Start => CryoCommand::Start,
+                    DeviceCommand::Stop => CryoCommand::Stop,
+                    DeviceCommand::Reset => CryoCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.state.refusal(command)
             }
         }
     }
@@ -555,6 +569,16 @@ impl DeviceStatus {
                 elapsed: None,
                 timeout: None,
                 last_move: None,
+            }),
+            DeviceKind::CryoPump => DeviceStatus::CryoPump(CryoStatus {
+                state: vc_device::CryoState::Off,
+                fault: None,
+                compressor: false,
+                temperature: None,
+                running: None,
+                elapsed: None,
+                timeout: None,
+                last_cooldown: None,
             }),
             DeviceKind::Contactor => DeviceStatus::Contactor(ContactorStatus {
                 state: vc_device::ContactorState::Off,

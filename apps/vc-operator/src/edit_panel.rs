@@ -1146,7 +1146,10 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices, params: &[Par
     if !measured {
         return;
     }
-    let (first, speed, sides) = if device.kind == DeviceKind::TemperatureController {
+    let (first, speed, sides) = if matches!(
+        device.kind,
+        DeviceKind::TemperatureController | DeviceKind::CryoPump
+    ) {
         let sides = [
             ("Below", &mut c.temperature_below),
             ("Above", &mut c.temperature_above),
@@ -1177,8 +1180,8 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices, params: &[Par
     }
 }
 
-/// What the "Is" list calls a condition on a temperature, and the °C it
-/// starts with.
+/// What the "Is" list calls a condition on a temperature, and what it
+/// starts with, in the device's unit.
 const TEMPERATURE: &str = "temperature";
 const FIRST_TEMPERATURE: f64 = 50.0;
 

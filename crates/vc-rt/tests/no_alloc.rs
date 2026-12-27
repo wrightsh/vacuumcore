@@ -336,6 +336,73 @@ fn a_cycle_with_a_turbo_pump_does_not_allocate() {
     assert_eq!(violation_count(), before, "the cyclic path allocated");
 }
 
+/// A cryo pump in the cycle: cooling, cold through its sensor's curve, too
+/// warm, a volt off the curve, Reset, and Stop.
+#[test]
+fn a_cycle_with_a_cryo_pump_does_not_allocate() {
+    use vc_api::{DeviceCommand, DeviceId, DeviceStatus};
+    use vc_config::resolve_devices;
+    use vc_device::CryoFault;
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bench.toml", BENCH_CONFIG, &catalogue).unwrap();
+    let devices = resolve_devices(
+        "cryo.toml",
+        &common::with_bench_interlock(common::CRYO),
+        &bus,
+    )
+    .unwrap();
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let input = |name: &str| bus.signal(name).unwrap();
+    let (volts, contact, met) = (input("ai.ch1.value"), input("di.ch6"), input("di.ch8"));
+
+    let before = violation_count();
+    let mut seen = Vec::with_capacity(1000);
+    for cycle in 0..1000u32 {
+        // 290 K, 15 K, 30 K, and off the curve; the interlock is lost for a
+        // stretch that blocks a Start.
+        let raw = match cycle % 500 {
+            0..100 => 1325,
+            100..200 => 6026,
+            200..300 => 3631,
+            300..350 => 6026,
+            _ => 0,
+        };
+        let backend = task.backend_mut();
+        backend.force_input(volts, Some(raw));
+        backend.force_input(contact, Some(1));
+        backend.force_input(met, Some(i32::from(!(495..505).contains(&cycle))));
+        let command = match cycle % 500 {
+            0 | 10 => Some(DeviceCommand::Start),
+            280 | 400 => Some(DeviceCommand::Reset),
+            450 => Some(DeviceCommand::Stop),
+            _ => None,
+        };
+        if let Some(command) = command {
+            client
+                .send(Command::Device {
+                    device: DeviceId(0),
+                    command,
+                })
+                .unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        });
+        if let DeviceStatus::CryoPump(p) = client.latest().devices[0] {
+            seen.push(p.fault);
+        }
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+    for fault in [CryoFault::Warm, CryoFault::IoInvalid] {
+        assert!(seen.contains(&Some(fault)), "{fault:?} was reached");
+    }
+}
+
 /// An RF generator in the cycle: setpoints, RF on and off, a fault, Reset.
 #[test]
 fn a_cycle_with_an_rf_generator_does_not_allocate() {

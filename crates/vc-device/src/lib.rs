@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 mod contactor;
+mod cryo;
 mod gauge;
 mod mfc;
 mod pressure;
@@ -27,6 +28,10 @@ mod valve;
 pub use contactor::{
     Contactor, ContactorCommand, ContactorConfig, ContactorFault, ContactorInputs,
     ContactorSensing, ContactorState, ContactorStatus, ContactorStep,
+};
+pub use cryo::{
+    CryoCommand, CryoConfig, CryoFault, CryoInputs, CryoOnFault, CryoPump, CryoState, CryoStatus,
+    CryoStep,
 };
 pub use gauge::{Gauge, GaugeConfig, GaugeConversion, GaugeInputs, GaugeState, GaugeStatus};
 pub use mfc::{

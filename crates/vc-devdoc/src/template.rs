@@ -130,6 +130,7 @@ pub(crate) fn title(kind: DeviceKind) -> &'static str {
         DeviceKind::TemperatureController => "Temperature controller",
         DeviceKind::Contactor => "Contactor",
         DeviceKind::RfMatch => "RF match",
+        DeviceKind::CryoPump => "Cryo pump",
     }
 }
 
@@ -347,6 +348,7 @@ fn keys(f: &Facts, authored: Option<&Authored>) -> String {
                 KeyType::Duration => "milliseconds".to_owned(),
                 KeyType::Number => "number".to_owned(),
                 KeyType::Unit => "unit".to_owned(),
+                KeyType::Curve => "a sensor curve in `catalog/`".to_owned(),
                 KeyType::Choice(words) => {
                     let words: Vec<String> =
                         words.iter().map(|w| code(&format!("\"{w}\""))).collect();
@@ -464,6 +466,8 @@ fn range(range: Option<(RangeEnd, RangeEnd)>) -> String {
     let end = |e| match e {
         RangeEnd::Zero => "0".to_owned(),
         RangeEnd::FullTravel => "100".to_owned(),
+        RangeEnd::Coldest => "the coldest its `curve` has, or 0 K".to_owned(),
+        RangeEnd::Warmest => format!("the warmest, or {} K", vc_config::MAX_KELVIN),
         RangeEnd::Key(key) => code(key),
     };
     range.map_or_else(String::new, |(low, high)| {

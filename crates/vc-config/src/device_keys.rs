@@ -32,6 +32,8 @@ pub enum KeyType {
     Choice(&'static [&'static str]),
     /// The name of a unit.
     Unit,
+    /// The name of a sensor curve in the catalogue (Goal 21, D204).
+    Curve,
     /// A list of these keys of the same device.
     Keys(&'static [&'static str]),
 }
@@ -299,6 +301,25 @@ const RF_MATCH: &[DeviceKey] = &[
     key("input_filter_ms", DURATION, Default(Ms(50))),
 ];
 
+const CRYO_PUMP: &[DeviceKey] = &[
+    key("compressor", DIGITAL_OUT, Required),
+    key("temperature", ANALOG_IN, Required),
+    key("curve", KeyType::Curve, Optional),
+    key("running_input", DIGITAL_IN, Optional),
+    key("cold_below_k", NUMBER, Required),
+    key("warm_above_k", NUMBER, Required),
+    key("cooldown_timeout_ms", DURATION, Required),
+    key("warm_ms", DURATION, Required),
+    // Longer than for an input that only bounces: a compressor's contactor
+    // has to close in it.
+    key("input_filter_ms", DURATION, Default(Ms(500))),
+    key(
+        "on_fault",
+        KeyType::Choice(&["hold", "off"]),
+        Default(Word("hold")),
+    ),
+];
+
 /// The keys of a `[[device]]` of `kind`, besides those every kind has:
 /// `name`, `system`, `type`, and `[[device.interlock]]`.
 pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
@@ -313,6 +334,7 @@ pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
         DeviceKind::TemperatureController => TEMPERATURE_CONTROLLER,
         DeviceKind::Contactor => CONTACTOR,
         DeviceKind::RfMatch => RF_MATCH,
+        DeviceKind::CryoPump => CRYO_PUMP,
     }
 }
 
@@ -327,6 +349,10 @@ pub enum RangeEnd {
     Zero,
     /// All of a capacitor's travel, 100 %.
     FullTravel,
+    /// The coldest temperature the device can read: its curve's, or 0 K.
+    Coldest,
+    /// The warmest: its curve's, or [`MAX_KELVIN`](crate::MAX_KELVIN).
+    Warmest,
     /// What this key of the device says.
     Key(&'static str),
 }
@@ -337,7 +363,7 @@ pub enum RangeEnd {
 /// [`ResolvedDevice::value_range`]: crate::ResolvedDevice::value_range
 pub fn value_range_keys(kind: DeviceKind, place: ValuePlace) -> Option<(RangeEnd, RangeEnd)> {
     use DeviceCommand as C;
-    use RangeEnd::{FullTravel, Key, Zero};
+    use RangeEnd::{Coldest, FullTravel, Key, Warmest, Zero};
     match (kind, place) {
         (DeviceKind::Mfc, ValuePlace::Command(C::SetFlow(_))) => Some((Zero, Key("full_scale"))),
         (DeviceKind::RfGenerator, ValuePlace::Command(C::SetPower(_))) => {
@@ -352,6 +378,7 @@ pub fn value_range_keys(kind: DeviceKind, place: ValuePlace) -> Option<(RangeEnd
         (DeviceKind::TemperatureController, ValuePlace::Command(C::SetTemperature(_))) => {
             Some((Key("min"), Key("max")))
         }
+        (DeviceKind::CryoPump, ValuePlace::Threshold) => Some((Coldest, Warmest)),
         // On a match with the two set positions.
         (DeviceKind::RfMatch, ValuePlace::Command(C::SetLoad(_) | C::SetTune(_))) => {
             Some((Zero, FullTravel))

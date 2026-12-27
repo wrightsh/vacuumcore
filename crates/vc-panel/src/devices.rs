@@ -2,7 +2,7 @@
 
 use vc_api::DeviceStatus;
 use vc_device::{
-    BusDuration, ContactorFault, ContactorState, GaugeState, PressureUnit, RfMatchFault,
+    BusDuration, ContactorFault, ContactorState, CryoFault, GaugeState, PressureUnit, RfMatchFault,
     TemperatureFault,
 };
 
@@ -70,6 +70,15 @@ fn match_fault(fault: RfMatchFault) -> &'static str {
         RfMatchFault::PositionLost => "off its set position",
         RfMatchFault::MatchFailed => "the match reports a failure",
         RfMatchFault::IoInvalid => "input not valid",
+    }
+}
+
+fn cryo_fault(fault: CryoFault) -> &'static str {
+    match fault {
+        CryoFault::CooldownTimeout => "did not get cold in time",
+        CryoFault::Warm => "too warm",
+        CryoFault::CompressorLost => "the compressor does not run",
+        CryoFault::IoInvalid => "no valid temperature",
     }
 }
 
@@ -166,6 +175,18 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
             match s.last_settle {
                 Some(d) => format!("settled in {} s", secs(d)),
                 None => "settled in —".to_owned(),
+            },
+        ),
+        DeviceStatus::CryoPump(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| cryo_fault(f).to_owned()),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.compressor,
+            match s.last_cooldown {
+                Some(d) => format!("cold in {} s", secs(d)),
+                None => "cold in —".to_owned(),
             },
         ),
         DeviceStatus::RfMatch(s) => (
@@ -318,6 +339,10 @@ pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -
             number(s.temperature),
             number(s.setpoint)
         ));
+    }
+    if let DeviceStatus::CryoPump(s) = status {
+        let kelvin = s.temperature.map_or("—".to_owned(), |t| format!("{t:.1}"));
+        return Some(format!("{kelvin} {unit}"));
     }
     if let DeviceStatus::RfMatch(s) = status {
         let number = |v: Option<f32>| v.map_or("—".to_owned(), |v| format!("{v:.1}"));

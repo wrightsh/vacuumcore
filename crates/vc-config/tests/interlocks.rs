@@ -29,11 +29,15 @@ param = { decimals = 1 }
 position = 16
 type = "EL2008"
 name = "do_k"
+[[slave]]
+position = 17
+type = "EL3064"
+name = "ai_c"
 "#;
 
 /// One device of every kind with commands, and a gauge, as
 /// `(full name, block)`.
-const DEVICES: [(&str, &str); 11] = [
+const DEVICES: [(&str, &str); 12] = [
     (
         "chamber.v_gate",
         r#"
@@ -205,6 +209,22 @@ system = "chamber"
 type = "contactor"
 output = "do_k.ch1"
 switch_ms = 100
+"#,
+    ),
+    (
+        "chamber.cryo",
+        r#"
+[[device]]
+name = "cryo"
+system = "chamber"
+type = "cryo_pump"
+compressor = "do_k.ch2"
+temperature = "ai_c.ch1.value"
+curve = "DT-500DRC-E1"
+cold_below_k = 20.0
+warm_above_k = 25.0
+cooldown_timeout_ms = 10800000
+warm_ms = 60000
 "#,
     ),
 ];
@@ -402,6 +422,17 @@ require = [{ device = "pins", state = "rest" }, { device = "tc", temperature_bel
             r#"commands = ["valve.open"]
 require = [{ device = "chamber.tc", state = "off" }, { device = "chamber.tc", state = "at_temperature" }]"#,
         ),
+        // A temperature in K here (D203), and each settled state.
+        (
+            "chamber.cryo",
+            r#"commands = ["cryo.start"]
+require = [{ device = "k", state = "off" }]"#,
+        ),
+        (
+            "gasbox.v_h2",
+            r#"commands = ["valve.close"]
+require = [{ device = "chamber.cryo", state = "off" }, { device = "chamber.cryo", state = "cold" }, { device = "chamber.cryo", temperature_above = 15.0, temperature_below = 320.0 }]"#,
+        ),
     ]);
     let commands = |name: &str| d.devices[index(&d, name)].interlocks[0].commands.clone();
     assert_eq!(
@@ -409,6 +440,7 @@ require = [{ device = "chamber.tc", state = "off" }, { device = "chamber.tc", st
         [DeviceCommand::Actuate, DeviceCommand::Return]
     );
     assert_eq!(commands("chamber.tmp"), [DeviceCommand::Start]);
+    assert_eq!(commands("chamber.cryo"), [DeviceCommand::Start]);
     assert_eq!(commands("chamber.rf"), [DeviceCommand::RfOn]);
     assert!(matches!(
         commands("gasbox.mfc_o2")[..],
@@ -505,6 +537,18 @@ fn bad_interlocks_say_what_is_wrong() {
             "commands = [\"turbo.stop\"]\nrequire = [{ device = \"v_gate\", state = \"closed\" }]"
                 .into(),
             "`turbo.stop` cannot be interlocked",
+        ),
+        (
+            "chamber.cryo",
+            "commands = [\"cryo.stop\"]\nrequire = [{ device = \"v_gate\", state = \"closed\" }]"
+                .into(),
+            "`cryo.stop` cannot be interlocked",
+        ),
+        (
+            "chamber.rf",
+            "commands = [\"rf.on\"]\nrequire = [{ device = \"cryo\", state = \"cooling\" }]"
+                .into(),
+            "cooling",
         ),
         (
             "chamber.rf",
@@ -834,6 +878,12 @@ fn every_trip_of_every_kind_loads() {
         (
             "chamber.tmp",
             "turbo.stop",
+            DeviceCommand::Stop,
+            DeviceCommand::Start,
+        ),
+        (
+            "chamber.cryo",
+            "cryo.stop",
             DeviceCommand::Stop,
             DeviceCommand::Start,
         ),

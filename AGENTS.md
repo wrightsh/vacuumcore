@@ -55,7 +55,11 @@ Read this before changing anything. Then read the current goal document in
   phase errors. The output is `hold`: off leaves the match to tune.
   Goal 20 is a simulated plasma, lit or dark (D197 to D200): only the
   simulator and the demo's recipes change, and nothing in control says
-  "lit".
+  "lit". Goal 21 is an evaporator's devices (D201 to D206): three kinds,
+  the cryo pump, the Geneva indexer, and the dome drive, a sensor's curve
+  as a catalogue file, and `tools/evaporator` on the simulator, with vacuum
+  and motion only. The e-beam supply, the deposition controller, the ion
+  gauge, and the substrate heater are a later goal.
   Whole-tool configuration (with the device and I/O editor),
   alarms, retention, and the service split are future goals with no
   number yet (D130, D151).

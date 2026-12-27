@@ -8,8 +8,8 @@ use serde::Deserialize;
 use crate::catalogue::RawScale;
 use crate::instruments::{RawBusInstrument, RawPort, resolve_instrument, resolve_port};
 use crate::{
-    Catalogue, Direction, Error, ParamType, RawType, ResolvedInstrument, ResolvedPort, Scale,
-    SignalKind, TerminalType,
+    Catalogue, Curve, Direction, Error, ParamType, RawType, ResolvedInstrument, ResolvedPort,
+    Scale, SignalKind, TerminalType,
 };
 
 /// A CoE object to write before the bus is activated.
@@ -407,6 +407,8 @@ pub struct ResolvedBus {
     pub signals: Vec<ResolvedSignal>,
     /// The slaves that carry a serial line, in bus order.
     pub ports: Vec<ResolvedPort>,
+    /// The catalogue's sensor curves, for a device to name.
+    pub curves: Vec<Curve>,
     /// What is allowed and looks like a mistake.
     pub warnings: Vec<String>,
     pub sim_links: Vec<SimLink>,
@@ -794,6 +796,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         slaves: Vec::new(),
         signals: Vec::new(),
         ports: Vec::new(),
+        curves: catalogue.curves().cloned().collect(),
         warnings: Vec::new(),
         sim_links: Vec::new(),
         sim_actuators: Vec::new(),

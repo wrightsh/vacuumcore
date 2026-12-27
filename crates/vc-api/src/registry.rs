@@ -169,6 +169,7 @@ impl CommandSpec {
             DeviceKind::TemperatureController => Some("temp"),
             DeviceKind::Contactor => Some("contactor"),
             DeviceKind::RfMatch => Some("match"),
+            DeviceKind::CryoPump => Some("cryo"),
         }
     }
 }
@@ -287,6 +288,9 @@ static SPECS: &[CommandSpec] = &[
     entry("turbo.start", "Start", D(K::TurboPump), None, L::Service),
     entry("turbo.stop", "Stop", D(K::TurboPump), None, L::Service),
     entry("turbo.reset", "Reset", D(K::TurboPump), None, L::Service),
+    entry("cryo.start", "Start", D(K::CryoPump), None, L::Service),
+    entry("cryo.stop", "Stop", D(K::CryoPump), None, L::Service),
+    entry("cryo.reset", "Reset", D(K::CryoPump), None, L::Service),
     entry(
         "rf.set_power",
         "Set power",
@@ -517,10 +521,19 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
             K::TemperatureController => Some("temp.reset"),
             K::Contactor => Some("contactor.reset"),
             K::RfMatch => Some("match.reset"),
+            K::CryoPump => Some("cryo.reset"),
         },
         C::SetFlow(_) => only(K::Mfc, "mfc.set_flow"),
-        C::Start => only(K::TurboPump, "turbo.start"),
-        C::Stop => only(K::TurboPump, "turbo.stop"),
+        C::Start => match kind {
+            K::TurboPump => Some("turbo.start"),
+            K::CryoPump => Some("cryo.start"),
+            _ => None,
+        },
+        C::Stop => match kind {
+            K::TurboPump => Some("turbo.stop"),
+            K::CryoPump => Some("cryo.stop"),
+            _ => None,
+        },
         C::SetPower(_) => only(K::RfGenerator, "rf.set_power"),
         C::SetPressure(_) => only(K::ThrottleValve, "apc.set_pressure"),
         C::SetTemperature(_) => only(K::TemperatureController, "temp.set"),

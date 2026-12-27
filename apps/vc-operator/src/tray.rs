@@ -361,5 +361,6 @@ pub(crate) fn kind_title(kind: DeviceKind) -> &'static str {
         DeviceKind::TemperatureController => "Temperature controller",
         DeviceKind::Contactor => "Contactor",
         DeviceKind::RfMatch => "RF match",
+        DeviceKind::CryoPump => "Cryo pump",
     }
 }

@@ -149,6 +149,7 @@ impl DeviceKind {
             DeviceKind::TemperatureController => {
                 &[Reading::Setpoint, Reading::Temperature, Reading::Power]
             }
+            DeviceKind::CryoPump => &[Reading::Temperature],
             DeviceKind::RfMatch => &[
                 Reading::LoadSetpoint,
                 Reading::TuneSetpoint,
@@ -184,6 +185,7 @@ impl DeviceStatus {
             (DeviceStatus::TemperatureController(s), Reading::Setpoint) => s.setpoint,
             (DeviceStatus::TemperatureController(s), Reading::Temperature) => s.temperature,
             (DeviceStatus::TemperatureController(s), Reading::Power) => s.power,
+            (DeviceStatus::CryoPump(s), Reading::Temperature) => s.temperature,
             (DeviceStatus::RfMatch(s), Reading::LoadSetpoint) => s.load_setpoint,
             (DeviceStatus::RfMatch(s), Reading::TuneSetpoint) => s.tune_setpoint,
             (DeviceStatus::RfMatch(s), Reading::LoadPosition) => s.load_position,
@@ -285,6 +287,8 @@ mod tests {
             names(DeviceKind::TemperatureController),
             ["setpoint", "temperature", "power"]
         );
+        // Goal 21 (D202).
+        assert_eq!(names(DeviceKind::CryoPump), ["temperature"]);
         // Goal 19 (D194).
         assert_eq!(
             names(DeviceKind::RfMatch),

@@ -13,6 +13,7 @@
 mod behaviors;
 mod bus;
 mod catalogue;
+mod curve;
 mod device_keys;
 mod devices;
 mod error;
@@ -42,11 +43,12 @@ pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, PortDef, RawType, SignalDef,
     SignalKind, SyncManager, TerminalType,
 };
+pub use curve::{CURVE_UNIT, Curve};
 pub use device_keys::{
     DeviceKey, KeyDefault, KeyNeed, KeyType, KeyWhen, RangeEnd, device_keys, value_range_keys,
 };
 pub use devices::{
-    DeviceSpec, RF_STATUS_INPUTS, ResolvedDevice, ResolvedDevices, ResolvedSystem,
+    DeviceSpec, MAX_KELVIN, RF_STATUS_INPUTS, ResolvedDevice, ResolvedDevices, ResolvedSystem,
     TEMPERATURE_UNIT, resolve_devices,
 };
 pub use error::Error;

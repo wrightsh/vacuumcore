@@ -8,13 +8,14 @@
 use std::collections::BTreeSet;
 
 use vc_api::{DeviceCommand, DeviceKind, DeviceStatus, registry};
-use vc_config::{DeviceSpec, KeyType, device_keys};
+use vc_config::{Curve, DeviceSpec, KeyType, device_keys};
 use vc_device::{
-    BusDuration, BusTime, Contactor, ContactorCommand, ContactorInputs, Gauge, GaugeInputs, Mfc,
-    MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs, RfMatch, RfMatchCommand,
-    RfMatchInputs, TemperatureCommand, TemperatureController, TemperatureInputs, ThrottleValve,
-    ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition,
-    TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
+    BusDuration, BusTime, Contactor, ContactorCommand, ContactorInputs, CryoCommand, CryoInputs,
+    CryoPump, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs,
+    RfMatch, RfMatchCommand, RfMatchInputs, TemperatureCommand, TemperatureController,
+    TemperatureInputs, ThrottleValve, ThrottleValveCommand, ThrottleValveInputs, Turbo,
+    TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve,
+    ValveCommand, ValveInputs,
 };
 
 use crate::markdown::{code, number};
@@ -143,6 +144,10 @@ enum Machine {
         positioned: bool,
     },
     Valve(Valve),
+    Cryo {
+        machine: CryoPump,
+        curve: Option<Curve>,
+    },
 }
 
 impl Machine {
@@ -154,6 +159,10 @@ impl Machine {
             DeviceSpec::Gauge { config, .. } => Ok(Machine::Gauge(Gauge::new(*config))),
             DeviceSpec::Mfc { config, .. } => Ok(Machine::Mfc(Mfc::new(*config))),
             DeviceSpec::Valve { config, .. } => Ok(Machine::Valve(Valve::new(*config))),
+            DeviceSpec::CryoPump { config, curve, .. } => Ok(Machine::Cryo {
+                machine: CryoPump::new(*config),
+                curve: curve.clone(),
+            }),
             DeviceSpec::TurboPump { config, .. } => Ok(Machine::Turbo(Turbo::new(*config))),
             DeviceSpec::RfGenerator {
                 config,
@@ -185,6 +194,7 @@ impl Machine {
         match self {
             Machine::Gauge(_) => Vec::new(),
             Machine::Mfc(_) => vec!["setpoint"],
+            Machine::Cryo { .. } => vec!["compressor"],
             Machine::TwoPosition(_)
             | Machine::Turbo(_)
             | Machine::Valve(_)
@@ -258,6 +268,32 @@ impl Machine {
                     bus_lost: inputs.bus_lost,
                 };
                 vec![number(m.step(now, inputs, command).output)]
+            }
+            Machine::Cryo { machine: m, curve } => {
+                let command = match action {
+                    Some(Action::AllOff) => {
+                        m.clear_output();
+                        Some(CryoCommand::Stop)
+                    }
+                    Some(Action::Command(DeviceCommand::Start)) => Some(CryoCommand::Start),
+                    Some(Action::Command(DeviceCommand::Stop)) => Some(CryoCommand::Stop),
+                    Some(Action::Command(DeviceCommand::Reset)) => Some(CryoCommand::Reset),
+                    Some(Action::Command(_)) | None => None,
+                };
+                let value = inputs.analog("temperature");
+                let inputs = CryoInputs {
+                    temperature: match curve {
+                        Some(curve) => curve.kelvin(value),
+                        None => Some(value),
+                    },
+                    // None for a pump with no such input, as in the task.
+                    running: inputs
+                        .wired("running_input")
+                        .then(|| inputs.digital("running_input")),
+                    valid: inputs.valid(),
+                    bus_lost: inputs.bus_lost,
+                };
+                vec![on_off(m.step(now, inputs, command).compressor)]
             }
             Machine::Turbo(m) => {
                 let command = match action {
@@ -467,6 +503,7 @@ impl Machine {
             Machine::Gauge(m) => DeviceStatus::Gauge(m.status()),
             Machine::Mfc(m) => DeviceStatus::Mfc(m.status(now)),
             Machine::Turbo(m) => DeviceStatus::TurboPump(m.status(now)),
+            Machine::Cryo { machine, .. } => DeviceStatus::CryoPump(machine.status(now)),
             Machine::Rf { machine, .. } => DeviceStatus::RfGenerator(machine.status(now)),
             Machine::ThrottleValve(m) => DeviceStatus::ThrottleValve(m.status(now)),
             Machine::Contactor(m) => DeviceStatus::Contactor(m.status(now)),

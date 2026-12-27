@@ -4,15 +4,15 @@
 use serde::Deserialize;
 use vc_api::DeviceKind;
 use vc_device::{
-    BusDuration, ContactorConfig, ContactorSensing, GaugeConfig, GaugeConversion, MfcConfig,
-    MfcOnFault, Normally, OnFault, PressureUnit, Regulation, RfConfig, RfMatchConfig,
-    RfMatchPositioning, RfMode, TemperatureConfig, TemperatureOnFault, ThrottleValveConfig,
-    TurboConfig, TurboOnFault, TwoPositionConfig, ValveConfig,
+    BusDuration, ContactorConfig, ContactorSensing, CryoConfig, CryoOnFault, GaugeConfig,
+    GaugeConversion, MfcConfig, MfcOnFault, Normally, OnFault, PressureUnit, Regulation, RfConfig,
+    RfMatchConfig, RfMatchPositioning, RfMode, TemperatureConfig, TemperatureOnFault,
+    ThrottleValveConfig, TurboConfig, TurboOnFault, TwoPositionConfig, ValveConfig,
 };
 
 use crate::device_keys::{KeyDefault, KeyNeed, KeyType, device_key};
 use crate::interlocks::{self, RawInterlock, ResolvedInterlock};
-use crate::{Direction, Error, ResolvedBus, SignalKind};
+use crate::{CURVE_UNIT, Curve, Direction, Error, ResolvedBus, SignalKind};
 
 /// What a device is, with its state machine configuration and the indices
 /// (into [`ResolvedBus::signals`]) of its signals. A missing input is
@@ -130,6 +130,27 @@ pub enum DeviceSpec {
         /// shown only.
         readings: [Option<usize>; 3],
     },
+    /// A cryo pump (Goal 21, D202), in K.
+    CryoPump {
+        config: CryoConfig,
+        /// Digital output.
+        compressor: usize,
+        /// Analog input: volts with `curve`, K through its scale without.
+        temperature: usize,
+        curve: Option<Curve>,
+        /// Digital input: on while the compressor runs.
+        running_input: Option<usize>,
+    },
+}
+
+/// The warmest temperature a cryo pump with no curve is asked about, in K:
+/// well above what one is ever baked at.
+pub const MAX_KELVIN: f32 = 400.0;
+
+/// The temperatures a cryo pump can read: its curve's, or 0 K to
+/// [`MAX_KELVIN`].
+fn kelvin_range(curve: Option<&Curve>) -> (f32, f32) {
+    curve.map_or((0.0, MAX_KELVIN), Curve::range)
 }
 
 /// The unit of every temperature.
@@ -197,6 +218,9 @@ impl ResolvedDevice {
                 },
                 P::Command(C::SetLoad(_) | C::SetTune(_)),
             ) => Some((0.0, 100.0)),
+            (DeviceSpec::CryoPump { curve, .. }, P::Threshold) => {
+                Some(kelvin_range(curve.as_ref()))
+            }
             _ => None,
         }
     }
@@ -210,6 +234,7 @@ impl ResolvedDevice {
             DeviceSpec::ThrottleValve { unit, .. } => Some(unit.name()),
             DeviceSpec::TemperatureController { .. } => Some(TEMPERATURE_UNIT),
             DeviceSpec::RfMatch { .. } => Some("%"),
+            DeviceSpec::CryoPump { .. } => Some(CURVE_UNIT),
             _ => None,
         }
     }
@@ -341,6 +366,16 @@ impl ResolvedDevice {
                 for (role, s) in MATCH_READINGS.iter().zip(readings) {
                     v.extend(s.map(|s| (*role, s)));
                 }
+            }
+            DeviceSpec::CryoPump {
+                compressor,
+                temperature,
+                running_input,
+                ..
+            } => {
+                v.push(("compressor", *compressor));
+                v.push(("temperature", *temperature));
+                v.extend(running_input.map(|s| ("running_input", s)));
             }
         }
         v
@@ -488,6 +523,14 @@ struct RawDevice {
     load_preset: Option<f32>,
     tune_preset: Option<f32>,
     move_timeout_ms: Option<u64>,
+    // cryo_pump
+    compressor: Option<String>,
+    curve: Option<String>,
+    running_input: Option<String>,
+    cold_below_k: Option<f32>,
+    warm_above_k: Option<f32>,
+    cooldown_timeout_ms: Option<u64>,
+    warm_ms: Option<u64>,
     // every type with commands
     #[serde(default)]
     interlock: Vec<RawInterlock>,
@@ -495,7 +538,7 @@ struct RawDevice {
 
 impl RawDevice {
     /// Every optional key, and whether the file gave it.
-    fn given(&self) -> [(&'static str, bool); 78] {
+    fn given(&self) -> [(&'static str, bool); 85] {
         [
             ("output", self.output.is_some()),
             ("on_fault", self.on_fault.is_some()),
@@ -578,6 +621,13 @@ impl RawDevice {
             ("load_preset", self.load_preset.is_some()),
             ("tune_preset", self.tune_preset.is_some()),
             ("move_timeout_ms", self.move_timeout_ms.is_some()),
+            ("compressor", self.compressor.is_some()),
+            ("curve", self.curve.is_some()),
+            ("running_input", self.running_input.is_some()),
+            ("cold_below_k", self.cold_below_k.is_some()),
+            ("warm_above_k", self.warm_above_k.is_some()),
+            ("cooldown_timeout_ms", self.cooldown_timeout_ms.is_some()),
+            ("warm_ms", self.warm_ms.is_some()),
         ]
     }
 
@@ -1835,6 +1885,123 @@ fn two_position_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, Stri
     })
 }
 
+/// A cryo pump (Goal 21, D202): its compressor out, its temperature in, in
+/// kelvin or as a sensor's volts, and optionally whether the compressor runs.
+fn cryo_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
+    d.only(cx)?;
+    let name = cx.required(
+        "compressor",
+        d.compressor.as_deref(),
+        "the output that runs the compressor",
+    )?;
+    let compressor = cx.signal("compressor", name)?;
+    let name = cx.required(
+        "temperature",
+        d.temperature.as_deref(),
+        "the temperature of the cold head, an analog input",
+    )?;
+    let temperature = cx.signal("temperature", name)?;
+    let running_input = match &d.running_input {
+        Some(name) => Some(cx.signal("running_input", name)?),
+        None => None,
+    };
+    let curve = match d.curve.as_deref() {
+        None => None,
+        Some(name) => match cx.bus.curves.iter().find(|c| c.name == name) {
+            Some(curve) => Some(curve.clone()),
+            None => {
+                let known: Vec<_> = cx.bus.curves.iter().map(|c| c.name.as_str()).collect();
+                let problem = format!(
+                    "there is no curve `{name}` in the catalogue; there are {}",
+                    known.join(", ")
+                );
+                return Err(cx.key("curve", problem));
+            }
+        },
+    };
+    let scale = cx.bus.signals[temperature].scale.as_ref();
+    match (&curve, scale.map_or("", |s| s.unit.as_str())) {
+        (Some(_), "V") | (None, "" | CURVE_UNIT) => {}
+        (Some(curve), unit) => {
+            let found = if unit.is_empty() { "not scaled" } else { unit };
+            let problem = format!("curve `{}` takes volts; this is {found}", curve.name);
+            return Err(cx.key("temperature", problem));
+        }
+        (None, unit) => {
+            let problem = format!(
+                "scaled in {unit}; this needs {CURVE_UNIT}, or V and the `curve` of its sensor"
+            );
+            return Err(cx.key("temperature", problem));
+        }
+    }
+
+    let (lo, hi) = kelvin_range(curve.as_ref());
+    let kelvin = |key: &str, v: Option<f32>, why: &str| {
+        let v = cx.required(key, v, why)?;
+        // Not true of a NaN either.
+        if (lo..=hi).contains(&v) {
+            Ok(v)
+        } else {
+            Err(cx.key(key, format!("{v} K is not within {lo} to {hi} K")))
+        }
+    };
+    let cold_below = kelvin(
+        "cold_below_k",
+        d.cold_below_k,
+        "at or below what temperature the pump is cold, in K",
+    )?;
+    let warm_above = kelvin(
+        "warm_above_k",
+        d.warm_above_k,
+        "above what temperature a cold pump is too warm, in K",
+    )?;
+    if warm_above <= cold_below {
+        let problem = format!("{warm_above} must be above `cold_below_k` ({cold_below})");
+        return Err(cx.key("warm_above_k", problem));
+    }
+    let ms = |key: &str, v: Option<u64>, why: &str| {
+        cx.required(key, v, why).and_then(|ms| cx.duration(key, ms))
+    };
+    let cooldown_timeout = ms(
+        "cooldown_timeout_ms",
+        d.cooldown_timeout_ms,
+        "how long the pump may take to get cold; hours, for a real one",
+    )?;
+    let warm = ms(
+        "warm_ms",
+        d.warm_ms,
+        "how long a cold pump may be above `warm_above_k`",
+    )?;
+    let input_filter = match d.input_filter_ms {
+        None => cx.ms_or_default("input_filter_ms", None)?,
+        Some(ms) => cx.duration("input_filter_ms", ms)?,
+    };
+    let on_fault = cx.choice(
+        "on_fault",
+        d.on_fault.as_deref(),
+        |w| match w {
+            "off" => Some(CryoOnFault::Off),
+            "hold" => Some(CryoOnFault::Hold),
+            _ => None,
+        },
+        "\"hold\" or \"off\"",
+    )?;
+    Ok(DeviceSpec::CryoPump {
+        config: CryoConfig {
+            cold_below,
+            warm_above,
+            cooldown_timeout,
+            warm,
+            input_filter,
+            on_fault,
+        },
+        compressor,
+        temperature,
+        curve,
+        running_input,
+    })
+}
+
 fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
     let mut out = ResolvedDevices::default();
     let mut claimed = Vec::new();
@@ -1918,7 +2085,7 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             return Err(format!(
                 "{at}, key `type`: `{}` is not \"valve\", \"two_position\", \"gauge\", \"mfc\", \
                  \"turbo_pump\", \"rf_generator\", \"throttle_valve\", \
-                 \"temperature_controller\", \"contactor\", or \"rf_match\"",
+                 \"temperature_controller\", \"contactor\", \"rf_match\", or \"cryo_pump\"",
                 d.ty
             ));
         };
@@ -1941,6 +2108,7 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             DeviceKind::TemperatureController => temperature_spec(&mut cx, &d)?,
             DeviceKind::Contactor => contactor_spec(&mut cx, &d)?,
             DeviceKind::RfMatch => rf_match_spec(&mut cx, &d)?,
+            DeviceKind::CryoPump => cryo_spec(&mut cx, &d)?,
         };
         // Join the system, creating it if the file declares none.
         let group = d.system.clone().unwrap_or_default();
@@ -3557,7 +3725,89 @@ deviation_ms = 30000
             ),
             (K::RfMatch, match_bus(), bare(crate::BENCH_MATCH_DEVICES)),
             (K::RfMatch, match_bus(), FREEZES.to_owned()),
+            (K::CryoPump, bus(), CRYO.to_owned()),
         ]
+    }
+
+    /// A cryo pump on the bench's volts, through a curve.
+    const CRYO: &str = r#"[[device]]
+name = "cryo_pump"
+type = "cryo_pump"
+compressor = "do.ch1"
+temperature = "ai.ch1.value"
+curve = "DT-500DRC-E1"
+running_input = "di.ch2"
+cold_below_k = 20.0
+warm_above_k = 25.0
+cooldown_timeout_ms = 10800000
+warm_ms = 60000
+on_fault = "hold"
+"#;
+
+    /// `CRYO` on an input in kelvin, which needs no curve.
+    fn cryo_in_kelvin() -> (ResolvedBus, String) {
+        let mut bus = bus();
+        let n = bus.signal("ai.ch1.value").unwrap();
+        bus.signals[n].scale.as_mut().unwrap().unit = "K".into();
+        (bus, without(CRYO, "curve"))
+    }
+
+    #[test]
+    fn a_cryo_pump_resolves_with_and_without_a_curve() {
+        let bus = bus();
+        let d = load(CRYO, &bus).unwrap();
+        let DeviceSpec::CryoPump {
+            config,
+            compressor,
+            temperature,
+            curve,
+            running_input,
+        } = &d.devices[0].spec
+        else {
+            panic!("{d:?}");
+        };
+        assert_eq!(bus.signals[*compressor].name, "do.ch1");
+        assert_eq!(bus.signals[*temperature].name, "ai.ch1.value");
+        assert_eq!(*running_input, bus.signal("di.ch2"));
+        assert_eq!(curve.as_ref().unwrap().kelvin(1.8390), Some(15.0));
+        assert_eq!((config.cold_below, config.warm_above), (20.0, 25.0));
+        // Three hours, in milliseconds.
+        assert_eq!(config.cooldown_timeout.as_secs_f32(), 10_800.0);
+        assert_eq!(config.input_filter, BusDuration::from_millis(500));
+        assert_eq!(config.on_fault, CryoOnFault::Hold);
+        assert_eq!(d.devices[0].unit(), Some("K"));
+        let threshold = vc_api::ValuePlace::Threshold;
+        assert_eq!(d.devices[0].value_range(threshold), Some((1.4, 330.0)));
+
+        let (kelvin, text) = cryo_in_kelvin();
+        let d = load(&text, &kelvin).unwrap();
+        assert_eq!(d.devices[0].value_range(threshold), Some((0.0, 400.0)));
+    }
+
+    #[test]
+    fn a_bad_cryo_pump_is_refused_by_key() {
+        let bus = bus();
+        for (key, value, want) in [
+            ("curve", "\"DT-470\"", "there is no curve `DT-470`"),
+            ("temperature", "\"di.ch3\"", "needs an analog signal"),
+            ("cold_below_k", "nan", "NaN K is not within 1.4 to 330 K"),
+            ("cold_below_k", "0.5", "0.5 K is not within"),
+            ("warm_above_k", "350.0", "350 K is not within"),
+            ("warm_above_k", "20.0", "must be above `cold_below_k`"),
+            ("cooldown_timeout_ms", "0", "too short"),
+            ("warm_ms", "0", "too short"),
+            ("on_fault", "\"stop\"", "is not \"hold\" or \"off\""),
+        ] {
+            let p = load(&with(CRYO, key, value), &bus).unwrap_err();
+            assert!(p.contains(&format!("key `{key}`")), "{p}");
+            assert!(p.contains(want), "{key} = {value}: {p}");
+        }
+        // Volts with no curve, and a curve with no volts.
+        let p = load(&without(CRYO, "curve"), &bus).unwrap_err();
+        assert!(p.contains("scaled in V; this needs K, or V and"), "{p}");
+        let (kelvin, _) = cryo_in_kelvin();
+        let p = load(CRYO, &kelvin).unwrap_err();
+        assert!(p.contains("takes volts; this is K"), "{p}");
     }
 
     fn line_of<'t>(text: &'t str, key: &str) -> Option<&'t str> {
@@ -3649,7 +3899,9 @@ deviation_ms = 30000
                     KeyType::Duration => "1000",
                     KeyType::Number => "1.0",
                     KeyType::Keys(_) => "[]",
-                    KeyType::Signal(..) | KeyType::Choice(_) | KeyType::Unit => "\"x\"",
+                    KeyType::Signal(..) | KeyType::Choice(_) | KeyType::Unit | KeyType::Curve => {
+                        "\"x\""
+                    }
                 };
                 let p = load(&with(&text, other.name, value), &bus).unwrap_err();
                 assert!(
@@ -3689,6 +3941,13 @@ deviation_ms = 30000
                         for other in device_keys(kind) {
                             if other.when == Some(KeyWhen::Given(name)) {
                                 less = without(&less, other.name);
+                            }
+                        }
+                        // A curve is for volts: without one the input is in K.
+                        let mut bus = bus.clone();
+                        if name == "curve" {
+                            for scale in bus.signals.iter_mut().filter_map(|s| s.scale.as_mut()) {
+                                scale.unit = "K".into();
                             }
                         }
                         load(&less, &bus).unwrap();
@@ -3805,6 +4064,8 @@ deviation_ms = 30000
             let end = |end: RangeEnd| match end {
                 RangeEnd::Zero => 0.0,
                 RangeEnd::FullTravel => 100.0,
+                RangeEnd::Coldest => 1.4,
+                RangeEnd::Warmest => 330.0,
                 RangeEnd::Key(key) => {
                     let line = line_of(&text, key).unwrap();
                     line.split('=').nth(1).unwrap().trim().parse().unwrap()

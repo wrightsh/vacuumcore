@@ -4,7 +4,7 @@
 use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use vc_api::{DeviceDescription, DeviceKind, DeviceStatus, InterlockStatus};
 use vc_device::{
-    ContactorState, GaugeState, MfcState, RfMatchState, RfState, TemperatureState,
+    ContactorState, CryoState, GaugeState, MfcState, RfMatchState, RfState, TemperatureState,
     TemperatureStatus, ThrottleValveState, ThrottleValveStatus, TurboState, TwoPositionState,
     ValveState,
 };
@@ -40,6 +40,13 @@ pub fn look(status: &DeviceStatus) -> Look {
         | DeviceStatus::TemperatureController(_)
         | DeviceStatus::Contactor(_)
         | DeviceStatus::RfMatch(_) => Look::Inactive,
+        // Until it has an icon of its own (Goal 21 step 21.4).
+        DeviceStatus::CryoPump(s) => match s.state {
+            CryoState::Off => Look::Inactive,
+            CryoState::Cooling => Look::Rising,
+            CryoState::Cold => Look::Active,
+            CryoState::Fault => Look::Fault,
+        },
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -71,7 +78,8 @@ pub fn position_assumed(info: &DeviceDescription) -> bool {
         | DeviceKind::RfGenerator
         | DeviceKind::ThrottleValve
         | DeviceKind::TemperatureController
-        | DeviceKind::RfMatch => false,
+        | DeviceKind::RfMatch
+        | DeviceKind::CryoPump => false,
     }
 }
 

@@ -198,6 +198,7 @@ nothing, so it is never interlocked.
 | Throttle valve (Goal 11, D124) | `apc.open`, `apc.close`, `apc.set_pressure` (any value: zero opens it) | `apc.reset` |
 | Temperature controller (Goal 17, D181) | `temp.set` (any value: zero is a temperature) | `temp.off`, `temp.reset` |
 | Contactor (Goal 17, D182) | `contactor.on` | `contactor.off`, `contactor.reset` |
+| Cryo pump (Goal 21, D202) | `cryo.start` | `cryo.stop`, `cryo.reset` |
 | RF match (Goal 19, D195) | none | all of them: none brings a power on or opens anything |
 | Gauge | (no commands) | |
 
@@ -213,6 +214,7 @@ The states a condition can name:
 | Throttle valve (Goal 11, D124) | `open`, `closed`, `controlling`; never `idle` (every output off, the valve left to itself) |
 | Temperature controller (Goal 17, D181) | `off` (told to stop, which is not cool), `at_temperature` |
 | Contactor (Goal 17, D182) | `off`, `on` |
+| Cryo pump (Goal 21, D202) | `off`, `cold`, and its temperature in K (D203) |
 | Gauge | none; use `below` / `above` |
 
 A temperature controller has a reading to compare as well:

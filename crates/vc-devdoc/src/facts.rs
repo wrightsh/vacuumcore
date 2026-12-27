@@ -197,6 +197,7 @@ fn refusals(kind: DeviceKind) -> Vec<RefusalTable> {
         | DeviceKind::TurboPump
         | DeviceKind::ThrottleValve
         | DeviceKind::TemperatureController
+        | DeviceKind::CryoPump
         | DeviceKind::Contactor => vec![table(None, &|_| {})],
     }
 }
@@ -213,13 +214,14 @@ fn source(kind: DeviceKind) -> &'static str {
         DeviceKind::TemperatureController => "crates/vc-device/src/temperature.rs",
         DeviceKind::Contactor => "crates/vc-device/src/contactor.rs",
         DeviceKind::RfMatch => "crates/vc-device/src/rf_match.rs",
+        DeviceKind::CryoPump => "crates/vc-device/src/cryo.rs",
     }
 }
 
 fn example(kind: DeviceKind) -> Option<(&'static str, String)> {
     let (file, text) = match kind {
         // No tool in the repository has one.
-        DeviceKind::TwoPosition => return None,
+        DeviceKind::TwoPosition | DeviceKind::CryoPump => return None,
         DeviceKind::Valve => ("tools/bench/devices.toml", vc_config::BENCH_DEVICES),
         DeviceKind::Gauge => (
             "tools/bench/gauge/devices.toml",
