@@ -120,6 +120,11 @@ fn point_fields(
     wanted
 }
 
+/// The size an icon is given first, in cells: a little over the one that every
+/// icon has. A wide one for a kind that takes any shape.
+const FIRST_SIZE: Cell = [2, 2];
+const FIRST_STRETCHED: Cell = [4, 2];
+
 /// A note, kept in the file and never drawn (D155): empty is none.
 fn note_field(
     ui: &mut Ui,
@@ -250,17 +255,57 @@ fn device_panel(
                 });
             ui.end_row();
             if rotate != place.rotate || value != place.value {
+                // A quarter turn takes its size with it.
+                let quarter = (rotate + 360 - place.rotate) % 180 != 0;
+                let turned = |[w, h]: Cell| if quarter { [h, w] } else { [w, h] };
                 set(
                     draft,
                     out,
                     LayoutPlace {
                         rotate,
                         value,
+                        size: place.size.map(turned),
                         ..place.clone()
                     },
                 );
             }
         });
+    section(ui, theme, "Size");
+    let kind = draft
+        .device(s, &place.name)
+        .map(|k| draft.devices().devices[k].kind());
+    let stretches = kind.is_some_and(crate::icons::stretches);
+    let mut own = place.size.is_some();
+    if ui.checkbox(&mut own, "Its own size").changed() {
+        let size = own.then_some(if stretches {
+            FIRST_STRETCHED
+        } else {
+            FIRST_SIZE
+        });
+        set(
+            draft,
+            out,
+            LayoutPlace {
+                size,
+                ..place.clone()
+            },
+        );
+    } else if let Some(size) = place.size {
+        let names = ["Width", "Height"];
+        if let Some(size) = point_fields(ui, theme, id.with("size"), names, size, out) {
+            set(
+                draft,
+                out,
+                LayoutPlace {
+                    size: Some(size),
+                    ..place.clone()
+                },
+            );
+        }
+        if !stretches {
+            ui.weak("It keeps its shape, as large as fits.");
+        }
+    }
     if let Some(note) = note_field(ui, theme, id.with("note"), place.note.as_deref()) {
         set(
             draft,

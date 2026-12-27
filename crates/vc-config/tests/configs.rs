@@ -370,7 +370,14 @@ fn every_tool_folder_loads() {
             std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("{name}: {f}: {e}"))
         };
         let bus = resolve(&def.bus, &read(&def.bus), &catalogue).expect("bus");
-        vc_config::resolve_devices(&def.devices, &read(&def.devices), &bus).expect("devices");
+        let devices =
+            vc_config::resolve_devices(&def.devices, &read(&def.devices), &bus).expect("devices");
+        if dir.join("layout.json").exists() {
+            let layout = vc_config::parse_layout(&read("layout.json")).expect("layout.json");
+            let (drawn, problems) = vc_config::check_layout(&layout, &devices);
+            assert!(problems.is_empty(), "{name}: {problems:?}");
+            assert!(drawn.warnings.is_empty(), "{name}: {:?}", drawn.warnings);
+        }
     }
     assert_eq!(found, 15, "rie, test-two-systems, and the bench's thirteen");
 }

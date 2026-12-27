@@ -699,6 +699,9 @@ As the add-device skill lists for every kind, three times. And:
   `docs/devices/rotation_drive.md`, with 17 scenarios and 11 assumptions. The
   speeds are stand-ins, 60 turns a minute at 10 V, until question 3 is
   answered.
+  *Added (2026-12-27), asked for by the user:* an icon may have a size of its
+  own in the layout, in cells (D211), so that the dome is as wide as its
+  chamber. `tools/bench/drive/layout.json` shows one.
 - [ ] **21.8 The tool folder:** bus, devices, interlocks, behaviors,
   layout, run screen, sheet.
   *Check:* the user runs `pump_down`, `regenerate`, `vent`, and `load` on

@@ -193,7 +193,15 @@ impl Manual {
         };
 
         let mut icon_hits = Vec::new();
-        for (n, place) in drawn.layout.devices.iter().enumerate() {
+        // The largest first, so that a wide one is under what stands on it,
+        // for the eye and for a click. Those with no size of their own stay
+        // in their order, last.
+        let mut order: Vec<_> = drawn.layout.devices.iter().enumerate().collect();
+        order.sort_by_key(|(_, p)| {
+            let area = p.size.map_or(0, |[w, h]| u32::from(w) * u32::from(h));
+            std::cmp::Reverse(area)
+        });
+        for (n, place) in order {
             let (Some(info), Some(status)) = (
                 description.devices.get(place.device),
                 snapshot.devices.get(place.device),
@@ -208,7 +216,18 @@ impl Manual {
                 DeviceStatus::Gauge(_) => theme.size.gauge_icon,
                 _ => theme.size.device_icon,
             } * scale;
-            let hit = Rect::from_center_size(center, Vec2::splat(size));
+            // An icon with a size of its own fills it, or keeps its shape in
+            // it, as its kind does (D211).
+            let own = place
+                .size
+                .map(|[w, h]| Vec2::new(f32::from(w), f32::from(h)) * grid.cell);
+            let stretched = own.filter(|_| icons::stretches(info.kind));
+            let (size, extent) = match (own, stretched) {
+                (_, Some(extent)) => (size, extent),
+                (Some(own), None) => (own.min_elem(), Vec2::splat(own.min_elem())),
+                (None, None) => (size, Vec2::splat(size)),
+            };
+            let hit = Rect::from_center_size(center, extent);
             let sense = match &self.edit {
                 None => Sense::click(),
                 Some(_) if editing => Sense::click_and_drag(),
@@ -267,10 +286,12 @@ impl Manual {
                     icons::paint_cryo(&painter, center, size, place.rotate, pump.state, theme);
                 }
                 DeviceStatus::RotationDrive(s) => {
-                    icons::paint_drive(&painter, center, size, place.rotate, s.state, theme);
+                    let half = icons::half_of(info.kind, size, stretched, place.rotate);
+                    icons::paint_drive(&painter, center, size, half, place.rotate, s.state, theme);
                 }
                 DeviceStatus::GenevaIndexer(s) => {
-                    icons::paint_geneva(&painter, center, size, place.rotate, s, theme);
+                    let half = icons::half_of(info.kind, size, stretched, place.rotate);
+                    icons::paint_geneva(&painter, center, half, place.rotate, s, theme);
                 }
                 _ => icons::paint(
                     &painter,
@@ -297,7 +318,7 @@ impl Manual {
             }
             // The name under the icon, unless the setting hides it; a
             // reading below goes under the name, or under the icon.
-            let under = center + Vec2::Y * (size / 2.0 + theme.space.xs * scale);
+            let under = center + Vec2::Y * (extent.y / 2.0 + theme.space.xs * scale);
             let below = if names {
                 let short = info.name.rsplit('.').next().unwrap_or(&info.name);
                 painter
@@ -324,12 +345,12 @@ impl Manual {
                     DeviceStatus::RfMatch(_) => value.replace(", ", "\n"),
                     _ => value,
                 };
-                let beside = size / 2.0 + theme.space.s * scale;
+                let beside = extent.x / 2.0 + theme.space.s * scale;
                 let (at, align) = match place.value {
                     ValueSide::Right => (center + Vec2::X * beside, Align2::LEFT_CENTER),
                     ValueSide::Left => (center - Vec2::X * beside, Align2::RIGHT_CENTER),
                     ValueSide::Above => (
-                        center - Vec2::Y * (size / 2.0 + theme.space.xs * scale),
+                        center - Vec2::Y * (extent.y / 2.0 + theme.space.xs * scale),
                         Align2::CENTER_BOTTOM,
                     ),
                     ValueSide::Below => (below, Align2::CENTER_TOP),

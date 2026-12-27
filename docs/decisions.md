@@ -3284,6 +3284,17 @@ since zero would otherwise turn it; a program start begins with `stop_ms`, as a
 turbo pump's does (D174). An interlock's `on_lost` may now undo several
 commands, and `drive.stop` undoes both Start and Park.
 
+**D211 (2026-12-27) — An icon may have a size of its own (Goal 21).** Asked for
+by the user, for a dome that is nearly as wide as its chamber. A device's place
+in `layout.json` takes `size`, `[width, height]` in cells as seen on the
+screen; without it an icon has the size every icon has, so no layout changes. A
+dome and a crucible fill it, whatever its shape; every other icon keeps its
+shape, as large as fits. What is wide is high once it is turned a quarter. The
+larger icons are drawn first, so that one does not cover, or take the clicks
+of, a smaller one that stands on it. Lines keep their width. The layout editor
+has the two numbers; dragging a corner is not there. AGENTS.md said that the
+layout file has no sizes: it has none in points, and may have them in cells.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

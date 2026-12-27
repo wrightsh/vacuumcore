@@ -115,6 +115,7 @@ pub fn convert(text: &str) -> Result<LayoutDef, String> {
                 at: d.at,
                 rotate: d.rotate,
                 value: d.value,
+                size: None,
             })
             .collect();
         let shapes = system
