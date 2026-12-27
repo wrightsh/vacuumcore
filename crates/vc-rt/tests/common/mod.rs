@@ -175,26 +175,18 @@ pub fn trip_sends_on_lost(
     assert_eq!(snap.interlocks[0].tripped, 0, "the next command ends it");
 }
 
-/// A cryo pump on the bench (Goal 21), its sensor's volts on `ai.ch1` and
-/// its compressor's contact on `di.ch6`, with short times.
-pub const CRYO: &str = r#"[[device]]
-name = "cryo"
-type = "cryo_pump"
-compressor = "do.ch4"
-temperature = "ai.ch1.value"
-curve = "DT-500DRC-E1"
-running_input = "di.ch6"
-cold_below_k = 20.0
-warm_above_k = 25.0
-cooldown_timeout_ms = 5000
-warm_ms = 500
-on_fault = "hold"
-
-# [[device.interlock]]
-# commands = ["cryo.start"]
-# require = [{ signal = "di.ch8", on = true }]
-# reason = "the bench input is on"
-"#;
+/// The bench's cryo pump (Goal 21) with short times.
+pub fn cryo() -> String {
+    let text = vc_config::BENCH_CRYO_DEVICES;
+    let times = [
+        ("cooldown_timeout_ms = 90000", "cooldown_timeout_ms = 5000"),
+        ("warm_ms = 3000", "warm_ms = 500"),
+    ];
+    times.iter().fold(text.to_owned(), |text, (long, short)| {
+        assert!(text.contains(long));
+        text.replace(long, short)
+    })
+}
 
 /// The bench with the sensor at 15 K instead of the loopback wire.
 pub fn cold_bench() -> String {

@@ -1150,7 +1150,7 @@ fn no_trip_switches_an_output_on() {
     let cases: [(&str, String, &str, &[C]); 8] = [
         (
             &cold_bench,
-            bench(common::CRYO, "cryo.stop"),
+            bench(&common::cryo(), "cryo.stop"),
             "di.ch8",
             &[C::Start],
         ),

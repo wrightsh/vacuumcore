@@ -221,7 +221,7 @@ fn source(kind: DeviceKind) -> &'static str {
 fn example(kind: DeviceKind) -> Option<(&'static str, String)> {
     let (file, text) = match kind {
         // No tool in the repository has one.
-        DeviceKind::TwoPosition | DeviceKind::CryoPump => return None,
+        DeviceKind::TwoPosition => return None,
         DeviceKind::Valve => ("tools/bench/devices.toml", vc_config::BENCH_DEVICES),
         DeviceKind::Gauge => (
             "tools/bench/gauge/devices.toml",
@@ -237,6 +237,10 @@ fn example(kind: DeviceKind) -> Option<(&'static str, String)> {
         DeviceKind::TemperatureController | DeviceKind::Contactor => (
             "tools/bench/heater/devices.toml",
             vc_config::BENCH_HEATER_DEVICES,
+        ),
+        DeviceKind::CryoPump => (
+            "tools/bench/cryo/devices.toml",
+            vc_config::BENCH_CRYO_DEVICES,
         ),
         DeviceKind::RfMatch => (
             "tools/bench/match/devices.toml",

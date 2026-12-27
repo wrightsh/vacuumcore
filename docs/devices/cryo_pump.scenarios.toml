@@ -1,0 +1,263 @@
+# What a cryo pump does, as named scenarios (Goal 16, D168). Each is run
+# through the real state machine of crates/vc-device/src/cryo.rs every
+# 10 ms, and its timeline is written into docs/devices/cryo_pump.md. Times
+# are bus time from 0, and far shorter than a real pump's, which takes hours
+# to get cold; the inputs are off, 0, and valid until a step changes them.
+# The temperature is in kelvin but where a scenario has a curve, and 0 K is
+# no temperature, so nearly every scenario begins with a warm pump.
+
+[device]
+running_input = true
+cold_below_k = 20.0
+warm_above_k = 25.0
+cooldown_timeout_ms = 10000
+warm_ms = 1000
+input_filter_ms = 500
+
+[[scenario]]
+name = "cool_and_stop"
+title = "The pump is started, gets cold in time, and is stopped; what the temperature does after that is not judged"
+steps = [
+  { at_ms = 0, input = { temperature = 290.0 } },
+  { at_ms = 1000, command = "cryo.start" },
+  { at_ms = 1200, input = { running_input = true } },
+  { at_ms = 4000, input = { temperature = 60.0 } },
+  { at_ms = 6000, input = { temperature = 15.0 } },
+  { at_ms = 8000, command = "cryo.stop" },
+  { at_ms = 8100, input = { running_input = false } },
+  { at_ms = 9000, input = { temperature = 100.0 } },
+  { until_ms = 9500 },
+]
+
+[[scenario]]
+name = "no_running_input"
+title = "A pump with no running input works the same, and a compressor that is not running shows only in the temperature"
+device = { running_input = false }
+steps = [
+  { at_ms = 0, input = { temperature = 290.0 } },
+  { at_ms = 100, command = "cryo.start" },
+  { at_ms = 3000, input = { temperature = 15.0 } },
+  { at_ms = 5000, input = { temperature = 30.0 } },
+  { until_ms = 6500 },
+]
+
+[[scenario]]
+name = "curve"
+title = "With a curve the input is the sensor's volts: 0.4045 V is 290 K and 1.839 V is 15 K; 0 V, from a wire that is off, is no temperature"
+device = { curve = "DT-500DRC-E1" }
+steps = [
+  { at_ms = 0, input = { temperature = 0.4045 } },
+  { at_ms = 100, command = "cryo.start" },
+  { at_ms = 200, input = { running_input = true } },
+  { at_ms = 3000, input = { temperature = 1.839 } },
+  { at_ms = 5000, input = { temperature = 0.0 } },
+  { until_ms = 5500 },
+]
+
+[[scenario]]
+name = "cooldown_timeout"
+title = "The pump does not get cold in time; its compressor runs on, and Reset gives it the whole time again"
+steps = [
+  { at_ms = 0, input = { temperature = 290.0 } },
+  { at_ms = 0, command = "cryo.start" },
+  { at_ms = 100, input = { running_input = true } },
+  { at_ms = 5000, input = { temperature = 40.0 } },
+  { at_ms = 7000, command = "cryo.start" },
+  { at_ms = 12000, command = "cryo.reset" },
+  { at_ms = 20000, input = { temperature = 18.0 } },
+  { until_ms = 20500 },
+]
+
+[[scenario]]
+name = "warm"
+title = "A cold pump is too warm for `warm_ms`; Reset leaves its compressor running, and it is cooling until it is cold again"
+steps = [
+  { at_ms = 0, input = { temperature = 15.0, running_input = true } },
+  { at_ms = 0, command = "cryo.start" },
+  { at_ms = 2000, input = { temperature = 30.0 } },
+  { at_ms = 4000, input = { temperature = 22.0 } },
+  { at_ms = 5000, command = "cryo.reset" },
+  { at_ms = 6000, input = { temperature = 19.0 } },
+  { until_ms = 6500 },
+]
+
+[[scenario]]
+name = "short_warming"
+title = "A cold pump is too warm for less than `warm_ms`, twice, and then stays between the two limits: it counts as cold throughout"
+steps = [
+  { at_ms = 0, input = { temperature = 15.0, running_input = true } },
+  { at_ms = 0, command = "cryo.start" },
+  { at_ms = 2000, input = { temperature = 30.0 } },
+  { at_ms = 2900, input = { temperature = 25.0 } },
+  { at_ms = 3000, input = { temperature = 30.0 } },
+  { at_ms = 3900, input = { temperature = 24.0 } },
+  { until_ms = 8000 },
+]
+
+[[scenario]]
+name = "compressor_lost"
+title = "The compressor stops by itself while the pump is cold: a fault after the filter, long before the pump is warm"
+steps = [
+  { at_ms = 0, input = { temperature = 15.0, running_input = true } },
+  { at_ms = 0, command = "cryo.start" },
+  { at_ms = 2000, input = { running_input = false } },
+  { at_ms = 2400, input = { running_input = true } },
+  { at_ms = 3000, input = { running_input = false } },
+  { until_ms = 4000 },
+]
+
+[[scenario]]
+name = "compressor_never_runs"
+title = "The compressor does not start, and the pump is still cold from before: it counts as cold until the filter is over"
+steps = [
+  { at_ms = 0, input = { temperature = 15.0 } },
+  { at_ms = 1000, command = "cryo.start" },
+  { until_ms = 2000 },
+]
+
+[[scenario]]
+name = "invalid_input"
+title = "An invalid input is nothing while the pump is off, and a fault at once while it runs"
+steps = [
+  { at_ms = 0, input = { temperature = 290.0, valid = false } },
+  { at_ms = 500, input = { valid = true } },
+  { at_ms = 1000, command = "cryo.start" },
+  { at_ms = 1100, input = { running_input = true } },
+  { at_ms = 3000, input = { valid = false } },
+  { at_ms = 3500, input = { valid = true } },
+  { until_ms = 4000 },
+]
+
+[[scenario]]
+name = "wire_off_in_kelvin"
+title = "An input in kelvin whose wire comes off reads 0 K, which is no temperature: a fault, not a cold pump"
+steps = [
+  { at_ms = 0, input = { temperature = 290.0, running_input = true } },
+  { at_ms = 0, command = "cryo.start" },
+  { at_ms = 2000, input = { temperature = 0.0 } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "started_with_an_invalid_input"
+title = "A Start while there is no valid temperature faults in the same cycle, and the compressor is never switched on"
+steps = [
+  { at_ms = 0, input = { temperature = 290.0, valid = false } },
+  { at_ms = 1000, command = "cryo.start" },
+  { at_ms = 2000, input = { valid = true } },
+  { at_ms = 2500, command = "cryo.reset" },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "reset_with_an_invalid_input"
+title = "Reset while there is still no valid temperature faults again in the same cycle, and the compressor runs on"
+steps = [
+  { at_ms = 0, input = { temperature = 15.0, running_input = true } },
+  { at_ms = 0, command = "cryo.start" },
+  { at_ms = 1000, input = { valid = false } },
+  { at_ms = 2000, command = "cryo.reset" },
+  { at_ms = 3000, input = { valid = true } },
+  { at_ms = 3500, command = "cryo.reset" },
+  { until_ms = 4000 },
+]
+
+[[scenario]]
+name = "bus_lost"
+title = "The bus is lost with the pump cold and comes back; the compressor stays off until Reset and a new Start"
+steps = [
+  { at_ms = 0, input = { temperature = 15.0, running_input = true } },
+  { at_ms = 0, command = "cryo.start" },
+  { at_ms = 2000, input = { bus_lost = true } },
+  { at_ms = 2500, input = { bus_lost = false, running_input = false } },
+  { at_ms = 3500, command = "cryo.reset" },
+  { at_ms = 4500, command = "cryo.start" },
+  { at_ms = 4600, input = { running_input = true } },
+  { until_ms = 5500 },
+]
+
+[[scenario]]
+name = "bus_lost_while_off"
+title = "The bus is lost while the pump is off, and nothing happens"
+steps = [
+  { at_ms = 0, input = { temperature = 290.0 } },
+  { at_ms = 1000, input = { bus_lost = true } },
+  { at_ms = 2000, input = { bus_lost = false } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "held_fault_then_bus_lost"
+title = "A fault leaves the compressor running; losing the bus switches it off, and it stays off when the bus is back"
+steps = [
+  { at_ms = 0, input = { temperature = 15.0, running_input = true } },
+  { at_ms = 0, command = "cryo.start" },
+  { at_ms = 1000, input = { temperature = 30.0 } },
+  { at_ms = 4000, input = { bus_lost = true } },
+  { at_ms = 5000, input = { bus_lost = false } },
+  { until_ms = 5500 },
+]
+
+[[scenario]]
+name = "all_off"
+title = "All off stops the compressor of a cold pump, which then warms"
+steps = [
+  { at_ms = 0, input = { temperature = 15.0, running_input = true } },
+  { at_ms = 0, command = "cryo.start" },
+  { at_ms = 2000, command = "all_off" },
+  { at_ms = 2100, input = { running_input = false } },
+  { at_ms = 3000, input = { temperature = 30.0 } },
+  { until_ms = 4500 },
+]
+
+[[scenario]]
+name = "all_off_in_a_held_fault"
+title = "All off in a held fault stops the compressor; the fault stays, and Reset then leads to off"
+steps = [
+  { at_ms = 0, input = { temperature = 15.0, running_input = true } },
+  { at_ms = 0, command = "cryo.start" },
+  { at_ms = 1000, input = { temperature = 30.0 } },
+  { at_ms = 3000, command = "all_off" },
+  { at_ms = 4000, command = "cryo.reset" },
+  { until_ms = 4500 },
+]
+
+[[scenario]]
+name = "stop_after_a_held_fault"
+title = "Stop is refused in a fault, with the compressor running on; after Reset it is taken"
+steps = [
+  { at_ms = 0, input = { temperature = 15.0, running_input = true } },
+  { at_ms = 0, command = "cryo.start" },
+  { at_ms = 1000, input = { temperature = 30.0 } },
+  { at_ms = 3000, command = "cryo.stop" },
+  { at_ms = 4000, command = "cryo.reset" },
+  { at_ms = 5000, command = "cryo.stop" },
+  { until_ms = 5500 },
+]
+
+[[scenario]]
+name = "off_in_a_fault"
+title = "With `on_fault = \"off\"` a pump that is too warm loses its compressor as well, and Reset leads to off"
+device = { on_fault = "off" }
+steps = [
+  { at_ms = 0, input = { temperature = 15.0, running_input = true } },
+  { at_ms = 0, command = "cryo.start" },
+  { at_ms = 1000, input = { temperature = 30.0 } },
+  { at_ms = 2100, input = { running_input = false } },
+  { at_ms = 3000, command = "cryo.reset" },
+  { until_ms = 3500 },
+]
+
+[[scenario]]
+name = "refused"
+title = "What is refused changes nothing, and neither does a Start or Stop that asks for what is so already"
+steps = [
+  { at_ms = 0, input = { temperature = 290.0, running_input = true } },
+  { at_ms = 0, command = "cryo.reset" },
+  { at_ms = 100, command = "cryo.stop" },
+  { at_ms = 200, command = "cryo.start" },
+  { at_ms = 1000, command = "cryo.start" },
+  { at_ms = 2000, input = { temperature = 15.0 } },
+  { at_ms = 3000, command = "cryo.start" },
+  { until_ms = 3500 },
+]

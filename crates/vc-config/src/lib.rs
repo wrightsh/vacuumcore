@@ -48,8 +48,8 @@ pub use device_keys::{
     DeviceKey, KeyDefault, KeyNeed, KeyType, KeyWhen, RangeEnd, device_keys, value_range_keys,
 };
 pub use devices::{
-    DeviceSpec, MAX_KELVIN, RF_STATUS_INPUTS, ResolvedDevice, ResolvedDevices, ResolvedSystem,
-    TEMPERATURE_UNIT, resolve_devices,
+    DeviceSpec, MAX_KELVIN, MIN_KELVIN, RF_STATUS_INPUTS, ResolvedDevice, ResolvedDevices,
+    ResolvedSystem, TEMPERATURE_UNIT, resolve_devices,
 };
 pub use error::Error;
 pub use instruments::{
@@ -112,6 +112,12 @@ pub const BENCH_APC_DEVICES: &str = include_str!("../../../tools/bench/apc/devic
 pub const BENCH_MATCH_CONFIG: &str = include_str!("../../../tools/bench/match/bus.toml");
 /// An RF match on [`BENCH_MATCH_CONFIG`].
 pub const BENCH_MATCH_DEVICES: &str = include_str!("../../../tools/bench/match/devices.toml");
+
+/// The bench for the cryo pump check (Goal 21), its wires playing the pump;
+/// on the simulator, a chamber on one.
+pub const BENCH_CRYO_CONFIG: &str = include_str!("../../../tools/bench/cryo/bus.toml");
+/// A cryo pump on [`BENCH_CRYO_CONFIG`].
+pub const BENCH_CRYO_DEVICES: &str = include_str!("../../../tools/bench/cryo/devices.toml");
 
 /// The bench with an Omron E5CC on the EL6021 (Goal 17).
 pub const BENCH_HEATER_CONFIG: &str = include_str!("../../../tools/bench/heater/bus.toml");

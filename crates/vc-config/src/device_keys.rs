@@ -349,7 +349,8 @@ pub enum RangeEnd {
     Zero,
     /// All of a capacitor's travel, 100 %.
     FullTravel,
-    /// The coldest temperature the device can read: its curve's, or 0 K.
+    /// The coldest temperature the device can read: its curve's, or
+    /// [`MIN_KELVIN`](crate::MIN_KELVIN).
     Coldest,
     /// The warmest: its curve's, or [`MAX_KELVIN`](crate::MAX_KELVIN).
     Warmest,

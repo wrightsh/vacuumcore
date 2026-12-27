@@ -1,0 +1,244 @@
+# What the cryo pump is for, what its words mean, and what it takes to be
+# true (Goal 21). `cargo xtask device-docs` builds docs/devices/cryo_pump.md
+# from this file, the code, and cryo_pump.scenarios.toml.
+#
+# An assumption's id is kept for good: the id of one that is removed is
+# not used again. The two `approved` keys are written by `cargo xtask
+# device-docs --approve cryo_pump`, which the user runs, and never by hand.
+
+format = 1
+approved = "2026-12-27"
+approved_digest = "bc2ab6bc3a75cb75c7060f4d9df330c32343e7a95fa368fc1a1afa97e689a293"
+
+summary = "A cryo pump: one digital output runs its helium compressor, and one analog input reads the temperature of its cold head, in kelvin or as the volts of a sensor whose curve is in the catalogue. A digital input may say that the compressor runs. VacuumCore starts the compressor, waits hours for the pump to get cold, and faults when it does not get cold or does not stay so. Regenerating it is a behavior's work."
+models = [
+  "A cryo pump with a helium compressor that runs for as long as a contactor or a start contact is closed, and a silicon diode whose monitor gives out the sensor's voltage.",
+  "The same with a monitor whose analog output is scaled in kelvin.",
+]
+
+[state.off]
+text = "The compressor is told to stop. The temperature is shown and not judged: a pump that has just been stopped is still cold, and one at rest may be at room temperature or on its way there. The program starts here."
+
+[state.cooling]
+text = "The compressor is told to run and the pump has not been at or below `cold_below_k` since Start or Reset. It leaves when it is, on Stop, on All off, or on a fault. A pump that is still cold leaves it in the cycle it is started."
+
+[state.cold]
+text = "The compressor is told to run and the pump got to `cold_below_k`. It may since have warmed up to `warm_above_k` for good, or above it for less than `warm_ms`, while this state still holds, also for an interlock that requires it. It leaves on Stop, All off, or a fault."
+
+[state.fault]
+text = "The pump did not get cold, did not stay so, its compressor does not run, or its temperature cannot be believed. The compressor is as `on_fault` says. Only Reset is taken; All off, or an interlock with `on_lost` that is lost, stops the compressor and leaves the fault. A held pump that gets cold again stays in the fault until Reset."
+
+[fault.cooldown_timeout]
+text = "The pump did not get to `cold_below_k` within `cooldown_timeout_ms` of Start or Reset: a poor insulating vacuum, a heat load, a compressor that is off or low on helium, a worn cold head, or too short a time."
+
+[fault.warm]
+text = "A cold pump was above `warm_above_k` for `warm_ms` without a break: too much gas, a pump that is full, heat from the chamber, or a compressor that failed."
+
+[fault.compressor_lost]
+text = "The running input was off for `input_filter_ms` while the compressor was told to run: it never started, it stopped by itself, or its contact or wire failed. Only a pump with a `running_input` has it."
+
+[fault.io_invalid]
+text = "There was no believable temperature while the compressor was told to run: a terminal flagged an input, the volts are off the sensor's curve, or the reading is below 1 K. Or the bus was lost. It faults at once, with no filter."
+
+[key.compressor]
+text = "The digital output that runs the compressor: on for as long as it is to run, off to stop it. It is a level, not a pulse."
+
+[key.temperature]
+text = "The analog input that reads the cold head: scaled in V with a `curve`, in K without one. An input with no unit is taken to be in K."
+
+[key.curve]
+text = "The name of the sensor's curve in the catalogue, which turns its volts into kelvin along straight lines between the points. Volts off either end of the table are no temperature."
+
+[key.running_input]
+text = "The input that is on while the compressor runs, from its contactor or its own status contact. Without it a compressor that stops shows only when the pump warms. No key inverts it."
+
+[key.cold_below_k]
+text = "At or below this the pump is cold. It is what ends the cooling, and what a pump must get back to after Reset."
+
+[key.warm_above_k]
+text = "Above this a cold pump is too warm. It must be higher than `cold_below_k`, so that a pump at the edge does not go in and out of `cold`."
+
+[key.cooldown_timeout_ms]
+text = "How long the pump may take to get cold, in milliseconds: three hours are 10800000. It is counted from Start, and again from Reset; a second Start does not start it again. At least two cycles, and nothing says that a time is too short for a real pump."
+
+[key.warm_ms]
+text = "How long a cold pump may be above `warm_above_k`. Coming back to it or below starts the time again. At least two cycles."
+
+[key.input_filter_ms]
+text = "How long the running input may be off while the compressor is told to run, also right after Start: longer than its contactor takes to close and its contact to come on. It does not delay an invalid input. At least two cycles."
+
+[key.on_fault]
+text = "What a fault does to the compressor: `hold` leaves it as it was before that cycle, so that one that was running goes on, and `off` stops it, and the pump warms. A lost bus stops it either way. With either, the pump is no longer `cold`."
+
+[command."cryo.start"]
+text = "Runs the compressor and waits for the pump to get cold. If there is no believable temperature it faults in the same cycle and the compressor stays off. While the compressor is running it is taken and changes nothing."
+
+[command."cryo.stop"]
+text = "Stops the compressor, and the pump warms: getting it cold again takes hours. While the pump is off it is taken and changes nothing. It is refused in a fault, also when `hold` left the compressor on: Reset first, or All off."
+
+[command."cryo.reset"]
+text = "Clears a fault. It does not stop a compressor that runs: the pump is then `cooling`, with the whole `cooldown_timeout_ms` again, and `cold` at once if it is. One that is off stays off."
+
+[reading.temperature]
+text = "The temperature of the cold head in kelvin, in every state. There is none while the bus is lost, a terminal flags an input, the volts are off the curve, or the reading is below 1 K."
+
+[[assumption]]
+id = "CRYO-A1"
+about = "hardware"
+text = "The compressor runs for as long as the output is on and stops when it is off. One that is started by a pulse, or that can be run from its own panel as well, may go on running while the device says `off`."
+source = ["D202"]
+not_checked = "The running input is looked at only while the compressor is told to run. One that stays on after Stop is shown and is no fault."
+
+[[assumption]]
+id = "CRYO-A2"
+about = "hardware"
+text = "The compressor may be started again right after it was stopped, and as often as it is told to."
+source = ["D202"]
+not_checked = "It is not known whether a compressor such as the Helix 9600 needs a least time off. The device takes Start in every state but `fault`, and has no such time."
+
+[[assumption]]
+id = "CRYO-A3"
+about = "process"
+text = "Cold means that it pumps. A pump that is full, or whose reading is stuck at a cold value, still says `cold`, and an interlock that requires `cold` keeps its valve open."
+source = ["D207"]
+not_checked = "The device has the temperature and nothing else. Only the chamber's pressure shows it."
+
+[[assumption]]
+id = "CRYO-A4"
+about = "hardware"
+text = "One temperature stands for the whole pump. The first stage and its radiation shield may be too warm while the cold head is cold."
+source = ["D202"]
+not_checked = "There is one temperature input."
+
+[[assumption]]
+id = "CRYO-A5"
+about = "wiring"
+text = "`curve` is the curve of the sensor, and what the input reads is the sensor's own voltage. With the wrong curve the temperature is wrong and looks good."
+source = ["D204"]
+not_checked = "The volts are not compared with anything. The Lake Shore DRC-80 was made with either of two curves, D and E1, and which one a monitor has is on its PROM U13."
+
+[[assumption]]
+id = "CRYO-A6"
+about = "wiring"
+text = "A sensor or a wire that fails reads as no temperature: 0 V is off the curve, and an input in kelvin then reads below 1 K. It is a fault at once, not a cold pump. One that fails to a value in between is believed."
+source = ["D204", "D208"]
+checked_by = [
+  "scenario: curve",
+  "scenario: wire_off_in_kelvin",
+  "test: crates/vc-device/src/cryo.rs::a_reading_near_0_k_is_no_temperature",
+  "test: crates/vc-rt/tests/cryo.rs::a_dead_sensor_and_a_stopped_compressor_are_faults",
+]
+
+[[assumption]]
+id = "CRYO-A7"
+about = "process"
+text = "`cooldown_timeout_ms` is longer than the slowest cool-down. One that is too short faults a good pump every time; with `hold` its compressor runs on, and with `off` the pump never gets cold."
+source = ["D202", "D208"]
+not_checked = "It is not compared with anything: a device file with 5 s is taken, as the bench needs one."
+
+[[assumption]]
+id = "CRYO-A8"
+about = "process"
+text = "Until `warm_ms` and `input_filter_ms` are over, a pump that is too warm or whose compressor is off may still count as `cold`. A pump that is still cold from before counts as cold in the cycle it is started, before anything shows that its compressor runs."
+source = ["D202"]
+checked_by = [
+  "scenario: short_warming",
+  "scenario: compressor_never_runs",
+  "test: crates/vc-device/src/cryo.rs::a_pump_still_cold_is_cold_at_once",
+  "test: crates/vc-device/src/cryo.rs::the_running_input_must_follow_the_compressor",
+]
+
+[[assumption]]
+id = "CRYO-A9"
+about = "process"
+text = "A Reset never warms the pump: it leaves a running compressor running, unlike every other kind's. Each Reset gives the pump the whole cool-down time again, so one that is reset again and again never gets cold and is never given up."
+source = ["D202"]
+checked_by = [
+  "scenario: warm",
+  "scenario: cooldown_timeout",
+  "test: crates/vc-device/src/cryo.rs::reset_leaves_a_running_compressor_running",
+  "test: crates/vc-rt/tests/cryo.rs::a_cold_pump_that_warms_faults_and_reset_cools_it_again",
+]
+
+[[assumption]]
+id = "CRYO-A10"
+about = "process"
+text = "Stopping the compressor is right on All off, whenever the bus is lost, and when the program ends, also for a tool that chose `hold` and a pump held in a fault, though the pump then warms and is lost for hours. It stays off until it is started again, after a fault only once it is Reset."
+source = ["D24", "D68", "D70", "D202"]
+checked_by = [
+  "scenario: all_off",
+  "scenario: all_off_in_a_held_fault",
+  "scenario: bus_lost",
+  "scenario: held_fault_then_bus_lost",
+  "test: crates/vc-device/src/cryo.rs::a_lost_bus_stops_the_compressor_whatever_on_fault_says",
+  "test: crates/vc-rt/tests/cryo.rs::all_off_a_lost_bus_and_the_end_stop_the_compressor",
+]
+
+[[assumption]]
+id = "CRYO-A11"
+about = "process"
+text = "Off is not warm. A pump that was stopped gives off its gas as it warms, for hours, and the state does not say when it is done. What needs a warm pump, such as roughing it, must ask for `temperature_above`."
+source = ["D202", "D203"]
+checked_by = [
+  "scenario: cool_and_stop",
+  "test: crates/vc-device/src/cryo.rs::starts_off_and_does_not_judge_the_temperature",
+]
+
+[[assumption]]
+id = "CRYO-A12"
+about = "hardware"
+text = "The pump has a relief valve of its own. As it warms, the gas it holds comes back, and with its valves shut the pressure in it goes far above atmosphere."
+source = ["D202"]
+not_checked = "The device has no pressure of the pump, and stops the compressor on All off whatever the valves are doing."
+
+[[assumption]]
+id = "CRYO-A13"
+about = "wiring"
+text = "The output's terminal switches off by itself when process data stops, so a crash of the program stops the compressor."
+source = [
+  "D24",
+  "bench: docs/target-setup.md, Fault and shutdown checks (step 1.8) and Fault checks with the analog and relay outputs (Goal 2 step 2.7)",
+]
+not_checked = "It is the terminal's own watchdog, which the device file does not look at. The bench showed it for an EL2008 and an EL2624."
+
+[[does_not]]
+text = "It does not regenerate the pump: no purge, no heater, no roughing, and no count of the gas it has taken. That is for behaviors, with the valves and heaters as devices of their own."
+
+[[does_not]]
+text = "It does not switch the high-vacuum valve. Closing it when the pump is no longer cold is an interlock's work."
+
+[[does_not]]
+text = "It does not know that a pump is full, or that a reading is frozen."
+
+[[does_not]]
+text = "It does not read the helium pressure, the compressor's own faults, its water, or a second temperature."
+
+[[does_not]]
+text = "It does not drive a compressor that needs a pulse, or one contact to start and another to stop, and does not invert the running input."
+
+[[does_not]]
+text = "It does not start the compressor again after a fault that stopped it, All off, or a lost bus, however cold the pump still is."
+
+[[does_not]]
+text = "It does not count the hours since the last regeneration, or warn of a pump that takes longer and longer to get cold."
+
+[[builder]]
+text = "Read the volts at the monitor's output beside the monitor's own display, at room temperature and cold, and compare the kelvin on the screen with it. That is what tells the curves apart."
+
+[[builder]]
+text = "Interlock the high-vacuum valve's `valve.open` on the pump being `cold`, with `on_lost = \"valve.close\"`: a fault, Stop, and All off then shut it."
+
+[[builder]]
+text = "Wire `running_input`. A compressor that stops is then a fault within a second, not when the pump has warmed past `warm_above_k`."
+
+[[builder]]
+text = "Time a cool-down from room temperature and set `cooldown_timeout_ms` with room over the slowest. Take `warm_above_k` and `warm_ms` from the warmest the pump gets in a good run, as when the chamber is opened to it."
+
+[[builder]]
+text = "Leave `on_fault` at `hold` unless a compressor that runs on in a fault does harm. Set it to `off` and any short loss of the reading costs a cool-down."
+
+[[builder]]
+text = "Check whether the compressor needs a time off before it is started again. If it does, the operator or a behavior has to keep it: the device does not."
+
+[[builder]]
+text = "At the bench, start and stop it and see the contact follow; pull the sensor's wire with the compressor running to see `io_invalid`; and pull the bus cable to see the compressor stop."

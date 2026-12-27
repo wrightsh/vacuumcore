@@ -2626,6 +2626,41 @@ mod tests {
         }
     }
 
+    fn cryo(app: &OperatorApp) -> Option<vc_device::CryoState> {
+        match app.snapshot.devices.first() {
+            Some(vc_api::DeviceStatus::CryoPump(s)) => Some(s.state),
+            _ => None,
+        }
+    }
+
+    /// Goal 21 step 21.4: the bench's simulated cryo pump is started and
+    /// stopped from the tray, which shows its times.
+    #[test]
+    fn a_cryo_pump_starts_and_stops_from_the_tray() {
+        use vc_config::{BENCH_CRYO_CONFIG, BENCH_CRYO_DEVICES};
+        use vc_device::CryoState as S;
+        // Cold in a second and a half, not half a minute.
+        let bus = BENCH_CRYO_CONFIG.replace("cooldown_s = 30.0", "cooldown_s = 1.5");
+        assert_ne!(bus, BENCH_CRYO_CONFIG);
+        for theme in ["dark", "light"] {
+            let a = app_on(&bus, BENCH_CRYO_DEVICES, None, Some(theme), "");
+            let mut h = harness(a);
+            settle(&mut h, |a| cryo(a) == Some(S::Off));
+            h.get_by_label("cryo Off").click();
+            steps(&mut h, 2);
+            h.get_by_label("Cryo pump");
+            button(&h, "Start").click();
+            settle(&mut h, |a| cryo(a) == Some(S::Cooling));
+            h.get_by_label("cryo Cooling");
+            h.get_by_label_contains("s / 1 min 30 s");
+            settle(&mut h, |a| cryo(a) == Some(S::Cold));
+            h.get_by_label("cryo Cold");
+            h.get_by_label_contains("cold in 1.");
+            button(&h, "Stop").click();
+            settle(&mut h, |a| cryo(a) == Some(S::Off));
+        }
+    }
+
     fn rf_match(app: &OperatorApp) -> Option<vc_device::RfMatchStatus> {
         match app.snapshot.devices.first() {
             Some(vc_api::DeviceStatus::RfMatch(s)) => Some(*s),

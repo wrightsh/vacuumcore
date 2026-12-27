@@ -263,6 +263,9 @@ impl Manual {
                 DeviceStatus::RfMatch(m) => {
                     icons::paint_match(&painter, center, size, place.rotate, m.state, theme);
                 }
+                DeviceStatus::CryoPump(pump) => {
+                    icons::paint_cryo(&painter, center, size, place.rotate, pump.state, theme);
+                }
                 _ => icons::paint(
                     &painter,
                     center,

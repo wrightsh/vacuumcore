@@ -30,8 +30,8 @@ pub use contactor::{
     ContactorSensing, ContactorState, ContactorStatus, ContactorStep,
 };
 pub use cryo::{
-    CryoCommand, CryoConfig, CryoFault, CryoInputs, CryoOnFault, CryoPump, CryoState, CryoStatus,
-    CryoStep,
+    COLDEST_KELVIN, CryoCommand, CryoConfig, CryoFault, CryoInputs, CryoOnFault, CryoPump,
+    CryoState, CryoStatus, CryoStep,
 };
 pub use gauge::{Gauge, GaugeConfig, GaugeConversion, GaugeInputs, GaugeState, GaugeStatus};
 pub use mfc::{

@@ -466,7 +466,12 @@ fn range(range: Option<(RangeEnd, RangeEnd)>) -> String {
     let end = |e| match e {
         RangeEnd::Zero => "0".to_owned(),
         RangeEnd::FullTravel => "100".to_owned(),
-        RangeEnd::Coldest => "the coldest its `curve` has, or 0 K".to_owned(),
+        RangeEnd::Coldest => {
+            format!(
+                "the coldest its `curve` has, or {} K",
+                vc_config::MIN_KELVIN
+            )
+        }
         RangeEnd::Warmest => format!("the warmest, or {} K", vc_config::MAX_KELVIN),
         RangeEnd::Key(key) => code(key),
     };

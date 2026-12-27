@@ -26,6 +26,17 @@ fn secs(d: BusDuration) -> String {
     format!("{:.2}", d.as_secs_f32())
 }
 
+/// A time that may be hours, with its unit: `42.50 s`, `12 min 05 s`,
+/// `2 h 08 min`.
+fn long_time(d: BusDuration) -> String {
+    let whole = d.as_nanos() / 1_000_000_000;
+    match whole {
+        0..60 => format!("{} s", secs(d)),
+        60..3600 => format!("{} min {:02} s", whole / 60, whole % 60),
+        _ => format!("{} h {:02} min", whole / 3600, whole / 60 % 60),
+    }
+}
+
 fn last(a: (&str, Option<BusDuration>), b: (&str, Option<BusDuration>)) -> String {
     let one = |(name, d): (&str, Option<BusDuration>)| match d {
         Some(d) => format!("{name} {} s", secs(d)),
@@ -185,7 +196,7 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
             s.fault.is_some(),
             s.compressor,
             match s.last_cooldown {
-                Some(d) => format!("cold in {} s", secs(d)),
+                Some(d) => format!("cold in {}", long_time(d)),
                 None => "cold in —".to_owned(),
             },
         ),
@@ -205,6 +216,12 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
         ),
     };
     let timing = match (elapsed, timeout, faulted) {
+        // Hours, for a cryo pump.
+        (Some(e), t, _) if matches!(status, DeviceStatus::CryoPump(_)) => match t {
+            _ if faulted => format!("timed out after {}", long_time(e)),
+            Some(t) => format!("{} / {}", long_time(e), long_time(t)),
+            None => long_time(e),
+        },
         (Some(e), _, true) => format!("timed out after {} s", secs(e)),
         (Some(e), Some(t), false) => format!("{} / {} s", secs(e), secs(t)),
         (Some(e), None, false) => format!("{} s", secs(e)),
@@ -451,6 +468,36 @@ mod tests {
             display,
         )
         .unwrap()
+    }
+
+    /// A cool-down takes hours, and is not shown in seconds.
+    #[test]
+    fn a_cryo_pumps_times_are_in_hours_and_minutes() {
+        use vc_device::{CryoState, CryoStatus};
+        let show = |state, fault, elapsed: u64| {
+            text(&DeviceStatus::CryoPump(CryoStatus {
+                state,
+                fault,
+                compressor: true,
+                temperature: Some(100.0),
+                running: None,
+                elapsed: ms(elapsed),
+                timeout: ms(3 * 3_600_000),
+                last_cooldown: ms(7_730_000),
+            }))
+        };
+        for (elapsed, want) in [
+            (42_500, "42.50 s / 3 h 00 min"),
+            (60_000, "1 min 00 s / 3 h 00 min"),
+            (3_599_900, "59 min 59 s / 3 h 00 min"),
+            (3_600_000, "1 h 00 min / 3 h 00 min"),
+        ] {
+            assert_eq!(show(CryoState::Cooling, None, elapsed).timing, want);
+        }
+        let late = CryoFault::CooldownTimeout;
+        let fault = show(CryoState::Fault, Some(late), 10_800_000);
+        assert_eq!(fault.timing, "timed out after 3 h 00 min");
+        assert_eq!(fault.last, "cold in 2 h 08 min");
     }
 
     #[test]

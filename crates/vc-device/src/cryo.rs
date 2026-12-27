@@ -16,6 +16,10 @@
 
 use crate::{BusDuration, BusTime};
 
+/// Below this a reading is not a temperature, in K. No cryo pump gets this
+/// cold, and an input in kelvin whose wire is off reads about 0 K.
+pub const COLDEST_KELVIN: f32 = 1.0;
+
 /// Whether the compressor runs on in a fault. A lost bus always stops it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CryoOnFault {
@@ -92,7 +96,8 @@ pub enum CryoFault {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CryoInputs {
     /// `None` when it cannot be believed: a terminal flags it, or its volts
-    /// are off the sensor's curve.
+    /// are off the sensor's curve. One below [`COLDEST_KELVIN`] is not
+    /// believed either.
     pub temperature: Option<f32>,
     /// `None` for a pump with no running input.
     pub running: Option<bool>,
@@ -219,7 +224,9 @@ impl CryoPump {
         }
 
         let readable = inputs.valid && !inputs.bus_lost;
-        self.temperature = inputs.temperature.filter(|t| readable && t.is_finite());
+        self.temperature = inputs
+            .temperature
+            .filter(|t| readable && t.is_finite() && *t >= COLDEST_KELVIN);
         self.running = inputs.running.filter(|_| readable);
         if self.state.running() {
             match self.temperature {
@@ -505,12 +512,27 @@ mod tests {
         }
     }
 
-    /// Pinned as it is today, a finding of Goal 21 step 21.3: an input in
-    /// kelvin with its wire off reads 0 K, and that is cold.
+    /// An input in kelvin with its wire off reads about 0 K, which must not
+    /// pass for cold (Goal 21 step 21.4).
     #[test]
-    fn a_reading_of_0_k_is_cold() {
+    fn a_reading_near_0_k_is_no_temperature() {
+        for t in [-0.1, 0.0, 0.9] {
+            let mut p = CryoPump::new(CONFIG);
+            assert_eq!(
+                run(&mut p, 0, 0, at(t), Some(C::Start)),
+                (false, S::Fault, Some(F::IoInvalid)),
+                "{t} K"
+            );
+            let mut p = cold(CONFIG);
+            assert_eq!(
+                run(&mut p, 110, 110, at(t), None),
+                (true, S::Fault, Some(F::IoInvalid)),
+                "{t} K"
+            );
+        }
         let mut p = CryoPump::new(CONFIG);
-        assert_eq!(run(&mut p, 0, 0, at(0.0), Some(C::Start)).1, S::Cold);
+        let (_, state, _) = run(&mut p, 0, 0, at(COLDEST_KELVIN), Some(C::Start));
+        assert_eq!(state, S::Cold);
     }
 
     #[test]

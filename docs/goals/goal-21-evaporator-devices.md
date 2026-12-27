@@ -660,11 +660,17 @@ As the add-device skill lists for every kind, three times. And:
   `CRYO_CHAMBER_BUS`, until the tool folder has one (21.8).
   *Finding, not fixed:* a pump whose input is in kelvin, with no `curve`,
   reads 0 K from a wire that is off, and 0 K is cold. With a curve 0 V is off
-  the table and is `io_invalid`. The SJ-26 has a curve. To settle in 21.4:
-  whether 0 K is refused as a reading, or is an assumption of the document.
-- [ ] **21.4 The cryo pump on screen, its bench set-up, its document.**
+  the table and is `io_invalid`. The SJ-26 has a curve. Settled in 21.4
+  (D208): a reading below 1 K is no temperature.
+- [x] **21.4 The cryo pump on screen, its bench set-up, its document.**
   *Check:* the user looks at it and approves its assumptions. (The goal can
   be cut here.)
+  *Result (2026-12-27), looked at and approved by the user:* D208. The SJ-26's
+  pump has a relief valve of its own, a small poppet valve (CRYO-A12). The
+  icon after OTC_Icons, its times in minutes and hours, `tools/bench/cryo`
+  (on the simulator a chamber on a cryo pump, with its faults), and
+  `docs/devices/cryo_pump.md`, with 20 scenarios and 13 assumptions. A
+  cool-down time-out that is too short is not refused: assumption CRYO-A7.
 - [ ] **21.5 The Geneva indexer:** step 0, the whole-number value, the
   `position` condition, the kind through every layer.
   *Check:* question 4 is answered. `codes` may wait for question 1: it is

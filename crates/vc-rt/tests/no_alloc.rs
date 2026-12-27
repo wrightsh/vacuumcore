@@ -349,7 +349,7 @@ fn a_cycle_with_a_cryo_pump_does_not_allocate() {
     let bus = resolve("bench.toml", BENCH_CONFIG, &catalogue).unwrap();
     let devices = resolve_devices(
         "cryo.toml",
-        &common::with_bench_interlock(common::CRYO),
+        &common::with_bench_interlock(&common::cryo()),
         &bus,
     )
     .unwrap();

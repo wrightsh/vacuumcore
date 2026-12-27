@@ -28,8 +28,8 @@ pub enum Look {
 /// The look of a device in `status`.
 ///
 /// A gauge, an MFC, a turbo pump, an RF generator, a throttle valve, a
-/// temperature controller, a contactor, and an RF match have their own icons
-/// and never reach this.
+/// temperature controller, a contactor, an RF match, and a cryo pump have
+/// their own icons and never reach this.
 pub fn look(status: &DeviceStatus) -> Look {
     match status {
         DeviceStatus::Gauge(_)
@@ -39,14 +39,8 @@ pub fn look(status: &DeviceStatus) -> Look {
         | DeviceStatus::ThrottleValve(_)
         | DeviceStatus::TemperatureController(_)
         | DeviceStatus::Contactor(_)
-        | DeviceStatus::RfMatch(_) => Look::Inactive,
-        // Until it has an icon of its own (Goal 21 step 21.4).
-        DeviceStatus::CryoPump(s) => match s.state {
-            CryoState::Off => Look::Inactive,
-            CryoState::Cooling => Look::Rising,
-            CryoState::Cold => Look::Active,
-            CryoState::Fault => Look::Fault,
-        },
+        | DeviceStatus::RfMatch(_)
+        | DeviceStatus::CryoPump(_) => Look::Inactive,
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -312,6 +306,78 @@ pub fn paint_turbo(
         let cross = Vec2::splat(CROSS);
         painter.line_segment([at(-cross), at(cross)], stroke);
         painter.line_segment([at(mirror(cross)), at(-mirror(cross))], stroke);
+    }
+}
+
+/// A cryo pump's lines, after the OpenToolController cryo pump icon: a turbo
+/// pump's side lines, a line across low in the circle, and a snowflake above
+/// it. Shares of the radius: the line's height and half length; the flake's
+/// centre, its hexagon, the ends of its arms, and where on an arm its side
+/// branches begin and how long they are. The branches are further out than
+/// that icon's, which run together at the size of the canvas.
+const BASE_Y: f32 = 0.4587;
+const BASE_X: f32 = 0.5598;
+const FLAKE_Y: f32 = -0.2119;
+const FLAKE_HEXAGON: f32 = 0.22;
+const FLAKE_ARM: f32 = 0.56;
+const FLAKE_FORK: f32 = 0.38;
+const FLAKE_BRANCH: f32 = 0.17;
+
+/// Paint a cryo pump. Off has the inactive fill and only the hexagon of the
+/// snowflake; cooling adds its arms, in the moving colour; cold is the whole
+/// snowflake on the active fill; fault is the hexagon under a cross.
+pub fn paint_cryo(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    state: CryoState,
+    theme: &Theme,
+) {
+    use std::f32::consts::FRAC_PI_3;
+    let device = &theme.color.viewport.device;
+    let r = size / 2.0;
+    let (outline, fill) = match state {
+        CryoState::Off => (device.outline, device.inactive),
+        CryoState::Cooling => (device.moving, device.inactive),
+        CryoState::Cold => (device.outline, device.active),
+        CryoState::Fault => (device.fault, device.inactive),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    painter.circle(center, r, fill, stroke);
+    let line = |a: Vec2, b: Vec2| {
+        let at = |v: Vec2| center + turn(v * r, rotate);
+        painter.line_segment([at(a), at(b)], stroke);
+    };
+    let mirror = |v: Vec2| Vec2::new(-v.x, v.y);
+    let base = Vec2::new(BASE_X, BASE_Y);
+    line(FOOT, SHOULDER);
+    line(mirror(FOOT), mirror(SHOULDER));
+    line(mirror(base), base);
+
+    let middle = Vec2::Y * FLAKE_Y;
+    for n in 0..6u8 {
+        // One corner straight up.
+        let out = f32::from(n) * FRAC_PI_3 - std::f32::consts::FRAC_PI_2;
+        let corner = middle + Vec2::angled(out) * FLAKE_HEXAGON;
+        line(
+            corner,
+            middle + Vec2::angled(out + FRAC_PI_3) * FLAKE_HEXAGON,
+        );
+        if matches!(state, CryoState::Cooling | CryoState::Cold) {
+            line(corner, middle + Vec2::angled(out) * FLAKE_ARM);
+        }
+        if state == CryoState::Cold {
+            let fork = middle + Vec2::angled(out) * FLAKE_FORK;
+            for side in [-FRAC_PI_3, FRAC_PI_3] {
+                line(fork, fork + Vec2::angled(out + side) * FLAKE_BRANCH);
+            }
+        }
+    }
+    if state == CryoState::Fault {
+        let cross = Vec2::splat(CROSS);
+        line(-cross, cross);
+        line(mirror(cross), -mirror(cross));
     }
 }
 

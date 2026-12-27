@@ -1,0 +1,94 @@
+# The VacuumCore bench for the cryo pump check (Goal 21), without the
+# EL3314. There is no pump on it: its wires and relays play one. Not yet run
+# on the bench (step 21.9).
+#
+# - EL2008 output 4 is the compressor's contactor, an LED here.
+# - EL4002 channel 1, through its loopback wire to EL3062 channel 1, is the
+#   voltage of the pump's temperature sensor: 0.405 V is 290 K, 1.108 V is
+#   30 K, and 1.839 V is 15 K on the curve DT-500DRC-E1.
+# - The EL2624's relay 2, wired to EL1008 input 6, is the contact that says
+#   that the compressor runs.
+#
+# On the simulator a chamber on a simulated cryo pump is there instead, and
+# has the pump's faults. Its valves are EL2008 outputs 1 (vent), 2 (rough),
+# and 3 (high vacuum), set by hand on the Maintenance tab.
+
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[slave]]
+position = 3
+type = "EL3062"
+name = "ai"
+
+[[slave]]
+position = 4
+type = "EL4002"
+name = "ao"
+
+[slave.param]
+# Outputs to 0 V if process data stops (Goal 2 step 2.7).
+"ch1.watchdog" = "default_output"
+"ch2.watchdog" = "default_output"
+"ch1.default_output" = 0
+"ch2.default_output" = 0
+
+[[slave]]
+position = 5
+type = "EL2624"
+name = "relay"
+
+# Simulator only: the wire that plays the interlock to try.
+[[sim.link]]
+from = "relay.ch4"
+to = "di.ch8"
+
+# Simulator only: a chamber on a cryo pump. A real one takes hours to cool
+# and longer to warm; this one takes half a minute and a minute.
+[[sim.chamber]]
+gauge = "ai.ch2.value"
+volts_per_decade = 1.0
+offset_v = 6.0
+volume_l = 100.0
+atmosphere = 760.0
+leak = 1e-4
+
+[sim.chamber.vent]
+valve = "do.ch1"
+conductance = 5.0
+
+[sim.chamber.rough]
+valve = "do.ch2"
+conductance = 20.0
+
+[sim.chamber.foreline]
+volume_l = 5.0
+pump_speed = 10.0
+pump_base = 1e-3
+
+[sim.chamber.cryo]
+compressor = "do.ch4"
+temperature = "ai.ch1.value"
+running_input = "di.ch6"
+curve = "DT-500DRC-E1"
+valve = "do.ch3"
+speed = 1500.0
+cold_k = 15.0
+warm_k = 290.0
+cooldown_s = 30.0
+warmup_s = 60.0
+pumps_below_k = 20.0

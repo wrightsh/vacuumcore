@@ -147,10 +147,13 @@ pub enum DeviceSpec {
 /// well above what one is ever baked at.
 pub const MAX_KELVIN: f32 = 400.0;
 
-/// The temperatures a cryo pump can read: its curve's, or 0 K to
+/// The coldest, below which its state machine believes no reading.
+pub const MIN_KELVIN: f32 = vc_device::COLDEST_KELVIN;
+
+/// The temperatures a cryo pump can read: its curve's, or 1 K to
 /// [`MAX_KELVIN`].
 fn kelvin_range(curve: Option<&Curve>) -> (f32, f32) {
-    curve.map_or((0.0, MAX_KELVIN), Curve::range)
+    curve.map_or((MIN_KELVIN, MAX_KELVIN), Curve::range)
 }
 
 /// The unit of every temperature.
@@ -3781,7 +3784,7 @@ on_fault = "hold"
 
         let (kelvin, text) = cryo_in_kelvin();
         let d = load(&text, &kelvin).unwrap();
-        assert_eq!(d.devices[0].value_range(threshold), Some((0.0, 400.0)));
+        assert_eq!(d.devices[0].value_range(threshold), Some((1.0, 400.0)));
     }
 
     #[test]
@@ -3808,6 +3811,10 @@ on_fault = "hold"
         let (kelvin, _) = cryo_in_kelvin();
         let p = load(CRYO, &kelvin).unwrap_err();
         assert!(p.contains("takes volts; this is K"), "{p}");
+        // With no curve: about 0 K is what a wire that is off reads.
+        let text = with(&without(CRYO, "curve"), "cold_below_k", "0.5");
+        let p = load(&text, &kelvin).unwrap_err();
+        assert!(p.contains("0.5 K is not within 1 to 400 K"), "{p}");
     }
 
     fn line_of<'t>(text: &'t str, key: &str) -> Option<&'t str> {

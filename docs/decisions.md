@@ -3230,6 +3230,21 @@ turbo. It cools and warms at even rates, and pumps at one speed at or below
 device sees neither a pump that is saturated nor a reading that is frozen: it
 says `cold`, and only the chamber's pressure shows it.
 
+**D208 (2026-12-27) — What a cryo pump does not believe, and what it leaves
+to the builder (Goal 21).** Accepted by the user: a reading near 0 K is no
+temperature. An input in kelvin with its wire off reads about 0 K, which was
+taken for cold; now it is `io_invalid`, as 0 V is with a curve. The limit is
+1 K and not 0, since a loose input reads a little noise; no cryo pump gets
+that cold, and the limits in a device file cannot be below it. Chosen in the
+work: a cool-down time-out that is too short for a real pump is not refused,
+since the bench needs a short one and no one figure is right for every pump;
+it is an assumption of the document. The pump's times are shown in minutes and
+hours. Its icon follows the user's OTC_Icons: the snowflake is whole only when
+the pump is cold.
+
+The user also settled what D202 left open: the SJ-26's compressor needs no
+time off before it is started again, so there is no key for one.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

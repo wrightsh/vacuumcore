@@ -1152,6 +1152,32 @@ mod tests {
         assert_eq!(row_at(&runs, "all_off", 1000), opening);
     }
 
+    const CRYO: &str = include_str!("../../../docs/devices/cryo_pump.scenarios.toml");
+
+    fn cryo_runs() -> Runs {
+        let scenarios = parse_scenarios(DeviceKind::CryoPump, CRYO).unwrap();
+        Runs::of(DeviceKind::CryoPump, &scenarios).unwrap()
+    }
+
+    #[test]
+    fn the_cryo_pumps_scenarios_reach_everything() {
+        let runs = cryo_runs();
+        assert_eq!(runs.uncovered(), Vec::<String>::new());
+        assert_eq!(runs.initial(), ["off"]);
+    }
+
+    /// All off stops the compressor in the same cycle, also one that a
+    /// fault left running, which Reset does not.
+    #[test]
+    fn all_off_stops_a_cryo_pump_and_reset_does_not() {
+        let runs = cryo_runs();
+        assert_eq!(row_at(&runs, "all_off", 2000), ("off", vec!["off"], None));
+        let held = ("fault", vec!["off"], Some("warm"));
+        assert_eq!(row_at(&runs, "all_off_in_a_held_fault", 3000), held);
+        let cooling = ("cooling", vec!["on"], None);
+        assert_eq!(row_at(&runs, "warm", 5000), cooling);
+    }
+
     const RF_MATCH: &str = include_str!("../../../docs/devices/rf_match.scenarios.toml");
 
     fn rf_match_runs() -> Runs {

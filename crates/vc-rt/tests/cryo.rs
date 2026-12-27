@@ -65,7 +65,7 @@ struct Rig {
 
 fn rig(on_fault: &str) -> Rig {
     let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
-    let text = common::CRYO.replace("\"hold\"", &format!("\"{on_fault}\""));
+    let text = common::cryo().replace("\"hold\"", &format!("\"{on_fault}\""));
     let devices = resolve_devices("cryo.toml", &text, &bus).unwrap();
     let description = describe_with_devices(&bus, &devices);
     let plugged = Arc::new(AtomicBool::new(true));
@@ -274,7 +274,7 @@ fn all_off_a_lost_bus_and_the_end_stop_the_compressor() {
 fn its_interlock_blocks_start_and_never_stop() {
     common::interlock_blocks_and_releases(
         &common::cold_bench(),
-        &common::with_bench_interlock(common::CRYO),
+        &common::with_bench_interlock(&common::cryo()),
         "di.ch8",
         DeviceCommand::Start,
         DeviceCommand::Stop,
@@ -283,7 +283,7 @@ fn its_interlock_blocks_start_and_never_stop() {
 
 #[test]
 fn it_stops_when_its_interlock_is_lost() {
-    let text = common::with_bench_interlock(common::CRYO) + "on_lost = \"cryo.stop\"\n";
+    let text = common::with_bench_interlock(&common::cryo()) + "on_lost = \"cryo.stop\"\n";
     let bus = common::cold_bench();
     common::trip_sends_on_lost(&bus, &text, "di.ch8", &[], DeviceCommand::Start);
 }
