@@ -359,6 +359,17 @@ const GENEVA_INDEXER: &[DeviceKey] = &[
     key("input_filter_ms", DURATION, Default(Ms(50))),
 ];
 
+const ROTATION_DRIVE: &[DeviceKey] = &[
+    key("speed", ANALOG_OUT, Required),
+    key("turn_input", DIGITAL_IN, Required),
+    key("min_speed", NUMBER, Required),
+    key("start_timeout_ms", DURATION, Required),
+    key("turn_timeout_ms", DURATION, Required),
+    key("stop_ms", DURATION, Required),
+    key("park_speed", NUMBER, Optional),
+    key("input_filter_ms", DURATION, Default(Ms(50))),
+];
+
 /// The keys of a `[[device]]` of `kind`, besides those every kind has:
 /// `name`, `system`, `type`, and `[[device.interlock]]`.
 pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
@@ -375,6 +386,7 @@ pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
         DeviceKind::RfMatch => RF_MATCH,
         DeviceKind::CryoPump => CRYO_PUMP,
         DeviceKind::GenevaIndexer => GENEVA_INDEXER,
+        DeviceKind::RotationDrive => ROTATION_DRIVE,
     }
 }
 
@@ -398,6 +410,8 @@ pub enum RangeEnd {
     One,
     /// How many entries this key's list has.
     Count(&'static str),
+    /// The top of what the signal of this key is scaled to.
+    Top(&'static str),
     /// What this key of the device says.
     Key(&'static str),
 }
@@ -408,7 +422,7 @@ pub enum RangeEnd {
 /// [`ResolvedDevice::value_range`]: crate::ResolvedDevice::value_range
 pub fn value_range_keys(kind: DeviceKind, place: ValuePlace) -> Option<(RangeEnd, RangeEnd)> {
     use DeviceCommand as C;
-    use RangeEnd::{Coldest, Count, FullTravel, Key, One, Warmest, Zero};
+    use RangeEnd::{Coldest, Count, FullTravel, Key, One, Top, Warmest, Zero};
     match (kind, place) {
         (DeviceKind::Mfc, ValuePlace::Command(C::SetFlow(_))) => Some((Zero, Key("full_scale"))),
         (DeviceKind::RfGenerator, ValuePlace::Command(C::SetPower(_))) => {
@@ -425,6 +439,9 @@ pub fn value_range_keys(kind: DeviceKind, place: ValuePlace) -> Option<(RangeEnd
         }
         (DeviceKind::CryoPump, ValuePlace::Threshold) => Some((Coldest, Warmest)),
         (DeviceKind::GenevaIndexer, ValuePlace::Command(C::GoTo(_))) => Some((One, Count("codes"))),
+        (DeviceKind::RotationDrive, ValuePlace::Command(C::StartAt(_))) => {
+            Some((Key("min_speed"), Top("speed")))
+        }
         // On a match with the two set positions.
         (DeviceKind::RfMatch, ValuePlace::Command(C::SetLoad(_) | C::SetTune(_))) => {
             Some((Zero, FullTravel))

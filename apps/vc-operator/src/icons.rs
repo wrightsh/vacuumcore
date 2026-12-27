@@ -4,9 +4,9 @@
 use eframe::egui::{Align2, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use vc_api::{DeviceDescription, DeviceKind, DeviceStatus, InterlockStatus};
 use vc_device::{
-    ContactorState, CryoState, GaugeState, GenevaState, GenevaStatus, MfcState, RfMatchState,
-    RfState, TemperatureState, TemperatureStatus, ThrottleValveState, ThrottleValveStatus,
-    TurboState, TwoPositionState, ValveState,
+    ContactorState, CryoState, DriveState, GaugeState, GenevaState, GenevaStatus, MfcState,
+    RfMatchState, RfState, TemperatureState, TemperatureStatus, ThrottleValveState,
+    ThrottleValveStatus, TurboState, TwoPositionState, ValveState,
 };
 use vc_theme::Theme;
 
@@ -28,8 +28,8 @@ pub enum Look {
 /// The look of a device in `status`.
 ///
 /// A gauge, an MFC, a turbo pump, an RF generator, a throttle valve, a
-/// temperature controller, a contactor, an RF match, a cryo pump, and a
-/// Geneva indexer have their own icons and never reach this.
+/// temperature controller, a contactor, an RF match, a cryo pump, a Geneva
+/// indexer, and a rotation drive have their own icons and never reach this.
 pub fn look(status: &DeviceStatus) -> Look {
     match status {
         DeviceStatus::Gauge(_)
@@ -41,7 +41,8 @@ pub fn look(status: &DeviceStatus) -> Look {
         | DeviceStatus::Contactor(_)
         | DeviceStatus::RfMatch(_)
         | DeviceStatus::CryoPump(_)
-        | DeviceStatus::GenevaIndexer(_) => Look::Inactive,
+        | DeviceStatus::GenevaIndexer(_)
+        | DeviceStatus::RotationDrive(_) => Look::Inactive,
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -75,7 +76,8 @@ pub fn position_assumed(info: &DeviceDescription) -> bool {
         | DeviceKind::TemperatureController
         | DeviceKind::RfMatch
         | DeviceKind::CryoPump
-        | DeviceKind::GenevaIndexer => false,
+        | DeviceKind::GenevaIndexer
+        | DeviceKind::RotationDrive => false,
     }
 }
 
@@ -473,6 +475,64 @@ pub fn paint_geneva(
             painter.line_segment([at(-CROSS, BLOCK_Y), at(CROSS, -BLOCK_Y)], stroke);
         }
         _ => {}
+    }
+}
+
+/// A dome seen from the side, after the OpenToolController dome icon. Shares
+/// of half the icon's width: how high it is, and its rim below the centre.
+const DOME_HEIGHT: f32 = 0.75;
+const DOME_RIM: f32 = 0.35;
+const DOME_SEGMENTS: u8 = 24;
+/// The marks of its turning, each from and to a place along x, at a height.
+const DOME_MARKS: [(f32, f32, f32); 3] = [(-0.05, 0.3, -0.2), (-0.3, 0.1, -0.05), (0.0, 0.45, 0.1)];
+/// The dot that stands for its sensor, on the rim.
+const DOME_SENSOR: f32 = 0.14;
+
+/// Paint a rotation drive as a dome. Its marks show while it is told to turn;
+/// at speed it has the active fill, and until then, and while it stops, the
+/// moving colour. Parking and parked have the sensor on the rim, filled once
+/// it is parked. Fault adds a cross.
+pub fn paint_drive(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    state: DriveState,
+    theme: &Theme,
+) {
+    use DriveState as S;
+    let device = &theme.color.viewport.device;
+    let h = size / 2.0;
+    let at = |x: f32, y: f32| center + turn(Vec2::new(x * h, y * h), rotate);
+    let (outline, fill) = match state {
+        S::Stopped | S::Parked => (device.outline, device.inactive),
+        S::Starting | S::Stopping | S::Parking => (device.moving, device.inactive),
+        S::Running => (device.outline, device.active),
+        S::Fault => (device.fault, device.inactive),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    let rim = (0..=DOME_SEGMENTS).map(|n| {
+        let angle = std::f32::consts::PI * f32::from(n) / f32::from(DOME_SEGMENTS);
+        at(-angle.cos(), DOME_RIM - DOME_HEIGHT * angle.sin())
+    });
+    painter.add(Shape::convex_polygon(rim.collect(), fill, stroke));
+    if matches!(state, S::Starting | S::Running | S::Parking) {
+        for (from, to, y) in DOME_MARKS {
+            painter.line_segment([at(from, y), at(to, y)], stroke);
+        }
+    }
+    if matches!(state, S::Parking | S::Parked) {
+        let dot = if state == S::Parked {
+            device.active
+        } else {
+            device.inactive
+        };
+        painter.circle(at(0.0, DOME_RIM), h * DOME_SENSOR, dot, stroke);
+    }
+    if state == S::Fault {
+        let top = DOME_RIM - DOME_HEIGHT;
+        painter.line_segment([at(-CROSS, top), at(CROSS, DOME_RIM)], stroke);
+        painter.line_segment([at(-CROSS, DOME_RIM), at(CROSS, top)], stroke);
     }
 }
 

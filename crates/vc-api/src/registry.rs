@@ -171,6 +171,7 @@ impl CommandSpec {
             DeviceKind::RfMatch => Some("match"),
             DeviceKind::CryoPump => Some("cryo"),
             DeviceKind::GenevaIndexer => Some("geneva"),
+            DeviceKind::RotationDrive => Some("drive"),
         }
     }
 }
@@ -292,6 +293,16 @@ static SPECS: &[CommandSpec] = &[
     entry("cryo.start", "Start", D(K::CryoPump), None, L::Service),
     entry("cryo.stop", "Stop", D(K::CryoPump), None, L::Service),
     entry("cryo.reset", "Reset", D(K::CryoPump), None, L::Service),
+    entry("drive.start", "Start", D(K::RotationDrive), NUM, L::Service),
+    entry("drive.stop", "Stop", D(K::RotationDrive), None, L::Service),
+    entry("drive.park", "Park", D(K::RotationDrive), None, L::Service),
+    entry(
+        "drive.reset",
+        "Reset",
+        D(K::RotationDrive),
+        None,
+        L::Service,
+    ),
     entry("geneva.go", "Go", D(K::GenevaIndexer), NUM, L::Service),
     entry("geneva.stop", "Stop", D(K::GenevaIndexer), None, L::Service),
     entry(
@@ -533,6 +544,7 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
             K::RfMatch => Some("match.reset"),
             K::CryoPump => Some("cryo.reset"),
             K::GenevaIndexer => Some("geneva.reset"),
+            K::RotationDrive => Some("drive.reset"),
         },
         C::SetFlow(_) => only(K::Mfc, "mfc.set_flow"),
         C::Start => match kind {
@@ -544,6 +556,7 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
             K::TurboPump => Some("turbo.stop"),
             K::CryoPump => Some("cryo.stop"),
             K::GenevaIndexer => Some("geneva.stop"),
+            K::RotationDrive => Some("drive.stop"),
             _ => None,
         },
         C::SetPower(_) => only(K::RfGenerator, "rf.set_power"),
@@ -557,6 +570,8 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
         C::SetLoad(_) => only(K::RfMatch, "match.set_load"),
         C::SetTune(_) => only(K::RfMatch, "match.set_tune"),
         C::GoTo(_) => only(K::GenevaIndexer, "geneva.go"),
+        C::StartAt(_) => only(K::RotationDrive, "drive.start"),
+        C::Park => only(K::RotationDrive, "drive.park"),
         C::RfOn => only(K::RfGenerator, "rf.on"),
         C::RfOff => only(K::RfGenerator, "rf.off"),
         C::SetMode(RfMode::Forward) => only(K::RfGenerator, "rf.regulate_forward"),

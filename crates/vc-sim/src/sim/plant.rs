@@ -34,6 +34,8 @@ pub enum PartKind {
     CryoPump,
     /// A Geneva indexer, by its motor's output.
     Geneva,
+    /// A rotation drive, by its speed output.
+    Drive,
     ThrottleValve,
     Mfc,
     GasLine,
@@ -62,6 +64,7 @@ impl PartKind {
             Self::Pump => "Turbo pumps",
             Self::CryoPump => "Cryo pumps",
             Self::Geneva => "Geneva indexers",
+            Self::Drive => "Rotation drives",
             Self::ThrottleValve => "Throttle valves",
             Self::Mfc => "MFCs",
             Self::GasLine => "Gas lines",
@@ -173,6 +176,7 @@ enum Place {
     /// By its chamber.
     Cryo(usize),
     Geneva(usize),
+    Drive(usize),
     Throttle(usize),
     Link(usize),
     GasLine(usize, usize),
@@ -226,6 +230,12 @@ impl SimBackend {
                 ("input", "°", turns * 360.0),
             ];
             see(Place::Geneva(n), &truths);
+        }
+        for (n, d) in self.drives.iter().enumerate() {
+            see(
+                Place::Drive(n),
+                &[("speed", "rpm", d.rpm), ("angle", "°", d.at * 360.0)],
+            );
         }
         for (n, c) in self.chambers.iter().enumerate() {
             if let Some(t) = &c.throttle {
@@ -599,6 +609,26 @@ impl SimBackend {
                     vec![],
                 )
             }
+            Place::Drive(n) => {
+                let (d, file) = (&self.drives[n], &bus.sim_drives[n]);
+                let unit = d.scale.as_ref().map_or("", |s| &s.unit);
+                let details = format!(
+                    "{} turns a minute at {} {unit}, and none below {} {unit}; {} s to full \
+                     speed and {} s to stop",
+                    file.full_speed_rpm,
+                    d.full.1,
+                    file.runs_above,
+                    f64::from(file.start_ms) / 1000.0,
+                    f64::from(file.stop_ms) / 1000.0
+                );
+                (
+                    PartKind::Drive,
+                    Target::Signal(d.speed),
+                    details,
+                    vec![("speed from", d.speed)],
+                    vec![("once a turn", d.sensor.input)],
+                )
+            }
             Place::Geneva(n) => {
                 let (g, file) = (&self.genevas[n], &bus.sim_genevas[n]);
                 let way = if g.down { "down" } else { "up" };
@@ -681,6 +711,7 @@ impl SimBackend {
                 // One line for its sensors, whose faults are the same.
                 .filter(|(what, _)| match kind {
                     PartKind::Geneva => *what == "index",
+                    PartKind::Drive => true,
                     PartKind::Rf => *what == "reflected",
                     PartKind::CryoPump => *what == "temperature",
                     _ => false,
@@ -713,6 +744,7 @@ impl crate::fault::Model {
             Self::Pump => kind == PartKind::Pump,
             Self::Cryo | Self::CryoSensor => kind == PartKind::CryoPump,
             Self::Geneva | Self::GenevaSensor => kind == PartKind::Geneva,
+            Self::Drive | Self::DriveSensor => kind == PartKind::Drive,
             Self::Throttle => kind == PartKind::ThrottleValve,
             Self::Mfc => kind == PartKind::Mfc,
             Self::GasLine => kind == PartKind::GasLine,

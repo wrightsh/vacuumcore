@@ -2,8 +2,8 @@
 
 use vc_api::DeviceStatus;
 use vc_device::{
-    BusDuration, ContactorFault, ContactorState, CryoFault, GaugeState, GenevaFault, GenevaState,
-    PressureUnit, RfMatchFault, TemperatureFault,
+    BusDuration, ContactorFault, ContactorState, CryoFault, DriveFault, GaugeState, GenevaFault,
+    GenevaState, PressureUnit, RfMatchFault, TemperatureFault,
 };
 
 /// The text for one device row, from its status.
@@ -81,6 +81,16 @@ fn match_fault(fault: RfMatchFault) -> &'static str {
         RfMatchFault::PositionLost => "off its set position",
         RfMatchFault::MatchFailed => "the match reports a failure",
         RfMatchFault::IoInvalid => "input not valid",
+    }
+}
+
+/// A rotation drive's fault in words (Goal 21).
+fn drive_fault(fault: DriveFault) -> &'static str {
+    match fault {
+        DriveFault::StartTimeout => "did not start turning",
+        DriveFault::Stalled => "stopped turning",
+        DriveFault::TurnsWhenStopped => "turns with its speed at zero",
+        DriveFault::IoInvalid => "its input is not valid",
     }
 }
 
@@ -211,6 +221,15 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
                 Some(d) => format!("cold in {}", long_time(d)),
                 None => "cold in —".to_owned(),
             },
+        ),
+        DeviceStatus::RotationDrive(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| drive_fault(f).to_owned()),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.speed != 0.0,
+            String::new(),
         ),
         DeviceStatus::GenevaIndexer(s) => (
             match s.state {
@@ -383,6 +402,10 @@ pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -
             number(s.temperature),
             number(s.setpoint)
         ));
+    }
+    if let DeviceStatus::RotationDrive(s) = status {
+        let measured = s.measured.map_or("—".to_owned(), |v| format!("{v:.1}"));
+        return Some(format!("{:.1} {unit}, turning {measured} rpm", s.speed));
     }
     if let DeviceStatus::GenevaIndexer(s) = status {
         let pocket = |p: Option<u8>| p.map_or("—".to_owned(), |p| p.to_string());

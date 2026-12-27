@@ -15,11 +15,11 @@ use vc_config::{
 };
 use vc_device::{
     BusDuration, BusTime, Contactor, ContactorCommand, ContactorInputs, CryoCommand, CryoInputs,
-    CryoPump, Gauge, GaugeInputs, Geneva, GenevaCommand, GenevaInputs, Mfc, MfcCommand, MfcInputs,
-    RfCommand, RfGenerator, RfInputs, RfMatch, RfMatchCommand, RfMatchInputs, TemperatureCommand,
-    TemperatureController, TemperatureInputs, ThrottleValve, ThrottleValveCommand,
-    ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand,
-    TwoPositionInputs, Valve, ValveCommand, ValveInputs,
+    CryoPump, Drive, DriveCommand, DriveInputs, Gauge, GaugeInputs, Geneva, GenevaCommand,
+    GenevaInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs, RfMatch,
+    RfMatchCommand, RfMatchInputs, TemperatureCommand, TemperatureController, TemperatureInputs,
+    ThrottleValve, ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand, TurboInputs,
+    TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
 };
 use vc_io::{InstrumentChange, IoBackend, Ports};
 use vc_system::{Devices, System, Taken, Tool};
@@ -42,6 +42,7 @@ enum Machine {
         curve: Option<Curve>,
     },
     Geneva(Geneva),
+    Drive(Drive),
 }
 
 /// What a device does at its next step.
@@ -83,7 +84,8 @@ struct Device {
     /// for a temperature controller; the load and tune positions, tuning,
     /// failed, then the DC bias and the two errors for an RF match;
     /// temperature then running for a cryo pump; the index, then the pocket
-    /// sensors, lowest bit first, for an indexer.
+    /// sensors, lowest bit first, for an indexer; the once-a-turn sensor for a rotation
+    /// drive.
     inputs: [Option<usize>; INPUTS],
     /// How each analog input's raw value becomes engineering units.
     scales: [Option<Scale>; INPUTS],
@@ -322,6 +324,20 @@ impl Device {
                 d.scales[0] = scale_of(bus, *temperature);
                 d
             }
+            DeviceSpec::RotationDrive {
+                config,
+                speed,
+                turn_input,
+                ..
+            } => {
+                let machine = Machine::Drive(Drive::new(*config));
+                let mut d = Self::with(machine, DeviceKind::RotationDrive);
+                d.outputs[0] = Some(*speed);
+                d.output_scales[0] = output_scale(bus, *speed);
+                d.inputs[0] = Some(*turn_input);
+                d.raw[0] = d.to_raw(0, 0.0);
+                d
+            }
             DeviceSpec::GenevaIndexer {
                 config,
                 run,
@@ -396,6 +412,7 @@ impl Device {
             Machine::Match(m) => m.clear_output(),
             Machine::Cryo { machine, .. } => machine.clear_output(),
             Machine::Geneva(m) => m.clear_output(),
+            Machine::Drive(m) => m.clear_output(),
         }
     }
 
@@ -412,7 +429,7 @@ impl Device {
             return;
         }
         self.raw = [0; OUTPUTS];
-        if let Machine::Mfc(_) | Machine::ThrottleValve(_) = self.machine {
+        if let Machine::Mfc(_) | Machine::ThrottleValve(_) | Machine::Drive(_) = self.machine {
             self.raw[0] = self.to_raw(0, 0.0);
         }
         if let Machine::Rf(_) | Machine::Match(_) = self.machine {
@@ -445,6 +462,7 @@ impl Device {
             Machine::Match(m) => DeviceStatus::RfMatch(m.status(now)),
             Machine::Cryo { machine, .. } => DeviceStatus::CryoPump(machine.status(now)),
             Machine::Geneva(m) => DeviceStatus::GenevaIndexer(m.status(now)),
+            Machine::Drive(m) => DeviceStatus::RotationDrive(m.status(now)),
         }
     }
 
@@ -692,6 +710,24 @@ impl Device {
                 };
                 let r = m.step(now, inputs, command);
                 ([i32::from(r.compressor), 0, 0], r.command_rejected)
+            }
+            Machine::Drive(m) => {
+                let command = match pending {
+                    Pending::AllOff | Pending::Command(DeviceCommand::Stop) => {
+                        Some(DriveCommand::Stop)
+                    }
+                    Pending::Command(DeviceCommand::StartAt(v)) => Some(DriveCommand::Start(v)),
+                    Pending::Command(DeviceCommand::Park) => Some(DriveCommand::Park),
+                    Pending::Command(DeviceCommand::Reset) => Some(DriveCommand::Reset),
+                    Pending::Nothing | Pending::Command(_) => None,
+                };
+                let inputs = DriveInputs {
+                    turn: on(0),
+                    valid,
+                    bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                ([self.to_raw(0, r.speed), 0, 0], r.command_rejected)
             }
             Machine::Geneva(m) => {
                 let command = match pending {

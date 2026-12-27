@@ -1,9 +1,9 @@
 use vc_device::{
-    ContactorCommand, ContactorStatus, CryoCommand, CryoStatus, GaugeState, GaugeStatus,
-    GenevaCommand, GenevaStatus, MfcCommand, MfcStatus, RfCommand, RfMatchCommand, RfMatchStatus,
-    RfMode, RfStatus, TemperatureCommand, TemperatureStatus, ThrottleValveCommand,
-    ThrottleValveStatus, TurboCommand, TurboStatus, TwoPositionCommand, TwoPositionStatus,
-    ValveCommand, ValveStatus,
+    ContactorCommand, ContactorStatus, CryoCommand, CryoStatus, DriveCommand, DriveStatus,
+    GaugeState, GaugeStatus, GenevaCommand, GenevaStatus, MfcCommand, MfcStatus, RfCommand,
+    RfMatchCommand, RfMatchStatus, RfMode, RfStatus, TemperatureCommand, TemperatureStatus,
+    ThrottleValveCommand, ThrottleValveStatus, TurboCommand, TurboStatus, TwoPositionCommand,
+    TwoPositionStatus, ValveCommand, ValveStatus,
 };
 
 use crate::SignalId;
@@ -33,6 +33,7 @@ pub enum DeviceKind {
     RfMatch,
     CryoPump,
     GenevaIndexer,
+    RotationDrive,
 }
 
 /// What a client may ask of a device. Each kind accepts some of these; see
@@ -84,6 +85,11 @@ pub enum DeviceCommand {
     /// Send an indexer to a pocket, numbered from 1. Not a whole number, or
     /// not one of its pockets, is rejected.
     GoTo(f32),
+    /// Turn a rotation drive at this speed, in the unit of its output. One it
+    /// does not turn at is rejected.
+    StartAt(f32),
+    /// Turn a rotation drive to its sensor, and stop there.
+    Park,
 }
 
 impl DeviceCommand {
@@ -96,7 +102,8 @@ impl DeviceCommand {
             | DeviceCommand::SetTemperature(v)
             | DeviceCommand::SetLoad(v)
             | DeviceCommand::SetTune(v)
-            | DeviceCommand::GoTo(v) => Some(v),
+            | DeviceCommand::GoTo(v)
+            | DeviceCommand::StartAt(v) => Some(v),
             _ => None,
         }
     }
@@ -111,6 +118,7 @@ impl DeviceCommand {
             DeviceCommand::SetLoad(_) => DeviceCommand::SetLoad(value),
             DeviceCommand::SetTune(_) => DeviceCommand::SetTune(value),
             DeviceCommand::GoTo(_) => DeviceCommand::GoTo(value),
+            DeviceCommand::StartAt(_) => DeviceCommand::StartAt(value),
             other => other,
         }
     }
@@ -118,6 +126,12 @@ impl DeviceCommand {
     /// Its value counts something, and must be a whole number.
     pub fn is_whole(self) -> bool {
         matches!(self, DeviceCommand::GoTo(_))
+    }
+
+    /// A value outside its device's range is refused. The others hold it to
+    /// the range.
+    pub fn refuses_out_of_range(self) -> bool {
+        matches!(self, DeviceCommand::GoTo(_) | DeviceCommand::StartAt(_))
     }
 }
 
@@ -172,6 +186,12 @@ impl DeviceKind {
                 DeviceCommand::MatchHold,
                 DeviceCommand::SetLoad(0.0),
                 DeviceCommand::SetTune(0.0),
+                DeviceCommand::Reset,
+            ],
+            DeviceKind::RotationDrive => &[
+                DeviceCommand::StartAt(0.0),
+                DeviceCommand::Stop,
+                DeviceCommand::Park,
                 DeviceCommand::Reset,
             ],
             DeviceKind::GenevaIndexer => &[
@@ -323,6 +343,7 @@ pub enum DeviceStatus {
     RfMatch(RfMatchStatus),
     CryoPump(CryoStatus),
     GenevaIndexer(GenevaStatus),
+    RotationDrive(DriveStatus),
 }
 
 impl DeviceStatus {
@@ -342,6 +363,7 @@ impl DeviceStatus {
             DeviceStatus::RfMatch(s) => s.fault.is_some(),
             DeviceStatus::CryoPump(s) => s.fault.is_some(),
             DeviceStatus::GenevaIndexer(s) => s.fault.is_some(),
+            DeviceStatus::RotationDrive(s) => s.fault.is_some(),
         }
     }
 
@@ -362,6 +384,7 @@ impl DeviceStatus {
             DeviceStatus::RfMatch(s) => s.hold,
             DeviceStatus::CryoPump(s) => s.compressor,
             DeviceStatus::GenevaIndexer(s) => s.run || s.reverse,
+            DeviceStatus::RotationDrive(s) => s.speed != 0.0,
         }
     }
 
@@ -475,6 +498,16 @@ impl DeviceStatus {
                 };
                 s.state.refusal(command)
             }
+            DeviceStatus::RotationDrive(s) => {
+                let command = match command {
+                    DeviceCommand::StartAt(v) => DriveCommand::Start(v),
+                    DeviceCommand::Stop => DriveCommand::Stop,
+                    DeviceCommand::Park => DriveCommand::Park,
+                    DeviceCommand::Reset => DriveCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.refusal(command)
+            }
             DeviceStatus::GenevaIndexer(s) => {
                 let command = match command {
                     DeviceCommand::GoTo(v) => GenevaCommand::Go(v),
@@ -501,6 +534,7 @@ impl DeviceStatus {
             DeviceStatus::ThrottleValve(s) => s.setpoint,
             DeviceStatus::TemperatureController(s) => s.setpoint,
             DeviceStatus::GenevaIndexer(s) => s.wanted.or(s.pocket).map(f32::from),
+            DeviceStatus::RotationDrive(s) => Some(s.speed).filter(|v| *v != 0.0),
             _ => None,
         }
     }
@@ -609,6 +643,17 @@ impl DeviceStatus {
                 elapsed: None,
                 timeout: None,
                 last_cooldown: None,
+            }),
+            DeviceKind::RotationDrive => DeviceStatus::RotationDrive(DriveStatus {
+                state: vc_device::DriveState::Stopping,
+                fault: None,
+                speed: 0.0,
+                measured: None,
+                min_speed: 0.0,
+                max_speed: 0.0,
+                parks: true,
+                elapsed: None,
+                timeout: None,
             }),
             DeviceKind::GenevaIndexer => DeviceStatus::GenevaIndexer(GenevaStatus {
                 state: vc_device::GenevaState::Unknown,

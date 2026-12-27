@@ -13,6 +13,7 @@
 
 mod contactor;
 mod cryo;
+mod drive;
 mod gauge;
 mod geneva;
 mod mfc;
@@ -33,6 +34,9 @@ pub use contactor::{
 pub use cryo::{
     COLDEST_KELVIN, CryoCommand, CryoConfig, CryoFault, CryoInputs, CryoOnFault, CryoPump,
     CryoState, CryoStatus, CryoStep,
+};
+pub use drive::{
+    Drive, DriveCommand, DriveConfig, DriveFault, DriveInputs, DriveState, DriveStatus, DriveStep,
 };
 pub use gauge::{Gauge, GaugeConfig, GaugeConversion, GaugeInputs, GaugeState, GaugeStatus};
 pub use geneva::{

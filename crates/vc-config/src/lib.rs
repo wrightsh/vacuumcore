@@ -36,8 +36,8 @@ pub use behaviors::{
 };
 pub use bus::{
     InstrumentRef, ResolvedBus, ResolvedSignal, ResolvedSlave, SIM_CONTROLLER, Sdo, SimActuator,
-    SimChamber, SimCryo, SimFault, SimForeline, SimGas, SimGeneva, SimHeater, SimInput, SimLine,
-    SimLinearGauge, SimLink, SimLogGauge, SimThrottle, SimTurbo, resolve,
+    SimChamber, SimCryo, SimDrive, SimFault, SimForeline, SimGas, SimGeneva, SimHeater, SimInput,
+    SimLine, SimLinearGauge, SimLink, SimLogGauge, SimThrottle, SimTurbo, resolve,
 };
 pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, PortDef, RawType, SignalDef,
@@ -126,6 +126,12 @@ pub const BENCH_CRYO_DEVICES: &str = include_str!("../../../tools/bench/cryo/dev
 pub const BENCH_GENEVA_CONFIG: &str = include_str!("../../../tools/bench/geneva/bus.toml");
 /// A Geneva indexer on [`BENCH_GENEVA_CONFIG`].
 pub const BENCH_GENEVA_DEVICES: &str = include_str!("../../../tools/bench/geneva/devices.toml");
+
+/// The bench for the rotation drive check (Goal 21), a relay playing the
+/// sensor; on the simulator, a dome.
+pub const BENCH_DRIVE_CONFIG: &str = include_str!("../../../tools/bench/drive/bus.toml");
+/// A rotation drive on [`BENCH_DRIVE_CONFIG`].
+pub const BENCH_DRIVE_DEVICES: &str = include_str!("../../../tools/bench/drive/devices.toml");
 
 /// The bench with an Omron E5CC on the EL6021 (Goal 17).
 pub const BENCH_HEATER_CONFIG: &str = include_str!("../../../tools/bench/heater/bus.toml");

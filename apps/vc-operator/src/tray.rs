@@ -31,8 +31,6 @@ pub enum Action {
 fn checked_as(command: DeviceCommand) -> DeviceCommand {
     match command {
         DeviceCommand::SetFlow(_) => DeviceCommand::SetFlow(1.0),
-        // Every indexer has a pocket 1.
-        DeviceCommand::GoTo(_) => DeviceCommand::GoTo(1.0),
         other => other,
     }
 }
@@ -277,6 +275,7 @@ fn setpoint_field(
         DeviceCommand::SetLoad(_) => ("Load setpoint", 0),
         DeviceCommand::SetTune(_) => ("Tune setpoint", 1),
         DeviceCommand::GoTo(_) => ("Pocket", 0),
+        DeviceCommand::StartAt(_) => ("Speed", 0),
         _ => ("Setpoint", 0),
     };
     let id = ui.make_persistent_id(("tray setpoint", device.0, slot));
@@ -369,5 +368,6 @@ pub(crate) fn kind_title(kind: DeviceKind) -> &'static str {
         DeviceKind::RfMatch => "RF match",
         DeviceKind::CryoPump => "Cryo pump",
         DeviceKind::GenevaIndexer => "Geneva indexer",
+        DeviceKind::RotationDrive => "Rotation drive",
     }
 }

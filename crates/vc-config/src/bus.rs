@@ -99,6 +99,24 @@ pub struct SimActuator {
     pub travel_ms: u32,
 }
 
+/// Simulator model of a rotation drive (Goal 21, D210). It turns at
+/// `full_speed_rpm` at the top of its output's scale and in proportion below
+/// it, but not at all below `runs_above`, which is in the output's unit. Its
+/// speed follows at an even rate. The input is on for `pulse_deg` of each
+/// turn. Indices are into [`ResolvedBus::signals`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimDrive {
+    pub speed: usize,
+    pub turn_input: usize,
+    pub runs_above: f32,
+    pub full_speed_rpm: f32,
+    /// From a standstill to full speed.
+    pub start_ms: u32,
+    /// And back.
+    pub stop_ms: u32,
+    pub pulse_deg: f32,
+}
+
 /// Simulator model of a Geneva indexer (Goal 21, D209). Its input turns once
 /// in `turn_ms` while `run` is on, backward while `reverse` is on as well;
 /// each turn is one pocket. The index is on for `index_deg` of a turn about
@@ -465,6 +483,7 @@ pub struct ResolvedBus {
     pub sim_actuators: Vec<SimActuator>,
     pub sim_pumps: Vec<SimPump>,
     pub sim_genevas: Vec<SimGeneva>,
+    pub sim_drives: Vec<SimDrive>,
     pub sim_rf: Vec<SimRf>,
     pub sim_matches: Vec<SimMatch>,
     pub sim_plasmas: Vec<SimPlasma>,
@@ -491,6 +510,7 @@ impl ResolvedBus {
                 .sim_genevas
                 .iter()
                 .any(|g| g.index_input == signal || g.position_inputs.contains(&signal))
+            || self.sim_drives.iter().any(|d| d.turn_input == signal)
             || self.sim_rf.iter().any(|g| {
                 g.forward == signal || g.reflected == Some(signal) || g.rf_status == Some(signal)
             })
@@ -592,6 +612,8 @@ struct RawSim {
     #[serde(default)]
     geneva: Vec<RawGeneva>,
     #[serde(default)]
+    drive: Vec<RawDrive>,
+    #[serde(default)]
     rf: Vec<RawRf>,
     #[serde(default, rename = "match")]
     matches: Vec<RawMatch>,
@@ -615,6 +637,18 @@ struct RawSimFault {
     value: Option<f64>,
     #[serde(default)]
     after_s: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDrive {
+    speed: String,
+    turn_input: String,
+    runs_above: f32,
+    full_speed_rpm: f32,
+    start_ms: u32,
+    stop_ms: u32,
+    pulse_deg: f32,
 }
 
 #[derive(Deserialize)]
@@ -908,6 +942,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         sim_actuators: Vec::new(),
         sim_pumps: Vec::new(),
         sim_genevas: Vec::new(),
+        sim_drives: Vec::new(),
         sim_rf: Vec::new(),
         sim_matches: Vec::new(),
         sim_plasmas: Vec::new(),
@@ -1183,6 +1218,11 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
     for g in raw.sim.geneva {
         let sim = geneva(&bus, &g)?;
         bus.sim_genevas.push(sim);
+    }
+
+    for d in raw.sim.drive {
+        let sim = drive(&bus, &d)?;
+        bus.sim_drives.push(sim);
     }
 
     for g in raw.sim.rf {
@@ -1861,6 +1901,65 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
         throttle,
         cryo,
         gas,
+    })
+}
+
+/// Check one `[[sim.drive]]`.
+fn drive(bus: &ResolvedBus, d: &RawDrive) -> Result<SimDrive, String> {
+    let at = format!("sim drive on `{}`", d.speed);
+    let find = |key: &str, name: &str| {
+        let idx = bus.signal(name);
+        idx.ok_or_else(|| format!("{at}: `{key}`: there is no signal `{name}`"))
+    };
+    let speed = find("speed", &d.speed)?;
+    let sig = &bus.signals[speed];
+    let top = match &sig.scale {
+        Some(scale) if sig.direction == Direction::Output => scale.eng_range().1,
+        _ => {
+            return Err(format!(
+                "{at}: `speed` must be an analog output with a scale"
+            ));
+        }
+    };
+    let turn_input = find("turn_input", &d.turn_input)?;
+    let sig = &bus.signals[turn_input];
+    if sig.kind() != SignalKind::Digital || sig.direction != Direction::Input {
+        return Err(format!("{at}: `turn_input` must be a digital input"));
+    }
+    if bus.driven(turn_input) {
+        return Err(format!("{at}: `{}` already has a source", d.turn_input));
+    }
+    if !(0.0..top).contains(&d.runs_above) {
+        return Err(format!(
+            "{at}: `runs_above` must be 0 or more, and below {top}"
+        ));
+    }
+    if !(d.full_speed_rpm > 0.0 && d.full_speed_rpm.is_finite()) {
+        return Err(format!(
+            "{at}: `full_speed_rpm` must be a number above zero"
+        ));
+    }
+    if d.start_ms == 0 || d.stop_ms == 0 {
+        return Err(format!("{at}: `start_ms` and `stop_ms` must be at least 1"));
+    }
+    if !(d.pulse_deg > 0.0 && d.pulse_deg <= 180.0) {
+        return Err(format!("{at}: `pulse_deg` must be above 0, up to 180"));
+    }
+    // Shorter, and a cycle could pass over it.
+    let pulse_ms = 60_000.0 / d.full_speed_rpm * d.pulse_deg / 360.0;
+    if pulse_ms < 2.0 * bus.cycle_ms as f32 {
+        return Err(format!(
+            "{at}: at full speed the input is on for {pulse_ms:.1} ms; it must be two cycles"
+        ));
+    }
+    Ok(SimDrive {
+        speed,
+        turn_input,
+        runs_above: d.runs_above,
+        full_speed_rpm: d.full_speed_rpm,
+        start_ms: d.start_ms,
+        stop_ms: d.stop_ms,
+        pulse_deg: d.pulse_deg,
     })
 }
 
@@ -2771,5 +2870,47 @@ mod tests {
             crate::GENEVA_BUS
         );
         assert!(load(&twice).unwrap_err().contains("already has a source"));
+    }
+
+    #[test]
+    fn a_simulated_drive() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let load = |text: &str| resolve("bus.toml", text, &catalogue).map_err(|e| e.to_string());
+        let text = crate::BENCH_DRIVE_CONFIG;
+        let bus = load(text).unwrap();
+        assert_eq!(bus.signals[bus.sim_drives[0].speed].name, "ao.speed");
+        for (from, to, want) in [
+            (
+                "speed = \"ao.speed\"",
+                "speed = \"do.ch1\"",
+                "must be an analog output",
+            ),
+            (
+                "turn_input = \"di.ch6\"",
+                "turn_input = \"do.ch6\"",
+                "must be a digital input",
+            ),
+            (
+                "turn_input = \"di.ch6\"",
+                "turn_input = \"di.ch8\"",
+                "already has a source",
+            ),
+            (
+                "full_speed_rpm = 60.0",
+                "full_speed_rpm = 0.0",
+                "must be a number above zero",
+            ),
+            (
+                "full_speed_rpm = 60.0",
+                "full_speed_rpm = 600.0",
+                "it must be two cycles",
+            ),
+            ("pulse_deg = 15.0", "pulse_deg = 0.0", "must be above 0"),
+            ("runs_above = 7.4", "runs_above = 60.0", "and below 60"),
+        ] {
+            assert!(text.contains(from), "{from}");
+            let p = load(&text.replace(from, to)).unwrap_err();
+            assert!(p.contains(want), "{to}: {p}");
+        }
     }
 }

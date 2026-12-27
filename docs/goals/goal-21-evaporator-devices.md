@@ -202,7 +202,7 @@ only tightens what `parked` means.
 |---|---|---|
 | 1 | Which code do Bit 1 to Bit 3 give at each of the 6 pockets? What do they give between pockets? Is a sensor on at metal or at a gap? | The indexer's `codes` table, and which codes mean "nowhere" |
 | 2 | Which sensor curve does the DRC-80 have (D or E; PROM U13 is marked Version 4 or Version 5), and which sensor is in the pump? What does its display say at room temperature and cold, beside the voltage on pins A and B? | The curve file, and the bench check of it |
-| 3 | The dome: what is its slowest and its fastest speed in use, in turns a minute, and at what speed output? Is the prox on while the dome rests at the load position, or only passed? How far does the dome coast? | `turn_timeout_ms`, the unit of the speed, and what `parked` can mean |
+| 3 | The dome: what is its slowest and its fastest speed in use, in turns a minute, and at what speed output? Is the prox on while the dome rests at the load position, or only passed? How far does the dome coast? *The user, 2026-12-27: to be checked; hardly faster than 60 a minute. A little past the prox is fine* | `turn_timeout_ms`, the unit of the speed, and what `parked` can mean |
 | 4 | Which way does the crucible turn with Forward/Rev off, and do the pocket numbers go up that way? May it turn either way to take the shorter path? *Not known yet (the user, 2026-12-27): a key, `forward_counts`* | The indexer's direction |
 | 5 | What is Aux Valve for? Which of the four thermocouple gauges is where (two are answered: foreline, cryo)? | The tool folder's signals |
 | 6 | Hi Vac has two lines (108x07 and 109x00). Two coils of one valve, open and close? The user is checking | A valve has one output today |
@@ -471,7 +471,7 @@ and stays off (A5).
 |---|---|---|
 | `drive.start` | a speed, `min_speed` to the output's full scale | Runs at that speed; while running, changes it |
 | `drive.stop` | | Speed zero |
-| `drive.park` | | Runs at `park_speed` to the next pulse, then speed zero |
+| `drive.park` | | Runs at `park_speed` to the next pulse, or the one after when it was turning, then speed zero |
 | `drive.reset` | | Clears a fault |
 
 | State | Settled | Meaning |
@@ -498,8 +498,7 @@ and stays off (A5).
   assumption, and a test runs at that.
 - **The time a turn may take** follows the speed: `turn_timeout_ms` at
   `min_speed`, and less in proportion at a higher one, with a floor. To
-  settle in step 0: or one fixed time, which finds a stall at full speed
-  late.
+  settled in step 0: this, with a floor of a second (D210).
 - **`parked` says where it was stopped, not where it is.** The dome coasts.
   Whether the sensor is still on at rest is question 3; if it is, `parked`
   can require it.
@@ -512,8 +511,8 @@ and stays off (A5).
   `drive.park`, which switches an output on (D95).
 - **Readings:** the speed set (a setpoint), and the speed measured from the
   time between the last two pulses, in turns a minute.
-- **Abort and hold:** to settle in step 0; a dome usually goes on turning
-  through a hold and stops on an abort.
+- **Abort and hold:** the dome goes on turning through a hold and stops on an
+  abort (the user, 2026-12-27, D210).
 
 ### The simulator
 
@@ -690,9 +689,16 @@ As the add-device skill lists for every kind, three times. And:
   and 12 assumptions. A scenario file can wire a list of inputs, and a tool's
   sheet has a row for each. The codes and the direction are stand-ins until
   questions 1 and 4 are answered.
-- [ ] **21.7 The dome drive:** step 0, the pulse, park, the kind through
+- [x] **21.7 The dome drive:** step 0, the pulse, park, the kind through
   every layer, on screen, its bench set-up, its document.
   *Check:* question 3 is answered.
+  *Result (2026-12-27), looked at and approved by the user:* D210. It
+  starts, runs, parks a few degrees past its sensor from any speed, and says of
+  each fault of the simulated dome what it was expected to. The icon after the
+  OTC_Icons dome; `tools/bench/drive`, on the simulator a dome;
+  `docs/devices/rotation_drive.md`, with 17 scenarios and 11 assumptions. The
+  speeds are stand-ins, 60 turns a minute at 10 V, until question 3 is
+  answered.
 - [ ] **21.8 The tool folder:** bus, devices, interlocks, behaviors,
   layout, run screen, sheet.
   *Check:* the user runs `pump_down`, `regenerate`, `vent`, and `load` on

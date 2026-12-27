@@ -1210,9 +1210,15 @@ const FIRST_TEMPERATURE: f64 = 50.0;
 /// And one on an indexer's pocket (Goal 21, D205).
 const POCKET: &str = "pocket";
 
-/// The value a command begins with in the editor: the first pocket, or zero.
-fn first_value(command: DeviceCommand) -> Number<f64> {
-    Number::Value(if command.is_whole() { 1.0 } else { 0.0 })
+/// The value a command begins with in the editor: zero, or for one that
+/// would be refused with it the lowest the device takes.
+fn first_value(command: DeviceCommand, device: &Device) -> Number<f64> {
+    let low = device.range.map_or(0.0, |(low, _)| f64::from(low));
+    Number::Value(if command.refuses_out_of_range() {
+        low
+    } else {
+        0.0
+    })
 }
 
 fn commands(ui: &mut Ui, node: &mut NodeDef, choices: &Choices, params: &[Param]) {
@@ -1261,7 +1267,9 @@ fn set_command_device(c: &mut CommandDef, d: &Device) {
     c.command = first
         .and_then(|cmd| command_id(d.kind, cmd))
         .map(str::to_owned);
-    c.value = first.filter(|c| c.value().is_some()).map(first_value);
+    c.value = first
+        .filter(|c| c.value().is_some())
+        .map(|c| first_value(c, d));
     c.until = None;
 }
 
@@ -1293,9 +1301,11 @@ fn command(ui: &mut Ui, c: &mut CommandDef, choices: &Choices, params: &[Param])
                     .clicked()
                 {
                     c.command = Some(id.to_owned());
-                    c.value = cmd
-                        .value()
-                        .map(|_| c.value.clone().unwrap_or_else(|| first_value(*cmd)));
+                    c.value = cmd.value().map(|_| {
+                        c.value
+                            .clone()
+                            .unwrap_or_else(|| first_value(*cmd, &device))
+                    });
                 }
             }
         });

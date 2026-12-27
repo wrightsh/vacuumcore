@@ -120,7 +120,7 @@ impl List<'_> {
                 Model::RfReflected => Some("reflected"),
                 Model::CryoSensor => Some("temperature"),
                 // Its index, and each pocket sensor.
-                Model::GenevaSensor => Some(""),
+                Model::GenevaSensor | Model::DriveSensor => Some(""),
                 _ => None,
             };
             let only = if let Some(second) = second {

@@ -1343,6 +1343,7 @@ fn kind_text(kind: vc_api::DeviceKind) -> &'static str {
         vc_api::DeviceKind::RfMatch => "RF match",
         vc_api::DeviceKind::CryoPump => "cryo pump",
         vc_api::DeviceKind::GenevaIndexer => "Geneva indexer",
+        vc_api::DeviceKind::RotationDrive => "rotation drive",
     }
 }
 

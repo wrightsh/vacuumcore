@@ -132,6 +132,7 @@ pub(crate) fn title(kind: DeviceKind) -> &'static str {
         DeviceKind::RfMatch => "RF match",
         DeviceKind::CryoPump => "Cryo pump",
         DeviceKind::GenevaIndexer => "Geneva indexer",
+        DeviceKind::RotationDrive => "Rotation drive",
     }
 }
 
@@ -472,6 +473,7 @@ fn range(range: Option<(RangeEnd, RangeEnd)>) -> String {
         RangeEnd::Zero => "0".to_owned(),
         RangeEnd::FullTravel => "100".to_owned(),
         RangeEnd::One => "1".to_owned(),
+        RangeEnd::Top(key) => format!("the top of the scale of {}", code(key)),
         RangeEnd::Count(key) => format!("how many {} there are", code(key)),
         RangeEnd::Coldest => {
             format!(
@@ -774,7 +776,7 @@ fn interlocks(f: &Facts) -> String {
             let above = if t.at_zero { " above 0" } else { "" };
             vec![
                 format!("{}{zero}", code(t.command)),
-                format!("{}{above}", code(t.undoes)),
+                format!("{}{above}", codes(t.undoes.iter().copied())),
                 codes(t.nothing_to_send.iter().copied()),
             ]
         })

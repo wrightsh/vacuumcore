@@ -47,10 +47,13 @@ pub enum Reading {
     PhaseError,
     /// The pocket an indexer is at, numbered from 1: a count, with no unit.
     Pocket,
+    /// How fast a rotation drive turns by its pulses, in turns a minute: not
+    /// in its device's unit.
+    Rpm,
 }
 
 impl Reading {
-    pub const ALL: [Reading; 16] = [
+    pub const ALL: [Reading; 17] = [
         Reading::Pressure,
         Reading::Setpoint,
         Reading::Flow,
@@ -67,6 +70,7 @@ impl Reading {
         Reading::MagError,
         Reading::PhaseError,
         Reading::Pocket,
+        Reading::Rpm,
     ];
 
     /// The name in a variable's name.
@@ -88,6 +92,7 @@ impl Reading {
             Reading::MagError => "mag_error",
             Reading::PhaseError => "phase_error",
             Reading::Pocket => "pocket",
+            Reading::Rpm => "rpm",
         }
     }
 
@@ -110,6 +115,7 @@ impl Reading {
             Reading::MagError => "Magnitude error",
             Reading::PhaseError => "Phase error",
             Reading::Pocket => "Pocket",
+            Reading::Rpm => "Measured speed",
         }
     }
 
@@ -125,6 +131,7 @@ impl Reading {
             | Reading::LoadPosition
             | Reading::TunePosition => Some("%"),
             Reading::DcBias | Reading::MagError | Reading::PhaseError => Some("V"),
+            Reading::Rpm => Some("rpm"),
             _ => None,
         }
     }
@@ -156,6 +163,7 @@ impl DeviceKind {
             }
             DeviceKind::CryoPump => &[Reading::Temperature],
             DeviceKind::GenevaIndexer => &[Reading::Setpoint, Reading::Pocket],
+            DeviceKind::RotationDrive => &[Reading::Setpoint, Reading::Rpm],
             DeviceKind::RfMatch => &[
                 Reading::LoadSetpoint,
                 Reading::TuneSetpoint,
@@ -194,6 +202,8 @@ impl DeviceStatus {
             (DeviceStatus::CryoPump(s), Reading::Temperature) => s.temperature,
             (DeviceStatus::GenevaIndexer(s), Reading::Setpoint) => s.wanted.map(f32::from),
             (DeviceStatus::GenevaIndexer(s), Reading::Pocket) => s.pocket.map(f32::from),
+            (DeviceStatus::RotationDrive(s), Reading::Setpoint) => Some(s.speed),
+            (DeviceStatus::RotationDrive(s), Reading::Rpm) => s.measured,
             (DeviceStatus::RfMatch(s), Reading::LoadSetpoint) => s.load_setpoint,
             (DeviceStatus::RfMatch(s), Reading::TuneSetpoint) => s.tune_setpoint,
             (DeviceStatus::RfMatch(s), Reading::LoadPosition) => s.load_position,
@@ -298,6 +308,7 @@ mod tests {
         // Goal 21 (D202).
         assert_eq!(names(DeviceKind::CryoPump), ["temperature"]);
         assert_eq!(names(DeviceKind::GenevaIndexer), ["setpoint", "pocket"]);
+        assert_eq!(names(DeviceKind::RotationDrive), ["setpoint", "rpm"]);
         // Goal 19 (D194).
         assert_eq!(
             names(DeviceKind::RfMatch),

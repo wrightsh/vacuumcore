@@ -1163,7 +1163,7 @@ fn a_system_cannot_be_named_tool() {
 }
 
 /// The demo tool has no temperature controller and no contactor (Goal 17),
-/// and no cryo pump and no indexer (Goal 21): the demo bus with what they
+/// and no cryo pump, indexer, or rotation drive (Goal 21): the demo bus with what they
 /// need, and the devices.
 fn with_a_heater(devices: &str) -> (vc_config::ResolvedBus, String) {
     let port = r#"
@@ -1190,6 +1190,10 @@ name = "ai_c"
 position = 18
 type = "EL1008"
 name = "di_k"
+[[slave]]
+position = 19
+type = "EL4002"
+name = "ao_k"
 "#;
     let device = r#"
 [[device]]
@@ -1234,6 +1238,18 @@ index_input = "di_k.ch1"
 position_inputs = ["di_k.ch2", "di_k.ch3", "di_k.ch4"]
 codes = [1, 2, 3, 4, 5, 6]
 step_timeout_ms = 8000
+
+[[device]]
+name = "dome"
+system = "chamber"
+type = "rotation_drive"
+speed = "ao_k.ch1.value"
+turn_input = "di_k.ch5"
+min_speed = 1.0
+start_timeout_ms = 20000
+turn_timeout_ms = 15000
+stop_ms = 3000
+park_speed = 1.0
 "#;
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
     let bus = resolve("bus.toml", &format!("{DEMO_BUS}{port}"), &catalogue).expect("demo bus");
@@ -1258,6 +1274,7 @@ fn kind_index(kind: vc_api::DeviceKind) -> usize {
         K::RfMatch => 9,
         K::CryoPump => 10,
         K::GenevaIndexer => 11,
+        K::RotationDrive => 12,
     }
 }
 
@@ -1290,7 +1307,7 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
     );
     let (bus, text) = with_a_heater(&text);
     let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
-    let mut seen = [false; 12];
+    let mut seen = [false; 13];
     // Per system: the nodes, and what each command node must compile to.
     let mut nodes: Vec<(String, Vec<String>, Vec<vc_api::behavior::NodeCommand>)> = Vec::new();
     for (n, d) in devices.devices.iter().enumerate() {
@@ -1416,7 +1433,7 @@ fn every_value_of_every_kind_reaches_a_recipe_with_its_devices_range() {
     use vc_api::ValuePlace;
     let (bus, text) = with_a_heater(DEMO_DEVICES);
     let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
-    let mut seen = [false; 12];
+    let mut seen = [false; 13];
     for d in &devices.devices {
         let kind = d.kind();
         let places = kind.value_places();
@@ -1621,4 +1638,22 @@ fn a_pocket_is_a_whole_number_everywhere() {
     assert!(p.contains("takes a whole number"), "{p}");
     let all = with_setting("2").expect("a setting with a pocket");
     assert!(all.owner("chamber").expect("the system").settings[0].is_whole());
+}
+
+/// A speed that the drive does not turn at is refused as the file is read:
+/// the device would refuse it in the run (Goal 21, D210).
+#[test]
+fn a_speed_the_drive_does_not_turn_at_is_refused() {
+    let start = |value: &str| {
+        with_the_crucible(&format!(
+            r#"{{ "states": ["s"], "behaviors": [ {{ "name": "b", "root":
+                {{ "kind": "command", "commands": [ {{ "device": "dome",
+                    "command": "drive.start", "value": {value}, "until": "running" }} ] }} }} ] }}"#
+        ))
+    };
+    start("1.5").expect("a speed, and no whole number");
+    for value in ["0", "0.9", "10.5"] {
+        let p = start(value).expect_err(value);
+        assert!(p.contains("is not a speed `dome` turns at"), "{p}");
+    }
 }

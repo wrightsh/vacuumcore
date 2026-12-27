@@ -35,6 +35,10 @@ pub enum Model {
     Geneva,
     /// Its index or one of its pocket sensors, by that input.
     GenevaSensor,
+    /// A rotation drive, by its speed output.
+    Drive,
+    /// Its once-a-turn sensor, by that input.
+    DriveSensor,
     /// A throttle valve, by its position input.
     Throttle,
     /// The link that drives a gas line's flow, by that input.
@@ -222,7 +226,8 @@ const VOLTS: FaultValue = number("V", -10.0, 10.0);
 const NONE: FaultValue = FaultValue::None;
 
 /// Every fault of every model, as accepted by the user (step 18.4, 19.2 for
-/// a match, 20.1 for a plasma, 21.3 for a cryo pump, and 21.5 for an indexer). A model has a fault once.
+/// a match, 20.1 for a plasma, 21.3 for a cryo pump, 21.5 for
+/// an indexer, and 21.7 for a drive). A model has a fault once.
 #[rustfmt::skip]
 pub const FAULTS: &[FaultRow] = {
     use FaultKind::*;
@@ -253,6 +258,14 @@ pub const FAULTS: &[FaultRow] = {
             "its motor, once it turns, does not stop when its output goes off"),
         row(Geneva, NoReverse, "No reverse", Actuation, NONE,
             "it turns forward, whatever the direction's output says"),
+        row(Drive, Stalled, "Stalled", Actuation, NONE,
+            "does not turn, whatever its speed"),
+        row(Drive, RunsOn, "Runs on", Actuation, NONE,
+            "keeps the speed it had when its output goes to zero"),
+        row(DriveSensor, Dead, "Sensor dead", Sensing, NONE,
+            "its sensor never comes on"),
+        row(DriveSensor, Frozen, "Sensor frozen", Sensing, NONE,
+            "its sensor keeps what it reads"),
         row(GenevaSensor, Dead, "Sensor dead", Sensing, NONE,
             "that sensor never comes on"),
         row(GenevaSensor, Frozen, "Sensor frozen", Sensing, NONE,

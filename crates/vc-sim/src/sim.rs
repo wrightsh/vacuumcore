@@ -784,6 +784,7 @@ pub struct SimBackend {
     actuators: Box<[Actuator]>,
     pumps: Box<[Pump]>,
     genevas: Box<[Geneva]>,
+    drives: Box<[Drive]>,
     rf: Box<[Rf]>,
     matches: Box<[Match]>,
     plasmas: Box<[Plasma]>,
@@ -824,14 +825,14 @@ struct Geneva {
     at: f64,
     turning: bool,
     /// The index, then the pocket sensors, lowest bit first.
-    sensors: Box<[GenevaSensor]>,
+    sensors: Box<[TurnSensor]>,
     motor_dead: bool,
     runs_on: bool,
     no_reverse: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct GenevaSensor {
+struct TurnSensor {
     input: usize,
     dead: bool,
     /// What it reads, whatever is there.
@@ -873,12 +874,74 @@ impl Geneva {
                 None => off <= self.index,
                 Some(bit) => code >> bit & 1 != 0,
             };
-            inputs[s.input] = match s.frozen {
-                _ if s.dead => 0,
-                Some(kept) => kept,
-                None => i32::from(there),
-            };
+            s.write(inputs, there);
         }
+    }
+}
+
+impl TurnSensor {
+    fn new(input: usize) -> Self {
+        TurnSensor {
+            input,
+            dead: false,
+            frozen: None,
+        }
+    }
+
+    fn write(&self, inputs: &mut [i32], there: bool) {
+        inputs[self.input] = match self.frozen {
+            _ if self.dead => 0,
+            Some(kept) => kept,
+            None => i32::from(there),
+        };
+    }
+}
+
+/// A rotation drive and what it turns, as [`vc_config::SimDrive`].
+#[derive(Clone, Debug)]
+struct Drive {
+    speed: usize,
+    /// The output's scale, to its unit.
+    scale: Option<Scale>,
+    runs_above: f64,
+    /// Turns a minute at the top of the scale, and that top.
+    full: (f64, f64),
+    /// How much its speed changes in a cycle, in turns a minute.
+    up: f64,
+    down: f64,
+    /// Turns in a cycle for one turn a minute.
+    a_cycle: f64,
+    /// The share of a turn for which the sensor is on.
+    pulse: f64,
+    sensor: TurnSensor,
+    rpm: f64,
+    /// The last speed it was told that was not zero, in turns a minute.
+    had: f64,
+    /// Turns, from where the sensor comes on.
+    at: f64,
+    stalled: bool,
+    runs_on: bool,
+}
+
+impl Drive {
+    fn step(&mut self, on_bus: &[i32]) {
+        let raw = on_bus[self.speed];
+        let asked = f64::from(self.scale.as_ref().map_or(0.0, |s| s.to_eng(raw)));
+        let mut target = if asked < self.runs_above {
+            0.0
+        } else {
+            asked / self.full.1 * self.full.0
+        };
+        if target > 0.0 {
+            self.had = target;
+        } else if self.runs_on && self.rpm > 0.0 {
+            target = self.had;
+        }
+        if self.stalled {
+            target = 0.0;
+        }
+        self.rpm += (target - self.rpm).clamp(-self.down, self.up);
+        self.at = (self.at + self.rpm * self.a_cycle).rem_euclid(1.0);
     }
 }
 
@@ -1194,6 +1257,36 @@ impl SimBackend {
                     }
                 })
                 .collect(),
+            drives: bus
+                .sim_drives
+                .iter()
+                .filter(|_| loopback)
+                .map(|d| {
+                    let dt = f64::from(bus.cycle_ms);
+                    let rpm = f64::from(d.full_speed_rpm);
+                    // The bus file's own: it says what the output means to
+                    // the drive.
+                    let scale = bus.signals[d.speed].scale.clone();
+                    let top = scale.as_ref().map_or(1.0, |s| s.eng_range().1);
+                    Drive {
+                        speed: d.speed,
+                        scale,
+                        runs_above: f64::from(d.runs_above),
+                        full: (rpm, f64::from(top)),
+                        up: rpm * dt / f64::from(d.start_ms),
+                        down: rpm * dt / f64::from(d.stop_ms),
+                        a_cycle: dt / 60_000.0,
+                        pulse: f64::from(d.pulse_deg) / 360.0,
+                        sensor: TurnSensor::new(d.turn_input),
+                        rpm: 0.0,
+                        had: 0.0,
+                        // Half a turn from its sensor.
+                        at: 0.5,
+                        stalled: false,
+                        runs_on: false,
+                    }
+                })
+                .collect(),
             genevas: bus
                 .sim_genevas
                 .iter()
@@ -1210,11 +1303,7 @@ impl SimBackend {
                     sensors: [g.index_input]
                         .iter()
                         .chain(&g.position_inputs)
-                        .map(|input| GenevaSensor {
-                            input: *input,
-                            dead: false,
-                            frozen: None,
-                        })
+                        .map(|input| TurnSensor::new(*input))
                         .collect(),
                     motor_dead: false,
                     runs_on: false,
@@ -1310,6 +1399,8 @@ impl SimBackend {
             Model::CryoSensor => {
                 chambers.any(|c| c.cryo.as_ref().is_some_and(|p| p.temperature == s))
             }
+            Model::Drive => self.drives.iter().any(|d| d.speed == s),
+            Model::DriveSensor => self.drives.iter().any(|d| d.sensor.input == s),
             Model::Geneva => self.genevas.iter().any(|g| g.run == s),
             Model::GenevaSensor => {
                 let mut all = self.genevas.iter().flat_map(|g| g.sensors.iter());
@@ -1504,6 +1595,8 @@ impl SimBackend {
             FaultKind::Stalled => {
                 let pumps = self.pumps.iter_mut().filter(|p| p.output == s);
                 pumps.for_each(|p| p.stalled = on);
+                let drives = self.drives.iter_mut().filter(|d| d.speed == s);
+                drives.for_each(|d| d.stalled = on);
             }
             FaultKind::CompressorOff | FaultKind::Saturated | FaultKind::HeatLoad => {
                 let pumps = self.chambers.iter_mut().filter_map(|c| c.cryo.as_mut());
@@ -1516,6 +1609,10 @@ impl SimBackend {
                 }
             }
             FaultKind::MotorDead | FaultKind::RunsOn | FaultKind::NoReverse => {
+                if kind == FaultKind::RunsOn {
+                    let drives = self.drives.iter_mut().filter(|d| d.speed == s);
+                    drives.for_each(|d| d.runs_on = on);
+                }
                 for g in self.genevas.iter_mut().filter(|g| g.run == s) {
                     match kind {
                         FaultKind::MotorDead => g.motor_dead = on,
@@ -1582,8 +1679,9 @@ impl SimBackend {
                 }
             }
             FaultKind::Dead | FaultKind::Frozen | FaultKind::OffsetV => {
-                let mut pockets = self.genevas.iter_mut().flat_map(|g| g.sensors.iter_mut());
-                if let Some(x) = pockets.find(|x| x.input == s) {
+                let pockets = self.genevas.iter_mut().flat_map(|g| g.sensors.iter_mut());
+                let mut turns = pockets.chain(self.drives.iter_mut().map(|d| &mut d.sensor));
+                if let Some(x) = turns.find(|x| x.input == s) {
                     if kind == FaultKind::Dead {
                         x.dead = on;
                     } else {
@@ -1673,6 +1771,9 @@ impl SimBackend {
         }
         for g in &mut self.genevas {
             g.step(&self.on_bus);
+        }
+        for d in &mut self.drives {
+            d.step(&self.on_bus);
         }
         // An RF generator's forward power follows the setpoint while RF is
         // on.
@@ -1808,6 +1909,9 @@ impl SimBackend {
         }
         for g in &self.genevas {
             g.write(&mut self.inputs);
+        }
+        for d in &self.drives {
+            d.sensor.write(&mut self.inputs, d.at < d.pulse);
         }
         for g in &self.rf {
             let reflected = g.value * g.share();
@@ -3484,7 +3588,8 @@ mod tests {
         let mut left: Vec<&FaultRow> = FAULTS.iter().collect();
         let cryo = vc_config::CRYO_CHAMBER_BUS;
         let geneva = vc_config::GENEVA_BUS;
-        for text in [&plasma_text(), BENCH_CONFIG, heater, cryo, geneva] {
+        let drive = vc_config::BENCH_DRIVE_CONFIG;
+        for text in [&plasma_text(), BENCH_CONFIG, heater, cryo, geneva, drive] {
             let bus = resolve("bus.toml", text, &catalogue).unwrap();
             let sim = SimBackend::new(&bus, true);
             let plant = sim.describe(&bus);
@@ -3587,7 +3692,8 @@ mod tests {
         let heater = include_str!("../../../tools/bench/heater/bus.toml");
         let demo = plasma_text();
         let (cryo, geneva) = (vc_config::CRYO_CHAMBER_BUS, vc_config::GENEVA_BUS);
-        let buses = [&demo, BENCH_CONFIG, heater, cryo, geneva];
+        let drive = vc_config::BENCH_DRIVE_CONFIG;
+        let buses = [&demo, BENCH_CONFIG, heater, cryo, geneva, drive];
         let mut seen = vec![false; FAULTS.len()];
         for text in buses {
             let bus = resolve("bus.toml", text, &catalogue).unwrap();

@@ -3750,18 +3750,18 @@ impl Check<'_> {
                 (true, Some(Number::Value(v))) if !(*v as f32).is_finite() => {
                     return Err(self.bad(key("value"), "must be a finite number"));
                 }
-                (true, Some(Number::Value(v))) if command.is_whole() => {
-                    let place = ValuePlace::Command(command);
+                (true, Some(Number::Value(v))) if command.refuses_out_of_range() => {
+                    let range = target.value_range(ValuePlace::Command(command));
+                    let (lo, hi) = range.unwrap_or_default();
                     let v = *v as f32;
-                    let in_range = target
-                        .value_range(place)
-                        .is_some_and(|(lo, hi)| (lo..=hi).contains(&v));
-                    if v.fract() != 0.0 || !in_range {
-                        let count = target.value_range(place).map_or(0.0, |(_, hi)| hi);
-                        return Err(self.bad(
-                            key("value"),
-                            format!("{v} is not a pocket of `{name}`; it has 1 to {count}"),
-                        ));
+                    if !(lo..=hi).contains(&v) || (command.is_whole() && v.fract() != 0.0) {
+                        let problem = if command.is_whole() {
+                            format!("{v} is not a pocket of `{name}`; it has {lo} to {hi}")
+                        } else {
+                            let range = range_text(lo.into(), hi.into(), target.unit());
+                            format!("{v} is not a speed `{name}` turns at; it takes {range}")
+                        };
+                        return Err(self.bad(key("value"), problem));
                     }
                     command.with_value(v)
                 }

@@ -19,6 +19,7 @@ They describe equipment protection and process correctness, not safety functions
 | [RF match](rf_match.md) | `rf_match` | An RF matching network that tunes by itself, from its own magnitude and phase detector. |
 | [Cryo pump](cryo_pump.md) | `cryo_pump` | A cryo pump: one digital output runs its helium compressor, and one analog input reads the temperature of its cold head, in kelvin or as the volts of a sensor whose curve is in the catalogue. |
 | [Geneva indexer](geneva_indexer.md) | `geneva_indexer` | A turntable of pockets, such as the crucible of an e-beam evaporator, turned by a Geneva mechanism: each turn of the motor's drive moves it on by one pocket and holds it there. |
+| [Rotation drive](rotation_drive.md) | `rotation_drive` | Something that turns at a speed and has a sensor that is on once a turn, such as the substrate dome of an evaporator. |
 
 ## Tools
 
@@ -30,6 +31,7 @@ interlocks, and the behaviors that use them.
 | [Bench](../tools/bench.md) | [tools/bench](../../tools/bench) | 1 |
 | [Bench: throttle valve](../tools/bench-apc.md) | [tools/bench/apc](../../tools/bench/apc) | 1 |
 | [Bench: cryo pump](../tools/bench-cryo.md) | [tools/bench/cryo](../../tools/bench/cryo) | 1 |
+| [Bench: rotation drive](../tools/bench-drive.md) | [tools/bench/drive](../../tools/bench/drive) | 1 |
 | [Bench: gauge](../tools/bench-gauge.md) | [tools/bench/gauge](../../tools/bench/gauge) | 1 |
 | [Bench: Geneva indexer](../tools/bench-geneva.md) | [tools/bench/geneva](../../tools/bench/geneva) | 1 |
 | [Bench: heater](../tools/bench-heater.md) | [tools/bench/heater](../../tools/bench/heater) | 2 |

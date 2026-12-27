@@ -11,11 +11,11 @@ use vc_api::{DeviceCommand, DeviceKind, DeviceStatus, registry};
 use vc_config::{Curve, DeviceSpec, KeyType, device_keys};
 use vc_device::{
     BusDuration, BusTime, Contactor, ContactorCommand, ContactorInputs, CryoCommand, CryoInputs,
-    CryoPump, Gauge, GaugeInputs, Geneva, GenevaCommand, GenevaInputs, Mfc, MfcCommand, MfcInputs,
-    RfCommand, RfGenerator, RfInputs, RfMatch, RfMatchCommand, RfMatchInputs, TemperatureCommand,
-    TemperatureController, TemperatureInputs, ThrottleValve, ThrottleValveCommand,
-    ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand,
-    TwoPositionInputs, Valve, ValveCommand, ValveInputs,
+    CryoPump, Drive, DriveCommand, DriveInputs, Gauge, GaugeInputs, Geneva, GenevaCommand,
+    GenevaInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs, RfMatch,
+    RfMatchCommand, RfMatchInputs, TemperatureCommand, TemperatureController, TemperatureInputs,
+    ThrottleValve, ThrottleValveCommand, ThrottleValveInputs, Turbo, TurboCommand, TurboInputs,
+    TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve, ValveCommand, ValveInputs,
 };
 
 use crate::markdown::{code, number};
@@ -149,6 +149,7 @@ enum Machine {
         machine: CryoPump,
         curve: Option<Curve>,
     },
+    Drive(Drive),
     Geneva {
         machine: Geneva,
         /// It has a direction output.
@@ -169,6 +170,7 @@ impl Machine {
                 machine: CryoPump::new(*config),
                 curve: curve.clone(),
             }),
+            DeviceSpec::RotationDrive { config, .. } => Ok(Machine::Drive(Drive::new(*config))),
             DeviceSpec::GenevaIndexer {
                 config, reverse, ..
             } => Ok(Machine::Geneva {
@@ -207,6 +209,7 @@ impl Machine {
             Machine::Gauge(_) => Vec::new(),
             Machine::Mfc(_) => vec!["setpoint"],
             Machine::Cryo { .. } => vec!["compressor"],
+            Machine::Drive(_) => vec!["speed"],
             Machine::Geneva { reverse: false, .. } => vec!["run"],
             Machine::Geneva { reverse: true, .. } => vec!["run", "reverse"],
             Machine::TwoPosition(_)
@@ -282,6 +285,27 @@ impl Machine {
                     bus_lost: inputs.bus_lost,
                 };
                 vec![number(m.step(now, inputs, command).output)]
+            }
+            Machine::Drive(m) => {
+                let command = match action {
+                    Some(Action::AllOff) => {
+                        m.clear_output();
+                        Some(DriveCommand::Stop)
+                    }
+                    Some(Action::Command(DeviceCommand::StartAt(v))) => {
+                        Some(DriveCommand::Start(v))
+                    }
+                    Some(Action::Command(DeviceCommand::Park)) => Some(DriveCommand::Park),
+                    Some(Action::Command(DeviceCommand::Stop)) => Some(DriveCommand::Stop),
+                    Some(Action::Command(DeviceCommand::Reset)) => Some(DriveCommand::Reset),
+                    Some(Action::Command(_)) | None => None,
+                };
+                let inputs = DriveInputs {
+                    turn: inputs.digital("turn_input"),
+                    valid: inputs.valid(),
+                    bus_lost: inputs.bus_lost,
+                };
+                vec![number(m.step(now, inputs, command).speed)]
             }
             Machine::Geneva {
                 machine: m,
@@ -547,6 +571,7 @@ impl Machine {
             Machine::Turbo(m) => DeviceStatus::TurboPump(m.status(now)),
             Machine::Cryo { machine, .. } => DeviceStatus::CryoPump(machine.status(now)),
             Machine::Geneva { machine, .. } => DeviceStatus::GenevaIndexer(machine.status(now)),
+            Machine::Drive(m) => DeviceStatus::RotationDrive(m.status(now)),
             Machine::Rf { machine, .. } => DeviceStatus::RfGenerator(machine.status(now)),
             Machine::ThrottleValve(m) => DeviceStatus::ThrottleValve(m.status(now)),
             Machine::Contactor(m) => DeviceStatus::Contactor(m.status(now)),
@@ -1219,6 +1244,24 @@ mod tests {
         assert_eq!(row_at(&runs, "all_off_in_a_held_fault", 3000), held);
         let cooling = ("cooling", vec!["on"], None);
         assert_eq!(row_at(&runs, "warm", 5000), cooling);
+    }
+
+    const DRIVE: &str = include_str!("../../../docs/devices/rotation_drive.scenarios.toml");
+
+    #[test]
+    fn the_rotation_drives_scenarios_reach_everything() {
+        let kind = DeviceKind::RotationDrive;
+        let scenarios = parse_scenarios(kind, DRIVE).unwrap();
+        let runs = Runs::of(kind, &scenarios).unwrap();
+        assert_eq!(runs.uncovered(), Vec::<String>::new());
+        assert_eq!(runs.initial(), ["stopping"]);
+        // All off, and the pulse it parks at: zero in the same cycle.
+        let zero = ("stopping", vec!["0"], None);
+        assert_eq!(row_at(&runs, "all_off", 1000), zero);
+        assert_eq!(row_at(&runs, "parks_from_rest", 4000), zero);
+        // The first pulse is passed when it may be turning.
+        let parking = ("parking", vec!["10"], None);
+        assert_eq!(row_at(&runs, "parks_from_running", 2100), parking);
     }
 
     const GENEVA: &str = include_str!("../../../docs/devices/geneva_indexer.scenarios.toml");

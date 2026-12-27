@@ -4,9 +4,9 @@
 use serde::Deserialize;
 use vc_api::DeviceKind;
 use vc_device::{
-    BusDuration, ContactorConfig, ContactorSensing, CryoConfig, CryoOnFault, GaugeConfig,
-    GaugeConversion, GenevaConfig, GenevaCount, GenevaReverse, MAX_POCKETS, MfcConfig, MfcOnFault,
-    Normally, OnFault, PocketCodes, PressureUnit, Regulation, RfConfig, RfMatchConfig,
+    BusDuration, ContactorConfig, ContactorSensing, CryoConfig, CryoOnFault, DriveConfig,
+    GaugeConfig, GaugeConversion, GenevaConfig, GenevaCount, GenevaReverse, MAX_POCKETS, MfcConfig,
+    MfcOnFault, Normally, OnFault, PocketCodes, PressureUnit, Regulation, RfConfig, RfMatchConfig,
     RfMatchPositioning, RfMode, TemperatureConfig, TemperatureOnFault, ThrottleValveConfig,
     TurboConfig, TurboOnFault, TwoPositionConfig, ValveConfig,
 };
@@ -155,6 +155,15 @@ pub enum DeviceSpec {
         /// [`MAX_POSITION_INPUTS`].
         position_inputs: Vec<usize>,
     },
+    /// A rotation drive (Goal 21, D206), in the unit its output is scaled to.
+    RotationDrive {
+        config: DriveConfig,
+        /// Analog output.
+        speed: usize,
+        /// Digital input.
+        turn_input: usize,
+        unit: String,
+    },
 }
 
 /// The most pocket sensors an indexer has: enough for its most pockets.
@@ -244,6 +253,9 @@ impl ResolvedDevice {
             (DeviceSpec::GenevaIndexer { config, .. }, P::Command(C::GoTo(_))) => {
                 Some((1.0, f32::from(config.codes.count())))
             }
+            (DeviceSpec::RotationDrive { config, .. }, P::Command(C::StartAt(_))) => {
+                Some((config.min_speed, config.max_speed))
+            }
             _ => None,
         }
     }
@@ -258,6 +270,7 @@ impl ResolvedDevice {
             DeviceSpec::TemperatureController { .. } => Some(TEMPERATURE_UNIT),
             DeviceSpec::RfMatch { .. } => Some("%"),
             DeviceSpec::CryoPump { .. } => Some(CURVE_UNIT),
+            DeviceSpec::RotationDrive { unit, .. } => Some(unit),
             _ => None,
         }
     }
@@ -401,6 +414,12 @@ impl ResolvedDevice {
                 v.extend(reverse.map(|s| ("reverse", s)));
                 v.push(("index_input", *index_input));
                 v.extend(position_inputs.iter().map(|s| ("position_inputs", *s)));
+            }
+            DeviceSpec::RotationDrive {
+                speed, turn_input, ..
+            } => {
+                v.push(("speed", *speed));
+                v.push(("turn_input", *turn_input));
             }
             DeviceSpec::CryoPump {
                 compressor,
@@ -577,6 +596,14 @@ struct RawDevice {
     leave_ms: Option<u64>,
     reverse_wait_ms: Option<u64>,
     shortest: Option<bool>,
+    // rotation_drive
+    speed: Option<String>,
+    turn_input: Option<String>,
+    min_speed: Option<f32>,
+    start_timeout_ms: Option<u64>,
+    turn_timeout_ms: Option<u64>,
+    stop_ms: Option<u64>,
+    park_speed: Option<f32>,
     // every type with commands
     #[serde(default)]
     interlock: Vec<RawInterlock>,
@@ -584,7 +611,7 @@ struct RawDevice {
 
 impl RawDevice {
     /// Every optional key, and whether the file gave it.
-    fn given(&self) -> [(&'static str, bool); 95] {
+    fn given(&self) -> [(&'static str, bool); 102] {
         [
             ("output", self.output.is_some()),
             ("on_fault", self.on_fault.is_some()),
@@ -684,6 +711,13 @@ impl RawDevice {
             ("leave_ms", self.leave_ms.is_some()),
             ("reverse_wait_ms", self.reverse_wait_ms.is_some()),
             ("shortest", self.shortest.is_some()),
+            ("speed", self.speed.is_some()),
+            ("turn_input", self.turn_input.is_some()),
+            ("min_speed", self.min_speed.is_some()),
+            ("start_timeout_ms", self.start_timeout_ms.is_some()),
+            ("turn_timeout_ms", self.turn_timeout_ms.is_some()),
+            ("stop_ms", self.stop_ms.is_some()),
+            ("park_speed", self.park_speed.is_some()),
         ]
     }
 
@@ -2197,6 +2231,99 @@ fn geneva_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
     })
 }
 
+/// A rotation drive (Goal 21, D206): an analog speed out, and a sensor that
+/// is on once a turn in.
+fn drive_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
+    d.only(cx)?;
+    let name = cx.required(
+        "speed",
+        d.speed.as_deref(),
+        "the output that sets the speed",
+    )?;
+    let speed = cx.signal("speed", name)?;
+    let name = cx.required(
+        "turn_input",
+        d.turn_input.as_deref(),
+        "the input that is on once a turn",
+    )?;
+    let turn_input = cx.signal("turn_input", name)?;
+    let Some(scale) = &cx.bus.signals[speed].scale else {
+        return Err(cx.key("speed", "has no scale; its unit is the drive's"));
+    };
+    let (low, max_speed) = scale.eng_range();
+    // Zero is stopped, so it must be a speed that the output can give.
+    if low > 0.0 || max_speed <= 0.0 {
+        let problem = format!("is scaled from {low} to {max_speed}; it must reach 0 and above");
+        return Err(cx.key("speed", problem));
+    }
+    let unit = scale.unit.clone();
+    let within = |key: &str, v: f32, low: f32| {
+        if v > 0.0 && (low..=max_speed).contains(&v) {
+            return Ok(v);
+        }
+        let from = if low > 0.0 {
+            format!("{low} to")
+        } else {
+            "above 0, up to".to_owned()
+        };
+        Err(cx.key(key, format!("{v} {unit} is not {from} {max_speed} {unit}")))
+    };
+    let min_speed = cx.required(
+        "min_speed",
+        d.min_speed,
+        "the lowest speed at which the drive turns",
+    )?;
+    let min_speed = within("min_speed", min_speed, 0.0)?;
+    let park_speed = match d.park_speed {
+        Some(v) => Some(within("park_speed", v, min_speed)?),
+        None => None,
+    };
+    let ms = |key: &str, v: Option<u64>, why: &str| {
+        cx.required(key, v, why).and_then(|ms| cx.duration(key, ms))
+    };
+    let start_timeout = ms(
+        "start_timeout_ms",
+        d.start_timeout_ms,
+        "the longest from a start to the first pulse",
+    )?;
+    let turn_timeout = ms(
+        "turn_timeout_ms",
+        d.turn_timeout_ms,
+        "the longest a turn may take at `min_speed`",
+    )?;
+    if start_timeout < turn_timeout {
+        let problem = "must be no shorter than `turn_timeout_ms`: a whole turn may pass before \
+                       the first pulse";
+        return Err(cx.key("start_timeout_ms", problem));
+    }
+    let stop = ms(
+        "stop_ms",
+        d.stop_ms,
+        "how long after its speed goes to zero it stands still",
+    )?;
+    let input_filter = match d.input_filter_ms {
+        None => cx.ms_or_default("input_filter_ms", None)?,
+        Some(ms) => cx.duration("input_filter_ms", ms)?,
+    };
+    if input_filter >= turn_timeout {
+        return Err(cx.key("input_filter_ms", "must be shorter than `turn_timeout_ms`"));
+    }
+    Ok(DeviceSpec::RotationDrive {
+        config: DriveConfig {
+            min_speed,
+            max_speed,
+            start_timeout,
+            turn_timeout,
+            stop,
+            park_speed,
+            input_filter,
+        },
+        speed,
+        turn_input,
+        unit,
+    })
+}
+
 fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
     let mut out = ResolvedDevices::default();
     let mut claimed = Vec::new();
@@ -2280,8 +2407,8 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             return Err(format!(
                 "{at}, key `type`: `{}` is not \"valve\", \"two_position\", \"gauge\", \"mfc\", \
                  \"turbo_pump\", \"rf_generator\", \"throttle_valve\", \
-                 \"temperature_controller\", \"contactor\", \"rf_match\", \"cryo_pump\", or \
-                 \"geneva_indexer\"",
+                 \"temperature_controller\", \"contactor\", \"rf_match\", \"cryo_pump\", \
+                 \"geneva_indexer\", or \"rotation_drive\"",
                 d.ty
             ));
         };
@@ -2306,6 +2433,7 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             DeviceKind::RfMatch => rf_match_spec(&mut cx, &d)?,
             DeviceKind::CryoPump => cryo_spec(&mut cx, &d)?,
             DeviceKind::GenevaIndexer => geneva_spec(&mut cx, &d)?,
+            DeviceKind::RotationDrive => drive_spec(&mut cx, &d)?,
         };
         // Join the system, creating it if the file declares none.
         let group = d.system.clone().unwrap_or_default();
@@ -3924,6 +4052,7 @@ deviation_ms = 30000
             (K::RfMatch, match_bus(), FREEZES.to_owned()),
             (K::CryoPump, bus(), CRYO.to_owned()),
             (K::GenevaIndexer, bus(), GENEVA.to_owned()),
+            (K::RotationDrive, bus(), DRIVE.to_owned()),
             (
                 K::GenevaIndexer,
                 bus(),
@@ -3946,6 +4075,60 @@ cooldown_timeout_ms = 10800000
 warm_ms = 60000
 on_fault = "hold"
 "#;
+
+    /// A dome on the bench, in the volts of its output.
+    const DRIVE: &str = r#"[[device]]
+name = "rotation_drive"
+type = "rotation_drive"
+speed = "ao.ch1.value"
+turn_input = "di.ch1"
+min_speed = 1.25
+start_timeout_ms = 20000
+turn_timeout_ms = 15000
+stop_ms = 3000
+"#;
+
+    #[test]
+    fn a_rotation_drive_resolves_and_a_bad_one_is_refused_by_key() {
+        let bus = bus();
+        let d = load(&with(DRIVE, "park_speed", "2.0"), &bus).unwrap();
+        let DeviceSpec::RotationDrive { config, unit, .. } = &d.devices[0].spec else {
+            panic!("{d:?}");
+        };
+        assert_eq!((config.min_speed, config.max_speed), (1.25, 10.0));
+        assert_eq!((config.park_speed, unit.as_str()), (Some(2.0), "V"));
+        assert_eq!(config.input_filter, BusDuration::from_millis(50));
+        for (key, value, want) in [
+            ("speed", "\"do.ch1\"", "needs an analog signal"),
+            ("speed", "\"ai.ch1.value\"", "is not an output"),
+            ("min_speed", "0.0", "0 V is not above 0, up to 10 V"),
+            ("min_speed", "11.0", "is not above 0, up to 10 V"),
+            ("min_speed", "nan", "is not above 0"),
+            ("park_speed", "1.0", "1 V is not 1.25 to 10 V"),
+            (
+                "start_timeout_ms",
+                "14000",
+                "no shorter than `turn_timeout_ms`",
+            ),
+            ("stop_ms", "0", "too short"),
+            (
+                "input_filter_ms",
+                "15000",
+                "must be shorter than `turn_timeout_ms`",
+            ),
+        ] {
+            let p = load(&with(DRIVE, key, value), &bus).unwrap_err();
+            assert!(p.contains(&format!("key `{key}`")), "{p}");
+            assert!(p.contains(want), "{key} = {value}: {p}");
+        }
+        // An output that cannot give zero, and one with no unit.
+        let n = bus.signal("ao.ch1.value").unwrap();
+        let mut offset = bus.clone();
+        offset.signals[n].scale.as_mut().unwrap().eng = [1.0, 5.0];
+        assert!(load(DRIVE, &offset).unwrap_err().contains("must reach 0"));
+        offset.signals[n].scale = None;
+        assert!(load(DRIVE, &offset).unwrap_err().contains("has no scale"));
+    }
 
     /// An indexer of six pockets on the bench.
     const GENEVA: &str = r#"[[device]]
@@ -4369,6 +4552,7 @@ step_timeout_ms = 8000
                 RangeEnd::Coldest => 1.4,
                 RangeEnd::Warmest => 330.0,
                 RangeEnd::One => 1.0,
+                RangeEnd::Top(_) => 10.0,
                 RangeEnd::Count(key) => line_of(&text, key).unwrap().split(',').count() as f32,
                 RangeEnd::Key(key) => {
                     let line = line_of(&text, key).unwrap();

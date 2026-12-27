@@ -158,6 +158,7 @@ pub(crate) fn kind_of(spec: &DeviceSpec) -> DeviceKind {
         DeviceSpec::RfMatch { .. } => DeviceKind::RfMatch,
         DeviceSpec::CryoPump { .. } => DeviceKind::CryoPump,
         DeviceSpec::GenevaIndexer { .. } => DeviceKind::GenevaIndexer,
+        DeviceSpec::RotationDrive { .. } => DeviceKind::RotationDrive,
     }
 }
 
@@ -278,15 +279,17 @@ fn one(
                 std::mem::discriminant(a) == std::mem::discriminant(b)
             };
             // A flow both blocks (above zero) and is sent (as zero).
-            if !same(&trip.command, &trip.blocks) && commands.iter().any(|c| same(c, &trip.command))
-            {
+            let undone = trip.blocks.iter().any(|b| same(b, &trip.command));
+            if !undone && commands.iter().any(|c| same(c, &trip.command)) {
                 return Err(key(
                     "commands",
                     format!("`{name}` is what `on_lost` sends; an interlock cannot also block it"),
                 ));
             }
-            if !commands.iter().any(|c| same(c, &trip.blocks)) {
-                commands.push(trip.blocks);
+            for blocked in trip.blocks {
+                if !commands.iter().any(|c| same(c, blocked)) {
+                    commands.push(*blocked);
+                }
             }
             Some(trip)
         }
@@ -377,6 +380,7 @@ fn switches_on(spec: &DeviceSpec, command: DeviceCommand) -> bool {
         // Each drives its own line on (D124).
         DeviceSpec::ThrottleValve { .. } => matches!(command, C::Open | C::Close),
         DeviceSpec::GenevaIndexer { .. } => matches!(command, C::GoTo(_)),
+        DeviceSpec::RotationDrive { .. } => matches!(command, C::StartAt(_) | C::Park),
         DeviceSpec::TemperatureController { .. } => matches!(command, C::SetTemperature(_)),
         // A flow is sent as zero.
         DeviceSpec::Mfc { .. } | DeviceSpec::Gauge { .. } => false,

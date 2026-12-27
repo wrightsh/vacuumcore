@@ -176,6 +176,7 @@ fn id_prefix(kind: DeviceKind) -> &'static str {
         DeviceKind::RfMatch => "MATCH-A",
         DeviceKind::CryoPump => "CRYO-A",
         DeviceKind::GenevaIndexer => "GENEVA-A",
+        DeviceKind::RotationDrive => "DRIVE-A",
     }
 }
 

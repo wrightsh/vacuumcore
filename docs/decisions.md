@@ -3264,6 +3264,26 @@ at rest is `unknown`, and in a move a fault. A pocket is a whole number
 wherever it is written, and a fraction is refused in a behavior, a recipe, and
 a setting. `position` takes a number, not a recipe's parameter.
 
+**D210 (2026-12-27) — How the rotation drive behaves (Goal 21).** Adds to
+D206. Asked for by the user: parking stays simple. It turns at one speed,
+`park_speed`, its speed goes to zero when the sensor comes on, and a little
+past the sensor is fine; `parked` says where it was stopped, and holds with the
+sensor off. Chosen by the user: from a standstill it stops at the first pulse,
+and when it may be turning at the second, so that it has slowed down. The
+interlock tables, as approved: `drive.start` and `drive.park` can be
+interlocked, `drive.stop` and `drive.reset` never; a condition may require
+`stopped`, `parked`, or `running`; `on_lost` may send `drive.stop`. In the
+evaporator's behaviors a hold leaves the dome turning and an abort stops it.
+The simulator's faults, accepted by the user: `stalled`, `runs_on`, and `dead`
+and `frozen` on the sensor. Chosen in the work: the time a turn may take is
+`turn_timeout_ms` at `min_speed` and less in proportion above it, at least a
+second, with the whole of it for the two turns after a new speed; two pulses at
+rest within `turn_timeout_ms` are `turns_when_stopped`, and one is nothing; a
+speed outside its range is refused, not held to the range as an MFC's is,
+since zero would otherwise turn it; a program start begins with `stop_ms`, as a
+turbo pump's does (D174). An interlock's `on_lost` may now undo several
+commands, and `drive.stop` undoes both Start and Park.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

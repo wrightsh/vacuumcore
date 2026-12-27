@@ -266,8 +266,15 @@ fn resolve(kind: DeviceKind, keys: &Table) -> Result<(DeviceSpec, Wired), String
             eng: [0.0, 1.0],
             unit: "V".into(),
         });
+        // A drive takes its highest speed from its output's scale: 60 turns
+        // a minute here.
+        let rpm = (key.name == "speed").then(|| Scale {
+            raw: [0, 60],
+            eng: [0.0, 60.0],
+            unit: "rpm".into(),
+        });
         let name = format!("s.{}", key.name);
-        signals.push(signal(name, direction, signal_kind, volts));
+        signals.push(signal(name, direction, signal_kind, volts.or(rpm)));
         if direction == Direction::Input {
             inputs.push((key.name, signal_kind));
         }
@@ -293,6 +300,7 @@ fn resolve(kind: DeviceKind, keys: &Table) -> Result<(DeviceSpec, Wired), String
         sim_actuators: Vec::new(),
         sim_pumps: Vec::new(),
         sim_genevas: Vec::new(),
+        sim_drives: Vec::new(),
         sim_rf: Vec::new(),
         sim_matches: Vec::new(),
         sim_plasmas: Vec::new(),

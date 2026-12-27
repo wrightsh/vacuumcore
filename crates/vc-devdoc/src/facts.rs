@@ -58,7 +58,7 @@ pub struct TripFacts {
     /// What the interlock sends, and whether it is a value of zero.
     pub command: &'static str,
     pub at_zero: bool,
-    pub undoes: &'static str,
+    pub undoes: Vec<&'static str>,
     /// The states in which there is nothing to send.
     pub nothing_to_send: Vec<&'static str>,
 }
@@ -101,7 +101,7 @@ impl Facts {
                     Some(TripFacts {
                         command: id(t.command)?,
                         at_zero: t.command.value().is_some(),
-                        undoes: id(t.blocks)?,
+                        undoes: t.blocks.iter().filter_map(|b| id(*b)).collect(),
                         nothing_to_send: states
                             .iter()
                             .copied()
@@ -199,6 +199,7 @@ fn refusals(kind: DeviceKind) -> Vec<RefusalTable> {
         | DeviceKind::TemperatureController
         | DeviceKind::CryoPump
         | DeviceKind::GenevaIndexer
+        | DeviceKind::RotationDrive
         | DeviceKind::Contactor => vec![table(None, &|_| {})],
     }
 }
@@ -217,6 +218,7 @@ fn source(kind: DeviceKind) -> &'static str {
         DeviceKind::RfMatch => "crates/vc-device/src/rf_match.rs",
         DeviceKind::CryoPump => "crates/vc-device/src/cryo.rs",
         DeviceKind::GenevaIndexer => "crates/vc-device/src/geneva.rs",
+        DeviceKind::RotationDrive => "crates/vc-device/src/drive.rs",
     }
 }
 
@@ -243,6 +245,10 @@ fn example(kind: DeviceKind) -> Option<(&'static str, String)> {
         DeviceKind::CryoPump => (
             "tools/bench/cryo/devices.toml",
             vc_config::BENCH_CRYO_DEVICES,
+        ),
+        DeviceKind::RotationDrive => (
+            "tools/bench/drive/devices.toml",
+            vc_config::BENCH_DRIVE_DEVICES,
         ),
         DeviceKind::GenevaIndexer => (
             "tools/bench/geneva/devices.toml",

@@ -1,0 +1,234 @@
+# What the rotation drive is for, what its words mean, and what it takes to
+# be true (Goal 21). `cargo xtask device-docs` builds
+# docs/devices/rotation_drive.md from this file, the code, and
+# rotation_drive.scenarios.toml.
+#
+# An assumption's id is kept for good: the id of one that is removed is
+# not used again. The two `approved` keys are written by `cargo xtask
+# device-docs --approve rotation_drive`, which the user runs, and never by
+# hand.
+
+format = 1
+approved = "2026-12-27"
+approved_digest = "97c718d9fa79d716cf5cc474ad9c5f62384a08e7eaaccc5c8826c772226ff90e"
+
+summary = "Something that turns at a speed and has a sensor that is on once a turn, such as the substrate dome of an evaporator. One analog output sets the speed, and zero is stopped. VacuumCore sees by the pulses of the sensor that it turns, measures its speed from them, and stops it with a fault when they do not come in time. It can park it: turn it slowly to its sensor and stop there."
+models = [
+  "A dome drive with a speed input of 0 to 10 V, that stands still at 0 V, and a proximity switch that sees one target a turn.",
+]
+
+[state.stopped]
+text = "The speed is zero, and `stop_ms` is over since it went there. The sensor is watched only for pulses that go on coming. Nothing else says that it stands still."
+
+[state.starting]
+text = "A speed is set, and no pulse has come since. It leaves for `running` at the first pulse, on Park, on Stop, on All off, or on a fault."
+
+[state.running]
+text = "A speed is set and the pulses come in time. It says that it turns, not that it turns at the speed it was told: that is the reading `rpm`."
+
+[state.stopping]
+text = "The speed is zero and `stop_ms` is not over. A program start begins here, as it may still turn from the last run. Start is taken here. It ends in `parked` when a pulse stopped it, and otherwise in `stopped`."
+
+[state.parking]
+text = "It turns at `park_speed` to a pulse. From a standstill that is the first one; when it may have been turning, the first is passed while it slows down, and it is the second."
+
+[state.parked]
+text = "Its speed went to zero at a pulse, and `stop_ms` is over. It says where it was told to stop. It has coasted a little further, and the sensor may be on or off."
+
+[state.fault]
+text = "It did not start, stopped turning, turns when it should not, or its input cannot be believed. The speed is zero. Only Reset is taken."
+
+[fault.start_timeout]
+text = "No pulse came within `start_timeout_ms` of Start or Park: no power to the drive, its contactor open, a speed that is too low to turn it, or a sensor that does not see its target."
+
+[fault.stalled]
+text = "It was turning, and the next pulse did not come in the time that a turn may take: a drive that tripped, a dome that is caught, or a sensor that failed."
+
+[fault.turns_when_stopped]
+text = "At rest two pulses came, no further apart than `turn_timeout_ms`: a drive that does not follow its speed to zero, or a dome that someone turns by hand all the way round."
+
+[fault.io_invalid]
+text = "The input was invalid while it turned or when it was started, or the bus was lost while it turned. It faults at once, with no filter. The EL1008, the one digital input terminal in the catalogue, flags nothing: with it this is always a lost bus."
+
+[key.speed]
+text = "The analog output that sets the speed, in the unit it is scaled to in the bus file. The top of that scale is the highest speed, and the scale must reach zero, which is stopped."
+
+[key.turn_input]
+text = "The input that comes on once a turn. Only its coming on counts, after it has been off for `input_filter_ms`; how long it stays on does not. No key inverts it."
+
+[key.min_speed]
+text = "The lowest speed at which the drive turns, in the output's unit. A lower one is refused, and so is zero: use Stop."
+
+[key.start_timeout_ms]
+text = "The longest from a standstill to the first pulse. A whole turn may pass before that, so it may not be shorter than `turn_timeout_ms`."
+
+[key.turn_timeout_ms]
+text = "The longest a turn may take at `min_speed`. At twice that speed it is half as long, and so on, but never under a second. The two turns after a new speed have all of it."
+
+[key.stop_ms]
+text = "How long after its speed goes to zero it counts as standing still, from any speed. Nothing measures it."
+
+[key.park_speed]
+text = "The speed it parks at. With it the drive takes `drive.park`. The slower it is, the less it coasts past its sensor."
+
+[key.input_filter_ms]
+text = "How long the sensor must be off before it can come on as a new pulse, so that a contact that bounces is one. At least two cycles."
+
+[command."drive.start"]
+text = "Turns it at the speed given, `min_speed` to the top of the output's scale; any other is refused. While it runs, a new speed is taken at once and it stays `running`. While it parks, it ends the parking."
+
+[command."drive.stop"]
+text = "Sets the speed to zero, wherever it is. At rest, parked too, it is taken and changes nothing. It is refused in a fault, where the speed is zero."
+
+[command."drive.park"]
+text = "Turns it at `park_speed` to a pulse and stops there. When it is parked already, or on its way, nothing happens. A drive without a `park_speed` refuses it."
+
+[command."drive.reset"]
+text = "Clears a fault and counts the whole of `stop_ms` from now, as nothing shows how it turns. Nothing moves."
+
+[reading.setpoint]
+text = "The speed it is told now, in the output's unit: 0 at rest and in a fault, and `park_speed` while it parks."
+
+[reading.rpm]
+text = "The speed measured from the last two pulses, in turns a minute whatever the output's unit is. As a pulse becomes late it falls. There is none before two pulses, once it is stopped, or after an invalid input."
+
+[[assumption]]
+id = "DRIVE-A1"
+about = "hardware"
+text = "Zero on the output is a standstill. A drive that creeps at zero, or that is started from its own panel, turns with nothing to stop it; it is `turns_when_stopped` only once two pulses have come."
+source = ["D206"]
+checked_by = [
+  "scenario: goes_on_turning",
+  "test: crates/vc-rt/tests/drive.rs::what_the_device_says_of_each_fault",
+]
+
+[[assumption]]
+id = "DRIVE-A2"
+about = "hardware"
+text = "It stands still when `stop_ms` is over, from any speed. One that takes longer counts as `stopped` or `parked` while it still turns, and an interlock or a behavior that waits for that goes on."
+source = ["D206", "D210"]
+not_checked = "Nothing says that it stands still. Pulses show it only when it still goes all the way round."
+
+[[assumption]]
+id = "DRIVE-A3"
+about = "process"
+text = "Parked is near enough to its sensor. It is told to stop when the sensor comes on and coasts from there: how far depends on `park_speed` and the load, and is not measured. `parked` holds with the sensor off, and when it is turned by hand afterwards."
+source = ["D206", "D210"]
+checked_by = [
+  "scenario: parks_from_rest",
+  "test: crates/vc-rt/tests/drive.rs::it_parks_a_little_past_its_sensor",
+]
+
+[[assumption]]
+id = "DRIVE-A4"
+about = "process"
+text = "From any speed it has slowed down to `park_speed` within the turn between the first pulse and the second. One that has not coasts further past its sensor."
+source = ["D210"]
+not_checked = "The speed at the second pulse is measured and shown, and not compared with anything."
+
+[[assumption]]
+id = "DRIVE-A5"
+about = "wiring"
+text = "The sensor comes on once a turn, for at least two cycles at the highest speed, 20 ms at the usual 10 ms, and is off for longer than `input_filter_ms`. With two targets a turn the measured speed is twice the real one. A pulse that is missed is half the speed, or `stalled`."
+source = ["D206"]
+not_checked = "One pulse is all that a turn is counted by. The measured speed beside the one that was set shows it, to a person."
+
+[[assumption]]
+id = "DRIVE-A6"
+about = "wiring"
+text = "The output's scale is the speed that the drive makes of it. One that is wrong shows only as a measured speed that differs from the setpoint, and is never a fault."
+source = ["D206", "D210"]
+not_checked = "`running` asks for pulses in time and not for a speed."
+
+[[assumption]]
+id = "DRIVE-A7"
+about = "hardware"
+text = "The speed of the drive is in proportion to its output from `min_speed` up. One that turns much slower than that at a high output is `stalled` while it turns."
+source = ["D206"]
+not_checked = "The time a turn may take is worked out from the speed that is set. Room in `turn_timeout_ms` covers what is not in proportion."
+
+[[assumption]]
+id = "DRIVE-A8"
+about = "process"
+text = "Stopping it anywhere is right on All off, on Stop, on a lost interlock with `on_lost`, on a lost bus, on any fault, and when the program ends. The substrates over the source are then not evenly coated."
+source = ["D24", "D206"]
+checked_by = [
+  "scenario: all_off",
+  "scenario: bus_lost",
+  "test: crates/vc-rt/tests/drive.rs::stop_all_off_a_lost_bus_and_the_end_set_the_speed_to_zero",
+]
+
+[[assumption]]
+id = "DRIVE-A9"
+about = "process"
+text = "After a program start it may still turn from the last run, so it is `stopping` for a whole `stop_ms`. Start and Park are taken meanwhile."
+source = ["D174", "D210"]
+checked_by = [
+  "scenario: start_and_stop",
+  "test: crates/vc-device/src/drive.rs::begins_with_the_time_a_dome_takes_to_stand_still",
+]
+
+[[assumption]]
+id = "DRIVE-A10"
+about = "process"
+text = "It may be turned by hand at rest, as for loading, by less than a whole turn in `turn_timeout_ms`. A quicker one is a fault, which needs a Reset."
+source = ["D210"]
+checked_by = [
+  "scenario: one_pulse_at_rest",
+  "test: crates/vc-device/src/drive.rs::a_dome_that_goes_on_turning_is_a_fault",
+]
+
+[[assumption]]
+id = "DRIVE-A11"
+about = "wiring"
+text = "The output's terminal goes to 0 V by itself when process data stops, so a crash of the program stops the drive."
+source = [
+  "D24",
+  "bench: docs/target-setup.md, Fault checks with the analog and relay outputs (Goal 2 step 2.7)",
+]
+not_checked = "It is the terminal's own watchdog, which the bus file sets and the device file does not look at. An EL4002 set to hold its last value goes on turning it."
+
+[[does_not]]
+text = "It does not protect a person at the dome. Use a guard, a door switch in hardware, or the drive's own power switch before a hand goes near it."
+
+[[does_not]]
+text = "It does not control the speed: it sets the output and shows what the pulses say."
+
+[[does_not]]
+text = "It does not know where it is between two pulses, and does not stop at an angle."
+
+[[does_not]]
+text = "It does not turn the other way."
+
+[[does_not]]
+text = "It does not switch the drive's power. A contactor is a device of its own, tied to it by interlocks."
+
+[[does_not]]
+text = "It does not jog. A behavior does that: `drive.start`, a `wait`, and `drive.stop`."
+
+[[does_not]]
+text = "It does not count turns, and does not tell a behavior that so many have gone by."
+
+[[does_not]]
+text = "It does not start again after a fault, All off, or a lost bus."
+
+[[builder]]
+text = "Raise the output until it just turns, and set `min_speed` a little above that. Time a turn at a few speeds and scale the output in the bus file to turns a minute."
+
+[[builder]]
+text = "Set `turn_timeout_ms` with room over a turn at `min_speed`, and `start_timeout_ms` over that and the time it takes to get going. Take `stop_ms` from the longest stop seen, from full speed and with the heaviest load, with room."
+
+[[builder]]
+text = "Park it from full speed and look how far past its sensor it comes to rest. Lower `park_speed` if that is too far. Put the sensor's target so that where it comes to rest is the place to load."
+
+[[builder]]
+text = "Make the target long enough: at the highest speed the sensor must be on for two cycles or more. At 60 turns a minute that is 8 degrees at 10 ms, and 15 leaves room."
+
+[[builder]]
+text = "Tie it to its contactor with an interlock that requires it `on`, with `on_lost = \"drive.stop\"`: Start and Park are then both blocked without power, and power that comes back does not turn it."
+
+[[builder]]
+text = "Interlock what needs it still, such as a vent, on `stopped` or `parked`: a condition names one of them, so give the state in which the tool leaves it."
+
+[[builder]]
+text = "At the bench, start it at the lowest and the highest speed and compare the measured speed with a watch; hold the sensor off to see `stalled`; and pull the bus cable to see it stop."
