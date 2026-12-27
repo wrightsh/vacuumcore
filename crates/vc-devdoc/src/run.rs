@@ -11,11 +11,11 @@ use vc_api::{DeviceCommand, DeviceKind, DeviceStatus, registry};
 use vc_config::{Curve, DeviceSpec, KeyType, device_keys};
 use vc_device::{
     BusDuration, BusTime, Contactor, ContactorCommand, ContactorInputs, CryoCommand, CryoInputs,
-    CryoPump, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs,
-    RfMatch, RfMatchCommand, RfMatchInputs, TemperatureCommand, TemperatureController,
-    TemperatureInputs, ThrottleValve, ThrottleValveCommand, ThrottleValveInputs, Turbo,
-    TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve,
-    ValveCommand, ValveInputs,
+    CryoPump, Gauge, GaugeInputs, Geneva, GenevaCommand, GenevaInputs, Mfc, MfcCommand, MfcInputs,
+    RfCommand, RfGenerator, RfInputs, RfMatch, RfMatchCommand, RfMatchInputs, TemperatureCommand,
+    TemperatureController, TemperatureInputs, ThrottleValve, ThrottleValveCommand,
+    ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand,
+    TwoPositionInputs, Valve, ValveCommand, ValveInputs,
 };
 
 use crate::markdown::{code, number};
@@ -30,7 +30,8 @@ pub struct Timeline {
     /// The device's output signals, in the order of [`Row::outputs`].
     pub outputs: Vec<&'static str>,
     /// The readings of a device with no output, in the order of
-    /// [`Row::readings`]: what it reads is all it does. Empty for others.
+    /// [`Row::readings`]: what it reads is all it does. So too for an
+    /// indexer, whose state does not say which pocket. Empty for others.
     pub readings: Vec<&'static str>,
     pub rows: Vec<Row>,
     pub transitions: Vec<Transition>,
@@ -148,6 +149,11 @@ enum Machine {
         machine: CryoPump,
         curve: Option<Curve>,
     },
+    Geneva {
+        machine: Geneva,
+        /// It has a direction output.
+        reverse: bool,
+    },
 }
 
 impl Machine {
@@ -162,6 +168,12 @@ impl Machine {
             DeviceSpec::CryoPump { config, curve, .. } => Ok(Machine::Cryo {
                 machine: CryoPump::new(*config),
                 curve: curve.clone(),
+            }),
+            DeviceSpec::GenevaIndexer {
+                config, reverse, ..
+            } => Ok(Machine::Geneva {
+                machine: Geneva::new(*config),
+                reverse: reverse.is_some(),
             }),
             DeviceSpec::TurboPump { config, .. } => Ok(Machine::Turbo(Turbo::new(*config))),
             DeviceSpec::RfGenerator {
@@ -195,6 +207,8 @@ impl Machine {
             Machine::Gauge(_) => Vec::new(),
             Machine::Mfc(_) => vec!["setpoint"],
             Machine::Cryo { .. } => vec!["compressor"],
+            Machine::Geneva { reverse: false, .. } => vec!["run"],
+            Machine::Geneva { reverse: true, .. } => vec!["run", "reverse"],
             Machine::TwoPosition(_)
             | Machine::Turbo(_)
             | Machine::Valve(_)
@@ -268,6 +282,34 @@ impl Machine {
                     bus_lost: inputs.bus_lost,
                 };
                 vec![number(m.step(now, inputs, command).output)]
+            }
+            Machine::Geneva {
+                machine: m,
+                reverse,
+            } => {
+                let command = match action {
+                    Some(Action::AllOff) => {
+                        m.clear_output();
+                        Some(GenevaCommand::Stop)
+                    }
+                    Some(Action::Command(DeviceCommand::GoTo(v))) => Some(GenevaCommand::Go(v)),
+                    Some(Action::Command(DeviceCommand::Stop)) => Some(GenevaCommand::Stop),
+                    Some(Action::Command(DeviceCommand::Reset)) => Some(GenevaCommand::Reset),
+                    Some(Action::Command(_)) | None => None,
+                };
+                let inputs = GenevaInputs {
+                    index: inputs.digital("index_input"),
+                    // What the sensors read together, as the task adds up.
+                    code: inputs.analog("position_inputs") as u8,
+                    valid: inputs.valid(),
+                    bus_lost: inputs.bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                let mut out = vec![on_off(r.run)];
+                if *reverse {
+                    out.push(on_off(r.reverse));
+                }
+                out
             }
             Machine::Cryo { machine: m, curve } => {
                 let command = match action {
@@ -504,6 +546,7 @@ impl Machine {
             Machine::Mfc(m) => DeviceStatus::Mfc(m.status(now)),
             Machine::Turbo(m) => DeviceStatus::TurboPump(m.status(now)),
             Machine::Cryo { machine, .. } => DeviceStatus::CryoPump(machine.status(now)),
+            Machine::Geneva { machine, .. } => DeviceStatus::GenevaIndexer(machine.status(now)),
             Machine::Rf { machine, .. } => DeviceStatus::RfGenerator(machine.status(now)),
             Machine::ThrottleValve(m) => DeviceStatus::ThrottleValve(m.status(now)),
             Machine::Contactor(m) => DeviceStatus::Contactor(m.status(now)),
@@ -587,7 +630,7 @@ pub fn run(kind: DeviceKind, scenario: &Scenario) -> Result<Timeline, String> {
         bus_lost: false,
     };
     let outputs = machine.outputs();
-    let readings = if outputs.is_empty() {
+    let readings = if outputs.is_empty() || kind.has_pockets() {
         kind.readings()
     } else {
         &[]
@@ -1176,6 +1219,33 @@ mod tests {
         assert_eq!(row_at(&runs, "all_off_in_a_held_fault", 3000), held);
         let cooling = ("cooling", vec!["on"], None);
         assert_eq!(row_at(&runs, "warm", 5000), cooling);
+    }
+
+    const GENEVA: &str = include_str!("../../../docs/devices/geneva_indexer.scenarios.toml");
+
+    #[test]
+    fn the_geneva_indexers_scenarios_reach_everything() {
+        let kind = DeviceKind::GenevaIndexer;
+        let scenarios = parse_scenarios(kind, GENEVA).unwrap();
+        let runs = Runs::of(kind, &scenarios).unwrap();
+        assert_eq!(runs.uncovered(), Vec::<String>::new());
+        assert_eq!(runs.initial(), ["unknown"]);
+        // All off: the motor and the direction in the same cycle.
+        let off = ("unknown", vec!["off", "off"], None);
+        assert_eq!(row_at(&runs, "all_off", 1800), off);
+        // The motor goes off in the cycle of the index, and the pocket is
+        // shown once it has stayed there.
+        assert_eq!(
+            row_at(&runs, "one_pocket", 1100),
+            ("moving", vec!["off"], None)
+        );
+        let one = runs
+            .timelines
+            .iter()
+            .find(|t| t.name == "one_pocket")
+            .unwrap();
+        assert_eq!(one.readings, ["setpoint", "pocket"]);
+        assert_eq!(one.rows.last().unwrap().readings, ["2", "2"]);
     }
 
     const RF_MATCH: &str = include_str!("../../../docs/devices/rf_match.scenarios.toml");

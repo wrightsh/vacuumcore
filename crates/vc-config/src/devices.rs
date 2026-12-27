@@ -5,9 +5,10 @@ use serde::Deserialize;
 use vc_api::DeviceKind;
 use vc_device::{
     BusDuration, ContactorConfig, ContactorSensing, CryoConfig, CryoOnFault, GaugeConfig,
-    GaugeConversion, MfcConfig, MfcOnFault, Normally, OnFault, PressureUnit, Regulation, RfConfig,
-    RfMatchConfig, RfMatchPositioning, RfMode, TemperatureConfig, TemperatureOnFault,
-    ThrottleValveConfig, TurboConfig, TurboOnFault, TwoPositionConfig, ValveConfig,
+    GaugeConversion, GenevaConfig, GenevaCount, GenevaReverse, MAX_POCKETS, MfcConfig, MfcOnFault,
+    Normally, OnFault, PocketCodes, PressureUnit, Regulation, RfConfig, RfMatchConfig,
+    RfMatchPositioning, RfMode, TemperatureConfig, TemperatureOnFault, ThrottleValveConfig,
+    TurboConfig, TurboOnFault, TwoPositionConfig, ValveConfig,
 };
 
 use crate::device_keys::{KeyDefault, KeyNeed, KeyType, device_key};
@@ -141,7 +142,23 @@ pub enum DeviceSpec {
         /// Digital input: on while the compressor runs.
         running_input: Option<usize>,
     },
+    /// A Geneva indexer (Goal 21, D205).
+    GenevaIndexer {
+        config: GenevaConfig,
+        /// Digital output: the motor.
+        run: usize,
+        /// Digital output: on, the motor turns the other way.
+        reverse: Option<usize>,
+        /// Digital input.
+        index_input: usize,
+        /// Digital inputs, the lowest bit first: 1 to
+        /// [`MAX_POSITION_INPUTS`].
+        position_inputs: Vec<usize>,
+    },
 }
+
+/// The most pocket sensors an indexer has: enough for its most pockets.
+pub const MAX_POSITION_INPUTS: usize = 5;
 
 /// The warmest temperature a cryo pump with no curve is asked about, in K:
 /// well above what one is ever baked at.
@@ -223,6 +240,9 @@ impl ResolvedDevice {
             ) => Some((0.0, 100.0)),
             (DeviceSpec::CryoPump { curve, .. }, P::Threshold) => {
                 Some(kelvin_range(curve.as_ref()))
+            }
+            (DeviceSpec::GenevaIndexer { config, .. }, P::Command(C::GoTo(_))) => {
+                Some((1.0, f32::from(config.codes.count())))
             }
             _ => None,
         }
@@ -369,6 +389,18 @@ impl ResolvedDevice {
                 for (role, s) in MATCH_READINGS.iter().zip(readings) {
                     v.extend(s.map(|s| (*role, s)));
                 }
+            }
+            DeviceSpec::GenevaIndexer {
+                run,
+                reverse,
+                index_input,
+                position_inputs,
+                ..
+            } => {
+                v.push(("run", *run));
+                v.extend(reverse.map(|s| ("reverse", s)));
+                v.push(("index_input", *index_input));
+                v.extend(position_inputs.iter().map(|s| ("position_inputs", *s)));
             }
             DeviceSpec::CryoPump {
                 compressor,
@@ -534,6 +566,17 @@ struct RawDevice {
     warm_above_k: Option<f32>,
     cooldown_timeout_ms: Option<u64>,
     warm_ms: Option<u64>,
+    // geneva_indexer
+    run: Option<String>,
+    reverse: Option<String>,
+    index_input: Option<String>,
+    position_inputs: Option<Vec<String>>,
+    codes: Option<Vec<u32>>,
+    forward_counts: Option<String>,
+    step_timeout_ms: Option<u64>,
+    leave_ms: Option<u64>,
+    reverse_wait_ms: Option<u64>,
+    shortest: Option<bool>,
     // every type with commands
     #[serde(default)]
     interlock: Vec<RawInterlock>,
@@ -541,7 +584,7 @@ struct RawDevice {
 
 impl RawDevice {
     /// Every optional key, and whether the file gave it.
-    fn given(&self) -> [(&'static str, bool); 85] {
+    fn given(&self) -> [(&'static str, bool); 95] {
         [
             ("output", self.output.is_some()),
             ("on_fault", self.on_fault.is_some()),
@@ -631,6 +674,16 @@ impl RawDevice {
             ("warm_above_k", self.warm_above_k.is_some()),
             ("cooldown_timeout_ms", self.cooldown_timeout_ms.is_some()),
             ("warm_ms", self.warm_ms.is_some()),
+            ("run", self.run.is_some()),
+            ("reverse", self.reverse.is_some()),
+            ("index_input", self.index_input.is_some()),
+            ("position_inputs", self.position_inputs.is_some()),
+            ("codes", self.codes.is_some()),
+            ("forward_counts", self.forward_counts.is_some()),
+            ("step_timeout_ms", self.step_timeout_ms.is_some()),
+            ("leave_ms", self.leave_ms.is_some()),
+            ("reverse_wait_ms", self.reverse_wait_ms.is_some()),
+            ("shortest", self.shortest.is_some()),
         ]
     }
 
@@ -682,7 +735,9 @@ impl Ctx<'_> {
     /// The signal called `value`, of the direction and kind the table gives
     /// `key`.
     fn signal(&mut self, key: &'static str, value: &str) -> Result<usize, String> {
-        let Some(KeyType::Signal(dir, kind)) = device_key(self.kind, key).map(|k| k.ty) else {
+        let Some(KeyType::Signal(dir, kind) | KeyType::Signals(dir, kind)) =
+            device_key(self.kind, key).map(|k| k.ty)
+        else {
             return Err(self.key(key, "is not a signal of this type"));
         };
         let idx = self
@@ -2005,6 +2060,143 @@ fn cryo_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
     })
 }
 
+/// A Geneva indexer (Goal 21, D205): its motor out, an index and the pocket
+/// sensors in, and the code of each pocket.
+fn geneva_spec(cx: &mut Ctx<'_>, d: &RawDevice) -> Result<DeviceSpec, String> {
+    d.only(cx)?;
+    let name = cx.required("run", d.run.as_deref(), "the output that runs the motor")?;
+    let run = cx.signal("run", name)?;
+    let reverse_output = match &d.reverse {
+        Some(name) => Some(cx.signal("reverse", name)?),
+        None => None,
+    };
+    let name = cx.required(
+        "index_input",
+        d.index_input.as_deref(),
+        "the input that is on when the drive is at rest in a pocket",
+    )?;
+    let index_input = cx.signal("index_input", name)?;
+    let names = cx.required(
+        "position_inputs",
+        d.position_inputs.as_deref(),
+        "the inputs of the pocket sensors, the lowest bit first",
+    )?;
+    if names.is_empty() || names.len() > MAX_POSITION_INPUTS {
+        let problem = format!("{} inputs; give 1 to {MAX_POSITION_INPUTS}", names.len());
+        return Err(cx.key("position_inputs", problem));
+    }
+    let position_inputs = names
+        .iter()
+        .map(|name| cx.signal("position_inputs", name))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let given = cx.required(
+        "codes",
+        d.codes.as_deref(),
+        "what the pocket sensors read at pocket 1, pocket 2, and so on",
+    )?;
+    let highest = (1u8 << names.len()) - 1;
+    let mut codes = Vec::new();
+    for (n, code) in given.iter().enumerate() {
+        let pocket = n + 1;
+        let Some(code) = u8::try_from(*code).ok().filter(|c| *c <= highest) else {
+            let problem = format!(
+                "pocket {pocket} has {code}; {} inputs read 0 to {highest}",
+                names.len()
+            );
+            return Err(cx.key("codes", problem));
+        };
+        if let Some(first) = codes.iter().position(|c| *c == code) {
+            let problem = format!("pockets {} and {pocket} both have {code}", first + 1);
+            return Err(cx.key("codes", problem));
+        }
+        codes.push(code);
+    }
+    let codes = PocketCodes::new(&codes).ok_or_else(|| {
+        let problem = format!("{} pockets; give 2 to {MAX_POCKETS}", given.len());
+        cx.key("codes", problem)
+    })?;
+
+    let forward = cx.choice(
+        "forward_counts",
+        d.forward_counts.as_deref(),
+        |w| match w {
+            "up" => Some(GenevaCount::Up),
+            "down" => Some(GenevaCount::Down),
+            _ => None,
+        },
+        "\"up\" or \"down\"",
+    )?;
+    let ms = cx.required(
+        "step_timeout_ms",
+        d.step_timeout_ms,
+        "the longest one pocket may take",
+    )?;
+    let step_timeout = cx.duration("step_timeout_ms", ms)?;
+    let input_filter = match d.input_filter_ms {
+        None => cx.ms_or_default("input_filter_ms", None)?,
+        Some(ms) => cx.duration("input_filter_ms", ms)?,
+    };
+    if input_filter >= step_timeout {
+        let problem = "must be shorter than `step_timeout_ms`";
+        return Err(cx.key("input_filter_ms", problem));
+    }
+    // The index has left only once it has been off for the filter.
+    let leave = match d.leave_ms {
+        None => None,
+        Some(ms) => {
+            let leave = cx.duration("leave_ms", ms)?;
+            if leave <= input_filter || leave > step_timeout {
+                let problem =
+                    "must be longer than `input_filter_ms` and no longer than `step_timeout_ms`";
+                return Err(cx.key("leave_ms", problem));
+            }
+            Some(leave)
+        }
+    };
+    let reverse = match reverse_output {
+        Some(_) => {
+            let ms = cx.required(
+                "reverse_wait_ms",
+                d.reverse_wait_ms,
+                "how long the motor is off before and after `reverse` changes",
+            )?;
+            Some(GenevaReverse {
+                wait: cx.duration("reverse_wait_ms", ms)?,
+                shortest: d.shortest.unwrap_or(matches!(
+                    cx.default("shortest"),
+                    Some(KeyDefault::Flag(true))
+                )),
+            })
+        }
+        None => {
+            for (key, given) in [
+                ("reverse_wait_ms", d.reverse_wait_ms.is_some()),
+                ("shortest", d.shortest.is_some()),
+            ] {
+                if given {
+                    return Err(cx.key(key, "applies only with `reverse`"));
+                }
+            }
+            None
+        }
+    };
+    Ok(DeviceSpec::GenevaIndexer {
+        config: GenevaConfig {
+            codes,
+            forward,
+            reverse,
+            step_timeout,
+            leave,
+            input_filter,
+        },
+        run,
+        reverse: reverse_output,
+        index_input,
+        position_inputs,
+    })
+}
+
 fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
     let mut out = ResolvedDevices::default();
     let mut claimed = Vec::new();
@@ -2088,7 +2280,8 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             return Err(format!(
                 "{at}, key `type`: `{}` is not \"valve\", \"two_position\", \"gauge\", \"mfc\", \
                  \"turbo_pump\", \"rf_generator\", \"throttle_valve\", \
-                 \"temperature_controller\", \"contactor\", \"rf_match\", or \"cryo_pump\"",
+                 \"temperature_controller\", \"contactor\", \"rf_match\", \"cryo_pump\", or \
+                 \"geneva_indexer\"",
                 d.ty
             ));
         };
@@ -2112,6 +2305,7 @@ fn build(raw: RawFile, bus: &ResolvedBus) -> Result<ResolvedDevices, String> {
             DeviceKind::Contactor => contactor_spec(&mut cx, &d)?,
             DeviceKind::RfMatch => rf_match_spec(&mut cx, &d)?,
             DeviceKind::CryoPump => cryo_spec(&mut cx, &d)?,
+            DeviceKind::GenevaIndexer => geneva_spec(&mut cx, &d)?,
         };
         // Join the system, creating it if the file declares none.
         let group = d.system.clone().unwrap_or_default();
@@ -3729,6 +3923,12 @@ deviation_ms = 30000
             (K::RfMatch, match_bus(), bare(crate::BENCH_MATCH_DEVICES)),
             (K::RfMatch, match_bus(), FREEZES.to_owned()),
             (K::CryoPump, bus(), CRYO.to_owned()),
+            (K::GenevaIndexer, bus(), GENEVA.to_owned()),
+            (
+                K::GenevaIndexer,
+                bus(),
+                with(GENEVA, "reverse", "\"do.ch2\"") + "reverse_wait_ms = 500\n",
+            ),
         ]
     }
 
@@ -3746,6 +3946,96 @@ cooldown_timeout_ms = 10800000
 warm_ms = 60000
 on_fault = "hold"
 "#;
+
+    /// An indexer of six pockets on the bench.
+    const GENEVA: &str = r#"[[device]]
+name = "geneva_indexer"
+type = "geneva_indexer"
+run = "do.ch1"
+index_input = "di.ch1"
+position_inputs = ["di.ch2", "di.ch3", "di.ch4"]
+codes = [1, 2, 3, 4, 5, 6]
+step_timeout_ms = 8000
+"#;
+
+    #[test]
+    fn a_geneva_indexer_resolves_forward_only_and_with_a_direction() {
+        let bus = bus();
+        let d = load(GENEVA, &bus).unwrap();
+        let DeviceSpec::GenevaIndexer {
+            config,
+            run,
+            reverse,
+            index_input,
+            position_inputs,
+        } = &d.devices[0].spec
+        else {
+            panic!("{d:?}");
+        };
+        assert_eq!(bus.signals[*run].name, "do.ch1");
+        assert_eq!(bus.signals[*index_input].name, "di.ch1");
+        let names: Vec<_> = position_inputs
+            .iter()
+            .map(|s| &bus.signals[*s].name)
+            .collect();
+        assert_eq!(names, ["di.ch2", "di.ch3", "di.ch4"]);
+        assert_eq!((*reverse, config.reverse, config.leave), (None, None, None));
+        assert_eq!((config.codes.count(), config.codes.pocket(6)), (6, Some(6)));
+        assert_eq!(config.forward, GenevaCount::Up);
+        assert_eq!(config.input_filter, BusDuration::from_millis(50));
+        assert_eq!(d.devices[0].unit(), None);
+
+        let both = with(GENEVA, "reverse", "\"do.ch2\"")
+            + "reverse_wait_ms = 500\nshortest = true\nforward_counts = \"down\"\nleave_ms = 2000\n";
+        let d = load(&both, &bus).unwrap();
+        let DeviceSpec::GenevaIndexer { config, .. } = &d.devices[0].spec else {
+            panic!("{d:?}");
+        };
+        let reverse = config.reverse.unwrap();
+        assert_eq!(
+            (reverse.wait, reverse.shortest),
+            (BusDuration::from_millis(500), true)
+        );
+        assert_eq!(config.forward, GenevaCount::Down);
+        assert_eq!(config.leave, Some(BusDuration::from_millis(2000)));
+    }
+
+    #[test]
+    fn a_bad_geneva_indexer_is_refused_by_key() {
+        let bus = bus();
+        for (key, value, want) in [
+            ("position_inputs", "[]", "0 inputs; give 1 to 5"),
+            (
+                "position_inputs",
+                "[\"di.ch2\", \"di.ch2\"]",
+                "already used by this device's",
+            ),
+            ("position_inputs", "[\"do.ch2\"]", "is not an input"),
+            (
+                "index_input",
+                "\"di.ch2\"",
+                "already used by this device's `index_input`",
+            ),
+            ("codes", "[1]", "1 pockets; give 2 to 16"),
+            ("codes", "[1, 2, 8]", "pocket 3 has 8; 3 inputs read 0 to 7"),
+            ("codes", "[1, 2, 1]", "pockets 1 and 3 both have 1"),
+            ("forward_counts", "\"left\"", "is not \"up\" or \"down\""),
+            ("leave_ms", "50", "must be longer than `input_filter_ms`"),
+            ("leave_ms", "9000", "no longer than `step_timeout_ms`"),
+            (
+                "input_filter_ms",
+                "8000",
+                "must be shorter than `step_timeout_ms`",
+            ),
+            ("reverse_wait_ms", "500", "applies only with `reverse`"),
+            ("shortest", "true", "applies only with `reverse`"),
+        ] {
+            let p = load(&with(GENEVA, key, value), &bus).unwrap_err();
+            assert!(p.contains(want), "{key} = {value}: {p}");
+        }
+        let p = load(&with(GENEVA, "reverse", "\"do.ch2\""), &bus).unwrap_err();
+        assert!(p.contains("key `reverse_wait_ms`: missing"), "{p}");
+    }
 
     /// `CRYO` on an input in kelvin, which needs no curve.
     fn cryo_in_kelvin() -> (ResolvedBus, String) {
@@ -3906,6 +4196,9 @@ on_fault = "hold"
                     KeyType::Duration => "1000",
                     KeyType::Number => "1.0",
                     KeyType::Keys(_) => "[]",
+                    KeyType::Signals(..) => "[\"x\"]",
+                    KeyType::Whole => "[1, 2]",
+                    KeyType::Flag => "true",
                     KeyType::Signal(..) | KeyType::Choice(_) | KeyType::Unit | KeyType::Curve => {
                         "\"x\""
                     }
@@ -3964,6 +4257,7 @@ on_fault = "hold"
                             KeyDefault::Ms(ms) => ms.to_string(),
                             KeyDefault::Number(v) => format!("{v:?}"),
                             KeyDefault::Word(word) => format!("\"{word}\""),
+                            KeyDefault::Flag(v) => v.to_string(),
                             // Tested by itself below.
                             KeyDefault::ScaleUnit(_) => continue,
                         };
@@ -3994,6 +4288,7 @@ on_fault = "hold"
                     KeyType::Duration => "1000".to_owned(),
                     KeyType::Number => "1.0".to_owned(),
                     KeyType::Choice(words) => format!("\"{}\"", words[0]),
+                    KeyType::Flag => "true".to_owned(),
                     _ => format!("\"{}\"", spare(&bus, &text, key)),
                 };
                 let p = load(&with(&text, key.name, &value), &bus).unwrap_err();
@@ -4073,6 +4368,8 @@ on_fault = "hold"
                 RangeEnd::FullTravel => 100.0,
                 RangeEnd::Coldest => 1.4,
                 RangeEnd::Warmest => 330.0,
+                RangeEnd::One => 1.0,
+                RangeEnd::Count(key) => line_of(&text, key).unwrap().split(',').count() as f32,
                 RangeEnd::Key(key) => {
                     let line = line_of(&text, key).unwrap();
                     line.split('=').nth(1).unwrap().trim().parse().unwrap()

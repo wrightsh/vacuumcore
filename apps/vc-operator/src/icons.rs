@@ -1,12 +1,12 @@
 //! Device icons, drawn from theme tokens so they scale and follow the
 //! theme. State shows in shape as well as colour.
 
-use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
+use eframe::egui::{Align2, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use vc_api::{DeviceDescription, DeviceKind, DeviceStatus, InterlockStatus};
 use vc_device::{
-    ContactorState, CryoState, GaugeState, MfcState, RfMatchState, RfState, TemperatureState,
-    TemperatureStatus, ThrottleValveState, ThrottleValveStatus, TurboState, TwoPositionState,
-    ValveState,
+    ContactorState, CryoState, GaugeState, GenevaState, GenevaStatus, MfcState, RfMatchState,
+    RfState, TemperatureState, TemperatureStatus, ThrottleValveState, ThrottleValveStatus,
+    TurboState, TwoPositionState, ValveState,
 };
 use vc_theme::Theme;
 
@@ -28,8 +28,8 @@ pub enum Look {
 /// The look of a device in `status`.
 ///
 /// A gauge, an MFC, a turbo pump, an RF generator, a throttle valve, a
-/// temperature controller, a contactor, an RF match, and a cryo pump have
-/// their own icons and never reach this.
+/// temperature controller, a contactor, an RF match, a cryo pump, and a
+/// Geneva indexer have their own icons and never reach this.
 pub fn look(status: &DeviceStatus) -> Look {
     match status {
         DeviceStatus::Gauge(_)
@@ -40,7 +40,8 @@ pub fn look(status: &DeviceStatus) -> Look {
         | DeviceStatus::TemperatureController(_)
         | DeviceStatus::Contactor(_)
         | DeviceStatus::RfMatch(_)
-        | DeviceStatus::CryoPump(_) => Look::Inactive,
+        | DeviceStatus::CryoPump(_)
+        | DeviceStatus::GenevaIndexer(_) => Look::Inactive,
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -73,7 +74,8 @@ pub fn position_assumed(info: &DeviceDescription) -> bool {
         | DeviceKind::ThrottleValve
         | DeviceKind::TemperatureController
         | DeviceKind::RfMatch
-        | DeviceKind::CryoPump => false,
+        | DeviceKind::CryoPump
+        | DeviceKind::GenevaIndexer => false,
     }
 }
 
@@ -378,6 +380,99 @@ pub fn paint_cryo(
         let cross = Vec2::splat(CROSS);
         line(-cross, cross);
         line(mirror(cross), -mirror(cross));
+    }
+}
+
+/// A crucible, after the OpenToolController crucible icon: a block with one
+/// pocket open at its top. Shares of half the icon's width: the block's half
+/// height, and the pocket's half width at its mouth and its floor, and where
+/// that floor is. The number's height is a share of the whole width.
+const BLOCK_Y: f32 = 0.5;
+const MOUTH_X: f32 = 0.55;
+const FLOOR_X: f32 = 0.4;
+const FLOOR_Y: f32 = 0.25;
+const POCKET_NUMBER: f32 = 0.3;
+/// The arrow of a move, across the pocket: its half length, its height, and
+/// its head's length and half height. The head is wider than a right angle:
+/// egui cuts the corner off a sharper one.
+const TURN_X: f32 = 0.25;
+const TURN_Y: f32 = -0.13;
+const TURN_HEAD: f32 = 0.13;
+const TURN_BARB: f32 = 0.16;
+
+/// Paint a Geneva indexer as a crucible seen from the side. At a pocket, that
+/// pocket has the active fill and its number; moving, an arrow in the moving
+/// colour, to the left while it turns back; not knowing where it is, the
+/// pocket is empty; fault adds a cross.
+pub fn paint_geneva(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    status: &GenevaStatus,
+    theme: &Theme,
+) {
+    let device = &theme.color.viewport.device;
+    let h = size / 2.0;
+    let at = |x: f32, y: f32| center + turn(Vec2::new(x * h, y * h), rotate);
+    let (outline, pocket) = match status.state {
+        GenevaState::Unknown => (device.outline, device.inactive),
+        GenevaState::Moving => (device.moving, device.inactive),
+        GenevaState::AtPosition => (device.outline, device.active),
+        GenevaState::Fault => (device.fault, device.inactive),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    let polygon = |points: Vec<Pos2>, fill| {
+        painter.add(Shape::convex_polygon(points, fill, stroke));
+    };
+    polygon(
+        vec![
+            at(-1.0, -BLOCK_Y),
+            at(1.0, -BLOCK_Y),
+            at(1.0, BLOCK_Y),
+            at(-1.0, BLOCK_Y),
+        ],
+        device.inactive,
+    );
+    polygon(
+        vec![
+            at(-MOUTH_X, -BLOCK_Y),
+            at(MOUTH_X, -BLOCK_Y),
+            at(FLOOR_X, FLOOR_Y),
+            at(-FLOOR_X, FLOOR_Y),
+        ],
+        pocket,
+    );
+    match (status.state, status.pocket) {
+        (GenevaState::Moving, _) => {
+            let way = if status.reverse { -1.0 } else { 1.0 };
+            let tip = at(TURN_X * way, TURN_Y);
+            painter.line_segment([at(-TURN_X * way, TURN_Y), tip], stroke);
+            let back = (TURN_X - TURN_HEAD) * way;
+            // One line through the tip, so that its corner is joined.
+            painter.line(
+                vec![
+                    at(back, TURN_Y - TURN_BARB),
+                    tip,
+                    at(back, TURN_Y + TURN_BARB),
+                ],
+                stroke,
+            );
+        }
+        (GenevaState::AtPosition, Some(pocket)) => {
+            painter.text(
+                at(0.0, (FLOOR_Y - BLOCK_Y) / 2.0),
+                Align2::CENTER_CENTER,
+                pocket,
+                FontId::proportional(size * POCKET_NUMBER),
+                outline,
+            );
+        }
+        (GenevaState::Fault, _) => {
+            painter.line_segment([at(-CROSS, -BLOCK_Y), at(CROSS, BLOCK_Y)], stroke);
+            painter.line_segment([at(-CROSS, BLOCK_Y), at(CROSS, -BLOCK_Y)], stroke);
+        }
+        _ => {}
     }
 }
 

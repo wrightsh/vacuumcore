@@ -202,19 +202,31 @@ fn scale(signal: &ResolvedSignal) -> String {
 }
 
 fn signals(tool: &Tool<'_>, d: &ResolvedDevice) -> String {
-    let wired: BTreeMap<&str, usize> = d.signals().into_iter().collect();
-    let rows: Vec<Vec<String>> = device_keys(d.kind())
-        .iter()
-        .filter_map(|key| {
-            let KeyType::Signal(direction, kind) = key.ty else {
+    let wired = d.signals();
+    // A key that takes a list has a row for each of its signals.
+    let ends = device_keys(d.kind()).iter().flat_map(|key| {
+        let mut all: Vec<Option<usize>> = wired
+            .iter()
+            .filter(|(role, _)| *role == key.name)
+            .map(|(_, n)| Some(*n))
+            .collect();
+        if all.is_empty() {
+            all.push(None);
+        }
+        all.into_iter().map(move |n| (key, n))
+    });
+    let rows: Vec<Vec<String>> = ends
+        .filter_map(|(key, n)| {
+            let (KeyType::Signal(direction, kind) | KeyType::Signals(direction, kind)) = key.ty
+            else {
                 return None;
             };
             let mut row = vec![code(key.name), what(direction, kind).to_owned()];
-            let Some(n) = wired.get(key.name) else {
+            let Some(n) = n else {
                 row.extend(["not wired".to_owned(), String::new(), String::new()]);
                 return Some(row);
             };
-            let signal = &tool.bus.signals[*n];
+            let signal = &tool.bus.signals[n];
             let slave = &tool.bus.slaves[signal.slave];
             // The signal's name in the catalogue, whatever the bus file
             // calls it: the terminal's own channel.
@@ -434,7 +446,7 @@ fn applies(kind: DeviceKind, given: &Given, when: Option<KeyWhen>) -> bool {
 fn settings(d: &ResolvedDevice, given: &Given) -> String {
     let rows: Vec<Vec<String>> = device_keys(d.kind())
         .iter()
-        .filter(|key| !matches!(key.ty, KeyType::Signal(..)))
+        .filter(|key| !matches!(key.ty, KeyType::Signal(..) | KeyType::Signals(..)))
         .filter_map(|key| {
             let value = match (given.get(key.name), key.need) {
                 (Some(value), _) => written(value),
@@ -443,6 +455,7 @@ fn settings(d: &ResolvedDevice, given: &Given) -> String {
                     let value = match default {
                         KeyDefault::Ms(ms) => ms.to_string(),
                         KeyDefault::Number(v) => number(v),
+                        KeyDefault::Flag(v) => v.to_string(),
                         KeyDefault::Word(word) => code(&format!("\"{word}\"")),
                         KeyDefault::ScaleUnit(_) => match d.unit() {
                             Some(unit) if !unit.is_empty() => code(&format!("\"{unit}\"")),
@@ -520,6 +533,10 @@ fn condition(tool: &Tool<'_>, condition: &Condition) -> String {
                 d.unit().unwrap_or_default()
             )
         }
+        Condition::Position { device, position } => format!(
+            "{} is at pocket {position}",
+            link(&tool.devices.devices[*device])
+        ),
         Condition::Signal { signal, on } => format!(
             "{} is {}",
             code(&tool.bus.signals[*signal].name),
@@ -595,9 +612,9 @@ fn named_by(tool: &Tool<'_>, n: usize) -> String {
     for other in &tool.devices.devices {
         for (i, interlock) in other.interlocks.iter().enumerate() {
             let named = |c: &&Condition| match c {
-                Condition::State { device, .. } | Condition::Threshold { device, .. } => {
-                    *device == n
-                }
+                Condition::State { device, .. }
+                | Condition::Position { device, .. }
+                | Condition::Threshold { device, .. } => *device == n,
                 Condition::Signal { signal, .. } => tool.devices.owner(*signal) == Some(n),
             };
             let requires: Vec<String> = interlock

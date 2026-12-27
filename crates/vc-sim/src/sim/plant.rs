@@ -32,6 +32,8 @@ pub enum PartKind {
     Pump,
     /// A cryo pump, by its compressor's output.
     CryoPump,
+    /// A Geneva indexer, by its motor's output.
+    Geneva,
     ThrottleValve,
     Mfc,
     GasLine,
@@ -59,6 +61,7 @@ impl PartKind {
             Self::Valve => "Valves",
             Self::Pump => "Turbo pumps",
             Self::CryoPump => "Cryo pumps",
+            Self::Geneva => "Geneva indexers",
             Self::ThrottleValve => "Throttle valves",
             Self::Mfc => "MFCs",
             Self::GasLine => "Gas lines",
@@ -169,6 +172,7 @@ enum Place {
     Pump(usize),
     /// By its chamber.
     Cryo(usize),
+    Geneva(usize),
     Throttle(usize),
     Link(usize),
     GasLine(usize, usize),
@@ -213,6 +217,15 @@ impl SimBackend {
                 let truths = [("temperature", "K", p.at), ("speed", "l/s", p.pumping())];
                 see(Place::Cryo(n), &truths);
             }
+        }
+        for (n, g) in self.genevas.iter().enumerate() {
+            let (pocket, _) = g.pocket();
+            let turns = g.at - g.at.floor();
+            let truths = [
+                ("pocket", "", f64::from(pocket)),
+                ("input", "°", turns * 360.0),
+            ];
+            see(Place::Geneva(n), &truths);
         }
         for (n, c) in self.chambers.iter().enumerate() {
             if let Some(t) = &c.throttle {
@@ -586,6 +599,25 @@ impl SimBackend {
                     vec![],
                 )
             }
+            Place::Geneva(n) => {
+                let (g, file) = (&self.genevas[n], &bus.sim_genevas[n]);
+                let way = if g.down { "down" } else { "up" };
+                let details = format!(
+                    "{} pockets, {} s each; forward counts {way}",
+                    g.codes.count(),
+                    f64::from(file.turn_ms) / 1000.0
+                );
+                let mut follows = vec![("run by", g.run)];
+                follows.extend(g.reverse.map(|r| ("turned back by", r)));
+                let roles = std::iter::once("index").chain(std::iter::repeat("pocket sensor"));
+                (
+                    PartKind::Geneva,
+                    Target::Signal(g.run),
+                    details,
+                    follows,
+                    roles.zip(g.sensors.iter().map(|s| s.input)).collect(),
+                )
+            }
             Place::Gauge(n, m) => {
                 let c = &self.chambers[n];
                 let input = c.gauges().nth(m).unwrap_or(c.gauge.input);
@@ -646,7 +678,9 @@ impl SimBackend {
         let faults = self.faults_of(target).chain(
             writes
                 .iter()
+                // One line for its sensors, whose faults are the same.
                 .filter(|(what, _)| match kind {
+                    PartKind::Geneva => *what == "index",
                     PartKind::Rf => *what == "reflected",
                     PartKind::CryoPump => *what == "temperature",
                     _ => false,
@@ -678,6 +712,7 @@ impl crate::fault::Model {
             Self::Valve => kind == PartKind::Valve,
             Self::Pump => kind == PartKind::Pump,
             Self::Cryo | Self::CryoSensor => kind == PartKind::CryoPump,
+            Self::Geneva | Self::GenevaSensor => kind == PartKind::Geneva,
             Self::Throttle => kind == PartKind::ThrottleValve,
             Self::Mfc => kind == PartKind::Mfc,
             Self::GasLine => kind == PartKind::GasLine,

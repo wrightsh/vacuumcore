@@ -203,11 +203,11 @@ only tightens what `parked` means.
 | 1 | Which code do Bit 1 to Bit 3 give at each of the 6 pockets? What do they give between pockets? Is a sensor on at metal or at a gap? | The indexer's `codes` table, and which codes mean "nowhere" |
 | 2 | Which sensor curve does the DRC-80 have (D or E; PROM U13 is marked Version 4 or Version 5), and which sensor is in the pump? What does its display say at room temperature and cold, beside the voltage on pins A and B? | The curve file, and the bench check of it |
 | 3 | The dome: what is its slowest and its fastest speed in use, in turns a minute, and at what speed output? Is the prox on while the dome rests at the load position, or only passed? How far does the dome coast? | `turn_timeout_ms`, the unit of the speed, and what `parked` can mean |
-| 4 | Which way does the crucible turn with Forward/Rev off, and do the pocket numbers go up that way? May it turn either way to take the shorter path? | The indexer's direction |
+| 4 | Which way does the crucible turn with Forward/Rev off, and do the pocket numbers go up that way? May it turn either way to take the shorter path? *Not known yet (the user, 2026-12-27): a key, `forward_counts`* | The indexer's direction |
 | 5 | What is Aux Valve for? Which of the four thermocouple gauges is where (two are answered: foreline, cryo)? | The tool folder's signals |
 | 6 | Hi Vac has two lines (108x07 and 109x00). Two coils of one valve, open and close? The user is checking | A valve has one output today |
 | 7 | Is the vent valve on 109x02 (drawn as a spare)? The user is checking | One line of the tool folder's device file |
-| 8 | Does the Helix 9600 need a least time off before it is started again? | A key of the cryo pump |
+| 8 | Does the Helix 9600 need a least time off before it is started again? *No (the user, 2026-12-27)* | A key of the cryo pump |
 | 9 | Must anything be off while the crucible turns, before there is a beam to name? | The indexer's interlocks in the tool folder |
 
 ## Design for this goal
@@ -284,7 +284,7 @@ docs/devices            + three documents; docs/tools + one sheet
 - **Reset does not stop a compressor that runs** (the user, 2026-12-26).
   Every other kind is off after a Reset. Here that would warm the pump, and
   so would each Retry of a held behavior.
-- **No least time off** (question 8 is not known): an assumption of the
+- **No least time off** (question 8: none is needed): an assumption of the
   kind's document, and a key later if the compressor needs one.
 - `cold_below_k` and `warm_above_k` are two numbers so that a pump at the
   edge does not go in and out of `cold`.
@@ -368,6 +368,7 @@ is a count of index pulses, and the code says whether the count was right.
 | `position_inputs` | inputs | digital, a list | yes | The pocket sensors, lowest bit first |
 | `codes` | | whole numbers, a list | yes | The code of pocket 1, pocket 2, …; its length is the number of pockets |
 | `step_timeout_ms` | | a time | yes | The longest one pocket may take |
+| `forward_counts` | | `up` or `down` | no, `up` | How the pocket numbers go while the motor turns forward (question 4) |
 | `leave_ms` | | a time | no | The longest the index may stay on after the motor starts |
 | `reverse_wait_ms` | | a time | with `reverse` | How long the motor is off before and after `reverse` changes |
 | `shortest` | | yes or no | with `reverse` | Go the shorter way round. Without it, always forward |
@@ -406,9 +407,9 @@ A move, step by step:
 | `move_timeout` | The index did not go off in `leave_ms`, or did not come on in `step_timeout_ms` |
 | `wrong_position` | At an index, the code is a pocket's, and not the one the count says |
 | `no_position` | At an index, the code is no pocket's |
-| `overran` | The motor was stopped at the index, and the index went off again |
+| `overran` | The motor was switched off, and within `step_timeout_ms` the index went off again |
 | `position_lost` | In `at_position`, the index goes off or the code changes, past the filter |
-| `invalid_input` | An input is not valid |
+| `io_invalid` | An input is not valid in a move, or the bus is lost |
 
 - **At the start** nothing moves. The state is what the inputs show:
   `at_position` with the pocket of the code, `unknown` with the index off,
@@ -434,8 +435,8 @@ A move, step by step:
   value while it is not `at_position`.
 - **Recipes:** the pocket is a value place, so a recipe step names a pocket
   and the recipe's check knows how many there are.
-- **Abort and hold:** `geneva.stop` is there for `on_abort`. To settle in
-  step 0 whether an abort stops it between pockets or lets the move end.
+- **Abort and hold:** an abort lets the move end (the user, 2026-12-27,
+  D209). `geneva.stop` is there for a behavior that wants it at once.
 - **The cycle.** The motor is switched off in the cycle the index is seen.
   At 5 s a turn, a cycle and a relay's time are a small part of a degree
   of the input (A3). The kind's document gives the fastest input it is
@@ -671,12 +672,24 @@ As the add-device skill lists for every kind, three times. And:
   (on the simulator a chamber on a cryo pump, with its faults), and
   `docs/devices/cryo_pump.md`, with 20 scenarios and 13 assumptions. A
   cool-down time-out that is too short is not refused: assumption CRYO-A7.
-- [ ] **21.5 The Geneva indexer:** step 0, the whole-number value, the
+- [x] **21.5 The Geneva indexer:** step 0, the whole-number value, the
   `position` condition, the kind through every layer.
   *Check:* question 4 is answered. `codes` may wait for question 1: it is
   only a line of a device file.
-- [ ] **21.6 The Geneva indexer on screen, its bench set-up, its
+  *Result (2026-12-27):* D209. Question 4 is a key of the device file until
+  the user has looked at the tool. Every pocket is reached from every other,
+  forward only, and both ways; each fault of the simulated one does what its
+  row says, and the device says what it was expected to. It has a valve's icon
+  and no document until 21.6, so `cargo xtask ci` stops at the documents.
+- [x] **21.6 The Geneva indexer on screen, its bench set-up, its
   document.** On the bench the relays play the sensors.
+  *Result (2026-12-27), looked at and approved by the user:* the icon
+  after the OTC_Icons crucible, with the pocket's number; a pocket in the
+  condition editor; `tools/bench/geneva`, on the simulator a crucible of six
+  pockets with its faults; `docs/devices/geneva_indexer.md`, with 21 scenarios
+  and 12 assumptions. A scenario file can wire a list of inputs, and a tool's
+  sheet has a row for each. The codes and the direction are stand-ins until
+  questions 1 and 4 are answered.
 - [ ] **21.7 The dome drive:** step 0, the pulse, park, the kind through
   every layer, on screen, its bench set-up, its document.
   *Check:* question 3 is answered.
@@ -726,7 +739,7 @@ Settled by the user, 2026-12-26: every row is accepted. Rows 4, 7, 9, 15, and
 | 3 | The diode's voltage | A curve file in `catalog/`, named by the device; straight lines between points; not valid off its ends | Accepted |
 | 4 | The cryo pump's `on_fault` | `hold` by default, `off` can be chosen | Accepted |
 | 5 | Its temperature in interlocks | Goal 17's `temperature_below` and `temperature_above`, read in the device's own unit, here K. D181 says °C only; this widens it | Accepted |
-| 6 | A least time off for the compressor | An optional key, if question 8 says the 9600 needs one; none otherwise | Accepted |
+| 6 | A least time off for the compressor | An optional key, if question 8 says the 9600 needs one; none otherwise | Accepted; none is needed (question 8) |
 | 7 | The indexer's name | `geneva_indexer`, commands `geneva.…`. Not `indexer`, which is left for a common word later | Accepted |
 | 8 | Who ends a move | VacuumCore, in the cycle the index comes on. No time is added for coasting (A3) | Accepted |
 | 9 | How a move is judged | A count of index pulses, checked against the code at every index | Accepted |

@@ -132,6 +132,7 @@ fn every_bench_file_sets_the_el4002_watchdog_to_zero_volts() {
         "bench/heater/bus.toml",
         "bench/match/bus.toml",
         "bench/cryo/bus.toml",
+        "bench/geneva/bus.toml",
     ] {
         let bus = load(name);
         let ao = bus
@@ -370,7 +371,7 @@ fn every_tool_folder_loads() {
         let bus = resolve(&def.bus, &read(&def.bus), &catalogue).expect("bus");
         vc_config::resolve_devices(&def.devices, &read(&def.devices), &bus).expect("devices");
     }
-    assert_eq!(found, 13, "rie, test-two-systems, and the bench's eleven");
+    assert_eq!(found, 14, "rie, test-two-systems, and the bench's twelve");
 }
 
 #[test]

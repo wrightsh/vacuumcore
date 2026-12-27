@@ -50,7 +50,7 @@ use vc_api::{DeviceId, DeviceKind, Reading, SignalId, ValuePlace};
 use vc_bt::{MAX_CONDITIONS, MAX_RETRIES, Spec};
 use vc_device::BusDuration;
 
-use crate::interlocks::{state_and_threshold, wrong_threshold};
+use crate::interlocks::{STATE_AND_POSITION, pocket_of, state_and_threshold, wrong_threshold};
 use crate::results::{MAX_RESULTS, ResolvedResult, ResultKind, Source, rate_scale, torr_per};
 use crate::{Direction, Error, ResolvedBus, ResolvedDevices, SignalKind};
 
@@ -359,6 +359,9 @@ pub struct ConditionDef {
     pub temperature_below: Option<Number<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature_above: Option<Number<f64>>,
+    /// The pocket an indexer must be at (Goal 21, D205).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
     /// A `choice` parameter of the recipe, and the option it must be.
@@ -677,6 +680,11 @@ pub struct ResolvedParam {
 }
 
 impl ResolvedParam {
+    /// It is read where only a whole number will do, such as a pocket.
+    pub fn is_whole(&self) -> bool {
+        self.bindings.iter().any(|b| b.place.is_whole())
+    }
+
     /// The name shown on screen: the title, or the name.
     pub fn label(&self) -> &str {
         self.title.as_deref().unwrap_or(&self.name)
@@ -721,6 +729,11 @@ pub struct ResolvedSetting {
 }
 
 impl ResolvedSetting {
+    /// It is read where only a whole number will do, such as a pocket.
+    pub fn is_whole(&self) -> bool {
+        self.bindings.iter().any(|(_, b)| b.place.is_whole())
+    }
+
     /// The name shown on screen: the title, or the name.
     pub fn label(&self) -> &str {
         self.title.as_deref().unwrap_or(&self.name)
@@ -1359,6 +1372,7 @@ fn parse_condition(item: &Value, prefix: &str) -> Result<ConditionDef, BehaviorP
             "above",
             "temperature_below",
             "temperature_above",
+            "position",
             "on",
             "param",
             "is",
@@ -1373,6 +1387,7 @@ fn parse_condition(item: &Value, prefix: &str) -> Result<ConditionDef, BehaviorP
         above: c.number_or_param("above")?,
         temperature_below: c.number_or_param("temperature_below")?,
         temperature_above: c.number_or_param("temperature_above")?,
+        position: c.whole("position")?,
         on: c.boolean("on")?,
         param: c.string("param")?,
         is: c.string("is")?,
@@ -2514,6 +2529,15 @@ impl Check<'_> {
         let Some((dlo, dhi)) = device.value_range(place) else {
             return Err(self.bad(key, format!("`{name}` has no range for this value")));
         };
+        if place.is_whole() && s.default.fract() != 0.0 {
+            return Err(self.bad(
+                key,
+                format!(
+                    "`{name}` takes a whole number here, and the default of setting `{}` is {}",
+                    s.name, s.default
+                ),
+            ));
+        }
         let (dlo, dhi) = (f64::from(dlo), f64::from(dhi));
         let (lo, hi) = s.limits;
         if lo < dlo || hi > dhi {
@@ -2608,6 +2632,15 @@ impl Check<'_> {
                         ),
                     ));
                 }
+            }
+            if p.is_whole() && p.default.fract() != 0.0 {
+                return Err(problem(
+                    at(p),
+                    format!(
+                        "`{}` is a whole number, and its default is {}",
+                        p.name, p.default
+                    ),
+                ));
             }
             p.range = Some((lo, hi));
             p.narrowed_by = narrowed_by;
@@ -3420,6 +3453,12 @@ impl Check<'_> {
                 "applies only to a `param` condition",
             )?;
         }
+        if subject != "device" {
+            refuse(
+                &[("position", c.position.is_some())],
+                "applies only to a `device`",
+            )?;
+        }
         match (subject, self.owner) {
             ("param", _) => {
                 refuse(&pressure, "does not apply to a `param` condition; use `is`")?;
@@ -3601,6 +3640,16 @@ impl Check<'_> {
                         });
                     }
                 }
+                if let Some(position) = c.position {
+                    if c.state.is_some() {
+                        return Err(self.bad(key("state"), STATE_AND_POSITION));
+                    }
+                    let target = &self.scope.devices.devices[index];
+                    let position = i64::try_from(position).unwrap_or(i64::MAX);
+                    let position = pocket_of(target, name, position)
+                        .map_err(|p| self.bad(key("position"), p))?;
+                    return Ok(Condition::Position { device, position });
+                }
                 let state_name = c.state.as_deref().ok_or_else(|| {
                     self.bad(key("state"), format!("missing; {}", states_text(kind)))
                 })?;
@@ -3700,6 +3749,21 @@ impl Check<'_> {
                 }
                 (true, Some(Number::Value(v))) if !(*v as f32).is_finite() => {
                     return Err(self.bad(key("value"), "must be a finite number"));
+                }
+                (true, Some(Number::Value(v))) if command.is_whole() => {
+                    let place = ValuePlace::Command(command);
+                    let v = *v as f32;
+                    let in_range = target
+                        .value_range(place)
+                        .is_some_and(|(lo, hi)| (lo..=hi).contains(&v));
+                    if v.fract() != 0.0 || !in_range {
+                        let count = target.value_range(place).map_or(0.0, |(_, hi)| hi);
+                        return Err(self.bad(
+                            key("value"),
+                            format!("{v} is not a pocket of `{name}`; it has 1 to {count}"),
+                        ));
+                    }
+                    command.with_value(v)
                 }
                 (true, Some(Number::Value(v))) => command.with_value(*v as f32),
                 (true, Some(Number::Param { param: name })) => {

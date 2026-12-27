@@ -3245,6 +3245,25 @@ the pump is cold.
 The user also settled what D202 left open: the SJ-26's compressor needs no
 time off before it is started again, so there is no key for one.
 
+**D209 (2026-12-27) — How the Geneva indexer behaves (Goal 21).** Adds to
+D205. Chosen by the user: `geneva.go` in a move is refused; an abort lets the
+move end, so the pocket is known, and a behavior that is to stop it says so
+with `geneva.stop`. The interlock tables, as approved: `geneva.go` can be
+interlocked, `geneva.stop` and `geneva.reset` never; a condition may require
+`at_position`, or a pocket with `position = n`; `on_lost` may send
+`geneva.stop`, which stops the motor at once. Which way the pocket numbers go
+is not known yet for the SJ-26, so it is a key, `forward_counts`, `up` unless
+the file says `down`. The simulator's faults, accepted by the user:
+`motor_dead`, `runs_on`, `no_reverse`, and `dead` and `frozen` on the index and
+on each pocket sensor. Chosen in the work: with no `reverse` at rest, that
+output is off, and a direction that has changed is waited for also after All
+off; the index counts as left once it has been off for `input_filter_ms`, so a
+contact that bounces is not two pockets; a pocket lost within `step_timeout_ms`
+of the motor going off is `overran` and later `position_lost`; an invalid input
+at rest is `unknown`, and in a move a fault. A pocket is a whole number
+wherever it is written, and a fraction is refused in a behavior, a recipe, and
+a setting. `position` takes a number, not a recipe's parameter.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

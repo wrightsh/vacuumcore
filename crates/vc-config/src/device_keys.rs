@@ -34,6 +34,12 @@ pub enum KeyType {
     Unit,
     /// The name of a sensor curve in the catalogue (Goal 21, D204).
     Curve,
+    /// A list of names of bus signals (Goal 21, D205).
+    Signals(Direction, SignalKind),
+    /// A list of whole numbers.
+    Whole,
+    /// true or false.
+    Flag,
     /// A list of these keys of the same device.
     Keys(&'static [&'static str]),
 }
@@ -56,6 +62,7 @@ pub enum KeyDefault {
     Ms(u64),
     Number(f32),
     Word(&'static str),
+    Flag(bool),
     /// The unit the device's signals are scaled in, when it is one the
     /// kind can take, or else this one.
     ScaleUnit(&'static str),
@@ -320,6 +327,38 @@ const CRYO_PUMP: &[DeviceKey] = &[
     ),
 ];
 
+const GENEVA_INDEXER: &[DeviceKey] = &[
+    key("run", DIGITAL_OUT, Required),
+    key("reverse", DIGITAL_OUT, Optional),
+    key("index_input", DIGITAL_IN, Required),
+    key(
+        "position_inputs",
+        KeyType::Signals(Direction::Input, SignalKind::Digital),
+        Required,
+    ),
+    key("codes", KeyType::Whole, Required),
+    key(
+        "forward_counts",
+        KeyType::Choice(&["up", "down"]),
+        Default(Word("up")),
+    ),
+    key("step_timeout_ms", DURATION, Required),
+    key("leave_ms", DURATION, Optional),
+    key_when(
+        "reverse_wait_ms",
+        DURATION,
+        Required,
+        KeyWhen::Given("reverse"),
+    ),
+    key_when(
+        "shortest",
+        KeyType::Flag,
+        Default(KeyDefault::Flag(false)),
+        KeyWhen::Given("reverse"),
+    ),
+    key("input_filter_ms", DURATION, Default(Ms(50))),
+];
+
 /// The keys of a `[[device]]` of `kind`, besides those every kind has:
 /// `name`, `system`, `type`, and `[[device.interlock]]`.
 pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
@@ -335,6 +374,7 @@ pub fn device_keys(kind: DeviceKind) -> &'static [DeviceKey] {
         DeviceKind::Contactor => CONTACTOR,
         DeviceKind::RfMatch => RF_MATCH,
         DeviceKind::CryoPump => CRYO_PUMP,
+        DeviceKind::GenevaIndexer => GENEVA_INDEXER,
     }
 }
 
@@ -354,6 +394,10 @@ pub enum RangeEnd {
     Coldest,
     /// The warmest: its curve's, or [`MAX_KELVIN`](crate::MAX_KELVIN).
     Warmest,
+    /// The first of what is counted.
+    One,
+    /// How many entries this key's list has.
+    Count(&'static str),
     /// What this key of the device says.
     Key(&'static str),
 }
@@ -364,7 +408,7 @@ pub enum RangeEnd {
 /// [`ResolvedDevice::value_range`]: crate::ResolvedDevice::value_range
 pub fn value_range_keys(kind: DeviceKind, place: ValuePlace) -> Option<(RangeEnd, RangeEnd)> {
     use DeviceCommand as C;
-    use RangeEnd::{Coldest, FullTravel, Key, Warmest, Zero};
+    use RangeEnd::{Coldest, Count, FullTravel, Key, One, Warmest, Zero};
     match (kind, place) {
         (DeviceKind::Mfc, ValuePlace::Command(C::SetFlow(_))) => Some((Zero, Key("full_scale"))),
         (DeviceKind::RfGenerator, ValuePlace::Command(C::SetPower(_))) => {
@@ -380,6 +424,7 @@ pub fn value_range_keys(kind: DeviceKind, place: ValuePlace) -> Option<(RangeEnd
             Some((Key("min"), Key("max")))
         }
         (DeviceKind::CryoPump, ValuePlace::Threshold) => Some((Coldest, Warmest)),
+        (DeviceKind::GenevaIndexer, ValuePlace::Command(C::GoTo(_))) => Some((One, Count("codes"))),
         // On a match with the two set positions.
         (DeviceKind::RfMatch, ValuePlace::Command(C::SetLoad(_) | C::SetTune(_))) => {
             Some((Zero, FullTravel))

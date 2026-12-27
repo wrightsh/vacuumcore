@@ -131,6 +131,7 @@ pub(crate) fn title(kind: DeviceKind) -> &'static str {
         DeviceKind::Contactor => "Contactor",
         DeviceKind::RfMatch => "RF match",
         DeviceKind::CryoPump => "Cryo pump",
+        DeviceKind::GenevaIndexer => "Geneva indexer",
     }
 }
 
@@ -294,6 +295,7 @@ fn default(need: KeyNeed) -> String {
     match default {
         KeyDefault::Ms(ms) => ms.to_string(),
         KeyDefault::Number(v) => number(v),
+        KeyDefault::Flag(v) => v.to_string(),
         KeyDefault::Word(word) => code(&format!("\"{word}\"")),
         KeyDefault::ScaleUnit("") => "the unit its signals are scaled in, or none".to_owned(),
         KeyDefault::ScaleUnit(unit) => {
@@ -307,7 +309,8 @@ fn signals(f: &Facts, authored: Option<&Authored>) -> String {
         .keys
         .iter()
         .filter_map(|k| {
-            let KeyType::Signal(direction, kind) = k.ty else {
+            let (KeyType::Signal(direction, kind) | KeyType::Signals(direction, kind)) = k.ty
+            else {
                 return None;
             };
             let row = vec![
@@ -344,7 +347,9 @@ fn keys(f: &Facts, authored: Option<&Authored>) -> String {
         .iter()
         .filter_map(|k| {
             let ty = match k.ty {
-                KeyType::Signal(..) => return None,
+                KeyType::Signal(..) | KeyType::Signals(..) => return None,
+                KeyType::Whole => "a list of whole numbers".to_owned(),
+                KeyType::Flag => "true or false".to_owned(),
                 KeyType::Duration => "milliseconds".to_owned(),
                 KeyType::Number => "number".to_owned(),
                 KeyType::Unit => "unit".to_owned(),
@@ -466,6 +471,8 @@ fn range(range: Option<(RangeEnd, RangeEnd)>) -> String {
     let end = |e| match e {
         RangeEnd::Zero => "0".to_owned(),
         RangeEnd::FullTravel => "100".to_owned(),
+        RangeEnd::One => "1".to_owned(),
+        RangeEnd::Count(key) => format!("how many {} there are", code(key)),
         RangeEnd::Coldest => {
             format!(
                 "the coldest its `curve` has, or {} K",

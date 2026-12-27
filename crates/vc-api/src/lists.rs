@@ -7,10 +7,10 @@
 //! list too.
 
 use vc_device::{
-    ContactorFault, ContactorState, CryoFault, CryoState, FaultCause, GaugeState, MfcFault,
-    MfcState, RfFault, RfMatchFault, RfMatchState, RfState, TemperatureFault, TemperatureState,
-    ThrottleValveFault, ThrottleValveState, TurboFault, TurboState, TwoPositionState, ValveFault,
-    ValveState,
+    ContactorFault, ContactorState, CryoFault, CryoState, FaultCause, GaugeState, GenevaFault,
+    GenevaState, MfcFault, MfcState, RfFault, RfMatchFault, RfMatchState, RfState,
+    TemperatureFault, TemperatureState, ThrottleValveFault, ThrottleValveState, TurboFault,
+    TurboState, TwoPositionState, ValveFault, ValveState,
 };
 
 use crate::{DeviceKind, DeviceStatus};
@@ -45,6 +45,7 @@ listed! { DeviceKind, KIND_WORDS, KINDS, kind_word:
     Contactor => "contactor",
     RfMatch => "rf_match",
     CryoPump => "cryo_pump",
+    GenevaIndexer => "geneva_indexer",
 }
 
 // A settled state's name is its `ConditionState`'s; a test compares them.
@@ -121,6 +122,12 @@ listed! { RfMatchState, RF_MATCH_STATES, RF_MATCH_STATE_VALUES, rf_match_state:
     Fault => "fault",
 }
 
+listed! { GenevaState, GENEVA_STATES, GENEVA_STATE_VALUES, geneva_state:
+    Unknown => "unknown",
+    Moving => "moving",
+    AtPosition => "at_position",
+    Fault => "fault",
+}
 listed! { CryoState, CRYO_STATES, CRYO_STATE_VALUES, cryo_state:
     Off => "off",
     Cooling => "cooling",
@@ -189,6 +196,14 @@ listed! { #[cfg(test)] RfMatchFault, RF_MATCH_FAULTS, RF_MATCH_FAULT_VALUES, rf_
     MatchFailed => "match_failed",
     IoInvalid => "io_invalid",
 }
+listed! { #[cfg(test)] GenevaFault, GENEVA_FAULTS, GENEVA_FAULT_VALUES, geneva_fault:
+    MoveTimeout => "move_timeout",
+    WrongPosition => "wrong_position",
+    NoPosition => "no_position",
+    Overran => "overran",
+    PositionLost => "position_lost",
+    IoInvalid => "io_invalid",
+}
 listed! { #[cfg(test)] CryoFault, CRYO_FAULTS, CRYO_FAULT_VALUES, cryo_fault:
     CooldownTimeout => "cooldown_timeout",
     Warm => "warm",
@@ -227,6 +242,7 @@ impl DeviceKind {
             DeviceKind::Contactor => CONTACTOR_STATES,
             DeviceKind::RfMatch => RF_MATCH_STATES,
             DeviceKind::CryoPump => CRYO_STATES,
+            DeviceKind::GenevaIndexer => GENEVA_STATES,
         }
     }
 
@@ -250,6 +266,7 @@ impl DeviceKind {
             DeviceKind::Contactor => CONTACTOR_FAULTS,
             DeviceKind::RfMatch => RF_MATCH_FAULTS,
             DeviceKind::CryoPump => CRYO_FAULTS,
+            DeviceKind::GenevaIndexer => GENEVA_FAULTS,
         }
     }
 }
@@ -274,6 +291,7 @@ impl DeviceStatus {
             DeviceStatus::Contactor(_) => DeviceKind::Contactor,
             DeviceStatus::RfMatch(_) => DeviceKind::RfMatch,
             DeviceStatus::CryoPump(_) => DeviceKind::CryoPump,
+            DeviceStatus::GenevaIndexer(_) => DeviceKind::GenevaIndexer,
         }
     }
 
@@ -291,6 +309,7 @@ impl DeviceStatus {
             DeviceStatus::Contactor(s) => contactor_state(s.state),
             DeviceStatus::RfMatch(s) => rf_match_state(s.state),
             DeviceStatus::CryoPump(s) => cryo_state(s.state),
+            DeviceStatus::GenevaIndexer(s) => geneva_state(s.state),
         }
     }
 
@@ -309,6 +328,7 @@ impl DeviceStatus {
             DeviceStatus::Contactor(s) => s.fault.map(contactor_fault),
             DeviceStatus::RfMatch(s) => s.fault.map(rf_match_fault),
             DeviceStatus::CryoPump(s) => s.fault.map(cryo_fault),
+            DeviceStatus::GenevaIndexer(s) => s.fault.map(geneva_fault),
         }
     }
 
@@ -340,6 +360,9 @@ impl DeviceStatus {
                 s.state = named(RF_MATCH_STATES, RF_MATCH_STATE_VALUES, state)?;
             }
             DeviceStatus::CryoPump(s) => s.state = named(CRYO_STATES, CRYO_STATE_VALUES, state)?,
+            DeviceStatus::GenevaIndexer(s) => {
+                s.state = named(GENEVA_STATES, GENEVA_STATE_VALUES, state)?;
+            }
         }
         Some(status)
     }
@@ -370,7 +393,7 @@ mod tests {
 
     #[test]
     fn kinds_and_their_words() {
-        assert_eq!(DeviceKind::ALL.len(), 11);
+        assert_eq!(DeviceKind::ALL.len(), 12);
         assert!(unique(KIND_WORDS));
         for kind in DeviceKind::ALL.iter().copied() {
             assert_eq!(DeviceKind::from_word(kind.word()), Some(kind));
@@ -466,6 +489,7 @@ mod tests {
         check!(Contactor, CONTACTOR_FAULT_VALUES);
         check!(RfMatch, RF_MATCH_FAULT_VALUES);
         check!(CryoPump, CRYO_FAULT_VALUES);
+        check!(GenevaIndexer, GENEVA_FAULT_VALUES);
         for kind in DeviceKind::ALL.iter().copied() {
             assert_eq!(DeviceStatus::initial(kind).fault_name(), None);
             // Fault is a state of exactly the kinds that have faults.

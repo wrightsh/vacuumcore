@@ -199,6 +199,7 @@ nothing, so it is never interlocked.
 | Temperature controller (Goal 17, D181) | `temp.set` (any value: zero is a temperature) | `temp.off`, `temp.reset` |
 | Contactor (Goal 17, D182) | `contactor.on` | `contactor.off`, `contactor.reset` |
 | Cryo pump (Goal 21, D202) | `cryo.start` | `cryo.stop`, `cryo.reset` |
+| Geneva indexer (Goal 21, D209) | `geneva.go` | `geneva.stop`, `geneva.reset` |
 | RF match (Goal 19, D195) | none | all of them: none brings a power on or opens anything |
 | Gauge | (no commands) | |
 

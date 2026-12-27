@@ -2,8 +2,8 @@
 
 use vc_api::DeviceStatus;
 use vc_device::{
-    BusDuration, ContactorFault, ContactorState, CryoFault, GaugeState, PressureUnit, RfMatchFault,
-    TemperatureFault,
+    BusDuration, ContactorFault, ContactorState, CryoFault, GaugeState, GenevaFault, GenevaState,
+    PressureUnit, RfMatchFault, TemperatureFault,
 };
 
 /// The text for one device row, from its status.
@@ -81,6 +81,18 @@ fn match_fault(fault: RfMatchFault) -> &'static str {
         RfMatchFault::PositionLost => "off its set position",
         RfMatchFault::MatchFailed => "the match reports a failure",
         RfMatchFault::IoInvalid => "input not valid",
+    }
+}
+
+/// An indexer's fault in words (Goal 21).
+fn geneva_fault(fault: GenevaFault) -> &'static str {
+    match fault {
+        GenevaFault::MoveTimeout => "the next pocket did not come in time",
+        GenevaFault::WrongPosition => "came to another pocket than counted",
+        GenevaFault::NoPosition => "the pocket sensors show no pocket",
+        GenevaFault::Overran => "the motor did not stop at the pocket",
+        GenevaFault::PositionLost => "moved out of its pocket at rest",
+        GenevaFault::IoInvalid => "an input is not valid",
     }
 }
 
@@ -198,6 +210,21 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
             match s.last_cooldown {
                 Some(d) => format!("cold in {}", long_time(d)),
                 None => "cold in —".to_owned(),
+            },
+        ),
+        DeviceStatus::GenevaIndexer(s) => (
+            match s.state {
+                GenevaState::AtPosition => "At position".to_owned(),
+                state => format!("{state:?}"),
+            },
+            s.fault.map(|f| geneva_fault(f).to_owned()),
+            s.elapsed,
+            None,
+            s.fault.is_some(),
+            s.run,
+            match s.last_move {
+                Some(d) => format!("moved in {} s", secs(d)),
+                None => "moved in —".to_owned(),
             },
         ),
         DeviceStatus::RfMatch(s) => (
@@ -356,6 +383,13 @@ pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -
             number(s.temperature),
             number(s.setpoint)
         ));
+    }
+    if let DeviceStatus::GenevaIndexer(s) = status {
+        let pocket = |p: Option<u8>| p.map_or("—".to_owned(), |p| p.to_string());
+        return Some(match s.state {
+            GenevaState::Moving => format!("to pocket {}", pocket(s.wanted)),
+            _ => format!("pocket {}", pocket(s.pocket)),
+        });
     }
     if let DeviceStatus::CryoPump(s) = status {
         let kelvin = s.temperature.map_or("—".to_owned(), |t| format!("{t:.1}"));

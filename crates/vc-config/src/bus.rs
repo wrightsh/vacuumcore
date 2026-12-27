@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use serde::Deserialize;
+use vc_device::{GenevaCount, MAX_POCKETS, PocketCodes};
 
 use crate::catalogue::RawScale;
+use crate::devices::MAX_POSITION_INPUTS;
 use crate::instruments::{RawBusInstrument, RawPort, resolve_instrument, resolve_port};
 use crate::{
     Catalogue, Curve, Direction, Error, ParamType, RawType, ResolvedInstrument, ResolvedPort,
@@ -95,6 +97,27 @@ pub struct SimActuator {
     pub actuated_input: usize,
     pub rest_input: usize,
     pub travel_ms: u32,
+}
+
+/// Simulator model of a Geneva indexer (Goal 21, D209). Its input turns once
+/// in `turn_ms` while `run` is on, backward while `reverse` is on as well;
+/// each turn is one pocket. The index is on for `index_deg` of a turn about
+/// the place of rest, and the pocket sensors give the pocket's code for half
+/// a turn about it and nothing in between. Indices are into
+/// [`ResolvedBus::signals`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimGeneva {
+    pub run: usize,
+    pub reverse: Option<usize>,
+    pub index_input: usize,
+    /// The lowest bit first.
+    pub position_inputs: Vec<usize>,
+    pub codes: PocketCodes,
+    pub forward: GenevaCount,
+    pub turn_ms: u32,
+    pub index_deg: f32,
+    /// The pocket it is in at the start.
+    pub start: u8,
 }
 
 /// Simulator model of a turbo pump on a digital output. While the output
@@ -441,6 +464,7 @@ pub struct ResolvedBus {
     pub sim_links: Vec<SimLink>,
     pub sim_actuators: Vec<SimActuator>,
     pub sim_pumps: Vec<SimPump>,
+    pub sim_genevas: Vec<SimGeneva>,
     pub sim_rf: Vec<SimRf>,
     pub sim_matches: Vec<SimMatch>,
     pub sim_plasmas: Vec<SimPlasma>,
@@ -463,6 +487,10 @@ impl ResolvedBus {
                 .sim_pumps
                 .iter()
                 .any(|p| p.at_speed_input == signal || p.accelerating_input == Some(signal))
+            || self
+                .sim_genevas
+                .iter()
+                .any(|g| g.index_input == signal || g.position_inputs.contains(&signal))
             || self.sim_rf.iter().any(|g| {
                 g.forward == signal || g.reflected == Some(signal) || g.rf_status == Some(signal)
             })
@@ -562,6 +590,8 @@ struct RawSim {
     #[serde(default)]
     pump: Vec<RawPump>,
     #[serde(default)]
+    geneva: Vec<RawGeneva>,
+    #[serde(default)]
     rf: Vec<RawRf>,
     #[serde(default, rename = "match")]
     matches: Vec<RawMatch>,
@@ -585,6 +615,35 @@ struct RawSimFault {
     value: Option<f64>,
     #[serde(default)]
     after_s: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGeneva {
+    run: String,
+    reverse: Option<String>,
+    index_input: String,
+    position_inputs: Vec<String>,
+    codes: Vec<u8>,
+    #[serde(default)]
+    forward_counts: RawCount,
+    turn_ms: u32,
+    index_deg: f32,
+    #[serde(default = "one")]
+    start: u8,
+}
+
+/// As a device file's `forward_counts`.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawCount {
+    #[default]
+    Up,
+    Down,
+}
+
+const fn one() -> u8 {
+    1
 }
 
 #[derive(Deserialize)]
@@ -848,6 +907,7 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         sim_links: Vec::new(),
         sim_actuators: Vec::new(),
         sim_pumps: Vec::new(),
+        sim_genevas: Vec::new(),
         sim_rf: Vec::new(),
         sim_matches: Vec::new(),
         sim_plasmas: Vec::new(),
@@ -1118,6 +1178,11 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
             accel_ms: p.accel_ms,
             rundown_ms: p.rundown_ms,
         });
+    }
+
+    for g in raw.sim.geneva {
+        let sim = geneva(&bus, &g)?;
+        bus.sim_genevas.push(sim);
     }
 
     for g in raw.sim.rf {
@@ -1796,6 +1861,97 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
         throttle,
         cryo,
         gas,
+    })
+}
+
+/// Check one `[[sim.geneva]]`.
+fn geneva(bus: &ResolvedBus, g: &RawGeneva) -> Result<SimGeneva, String> {
+    let at = format!("sim geneva on `{}`", g.run);
+    let find = |key: &str, name: &str, dir: Direction| {
+        let idx = bus
+            .signal(name)
+            .ok_or_else(|| format!("{at}: `{key}`: there is no signal `{name}`"))?;
+        let sig = &bus.signals[idx];
+        if sig.kind() != SignalKind::Digital || sig.direction != dir {
+            let want = match dir {
+                Direction::Output => "output",
+                Direction::Input => "input",
+            };
+            return Err(format!("{at}: `{key}`: `{name}` must be a digital {want}"));
+        }
+        Ok(idx)
+    };
+    let run = find("run", &g.run, Direction::Output)?;
+    let reverse = match &g.reverse {
+        Some(name) => Some(find("reverse", name, Direction::Output)?),
+        None => None,
+    };
+    if reverse == Some(run) {
+        return Err(format!("{at}: the two outputs must differ"));
+    }
+    let index_input = find("index_input", &g.index_input, Direction::Input)?;
+    let position_inputs = g
+        .position_inputs
+        .iter()
+        .map(|name| find("position_inputs", name, Direction::Input))
+        .collect::<Result<Vec<_>, _>>()?;
+    let count = position_inputs.len();
+    if count == 0 || count > MAX_POSITION_INPUTS {
+        return Err(format!(
+            "{at}: `position_inputs`: {count} inputs; give 1 to {MAX_POSITION_INPUTS}"
+        ));
+    }
+    let inputs: Vec<usize> = [index_input]
+        .into_iter()
+        .chain(position_inputs.iter().copied())
+        .collect();
+    for (n, input) in inputs.iter().enumerate() {
+        if inputs[..n].contains(input) {
+            return Err(format!("{at}: the inputs must differ"));
+        }
+        if bus.driven(*input) {
+            let name = &bus.signals[*input].name;
+            return Err(format!("{at}: `{name}` already has a source"));
+        }
+    }
+    let codes = PocketCodes::new(&g.codes)
+        .filter(|_| g.codes.iter().all(|c| u32::from(*c) < 1 << count))
+        .ok_or_else(|| {
+            format!(
+                "{at}: `codes`: give 2 to {MAX_POCKETS}, each once, that {count} inputs can read"
+            )
+        })?;
+    if !(1..=codes.count()).contains(&g.start) {
+        return Err(format!(
+            "{at}: `start`: {} is not a pocket; it has 1 to {}",
+            g.start,
+            codes.count()
+        ));
+    }
+    if !(g.index_deg > 0.0 && g.index_deg <= 180.0) {
+        return Err(format!("{at}: `index_deg` must be above 0, up to 180"));
+    }
+    // Shorter, and a cycle could pass over it.
+    let index_ms = g.turn_ms as f32 * g.index_deg / 360.0;
+    if index_ms < 2.0 * bus.cycle_ms as f32 {
+        return Err(format!(
+            "{at}: the index is on for {index_ms:.1} ms; `turn_ms` and `index_deg` must give two \
+             cycles"
+        ));
+    }
+    Ok(SimGeneva {
+        run,
+        reverse,
+        index_input,
+        position_inputs,
+        codes,
+        forward: match g.forward_counts {
+            RawCount::Up => GenevaCount::Up,
+            RawCount::Down => GenevaCount::Down,
+        },
+        turn_ms: g.turn_ms,
+        index_deg: g.index_deg,
+        start: g.start,
     })
 }
 
@@ -2561,5 +2717,59 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("`do.ch6` has a match already"), "{err}");
+    }
+
+    #[test]
+    fn a_simulated_geneva() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let load = |text: &str| resolve("bus.toml", text, &catalogue).map_err(|e| e.to_string());
+        let bus = load(crate::GENEVA_BUS).unwrap();
+        let g = &bus.sim_genevas[0];
+        assert_eq!(bus.signals[g.run].name, "do.ch1");
+        assert_eq!(g.position_inputs.len(), 3);
+        assert_eq!((g.codes.count(), g.start), (6, 1));
+        for (from, to, want) in [
+            (
+                "run = \"do.ch1\"",
+                "run = \"di.ch1\"",
+                "must be a digital output",
+            ),
+            (
+                "run = \"do.ch1\"",
+                "run = \"do.ch2\"",
+                "the two outputs must differ",
+            ),
+            (
+                "\"di.ch2\", \"di.ch3\"",
+                "\"di.ch2\", \"di.ch2\"",
+                "the inputs must differ",
+            ),
+            (
+                "[1, 2, 3, 4, 5, 6]",
+                "[1, 2, 3, 4, 5, 8]",
+                "that 3 inputs can read",
+            ),
+            ("[1, 2, 3, 4, 5, 6]", "[1, 2, 2]", "each once"),
+            ("index_deg = 36.0", "index_deg = 0.0", "must be above 0"),
+            (
+                "index_deg = 36.0",
+                "index_deg = 3.0",
+                "must give two cycles",
+            ),
+            (
+                "index_deg = 36.0",
+                "index_deg = 36.0\nstart = 7",
+                "it has 1 to 6",
+            ),
+        ] {
+            assert!(crate::GENEVA_BUS.contains(from), "{from}");
+            let p = load(&crate::GENEVA_BUS.replace(from, to)).unwrap_err();
+            assert!(p.contains(want), "{to}: {p}");
+        }
+        let twice = format!(
+            "{}\n[[sim.link]]\nfrom = \"do.ch8\"\nto = \"di.ch2\"\n",
+            crate::GENEVA_BUS
+        );
+        assert!(load(&twice).unwrap_err().contains("already has a source"));
     }
 }

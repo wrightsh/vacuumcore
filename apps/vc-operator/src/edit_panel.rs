@@ -38,6 +38,8 @@ struct Device {
     kind: DeviceKind,
     commands: Vec<DeviceCommand>,
     unit: String,
+    /// What its value command takes: an indexer's pockets.
+    range: Option<(f32, f32)>,
 }
 
 impl Choices {
@@ -51,6 +53,7 @@ impl Choices {
             kind: d.kind,
             commands: d.commands.clone(),
             unit: d.unit.clone(),
+            range: d.range,
         };
         let own: Vec<Device> = description
             .devices
@@ -1115,6 +1118,7 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices, params: &[Par
     if !states.is_empty() {
         let shown = match (&c.state, measured) {
             (Some(state), _) => state.clone(),
+            _ if c.position.is_some() => POCKET.to_owned(),
             (None, true) => TEMPERATURE.to_owned(),
             (None, false) => "—".to_owned(),
         };
@@ -1131,6 +1135,16 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices, params: &[Par
                         };
                     }
                 }
+                if device.kind.has_pockets()
+                    && ui.selectable_label(c.position.is_some(), POCKET).clicked()
+                    && c.position.is_none()
+                {
+                    *c = ConditionDef {
+                        device: c.device.take(),
+                        position: Some(1),
+                        ..ConditionDef::default()
+                    };
+                }
                 if device.kind.threshold_keys().is_some()
                     && ui.selectable_label(measured, TEMPERATURE).clicked()
                     && !measured
@@ -1142,6 +1156,15 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices, params: &[Par
                     };
                 }
             });
+    }
+    if let Some(position) = c.position.as_mut() {
+        let last = device.range.map_or(1, |(_, hi)| hi as u64);
+        ui.horizontal(|ui| {
+            let label = ui.label("Number");
+            ui.add(DragValue::new(position).range(1..=last).speed(0.1))
+                .labelled_by(label.id);
+        });
+        return;
     }
     if !measured {
         return;
@@ -1184,6 +1207,13 @@ fn condition(ui: &mut Ui, c: &mut ConditionDef, choices: &Choices, params: &[Par
 /// starts with, in the device's unit.
 const TEMPERATURE: &str = "temperature";
 const FIRST_TEMPERATURE: f64 = 50.0;
+/// And one on an indexer's pocket (Goal 21, D205).
+const POCKET: &str = "pocket";
+
+/// The value a command begins with in the editor: the first pocket, or zero.
+fn first_value(command: DeviceCommand) -> Number<f64> {
+    Number::Value(if command.is_whole() { 1.0 } else { 0.0 })
+}
 
 fn commands(ui: &mut Ui, node: &mut NodeDef, choices: &Choices, params: &[Param]) {
     ui.label(RichText::new("Commands").strong());
@@ -1231,9 +1261,7 @@ fn set_command_device(c: &mut CommandDef, d: &Device) {
     c.command = first
         .and_then(|cmd| command_id(d.kind, cmd))
         .map(str::to_owned);
-    c.value = first
-        .and_then(DeviceCommand::value)
-        .map(|_| Number::Value(0.0));
+    c.value = first.filter(|c| c.value().is_some()).map(first_value);
     c.until = None;
 }
 
@@ -1267,7 +1295,7 @@ fn command(ui: &mut Ui, c: &mut CommandDef, choices: &Choices, params: &[Param])
                     c.command = Some(id.to_owned());
                     c.value = cmd
                         .value()
-                        .map(|_| c.value.clone().unwrap_or(Number::Value(0.0)));
+                        .map(|_| c.value.clone().unwrap_or_else(|| first_value(*cmd)));
                 }
             }
         });
@@ -1369,5 +1397,58 @@ mod tests {
         assert_eq!(h.state().state.as_deref(), Some("at_temperature"));
         assert_eq!(h.state().limits(), (None, None));
         assert_eq!(h.state().device.as_deref(), Some("tc_heater"));
+    }
+
+    /// An indexer is asked for being at rest, or for a certain pocket (Goal
+    /// 21 step 21.6), and a new Go goes to a pocket it has.
+    #[test]
+    fn a_condition_on_an_indexer_is_at_rest_or_a_pocket() {
+        use vc_config::{BENCH_GENEVA_CONFIG, BENCH_GENEVA_DEVICES};
+        let catalogue = vc_config::Catalogue::builtin().unwrap();
+        let bus = vc_config::resolve("bus.toml", BENCH_GENEVA_CONFIG, &catalogue).unwrap();
+        let text = format!(
+            "[[system]]\nname = \"hearth\"\n{}",
+            BENCH_GENEVA_DEVICES.replace(
+                "name = \"crucible\"",
+                "name = \"crucible\"\nsystem = \"hearth\""
+            )
+        );
+        let devices = vc_config::resolve_devices("d.toml", &text, &bus).unwrap();
+        let source = vc_config::BehaviorSource {
+            owner: "hearth",
+            file: "hearth",
+            text: r#"{ "states": ["s"], "behaviors": [ { "name": "b", "root":
+                { "kind": "set_state", "state": "s" } } ] }"#,
+        };
+        let all = vc_config::resolve_behaviors(&[source], &devices, &bus).unwrap();
+        let description = vc_io::describe_tool(&bus, &devices, &all);
+        let choices = Choices::new(&description, 1);
+        let crucible = choices.readable("crucible").unwrap().clone();
+        let mut command = CommandDef::default();
+        set_command_device(&mut command, &crucible);
+        assert_eq!(command.command.as_deref(), Some("geneva.go"));
+        assert_eq!(command.value, Some(Number::Value(1.0)));
+
+        let mut c = ConditionDef::default();
+        set_device(&mut c, &crucible);
+        assert_eq!(c.state.as_deref(), Some("at_position"));
+        let mut h = Harness::new_ui_state(
+            |ui, c: &mut ConditionDef| condition(ui, c, &choices, &[]),
+            c,
+        );
+        let pick = |h: &mut Harness<'_, ConditionDef>, what: &str| {
+            h.get_by_role_and_label(egui::Role::ComboBox, "Is").click();
+            h.run();
+            h.get_by_role_and_label(egui::Role::Button, what).click();
+            h.run();
+        };
+        assert!(h.query_by_label("Number").is_none());
+        pick(&mut h, POCKET);
+        assert_eq!((&h.state().state, h.state().position), (&None, Some(1)));
+        h.get_by_role_and_label(egui::Role::SpinButton, "Number");
+        pick(&mut h, "at_position");
+        assert_eq!(h.state().state.as_deref(), Some("at_position"));
+        assert_eq!(h.state().position, None);
+        assert_eq!(h.state().device.as_deref(), Some("crucible"));
     }
 }

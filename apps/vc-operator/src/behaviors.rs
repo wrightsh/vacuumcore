@@ -2180,6 +2180,13 @@ fn condition_text(description: &IoDescription, names: &Names<'_>, condition: &Co
                 (None, None) => name.to_owned(),
             }
         }
+        Condition::Position {
+            device: d,
+            position,
+        } => {
+            let name = device(d).map_or("?", |d| short(&d.name));
+            format!("{name} at pocket {position}")
+        }
         Condition::Param { param, is } => {
             let p = params.get(usize::from(param.0));
             let option = p
@@ -2239,6 +2246,10 @@ fn condition_holds(
                 .get(device.index())
                 .is_some_and(|s| s.within(above, below))
         }
+        Condition::Position { device, position } => snapshot
+            .devices
+            .get(device.index())
+            .is_some_and(|s| s.at_pocket(position)),
         Condition::Param { .. } => false,
         Condition::Signal { signal, on } => {
             let n = signal.index();

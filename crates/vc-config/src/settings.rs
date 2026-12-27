@@ -138,6 +138,11 @@ pub fn parse_settings(
                     "system `{system}`, setting `{name}`: {v} is outside the limits, {range}"
                 )));
             }
+            if setting.is_whole() && v.fract() != 0.0 {
+                return Err(err(format!(
+                    "system `{system}`, setting `{name}`: {v} is not a whole number"
+                )));
+            }
             into.values[n] = v;
             into.saved[n] = true;
         }

@@ -31,6 +31,10 @@ pub enum Model {
     Cryo,
     /// Its temperature sensor, by that input.
     CryoSensor,
+    /// A Geneva indexer, by its motor's output.
+    Geneva,
+    /// Its index or one of its pocket sensors, by that input.
+    GenevaSensor,
     /// A throttle valve, by its position input.
     Throttle,
     /// The link that drives a gas line's flow, by that input.
@@ -74,6 +78,9 @@ pub enum FaultKind {
     CompressorOff,
     Saturated,
     HeatLoad,
+    MotorDead,
+    RunsOn,
+    NoReverse,
     WideOpen,
     NoForward,
     Leak,
@@ -111,6 +118,9 @@ impl FaultKind {
             Self::CompressorOff => "compressor_off",
             Self::Saturated => "saturated",
             Self::HeatLoad => "heat_load",
+            Self::MotorDead => "motor_dead",
+            Self::RunsOn => "runs_on",
+            Self::NoReverse => "no_reverse",
             Self::WideOpen => "wide_open",
             Self::NoForward => "no_forward",
             Self::Leak => "leak",
@@ -212,7 +222,7 @@ const VOLTS: FaultValue = number("V", -10.0, 10.0);
 const NONE: FaultValue = FaultValue::None;
 
 /// Every fault of every model, as accepted by the user (step 18.4, 19.2 for
-/// a match, 20.1 for a plasma, and 21.3 for a cryo pump). A model has a fault once.
+/// a match, 20.1 for a plasma, 21.3 for a cryo pump, and 21.5 for an indexer). A model has a fault once.
 #[rustfmt::skip]
 pub const FAULTS: &[FaultRow] = {
     use FaultKind::*;
@@ -237,6 +247,16 @@ pub const FAULTS: &[FaultRow] = {
             "its temperature reads 0 V; the pump is right"),
         row(CryoSensor, Frozen, "Reading frozen", Sensing, NONE,
             "its temperature reads what it did; the pump is right"),
+        row(Geneva, MotorDead, "Motor dead", Actuation, NONE,
+            "its motor does not turn, whatever its output"),
+        row(Geneva, RunsOn, "Runs on", Actuation, NONE,
+            "its motor, once it turns, does not stop when its output goes off"),
+        row(Geneva, NoReverse, "No reverse", Actuation, NONE,
+            "it turns forward, whatever the direction's output says"),
+        row(GenevaSensor, Dead, "Sensor dead", Sensing, NONE,
+            "that sensor never comes on"),
+        row(GenevaSensor, Frozen, "Sensor frozen", Sensing, NONE,
+            "that sensor keeps what it reads"),
         row(Throttle, Stuck, "Stuck", Actuation, NONE,
             "stays where it is, whatever it is told"),
         row(Mfc, Stuck, "Stuck", Actuation, NONE,

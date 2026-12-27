@@ -119,11 +119,13 @@ impl List<'_> {
             let second = match row.model {
                 Model::RfReflected => Some("reflected"),
                 Model::CryoSensor => Some("temperature"),
+                // Its index, and each pocket sensor.
+                Model::GenevaSensor => Some(""),
                 _ => None,
             };
             let only = if let Some(second) = second {
                 let writes = parts.iter().flat_map(|p| &p.writes);
-                let second = writes.filter(|(role, _)| *role == second);
+                let second = writes.filter(|(role, _)| second.is_empty() || *role == second);
                 let names: Vec<&str> = second
                     .map(|(_, s)| self.bus.signals[*s].name.as_str())
                     .collect();

@@ -266,6 +266,9 @@ impl Manual {
                 DeviceStatus::CryoPump(pump) => {
                     icons::paint_cryo(&painter, center, size, place.rotate, pump.state, theme);
                 }
+                DeviceStatus::GenevaIndexer(s) => {
+                    icons::paint_geneva(&painter, center, size, place.rotate, s, theme);
+                }
                 _ => icons::paint(
                     &painter,
                     center,

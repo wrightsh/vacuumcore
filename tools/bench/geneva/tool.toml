@@ -1,0 +1,4 @@
+# A Geneva indexer on the bench (Goal 21).
+format = 1
+name = "bench-geneva"
+title = "Bench: Geneva indexer"

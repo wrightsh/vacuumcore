@@ -491,7 +491,9 @@ fn value_of(p: &ResolvedParam, cell: &RecipeCell) -> Result<f64, String> {
                 [one] => format!(", what `{one}` takes"),
                 many => format!(", what {} take", many.join(" and ")),
             };
-            if *v > hi {
+            if p.is_whole() && v.fract() != 0.0 {
+                Err(format!("{v} is not a whole number"))
+            } else if *v > hi {
                 let by = if hi < max { device() } else { String::new() };
                 Err(format!("{v}{unit} is above {hi}{unit}{by}"))
             } else if *v < lo {

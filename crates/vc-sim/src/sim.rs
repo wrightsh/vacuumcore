@@ -1,4 +1,4 @@
-use vc_config::{Curve, Direction, ResolvedBus, Scale};
+use vc_config::{Curve, Direction, GenevaCount, PocketCodes, ResolvedBus, Scale};
 use vc_io::{BusState, BusTime, IoBackend, SlaveState};
 
 use crate::fault::{FAULTS, Fault, FaultError, FaultKind, FaultRow, Model, Target};
@@ -783,6 +783,7 @@ pub struct SimBackend {
     on_bus: Box<[i32]>,
     actuators: Box<[Actuator]>,
     pumps: Box<[Pump]>,
+    genevas: Box<[Geneva]>,
     rf: Box<[Rf]>,
     matches: Box<[Match]>,
     plasmas: Box<[Plasma]>,
@@ -804,6 +805,81 @@ pub struct SimBackend {
     timed: Vec<TimedFault>,
     /// Its end of a [`crate::link`], if it was made by one.
     end: Option<SimEnd>,
+}
+
+/// A Geneva indexer, as [`vc_config::SimGeneva`].
+#[derive(Clone, Debug)]
+struct Geneva {
+    run: usize,
+    reverse: Option<usize>,
+    codes: PocketCodes,
+    /// Forward counts down.
+    down: bool,
+    /// Turns of the input a cycle.
+    a_cycle: f64,
+    /// Half of the share of a turn for which the index is on.
+    index: f64,
+    /// Where the input is, in turns from pocket 1, up to the number of
+    /// pockets: whole at rest in a pocket.
+    at: f64,
+    turning: bool,
+    /// The index, then the pocket sensors, lowest bit first.
+    sensors: Box<[GenevaSensor]>,
+    motor_dead: bool,
+    runs_on: bool,
+    no_reverse: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct GenevaSensor {
+    input: usize,
+    dead: bool,
+    /// What it reads, whatever is there.
+    frozen: Option<i32>,
+}
+
+impl Geneva {
+    fn step(&mut self, on_bus: &[i32]) {
+        let told = on_bus[self.run] != 0;
+        self.turning = (told || (self.runs_on && self.turning)) && !self.motor_dead;
+        if !self.turning {
+            return;
+        }
+        let backward = self.reverse.is_some_and(|r| on_bus[r] != 0) && !self.no_reverse;
+        let up = backward == self.down;
+        let to = if up { self.a_cycle } else { -self.a_cycle };
+        self.at = (self.at + to).rem_euclid(f64::from(self.codes.count()));
+    }
+
+    /// The pocket it is in or nearest to, and how far from it, in turns.
+    fn pocket(&self) -> (u8, f64) {
+        let nearest = self.at.round();
+        let count = f64::from(self.codes.count());
+        // At most the most pockets, so it fits.
+        let pocket = (nearest.rem_euclid(count)) as u8 + 1;
+        (pocket, (self.at - nearest).abs())
+    }
+
+    fn write(&self, inputs: &mut [i32]) {
+        let (pocket, off) = self.pocket();
+        // Nothing between two pockets, where the output turns.
+        let code = if off <= 0.25 {
+            self.codes.code(pocket).unwrap_or(0)
+        } else {
+            0
+        };
+        for (n, s) in self.sensors.iter().enumerate() {
+            let there = match n.checked_sub(1) {
+                None => off <= self.index,
+                Some(bit) => code >> bit & 1 != 0,
+            };
+            inputs[s.input] = match s.frozen {
+                _ if s.dead => 0,
+                Some(kept) => kept,
+                None => i32::from(there),
+            };
+        }
+    }
 }
 
 impl SimBackend {
@@ -1118,6 +1194,33 @@ impl SimBackend {
                     }
                 })
                 .collect(),
+            genevas: bus
+                .sim_genevas
+                .iter()
+                .filter(|_| loopback)
+                .map(|g| Geneva {
+                    run: g.run,
+                    reverse: g.reverse,
+                    codes: g.codes,
+                    down: g.forward == GenevaCount::Down,
+                    a_cycle: f64::from(bus.cycle_ms) / f64::from(g.turn_ms),
+                    index: f64::from(g.index_deg) / 720.0,
+                    at: f64::from(g.start) - 1.0,
+                    turning: false,
+                    sensors: [g.index_input]
+                        .iter()
+                        .chain(&g.position_inputs)
+                        .map(|input| GenevaSensor {
+                            input: *input,
+                            dead: false,
+                            frozen: None,
+                        })
+                        .collect(),
+                    motor_dead: false,
+                    runs_on: false,
+                    no_reverse: false,
+                })
+                .collect(),
             matches,
             plasmas,
             chambers,
@@ -1206,6 +1309,11 @@ impl SimBackend {
             Model::Cryo => chambers.any(|c| c.cryo.as_ref().is_some_and(|p| p.compressor == s)),
             Model::CryoSensor => {
                 chambers.any(|c| c.cryo.as_ref().is_some_and(|p| p.temperature == s))
+            }
+            Model::Geneva => self.genevas.iter().any(|g| g.run == s),
+            Model::GenevaSensor => {
+                let mut all = self.genevas.iter().flat_map(|g| g.sensors.iter());
+                all.any(|x| x.input == s)
             }
             Model::Throttle => chambers.any(|c| c.throttle_at(s).is_some()),
             Model::Mfc => lines.any(|g| g.flow == s && g.mfc.is_some()),
@@ -1407,6 +1515,15 @@ impl SimBackend {
                     }
                 }
             }
+            FaultKind::MotorDead | FaultKind::RunsOn | FaultKind::NoReverse => {
+                for g in self.genevas.iter_mut().filter(|g| g.run == s) {
+                    match kind {
+                        FaultKind::MotorDead => g.motor_dead = on,
+                        FaultKind::RunsOn => g.runs_on = on,
+                        _ => g.no_reverse = on,
+                    }
+                }
+            }
             FaultKind::WideOpen => {
                 let top = self.range[s].1;
                 self.put_mfc(s, |mfc, scale| {
@@ -1465,6 +1582,15 @@ impl SimBackend {
                 }
             }
             FaultKind::Dead | FaultKind::Frozen | FaultKind::OffsetV => {
+                let mut pockets = self.genevas.iter_mut().flat_map(|g| g.sensors.iter_mut());
+                if let Some(x) = pockets.find(|x| x.input == s) {
+                    if kind == FaultKind::Dead {
+                        x.dead = on;
+                    } else {
+                        x.frozen = to.map(|_| self.inputs[s]);
+                    }
+                    return;
+                }
                 let Some(sensor) = sensor else { return };
                 match kind {
                     FaultKind::Dead => sensor.dead = on,
@@ -1544,6 +1670,9 @@ impl SimBackend {
             } else {
                 p.speed_us.saturating_sub(p.down_us)
             };
+        }
+        for g in &mut self.genevas {
+            g.step(&self.on_bus);
         }
         // An RF generator's forward power follows the setpoint while RF is
         // on.
@@ -1676,6 +1805,9 @@ impl SimBackend {
             if let Some(input) = p.accelerating_input {
                 self.inputs[input] = i32::from(self.on_bus[p.output] != 0 && !full);
             }
+        }
+        for g in &self.genevas {
+            g.write(&mut self.inputs);
         }
         for g in &self.rf {
             let reflected = g.value * g.share();
@@ -3351,7 +3483,8 @@ mod tests {
         let heater = include_str!("../../../tools/bench/heater/bus.toml");
         let mut left: Vec<&FaultRow> = FAULTS.iter().collect();
         let cryo = vc_config::CRYO_CHAMBER_BUS;
-        for text in [&plasma_text(), BENCH_CONFIG, heater, cryo] {
+        let geneva = vc_config::GENEVA_BUS;
+        for text in [&plasma_text(), BENCH_CONFIG, heater, cryo, geneva] {
             let bus = resolve("bus.toml", text, &catalogue).unwrap();
             let sim = SimBackend::new(&bus, true);
             let plant = sim.describe(&bus);
@@ -3453,7 +3586,8 @@ mod tests {
         let catalogue = Catalogue::builtin().unwrap();
         let heater = include_str!("../../../tools/bench/heater/bus.toml");
         let demo = plasma_text();
-        let buses = [&demo, BENCH_CONFIG, heater, vc_config::CRYO_CHAMBER_BUS];
+        let (cryo, geneva) = (vc_config::CRYO_CHAMBER_BUS, vc_config::GENEVA_BUS);
+        let buses = [&demo, BENCH_CONFIG, heater, cryo, geneva];
         let mut seen = vec![false; FAULTS.len()];
         for text in buses {
             let bus = resolve("bus.toml", text, &catalogue).unwrap();

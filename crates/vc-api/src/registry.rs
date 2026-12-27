@@ -170,6 +170,7 @@ impl CommandSpec {
             DeviceKind::Contactor => Some("contactor"),
             DeviceKind::RfMatch => Some("match"),
             DeviceKind::CryoPump => Some("cryo"),
+            DeviceKind::GenevaIndexer => Some("geneva"),
         }
     }
 }
@@ -291,6 +292,15 @@ static SPECS: &[CommandSpec] = &[
     entry("cryo.start", "Start", D(K::CryoPump), None, L::Service),
     entry("cryo.stop", "Stop", D(K::CryoPump), None, L::Service),
     entry("cryo.reset", "Reset", D(K::CryoPump), None, L::Service),
+    entry("geneva.go", "Go", D(K::GenevaIndexer), NUM, L::Service),
+    entry("geneva.stop", "Stop", D(K::GenevaIndexer), None, L::Service),
+    entry(
+        "geneva.reset",
+        "Reset",
+        D(K::GenevaIndexer),
+        None,
+        L::Service,
+    ),
     entry(
         "rf.set_power",
         "Set power",
@@ -522,6 +532,7 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
             K::Contactor => Some("contactor.reset"),
             K::RfMatch => Some("match.reset"),
             K::CryoPump => Some("cryo.reset"),
+            K::GenevaIndexer => Some("geneva.reset"),
         },
         C::SetFlow(_) => only(K::Mfc, "mfc.set_flow"),
         C::Start => match kind {
@@ -532,6 +543,7 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
         C::Stop => match kind {
             K::TurboPump => Some("turbo.stop"),
             K::CryoPump => Some("cryo.stop"),
+            K::GenevaIndexer => Some("geneva.stop"),
             _ => None,
         },
         C::SetPower(_) => only(K::RfGenerator, "rf.set_power"),
@@ -544,6 +556,7 @@ pub fn device_command_id(kind: DeviceKind, command: DeviceCommand) -> Option<Com
         C::MatchHold => only(K::RfMatch, "match.hold"),
         C::SetLoad(_) => only(K::RfMatch, "match.set_load"),
         C::SetTune(_) => only(K::RfMatch, "match.set_tune"),
+        C::GoTo(_) => only(K::GenevaIndexer, "geneva.go"),
         C::RfOn => only(K::RfGenerator, "rf.on"),
         C::RfOff => only(K::RfGenerator, "rf.off"),
         C::SetMode(RfMode::Forward) => only(K::RfGenerator, "rf.regulate_forward"),

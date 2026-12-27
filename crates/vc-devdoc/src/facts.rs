@@ -198,6 +198,7 @@ fn refusals(kind: DeviceKind) -> Vec<RefusalTable> {
         | DeviceKind::ThrottleValve
         | DeviceKind::TemperatureController
         | DeviceKind::CryoPump
+        | DeviceKind::GenevaIndexer
         | DeviceKind::Contactor => vec![table(None, &|_| {})],
     }
 }
@@ -215,6 +216,7 @@ fn source(kind: DeviceKind) -> &'static str {
         DeviceKind::Contactor => "crates/vc-device/src/contactor.rs",
         DeviceKind::RfMatch => "crates/vc-device/src/rf_match.rs",
         DeviceKind::CryoPump => "crates/vc-device/src/cryo.rs",
+        DeviceKind::GenevaIndexer => "crates/vc-device/src/geneva.rs",
     }
 }
 
@@ -241,6 +243,10 @@ fn example(kind: DeviceKind) -> Option<(&'static str, String)> {
         DeviceKind::CryoPump => (
             "tools/bench/cryo/devices.toml",
             vc_config::BENCH_CRYO_DEVICES,
+        ),
+        DeviceKind::GenevaIndexer => (
+            "tools/bench/geneva/devices.toml",
+            vc_config::BENCH_GENEVA_DEVICES,
         ),
         DeviceKind::RfMatch => (
             "tools/bench/match/devices.toml",

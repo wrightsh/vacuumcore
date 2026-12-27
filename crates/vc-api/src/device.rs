@@ -1,8 +1,9 @@
 use vc_device::{
     ContactorCommand, ContactorStatus, CryoCommand, CryoStatus, GaugeState, GaugeStatus,
-    MfcCommand, MfcStatus, RfCommand, RfMatchCommand, RfMatchStatus, RfMode, RfStatus,
-    TemperatureCommand, TemperatureStatus, ThrottleValveCommand, ThrottleValveStatus, TurboCommand,
-    TurboStatus, TwoPositionCommand, TwoPositionStatus, ValveCommand, ValveStatus,
+    GenevaCommand, GenevaStatus, MfcCommand, MfcStatus, RfCommand, RfMatchCommand, RfMatchStatus,
+    RfMode, RfStatus, TemperatureCommand, TemperatureStatus, ThrottleValveCommand,
+    ThrottleValveStatus, TurboCommand, TurboStatus, TwoPositionCommand, TwoPositionStatus,
+    ValveCommand, ValveStatus,
 };
 
 use crate::SignalId;
@@ -31,6 +32,7 @@ pub enum DeviceKind {
     Contactor,
     RfMatch,
     CryoPump,
+    GenevaIndexer,
 }
 
 /// What a client may ask of a device. Each kind accepts some of these; see
@@ -79,6 +81,9 @@ pub enum DeviceCommand {
     SetLoad(f32),
     /// The same for its tune capacitor.
     SetTune(f32),
+    /// Send an indexer to a pocket, numbered from 1. Not a whole number, or
+    /// not one of its pockets, is rejected.
+    GoTo(f32),
 }
 
 impl DeviceCommand {
@@ -90,7 +95,8 @@ impl DeviceCommand {
             | DeviceCommand::SetPressure(v)
             | DeviceCommand::SetTemperature(v)
             | DeviceCommand::SetLoad(v)
-            | DeviceCommand::SetTune(v) => Some(v),
+            | DeviceCommand::SetTune(v)
+            | DeviceCommand::GoTo(v) => Some(v),
             _ => None,
         }
     }
@@ -104,8 +110,14 @@ impl DeviceCommand {
             DeviceCommand::SetTemperature(_) => DeviceCommand::SetTemperature(value),
             DeviceCommand::SetLoad(_) => DeviceCommand::SetLoad(value),
             DeviceCommand::SetTune(_) => DeviceCommand::SetTune(value),
+            DeviceCommand::GoTo(_) => DeviceCommand::GoTo(value),
             other => other,
         }
+    }
+
+    /// Its value counts something, and must be a whole number.
+    pub fn is_whole(self) -> bool {
+        matches!(self, DeviceCommand::GoTo(_))
     }
 }
 
@@ -160,6 +172,11 @@ impl DeviceKind {
                 DeviceCommand::MatchHold,
                 DeviceCommand::SetLoad(0.0),
                 DeviceCommand::SetTune(0.0),
+                DeviceCommand::Reset,
+            ],
+            DeviceKind::GenevaIndexer => &[
+                DeviceCommand::GoTo(1.0),
+                DeviceCommand::Stop,
                 DeviceCommand::Reset,
             ],
         }
@@ -305,6 +322,7 @@ pub enum DeviceStatus {
     Contactor(ContactorStatus),
     RfMatch(RfMatchStatus),
     CryoPump(CryoStatus),
+    GenevaIndexer(GenevaStatus),
 }
 
 impl DeviceStatus {
@@ -323,6 +341,7 @@ impl DeviceStatus {
             DeviceStatus::Contactor(s) => s.fault.is_some(),
             DeviceStatus::RfMatch(s) => s.fault.is_some(),
             DeviceStatus::CryoPump(s) => s.fault.is_some(),
+            DeviceStatus::GenevaIndexer(s) => s.fault.is_some(),
         }
     }
 
@@ -342,6 +361,7 @@ impl DeviceStatus {
             // match does not look at them.
             DeviceStatus::RfMatch(s) => s.hold,
             DeviceStatus::CryoPump(s) => s.compressor,
+            DeviceStatus::GenevaIndexer(s) => s.run || s.reverse,
         }
     }
 
@@ -455,6 +475,15 @@ impl DeviceStatus {
                 };
                 s.state.refusal(command)
             }
+            DeviceStatus::GenevaIndexer(s) => {
+                let command = match command {
+                    DeviceCommand::GoTo(v) => GenevaCommand::Go(v),
+                    DeviceCommand::Stop => GenevaCommand::Stop,
+                    DeviceCommand::Reset => GenevaCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.refusal(command)
+            }
         }
     }
 
@@ -471,6 +500,7 @@ impl DeviceStatus {
             DeviceStatus::RfGenerator(s) => Some(s.setpoint),
             DeviceStatus::ThrottleValve(s) => s.setpoint,
             DeviceStatus::TemperatureController(s) => s.setpoint,
+            DeviceStatus::GenevaIndexer(s) => s.wanted.or(s.pocket).map(f32::from),
             _ => None,
         }
     }
@@ -579,6 +609,17 @@ impl DeviceStatus {
                 elapsed: None,
                 timeout: None,
                 last_cooldown: None,
+            }),
+            DeviceKind::GenevaIndexer => DeviceStatus::GenevaIndexer(GenevaStatus {
+                state: vc_device::GenevaState::Unknown,
+                fault: None,
+                run: false,
+                reverse: false,
+                pocket: None,
+                wanted: None,
+                pockets: 0,
+                elapsed: None,
+                last_move: None,
             }),
             DeviceKind::Contactor => DeviceStatus::Contactor(ContactorStatus {
                 state: vc_device::ContactorState::Off,

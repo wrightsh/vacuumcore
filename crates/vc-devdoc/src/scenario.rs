@@ -18,7 +18,9 @@ pub fn scenarios_path(kind: DeviceKind) -> String {
     format!("docs/devices/{}.scenarios.toml", kind.word())
 }
 
-/// The input signals a device has, digital or analog.
+/// The input signals a device has, digital or analog. A list of digital ones,
+/// as an indexer's pocket sensors, is one input here: the number they read,
+/// the first the lowest bit.
 pub(crate) type Wired = Vec<(&'static str, SignalKind)>;
 
 /// A scenario checked against its kind, ready to run.
@@ -114,7 +116,7 @@ pub fn parse_scenarios(kind: DeviceKind, text: &str) -> Result<Vec<Scenario>, St
         // says it is not wired.
         for key in device_keys(kind) {
             let taken = keys.get(key.name) == Some(&Value::Boolean(false));
-            if taken && !matches!(key.ty, KeyType::Signal(..)) {
+            if taken && !matches!(key.ty, KeyType::Signal(..) | KeyType::Signals(..)) {
                 keys.remove(key.name);
             }
         }
@@ -168,6 +170,29 @@ fn word_of(key: &DeviceKey, keys: &Table) -> Option<String> {
     }
 }
 
+/// A signal of the made-up bus.
+fn signal(
+    name: String,
+    direction: Direction,
+    kind: SignalKind,
+    scale: Option<Scale>,
+) -> ResolvedSignal {
+    ResolvedSignal {
+        name,
+        slave: 0,
+        instrument: None,
+        direction,
+        raw_type: match kind {
+            SignalKind::Digital => RawType::Bool,
+            SignalKind::Analog => RawType::I16,
+        },
+        scale,
+        fault: Vec::new(),
+        max_toggle_hz: None,
+        safe: 0,
+    }
+}
+
 /// The device's configuration and input signals, by the code that loads a
 /// device file, on a bus made up of just its signals. A required signal is
 /// wired by itself, one of a pair unless the other key is given, and an
@@ -182,6 +207,27 @@ fn resolve(kind: DeviceKind, keys: &Table) -> Result<(DeviceSpec, Wired), String
         key.and_then(|k| word_of(k, keys)).as_deref() == Some(word)
     };
     for key in table {
+        if let KeyType::Signals(direction, signal_kind) = key.ty {
+            let count = keys.get(key.name).and_then(Value::as_integer);
+            let Some(count) = count.and_then(|n| u8::try_from(n).ok()) else {
+                let name = key.name;
+                return Err(format!(
+                    "key `{name}`: give how many there are, as a number"
+                ));
+            };
+            let names: Vec<String> = (1..=count).map(|n| format!("s.{}.{n}", key.name)).collect();
+            signals.extend(
+                names
+                    .iter()
+                    .map(|name| signal(name.clone(), direction, signal_kind, None)),
+            );
+            let names = names.into_iter().map(Value::String).collect();
+            device.insert(key.name.into(), Value::Array(names));
+            if direction == Direction::Input {
+                inputs.push((key.name, SignalKind::Analog));
+            }
+            continue;
+        }
         let KeyType::Signal(direction, signal_kind) = key.ty else {
             continue;
         };
@@ -220,20 +266,8 @@ fn resolve(kind: DeviceKind, keys: &Table) -> Result<(DeviceSpec, Wired), String
             eng: [0.0, 1.0],
             unit: "V".into(),
         });
-        signals.push(ResolvedSignal {
-            name: format!("s.{}", key.name),
-            slave: 0,
-            instrument: None,
-            direction,
-            raw_type: match signal_kind {
-                SignalKind::Digital => RawType::Bool,
-                SignalKind::Analog => RawType::I16,
-            },
-            scale: volts,
-            fault: Vec::new(),
-            max_toggle_hz: None,
-            safe: 0,
-        });
+        let name = format!("s.{}", key.name);
+        signals.push(signal(name, direction, signal_kind, volts));
         if direction == Direction::Input {
             inputs.push((key.name, signal_kind));
         }
@@ -258,6 +292,7 @@ fn resolve(kind: DeviceKind, keys: &Table) -> Result<(DeviceSpec, Wired), String
         sim_links: Vec::new(),
         sim_actuators: Vec::new(),
         sim_pumps: Vec::new(),
+        sim_genevas: Vec::new(),
         sim_rf: Vec::new(),
         sim_matches: Vec::new(),
         sim_plasmas: Vec::new(),

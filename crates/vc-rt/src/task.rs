@@ -15,11 +15,11 @@ use vc_config::{
 };
 use vc_device::{
     BusDuration, BusTime, Contactor, ContactorCommand, ContactorInputs, CryoCommand, CryoInputs,
-    CryoPump, Gauge, GaugeInputs, Mfc, MfcCommand, MfcInputs, RfCommand, RfGenerator, RfInputs,
-    RfMatch, RfMatchCommand, RfMatchInputs, TemperatureCommand, TemperatureController,
-    TemperatureInputs, ThrottleValve, ThrottleValveCommand, ThrottleValveInputs, Turbo,
-    TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand, TwoPositionInputs, Valve,
-    ValveCommand, ValveInputs,
+    CryoPump, Gauge, GaugeInputs, Geneva, GenevaCommand, GenevaInputs, Mfc, MfcCommand, MfcInputs,
+    RfCommand, RfGenerator, RfInputs, RfMatch, RfMatchCommand, RfMatchInputs, TemperatureCommand,
+    TemperatureController, TemperatureInputs, ThrottleValve, ThrottleValveCommand,
+    ThrottleValveInputs, Turbo, TurboCommand, TurboInputs, TwoPosition, TwoPositionCommand,
+    TwoPositionInputs, Valve, ValveCommand, ValveInputs,
 };
 use vc_io::{InstrumentChange, IoBackend, Ports};
 use vc_system::{Devices, System, Taken, Tool};
@@ -41,6 +41,7 @@ enum Machine {
         /// Its sensor's, when the input is in volts (D204).
         curve: Option<Curve>,
     },
+    Geneva(Geneva),
 }
 
 /// What a device does at its next step.
@@ -67,7 +68,8 @@ struct Device {
     /// generator has RF on, its setpoint, then its regulation mode; a
     /// throttle valve its set point, then the open and close lines; a
     /// temperature controller its set point, then run or stop; an RF match
-    /// hold, then its load and tune set positions; others have one at most.
+    /// hold, then its load and tune set positions; an indexer its motor,
+    /// then its direction; others have one at most.
     outputs: [Option<usize>; OUTPUTS],
     output_scales: [OutputScale; OUTPUTS],
     /// Digital outputs that are on when the device asks for off.
@@ -80,7 +82,8 @@ struct Device {
     /// limit switches for a throttle valve; temperature, alarm, then power
     /// for a temperature controller; the load and tune positions, tuning,
     /// failed, then the DC bias and the two errors for an RF match;
-    /// temperature then running for a cryo pump.
+    /// temperature then running for a cryo pump; the index, then the pocket
+    /// sensors, lowest bit first, for an indexer.
     inputs: [Option<usize>; INPUTS],
     /// How each analog input's raw value becomes engineering units.
     scales: [Option<Scale>; INPUTS],
@@ -319,6 +322,22 @@ impl Device {
                 d.scales[0] = scale_of(bus, *temperature);
                 d
             }
+            DeviceSpec::GenevaIndexer {
+                config,
+                run,
+                reverse,
+                index_input,
+                position_inputs,
+            } => {
+                let machine = Machine::Geneva(Geneva::new(*config));
+                let mut d = Self::with(machine, DeviceKind::GenevaIndexer);
+                d.outputs[..2].copy_from_slice(&[Some(*run), *reverse]);
+                d.inputs[0] = Some(*index_input);
+                for (slot, s) in d.inputs[1..].iter_mut().zip(position_inputs) {
+                    *slot = Some(*s);
+                }
+                d
+            }
             DeviceSpec::RfMatch {
                 config,
                 hold,
@@ -376,6 +395,7 @@ impl Device {
             Machine::Contactor(m) => m.clear_output(),
             Machine::Match(m) => m.clear_output(),
             Machine::Cryo { machine, .. } => machine.clear_output(),
+            Machine::Geneva(m) => m.clear_output(),
         }
     }
 
@@ -424,6 +444,7 @@ impl Device {
             Machine::Contactor(m) => DeviceStatus::Contactor(m.status(now)),
             Machine::Match(m) => DeviceStatus::RfMatch(m.status(now)),
             Machine::Cryo { machine, .. } => DeviceStatus::CryoPump(machine.status(now)),
+            Machine::Geneva(m) => DeviceStatus::GenevaIndexer(m.status(now)),
         }
     }
 
@@ -671,6 +692,27 @@ impl Device {
                 };
                 let r = m.step(now, inputs, command);
                 ([i32::from(r.compressor), 0, 0], r.command_rejected)
+            }
+            Machine::Geneva(m) => {
+                let command = match pending {
+                    Pending::AllOff | Pending::Command(DeviceCommand::Stop) => {
+                        Some(GenevaCommand::Stop)
+                    }
+                    Pending::Command(DeviceCommand::GoTo(v)) => Some(GenevaCommand::Go(v)),
+                    Pending::Command(DeviceCommand::Reset) => Some(GenevaCommand::Reset),
+                    Pending::Nothing | Pending::Command(_) => None,
+                };
+                let inputs = GenevaInputs {
+                    index: on(0),
+                    code: (1..INPUTS).fold(0, |code, n| code | u8::from(on(n)) << (n - 1)),
+                    valid,
+                    bus_lost,
+                };
+                let r = m.step(now, inputs, command);
+                (
+                    [i32::from(r.run), i32::from(r.reverse), 0],
+                    r.command_rejected,
+                )
             }
             Machine::Temperature(m) => {
                 let command = match pending {
@@ -1812,6 +1854,9 @@ fn holds(
         } => devices
             .get(device)
             .is_some_and(|d| d.status(now).within(above, below)),
+        Condition::Position { device, position } => devices
+            .get(device)
+            .is_some_and(|d| d.status(now).at_pocket(position)),
         Condition::Signal { signal, on } => {
             input_ok(signal) && image.get(signal).is_some_and(|raw| (*raw != 0) == on)
         }

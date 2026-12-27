@@ -45,10 +45,12 @@ pub enum Reading {
     /// only: near zero they do not say that it is matched (D194).
     MagError,
     PhaseError,
+    /// The pocket an indexer is at, numbered from 1: a count, with no unit.
+    Pocket,
 }
 
 impl Reading {
-    pub const ALL: [Reading; 15] = [
+    pub const ALL: [Reading; 16] = [
         Reading::Pressure,
         Reading::Setpoint,
         Reading::Flow,
@@ -64,6 +66,7 @@ impl Reading {
         Reading::DcBias,
         Reading::MagError,
         Reading::PhaseError,
+        Reading::Pocket,
     ];
 
     /// The name in a variable's name.
@@ -84,6 +87,7 @@ impl Reading {
             Reading::DcBias => "dc_bias",
             Reading::MagError => "mag_error",
             Reading::PhaseError => "phase_error",
+            Reading::Pocket => "pocket",
         }
     }
 
@@ -105,6 +109,7 @@ impl Reading {
             Reading::DcBias => "DC bias",
             Reading::MagError => "Magnitude error",
             Reading::PhaseError => "Phase error",
+            Reading::Pocket => "Pocket",
         }
     }
 
@@ -150,6 +155,7 @@ impl DeviceKind {
                 &[Reading::Setpoint, Reading::Temperature, Reading::Power]
             }
             DeviceKind::CryoPump => &[Reading::Temperature],
+            DeviceKind::GenevaIndexer => &[Reading::Setpoint, Reading::Pocket],
             DeviceKind::RfMatch => &[
                 Reading::LoadSetpoint,
                 Reading::TuneSetpoint,
@@ -186,6 +192,8 @@ impl DeviceStatus {
             (DeviceStatus::TemperatureController(s), Reading::Temperature) => s.temperature,
             (DeviceStatus::TemperatureController(s), Reading::Power) => s.power,
             (DeviceStatus::CryoPump(s), Reading::Temperature) => s.temperature,
+            (DeviceStatus::GenevaIndexer(s), Reading::Setpoint) => s.wanted.map(f32::from),
+            (DeviceStatus::GenevaIndexer(s), Reading::Pocket) => s.pocket.map(f32::from),
             (DeviceStatus::RfMatch(s), Reading::LoadSetpoint) => s.load_setpoint,
             (DeviceStatus::RfMatch(s), Reading::TuneSetpoint) => s.tune_setpoint,
             (DeviceStatus::RfMatch(s), Reading::LoadPosition) => s.load_position,
@@ -289,6 +297,7 @@ mod tests {
         );
         // Goal 21 (D202).
         assert_eq!(names(DeviceKind::CryoPump), ["temperature"]);
+        assert_eq!(names(DeviceKind::GenevaIndexer), ["setpoint", "pocket"]);
         // Goal 19 (D194).
         assert_eq!(
             names(DeviceKind::RfMatch),
