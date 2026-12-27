@@ -385,38 +385,62 @@ pub fn paint_cryo(
     }
 }
 
+/// The icon of `kind` takes any width and height (D211): what it stands for
+/// is as wide as it is. The others keep their shape.
+pub fn stretches(kind: DeviceKind) -> bool {
+    matches!(kind, DeviceKind::GenevaIndexer | DeviceKind::RotationDrive)
+}
+
+/// Half the width and height that an icon which [`stretches`] fills, along
+/// its own axes: of `extent`, which is as seen on the screen, or its usual
+/// share of `size`.
+pub fn half_of(kind: DeviceKind, size: f32, extent: Option<Vec2>, rotate: u16) -> Vec2 {
+    let share = match kind {
+        DeviceKind::GenevaIndexer => BLOCK_SHARE,
+        _ => DOME_SHARE,
+    };
+    match extent {
+        None => Vec2::new(size, size * share) / 2.0,
+        Some(e) if matches!(rotate, 90 | 270) => Vec2::new(e.y, e.x) / 2.0,
+        Some(e) => e / 2.0,
+    }
+}
+
 /// A crucible, after the OpenToolController crucible icon: a block with one
-/// pocket open at its top. Shares of half the icon's width: the block's half
-/// height, and the pocket's half width at its mouth and its floor, and where
-/// that floor is. The number's height is a share of the whole width.
-const BLOCK_Y: f32 = 0.5;
+/// pocket open at its top. How high the block is for its width, unless it is
+/// given a size; and, as shares of half its width and half its height, the
+/// pocket's half width at its mouth and its floor, and where that floor is.
+const BLOCK_SHARE: f32 = 0.5;
 const MOUTH_X: f32 = 0.55;
 const FLOOR_X: f32 = 0.4;
-const FLOOR_Y: f32 = 0.25;
+const FLOOR_Y: f32 = 0.5;
+/// The number's height, as a share of the width of an icon that is not
+/// stretched.
 const POCKET_NUMBER: f32 = 0.3;
-/// The arrow of a move, across the pocket: its half length, its height, and
-/// its head's length and half height. The head is wider than a right angle:
-/// egui cuts the corner off a sharper one.
+/// The arrow of a move, in the middle of the pocket: its half length, and its
+/// head's length and half height, as shares of half that width. The head is
+/// wider than a right angle: egui cuts the corner off a sharper one.
 const TURN_X: f32 = 0.25;
-const TURN_Y: f32 = -0.13;
 const TURN_HEAD: f32 = 0.13;
 const TURN_BARB: f32 = 0.16;
 
-/// Paint a Geneva indexer as a crucible seen from the side. At a pocket, that
-/// pocket has the active fill and its number; moving, an arrow in the moving
-/// colour, to the left while it turns back; not knowing where it is, the
-/// pocket is empty; fault adds a cross.
+/// Paint a Geneva indexer as a crucible seen from the side, `half` its width
+/// and height. At a pocket, that pocket has the active fill and its number;
+/// moving, an arrow in the moving colour, to the left while it turns back; not
+/// knowing where it is, the pocket is empty; fault adds a cross.
 pub fn paint_geneva(
     painter: &Painter,
     center: Pos2,
-    size: f32,
+    half: Vec2,
     rotate: u16,
     status: &GenevaStatus,
     theme: &Theme,
 ) {
     let device = &theme.color.viewport.device;
-    let h = size / 2.0;
-    let at = |x: f32, y: f32| center + turn(Vec2::new(x * h, y * h), rotate);
+    let at = |x: f32, y: f32| center + turn(Vec2::new(x, y) * half, rotate);
+    // What is written in the pocket keeps its shape: the largest that fits.
+    let h = half.x.min(half.y / BLOCK_SHARE);
+    let pocket_at = at(0.0, (FLOOR_Y - 1.0) / 2.0);
     let (outline, pocket) = match status.state {
         GenevaState::Unknown => (device.outline, device.inactive),
         GenevaState::Moving => (device.moving, device.inactive),
@@ -428,18 +452,13 @@ pub fn paint_geneva(
         painter.add(Shape::convex_polygon(points, fill, stroke));
     };
     polygon(
-        vec![
-            at(-1.0, -BLOCK_Y),
-            at(1.0, -BLOCK_Y),
-            at(1.0, BLOCK_Y),
-            at(-1.0, BLOCK_Y),
-        ],
+        vec![at(-1.0, -1.0), at(1.0, -1.0), at(1.0, 1.0), at(-1.0, 1.0)],
         device.inactive,
     );
     polygon(
         vec![
-            at(-MOUTH_X, -BLOCK_Y),
-            at(MOUTH_X, -BLOCK_Y),
+            at(-MOUTH_X, -1.0),
+            at(MOUTH_X, -1.0),
             at(FLOOR_X, FLOOR_Y),
             at(-FLOOR_X, FLOOR_Y),
         ],
@@ -448,62 +467,62 @@ pub fn paint_geneva(
     match (status.state, status.pocket) {
         (GenevaState::Moving, _) => {
             let way = if status.reverse { -1.0 } else { 1.0 };
-            let tip = at(TURN_X * way, TURN_Y);
-            painter.line_segment([at(-TURN_X * way, TURN_Y), tip], stroke);
-            let back = (TURN_X - TURN_HEAD) * way;
+            let from = |x: f32, y: f32| pocket_at + turn(Vec2::new(x * way, y) * h, rotate);
+            let tip = from(TURN_X, 0.0);
+            painter.line_segment([from(-TURN_X, 0.0), tip], stroke);
+            let back = TURN_X - TURN_HEAD;
             // One line through the tip, so that its corner is joined.
             painter.line(
-                vec![
-                    at(back, TURN_Y - TURN_BARB),
-                    tip,
-                    at(back, TURN_Y + TURN_BARB),
-                ],
+                vec![from(back, -TURN_BARB), tip, from(back, TURN_BARB)],
                 stroke,
             );
         }
         (GenevaState::AtPosition, Some(pocket)) => {
             painter.text(
-                at(0.0, (FLOOR_Y - BLOCK_Y) / 2.0),
+                pocket_at,
                 Align2::CENTER_CENTER,
                 pocket,
-                FontId::proportional(size * POCKET_NUMBER),
+                FontId::proportional(h * 2.0 * POCKET_NUMBER),
                 outline,
             );
         }
         (GenevaState::Fault, _) => {
-            painter.line_segment([at(-CROSS, -BLOCK_Y), at(CROSS, BLOCK_Y)], stroke);
-            painter.line_segment([at(-CROSS, BLOCK_Y), at(CROSS, -BLOCK_Y)], stroke);
+            painter.line_segment([at(-CROSS, -1.0), at(CROSS, 1.0)], stroke);
+            painter.line_segment([at(-CROSS, 1.0), at(CROSS, -1.0)], stroke);
         }
         _ => {}
     }
 }
 
-/// A dome seen from the side, after the OpenToolController dome icon. Shares
-/// of half the icon's width: how high it is, and its rim below the centre.
-const DOME_HEIGHT: f32 = 0.75;
-const DOME_RIM: f32 = 0.35;
-const DOME_SEGMENTS: u8 = 24;
-/// The marks of its turning, each from and to a place along x, at a height.
-const DOME_MARKS: [(f32, f32, f32); 3] = [(-0.05, 0.3, -0.2), (-0.3, 0.1, -0.05), (0.0, 0.45, 0.1)];
-/// The dot that stands for its sensor, on the rim.
+/// A dome seen from the side, after the OpenToolController dome icon: how high
+/// it is for its width, unless it is given a size.
+const DOME_SHARE: f32 = 0.375;
+const DOME_SEGMENTS: u8 = 48;
+/// The marks of its turning, each from and to a place along x, at a height, as
+/// shares of half its width and half its height.
+const DOME_MARKS: [(f32, f32, f32); 3] =
+    [(-0.05, 0.3, -0.47), (-0.3, 0.1, -0.07), (0.0, 0.45, 0.33)];
+/// The dot that stands for its sensor, on the rim: a share of half the icon's
+/// usual width, however wide the dome is.
 const DOME_SENSOR: f32 = 0.14;
 
-/// Paint a rotation drive as a dome. Its marks show while it is told to turn;
-/// at speed it has the active fill, and until then, and while it stops, the
-/// moving colour. Parking and parked have the sensor on the rim, filled once
-/// it is parked. Fault adds a cross.
+/// Paint a rotation drive as a dome, `half` its width and height; `size` is
+/// the usual icon's. Its marks show while it is told to turn; at speed it has
+/// the active fill, and until then, and while it stops, the moving colour.
+/// Parking and parked have the sensor on the rim, filled once it is parked.
+/// Fault adds a cross.
 pub fn paint_drive(
     painter: &Painter,
     center: Pos2,
     size: f32,
+    half: Vec2,
     rotate: u16,
     state: DriveState,
     theme: &Theme,
 ) {
     use DriveState as S;
     let device = &theme.color.viewport.device;
-    let h = size / 2.0;
-    let at = |x: f32, y: f32| center + turn(Vec2::new(x * h, y * h), rotate);
+    let at = |x: f32, y: f32| center + turn(Vec2::new(x, y) * half, rotate);
     let (outline, fill) = match state {
         S::Stopped | S::Parked => (device.outline, device.inactive),
         S::Starting | S::Stopping | S::Parking => (device.moving, device.inactive),
@@ -513,7 +532,7 @@ pub fn paint_drive(
     let stroke = Stroke::new(theme.size.focus_width, outline);
     let rim = (0..=DOME_SEGMENTS).map(|n| {
         let angle = std::f32::consts::PI * f32::from(n) / f32::from(DOME_SEGMENTS);
-        at(-angle.cos(), DOME_RIM - DOME_HEIGHT * angle.sin())
+        at(-angle.cos(), 1.0 - 2.0 * angle.sin())
     });
     painter.add(Shape::convex_polygon(rim.collect(), fill, stroke));
     if matches!(state, S::Starting | S::Running | S::Parking) {
@@ -527,12 +546,11 @@ pub fn paint_drive(
         } else {
             device.inactive
         };
-        painter.circle(at(0.0, DOME_RIM), h * DOME_SENSOR, dot, stroke);
+        painter.circle(at(0.0, 1.0), size / 2.0 * DOME_SENSOR, dot, stroke);
     }
     if state == S::Fault {
-        let top = DOME_RIM - DOME_HEIGHT;
-        painter.line_segment([at(-CROSS, top), at(CROSS, DOME_RIM)], stroke);
-        painter.line_segment([at(-CROSS, DOME_RIM), at(CROSS, top)], stroke);
+        painter.line_segment([at(-CROSS, -1.0), at(CROSS, 1.0)], stroke);
+        painter.line_segment([at(-CROSS, 1.0), at(CROSS, -1.0)], stroke);
     }
 }
 
@@ -1278,5 +1296,20 @@ mod tests {
         // horizontal on screen, open vertical.
         assert!(near(turn(at(Some(0.0), s), 90), Vec2::new(-1.0, 0.0)));
         assert!(near(turn(at(Some(100.0), s), 90), Vec2::new(0.0, 1.0)));
+    }
+
+    /// Turned a quarter, the width on the screen is the icon's own height.
+    #[test]
+    fn a_stretched_icon_fills_its_size_whichever_way_it_is_turned() {
+        let kind = DeviceKind::RotationDrive;
+        let wide = Some(Vec2::new(140.0, 30.0));
+        assert_eq!(half_of(kind, 40.0, wide, 0), Vec2::new(70.0, 15.0));
+        assert_eq!(half_of(kind, 40.0, wide, 90), Vec2::new(15.0, 70.0));
+        assert_eq!(half_of(kind, 40.0, None, 90), Vec2::new(20.0, 7.5));
+        for rotate in [0, 90, 180, 270] {
+            let corner = turn(half_of(kind, 40.0, wide, rotate), rotate);
+            assert_eq!(corner.abs(), Vec2::new(70.0, 15.0), "{rotate}");
+        }
+        assert!(!stretches(DeviceKind::TurboPump));
     }
 }

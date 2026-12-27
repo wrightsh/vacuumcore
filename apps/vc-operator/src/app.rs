@@ -8288,6 +8288,52 @@ mod tests {
         assert_eq!((place.rotate, place.at), (180, [12, 2]));
     }
 
+    /// A size of its own (D211): given in the panel, it is the icon's on the
+    /// canvas, a round icon keeps its shape in it, and undo takes it back.
+    #[test]
+    fn a_device_is_given_a_size_of_its_own() {
+        let mut h = layout_editing();
+        let cell = layout_cell(&h);
+        let pump = "chamber.tmp Stopped";
+        let pump = if h.query_by_label(pump).is_some() {
+            pump
+        } else {
+            "chamber.tmp Decelerating"
+        };
+        let usual = h.get_by_label(pump).rect().width();
+        h.get_by_label(pump).click();
+        steps(&mut h, 3);
+        assert!(h.query_by_label("Width").is_none());
+        h.get_by_role_and_label(egui::Role::CheckBox, "Its own size")
+            .click();
+        steps(&mut h, 3);
+        assert_eq!(drafted_place(&h, "tmp").1.size, Some([2, 2]));
+        h.get_by_label("It keeps its shape, as large as fits.");
+        let icon = |h: &Harness<'static, OperatorApp>| {
+            h.query_all_by_label_contains("chamber.tmp ")
+                .next()
+                .unwrap()
+                .rect()
+        };
+        assert!((icon(&h).width() - 2.0 * cell).abs() < 1.0);
+        let (n, place) = drafted_place(&h, "tmp");
+        let wide = vc_config::LayoutPlace {
+            size: Some([6, 4]),
+            ..place.clone()
+        };
+        let system = h.state().manual.system;
+        let edit = h.state_mut().manual.edit.as_mut().unwrap();
+        edit.draft.set_place(system, n, wide).unwrap();
+        steps(&mut h, 3);
+        let r = icon(&h);
+        assert!((r.width() - 4.0 * cell).abs() < 1.0 && (r.height() - r.width()).abs() < 0.1);
+        h.get_by_role_and_label(egui::Role::CheckBox, "Its own size")
+            .click();
+        steps(&mut h, 3);
+        assert_eq!(drafted_place(&h, "tmp").1.size, None);
+        assert!((icon(&h).width() - usual).abs() < 0.1);
+    }
+
     #[test]
     fn a_device_deleted_is_in_the_device_menu_and_placing_it_takes_it_out() {
         let mut h = layout_editing();

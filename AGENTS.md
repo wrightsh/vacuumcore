@@ -229,8 +229,10 @@ the token tables and the theme file format are in
   user theme is a warning, not an error. Every chain of `base` themes ends
   at a built-in theme.
 - Where something is drawn on a canvas is the layout file's business
-  (`crates/vc-config/src/layout.rs`); how it looks is the theme's. Do not
-  put sizes or colours in the layout file, or positions in a theme.
+  (`crates/vc-config/src/layout.rs`), and how many cells it covers: a
+  shape's ends, and a device's own `size` (D211). How it looks is the
+  theme's. Do not put colours, or sizes in points, in the layout file, or
+  positions in a theme.
 - The layout is `layout.json` (D155), saved only through the gateway
   (`Gateway::save_layout`, `layout.save`, at Admin), which checks it with
   every problem, writes it through a temporary file, and logs it. No

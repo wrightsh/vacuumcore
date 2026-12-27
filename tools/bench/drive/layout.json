@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "systems": {
+    "": {
+      "grid": [20, 16],
+      "devices": [
+        {"name":"dome","at":[10,4],"size":[14,3],"value":"below"}
+      ],
+      "shapes": [
+        {"kind":"rect","from":[2,2],"to":[18,14]}
+      ]
+    }
+  }
+}

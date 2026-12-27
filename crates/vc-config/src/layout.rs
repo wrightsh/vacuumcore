@@ -27,6 +27,9 @@ pub struct Placement {
     pub rotate: u16,
     /// Where the device's reading is drawn, for a device that has one.
     pub value: ValueSide,
+    /// How wide and high its icon is on the screen, in cells, whichever way
+    /// it is turned. `None` is the size every icon has.
+    pub size: Option<Cell>,
 }
 
 /// Which side of its icon a device's reading goes.
@@ -103,6 +106,10 @@ pub struct LayoutPlace {
     pub rotate: u16,
     #[serde(default, skip_serializing_if = "is_right")]
     pub value: ValueSide,
+    /// `[width, height]` in cells, as it is seen on the screen (D211). Left
+    /// out, it has the size every icon has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<Cell>,
     /// Kept through a save, never drawn (D155).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -196,6 +203,7 @@ fn plain_grid(devices: &[usize]) -> SystemLayout {
             ],
             rotate: 0,
             value: ValueSide::default(),
+            size: None,
         }
     });
     SystemLayout {
@@ -429,6 +437,8 @@ pub fn check_layout(
                 Some(e)
             } else if !matches!(d.rotate, 0 | 90 | 180 | 270) {
                 Some(format!("`rotate` is {}; use 0, 90, 180, or 270", d.rotate))
+            } else if let Some(e) = d.size.and_then(|s| wrong_size(s, grid)) {
+                Some(e)
             } else {
                 placed.iter().find(|p| p.at == d.at).map(|other| {
                     format!(
@@ -446,6 +456,7 @@ pub fn check_layout(
                 at: d.at,
                 rotate: d.rotate,
                 value: d.value,
+                size: d.size,
             });
         }
 
@@ -474,6 +485,7 @@ pub fn check_layout(
                     at: [AUTO_PITCH / 2 + i * AUTO_PITCH, row],
                     rotate: 0,
                     value: ValueSide::default(),
+                    size: None,
                 });
                 // A device left out of the file, not one with a problem.
                 if !drawn
@@ -498,6 +510,14 @@ pub fn check_layout(
         });
     }
     (out, problems)
+}
+
+/// Why an icon cannot be of `size` in a grid of `grid`.
+fn wrong_size(size: Cell, grid: Cell) -> Option<String> {
+    let fits = (1..=grid[0]).contains(&size[0]) && (1..=grid[1]).contains(&size[1]);
+    (!fits).then(|| {
+        format!("`size` is {size:?}; its width and height are 1 up to the grid's, {grid:?}")
+    })
 }
 
 fn shape(s: &LayoutShape, grid: Cell) -> Result<Shape, String> {
@@ -651,6 +671,16 @@ mod tests {
             chamber.shapes[1].note.as_deref(),
             Some("Gas lines, from the top.")
         );
+        // A size is kept, and there is none in a file without (D211).
+        assert!(!DEMO_LAYOUT.contains("size"));
+        let mut sized = def.clone();
+        sized.systems[0].1.devices[1].size = Some([14, 3]);
+        let text = sized.to_json();
+        assert!(text.contains("\"size\":[14,3]"));
+        assert_eq!(parse_layout(&text).unwrap(), sized);
+        let drawn = check_layout(&sized, &demo_devices()).0;
+        assert_eq!(drawn.systems[0].devices[1].size, Some([14, 3]));
+        assert_eq!(drawn.systems[0].devices[0].size, None);
         // A note is kept and never drawn; a default is left out.
         let mut edited = def.clone();
         edited.systems[0].1.devices[1].note = Some("Argon's own valve".to_owned());
@@ -688,10 +718,10 @@ mod tests {
             "{p}"
         );
         let p = problem(&chamber_with(
-            ", { \"name\": \"x\", \"at\": [1, 1], \"size\": 2 }",
+            ", { \"name\": \"x\", \"at\": [1, 1], \"tint\": 2 }",
             "",
         ));
-        assert!(p.contains("system `chamber`") && p.contains("size"), "{p}");
+        assert!(p.contains("system `chamber`") && p.contains("tint"), "{p}");
         assert!(problem("{ \"format\": 1, \"colour\": 1 }").contains("colour"));
     }
 
@@ -794,6 +824,11 @@ mod tests {
             "\"at\": [13, 11], \"value\": \"middle\"",
         );
         assert!(problem(&bad_side).contains("middle"));
+        for size in ["[0, 2]", "[2, 0]", "[200, 2]", "[2, 200]"] {
+            let sized = format!("\"at\": [6, 6], \"size\": {size}");
+            let bad = chamber().replace("\"at\": [6, 6]", &sized);
+            assert!(problem(&bad).contains("`size` is"), "{size}");
+        }
     }
 
     #[test]

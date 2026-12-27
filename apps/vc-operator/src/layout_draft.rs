@@ -218,6 +218,7 @@ impl LayoutDraft {
                     at: place.at,
                     rotate: place.rotate,
                     value: place.value,
+                    size: place.size,
                 });
                 out.places.push(n);
             }
@@ -379,11 +380,12 @@ impl LayoutDraft {
         self.change(s, |system, _, _| set_rect(system, n, from, to))
     }
 
-    /// Turn device place `n` a quarter turn clockwise.
+    /// Turn device place `n` a quarter turn clockwise, its size with it.
     pub fn rotate(&mut self, s: usize, n: usize) -> Result<(), String> {
         self.change(s, |system, _, _| {
             let place = system.devices.get_mut(n).ok_or("only a device turns")?;
             place.rotate = (place.rotate / 90 * 90 + 90) % 360;
+            place.size = place.size.map(|[w, h]| [h, w]);
             Ok(())
         })
     }
@@ -481,6 +483,7 @@ impl LayoutDraft {
                     at,
                     rotate: 0,
                     value: ValueSide::default(),
+                    size: None,
                     note: None,
                 }))
             }
@@ -863,6 +866,7 @@ fn written(drawn: &SystemLayout, devices: &ResolvedDevices) -> LayoutSystem {
                     at: p.at,
                     rotate: p.rotate,
                     value: p.value,
+                    size: p.size,
                     note: None,
                 })
             })
@@ -1007,6 +1011,24 @@ mod tests {
             draft.rotate(CHAMBER, n).unwrap();
             assert_eq!(place(&draft, "v_ar").1.rotate, want);
         }
+    }
+
+    /// What is wide is high once it is turned (D211).
+    #[test]
+    fn a_size_turns_with_its_device_and_undo_takes_it_back() {
+        let mut draft = demo();
+        let (n, p) = place(&draft, "tmp");
+        let sized = LayoutPlace {
+            size: Some([6, 2]),
+            ..p.clone()
+        };
+        draft.set_place(CHAMBER, n, sized).unwrap();
+        draft.rotate(CHAMBER, n).unwrap();
+        assert_eq!(place(&draft, "tmp").1.size, Some([2, 6]));
+        draft.undo();
+        assert_eq!(place(&draft, "tmp").1.size, Some([6, 2]));
+        let drawn = draft.drawn(CHAMBER).unwrap();
+        assert!(drawn.layout.devices.iter().any(|d| d.size == Some([6, 2])));
     }
 
     #[test]
