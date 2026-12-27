@@ -115,11 +115,16 @@ impl List<'_> {
         for row in rows {
             let with = parts.iter().filter(|p| p.faults.contains(&row));
             let names: Vec<&str> = with.map(|p| p.name.as_str()).collect();
-            let only = if row.model == Model::RfReflected {
-                // Its target is not the part's own name.
+            // One whose target is not the part's own name.
+            let second = match row.model {
+                Model::RfReflected => Some("reflected"),
+                Model::CryoSensor => Some("temperature"),
+                _ => None,
+            };
+            let only = if let Some(second) = second {
                 let writes = parts.iter().flat_map(|p| &p.writes);
-                let reflected = writes.filter(|(role, _)| *role == "reflected");
-                let names: Vec<&str> = reflected
+                let second = writes.filter(|(role, _)| *role == second);
+                let names: Vec<&str> = second
                     .map(|(_, s)| self.bus.signals[*s].name.as_str())
                     .collect();
                 format!(" (set on {})", names.join(", "))

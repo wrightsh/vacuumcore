@@ -36,8 +36,8 @@ pub use behaviors::{
 };
 pub use bus::{
     InstrumentRef, ResolvedBus, ResolvedSignal, ResolvedSlave, SIM_CONTROLLER, Sdo, SimActuator,
-    SimChamber, SimFault, SimForeline, SimGas, SimHeater, SimInput, SimLine, SimLinearGauge,
-    SimLink, SimLogGauge, SimThrottle, SimTurbo, resolve,
+    SimChamber, SimCryo, SimFault, SimForeline, SimGas, SimHeater, SimInput, SimLine,
+    SimLinearGauge, SimLink, SimLogGauge, SimThrottle, SimTurbo, resolve,
 };
 pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, PortDef, RawType, SignalDef,
@@ -219,6 +219,69 @@ pub fn demo_bus_without_plasma() -> String {
     let end = rest.find("[[sim.input]]").unwrap_or(rest.len());
     format!("{before}{}", &rest[end..])
 }
+
+/// A test fixture: a chamber on a cryo pump (Goal 21), with nothing else on
+/// its bus. The vent, roughing, and high-vacuum valves are `do.ch1` to
+/// `do.ch3` and the compressor `do.ch4`, with its contact on `di.ch1`; the
+/// chamber's gauge is `ai.ch1`, 1 V a decade from 6 V at 1 Torr, and the
+/// pump's sensor `ai.ch2`. It cools in 60 s and warms in 120 s.
+pub const CRYO_CHAMBER_BUS: &str = r#"
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[slave]]
+position = 3
+type = "EL3064"
+name = "ai"
+
+[[sim.chamber]]
+gauge = "ai.ch1.value"
+volts_per_decade = 1.0
+offset_v = 6.0
+volume_l = 100.0
+atmosphere = 760.0
+leak = 1e-4
+
+[sim.chamber.vent]
+valve = "do.ch1"
+conductance = 5.0
+
+[sim.chamber.rough]
+valve = "do.ch2"
+conductance = 20.0
+
+[sim.chamber.foreline]
+volume_l = 5.0
+pump_speed = 10.0
+pump_base = 1e-3
+
+[sim.chamber.cryo]
+compressor = "do.ch4"
+temperature = "ai.ch2.value"
+running_input = "di.ch1"
+curve = "DT-500DRC-E1"
+valve = "do.ch3"
+speed = 1500.0
+cold_k = 15.0
+warm_k = 290.0
+cooldown_s = 60.0
+warmup_s = 120.0
+pumps_below_k = 20.0
+"#;
 
 /// A test fixture, not a demo: the demo tool as it was before Goal 9, with
 /// its gases in a second system, `gasbox` (D102). For tests about two

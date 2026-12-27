@@ -505,6 +505,14 @@ mod tests {
         }
     }
 
+    /// Pinned as it is today, a finding of Goal 21 step 21.3: an input in
+    /// kelvin with its wire off reads 0 K, and that is cold.
+    #[test]
+    fn a_reading_of_0_k_is_cold() {
+        let mut p = CryoPump::new(CONFIG);
+        assert_eq!(run(&mut p, 0, 0, at(0.0), Some(C::Start)).1, S::Cold);
+    }
+
     #[test]
     fn a_lost_bus_stops_the_compressor_whatever_on_fault_says() {
         let mut p = cold(CONFIG);

@@ -239,6 +239,31 @@ pub struct SimTurbo {
     pub max_throughput: f32,
 }
 
+/// A cryo pump on a chamber, in place of a turbo (Goal 21). Cold, it pumps
+/// at `speed` l/s while its valve is off its seat, whatever the pressure. It
+/// cools at an even rate while its compressor runs and warms at another
+/// while it does not. It does not fill up, and gives back no gas.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimCryo {
+    /// Indices into [`ResolvedBus::signals`]: a digital output, an analog
+    /// input, a digital input, and the high-vacuum valve's output.
+    pub compressor: usize,
+    pub temperature: usize,
+    pub running_input: Option<usize>,
+    pub valve: usize,
+    /// Its sensor's, for an input in volts; without one it is in K.
+    pub curve: Option<Curve>,
+    pub speed: f32,
+    /// Where it settles with the compressor on, and off, in K.
+    pub cold_k: f32,
+    pub warm_k: f32,
+    /// From `warm_k` to `cold_k`, and back.
+    pub cooldown_s: f32,
+    pub warmup_s: f32,
+    /// It pumps at or below this.
+    pub pumps_below_k: f32,
+}
+
 /// A linear gauge the simulator drives (Goal 13): 0 V at 0 and 10 V at
 /// `full_scale` Torr, as a capacitance manometer puts it out, up to
 /// 10.5 V over its range.
@@ -319,6 +344,8 @@ pub struct SimChamber {
     pub turbo: Option<SimTurbo>,
     /// Only with a turbo: it throttles it.
     pub throttle: Option<SimThrottle>,
+    /// In place of a turbo.
+    pub cryo: Option<SimCryo>,
     pub gas: Vec<SimGas>,
 }
 
@@ -451,6 +478,9 @@ impl ResolvedBus {
                     || c.throttle.is_some_and(|t| {
                         [t.pressure, t.position, t.open_input, t.closed_input].contains(&signal)
                     })
+                    || c.cryo
+                        .as_ref()
+                        .is_some_and(|p| p.temperature == signal || p.running_input == Some(signal))
             })
     }
 
@@ -585,6 +615,7 @@ struct RawChamber {
     foreline: RawForeline,
     turbo: Option<RawTurbo>,
     throttle: Option<RawThrottle>,
+    cryo: Option<RawCryo>,
     #[serde(default)]
     gas: Vec<RawGas>,
 }
@@ -633,6 +664,22 @@ struct RawTurbo {
     speed: f32,
     max_foreline: f32,
     max_throughput: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCryo {
+    compressor: String,
+    temperature: String,
+    running_input: Option<String>,
+    valve: String,
+    curve: Option<String>,
+    speed: f32,
+    cold_k: f32,
+    warm_k: f32,
+    cooldown_s: f32,
+    warmup_s: f32,
+    pumps_below_k: f32,
 }
 
 #[derive(Deserialize)]
@@ -1630,7 +1677,76 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
             Some(throttle)
         }
     };
+    let cryo = match &c.cryo {
+        None => None,
+        Some(_) if turbo.is_some() => {
+            return Err(format!("{at}: give a `turbo` or a `cryo`, not both"));
+        }
+        Some(p) => {
+            let input = |key: &str, name: &str, kind: SignalKind| {
+                let idx = find(key, name, Direction::Input, kind)?;
+                let gauges = [Some(chamber_gauge.input), fore_gauge.map(|g| g.input)];
+                let linear = linear_gauge.is_some_and(|g| g.input == idx);
+                if bus.driven(idx) || linear || gauges.contains(&Some(idx)) {
+                    return Err(format!("{at}: `{key}`: `{name}` already has a source"));
+                }
+                Ok(idx)
+            };
+            let temperature = input("cryo.temperature", &p.temperature, SignalKind::Analog)?;
+            let curve = match &p.curve {
+                None => None,
+                Some(name) => {
+                    let found = bus.curves.iter().find(|c| c.name == *name);
+                    let none = || format!("{at}: `cryo.curve`: there is no curve `{name}`");
+                    Some(found.ok_or_else(none)?.clone())
+                }
+            };
+            let unit = bus.signals[temperature].scale.as_ref().map(|s| &*s.unit);
+            let wanted = if curve.is_some() { "V" } else { "K" };
+            if unit != Some(wanted) {
+                return Err(format!(
+                    "{at}: `cryo.temperature`: `{}` must be scaled in {wanted}",
+                    p.temperature
+                ));
+            }
+            let cryo = SimCryo {
+                compressor: output("cryo.compressor", &p.compressor)?,
+                temperature,
+                running_input: match &p.running_input {
+                    None => None,
+                    Some(name) => Some(input("cryo.running_input", name, SignalKind::Digital)?),
+                },
+                valve: output("cryo.valve", &p.valve)?,
+                speed: positive("cryo.speed", p.speed)?,
+                cold_k: positive("cryo.cold_k", p.cold_k)?,
+                warm_k: positive("cryo.warm_k", p.warm_k)?,
+                cooldown_s: positive("cryo.cooldown_s", p.cooldown_s)?,
+                warmup_s: positive("cryo.warmup_s", p.warmup_s)?,
+                pumps_below_k: positive("cryo.pumps_below_k", p.pumps_below_k)?,
+                curve,
+            };
+            if !(cryo.cold_k < cryo.pumps_below_k && cryo.pumps_below_k < cryo.warm_k) {
+                return Err(format!(
+                    "{at}: `cryo.pumps_below_k` must be between `cryo.cold_k` and `cryo.warm_k`"
+                ));
+            }
+            if let Some(curve) = &cryo.curve {
+                let (lo, hi) = curve.range();
+                if cryo.cold_k < lo || cryo.warm_k > hi {
+                    return Err(format!(
+                        "{at}: curve `{}` goes from {lo} to {hi} K, which `cryo.cold_k` and \
+                         `cryo.warm_k` must be within",
+                        curve.name
+                    ));
+                }
+            }
+            Some(cryo)
+        }
+    };
     let mut valves = vec![vent.valve, rough.valve];
+    if let Some(p) = &cryo {
+        valves.extend([p.valve, p.compressor]);
+    }
     if let Some(t) = &turbo {
         valves.extend([t.gate, t.fore]);
     }
@@ -1640,7 +1756,7 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
     if (1..valves.len()).any(|i| valves[..i].contains(&valves[i])) {
         return Err(format!(
             "{at}: `vent.valve`, `rough.valve`, `turbo.gate`, `turbo.fore`, `throttle.open`, \
-             and `throttle.close` must differ"
+             `throttle.close`, `cryo.valve`, and `cryo.compressor` must differ"
         ));
     }
     let mut gas = Vec::with_capacity(c.gas.len());
@@ -1678,6 +1794,7 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
         foreline,
         turbo,
         throttle,
+        cryo,
         gas,
     })
 }
@@ -1699,6 +1816,72 @@ mod tests {
             }
             other => panic!("expected a bus error, got {other:?}"),
         }
+    }
+
+    /// A cryo pump on a chamber (Goal 21), and each way to get it wrong.
+    #[test]
+    fn a_chambers_cryo_pump() {
+        let text = crate::CRYO_CHAMBER_BUS;
+        let bus = resolve("bus.toml", text, &catalogue()).unwrap();
+        let cryo = bus.sim_chambers[0].cryo.as_ref().unwrap();
+        assert_eq!(bus.signals[cryo.compressor].name, "do.ch4");
+        assert_eq!(bus.signals[cryo.valve].name, "do.ch3");
+        assert_eq!(
+            (cryo.speed, cryo.cold_k, cryo.warm_k),
+            (1500.0, 15.0, 290.0)
+        );
+        let sensor = "temperature = \"ai.ch2.value\"";
+        for (from, to, want) in [
+            (
+                "speed = 1500.0",
+                "speed = 0.0",
+                "`cryo.speed` must be more than 0",
+            ),
+            (
+                "cooldown_s = 60.0",
+                "cooldown_s = nan",
+                "`cryo.cooldown_s` must be",
+            ),
+            (
+                "cold_k = 15.0",
+                "cold_k = 25.0",
+                "`cryo.pumps_below_k` must be between",
+            ),
+            ("warm_k = 290.0", "warm_k = 350.0", "goes from 1.4 to 330 K"),
+            ("DT-500DRC-E1", "DT-470", "there is no curve `DT-470`"),
+            ("curve = \"DT-500DRC-E1\"\n", "", "must be scaled in K"),
+            (
+                sensor,
+                "temperature = \"ai.ch1.value\"",
+                "already has a source",
+            ),
+            (
+                sensor,
+                "temperature = \"di.ch2\"",
+                "must be an analog input",
+            ),
+            ("valve = \"do.ch3\"", "valve = \"do.ch2\"", "must differ"),
+            (
+                "compressor = \"do.ch4\"",
+                "compressor = \"do.ch3\"",
+                "must differ",
+            ),
+        ] {
+            assert!(text.contains(from), "{from}");
+            let p = problem(&text.replace(from, to));
+            assert!(p.contains(want), "{to}: {p}");
+        }
+        // Its inputs have a source, and a turbo is not beside it.
+        let linked = format!("{text}\n[[sim.link]]\nfrom = \"do.ch5\"\nto = \"di.ch1\"\n");
+        assert!(resolve("bus.toml", &linked, &catalogue()).is_err());
+        let both = format!(
+            "{text}\n[sim.chamber.turbo]\npump = \"do.ch5\"\ngate = \"do.ch6\"\n\
+             fore = \"do.ch7\"\nspeed = 250.0\nmax_foreline = 1.0\nmax_throughput = 1.0\n\
+             [[sim.pump]]\noutput = \"do.ch5\"\nat_speed_input = \"di.ch5\"\n\
+             accel_ms = 1000\nrundown_ms = 1000\n"
+        );
+        let p = problem(&both);
+        assert!(p.contains("give a `turbo` or a `cryo`, not both"), "{p}");
     }
 
     #[test]
@@ -1897,7 +2080,8 @@ mod tests {
             (
                 "fore = \"do_h2.ch3\"",
                 "fore = \"do.ch1\"",
-                "`turbo.fore`, `throttle.open`, and `throttle.close` must differ",
+                "`turbo.fore`, `throttle.open`, `throttle.close`, `cryo.valve`, and `cryo.compressor` \
+                 must differ",
             ),
             (
                 "pump = \"do.ch5\"",
@@ -1998,7 +2182,7 @@ mod tests {
             (
                 "close = \"do_h2.apc_close\"",
                 "close = \"do_h2.ch3\"",
-                "`throttle.close` must differ",
+                "`throttle.close`, `cryo.valve`, and `cryo.compressor` must differ",
             ),
             (
                 "pressure = \"ai_apc.pressure\"\nposition",

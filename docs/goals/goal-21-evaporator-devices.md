@@ -524,6 +524,7 @@ built.
 [sim.chamber.cryo]            # in place of [sim.chamber.turbo]
 compressor = "do_108.ch2"
 temperature = "ai_102.ch4"
+# running_input = "…"         # its contact, if it has one
 curve = "DT-500DRC-E1"
 valve = "do_108.ch8"          # the high-vacuum valve
 speed = 1500.0                # l/s when cold
@@ -553,7 +554,7 @@ pulse_deg = 10.0
 ```
 
 - **Cryo:** the temperature falls towards `cold_k` while the compressor
-  runs and rises towards `warm_k` while it does not. It pumps the chamber
+  runs and rises towards `warm_k` while it does not, each at an even rate. It pumps the chamber
   at `speed` while it is below `pumps_below_k` and its valve is off its
   seat. A warm pump gives back nothing in this goal: no gas burst, no
   capacity.
@@ -566,7 +567,7 @@ pulse_deg = 10.0
 | Model | Fault | Layer | What it does |
 |---|---|---|---|
 | Cryo | `compressor_off` | actuation | The compressor does not run, whatever its output |
-| Cryo | `saturated` | physics | It is cold and pumps at a share of its speed |
+| Cryo | `saturated` | physics | It is cold and pumps at that share of its speed, 0 to 1 |
 | Cryo | `heat_load` | physics | It settles that many K warmer |
 | Cryo | temperature `dead`, `frozen` | sensing | As a gauge's |
 | Geneva | `motor_dead` | actuation | The motor does not turn |
@@ -652,7 +653,15 @@ As the add-device skill lists for every kind, three times. And:
   task and takes part in interlocks, trips, behaviors, and recipes. Until
   21.4 it has a valve's icon and no document, so `cargo xtask ci` stops at
   the device documents and two tests of `xtask` fail for the same reason.
-- [ ] **21.3 The cryo pump in the simulator,** and its faults.
+- [x] **21.3 The cryo pump in the simulator,** and its faults.
+  *Result (2026-12-26):* D207. Each fault does what the table says, and the
+  device shows what it was expected to; a trip closes the high-vacuum valve
+  when the pump is no longer `cold`. The simulated chamber of the tests is
+  `CRYO_CHAMBER_BUS`, until the tool folder has one (21.8).
+  *Finding, not fixed:* a pump whose input is in kelvin, with no `curve`,
+  reads 0 K from a wire that is off, and 0 K is cold. With a curve 0 V is off
+  the table and is `io_invalid`. The SJ-26 has a curve. To settle in 21.4:
+  whether 0 K is refused as a reading, or is an assumption of the document.
 - [ ] **21.4 The cryo pump on screen, its bench set-up, its document.**
   *Check:* the user looks at it and approves its assumptions. (The goal can
   be cut here.)

@@ -27,6 +27,10 @@ pub enum Model {
     Valve,
     /// A turbo pump, by its start output.
     Pump,
+    /// A cryo pump, by its compressor's output.
+    Cryo,
+    /// Its temperature sensor, by that input.
+    CryoSensor,
     /// A throttle valve, by its position input.
     Throttle,
     /// The link that drives a gas line's flow, by that input.
@@ -67,6 +71,9 @@ pub enum FaultKind {
     Slow,
     LeaksBy,
     Stalled,
+    CompressorOff,
+    Saturated,
+    HeatLoad,
     WideOpen,
     NoForward,
     Leak,
@@ -101,6 +108,9 @@ impl FaultKind {
             Self::Slow => "slow",
             Self::LeaksBy => "leaks_by",
             Self::Stalled => "stalled",
+            Self::CompressorOff => "compressor_off",
+            Self::Saturated => "saturated",
+            Self::HeatLoad => "heat_load",
             Self::WideOpen => "wide_open",
             Self::NoForward => "no_forward",
             Self::Leak => "leak",
@@ -202,7 +212,7 @@ const VOLTS: FaultValue = number("V", -10.0, 10.0);
 const NONE: FaultValue = FaultValue::None;
 
 /// Every fault of every model, as accepted by the user (step 18.4, 19.2 for
-/// a match, and 20.1 for a plasma). A model has a fault once.
+/// a match, 20.1 for a plasma, and 21.3 for a cryo pump). A model has a fault once.
 #[rustfmt::skip]
 pub const FAULTS: &[FaultRow] = {
     use FaultKind::*;
@@ -217,6 +227,16 @@ pub const FAULTS: &[FaultRow] = {
             "shut, it still passes that share of its flow"),
         row(Pump, Stalled, "Stalled", Actuation, NONE,
             "does not spin up, and runs down if it was turning"),
+        row(Cryo, CompressorOff, "Compressor off", Actuation, NONE,
+            "its compressor does not run, whatever its output"),
+        row(Cryo, Saturated, "Saturated", Physics, number("", 0.0, 1.0),
+            "the share of its speed it pumps at; it is as cold as ever"),
+        row(Cryo, HeatLoad, "Heat load", Physics, number("K", 0.0, 400.0),
+            "it settles that much warmer, but no warmer than with its compressor off"),
+        row(CryoSensor, Dead, "Reading dead", Sensing, NONE,
+            "its temperature reads 0 V; the pump is right"),
+        row(CryoSensor, Frozen, "Reading frozen", Sensing, NONE,
+            "its temperature reads what it did; the pump is right"),
         row(Throttle, Stuck, "Stuck", Actuation, NONE,
             "stays where it is, whatever it is told"),
         row(Mfc, Stuck, "Stuck", Actuation, NONE,

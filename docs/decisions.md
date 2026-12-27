@@ -3222,6 +3222,14 @@ is a command and a settled state; a jog is a behavior. Its contactor is a
 `contactor` device tied to it by interlocks, and the kind has no reverse. The
 speed is in the unit of its signal, and the measured speed in turns a minute.
 
+**D207 (2026-12-26) — The simulated cryo pump and its faults (Goal 21).**
+Accepted by the user. `[sim.chamber.cryo]` takes the place of a chamber's
+turbo. It cools and warms at even rates, and pumps at one speed at or below
+`pumps_below_k` while its valve is off its seat. Its faults: `compressor_off`,
+`heat_load`, `saturated`, and `dead` and `frozen` on its temperature. The
+device sees neither a pump that is saturated nor a reading that is frozen: it
+says `cold`, and only the chamber's pressure shows it.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

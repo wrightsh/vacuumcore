@@ -100,6 +100,24 @@ impl Curve {
         Some(k0 + (volts - v0) / (v1 - v0) * (k1 - k0))
     }
 
+    /// The volts at `kelvin`, for the simulator's sensor: the other way
+    /// along the same lines, and an end's volts off that end.
+    pub fn volts(&self, kelvin: f32) -> f32 {
+        let n = self.points.partition_point(|[_, k]| *k < kelvin);
+        let end = |p: Option<&[f32; 2]>| p.map_or(0.0, |[v, _]| *v);
+        let (Some([v0, k0]), Some([v1, k1])) = (
+            n.checked_sub(1).and_then(|n| self.points.get(n)),
+            self.points.get(n),
+        ) else {
+            return end(if n == 0 {
+                self.points.first()
+            } else {
+                self.points.last()
+            });
+        };
+        v0 + (kelvin - k0) / (k1 - k0) * (v1 - v0)
+    }
+
     /// The coldest and the warmest temperature it goes to.
     pub fn range(&self) -> (f32, f32) {
         let k = |p: Option<&[f32; 2]>| p.map_or(0.0, |[_, k]| *k);
@@ -146,6 +164,8 @@ mod tests {
             assert_eq!(c.kelvin(bad), None, "{bad}");
         }
         assert_eq!(c.range(), (10.0, 300.0));
+        assert_eq!((c.volts(20.0), c.volts(165.0)), (1.5, 0.75));
+        assert_eq!((c.volts(4.0), c.volts(400.0)), (2.0, 0.5));
     }
 
     #[test]
@@ -179,6 +199,13 @@ mod tests {
             assert_eq!((c.points.len(), c.range()), (points, range), "{name}");
             for [v, k] in c.points.iter() {
                 assert_eq!(c.kelvin(*v), Some(*k), "{name}");
+                assert_eq!(c.volts(*k), *v, "{name}");
+            }
+            // There and back, between the points too.
+            for tenths in 14..3300 {
+                let k = tenths as f32 / 10.0;
+                let back = c.kelvin(c.volts(k)).unwrap();
+                assert!((back - k).abs() < 0.02, "{name}: {k} K, {back} K");
             }
             for p in c.points.windows(2) {
                 let got = c.kelvin((p[0][0] + p[1][0]) / 2.0).unwrap();
