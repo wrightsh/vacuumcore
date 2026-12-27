@@ -150,6 +150,9 @@ cycle after All off.
 | RF generator | `rf.off` | `rf.on` | off |
 | Temperature controller (Goal 17, D181) | `temp.off` | `temp.set` | off |
 | Contactor (Goal 17, D182) | `contactor.off` | `contactor.on` | off, switching off |
+| Cryo pump (Goal 21, D202) | `cryo.stop` | `cryo.start` | off |
+| Geneva indexer (Goal 21, D209) | `geneva.stop` | `geneva.go` | at_position, unknown |
+| Rotation drive (Goal 21, D210) | `drive.stop` | `drive.start`, `drive.park` | stopped, stopping, parked |
 | RF match (Goal 19, D195) | none | | |
 | Throttle valve (Goal 11, D124) | none: open and close both drive a line on | | |
 | Gauge | (no commands) | | |

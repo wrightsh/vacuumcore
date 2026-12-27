@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::{Error, InstrumentType, Scale};
+use crate::{Curve, Error, InstrumentType, Scale};
 
 /// Direction of a sync manager and of the signals in it, seen from the
 /// master.
@@ -586,7 +586,7 @@ fn signal(
 }
 
 /// The terminal and instrument types compiled into the binary.
-const BUILTIN: [(&str, &str); 11] = [
+const BUILTIN: [(&str, &str); 13] = [
     (
         "catalog/beckhoff/ek1100.toml",
         include_str!("../../../catalog/beckhoff/ek1100.toml"),
@@ -631,6 +631,14 @@ const BUILTIN: [(&str, &str); 11] = [
         "catalog/omron/e5cc.toml",
         include_str!("../../../catalog/omron/e5cc.toml"),
     ),
+    (
+        "catalog/lakeshore/dt-500-drc-d.toml",
+        include_str!("../../../catalog/lakeshore/dt-500-drc-d.toml"),
+    ),
+    (
+        "catalog/lakeshore/dt-500-drc-e1.toml",
+        include_str!("../../../catalog/lakeshore/dt-500-drc-e1.toml"),
+    ),
 ];
 
 /// A set of terminal types, looked up by name or by identity, and of the
@@ -639,6 +647,7 @@ const BUILTIN: [(&str, &str); 11] = [
 pub struct Catalogue {
     types: Vec<TerminalType>,
     instruments: Vec<InstrumentType>,
+    curves: Vec<Curve>,
 }
 
 impl Catalogue {
@@ -654,12 +663,16 @@ impl Catalogue {
     /// Add one catalogue file. A type with the same name as an existing
     /// one replaces it; two different names with the same vendor ID and
     /// product code are an error. A file with a `protocol` is an
-    /// instrument's.
+    /// instrument's, and one with a `curve` is a sensor's.
     pub fn add_str(&mut self, file: &str, text: &str) -> Result<(), Error> {
-        let instrument = text
-            .parse::<toml::Table>()
-            .is_ok_and(|t| t.contains_key("protocol"));
-        if instrument {
+        let table = text.parse::<toml::Table>().unwrap_or_default();
+        if table.contains_key("curve") {
+            let curve = Curve::parse(file, text)?;
+            self.curves.retain(|c| c.name != curve.name);
+            self.curves.push(curve);
+            return Ok(());
+        }
+        if table.contains_key("protocol") {
             let ty = InstrumentType::parse(file, text)?;
             self.instruments.retain(|t| t.name != ty.name);
             self.instruments.push(ty);
@@ -714,6 +727,16 @@ impl Catalogue {
     /// The instrument type called `name`.
     pub fn instrument(&self, name: &str) -> Option<&InstrumentType> {
         self.instruments.iter().find(|t| t.name == name)
+    }
+
+    /// The sensor curve called `name`.
+    pub fn curve(&self, name: &str) -> Option<&Curve> {
+        self.curves.iter().find(|c| c.name == name)
+    }
+
+    /// The sensor curves.
+    pub fn curves(&self) -> impl Iterator<Item = &Curve> {
+        self.curves.iter()
     }
 
     /// The terminal types.

@@ -1,0 +1,70 @@
+# The VacuumCore bench for the rotation drive check (Goal 21), without the
+# EL3314. There is no dome on it: a relay plays its sensor. Not yet run on the
+# bench (step 21.9).
+#
+# - EL4002 channel 1 is the speed, 0 to 10 V. It is scaled to turns a minute
+#   by stand-ins, until the SJ-26's dome has been timed (question 3 of
+#   docs/goals/goal-21-evaporator-devices.md): 60 at 10 V. The SJ-26's drive
+#   stands still below 1.25 V, which is 7.5 here.
+# - The EL2624's relay 2, wired to EL1008 input 6, is the sensor that is on
+#   once a turn.
+#
+# On the simulator a dome is there instead, and has the drive's faults.
+
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[slave]]
+position = 3
+type = "EL3062"
+name = "ai"
+
+[[slave]]
+position = 4
+type = "EL4002"
+name = "ao"
+
+[slave.param]
+# Outputs to 0 V if process data stops (Goal 2 step 2.7).
+"ch1.watchdog" = "default_output"
+"ch2.watchdog" = "default_output"
+"ch1.default_output" = 0
+"ch2.default_output" = 0
+
+[slave.signal."ch1.value"]
+name = "speed"
+scale = { raw = [0, 32767], eng = [0.0, 60.0], unit = "rpm" }
+
+[[slave]]
+position = 5
+type = "EL2624"
+name = "relay"
+
+# Simulator only: the wire that plays the interlock to try.
+[[sim.link]]
+from = "relay.ch4"
+to = "di.ch8"
+
+# Simulator only.
+[[sim.drive]]
+speed = "ao.speed"
+turn_input = "di.ch6"
+runs_above = 7.4
+full_speed_rpm = 60.0
+start_ms = 2000
+stop_ms = 3000
+pulse_deg = 15.0

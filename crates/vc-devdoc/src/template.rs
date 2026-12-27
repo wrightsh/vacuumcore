@@ -130,6 +130,9 @@ pub(crate) fn title(kind: DeviceKind) -> &'static str {
         DeviceKind::TemperatureController => "Temperature controller",
         DeviceKind::Contactor => "Contactor",
         DeviceKind::RfMatch => "RF match",
+        DeviceKind::CryoPump => "Cryo pump",
+        DeviceKind::GenevaIndexer => "Geneva indexer",
+        DeviceKind::RotationDrive => "Rotation drive",
     }
 }
 
@@ -293,6 +296,7 @@ fn default(need: KeyNeed) -> String {
     match default {
         KeyDefault::Ms(ms) => ms.to_string(),
         KeyDefault::Number(v) => number(v),
+        KeyDefault::Flag(v) => v.to_string(),
         KeyDefault::Word(word) => code(&format!("\"{word}\"")),
         KeyDefault::ScaleUnit("") => "the unit its signals are scaled in, or none".to_owned(),
         KeyDefault::ScaleUnit(unit) => {
@@ -306,7 +310,8 @@ fn signals(f: &Facts, authored: Option<&Authored>) -> String {
         .keys
         .iter()
         .filter_map(|k| {
-            let KeyType::Signal(direction, kind) = k.ty else {
+            let (KeyType::Signal(direction, kind) | KeyType::Signals(direction, kind)) = k.ty
+            else {
                 return None;
             };
             let row = vec![
@@ -343,10 +348,13 @@ fn keys(f: &Facts, authored: Option<&Authored>) -> String {
         .iter()
         .filter_map(|k| {
             let ty = match k.ty {
-                KeyType::Signal(..) => return None,
+                KeyType::Signal(..) | KeyType::Signals(..) => return None,
+                KeyType::Whole => "a list of whole numbers".to_owned(),
+                KeyType::Flag => "true or false".to_owned(),
                 KeyType::Duration => "milliseconds".to_owned(),
                 KeyType::Number => "number".to_owned(),
                 KeyType::Unit => "unit".to_owned(),
+                KeyType::Curve => "a sensor curve in `catalog/`".to_owned(),
                 KeyType::Choice(words) => {
                     let words: Vec<String> =
                         words.iter().map(|w| code(&format!("\"{w}\""))).collect();
@@ -464,6 +472,16 @@ fn range(range: Option<(RangeEnd, RangeEnd)>) -> String {
     let end = |e| match e {
         RangeEnd::Zero => "0".to_owned(),
         RangeEnd::FullTravel => "100".to_owned(),
+        RangeEnd::One => "1".to_owned(),
+        RangeEnd::Top(key) => format!("the top of the scale of {}", code(key)),
+        RangeEnd::Count(key) => format!("how many {} there are", code(key)),
+        RangeEnd::Coldest => {
+            format!(
+                "the coldest its `curve` has, or {} K",
+                vc_config::MIN_KELVIN
+            )
+        }
+        RangeEnd::Warmest => format!("the warmest, or {} K", vc_config::MAX_KELVIN),
         RangeEnd::Key(key) => code(key),
     };
     range.map_or_else(String::new, |(low, high)| {
@@ -758,7 +776,7 @@ fn interlocks(f: &Facts) -> String {
             let above = if t.at_zero { " above 0" } else { "" };
             vec![
                 format!("{}{zero}", code(t.command)),
-                format!("{}{above}", code(t.undoes)),
+                format!("{}{above}", codes(t.undoes.iter().copied())),
                 codes(t.nothing_to_send.iter().copied()),
             ]
         })

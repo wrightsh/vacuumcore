@@ -1,12 +1,12 @@
 //! Device icons, drawn from theme tokens so they scale and follow the
 //! theme. State shows in shape as well as colour.
 
-use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
+use eframe::egui::{Align2, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use vc_api::{DeviceDescription, DeviceKind, DeviceStatus, InterlockStatus};
 use vc_device::{
-    ContactorState, GaugeState, MfcState, RfMatchState, RfState, TemperatureState,
-    TemperatureStatus, ThrottleValveState, ThrottleValveStatus, TurboState, TwoPositionState,
-    ValveState,
+    ContactorState, CryoState, DriveState, GaugeState, GenevaState, GenevaStatus, MfcState,
+    RfMatchState, RfState, TemperatureState, TemperatureStatus, ThrottleValveState,
+    ThrottleValveStatus, TurboState, TwoPositionState, ValveState,
 };
 use vc_theme::Theme;
 
@@ -28,8 +28,8 @@ pub enum Look {
 /// The look of a device in `status`.
 ///
 /// A gauge, an MFC, a turbo pump, an RF generator, a throttle valve, a
-/// temperature controller, a contactor, and an RF match have their own icons
-/// and never reach this.
+/// temperature controller, a contactor, an RF match, a cryo pump, a Geneva
+/// indexer, and a rotation drive have their own icons and never reach this.
 pub fn look(status: &DeviceStatus) -> Look {
     match status {
         DeviceStatus::Gauge(_)
@@ -39,7 +39,10 @@ pub fn look(status: &DeviceStatus) -> Look {
         | DeviceStatus::ThrottleValve(_)
         | DeviceStatus::TemperatureController(_)
         | DeviceStatus::Contactor(_)
-        | DeviceStatus::RfMatch(_) => Look::Inactive,
+        | DeviceStatus::RfMatch(_)
+        | DeviceStatus::CryoPump(_)
+        | DeviceStatus::GenevaIndexer(_)
+        | DeviceStatus::RotationDrive(_) => Look::Inactive,
         DeviceStatus::Valve(s) => match s.state {
             ValveState::Open => Look::Active,
             ValveState::Closed => Look::Inactive,
@@ -71,7 +74,10 @@ pub fn position_assumed(info: &DeviceDescription) -> bool {
         | DeviceKind::RfGenerator
         | DeviceKind::ThrottleValve
         | DeviceKind::TemperatureController
-        | DeviceKind::RfMatch => false,
+        | DeviceKind::RfMatch
+        | DeviceKind::CryoPump
+        | DeviceKind::GenevaIndexer
+        | DeviceKind::RotationDrive => false,
     }
 }
 
@@ -304,6 +310,229 @@ pub fn paint_turbo(
         let cross = Vec2::splat(CROSS);
         painter.line_segment([at(-cross), at(cross)], stroke);
         painter.line_segment([at(mirror(cross)), at(-mirror(cross))], stroke);
+    }
+}
+
+/// A cryo pump's lines, after the OpenToolController cryo pump icon: a turbo
+/// pump's side lines, a line across low in the circle, and a snowflake above
+/// it. Shares of the radius: the line's height and half length; the flake's
+/// centre, its hexagon, the ends of its arms, and where on an arm its side
+/// branches begin and how long they are. The branches are further out than
+/// that icon's, which run together at the size of the canvas.
+const BASE_Y: f32 = 0.4587;
+const BASE_X: f32 = 0.5598;
+const FLAKE_Y: f32 = -0.2119;
+const FLAKE_HEXAGON: f32 = 0.22;
+const FLAKE_ARM: f32 = 0.56;
+const FLAKE_FORK: f32 = 0.38;
+const FLAKE_BRANCH: f32 = 0.17;
+
+/// Paint a cryo pump. Off has the inactive fill and only the hexagon of the
+/// snowflake; cooling adds its arms, in the moving colour; cold is the whole
+/// snowflake on the active fill; fault is the hexagon under a cross.
+pub fn paint_cryo(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    state: CryoState,
+    theme: &Theme,
+) {
+    use std::f32::consts::FRAC_PI_3;
+    let device = &theme.color.viewport.device;
+    let r = size / 2.0;
+    let (outline, fill) = match state {
+        CryoState::Off => (device.outline, device.inactive),
+        CryoState::Cooling => (device.moving, device.inactive),
+        CryoState::Cold => (device.outline, device.active),
+        CryoState::Fault => (device.fault, device.inactive),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    painter.circle(center, r, fill, stroke);
+    let line = |a: Vec2, b: Vec2| {
+        let at = |v: Vec2| center + turn(v * r, rotate);
+        painter.line_segment([at(a), at(b)], stroke);
+    };
+    let mirror = |v: Vec2| Vec2::new(-v.x, v.y);
+    let base = Vec2::new(BASE_X, BASE_Y);
+    line(FOOT, SHOULDER);
+    line(mirror(FOOT), mirror(SHOULDER));
+    line(mirror(base), base);
+
+    let middle = Vec2::Y * FLAKE_Y;
+    for n in 0..6u8 {
+        // One corner straight up.
+        let out = f32::from(n) * FRAC_PI_3 - std::f32::consts::FRAC_PI_2;
+        let corner = middle + Vec2::angled(out) * FLAKE_HEXAGON;
+        line(
+            corner,
+            middle + Vec2::angled(out + FRAC_PI_3) * FLAKE_HEXAGON,
+        );
+        if matches!(state, CryoState::Cooling | CryoState::Cold) {
+            line(corner, middle + Vec2::angled(out) * FLAKE_ARM);
+        }
+        if state == CryoState::Cold {
+            let fork = middle + Vec2::angled(out) * FLAKE_FORK;
+            for side in [-FRAC_PI_3, FRAC_PI_3] {
+                line(fork, fork + Vec2::angled(out + side) * FLAKE_BRANCH);
+            }
+        }
+    }
+    if state == CryoState::Fault {
+        let cross = Vec2::splat(CROSS);
+        line(-cross, cross);
+        line(mirror(cross), -mirror(cross));
+    }
+}
+
+/// A crucible, after the OpenToolController crucible icon: a block with one
+/// pocket open at its top. Shares of half the icon's width: the block's half
+/// height, and the pocket's half width at its mouth and its floor, and where
+/// that floor is. The number's height is a share of the whole width.
+const BLOCK_Y: f32 = 0.5;
+const MOUTH_X: f32 = 0.55;
+const FLOOR_X: f32 = 0.4;
+const FLOOR_Y: f32 = 0.25;
+const POCKET_NUMBER: f32 = 0.3;
+/// The arrow of a move, across the pocket: its half length, its height, and
+/// its head's length and half height. The head is wider than a right angle:
+/// egui cuts the corner off a sharper one.
+const TURN_X: f32 = 0.25;
+const TURN_Y: f32 = -0.13;
+const TURN_HEAD: f32 = 0.13;
+const TURN_BARB: f32 = 0.16;
+
+/// Paint a Geneva indexer as a crucible seen from the side. At a pocket, that
+/// pocket has the active fill and its number; moving, an arrow in the moving
+/// colour, to the left while it turns back; not knowing where it is, the
+/// pocket is empty; fault adds a cross.
+pub fn paint_geneva(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    status: &GenevaStatus,
+    theme: &Theme,
+) {
+    let device = &theme.color.viewport.device;
+    let h = size / 2.0;
+    let at = |x: f32, y: f32| center + turn(Vec2::new(x * h, y * h), rotate);
+    let (outline, pocket) = match status.state {
+        GenevaState::Unknown => (device.outline, device.inactive),
+        GenevaState::Moving => (device.moving, device.inactive),
+        GenevaState::AtPosition => (device.outline, device.active),
+        GenevaState::Fault => (device.fault, device.inactive),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    let polygon = |points: Vec<Pos2>, fill| {
+        painter.add(Shape::convex_polygon(points, fill, stroke));
+    };
+    polygon(
+        vec![
+            at(-1.0, -BLOCK_Y),
+            at(1.0, -BLOCK_Y),
+            at(1.0, BLOCK_Y),
+            at(-1.0, BLOCK_Y),
+        ],
+        device.inactive,
+    );
+    polygon(
+        vec![
+            at(-MOUTH_X, -BLOCK_Y),
+            at(MOUTH_X, -BLOCK_Y),
+            at(FLOOR_X, FLOOR_Y),
+            at(-FLOOR_X, FLOOR_Y),
+        ],
+        pocket,
+    );
+    match (status.state, status.pocket) {
+        (GenevaState::Moving, _) => {
+            let way = if status.reverse { -1.0 } else { 1.0 };
+            let tip = at(TURN_X * way, TURN_Y);
+            painter.line_segment([at(-TURN_X * way, TURN_Y), tip], stroke);
+            let back = (TURN_X - TURN_HEAD) * way;
+            // One line through the tip, so that its corner is joined.
+            painter.line(
+                vec![
+                    at(back, TURN_Y - TURN_BARB),
+                    tip,
+                    at(back, TURN_Y + TURN_BARB),
+                ],
+                stroke,
+            );
+        }
+        (GenevaState::AtPosition, Some(pocket)) => {
+            painter.text(
+                at(0.0, (FLOOR_Y - BLOCK_Y) / 2.0),
+                Align2::CENTER_CENTER,
+                pocket,
+                FontId::proportional(size * POCKET_NUMBER),
+                outline,
+            );
+        }
+        (GenevaState::Fault, _) => {
+            painter.line_segment([at(-CROSS, -BLOCK_Y), at(CROSS, BLOCK_Y)], stroke);
+            painter.line_segment([at(-CROSS, BLOCK_Y), at(CROSS, -BLOCK_Y)], stroke);
+        }
+        _ => {}
+    }
+}
+
+/// A dome seen from the side, after the OpenToolController dome icon. Shares
+/// of half the icon's width: how high it is, and its rim below the centre.
+const DOME_HEIGHT: f32 = 0.75;
+const DOME_RIM: f32 = 0.35;
+const DOME_SEGMENTS: u8 = 24;
+/// The marks of its turning, each from and to a place along x, at a height.
+const DOME_MARKS: [(f32, f32, f32); 3] = [(-0.05, 0.3, -0.2), (-0.3, 0.1, -0.05), (0.0, 0.45, 0.1)];
+/// The dot that stands for its sensor, on the rim.
+const DOME_SENSOR: f32 = 0.14;
+
+/// Paint a rotation drive as a dome. Its marks show while it is told to turn;
+/// at speed it has the active fill, and until then, and while it stops, the
+/// moving colour. Parking and parked have the sensor on the rim, filled once
+/// it is parked. Fault adds a cross.
+pub fn paint_drive(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    rotate: u16,
+    state: DriveState,
+    theme: &Theme,
+) {
+    use DriveState as S;
+    let device = &theme.color.viewport.device;
+    let h = size / 2.0;
+    let at = |x: f32, y: f32| center + turn(Vec2::new(x * h, y * h), rotate);
+    let (outline, fill) = match state {
+        S::Stopped | S::Parked => (device.outline, device.inactive),
+        S::Starting | S::Stopping | S::Parking => (device.moving, device.inactive),
+        S::Running => (device.outline, device.active),
+        S::Fault => (device.fault, device.inactive),
+    };
+    let stroke = Stroke::new(theme.size.focus_width, outline);
+    let rim = (0..=DOME_SEGMENTS).map(|n| {
+        let angle = std::f32::consts::PI * f32::from(n) / f32::from(DOME_SEGMENTS);
+        at(-angle.cos(), DOME_RIM - DOME_HEIGHT * angle.sin())
+    });
+    painter.add(Shape::convex_polygon(rim.collect(), fill, stroke));
+    if matches!(state, S::Starting | S::Running | S::Parking) {
+        for (from, to, y) in DOME_MARKS {
+            painter.line_segment([at(from, y), at(to, y)], stroke);
+        }
+    }
+    if matches!(state, S::Parking | S::Parked) {
+        let dot = if state == S::Parked {
+            device.active
+        } else {
+            device.inactive
+        };
+        painter.circle(at(0.0, DOME_RIM), h * DOME_SENSOR, dot, stroke);
+    }
+    if state == S::Fault {
+        let top = DOME_RIM - DOME_HEIGHT;
+        painter.line_segment([at(-CROSS, top), at(CROSS, DOME_RIM)], stroke);
+        painter.line_segment([at(-CROSS, DOME_RIM), at(CROSS, top)], stroke);
     }
 }
 

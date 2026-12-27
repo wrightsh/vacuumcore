@@ -1,0 +1,67 @@
+# The VacuumCore bench for the Geneva indexer check (Goal 21), without the
+# EL3314. There is no indexer on it: its relays play the sensors. Not yet run
+# on the bench (step 21.9).
+#
+# - EL2008 output 4 is the motor's relay and output 5 the direction's, LEDs
+#   here.
+# - The EL2624's relay 1, wired to EL1008 input 5, is the index sensor.
+# - Relays 2, 3, and 4, wired to inputs 6, 7, and 8, are the pocket sensors,
+#   the lowest bit first.
+#
+# On the simulator a crucible of six pockets is there instead, one turn of
+# the drive in 5 s, and has the indexer's faults.
+
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[slave]]
+position = 3
+type = "EL3062"
+name = "ai"
+
+[[slave]]
+position = 4
+type = "EL4002"
+name = "ao"
+
+[slave.param]
+# Outputs to 0 V if process data stops (Goal 2 step 2.7).
+"ch1.watchdog" = "default_output"
+"ch2.watchdog" = "default_output"
+"ch1.default_output" = 0
+"ch2.default_output" = 0
+
+[[slave]]
+position = 5
+type = "EL2624"
+name = "relay"
+
+# Simulator only: the wire that plays the interlock to try.
+[[sim.link]]
+from = "do.ch1"
+to = "di.ch1"
+
+# Simulator only. The codes and the direction are stand-ins until the SJ-26's
+# are known (docs/goals/goal-21-evaporator-devices.md, questions 1 and 4).
+[[sim.geneva]]
+run = "do.ch4"
+reverse = "do.ch5"
+index_input = "di.ch5"
+position_inputs = ["di.ch6", "di.ch7", "di.ch8"]
+codes = [1, 2, 3, 4, 5, 6]
+turn_ms = 5000
+index_deg = 20.0

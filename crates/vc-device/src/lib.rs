@@ -12,7 +12,10 @@
 #![forbid(unsafe_code)]
 
 mod contactor;
+mod cryo;
+mod drive;
 mod gauge;
+mod geneva;
 mod mfc;
 mod pressure;
 mod rf;
@@ -28,7 +31,18 @@ pub use contactor::{
     Contactor, ContactorCommand, ContactorConfig, ContactorFault, ContactorInputs,
     ContactorSensing, ContactorState, ContactorStatus, ContactorStep,
 };
+pub use cryo::{
+    COLDEST_KELVIN, CryoCommand, CryoConfig, CryoFault, CryoInputs, CryoOnFault, CryoPump,
+    CryoState, CryoStatus, CryoStep,
+};
+pub use drive::{
+    Drive, DriveCommand, DriveConfig, DriveFault, DriveInputs, DriveState, DriveStatus, DriveStep,
+};
 pub use gauge::{Gauge, GaugeConfig, GaugeConversion, GaugeInputs, GaugeState, GaugeStatus};
+pub use geneva::{
+    Geneva, GenevaCommand, GenevaConfig, GenevaCount, GenevaFault, GenevaInputs, GenevaReverse,
+    GenevaState, GenevaStatus, GenevaStep, MAX_POCKETS, PocketCodes,
+};
 pub use mfc::{
     Mfc, MfcCommand, MfcConfig, MfcFault, MfcInputs, MfcOnFault, MfcState, MfcStatus, MfcStep,
 };

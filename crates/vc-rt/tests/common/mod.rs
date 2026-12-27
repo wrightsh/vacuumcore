@@ -174,3 +174,29 @@ pub fn trip_sends_on_lost(
     assert_eq!(send(&mut task, &mut snap, away), CommandResult::Applied);
     assert_eq!(snap.interlocks[0].tripped, 0, "the next command ends it");
 }
+
+/// The bench's cryo pump (Goal 21) with short times.
+pub fn cryo() -> String {
+    let text = vc_config::BENCH_CRYO_DEVICES;
+    let times = [
+        ("cooldown_timeout_ms = 90000", "cooldown_timeout_ms = 5000"),
+        ("warm_ms = 3000", "warm_ms = 500"),
+    ];
+    times.iter().fold(text.to_owned(), |text, (long, short)| {
+        assert!(text.contains(long));
+        text.replace(long, short)
+    })
+}
+
+/// The bench with the sensor at 15 K instead of the loopback wire.
+pub fn cold_bench() -> String {
+    let wire = "from = \"ao.ch1.value\"\nto = \"ai.ch1.value\"";
+    let bus = vc_config::BENCH_CONFIG;
+    assert!(bus.contains(wire));
+    // 1.839 V of 10 V.
+    let sensor = "signal = \"ai.ch1.value\"\nraw = 6026";
+    bus.replace(
+        &format!("[[sim.link]]\n{wire}"),
+        &format!("[[sim.input]]\n{sensor}"),
+    )
+}

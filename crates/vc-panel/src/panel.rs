@@ -436,13 +436,14 @@ impl Panel {
                                 let entered = value_slot(&mut self.device_values, n, command);
                                 let mut value = entered.as_ref().and_then(|v| **v).unwrap_or(own);
                                 let (lo, hi) = info.range.unwrap_or((0.0, f32::MAX));
+                                value = value.max(lo);
                                 let label = ui.label("setpoint");
                                 let field = ui
                                     .add_enabled(
                                         enabled,
                                         DragValue::new(&mut value)
                                             .range(lo..=hi)
-                                            .max_decimals(1)
+                                            .max_decimals(usize::from(!command.is_whole()))
                                             .suffix(suffix(&info.unit)),
                                     )
                                     .labelled_by(label.id);
@@ -1340,6 +1341,9 @@ fn kind_text(kind: vc_api::DeviceKind) -> &'static str {
         vc_api::DeviceKind::TemperatureController => "temperature controller",
         vc_api::DeviceKind::Contactor => "contactor",
         vc_api::DeviceKind::RfMatch => "RF match",
+        vc_api::DeviceKind::CryoPump => "cryo pump",
+        vc_api::DeviceKind::GenevaIndexer => "Geneva indexer",
+        vc_api::DeviceKind::RotationDrive => "rotation drive",
     }
 }
 

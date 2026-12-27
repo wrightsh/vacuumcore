@@ -1146,7 +1146,14 @@ fn no_trip_switches_an_output_on() {
     };
     let travel = "open_travel_ms = 100\nclose_travel_ms = 100";
     use DeviceCommand as C;
-    let cases: [(&str, String, &str, &[C]); 7] = [
+    let cold_bench = common::cold_bench();
+    let cases: [(&str, String, &str, &[C]); 8] = [
+        (
+            &cold_bench,
+            bench(&common::cryo(), "cryo.stop"),
+            "di.ch8",
+            &[C::Start],
+        ),
         (
             BENCH_CONFIG,
             own(

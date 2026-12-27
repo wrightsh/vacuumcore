@@ -16,6 +16,7 @@ pub const MAX_FAULTS: usize = 32;
 /// differs from a real one.
 pub const NOT_MODELLED: &[&str] = &[
     "plasma, but for one that is lit or dark: gas, pressure, and power do not move the point a match tunes to, there is no DC bias, and a generator with no plasma of its own has one at any pressure",
+    "a cryo pump that fills up or gives gas back: cold, it pumps at one speed at any pressure",
     "cooling water, wafers, and anything a person does at the tool",
     "noise on a reading",
     "a terminal set to hold its last value: a lost bus switches its outputs off too",
@@ -29,6 +30,12 @@ pub enum PartKind {
     /// A valve a chamber names.
     Valve,
     Pump,
+    /// A cryo pump, by its compressor's output.
+    CryoPump,
+    /// A Geneva indexer, by its motor's output.
+    Geneva,
+    /// A rotation drive, by its speed output.
+    Drive,
     ThrottleValve,
     Mfc,
     GasLine,
@@ -55,6 +62,9 @@ impl PartKind {
             Self::Chamber => "Chambers",
             Self::Valve => "Valves",
             Self::Pump => "Turbo pumps",
+            Self::CryoPump => "Cryo pumps",
+            Self::Geneva => "Geneva indexers",
+            Self::Drive => "Rotation drives",
             Self::ThrottleValve => "Throttle valves",
             Self::Mfc => "MFCs",
             Self::GasLine => "Gas lines",
@@ -84,7 +94,7 @@ pub struct Truth {
 pub struct Part {
     pub kind: PartKind,
     /// What a fault is set on. An RF generator's reflected power is a second
-    /// target, among `writes`.
+    /// target, among `writes`, and so is a cryo pump's temperature.
     pub target: Target,
     /// That target as the bus file names it.
     pub name: String,
@@ -163,6 +173,10 @@ enum Place {
     Chamber(usize),
     Actuator(usize),
     Pump(usize),
+    /// By its chamber.
+    Cryo(usize),
+    Geneva(usize),
+    Drive(usize),
     Throttle(usize),
     Link(usize),
     GasLine(usize, usize),
@@ -201,6 +215,27 @@ impl SimBackend {
         for (n, p) in self.pumps.iter().enumerate() {
             let speed = p.speed_us as f64 / p.full_us.max(1) as f64;
             see(Place::Pump(n), &[("speed", "", speed)]);
+        }
+        for (n, c) in self.chambers.iter().enumerate() {
+            if let Some(p) = &c.cryo {
+                let truths = [("temperature", "K", p.at), ("speed", "l/s", p.pumping())];
+                see(Place::Cryo(n), &truths);
+            }
+        }
+        for (n, g) in self.genevas.iter().enumerate() {
+            let (pocket, _) = g.pocket();
+            let turns = g.at - g.at.floor();
+            let truths = [
+                ("pocket", "", f64::from(pocket)),
+                ("input", "°", turns * 360.0),
+            ];
+            see(Place::Geneva(n), &truths);
+        }
+        for (n, d) in self.drives.iter().enumerate() {
+            see(
+                Place::Drive(n),
+                &[("speed", "rpm", d.rpm), ("angle", "°", d.at * 360.0)],
+            );
         }
         for (n, c) in self.chambers.iter().enumerate() {
             if let Some(t) = &c.throttle {
@@ -348,6 +383,10 @@ impl SimBackend {
                     follows.push(("through", output(t.gate)));
                     follows.push(("into its foreline by", output(t.fore)));
                 }
+                if let Some(p) = &c.cryo {
+                    follows.push(("pumped by", p.compressor));
+                    follows.push(("through", output(p.valve)));
+                }
                 follows.extend(c.throttle.iter().map(|t| ("held back by", t.position.0)));
                 follows.extend(c.gas.iter().map(|g| ("fed by", output(g.valve))));
                 let details = format!(
@@ -396,6 +435,27 @@ impl SimBackend {
                     vec![],
                     writes,
                 )
+            }
+            Place::Cryo(n) => {
+                let (mut details, mut writes) = (String::new(), vec![]);
+                let mut compressor = self.chambers[n].gauge.input;
+                if let (Some(p), Some(file)) = (&self.chambers[n].cryo, &bus.sim_chambers[n].cryo) {
+                    compressor = p.compressor;
+                    writes.push(("temperature", p.temperature));
+                    writes.extend(p.running_input.map(|s| ("compressor runs", s)));
+                    details = format!(
+                        "{} l/s at or below {} K; cools from {} to {} K in {} s, and warms in \
+                         {} s with its compressor off",
+                        file.speed,
+                        file.pumps_below_k,
+                        file.warm_k,
+                        file.cold_k,
+                        file.cooldown_s,
+                        file.warmup_s,
+                    );
+                }
+                let target = Target::Signal(compressor);
+                (PartKind::CryoPump, target, details, vec![], writes)
             }
             Place::Throttle(n) => {
                 let (chamber, file) = (&self.chambers[n], &bus.sim_chambers[n]);
@@ -549,6 +609,45 @@ impl SimBackend {
                     vec![],
                 )
             }
+            Place::Drive(n) => {
+                let (d, file) = (&self.drives[n], &bus.sim_drives[n]);
+                let unit = d.scale.as_ref().map_or("", |s| &s.unit);
+                let details = format!(
+                    "{} turns a minute at {} {unit}, and none below {} {unit}; {} s to full \
+                     speed and {} s to stop",
+                    file.full_speed_rpm,
+                    d.full.1,
+                    file.runs_above,
+                    f64::from(file.start_ms) / 1000.0,
+                    f64::from(file.stop_ms) / 1000.0
+                );
+                (
+                    PartKind::Drive,
+                    Target::Signal(d.speed),
+                    details,
+                    vec![("speed from", d.speed)],
+                    vec![("once a turn", d.sensor.input)],
+                )
+            }
+            Place::Geneva(n) => {
+                let (g, file) = (&self.genevas[n], &bus.sim_genevas[n]);
+                let way = if g.down { "down" } else { "up" };
+                let details = format!(
+                    "{} pockets, {} s each; forward counts {way}",
+                    g.codes.count(),
+                    f64::from(file.turn_ms) / 1000.0
+                );
+                let mut follows = vec![("run by", g.run)];
+                follows.extend(g.reverse.map(|r| ("turned back by", r)));
+                let roles = std::iter::once("index").chain(std::iter::repeat("pocket sensor"));
+                (
+                    PartKind::Geneva,
+                    Target::Signal(g.run),
+                    details,
+                    follows,
+                    roles.zip(g.sensors.iter().map(|s| s.input)).collect(),
+                )
+            }
             Place::Gauge(n, m) => {
                 let c = &self.chambers[n];
                 let input = c.gauges().nth(m).unwrap_or(c.gauge.input);
@@ -609,7 +708,14 @@ impl SimBackend {
         let faults = self.faults_of(target).chain(
             writes
                 .iter()
-                .filter(|(what, _)| kind == PartKind::Rf && *what == "reflected")
+                // One line for its sensors, whose faults are the same.
+                .filter(|(what, _)| match kind {
+                    PartKind::Geneva => *what == "index",
+                    PartKind::Drive => true,
+                    PartKind::Rf => *what == "reflected",
+                    PartKind::CryoPump => *what == "temperature",
+                    _ => false,
+                })
                 .flat_map(|(_, s)| self.faults_of(Target::Signal(*s))),
         );
         Part {
@@ -636,6 +742,9 @@ impl crate::fault::Model {
             ),
             Self::Valve => kind == PartKind::Valve,
             Self::Pump => kind == PartKind::Pump,
+            Self::Cryo | Self::CryoSensor => kind == PartKind::CryoPump,
+            Self::Geneva | Self::GenevaSensor => kind == PartKind::Geneva,
+            Self::Drive | Self::DriveSensor => kind == PartKind::Drive,
             Self::Throttle => kind == PartKind::ThrottleValve,
             Self::Mfc => kind == PartKind::Mfc,
             Self::GasLine => kind == PartKind::GasLine,

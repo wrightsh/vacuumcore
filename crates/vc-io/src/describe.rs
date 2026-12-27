@@ -77,7 +77,19 @@ pub fn describe_tool(
                                     ..
                                 }
                             ),
+                            // Only a drive with a park speed parks.
+                            DeviceCommand::Park => matches!(
+                                &d.spec,
+                                DeviceSpec::RotationDrive { config, .. }
+                                    if config.park_speed.is_some()
+                            ),
                             _ => true,
+                        })
+                        // The value stands for any, and must be one that the
+                        // device would take: a button is checked with it.
+                        .map(|c| match range {
+                            Some((low, _)) if c.refuses_out_of_range() => c.with_value(low),
+                            _ => c,
                         })
                         .collect(),
                     signals: d

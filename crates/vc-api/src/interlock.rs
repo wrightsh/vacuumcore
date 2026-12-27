@@ -7,8 +7,9 @@
 //! three (the add-device skill says how).
 
 use vc_device::{
-    ContactorState, GaugeState, GaugeStatus, MfcState, RfMatchState, RfState, TemperatureState,
-    ThrottleValveState, TurboState, TwoPositionState, ValveState,
+    ContactorState, CryoState, DriveState, GaugeState, GaugeStatus, GenevaState, MfcState,
+    RfMatchState, RfState, TemperatureState, ThrottleValveState, TurboState, TwoPositionState,
+    ValveState,
 };
 
 use crate::{DeviceCommand, DeviceKind, DeviceStatus};
@@ -29,11 +30,11 @@ pub const MAX_TRIP_DELAY_MS: u32 = 60_000;
 pub struct Trip {
     /// What is sent. A flow is sent as zero.
     pub command: DeviceCommand,
-    /// The command it undoes, which the interlock blocks while its
-    /// conditions are lost whether or not the file lists it. A value
+    /// The commands it undoes, which the interlock blocks while its
+    /// conditions are lost whether or not the file lists them. A value
     /// command has a placeholder value and stands for every value above
     /// zero.
-    pub blocks: DeviceCommand,
+    pub blocks: &'static [DeviceCommand],
 }
 
 impl Trip {
@@ -65,6 +66,15 @@ impl Trip {
             (C::SwitchOff, DeviceStatus::Contactor(s)) => {
                 matches!(s.state, ContactorState::Off | ContactorState::SwitchingOff)
             }
+            (C::Stop, DeviceStatus::CryoPump(s)) => s.state == CryoState::Off,
+            (C::Stop, DeviceStatus::RotationDrive(s)) => matches!(
+                s.state,
+                DriveState::Stopped | DriveState::Stopping | DriveState::Parked
+            ),
+            // Its motor is off in every state but one.
+            (C::Stop, DeviceStatus::GenevaIndexer(s)) => {
+                matches!(s.state, GenevaState::AtPosition | GenevaState::Unknown)
+            }
             _ => false,
         }
     }
@@ -92,6 +102,11 @@ impl ValuePlace {
             _ => false,
         }
     }
+
+    /// A number read here must be a whole one.
+    pub fn is_whole(self) -> bool {
+        matches!(self, ValuePlace::Command(c) if c.is_whole())
+    }
 }
 
 /// A settled device state that an interlock's condition can require.
@@ -115,12 +130,20 @@ pub enum ConditionState {
     /// Turbo pump.
     AtSpeed,
     /// RF generator; contactor; temperature controller, which is told to
-    /// stop and may still be hot.
+    /// stop and may still be hot; cryo pump, which may still be cold.
     Off,
     /// RF generator; contactor.
     On,
     /// Temperature controller at its set point.
     AtTemperature,
+    /// Cryo pump that pumps: its compressor runs and it is cold enough.
+    Cold,
+    /// Indexer at rest in a pocket, whichever it is.
+    AtPosition,
+    /// Rotation drive that turns, its pulses coming in time.
+    Running,
+    /// Rotation drive stopped at its sensor.
+    Parked,
     /// RF match left to tune by itself.
     Auto,
     /// RF match held, where it was told to be.
@@ -192,6 +215,12 @@ impl ConditionState {
             (S::AtTemperature, DeviceStatus::TemperatureController(s)) => {
                 s.state == TemperatureState::AtTemperature
             }
+            (S::Off, DeviceStatus::CryoPump(s)) => s.state == CryoState::Off,
+            (S::Cold, DeviceStatus::CryoPump(s)) => s.state == CryoState::Cold,
+            (S::AtPosition, DeviceStatus::GenevaIndexer(s)) => s.state == GenevaState::AtPosition,
+            (S::Stopped, DeviceStatus::RotationDrive(s)) => s.state == DriveState::Stopped,
+            (S::Running, DeviceStatus::RotationDrive(s)) => s.state == DriveState::Running,
+            (S::Parked, DeviceStatus::RotationDrive(s)) => s.state == DriveState::Parked,
             (S::Auto, DeviceStatus::RfMatch(s)) => s.state == RfMatchState::Auto,
             (S::Holding, DeviceStatus::RfMatch(s)) => s.state == RfMatchState::Holding,
             (S::Ready, DeviceStatus::RfMatch(s)) => s.state.is_ready(),
@@ -213,6 +242,10 @@ impl ConditionState {
             ConditionState::Off => "off",
             ConditionState::On => "on",
             ConditionState::AtTemperature => "at_temperature",
+            ConditionState::Cold => "cold",
+            ConditionState::AtPosition => "at_position",
+            ConditionState::Running => "running",
+            ConditionState::Parked => "parked",
             ConditionState::Auto => "auto",
             ConditionState::Holding => "holding",
             ConditionState::Ready => "ready",
@@ -241,6 +274,10 @@ pub fn pressure_holds(status: &GaugeStatus, above: Option<f32>, below: Option<f3
     below_ok && above_ok
 }
 
+fn in_band(v: f32, above: Option<f32>, below: Option<f32>) -> bool {
+    below.is_none_or(|b| v < b) && above.is_none_or(|a| v > a)
+}
+
 impl DeviceStatus {
     /// What the device measures is valid, above `above`, and below `below`
     /// (either may be left out), for a kind with
@@ -250,23 +287,41 @@ impl DeviceStatus {
             DeviceStatus::Gauge(s) => pressure_holds(s, above, below),
             // None while the controller does not answer or its sensor is
             // open (Goal 17, D180).
-            DeviceStatus::TemperatureController(s) => s
-                .temperature
-                .is_some_and(|t| below.is_none_or(|b| t < b) && above.is_none_or(|a| t > a)),
+            DeviceStatus::TemperatureController(s) => {
+                s.temperature.is_some_and(|t| in_band(t, above, below))
+            }
+            // None off its sensor's curve (Goal 21, D203).
+            DeviceStatus::CryoPump(s) => s.temperature.is_some_and(|t| in_band(t, above, below)),
             _ => false,
         }
+    }
+
+    /// It is an indexer at rest in pocket `position` (Goal 21, D205). False
+    /// for any other kind, and while it moves or does not know.
+    pub fn at_pocket(&self, position: u8) -> bool {
+        matches!(self, DeviceStatus::GenevaIndexer(s)
+            if s.state == GenevaState::AtPosition && s.pocket == Some(position))
     }
 }
 
 impl DeviceKind {
+    /// A condition can require a certain pocket of a device of this kind,
+    /// `position = 3`.
+    pub fn has_pockets(self) -> bool {
+        self == DeviceKind::GenevaIndexer
+    }
+
     /// The words of a condition on what a device of this kind measures, for
     /// below and for above. `None` for a kind with no such condition. A
     /// temperature has words of its own, so that no file can take it for a
-    /// pressure.
+    /// pressure. It is in the device's own unit: °C, or K for a cryo pump
+    /// (D203).
     pub fn threshold_keys(self) -> Option<(&'static str, &'static str)> {
         match self {
             DeviceKind::Gauge => Some(("below", "above")),
-            DeviceKind::TemperatureController => Some(("temperature_below", "temperature_above")),
+            DeviceKind::TemperatureController | DeviceKind::CryoPump => {
+                Some(("temperature_below", "temperature_above"))
+            }
             _ => None,
         }
     }
@@ -288,7 +343,7 @@ impl DeviceKind {
             DeviceKind::Valve => matches!(command, C::Open | C::Close),
             DeviceKind::TwoPosition => matches!(command, C::Actuate | C::Return),
             DeviceKind::Mfc => matches!(command, C::SetFlow(_)),
-            DeviceKind::TurboPump => matches!(command, C::Start),
+            DeviceKind::TurboPump | DeviceKind::CryoPump => matches!(command, C::Start),
             // The regulation mode changes only while RF is off. Set power
             // reaches the output while RF is on, and is still not here:
             // `on_lost` on the interlock of RF on switches RF off (D175).
@@ -298,6 +353,8 @@ impl DeviceKind {
             DeviceKind::TemperatureController => matches!(command, C::SetTemperature(_)),
             // Off cuts the power, so nothing keeps it from that (D182).
             DeviceKind::Contactor => matches!(command, C::SwitchOn),
+            DeviceKind::GenevaIndexer => matches!(command, C::GoTo(_)),
+            DeviceKind::RotationDrive => matches!(command, C::StartAt(_) | C::Park),
             // None brings a power on or opens anything (D195).
             DeviceKind::RfMatch => false,
             DeviceKind::Gauge => false,
@@ -314,25 +371,30 @@ impl DeviceKind {
     /// one that energizes it.
     pub fn trips(self) -> &'static [Trip] {
         use DeviceCommand as C;
-        const fn trip(command: DeviceCommand, blocks: DeviceCommand) -> Trip {
+        const fn trip(command: DeviceCommand, blocks: &'static [DeviceCommand]) -> Trip {
             Trip { command, blocks }
         }
-        const VALVE: [Trip; 2] = [trip(C::Close, C::Open), trip(C::Open, C::Close)];
-        const TWO_POSITION: [Trip; 1] = [trip(C::Return, C::Actuate)];
+        const VALVE: [Trip; 2] = [trip(C::Close, &[C::Open]), trip(C::Open, &[C::Close])];
+        const TWO_POSITION: [Trip; 1] = [trip(C::Return, &[C::Actuate])];
         // Flow zero; what it blocks is a flow above zero.
-        const MFC: [Trip; 1] = [trip(C::SetFlow(0.0), C::SetFlow(0.0))];
-        const TURBO: [Trip; 1] = [trip(C::Stop, C::Start)];
-        const RF: [Trip; 1] = [trip(C::RfOff, C::RfOn)];
-        const TEMPERATURE: [Trip; 1] = [trip(C::TempOff, C::SetTemperature(0.0))];
-        const CONTACTOR: [Trip; 1] = [trip(C::SwitchOff, C::SwitchOn)];
+        const MFC: [Trip; 1] = [trip(C::SetFlow(0.0), &[C::SetFlow(0.0)])];
+        const PUMP: [Trip; 1] = [trip(C::Stop, &[C::Start])];
+        const RF: [Trip; 1] = [trip(C::RfOff, &[C::RfOn])];
+        const TEMPERATURE: [Trip; 1] = [trip(C::TempOff, &[C::SetTemperature(0.0)])];
+        const GENEVA: [Trip; 1] = [trip(C::Stop, &[C::GoTo(1.0)])];
+        const CONTACTOR: [Trip; 1] = [trip(C::SwitchOff, &[C::SwitchOn])];
+        // Both make it turn.
+        const DRIVE: [Trip; 1] = [trip(C::Stop, &[C::StartAt(0.0), C::Park])];
         match self {
             DeviceKind::Valve => &VALVE,
             DeviceKind::TwoPosition => &TWO_POSITION,
             DeviceKind::Mfc => &MFC,
-            DeviceKind::TurboPump => &TURBO,
+            DeviceKind::TurboPump | DeviceKind::CryoPump => &PUMP,
             DeviceKind::RfGenerator => &RF,
             DeviceKind::TemperatureController => &TEMPERATURE,
             DeviceKind::Contactor => &CONTACTOR,
+            DeviceKind::GenevaIndexer => &GENEVA,
+            DeviceKind::RotationDrive => &DRIVE,
             // Open and close both drive an output on (D95, D124).
             // No command of a match is interlockable, so none is undone.
             DeviceKind::ThrottleValve | DeviceKind::RfMatch | DeviceKind::Gauge => &[],
@@ -361,6 +423,9 @@ impl DeviceKind {
             DeviceKind::ThrottleValve => &[S::Open, S::Closed, S::Controlling],
             DeviceKind::TemperatureController => &[S::Off, S::AtTemperature],
             DeviceKind::Contactor => &[S::Off, S::On],
+            DeviceKind::CryoPump => &[S::Off, S::Cold],
+            DeviceKind::GenevaIndexer => &[S::AtPosition],
+            DeviceKind::RotationDrive => &[S::Stopped, S::Running, S::Parked],
             DeviceKind::RfMatch => &[S::Auto, S::Holding, S::Ready],
             DeviceKind::Gauge => &[],
         }
@@ -392,7 +457,9 @@ impl DeviceKind {
                 ValuePlace::Command(C::SetLoad(0.0)),
                 ValuePlace::Command(C::SetTune(0.0)),
             ],
-            DeviceKind::Gauge => &[ValuePlace::Threshold],
+            DeviceKind::Gauge | DeviceKind::CryoPump => &[ValuePlace::Threshold],
+            DeviceKind::GenevaIndexer => &[ValuePlace::Command(C::GoTo(1.0))],
+            DeviceKind::RotationDrive => &[ValuePlace::Command(C::StartAt(0.0))],
             DeviceKind::Valve
             | DeviceKind::TwoPosition
             | DeviceKind::TurboPump
@@ -448,6 +515,14 @@ mod tests {
             ["temp.set"]
         );
         assert_eq!(interlockable_ids(DeviceKind::Contactor), ["contactor.on"]);
+        // Goal 21 (D202).
+        assert_eq!(interlockable_ids(DeviceKind::CryoPump), ["cryo.start"]);
+        // The user, 2026-12-27.
+        assert_eq!(interlockable_ids(DeviceKind::GenevaIndexer), ["geneva.go"]);
+        assert_eq!(
+            interlockable_ids(DeviceKind::RotationDrive),
+            ["drive.start", "drive.park"]
+        );
         // Goal 19 (D195).
         assert!(interlockable_ids(DeviceKind::RfMatch).is_empty());
         assert!(interlockable_ids(DeviceKind::Gauge).is_empty());
@@ -502,7 +577,7 @@ mod tests {
             let id = |c| device_command_id(kind, c).unwrap().as_str();
             kind.trips()
                 .iter()
-                .map(|t| (id(t.command), id(t.blocks)))
+                .flat_map(|t| t.blocks.iter().map(|b| (id(t.command), id(*b))))
                 .collect()
         };
         assert_eq!(
@@ -515,6 +590,16 @@ mod tests {
         );
         assert_eq!(ids(DeviceKind::Mfc), [("mfc.set_flow", "mfc.set_flow")]);
         assert_eq!(ids(DeviceKind::TurboPump), [("turbo.stop", "turbo.start")]);
+        assert_eq!(ids(DeviceKind::CryoPump), [("cryo.stop", "cryo.start")]);
+        assert_eq!(
+            ids(DeviceKind::GenevaIndexer),
+            [("geneva.stop", "geneva.go")]
+        );
+        // The user, 2026-12-27; both make it turn.
+        assert_eq!(
+            ids(DeviceKind::RotationDrive),
+            [("drive.stop", "drive.start"), ("drive.stop", "drive.park")]
+        );
         assert_eq!(ids(DeviceKind::RfGenerator), [("rf.off", "rf.on")]);
         assert_eq!(
             ids(DeviceKind::TemperatureController),
@@ -534,7 +619,10 @@ mod tests {
         for kind in DeviceKind::ALL.iter().copied() {
             for t in kind.trips() {
                 assert!(kind.accepts(t.command), "{kind:?} {t:?}");
-                assert!(kind.interlockable(t.blocks), "{kind:?} {t:?}");
+                assert!(!t.blocks.is_empty());
+                for blocked in t.blocks {
+                    assert!(kind.interlockable(*blocked), "{kind:?} {t:?}");
+                }
                 assert_ne!(t.command, DeviceCommand::Reset);
                 assert_eq!(kind.trip(t.command), Some(*t));
             }
@@ -603,6 +691,12 @@ mod tests {
             ["off", "at_temperature"]
         );
         assert_eq!(names(DeviceKind::Contactor), ["off", "on"]);
+        assert_eq!(names(DeviceKind::CryoPump), ["off", "cold"]);
+        assert_eq!(names(DeviceKind::GenevaIndexer), ["at_position"]);
+        assert_eq!(
+            names(DeviceKind::RotationDrive),
+            ["stopped", "running", "parked"]
+        );
         assert_eq!(names(DeviceKind::RfMatch), ["auto", "holding", "ready"]);
         assert!(names(DeviceKind::Gauge).is_empty());
         assert_eq!(
@@ -611,6 +705,23 @@ mod tests {
         );
         assert_eq!(DeviceKind::Valve.condition_state("opening"), None);
         assert_eq!(DeviceKind::Valve.condition_state("at_speed"), None);
+    }
+
+    /// Only at rest, and only in that pocket (Goal 21, D205).
+    #[test]
+    fn a_pocket_is_met_only_at_rest_in_it() {
+        let DeviceStatus::GenevaIndexer(s) = DeviceStatus::initial(DeviceKind::GenevaIndexer)
+        else {
+            unreachable!()
+        };
+        let at = |state, pocket| {
+            DeviceStatus::GenevaIndexer(vc_device::GenevaStatus { state, pocket, ..s })
+        };
+        assert!(at(GenevaState::AtPosition, Some(3)).at_pocket(3));
+        assert!(!at(GenevaState::AtPosition, Some(3)).at_pocket(2));
+        assert!(!at(GenevaState::Moving, Some(3)).at_pocket(3));
+        assert!(!at(GenevaState::Unknown, None).at_pocket(3));
+        assert!(!DeviceStatus::initial(DeviceKind::CryoPump).at_pocket(3));
     }
 
     #[test]
@@ -653,8 +764,13 @@ mod tests {
                 .iter()
                 .filter(|s| !s.is_group() && s.holds(&initial))
                 .collect();
-            if kind == DeviceKind::ThrottleValve {
-                // Idle, left to itself, is no state a condition names.
+            if matches!(
+                kind,
+                DeviceKind::ThrottleValve | DeviceKind::GenevaIndexer | DeviceKind::RotationDrive
+            ) {
+                // Idle, left to itself, is no state a condition names; an
+                // indexer does not know its pocket before its inputs show it,
+                // and a drive may still be turning.
                 assert!(held.is_empty());
             } else if resting.is_some() {
                 assert_eq!(held.len(), 1, "{kind:?}");

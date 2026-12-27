@@ -1,5 +1,6 @@
 use vc_device::{
-    ContactorCommand, ContactorStatus, GaugeState, GaugeStatus, MfcCommand, MfcStatus, RfCommand,
+    ContactorCommand, ContactorStatus, CryoCommand, CryoStatus, DriveCommand, DriveStatus,
+    GaugeState, GaugeStatus, GenevaCommand, GenevaStatus, MfcCommand, MfcStatus, RfCommand,
     RfMatchCommand, RfMatchStatus, RfMode, RfStatus, TemperatureCommand, TemperatureStatus,
     ThrottleValveCommand, ThrottleValveStatus, TurboCommand, TurboStatus, TwoPositionCommand,
     TwoPositionStatus, ValveCommand, ValveStatus,
@@ -30,6 +31,9 @@ pub enum DeviceKind {
     TemperatureController,
     Contactor,
     RfMatch,
+    CryoPump,
+    GenevaIndexer,
+    RotationDrive,
 }
 
 /// What a client may ask of a device. Each kind accepts some of these; see
@@ -44,6 +48,7 @@ pub enum DeviceCommand {
     /// Flow in the device's unit; zero is off. Clamped to the device's
     /// range by the cyclic task; not a finite number is rejected.
     SetFlow(f32),
+    /// Start a turbo pump, or a cryo pump's compressor.
     Start,
     Stop,
     /// Watts; stored while RF is off. Clamped to the device's range; not a
@@ -77,6 +82,14 @@ pub enum DeviceCommand {
     SetLoad(f32),
     /// The same for its tune capacitor.
     SetTune(f32),
+    /// Send an indexer to a pocket, numbered from 1. Not a whole number, or
+    /// not one of its pockets, is rejected.
+    GoTo(f32),
+    /// Turn a rotation drive at this speed, in the unit of its output. One it
+    /// does not turn at is rejected.
+    StartAt(f32),
+    /// Turn a rotation drive to its sensor, and stop there.
+    Park,
 }
 
 impl DeviceCommand {
@@ -88,7 +101,9 @@ impl DeviceCommand {
             | DeviceCommand::SetPressure(v)
             | DeviceCommand::SetTemperature(v)
             | DeviceCommand::SetLoad(v)
-            | DeviceCommand::SetTune(v) => Some(v),
+            | DeviceCommand::SetTune(v)
+            | DeviceCommand::GoTo(v)
+            | DeviceCommand::StartAt(v) => Some(v),
             _ => None,
         }
     }
@@ -102,8 +117,21 @@ impl DeviceCommand {
             DeviceCommand::SetTemperature(_) => DeviceCommand::SetTemperature(value),
             DeviceCommand::SetLoad(_) => DeviceCommand::SetLoad(value),
             DeviceCommand::SetTune(_) => DeviceCommand::SetTune(value),
+            DeviceCommand::GoTo(_) => DeviceCommand::GoTo(value),
+            DeviceCommand::StartAt(_) => DeviceCommand::StartAt(value),
             other => other,
         }
+    }
+
+    /// Its value counts something, and must be a whole number.
+    pub fn is_whole(self) -> bool {
+        matches!(self, DeviceCommand::GoTo(_))
+    }
+
+    /// A value outside its device's range is refused. The others hold it to
+    /// the range.
+    pub fn refuses_out_of_range(self) -> bool {
+        matches!(self, DeviceCommand::GoTo(_) | DeviceCommand::StartAt(_))
     }
 }
 
@@ -124,7 +152,7 @@ impl DeviceKind {
             DeviceKind::Gauge => &[],
             // The value of a command in this list means nothing.
             DeviceKind::Mfc => &[DeviceCommand::SetFlow(0.0), DeviceCommand::Reset],
-            DeviceKind::TurboPump => &[
+            DeviceKind::TurboPump | DeviceKind::CryoPump => &[
                 DeviceCommand::Start,
                 DeviceCommand::Stop,
                 DeviceCommand::Reset,
@@ -158,6 +186,17 @@ impl DeviceKind {
                 DeviceCommand::MatchHold,
                 DeviceCommand::SetLoad(0.0),
                 DeviceCommand::SetTune(0.0),
+                DeviceCommand::Reset,
+            ],
+            DeviceKind::RotationDrive => &[
+                DeviceCommand::StartAt(0.0),
+                DeviceCommand::Stop,
+                DeviceCommand::Park,
+                DeviceCommand::Reset,
+            ],
+            DeviceKind::GenevaIndexer => &[
+                DeviceCommand::GoTo(1.0),
+                DeviceCommand::Stop,
                 DeviceCommand::Reset,
             ],
         }
@@ -302,6 +341,9 @@ pub enum DeviceStatus {
     TemperatureController(TemperatureStatus),
     Contactor(ContactorStatus),
     RfMatch(RfMatchStatus),
+    CryoPump(CryoStatus),
+    GenevaIndexer(GenevaStatus),
+    RotationDrive(DriveStatus),
 }
 
 impl DeviceStatus {
@@ -319,6 +361,9 @@ impl DeviceStatus {
             DeviceStatus::TemperatureController(s) => s.fault.is_some(),
             DeviceStatus::Contactor(s) => s.fault.is_some(),
             DeviceStatus::RfMatch(s) => s.fault.is_some(),
+            DeviceStatus::CryoPump(s) => s.fault.is_some(),
+            DeviceStatus::GenevaIndexer(s) => s.fault.is_some(),
+            DeviceStatus::RotationDrive(s) => s.fault.is_some(),
         }
     }
 
@@ -337,6 +382,9 @@ impl DeviceStatus {
             // Its set position outputs keep their values in auto, where the
             // match does not look at them.
             DeviceStatus::RfMatch(s) => s.hold,
+            DeviceStatus::CryoPump(s) => s.compressor,
+            DeviceStatus::GenevaIndexer(s) => s.run || s.reverse,
+            DeviceStatus::RotationDrive(s) => s.speed != 0.0,
         }
     }
 
@@ -441,6 +489,34 @@ impl DeviceStatus {
                 };
                 s.state.refusal(command, s.positioned)
             }
+            DeviceStatus::CryoPump(s) => {
+                let command = match command {
+                    DeviceCommand::Start => CryoCommand::Start,
+                    DeviceCommand::Stop => CryoCommand::Stop,
+                    DeviceCommand::Reset => CryoCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.state.refusal(command)
+            }
+            DeviceStatus::RotationDrive(s) => {
+                let command = match command {
+                    DeviceCommand::StartAt(v) => DriveCommand::Start(v),
+                    DeviceCommand::Stop => DriveCommand::Stop,
+                    DeviceCommand::Park => DriveCommand::Park,
+                    DeviceCommand::Reset => DriveCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.refusal(command)
+            }
+            DeviceStatus::GenevaIndexer(s) => {
+                let command = match command {
+                    DeviceCommand::GoTo(v) => GenevaCommand::Go(v),
+                    DeviceCommand::Stop => GenevaCommand::Stop,
+                    DeviceCommand::Reset => GenevaCommand::Reset,
+                    _ => return Some(NOT_THIS_KIND),
+                };
+                s.refusal(command)
+            }
         }
     }
 
@@ -457,6 +533,8 @@ impl DeviceStatus {
             DeviceStatus::RfGenerator(s) => Some(s.setpoint),
             DeviceStatus::ThrottleValve(s) => s.setpoint,
             DeviceStatus::TemperatureController(s) => s.setpoint,
+            DeviceStatus::GenevaIndexer(s) => s.wanted.or(s.pocket).map(f32::from),
+            DeviceStatus::RotationDrive(s) => Some(s.speed).filter(|v| *v != 0.0),
             _ => None,
         }
     }
@@ -554,6 +632,38 @@ impl DeviceStatus {
                 phase_error: None,
                 elapsed: None,
                 timeout: None,
+                last_move: None,
+            }),
+            DeviceKind::CryoPump => DeviceStatus::CryoPump(CryoStatus {
+                state: vc_device::CryoState::Off,
+                fault: None,
+                compressor: false,
+                temperature: None,
+                running: None,
+                elapsed: None,
+                timeout: None,
+                last_cooldown: None,
+            }),
+            DeviceKind::RotationDrive => DeviceStatus::RotationDrive(DriveStatus {
+                state: vc_device::DriveState::Stopping,
+                fault: None,
+                speed: 0.0,
+                measured: None,
+                min_speed: 0.0,
+                max_speed: 0.0,
+                parks: true,
+                elapsed: None,
+                timeout: None,
+            }),
+            DeviceKind::GenevaIndexer => DeviceStatus::GenevaIndexer(GenevaStatus {
+                state: vc_device::GenevaState::Unknown,
+                fault: None,
+                run: false,
+                reverse: false,
+                pocket: None,
+                wanted: None,
+                pockets: 0,
+                elapsed: None,
                 last_move: None,
             }),
             DeviceKind::Contactor => DeviceStatus::Contactor(ContactorStatus {

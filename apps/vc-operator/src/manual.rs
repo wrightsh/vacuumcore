@@ -263,6 +263,15 @@ impl Manual {
                 DeviceStatus::RfMatch(m) => {
                     icons::paint_match(&painter, center, size, place.rotate, m.state, theme);
                 }
+                DeviceStatus::CryoPump(pump) => {
+                    icons::paint_cryo(&painter, center, size, place.rotate, pump.state, theme);
+                }
+                DeviceStatus::RotationDrive(s) => {
+                    icons::paint_drive(&painter, center, size, place.rotate, s.state, theme);
+                }
+                DeviceStatus::GenevaIndexer(s) => {
+                    icons::paint_geneva(&painter, center, size, place.rotate, s, theme);
+                }
                 _ => icons::paint(
                     &painter,
                     center,

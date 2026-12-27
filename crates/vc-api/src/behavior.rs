@@ -148,6 +148,8 @@ pub enum Condition {
         above: Option<Value>,
         below: Option<Value>,
     },
+    /// System trees: the indexer is at rest in this pocket.
+    Position { device: DeviceId, position: u8 },
     /// System trees: the digital input is valid and reads `on`.
     Signal { signal: SignalId, on: bool },
     /// Tool trees: the system is in this declared state.

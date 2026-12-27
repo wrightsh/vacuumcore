@@ -1,0 +1,237 @@
+# What the Geneva indexer is for, what its words mean, and what it takes to be
+# true (Goal 21). `cargo xtask device-docs` builds
+# docs/devices/geneva_indexer.md from this file, the code, and
+# geneva_indexer.scenarios.toml.
+#
+# An assumption's id is kept for good: the id of one that is removed is
+# not used again. The two `approved` keys are written by `cargo xtask
+# device-docs --approve geneva_indexer`, which the user runs, and never by
+# hand.
+
+format = 1
+approved = "2026-12-27"
+approved_digest = "c49a346191572e33e4207a34dee26dbfc665b74804eea3973579ad981c6a300f"
+
+summary = "A turntable of pockets, such as the crucible of an e-beam evaporator, turned by a Geneva mechanism: each turn of the motor's drive moves it on by one pocket and holds it there. One digital output runs the motor, a second may turn it back, an index sensor on the drive says that it is at rest in a pocket, and up to five sensors give the pocket as a code. VacuumCore is told a pocket, runs the motor, counts the pockets that pass, compares each with its code, and switches the motor off at the index of the one that was asked for."
+models = [
+  "A crucible indexer with a geared synchronous motor on a relay, an index sensor on the drive, and pocket sensors that read a code.",
+  "The same with a second relay for the direction.",
+]
+
+[state.unknown]
+text = "The motor is off and the pocket is not known: it is between two, the inputs are not valid, or they have not yet been the same for `input_filter_ms`. The program starts here, and so does the time after Stop, All off, or Reset. Go is taken."
+
+[state.moving]
+text = "It was sent to a pocket and is not yet at rest there. The motor runs, or is off while the direction changes, or has just been switched off at the wanted index. It leaves when the index and the code have stayed for `input_filter_ms`, on Stop, on All off, or on a fault."
+
+[state.at_position]
+text = "The motor is off, the index is on, and the code is a pocket's; which one is the reading `pocket`. It leaves on a Go to another pocket, or when the index goes off or the code changes for `input_filter_ms`, which is a fault."
+
+[state.fault]
+text = "A move did not go as counted, the pocket was lost, or an input cannot be believed. The motor is off, and the pocket is not known. Only Reset is taken."
+
+[fault.move_timeout]
+text = "The index did not go off within `leave_ms` of the motor's start, or the next one did not come on within `step_timeout_ms`: a motor without power, a drive that is stuck, a broken index sensor, or too short a time."
+
+[fault.wrong_position]
+text = "At an index the code was a pocket's, and not the one that the count says: a direction that did not change, a wrong `forward_counts`, an index that was missed, or a pocket sensor that failed."
+
+[fault.no_position]
+text = "At an index, in a move or at rest, the code was no pocket's: a pocket sensor that failed or is out of place, or a wrong line in `codes`."
+
+[fault.overran]
+text = "The motor was switched off less than `step_timeout_ms` before, and it went on out of its pocket: a relay that is welded, or a drive that coasts past the index."
+
+[fault.position_lost]
+text = "At rest in a pocket for longer than that, the index went off or the code changed for `input_filter_ms`: it was turned by hand, or a sensor or its wire failed."
+
+[fault.io_invalid]
+text = "An input was invalid in a move, or when Go was given, or the bus was lost in a move. It faults at once, with no filter. The EL1008, the one digital input terminal in the catalogue, flags nothing: with it this is always a lost bus."
+
+[key.run]
+text = "The digital output that runs the motor: on for as long as it is to turn."
+
+[key.reverse]
+text = "The digital output that turns the motor the other way while it is on. It is on only for a move back, and off at rest. Without it the indexer turns forward only."
+
+[key.index_input]
+text = "The input that is on while the drive is at rest in a pocket and off while it turns. The motor is switched off in the cycle it comes on. No key inverts it."
+
+[key.position_inputs]
+text = "The pocket sensors, 1 to 5 of them, the lowest bit first: with three, they read a number from 0 to 7. They are looked at only while the index is on. No key inverts them; a sensor that is on where another is off is a matter of `codes`."
+
+[key.codes]
+text = "What the pocket sensors read at pocket 1, pocket 2, and so on. How many there are is how many pockets it has, 2 to 16. Each code is used once."
+
+[key.forward_counts]
+text = "Whether the pocket numbers go `up` or `down` as the motor turns forward. With the wrong one a move ends at its first index with `wrong_position`."
+
+[key.step_timeout_ms]
+text = "The longest that one pocket may take, from the motor's start to the first index and from each index to the next. It is also how long after the motor went off a lost pocket is called `overran`."
+
+[key.leave_ms]
+text = "The longest that the index may stay on after the motor starts, `input_filter_ms` included. It shows a dead motor sooner than `step_timeout_ms`, which is the limit without it."
+
+[key.reverse_wait_ms]
+text = "How long the motor is off before the direction changes, and how long after it before the motor starts. It is waited for before a move back, and again before a move forward that comes right after one."
+
+[key.shortest]
+text = "Go the shorter way round, and forward when both are as long. Without it the indexer always turns forward, and `reverse` is never switched on."
+
+[key.input_filter_ms]
+text = "How long the inputs must be the same at rest to be believed, and how long the index must be off for the motor to have left a pocket. The index that ends a move is not filtered. At least two cycles."
+
+[command."geneva.go"]
+text = "Goes to the pocket given, a whole number from 1. At that pocket already, nothing moves. From between two pockets it runs forward to the next index first, reads where it is, and goes on forward. In a move it is refused: wait, or Stop first."
+
+[command."geneva.stop"]
+text = "Switches the motor off where it is, which is most likely between two pockets. At rest it is taken and moves nothing. It is refused in a fault, where the motor is off."
+
+[command."geneva.reset"]
+text = "Clears a fault. Nothing moves: the state is then what the inputs show, `at_position` or `unknown`, and the same fault again if the code is still no pocket's."
+
+[reading.setpoint]
+text = "The pocket last asked for. There is none before the first Go and after Stop, All off, and Reset; in a fault it is where the move was going."
+
+[reading.pocket]
+text = "The pocket it is at. There is none in any state but `at_position`."
+
+[[assumption]]
+id = "GENEVA-A1"
+about = "hardware"
+text = "One turn of the drive is one pocket, and the mechanism holds the pocket while the index is on. An indexer that is not held, or whose index is on the turntable itself, may stand anywhere while the index is on."
+source = ["D205"]
+not_checked = "The index is all that says that it is at rest. Where the pocket is under the beam is not measured."
+
+[[assumption]]
+id = "GENEVA-A2"
+about = "hardware"
+text = "The motor stops while the index is still on. Nothing is added for coasting: one that coasts further is `overran`, and lies between two pockets."
+source = ["D205"]
+checked_by = ["scenario: motor_runs_on", "test: crates/vc-device/src/geneva.rs::a_motor_that_runs_on_overran"]
+
+[[assumption]]
+id = "GENEVA-A3"
+about = "hardware"
+text = "The relay of the motor opens when the output goes off. Nothing in VacuumCore can stop a motor whose relay is welded. Until the index goes off the indexer counts as `at_position`, and an interlock that requires that, or that pocket, is met; then it is `overran`, while the motor turns on."
+source = ["D205", "D209"]
+checked_by = [
+  "scenario: motor_runs_on",
+  "test: crates/vc-rt/tests/geneva.rs::a_motor_that_does_not_stop_overran",
+]
+
+[[assumption]]
+id = "GENEVA-A4"
+about = "hardware"
+text = "The index is on for at least two cycles as it is passed, 20 ms at the usual 10 ms, and off for longer than `input_filter_ms` between two pockets. One that is missed leaves the count behind, and the next index is `wrong_position`, or `move_timeout` if none comes in time."
+source = ["D205"]
+checked_by = ["scenario: missed_index"]
+
+[[assumption]]
+id = "GENEVA-A5"
+about = "wiring"
+text = "The pocket sensors read the pocket's code from before the index comes on until after it goes off. The code is read in the first cycle of the index, and one that comes later is a fault, though the pocket is right."
+source = ["D205"]
+checked_by = ["scenario: late_code"]
+
+[[assumption]]
+id = "GENEVA-A6"
+about = "wiring"
+text = "`codes` has each pocket under its own number. A table whose pockets are all one further on is taken, every move ends as counted, and each pocket is called by its neighbour's number: the wrong material is under the beam."
+source = ["D205"]
+not_checked = "The count and the codes agree with each other. Only a look at the crucible shows which pocket is which."
+
+[[assumption]]
+id = "GENEVA-A7"
+about = "wiring"
+text = "`forward_counts` is how the numbers go as the motor turns forward. With the wrong one a move stops at its first index with `wrong_position`, and no pocket is taken for another."
+source = ["D209"]
+checked_by = [
+  "scenario: wrong_direction",
+  "test: crates/vc-rt/tests/geneva.rs::a_crucible_whose_numbers_go_down_forward",
+]
+
+[[assumption]]
+id = "GENEVA-A8"
+about = "process"
+text = "Turning does no harm by itself. What must be off while it turns, such as an electron beam, is off before Go and stays off until `at_position`."
+source = ["D209"]
+not_checked = "The device knows nothing of what is over the pocket. An interlock on `geneva.go`, and one on the beam that requires `at_position` or a `position`, say it."
+
+[[assumption]]
+id = "GENEVA-A9"
+about = "process"
+text = "Stopping between two pockets is right on All off, on Stop, on a lost interlock with `on_lost`, on a lost bus, and when the program ends. The pocket is not known then, and the next Go runs forward to the next index to find it, also with `shortest`."
+source = ["D24", "D205", "D209"]
+checked_by = [
+  "scenario: all_off",
+  "scenario: stopped_between_pockets",
+  "scenario: bus_lost",
+  "test: crates/vc-rt/tests/geneva.rs::stop_all_off_a_lost_bus_and_the_end_stop_the_motor",
+]
+
+[[assumption]]
+id = "GENEVA-A10"
+about = "process"
+text = "What the inputs show at rest is where it is. After the program starts, after Reset, and after the bus was lost, the pocket is read and not remembered: one that was turned meanwhile is in its new pocket, and that is no fault."
+source = ["D205", "D209"]
+checked_by = [
+  "scenario: bus_lost_at_rest",
+  "test: crates/vc-device/src/geneva.rs::at_the_start_it_is_what_the_inputs_show",
+]
+
+[[assumption]]
+id = "GENEVA-A11"
+about = "hardware"
+text = "The motor may be switched on again at any time, and turned the other way once it has been off for `reverse_wait_ms`. One that needs longer may start backwards, or not at all."
+source = ["D205"]
+not_checked = "It is a number in the device file, with nothing to compare it with."
+
+[[assumption]]
+id = "GENEVA-A12"
+about = "wiring"
+text = "The output's terminal switches off by itself when process data stops, so a crash of the program stops the motor."
+source = [
+  "D24",
+  "bench: docs/target-setup.md, Fault and shutdown checks (step 1.8) and Fault checks with the analog and relay outputs (Goal 2 step 2.7)",
+]
+not_checked = "It is the terminal's own watchdog, which the device file does not look at. The bench showed it for an EL2008 and an EL2624."
+
+[[does_not]]
+text = "It does not know what is in a pocket, how much is left of it, or that a pocket is under the beam. It knows a number."
+
+[[does_not]]
+text = "It does not sweep or rock a pocket, or stop anywhere but at an index."
+
+[[does_not]]
+text = "It does not set a speed, and it does not drive a stepper, a servo, or an indexer that is told its pocket over select lines."
+
+[[does_not]]
+text = "It does not go on by itself with a move that Stop, All off, an interlock, or a lost bus ended."
+
+[[does_not]]
+text = "It does not turn back from between two pockets: it goes forward to the next index first."
+
+[[does_not]]
+text = "It does not invert an input. A sensor that is off in a pocket cannot be the index as it is."
+
+[[does_not]]
+text = "It does not see that a motor turns with the output off, but by the index and the pocket sensors."
+
+[[builder]]
+text = "Turn it by hand or from the Maintenance tab, and write down what the pocket sensors read at each pocket and which way the numbers go. Fill in `codes` and `forward_counts` from that, then look at the crucible and check that pocket 1 is pocket 1."
+
+[[builder]]
+text = "Time a turn. Set `step_timeout_ms` with room over it, and `leave_ms` a little over the time for which the index stays on once the motor starts."
+
+[[builder]]
+text = "Interlock `geneva.go` on whatever must be off while it turns, with `on_lost = \"geneva.stop\"` if the move is to stop when that comes back on."
+
+[[builder]]
+text = "Interlock what works on a pocket, such as a beam, on `at_position`, or on one pocket with `position = 3`. A `state` is any pocket; a `position` is that one."
+
+[[builder]]
+text = "In a behavior give `geneva.go` an `until` of `at_position`, with a time-out longer than the longest way round. An abort then leaves the move to end in its pocket, unless `on_abort` sends `geneva.stop`."
+
+[[builder]]
+text = "At the bench, send it to every pocket and compare; pull the index wire in a move to see `move_timeout`, and a pocket sensor's to see `wrong_position` or `no_position`; and pull the bus cable in a move to see the motor stop."

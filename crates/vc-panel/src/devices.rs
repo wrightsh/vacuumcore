@@ -2,8 +2,8 @@
 
 use vc_api::DeviceStatus;
 use vc_device::{
-    BusDuration, ContactorFault, ContactorState, GaugeState, PressureUnit, RfMatchFault,
-    TemperatureFault,
+    BusDuration, ContactorFault, ContactorState, CryoFault, DriveFault, GaugeState, GenevaFault,
+    GenevaState, PressureUnit, RfMatchFault, TemperatureFault,
 };
 
 /// The text for one device row, from its status.
@@ -24,6 +24,17 @@ pub struct DeviceText {
 
 fn secs(d: BusDuration) -> String {
     format!("{:.2}", d.as_secs_f32())
+}
+
+/// A time that may be hours, with its unit: `42.50 s`, `12 min 05 s`,
+/// `2 h 08 min`.
+fn long_time(d: BusDuration) -> String {
+    let whole = d.as_nanos() / 1_000_000_000;
+    match whole {
+        0..60 => format!("{} s", secs(d)),
+        60..3600 => format!("{} min {:02} s", whole / 60, whole % 60),
+        _ => format!("{} h {:02} min", whole / 3600, whole / 60 % 60),
+    }
 }
 
 fn last(a: (&str, Option<BusDuration>), b: (&str, Option<BusDuration>)) -> String {
@@ -70,6 +81,37 @@ fn match_fault(fault: RfMatchFault) -> &'static str {
         RfMatchFault::PositionLost => "off its set position",
         RfMatchFault::MatchFailed => "the match reports a failure",
         RfMatchFault::IoInvalid => "input not valid",
+    }
+}
+
+/// A rotation drive's fault in words (Goal 21).
+fn drive_fault(fault: DriveFault) -> &'static str {
+    match fault {
+        DriveFault::StartTimeout => "did not start turning",
+        DriveFault::Stalled => "stopped turning",
+        DriveFault::TurnsWhenStopped => "turns with its speed at zero",
+        DriveFault::IoInvalid => "its input is not valid",
+    }
+}
+
+/// An indexer's fault in words (Goal 21).
+fn geneva_fault(fault: GenevaFault) -> &'static str {
+    match fault {
+        GenevaFault::MoveTimeout => "the next pocket did not come in time",
+        GenevaFault::WrongPosition => "came to another pocket than counted",
+        GenevaFault::NoPosition => "the pocket sensors show no pocket",
+        GenevaFault::Overran => "the motor did not stop at the pocket",
+        GenevaFault::PositionLost => "moved out of its pocket at rest",
+        GenevaFault::IoInvalid => "an input is not valid",
+    }
+}
+
+fn cryo_fault(fault: CryoFault) -> &'static str {
+    match fault {
+        CryoFault::CooldownTimeout => "did not get cold in time",
+        CryoFault::Warm => "too warm",
+        CryoFault::CompressorLost => "the compressor does not run",
+        CryoFault::IoInvalid => "no valid temperature",
     }
 }
 
@@ -168,6 +210,42 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
                 None => "settled in —".to_owned(),
             },
         ),
+        DeviceStatus::CryoPump(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| cryo_fault(f).to_owned()),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.compressor,
+            match s.last_cooldown {
+                Some(d) => format!("cold in {}", long_time(d)),
+                None => "cold in —".to_owned(),
+            },
+        ),
+        DeviceStatus::RotationDrive(s) => (
+            format!("{:?}", s.state),
+            s.fault.map(|f| drive_fault(f).to_owned()),
+            s.elapsed,
+            s.timeout,
+            s.fault.is_some(),
+            s.speed != 0.0,
+            String::new(),
+        ),
+        DeviceStatus::GenevaIndexer(s) => (
+            match s.state {
+                GenevaState::AtPosition => "At position".to_owned(),
+                state => format!("{state:?}"),
+            },
+            s.fault.map(|f| geneva_fault(f).to_owned()),
+            s.elapsed,
+            None,
+            s.fault.is_some(),
+            s.run,
+            match s.last_move {
+                Some(d) => format!("moved in {} s", secs(d)),
+                None => "moved in —".to_owned(),
+            },
+        ),
         DeviceStatus::RfMatch(s) => (
             format!("{:?}", s.state),
             s.fault.map(|f| match_fault(f).to_owned()),
@@ -184,6 +262,12 @@ pub fn text(status: &DeviceStatus) -> DeviceText {
         ),
     };
     let timing = match (elapsed, timeout, faulted) {
+        // Hours, for a cryo pump.
+        (Some(e), t, _) if matches!(status, DeviceStatus::CryoPump(_)) => match t {
+            _ if faulted => format!("timed out after {}", long_time(e)),
+            Some(t) => format!("{} / {}", long_time(e), long_time(t)),
+            None => long_time(e),
+        },
         (Some(e), _, true) => format!("timed out after {} s", secs(e)),
         (Some(e), Some(t), false) => format!("{} / {} s", secs(e), secs(t)),
         (Some(e), None, false) => format!("{} s", secs(e)),
@@ -319,6 +403,21 @@ pub fn value_text(status: &DeviceStatus, unit: &str, display: PressureDisplay) -
             number(s.setpoint)
         ));
     }
+    if let DeviceStatus::RotationDrive(s) = status {
+        let measured = s.measured.map_or("—".to_owned(), |v| format!("{v:.1}"));
+        return Some(format!("{:.1} {unit}, turning {measured} rpm", s.speed));
+    }
+    if let DeviceStatus::GenevaIndexer(s) = status {
+        let pocket = |p: Option<u8>| p.map_or("—".to_owned(), |p| p.to_string());
+        return Some(match s.state {
+            GenevaState::Moving => format!("to pocket {}", pocket(s.wanted)),
+            _ => format!("pocket {}", pocket(s.pocket)),
+        });
+    }
+    if let DeviceStatus::CryoPump(s) = status {
+        let kelvin = s.temperature.map_or("—".to_owned(), |t| format!("{t:.1}"));
+        return Some(format!("{kelvin} {unit}"));
+    }
     if let DeviceStatus::RfMatch(s) = status {
         let number = |v: Option<f32>| v.map_or("—".to_owned(), |v| format!("{v:.1}"));
         let one = |name: &str, position, setpoint: Option<f32>| match setpoint {
@@ -426,6 +525,36 @@ mod tests {
             display,
         )
         .unwrap()
+    }
+
+    /// A cool-down takes hours, and is not shown in seconds.
+    #[test]
+    fn a_cryo_pumps_times_are_in_hours_and_minutes() {
+        use vc_device::{CryoState, CryoStatus};
+        let show = |state, fault, elapsed: u64| {
+            text(&DeviceStatus::CryoPump(CryoStatus {
+                state,
+                fault,
+                compressor: true,
+                temperature: Some(100.0),
+                running: None,
+                elapsed: ms(elapsed),
+                timeout: ms(3 * 3_600_000),
+                last_cooldown: ms(7_730_000),
+            }))
+        };
+        for (elapsed, want) in [
+            (42_500, "42.50 s / 3 h 00 min"),
+            (60_000, "1 min 00 s / 3 h 00 min"),
+            (3_599_900, "59 min 59 s / 3 h 00 min"),
+            (3_600_000, "1 h 00 min / 3 h 00 min"),
+        ] {
+            assert_eq!(show(CryoState::Cooling, None, elapsed).timing, want);
+        }
+        let late = CryoFault::CooldownTimeout;
+        let fault = show(CryoState::Fault, Some(late), 10_800_000);
+        assert_eq!(fault.timing, "timed out after 3 h 00 min");
+        assert_eq!(fault.last, "cold in 2 h 08 min");
     }
 
     #[test]

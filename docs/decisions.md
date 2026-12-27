@@ -3169,6 +3169,121 @@ strike pressure that is not reached holds the step before RF. A recipe saved
 before it lacks `strike_pressure`, and has to be opened and saved again
 (D99).
 
+**D201 (2026-12-26) — Goal 21 is a cryo pump, a Geneva indexer, and a dome
+drive (Goal 21).** Accepted by the user: one goal, in that order, then the
+tool folder; it can be cut after any kind, and its release is 0.21.0. The
+simulated cryo pump pumps at a constant speed while it is cold, never fills up,
+and gives back no gas; it warms by itself when its compressor stops.
+`tools/evaporator` is built in and simulated, with the terminals and signals
+of the user's SJ-26, vacuum and motion only. The e-beam supply, the
+deposition controller, the ion gauge, and the substrate heater are a later
+goal.
+
+**D202 (2026-12-26) — What a cryo pump is (Goal 21).** Chosen by the user. A
+compressor's output and a temperature, with the states `off`, `cooling`,
+`cold`, and `fault`; regeneration is behaviors of its system. The compressor
+is an output like any other: All off, a lost bus, and any exit stop it, and
+the pump warms, which costs hours. `on_fault` is `hold` by default, since a
+pump that is too warm is not helped by stopping it, and `off` can be chosen;
+in either the pump is no longer `cold`, so what requires it is lost. Reset
+leaves a running compressor running and goes to `cooling`, unlike every
+other kind, so that a Retry never warms the pump. The interlock tables, as
+approved: `cryo.start` can be interlocked, `cryo.stop` and `cryo.reset`
+never; a condition may require `off` or `cold`; `on_lost` may send
+`cryo.stop`. There is no least time off, since it is not known whether the
+Helix 9600 needs one.
+
+**D203 (2026-12-26) — A temperature in kelvin in a condition (Goal 21).**
+Accepted by the user; widens D181, which says °C only. A cryo pump takes
+part in conditions through `temperature_below` and `temperature_above`, read
+in the device's own unit, which for a cryo pump is K.
+
+**D204 (2026-12-26) — A sensor's curve is a file (Goal 21).** Accepted by the
+user. A table of volts against kelvin in `catalog/`, from a public manual the
+file names, which a cryo pump's `curve` names. Straight lines between points,
+and not valid off either end: nothing is carried on past the table. Only the
+cryo pump takes one in this goal. Both curves of the DRC-80's manual are
+there, D and E1, since which one the user's monitor has is not known yet.
+
+**D205 (2026-12-26) — The Geneva indexer (Goal 21).** Accepted by the user.
+VacuumCore ends the move itself, in the cycle the index comes on, with no time
+added for coasting. A move is judged by a count of index pulses, one to a
+pocket, and at each one the sensors' code must be the pocket the count says,
+or the motor stops with a fault. It turns
+forward only unless `reverse` is given, and the shorter way with `shortest`.
+At the start it is what its inputs show; from between pockets, Go runs to the
+next index first. A condition may name a pocket, `position = n`. The kind is
+`geneva_indexer`, after its mechanism, so that an indexer of another build is
+a kind beside it.
+
+**D206 (2026-12-26) — The dome drive (Goal 21).** Accepted by the user. The
+kind is `rotation_drive`: a speed and a sensor that pulses once a turn. Park
+is a command and a settled state; a jog is a behavior. Its contactor is a
+`contactor` device tied to it by interlocks, and the kind has no reverse. The
+speed is in the unit of its signal, and the measured speed in turns a minute.
+
+**D207 (2026-12-26) — The simulated cryo pump and its faults (Goal 21).**
+Accepted by the user. `[sim.chamber.cryo]` takes the place of a chamber's
+turbo. It cools and warms at even rates, and pumps at one speed at or below
+`pumps_below_k` while its valve is off its seat. Its faults: `compressor_off`,
+`heat_load`, `saturated`, and `dead` and `frozen` on its temperature. The
+device sees neither a pump that is saturated nor a reading that is frozen: it
+says `cold`, and only the chamber's pressure shows it.
+
+**D208 (2026-12-27) — What a cryo pump does not believe, and what it leaves
+to the builder (Goal 21).** Accepted by the user: a reading near 0 K is no
+temperature. An input in kelvin with its wire off reads about 0 K, which was
+taken for cold; now it is `io_invalid`, as 0 V is with a curve. The limit is
+1 K and not 0, since a loose input reads a little noise; no cryo pump gets
+that cold, and the limits in a device file cannot be below it. Chosen in the
+work: a cool-down time-out that is too short for a real pump is not refused,
+since the bench needs a short one and no one figure is right for every pump;
+it is an assumption of the document. The pump's times are shown in minutes and
+hours. Its icon follows the user's OTC_Icons: the snowflake is whole only when
+the pump is cold.
+
+The user also settled what D202 left open: the SJ-26's compressor needs no
+time off before it is started again, so there is no key for one.
+
+**D209 (2026-12-27) — How the Geneva indexer behaves (Goal 21).** Adds to
+D205. Chosen by the user: `geneva.go` in a move is refused; an abort lets the
+move end, so the pocket is known, and a behavior that is to stop it says so
+with `geneva.stop`. The interlock tables, as approved: `geneva.go` can be
+interlocked, `geneva.stop` and `geneva.reset` never; a condition may require
+`at_position`, or a pocket with `position = n`; `on_lost` may send
+`geneva.stop`, which stops the motor at once. Which way the pocket numbers go
+is not known yet for the SJ-26, so it is a key, `forward_counts`, `up` unless
+the file says `down`. The simulator's faults, accepted by the user:
+`motor_dead`, `runs_on`, `no_reverse`, and `dead` and `frozen` on the index and
+on each pocket sensor. Chosen in the work: with no `reverse` at rest, that
+output is off, and a direction that has changed is waited for also after All
+off; the index counts as left once it has been off for `input_filter_ms`, so a
+contact that bounces is not two pockets; a pocket lost within `step_timeout_ms`
+of the motor going off is `overran` and later `position_lost`; an invalid input
+at rest is `unknown`, and in a move a fault. A pocket is a whole number
+wherever it is written, and a fraction is refused in a behavior, a recipe, and
+a setting. `position` takes a number, not a recipe's parameter.
+
+**D210 (2026-12-27) — How the rotation drive behaves (Goal 21).** Adds to
+D206. Asked for by the user: parking stays simple. It turns at one speed,
+`park_speed`, its speed goes to zero when the sensor comes on, and a little
+past the sensor is fine; `parked` says where it was stopped, and holds with the
+sensor off. Chosen by the user: from a standstill it stops at the first pulse,
+and when it may be turning at the second, so that it has slowed down. The
+interlock tables, as approved: `drive.start` and `drive.park` can be
+interlocked, `drive.stop` and `drive.reset` never; a condition may require
+`stopped`, `parked`, or `running`; `on_lost` may send `drive.stop`. In the
+evaporator's behaviors a hold leaves the dome turning and an abort stops it.
+The simulator's faults, accepted by the user: `stalled`, `runs_on`, and `dead`
+and `frozen` on the sensor. Chosen in the work: the time a turn may take is
+`turn_timeout_ms` at `min_speed` and less in proportion above it, at least a
+second, with the whole of it for the two turns after a new speed; two pulses at
+rest within `turn_timeout_ms` are `turns_when_stopped`, and one is nothing; a
+speed outside its range is refused, not held to the range as an MFC's is,
+since zero would otherwise turn it; a program start begins with `stop_ms`, as a
+turbo pump's does (D174). An interlock's `on_lost` may now undo several
+commands, and `drive.stop` undoes both Start and Park.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

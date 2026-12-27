@@ -111,6 +111,8 @@ pub enum Condition {
         above: Option<f32>,
         below: Option<f32>,
     },
+    /// The indexer is at rest in this pocket ([`vc_api::DeviceStatus::at_pocket`]).
+    Position { device: usize, position: u8 },
     /// The digital input is valid and reads `on`.
     Signal { signal: usize, on: bool },
 }
@@ -136,6 +138,7 @@ struct RawCondition {
     above: Option<f32>,
     temperature_below: Option<f32>,
     temperature_above: Option<f32>,
+    position: Option<i64>,
     signal: Option<String>,
     on: Option<bool>,
 }
@@ -153,6 +156,9 @@ pub(crate) fn kind_of(spec: &DeviceSpec) -> DeviceKind {
         DeviceSpec::TemperatureController { .. } => DeviceKind::TemperatureController,
         DeviceSpec::Contactor { .. } => DeviceKind::Contactor,
         DeviceSpec::RfMatch { .. } => DeviceKind::RfMatch,
+        DeviceSpec::CryoPump { .. } => DeviceKind::CryoPump,
+        DeviceSpec::GenevaIndexer { .. } => DeviceKind::GenevaIndexer,
+        DeviceSpec::RotationDrive { .. } => DeviceKind::RotationDrive,
     }
 }
 
@@ -273,15 +279,17 @@ fn one(
                 std::mem::discriminant(a) == std::mem::discriminant(b)
             };
             // A flow both blocks (above zero) and is sent (as zero).
-            if !same(&trip.command, &trip.blocks) && commands.iter().any(|c| same(c, &trip.command))
-            {
+            let undone = trip.blocks.iter().any(|b| same(b, &trip.command));
+            if !undone && commands.iter().any(|c| same(c, &trip.command)) {
                 return Err(key(
                     "commands",
                     format!("`{name}` is what `on_lost` sends; an interlock cannot also block it"),
                 ));
             }
-            if !commands.iter().any(|c| same(c, &trip.blocks)) {
-                commands.push(trip.blocks);
+            for blocked in trip.blocks {
+                if !commands.iter().any(|c| same(c, blocked)) {
+                    commands.push(*blocked);
+                }
             }
             Some(trip)
         }
@@ -367,10 +375,12 @@ fn switches_on(spec: &DeviceSpec, command: DeviceCommand) -> bool {
         DeviceSpec::TwoPosition { .. } => command == C::Actuate,
         DeviceSpec::Contactor { .. } => command == C::SwitchOn,
         DeviceSpec::RfMatch { .. } => command == C::MatchHold,
-        DeviceSpec::TurboPump { .. } => command == C::Start,
+        DeviceSpec::TurboPump { .. } | DeviceSpec::CryoPump { .. } => command == C::Start,
         DeviceSpec::RfGenerator { .. } => command == C::RfOn,
         // Each drives its own line on (D124).
         DeviceSpec::ThrottleValve { .. } => matches!(command, C::Open | C::Close),
+        DeviceSpec::GenevaIndexer { .. } => matches!(command, C::GoTo(_)),
+        DeviceSpec::RotationDrive { .. } => matches!(command, C::StartAt(_) | C::Park),
         DeviceSpec::TemperatureController { .. } => matches!(command, C::SetTemperature(_)),
         // A flow is sent as zero.
         DeviceSpec::Mfc { .. } | DeviceSpec::Gauge { .. } => false,
@@ -412,7 +422,7 @@ fn condition(
         )),
         (None, Some(name)) => {
             let given = raw.thresholds().into_iter().find(|(_, v)| v.is_some());
-            let given = given.map(|(k, _)| k);
+            let given = given.map(|(k, _)| k).or(raw.position.map(|_| "position"));
             if let Some(k) = raw.state.as_ref().map(|_| "state").or(given) {
                 return Err(key(k, "does not apply to a signal; use `on`".into()));
             }
@@ -485,6 +495,13 @@ fn condition(
                     });
                 }
             }
+            if let Some(position) = raw.position {
+                if raw.state.is_some() {
+                    return Err(key("state", STATE_AND_POSITION.into()));
+                }
+                let position = pocket_of(target, name, position).map_err(|p| key("position", p))?;
+                return Ok(Condition::Position { device, position });
+            }
             let state_name = raw
                 .state
                 .as_deref()
@@ -501,6 +518,21 @@ fn condition(
             Ok(Condition::State { device, state })
         }
     }
+}
+
+pub(crate) const STATE_AND_POSITION: &str =
+    "a condition has a `state` or a `position`; a `position` is at rest in that pocket";
+
+/// The pocket `position` of `device`, called `name`, or why it has none.
+pub(crate) fn pocket_of(device: &ResolvedDevice, name: &str, position: i64) -> Result<u8, String> {
+    let DeviceSpec::GenevaIndexer { config, .. } = &device.spec else {
+        return Err(format!("`{name}` is not an indexer and has no pockets"));
+    };
+    let count = config.codes.count();
+    u8::try_from(position)
+        .ok()
+        .filter(|p| (1..=count).contains(p))
+        .ok_or_else(|| format!("{position} is not a pocket of `{name}`; it has 1 to {count}"))
 }
 
 fn states_text(kind: DeviceKind) -> String {
@@ -557,6 +589,9 @@ fn made_reason(devices: &[ResolvedDevice], bus: &ResolvedBus, require: &[Conditi
                     (Some(a), None) => format!("{name} above {a} {unit}"),
                     (None, None) => name,
                 }
+            }
+            Condition::Position { device, position } => {
+                format!("{} at pocket {position}", devices[*device].full_name())
             }
             Condition::Signal { signal, on } => {
                 let level = if *on { "on" } else { "off" };

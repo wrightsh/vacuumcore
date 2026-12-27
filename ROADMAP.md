@@ -287,6 +287,18 @@ behavior trees; devices run state machines.
   change.
   Plan: [docs/goals/goal-20-simulated-plasma.md](docs/goals/goal-20-simulated-plasma.md)
 
+- **Goal 21 — Evaporator devices: cryo pump, Geneva indexer, dome drive.**
+  Current (D201 to D206).
+  Three kinds, their simulator models, and a simulated tool folder,
+  `tools/evaporator`, laid out like the user's SJ-26, with vacuum and
+  motion only. A cryo pump is a small kind (a compressor, a temperature,
+  cold or not), its temperature may be a diode's volts read through a curve
+  file, and its regeneration is behaviors. All off stops the compressor.
+  The e-beam supply, the deposition controller, the ion gauge, and the
+  substrate heater are a later goal, so it evaporates nothing yet. It can
+  be cut after any kind.
+  Plan: [docs/goals/goal-21-evaporator-devices.md](docs/goals/goal-21-evaporator-devices.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
@@ -295,18 +307,7 @@ Future goals have no number until one becomes current (D130).
 draft or a sketch, none has a number, and nothing in them is accepted
 but what its "To settle" table marks):
 
-- **Evaporator devices: cryo pump, crucible indexer, dome drive.**
-  Three kinds, their simulator models, and a first tool folder,
-  `tools/evaporator`, with vacuum and motion only. A cryo pump is a
-  small kind (a compressor, a temperature, cold or not) and its
-  regeneration is behaviors. To settle first: whether VacuumCore may
-  switch the compressor at all, since All off stops every output and a
-  warm pump costs hours (compare D178). The e-beam power supply and a
-  deposition controller are later goals. It can be cut after the cryo
-  pump.
-  Draft: [docs/goals/goal-NN-evaporator-devices.md](docs/goals/goal-NN-evaporator-devices.md)
-
-The three below follow in the order the user wants them. The window
+These three follow Goal 21 in the order the user wants them. The window
 and the trials each need only the simulated plant.
 
 - **The simulator window.** A second window of the application, only on
@@ -489,7 +490,7 @@ and the trials each need only the simulated plant.
 - **Simulated tools.** An evaporator, a PECVD tool, an RIE beyond the
   demo, and a track coater, each a tool folder (Goal 15) with the
   device kinds and the simulator model it needs (raised 2026-12-16).
-  The evaporator's first part is placed above: its vacuum and motion.
+  The evaporator's first part is Goal 21: its vacuum and motion.
   Still to come for it: an e-beam power supply and a deposition
   controller. Each new model is written in `vc-sim`'s three layers,
   with its faults.

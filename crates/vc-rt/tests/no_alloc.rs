@@ -64,15 +64,21 @@ fn a_cycle_does_not_allocate() {
 }
 
 /// Every simulator fault set and cleared in a running cycle (Goal 18), on
-/// the demo tool and on the bench heater with its
-/// instrument.
+/// the demo tool, on the bench heater with its instrument, and on a chamber
+/// with a cryo pump, and on an indexer.
 #[test]
 fn a_simulator_fault_does_not_allocate() {
     use vc_io::IoBackend;
     use vc_sim::{Fault, FaultValue, SimCommand, Target};
 
     let heater = include_str!("../../../tools/bench/heater/bus.toml");
-    for text in [vc_config::DEMO_BUS, heater] {
+    for text in [
+        vc_config::DEMO_BUS,
+        heater,
+        vc_config::CRYO_CHAMBER_BUS,
+        vc_config::GENEVA_BUS,
+        vc_config::BENCH_DRIVE_CONFIG,
+    ] {
         let bus = resolve("bus.toml", text, &Catalogue::builtin().unwrap()).unwrap();
         let mut sim = SimBackend::new(&bus, true);
         let instruments = (0..bus.instruments().count()).map(Target::Instrument);
@@ -334,6 +340,199 @@ fn a_cycle_with_a_turbo_pump_does_not_allocate() {
         });
     }
     assert_eq!(violation_count(), before, "the cyclic path allocated");
+}
+
+/// A rotation drive in the cycle: a start, new speeds, one it refuses,
+/// parking, a stall, Reset, and Stop.
+#[test]
+fn a_cycle_with_a_rotation_drive_does_not_allocate() {
+    use vc_api::{DeviceCommand as C, DeviceId, DeviceStatus};
+    use vc_config::{BENCH_DRIVE_CONFIG, BENCH_DRIVE_DEVICES, resolve_devices};
+    use vc_device::DriveState as S;
+    use vc_io::describe_with_devices;
+    use vc_sim::{Fault, FaultKind};
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bus.toml", BENCH_DRIVE_CONFIG, &catalogue).unwrap();
+    let text = common::with_bench_interlock(BENCH_DRIVE_DEVICES);
+    let text = text.replace(", on = true", ", on = false");
+    let devices = resolve_devices("devices.toml", &text, &bus).unwrap();
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let speed = bus.signal("ao.speed").unwrap();
+
+    let before = violation_count();
+    let mut seen = Vec::with_capacity(12_000);
+    for cycle in 0..12_000u32 {
+        let command = match cycle {
+            400 => Some(C::StartAt(60.0)),
+            1500 => Some(C::StartAt(20.0)),
+            2000 => Some(C::StartAt(0.0)),
+            3000 => Some(C::Park),
+            7000 => Some(C::StartAt(60.0)),
+            9500 => Some(C::Reset),
+            10_000 => Some(C::StartAt(30.0)),
+            11_000 => Some(C::Stop),
+            _ => None,
+        };
+        if cycle == 9000 {
+            let fault = Fault::on(speed, FaultKind::Stalled, None);
+            task.backend_mut().set_fault(fault).unwrap();
+        }
+        if cycle == 9500 {
+            task.backend_mut().clear_faults();
+        }
+        if let Some(command) = command {
+            let device = DeviceId(0);
+            client.send(Command::Device { device, command }).unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        });
+        if let DeviceStatus::RotationDrive(s) = client.latest().devices[0] {
+            seen.push(s.state);
+        }
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+    for state in [S::Running, S::Parked, S::Fault, S::Stopped] {
+        assert!(seen.contains(&state), "{state:?} was reached");
+    }
+}
+
+/// An indexer in the cycle: moves both ways, a pocket it does not have, a
+/// stop, a fault of the plant, and Reset, with a condition on a pocket.
+#[test]
+fn a_cycle_with_an_indexer_does_not_allocate() {
+    use vc_api::{DeviceCommand, DeviceId, DeviceStatus};
+    use vc_config::{GENEVA_BUS, GENEVA_DEVICES, resolve_devices};
+    use vc_io::describe_with_devices;
+    use vc_sim::{Fault, FaultKind};
+
+    let bus = resolve("bus.toml", GENEVA_BUS, &Catalogue::builtin().unwrap()).unwrap();
+    let text = format!(
+        "{GENEVA_DEVICES}\n[[device]]\nname = \"lift\"\ntype = \"two_position\"\n\
+         output = \"do.ch3\"\nactuated_travel_ms = 50\nrest_travel_ms = 50\non_fault = \"off\"\n\
+         [[device.interlock]]\nrequire = [{{ device = \"crucible\", position = 3 }}]\n\
+         on_lost = \"two_position.return\"\n"
+    );
+    let devices = resolve_devices("devices.toml", &text, &bus).unwrap();
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let motor = bus.signal("do.ch1").unwrap();
+
+    let before = violation_count();
+    let (mut moved, mut stopped, mut faulted) = (0u32, 0u32, 0u32);
+    for cycle in 0..3000u32 {
+        let command = match cycle % 1000 {
+            50 => Some(DeviceCommand::GoTo(3.0)),
+            400 => Some(DeviceCommand::GoTo(2.0)),
+            600 => Some(DeviceCommand::GoTo(7.0)),
+            610 => Some(DeviceCommand::GoTo(4.0)),
+            640 => Some(DeviceCommand::Stop),
+            700 => Some(DeviceCommand::GoTo(1.0)),
+            990 => Some(DeviceCommand::Reset),
+            _ => None,
+        };
+        if cycle % 1000 == 720 {
+            let fault = Fault::on(motor, FaultKind::MotorDead, None);
+            let _ = task.backend_mut().set_fault(fault);
+        }
+        if cycle % 1000 == 980 {
+            task.backend_mut().clear_faults();
+        }
+        if let Some(command) = command {
+            client
+                .send(Command::Device {
+                    device: DeviceId(0),
+                    command,
+                })
+                .unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        });
+        if let DeviceStatus::GenevaIndexer(s) = client.latest().devices[0] {
+            moved += u32::from(s.pocket == Some(3));
+            stopped += u32::from(s.state == vc_device::GenevaState::Unknown);
+            faulted += u32::from(s.fault.is_some());
+        }
+    }
+    assert!(
+        moved > 0 && stopped > 0 && faulted > 0,
+        "{moved} {stopped} {faulted}"
+    );
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+}
+
+/// A cryo pump in the cycle: cooling, cold through its sensor's curve, too
+/// warm, a volt off the curve, Reset, and Stop.
+#[test]
+fn a_cycle_with_a_cryo_pump_does_not_allocate() {
+    use vc_api::{DeviceCommand, DeviceId, DeviceStatus};
+    use vc_config::resolve_devices;
+    use vc_device::CryoFault;
+    use vc_io::describe_with_devices;
+
+    let catalogue = Catalogue::builtin().unwrap();
+    let bus = resolve("bench.toml", BENCH_CONFIG, &catalogue).unwrap();
+    let devices = resolve_devices(
+        "cryo.toml",
+        &common::with_bench_interlock(&common::cryo()),
+        &bus,
+    )
+    .unwrap();
+    let (mut client, mut core) = local::link(describe_with_devices(&bus, &devices), 64);
+    let mut task = CyclicTask::with_devices(SimBackend::new(&bus, true), &bus, &devices, 100.0);
+    let input = |name: &str| bus.signal(name).unwrap();
+    let (volts, contact, met) = (input("ai.ch1.value"), input("di.ch6"), input("di.ch8"));
+
+    let before = violation_count();
+    let mut seen = Vec::with_capacity(1000);
+    for cycle in 0..1000u32 {
+        // 290 K, 15 K, 30 K, and off the curve; the interlock is lost for a
+        // stretch that blocks a Start.
+        let raw = match cycle % 500 {
+            0..100 => 1325,
+            100..200 => 6026,
+            200..300 => 3631,
+            300..350 => 6026,
+            _ => 0,
+        };
+        let backend = task.backend_mut();
+        backend.force_input(volts, Some(raw));
+        backend.force_input(contact, Some(1));
+        backend.force_input(met, Some(i32::from(!(495..505).contains(&cycle))));
+        let command = match cycle % 500 {
+            0 | 10 => Some(DeviceCommand::Start),
+            280 | 400 => Some(DeviceCommand::Reset),
+            450 => Some(DeviceCommand::Stop),
+            _ => None,
+        };
+        if let Some(command) = command {
+            client
+                .send(Command::Device {
+                    device: DeviceId(0),
+                    command,
+                })
+                .unwrap();
+        }
+        assert_no_alloc(|| {
+            core.exchange(|requests, snapshot, mut outcomes| {
+                task.step(requests, CycleStats::default(), snapshot, &mut outcomes);
+            });
+        });
+        if let DeviceStatus::CryoPump(p) = client.latest().devices[0] {
+            seen.push(p.fault);
+        }
+    }
+    assert_eq!(violation_count(), before, "the cyclic path allocated");
+    for fault in [CryoFault::Warm, CryoFault::IoInvalid] {
+        assert!(seen.contains(&Some(fault)), "{fault:?} was reached");
+    }
 }
 
 /// An RF generator in the cycle: setpoints, RF on and off, a fault, Reset.

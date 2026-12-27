@@ -1,0 +1,25 @@
+# A cryo pump on the bench (Goal 21), for use with tools/bench/cryo/bus.toml,
+# which says which wire plays which part of it. The times are short, for
+# trying it by hand: a real pump takes hours to get cold.
+
+[[device]]
+name = "cryo"
+type = "cryo_pump"
+compressor = "do.ch4"
+temperature = "ai.ch1.value"
+curve = "DT-500DRC-E1"
+running_input = "di.ch6"
+cold_below_k = 20.0
+warm_above_k = 25.0
+cooldown_timeout_ms = 90000
+warm_ms = 3000
+on_fault = "hold"
+# input_filter_ms = 500
+
+# An interlock to try on the bench (Goal 6): uncomment it, and cryo.start
+# is refused until di.ch8 is on. Play di.ch8 from the Maintenance tab
+# with relay.ch4. The tests uncomment it to check it loads.
+# [[device.interlock]]
+# commands = ["cryo.start"]
+# require = [{ signal = "di.ch8", on = true }]
+# reason = "di.ch8 must be on"

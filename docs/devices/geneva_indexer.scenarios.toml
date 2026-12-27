@@ -1,0 +1,276 @@
+# What a Geneva indexer does, as named scenarios (Goal 16, D168). Each is run
+# through the real state machine of crates/vc-device/src/geneva.rs every
+# 10 ms, and its timeline is written into docs/devices/geneva_indexer.md.
+# Times are bus time from 0, and shorter than a real drive's. The pocket
+# sensors are given as the number they read, which here is the pocket's own;
+# 0 is what they read between two pockets. A crucible at rest in a pocket has
+# its index on, so nearly every scenario begins with it in pocket 1.
+
+[device]
+position_inputs = 3
+codes = [1, 2, 3, 4, 5, 6]
+step_timeout_ms = 2000
+leave_ms = 500
+
+[[scenario]]
+name = "one_pocket"
+title = "The next pocket: the motor goes off in the cycle the index comes on, and it is at the pocket once the inputs have stayed so"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 2 },
+  { at_ms = 200, input = { index_input = false } },
+  { at_ms = 500, input = { position_inputs = 0 } },
+  { at_ms = 900, input = { position_inputs = 2 } },
+  { at_ms = 1100, input = { index_input = true } },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "past_a_pocket"
+title = "Two pockets on: at the index of the one between, the code is as counted and the motor runs on"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 3 },
+  { at_ms = 200, input = { index_input = false } },
+  { at_ms = 900, input = { position_inputs = 2 } },
+  { at_ms = 1100, input = { index_input = true } },
+  { at_ms = 1200, input = { index_input = false } },
+  { at_ms = 1900, input = { position_inputs = 3 } },
+  { at_ms = 2100, input = { index_input = true } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "shorter_way"
+title = "With `reverse` and `shortest`, from pocket 1 to 6 it turns back: the direction changes only while the motor has been off for `reverse_wait_ms`, before and after"
+device = { reverse = true, reverse_wait_ms = 300, shortest = true }
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 1000, command = "geneva.go", value = 6 },
+  { at_ms = 1400, input = { index_input = false } },
+  { at_ms = 2100, input = { position_inputs = 6 } },
+  { at_ms = 2300, input = { index_input = true } },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "already_there"
+title = "Go to the pocket it is at: nothing moves"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 500, command = "geneva.go", value = 1 },
+  { until_ms = 1000 },
+]
+
+[[scenario]]
+name = "counts_down"
+title = "With `forward_counts = \"down\"` the pocket after 1 is 6"
+device = { forward_counts = "down" }
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 6 },
+  { at_ms = 200, input = { index_input = false } },
+  { at_ms = 900, input = { position_inputs = 6 } },
+  { at_ms = 1100, input = { index_input = true } },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "stopped_between_pockets"
+title = "Stop in a move leaves it between two pockets, and it does not know which; Go runs forward to the next index, reads where it is, and goes on from there"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 2 },
+  { at_ms = 200, input = { index_input = false } },
+  { at_ms = 500, input = { position_inputs = 0 } },
+  { at_ms = 600, command = "geneva.stop" },
+  { at_ms = 1000, command = "geneva.go", value = 3 },
+  { at_ms = 1300, input = { position_inputs = 2 } },
+  { at_ms = 1500, input = { index_input = true } },
+  { at_ms = 1600, input = { index_input = false } },
+  { at_ms = 2300, input = { position_inputs = 3 } },
+  { at_ms = 2500, input = { index_input = true } },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "never_leaves"
+title = "The motor does not turn: the index stays on for `leave_ms`, and it is a fault; Reset shows it where it still is"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 2 },
+  { at_ms = 1000, command = "geneva.reset" },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "never_arrives"
+title = "The next index does not come on within `step_timeout_ms`: the motor goes off"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 2 },
+  { at_ms = 200, input = { index_input = false } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "wrong_direction"
+title = "It turns the other way than it is told, or `forward_counts` is wrong: the first index has another pocket's code"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 3 },
+  { at_ms = 200, input = { index_input = false } },
+  { at_ms = 900, input = { position_inputs = 6 } },
+  { at_ms = 1100, input = { index_input = true } },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "missed_index"
+title = "An index that is too short to be seen: the count is one behind, and the next index has another pocket's code"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 3 },
+  { at_ms = 200, input = { index_input = false } },
+  { at_ms = 900, input = { position_inputs = 2 } },
+  { at_ms = 1700, input = { position_inputs = 3 } },
+  { at_ms = 1900, input = { index_input = true } },
+  { until_ms = 2300 },
+]
+
+[[scenario]]
+name = "late_code"
+title = "The pocket sensors change 20 ms after the index comes on: the code is read in the first cycle of the index, and is no pocket's"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 2 },
+  { at_ms = 200, input = { index_input = false } },
+  { at_ms = 500, input = { position_inputs = 0 } },
+  { at_ms = 1100, input = { index_input = true } },
+  { at_ms = 1120, input = { position_inputs = 2 } },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "no_pocket_at_rest"
+title = "At the start the index is on with a code that is no pocket's: a fault, and Reset with it still so faults again"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 7 } },
+  { at_ms = 500, command = "geneva.reset" },
+  { until_ms = 1000 },
+]
+
+[[scenario]]
+name = "motor_runs_on"
+title = "The motor does not stop, as with a welded relay: it counts as at the pocket until the index goes off, and then it is a fault"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 2 },
+  { at_ms = 200, input = { index_input = false } },
+  { at_ms = 900, input = { position_inputs = 2 } },
+  { at_ms = 1100, input = { index_input = true } },
+  { at_ms = 1300, input = { index_input = false } },
+  { until_ms = 1700 },
+]
+
+[[scenario]]
+name = "moved_at_rest"
+title = "At rest for longer than `step_timeout_ms`, the index drops out for less than the filter, which is nothing, and then goes off: the pocket is lost"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 3000, input = { index_input = false } },
+  { at_ms = 3040, input = { index_input = true } },
+  { at_ms = 4000, input = { index_input = false } },
+  { until_ms = 4500 },
+]
+
+[[scenario]]
+name = "contact_bounces"
+title = "The index drops out for 30 ms while the motor runs past it: it is one pocket, not two"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 3 },
+  { at_ms = 200, input = { index_input = false } },
+  { at_ms = 900, input = { position_inputs = 2 } },
+  { at_ms = 1100, input = { index_input = true } },
+  { at_ms = 1130, input = { index_input = false } },
+  { at_ms = 1160, input = { index_input = true } },
+  { at_ms = 1300, input = { index_input = false } },
+  { at_ms = 1900, input = { position_inputs = 3 } },
+  { at_ms = 2100, input = { index_input = true } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "invalid_input"
+title = "An invalid input at rest is not a fault, but the pocket is not known meanwhile; in a move it is a fault at once"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 500, input = { valid = false } },
+  { at_ms = 1000, input = { valid = true } },
+  { at_ms = 1500, command = "geneva.go", value = 2 },
+  { at_ms = 1600, input = { index_input = false } },
+  { at_ms = 2000, input = { valid = false } },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "started_with_an_invalid_input"
+title = "Go while an input is invalid faults in the same cycle, and the motor is never switched on"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 500, input = { valid = false } },
+  { at_ms = 1000, command = "geneva.go", value = 2 },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "bus_lost"
+title = "The bus is lost in a move and comes back: the motor stays off, and after Reset it is between two pockets"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 2 },
+  { at_ms = 200, input = { index_input = false, position_inputs = 0 } },
+  { at_ms = 500, input = { bus_lost = true } },
+  { at_ms = 1000, input = { bus_lost = false } },
+  { at_ms = 1500, command = "geneva.reset" },
+  { until_ms = 2000 },
+]
+
+[[scenario]]
+name = "bus_lost_at_rest"
+title = "The bus is lost at rest and comes back: no fault, and the pocket is known again after the filter"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 500, input = { bus_lost = true } },
+  { at_ms = 1000, input = { bus_lost = false } },
+  { until_ms = 1500 },
+]
+
+[[scenario]]
+name = "all_off"
+title = "All off in a move switches the motor and the direction off at once, and leaves it between two pockets"
+device = { reverse = true, reverse_wait_ms = 300, shortest = true }
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 1000, command = "geneva.go", value = 6 },
+  { at_ms = 1400, input = { index_input = false } },
+  { at_ms = 1600, input = { position_inputs = 0 } },
+  { at_ms = 1800, command = "all_off" },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "refused"
+title = "What is refused changes nothing: a pocket it does not have, a second Go in a move, Reset with no fault, and Stop in one"
+steps = [
+  { at_ms = 0, input = { index_input = true, position_inputs = 1 } },
+  { at_ms = 100, command = "geneva.go", value = 7 },
+  { at_ms = 200, command = "geneva.go", value = 2.5 },
+  { at_ms = 300, command = "geneva.reset" },
+  { at_ms = 400, command = "geneva.stop" },
+  { at_ms = 500, command = "geneva.go", value = 2 },
+  { at_ms = 600, command = "geneva.go", value = 5 },
+  { at_ms = 1500, command = "geneva.stop" },
+  { until_ms = 2000 },
+]

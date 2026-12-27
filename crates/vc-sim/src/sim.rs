@@ -1,4 +1,4 @@
-use vc_config::{Direction, ResolvedBus, Scale};
+use vc_config::{Curve, Direction, GenevaCount, PocketCodes, ResolvedBus, Scale};
 use vc_io::{BusState, BusTime, IoBackend, SlaveState};
 
 use crate::fault::{FAULTS, Fault, FaultError, FaultKind, FaultRow, Model, Target};
@@ -520,7 +520,7 @@ const ZERO_C_IN_K: f64 = 273.15;
 /// the gas loads and the pumps. Each cycle is one backward-Euler step of
 ///
 /// ```text
-/// Vc·dPc/dt = leak + gas + vent·(atm − Pc) − rough·(Pc − Pf) − turbo·Pc
+/// Vc·dPc/dt = leak + gas + vent·(atm − Pc) − rough·(Pc − Pf) − (turbo + cryo)·Pc
 /// Vf·dPf/dt = rough·(Pc − Pf) + turbo·Pc − pump·(Pf − base)
 /// ```
 ///
@@ -528,7 +528,8 @@ const ZERO_C_IN_K: f64 = 273.15;
 /// seats (whatever their outputs say, D187),
 /// and `turbo` is its speed times its spin, held so `turbo·Pc` is at most
 /// its throughput, and 0 with the foreline at its limit. A chamber with no
-/// turbo, such as a load lock, has `turbo` 0 always.
+/// turbo, such as a load lock, has `turbo` 0 always. `cryo` is a cryo pump's
+/// speed, 0 while it is not cold; what it takes is gone, not in the foreline.
 /// The step is stable at any speed and costs a two-by-two solve.
 #[derive(Clone, Debug)]
 struct Chamber {
@@ -549,10 +550,68 @@ struct Chamber {
     pump_off: bool,
     turbo: Option<Turbo>,
     throttle: Option<Throttle>,
+    cryo: Option<Cryo>,
     gas: Box<[GasLine]>,
     dt: f64,
     pressure: f64,
     fore_pressure: f64,
+}
+
+/// A chamber's cryo pump, as [`vc_config::SimCryo`], in K.
+#[derive(Clone, Debug)]
+struct Cryo {
+    compressor: usize,
+    running_input: Option<usize>,
+    temperature: usize,
+    /// The input's scale: to volts with a curve, and to K without.
+    scale: Option<Scale>,
+    curve: Option<Curve>,
+    /// Index into `SimBackend::actuators`.
+    valve: usize,
+    speed: f64,
+    cold: f64,
+    warm: f64,
+    /// K a cycle.
+    cools: f64,
+    warms: f64,
+    pumps_below: f64,
+    compressor_off: bool,
+    /// The share of its speed it has: 1, but for a fault.
+    share: Rule,
+    /// How much warmer it settles: 0, but for a fault.
+    heat_load: Rule,
+    /// Its compressor runs.
+    running: bool,
+    at: f64,
+}
+
+impl Cryo {
+    /// One cycle at an even rate towards where it settles.
+    fn step(&mut self) {
+        let target = if self.running {
+            (self.cold + self.heat_load.get()).min(self.warm)
+        } else {
+            self.warm
+        };
+        self.at += (target - self.at).clamp(-self.cools, self.warms);
+    }
+
+    /// Its speed at its own mouth, in l/s.
+    fn pumping(&self) -> f64 {
+        if self.at <= self.pumps_below {
+            self.speed * self.share.get()
+        } else {
+            0.0
+        }
+    }
+
+    /// Its temperature as the raw value of its input.
+    fn raw(&self) -> i32 {
+        let kelvin = self.at as f32;
+        let value = self.curve.as_ref().map_or(kelvin, |c| c.volts(kelvin));
+        let scale = self.scale.as_ref();
+        scale.map_or(value.round() as i32, |s| s.to_raw(value))
+    }
 }
 
 /// A throttle valve on a chamber's turbo, as [`vc_config::SimThrottle`].
@@ -724,6 +783,8 @@ pub struct SimBackend {
     on_bus: Box<[i32]>,
     actuators: Box<[Actuator]>,
     pumps: Box<[Pump]>,
+    genevas: Box<[Geneva]>,
+    drives: Box<[Drive]>,
     rf: Box<[Rf]>,
     matches: Box<[Match]>,
     plasmas: Box<[Plasma]>,
@@ -745,6 +806,143 @@ pub struct SimBackend {
     timed: Vec<TimedFault>,
     /// Its end of a [`crate::link`], if it was made by one.
     end: Option<SimEnd>,
+}
+
+/// A Geneva indexer, as [`vc_config::SimGeneva`].
+#[derive(Clone, Debug)]
+struct Geneva {
+    run: usize,
+    reverse: Option<usize>,
+    codes: PocketCodes,
+    /// Forward counts down.
+    down: bool,
+    /// Turns of the input a cycle.
+    a_cycle: f64,
+    /// Half of the share of a turn for which the index is on.
+    index: f64,
+    /// Where the input is, in turns from pocket 1, up to the number of
+    /// pockets: whole at rest in a pocket.
+    at: f64,
+    turning: bool,
+    /// The index, then the pocket sensors, lowest bit first.
+    sensors: Box<[TurnSensor]>,
+    motor_dead: bool,
+    runs_on: bool,
+    no_reverse: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TurnSensor {
+    input: usize,
+    dead: bool,
+    /// What it reads, whatever is there.
+    frozen: Option<i32>,
+}
+
+impl Geneva {
+    fn step(&mut self, on_bus: &[i32]) {
+        let told = on_bus[self.run] != 0;
+        self.turning = (told || (self.runs_on && self.turning)) && !self.motor_dead;
+        if !self.turning {
+            return;
+        }
+        let backward = self.reverse.is_some_and(|r| on_bus[r] != 0) && !self.no_reverse;
+        let up = backward == self.down;
+        let to = if up { self.a_cycle } else { -self.a_cycle };
+        self.at = (self.at + to).rem_euclid(f64::from(self.codes.count()));
+    }
+
+    /// The pocket it is in or nearest to, and how far from it, in turns.
+    fn pocket(&self) -> (u8, f64) {
+        let nearest = self.at.round();
+        let count = f64::from(self.codes.count());
+        // At most the most pockets, so it fits.
+        let pocket = (nearest.rem_euclid(count)) as u8 + 1;
+        (pocket, (self.at - nearest).abs())
+    }
+
+    fn write(&self, inputs: &mut [i32]) {
+        let (pocket, off) = self.pocket();
+        // Nothing between two pockets, where the output turns.
+        let code = if off <= 0.25 {
+            self.codes.code(pocket).unwrap_or(0)
+        } else {
+            0
+        };
+        for (n, s) in self.sensors.iter().enumerate() {
+            let there = match n.checked_sub(1) {
+                None => off <= self.index,
+                Some(bit) => code >> bit & 1 != 0,
+            };
+            s.write(inputs, there);
+        }
+    }
+}
+
+impl TurnSensor {
+    fn new(input: usize) -> Self {
+        TurnSensor {
+            input,
+            dead: false,
+            frozen: None,
+        }
+    }
+
+    fn write(&self, inputs: &mut [i32], there: bool) {
+        inputs[self.input] = match self.frozen {
+            _ if self.dead => 0,
+            Some(kept) => kept,
+            None => i32::from(there),
+        };
+    }
+}
+
+/// A rotation drive and what it turns, as [`vc_config::SimDrive`].
+#[derive(Clone, Debug)]
+struct Drive {
+    speed: usize,
+    /// The output's scale, to its unit.
+    scale: Option<Scale>,
+    runs_above: f64,
+    /// Turns a minute at the top of the scale, and that top.
+    full: (f64, f64),
+    /// How much its speed changes in a cycle, in turns a minute.
+    up: f64,
+    down: f64,
+    /// Turns in a cycle for one turn a minute.
+    a_cycle: f64,
+    /// The share of a turn for which the sensor is on.
+    pulse: f64,
+    sensor: TurnSensor,
+    rpm: f64,
+    /// The last speed it was told that was not zero, in turns a minute.
+    had: f64,
+    /// Turns, from where the sensor comes on.
+    at: f64,
+    stalled: bool,
+    runs_on: bool,
+}
+
+impl Drive {
+    fn step(&mut self, on_bus: &[i32]) {
+        let raw = on_bus[self.speed];
+        let asked = f64::from(self.scale.as_ref().map_or(0.0, |s| s.to_eng(raw)));
+        let mut target = if asked < self.runs_above {
+            0.0
+        } else {
+            asked / self.full.1 * self.full.0
+        };
+        if target > 0.0 {
+            self.had = target;
+        } else if self.runs_on && self.rpm > 0.0 {
+            target = self.had;
+        }
+        if self.stalled {
+            target = 0.0;
+        }
+        self.rpm += (target - self.rpm).clamp(-self.down, self.up);
+        self.at = (self.at + self.rpm * self.a_cycle).rem_euclid(1.0);
+    }
 }
 
 impl SimBackend {
@@ -858,6 +1056,30 @@ impl SimBackend {
                         max_throughput: f64::from(t.max_throughput),
                     }),
                     throttle,
+                    cryo: c.cryo.as_ref().map(|p| {
+                        let span = f64::from(p.warm_k) - f64::from(p.cold_k);
+                        Cryo {
+                            compressor: p.compressor,
+                            running_input: p.running_input,
+                            temperature: p.temperature,
+                            // The bus file's own: it says what the pump's
+                            // monitor gives, volts or K.
+                            scale: bus.signals[p.temperature].scale.clone(),
+                            curve: p.curve.clone(),
+                            valve: valve(p.valve),
+                            speed: f64::from(p.speed),
+                            cold: f64::from(p.cold_k),
+                            warm: f64::from(p.warm_k),
+                            cools: span * dt / f64::from(p.cooldown_s),
+                            warms: span * dt / f64::from(p.warmup_s),
+                            pumps_below: f64::from(p.pumps_below_k),
+                            compressor_off: false,
+                            share: Rule::new(1.0),
+                            heat_load: Rule::new(0.0),
+                            running: false,
+                            at: f64::from(p.warm_k),
+                        }
+                    }),
                     gas: c
                         .gas
                         .iter()
@@ -946,6 +1168,11 @@ impl SimBackend {
         let sensors = chambers
             .iter()
             .flat_map(Chamber::gauges)
+            .chain(
+                chambers
+                    .iter()
+                    .filter_map(|c| c.cryo.as_ref().map(|p| p.temperature)),
+            )
             .chain(links.iter().map(|l| l.to))
             .chain(
                 matches
@@ -1028,6 +1255,59 @@ impl SimBackend {
                         alpha: cycle / (cycle + g.lag_ms as f32),
                         value: 0.0,
                     }
+                })
+                .collect(),
+            drives: bus
+                .sim_drives
+                .iter()
+                .filter(|_| loopback)
+                .map(|d| {
+                    let dt = f64::from(bus.cycle_ms);
+                    let rpm = f64::from(d.full_speed_rpm);
+                    // The bus file's own: it says what the output means to
+                    // the drive.
+                    let scale = bus.signals[d.speed].scale.clone();
+                    let top = scale.as_ref().map_or(1.0, |s| s.eng_range().1);
+                    Drive {
+                        speed: d.speed,
+                        scale,
+                        runs_above: f64::from(d.runs_above),
+                        full: (rpm, f64::from(top)),
+                        up: rpm * dt / f64::from(d.start_ms),
+                        down: rpm * dt / f64::from(d.stop_ms),
+                        a_cycle: dt / 60_000.0,
+                        pulse: f64::from(d.pulse_deg) / 360.0,
+                        sensor: TurnSensor::new(d.turn_input),
+                        rpm: 0.0,
+                        had: 0.0,
+                        // Half a turn from its sensor.
+                        at: 0.5,
+                        stalled: false,
+                        runs_on: false,
+                    }
+                })
+                .collect(),
+            genevas: bus
+                .sim_genevas
+                .iter()
+                .filter(|_| loopback)
+                .map(|g| Geneva {
+                    run: g.run,
+                    reverse: g.reverse,
+                    codes: g.codes,
+                    down: g.forward == GenevaCount::Down,
+                    a_cycle: f64::from(bus.cycle_ms) / f64::from(g.turn_ms),
+                    index: f64::from(g.index_deg) / 720.0,
+                    at: f64::from(g.start) - 1.0,
+                    turning: false,
+                    sensors: [g.index_input]
+                        .iter()
+                        .chain(&g.position_inputs)
+                        .map(|input| TurnSensor::new(*input))
+                        .collect(),
+                    motor_dead: false,
+                    runs_on: false,
+                    no_reverse: false,
                 })
                 .collect(),
             matches,
@@ -1115,6 +1395,17 @@ impl SimBackend {
             Model::TimedActuator => actuator(|a| a.switches.is_some()),
             Model::Valve => actuator(|a| a.valve),
             Model::Pump => self.pumps.iter().any(|p| p.output == s),
+            Model::Cryo => chambers.any(|c| c.cryo.as_ref().is_some_and(|p| p.compressor == s)),
+            Model::CryoSensor => {
+                chambers.any(|c| c.cryo.as_ref().is_some_and(|p| p.temperature == s))
+            }
+            Model::Drive => self.drives.iter().any(|d| d.speed == s),
+            Model::DriveSensor => self.drives.iter().any(|d| d.sensor.input == s),
+            Model::Geneva => self.genevas.iter().any(|g| g.run == s),
+            Model::GenevaSensor => {
+                let mut all = self.genevas.iter().flat_map(|g| g.sensors.iter());
+                all.any(|x| x.input == s)
+            }
             Model::Throttle => chambers.any(|c| c.throttle_at(s).is_some()),
             Model::Mfc => lines.any(|g| g.flow == s && g.mfc.is_some()),
             Model::GasLine => lines.any(|g| g.flow == s),
@@ -1304,6 +1595,31 @@ impl SimBackend {
             FaultKind::Stalled => {
                 let pumps = self.pumps.iter_mut().filter(|p| p.output == s);
                 pumps.for_each(|p| p.stalled = on);
+                let drives = self.drives.iter_mut().filter(|d| d.speed == s);
+                drives.for_each(|d| d.stalled = on);
+            }
+            FaultKind::CompressorOff | FaultKind::Saturated | FaultKind::HeatLoad => {
+                let pumps = self.chambers.iter_mut().filter_map(|c| c.cryo.as_mut());
+                for p in pumps.filter(|p| p.compressor == s) {
+                    match kind {
+                        FaultKind::CompressorOff => p.compressor_off = on,
+                        FaultKind::Saturated => p.share.fault = to,
+                        _ => p.heat_load.fault = to,
+                    }
+                }
+            }
+            FaultKind::MotorDead | FaultKind::RunsOn | FaultKind::NoReverse => {
+                if kind == FaultKind::RunsOn {
+                    let drives = self.drives.iter_mut().filter(|d| d.speed == s);
+                    drives.for_each(|d| d.runs_on = on);
+                }
+                for g in self.genevas.iter_mut().filter(|g| g.run == s) {
+                    match kind {
+                        FaultKind::MotorDead => g.motor_dead = on,
+                        FaultKind::RunsOn => g.runs_on = on,
+                        _ => g.no_reverse = on,
+                    }
+                }
             }
             FaultKind::WideOpen => {
                 let top = self.range[s].1;
@@ -1363,6 +1679,16 @@ impl SimBackend {
                 }
             }
             FaultKind::Dead | FaultKind::Frozen | FaultKind::OffsetV => {
+                let pockets = self.genevas.iter_mut().flat_map(|g| g.sensors.iter_mut());
+                let mut turns = pockets.chain(self.drives.iter_mut().map(|d| &mut d.sensor));
+                if let Some(x) = turns.find(|x| x.input == s) {
+                    if kind == FaultKind::Dead {
+                        x.dead = on;
+                    } else {
+                        x.frozen = to.map(|_| self.inputs[s]);
+                    }
+                    return;
+                }
                 let Some(sensor) = sensor else { return };
                 match kind {
                     FaultKind::Dead => sensor.dead = on,
@@ -1443,6 +1769,12 @@ impl SimBackend {
                 p.speed_us.saturating_sub(p.down_us)
             };
         }
+        for g in &mut self.genevas {
+            g.step(&self.on_bus);
+        }
+        for d in &mut self.drives {
+            d.step(&self.on_bus);
+        }
         // An RF generator's forward power follows the setpoint while RF is
         // on.
         for g in &mut self.rf {
@@ -1469,6 +1801,9 @@ impl SimBackend {
             // The throttle moves on last cycle's pressure.
             if let Some(t) = &mut c.throttle {
                 t.step(&self.on_bus, c.pressure, c.dt);
+            }
+            if let Some(p) = &mut c.cryo {
+                p.running = self.on_bus[p.compressor] != 0 && !p.compressor_off;
             }
             for line in &mut c.gas {
                 line.measured = match line.mfc {
@@ -1508,6 +1843,13 @@ impl SimBackend {
                 }
                 _ => 0.0,
             };
+            let cryo = match &mut c.cryo {
+                Some(p) => {
+                    p.step();
+                    p.pumping() * open(p.valve)
+                }
+                None => 0.0,
+            };
             // sccm, taken at 0 °C, enter at the chamber's temperature.
             let mut sccm = 0.0;
             for line in &mut c.gas {
@@ -1518,7 +1860,7 @@ impl SimBackend {
             }
             let gas = sccm * TORR_L_PER_S_PER_SCCM * c.warmth;
             let (kc, kf) = (c.dt / c.volume, c.dt / c.fore_volume);
-            let a11 = 1.0 + kc * (vent + rough + turbo);
+            let a11 = 1.0 + kc * (vent + rough + turbo + cryo);
             let a12 = -kc * rough;
             let a21 = -kf * (rough + turbo);
             let a22 = 1.0 + kf * (rough + pump_speed);
@@ -1565,6 +1907,12 @@ impl SimBackend {
                 self.inputs[input] = i32::from(self.on_bus[p.output] != 0 && !full);
             }
         }
+        for g in &self.genevas {
+            g.write(&mut self.inputs);
+        }
+        for d in &self.drives {
+            d.sensor.write(&mut self.inputs, d.at < d.pulse);
+        }
         for g in &self.rf {
             let reflected = g.value * g.share();
             let (forward_raw, reflected_raw) = match &g.scales {
@@ -1597,6 +1945,12 @@ impl SimBackend {
             }
             if let Some(t) = &c.throttle {
                 t.write(&mut self.inputs, range, c.pressure);
+            }
+            if let Some(p) = &c.cryo {
+                self.inputs[p.temperature] = clamp(p.temperature, p.raw());
+                if let Some(input) = p.running_input {
+                    self.inputs[input] = i32::from(p.running);
+                }
             }
         }
         for link in &self.links {
@@ -2207,6 +2561,168 @@ mod tests {
         let argon = [(GATE, 0), ("ao.ar_setpoint", 16384)];
         let tenth = rise(&mut rig, &argon, 2.0, 3.0);
         assert!((tenth / rise_of(10.0) - 1.0).abs() < 0.02, "{tenth}");
+    }
+
+    // The cryo chamber's outputs.
+    const VENT_C: &str = "do.ch1";
+    const ROUGH_C: &str = "do.ch2";
+    const HI_VAC: &str = "do.ch3";
+    const COMPRESSOR: &str = "do.ch4";
+    const SENSOR: &str = "ai.ch2.value";
+
+    fn cryo_chamber() -> Rig {
+        let text = vc_config::CRYO_CHAMBER_BUS;
+        let bus = resolve("bus.toml", text, &Catalogue::builtin().unwrap()).unwrap();
+        Rig::new(bus, true)
+    }
+
+    /// The temperature its input reads, through the curve.
+    fn kelvin(rig: &Rig) -> Option<f32> {
+        let volts = rig.get(SENSOR) as f32 / 32767.0 * 10.0;
+        let curve = rig.bus.curves.iter().find(|c| c.name == "DT-500DRC-E1");
+        curve.unwrap().kelvin(volts)
+    }
+
+    fn truly(rig: &Rig) -> f64 {
+        truth(rig, PartKind::CryoPump, COMPRESSOR, "temperature")
+    }
+
+    /// The chamber's true pressure: its base is below what the gauge reads.
+    fn torr_c(rig: &Rig) -> f64 {
+        truth(rig, PartKind::Chamber, "ai.ch1.value", "pressure")
+    }
+
+    /// Roughed, its pump cold, and its high-vacuum valve open.
+    fn cold_chamber() -> Rig {
+        let mut rig = cryo_chamber();
+        run(&mut rig, &[(COMPRESSOR, 1), (ROUGH_C, 1)], 61.0);
+        run(&mut rig, &[(ROUGH_C, 0), (HI_VAC, 1)], 20.0);
+        rig
+    }
+
+    #[test]
+    fn a_cryo_pump_cools_and_warms_with_its_compressor() {
+        let mut rig = cryo_chamber();
+        run(&mut rig, &[], 1.0);
+        assert!((kelvin(&rig).unwrap() - 290.0).abs() < 1.0);
+        assert_eq!(rig.get("di.ch1"), 0);
+        run(&mut rig, &[(COMPRESSOR, 1)], 30.0);
+        assert_eq!(rig.get("di.ch1"), 1);
+        assert!((truly(&rig) - 152.5).abs() < 0.2, "{}", truly(&rig));
+        run(&mut rig, &[], 31.0);
+        assert_eq!(truly(&rig), 15.0);
+        // 1.839 V, as the acceptance criterion has it.
+        let volts = f64::from(rig.get(SENSOR)) / 3276.7;
+        assert!((volts - 1.839).abs() < 0.001, "{volts} V");
+        assert!((kelvin(&rig).unwrap() - 15.0).abs() < 0.02);
+        run(&mut rig, &[(COMPRESSOR, 0)], 60.0);
+        assert!((truly(&rig) - 152.5).abs() < 0.2, "{}", truly(&rig));
+        run(&mut rig, &[], 61.0);
+        assert_eq!(truly(&rig), 290.0);
+    }
+
+    #[test]
+    fn a_cryo_pump_pumps_only_cold_and_through_its_open_valve() {
+        // Cold with its valve shut: the chamber is as roughed.
+        let mut rig = cryo_chamber();
+        run(&mut rig, &[(COMPRESSOR, 1), (ROUGH_C, 1)], 61.0);
+        let roughed = torr_c(&rig);
+        assert!(roughed > 1e-3, "{roughed}");
+        run(&mut rig, &[(HI_VAC, 1), (ROUGH_C, 0)], 20.0);
+        // Its base is the leak over its speed.
+        let base = torr_c(&rig);
+        assert!((base / (1e-4 / 1500.0) - 1.0).abs() < 0.02, "{base}");
+        // Shut again, the leak shows.
+        run(&mut rig, &[(HI_VAC, 0)], 20.0);
+        assert!(torr_c(&rig) > 100.0 * base);
+
+        // Warm, an open valve does nothing.
+        let mut rig = cryo_chamber();
+        run(&mut rig, &[(ROUGH_C, 1)], 61.0);
+        run(&mut rig, &[(HI_VAC, 1), (ROUGH_C, 0)], 20.0);
+        assert!(torr_c(&rig) > 0.99 * roughed);
+        // Nor does it pump into the foreline.
+        let mut rig = cold_chamber();
+        let before = truth(&rig, PartKind::Chamber, "ai.ch1.value", "foreline");
+        run(&mut rig, &[(VENT_C, 1)], 5.0);
+        let after = truth(&rig, PartKind::Chamber, "ai.ch1.value", "foreline");
+        assert!((after - before).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_dead_compressor_warms_the_pump_and_the_chamber_with_it() {
+        let mut rig = cold_chamber();
+        let base = torr_c(&rig);
+        rig.fault(COMPRESSOR, FaultKind::CompressorOff, None);
+        run(&mut rig, &[], 1.0);
+        assert_eq!(rig.get("di.ch1"), 0, "its contact says so");
+        assert!(truly(&rig) > 17.0 && kelvin(&rig).unwrap() > 17.0);
+        // Above 20 K after 2.2 s.
+        run(&mut rig, &[], 20.0);
+        assert!(torr_c(&rig) > 100.0 * base);
+        rig.clear(COMPRESSOR, FaultKind::CompressorOff);
+        run(&mut rig, &[], 20.0);
+        assert_eq!(truly(&rig), 15.0);
+        assert!((torr_c(&rig) / base - 1.0).abs() < 0.02);
+    }
+
+    #[test]
+    fn a_heat_load_settles_a_cryo_pump_warmer() {
+        let mut rig = cold_chamber();
+        rig.fault(COMPRESSOR, FaultKind::HeatLoad, Some(3.0));
+        run(&mut rig, &[], 5.0);
+        assert_eq!(truly(&rig), 18.0);
+        let base = torr_c(&rig);
+        rig.fault(COMPRESSOR, FaultKind::HeatLoad, Some(10.0));
+        run(&mut rig, &[], 20.0);
+        assert_eq!(truly(&rig), 25.0);
+        assert!(torr_c(&rig) > 100.0 * base, "it does not pump");
+        // Never warmer than with no compressor.
+        rig.fault(COMPRESSOR, FaultKind::HeatLoad, Some(400.0));
+        run(&mut rig, &[], 125.0);
+        assert_eq!(truly(&rig), 290.0);
+        rig.clear(COMPRESSOR, FaultKind::HeatLoad);
+        run(&mut rig, &[], 61.0);
+        assert_eq!(truly(&rig), 15.0);
+    }
+
+    #[test]
+    fn a_saturated_cryo_pump_is_cold_and_pumps_less() {
+        let mut rig = cold_chamber();
+        let base = torr_c(&rig);
+        rig.fault(COMPRESSOR, FaultKind::Saturated, Some(0.1));
+        run(&mut rig, &[], 20.0);
+        assert_eq!(truly(&rig), 15.0);
+        assert!((kelvin(&rig).unwrap() - 15.0).abs() < 0.02);
+        assert!((torr_c(&rig) / base - 10.0).abs() < 0.3);
+        rig.clear(COMPRESSOR, FaultKind::Saturated);
+        run(&mut rig, &[], 20.0);
+        assert!((torr_c(&rig) / base - 1.0).abs() < 0.02);
+        let over = Fault::on(rig.id(COMPRESSOR), FaultKind::Saturated, Some(1.5));
+        let refused = rig.sim.set_fault(over).unwrap_err().to_string();
+        assert_eq!(refused, "`saturated` must be 0 to 1");
+    }
+
+    #[test]
+    fn a_cryo_sensors_faults_leave_the_pump_as_it_is() {
+        let mut rig = cold_chamber();
+        let base = torr_c(&rig);
+        rig.fault(SENSOR, FaultKind::Dead, None);
+        run(&mut rig, &[], 1.0);
+        assert_eq!((rig.get(SENSOR), kelvin(&rig)), (0, None));
+        assert_eq!(truly(&rig), 15.0);
+        assert!((torr_c(&rig) / base - 1.0).abs() < 0.02);
+        rig.clear(SENSOR, FaultKind::Dead);
+        run(&mut rig, &[], 0.1);
+        assert!((kelvin(&rig).unwrap() - 15.0).abs() < 0.02);
+        // Frozen, a pump that warms still reads cold.
+        rig.fault(SENSOR, FaultKind::Frozen, None);
+        run(&mut rig, &[(COMPRESSOR, 0)], 30.0);
+        assert!((kelvin(&rig).unwrap() - 15.0).abs() < 0.02);
+        assert!(truly(&rig) > 80.0);
+        rig.clear(SENSOR, FaultKind::Frozen);
+        run(&mut rig, &[], 0.1);
+        assert!(kelvin(&rig).unwrap() > 80.0);
     }
 
     #[test]
@@ -3070,7 +3586,10 @@ mod tests {
         let catalogue = Catalogue::builtin().unwrap();
         let heater = include_str!("../../../tools/bench/heater/bus.toml");
         let mut left: Vec<&FaultRow> = FAULTS.iter().collect();
-        for text in [&plasma_text(), BENCH_CONFIG, heater] {
+        let cryo = vc_config::CRYO_CHAMBER_BUS;
+        let geneva = vc_config::GENEVA_BUS;
+        let drive = vc_config::BENCH_DRIVE_CONFIG;
+        for text in [&plasma_text(), BENCH_CONFIG, heater, cryo, geneva, drive] {
             let bus = resolve("bus.toml", text, &catalogue).unwrap();
             let sim = SimBackend::new(&bus, true);
             let plant = sim.describe(&bus);
@@ -3172,7 +3691,9 @@ mod tests {
         let catalogue = Catalogue::builtin().unwrap();
         let heater = include_str!("../../../tools/bench/heater/bus.toml");
         let demo = plasma_text();
-        let buses = [&demo, BENCH_CONFIG, heater];
+        let (cryo, geneva) = (vc_config::CRYO_CHAMBER_BUS, vc_config::GENEVA_BUS);
+        let drive = vc_config::BENCH_DRIVE_CONFIG;
+        let buses = [&demo, BENCH_CONFIG, heater, cryo, geneva, drive];
         let mut seen = vec![false; FAULTS.len()];
         for text in buses {
             let bus = resolve("bus.toml", text, &catalogue).unwrap();

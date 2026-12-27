@@ -1,0 +1,215 @@
+# What a rotation drive does, as named scenarios (Goal 16, D168). Each is run
+# through the real state machine of crates/vc-device/src/drive.rs every
+# 10 ms, and its timeline is written into docs/devices/rotation_drive.md.
+# Times are bus time from 0. The speed is in turns a minute, 60 at the top of
+# its output's scale; the sensor is off and valid until a step changes it. The
+# first second is `stop_ms`, which every program start begins with, so what is
+# to begin at rest begins after it.
+
+[device]
+min_speed = 10.0
+start_timeout_ms = 10000
+turn_timeout_ms = 9000
+stop_ms = 1000
+park_speed = 10.0
+
+[[scenario]]
+name = "start_and_stop"
+title = "It is started, runs from the first pulse, and is stopped; it counts as stopped after `stop_ms`"
+steps = [
+  { at_ms = 1500, command = "drive.start", value = 30.0 },
+  { at_ms = 3000, input = { turn_input = true } },
+  { at_ms = 3100, input = { turn_input = false } },
+  { at_ms = 5000, input = { turn_input = true } },
+  { at_ms = 5100, input = { turn_input = false } },
+  { at_ms = 6000, command = "drive.stop" },
+  { until_ms = 7500 },
+]
+
+[[scenario]]
+name = "new_speed"
+title = "A new speed while it runs: it stays `running`, and has the whole `turn_timeout_ms` for each of the next two turns"
+steps = [
+  { at_ms = 0, command = "drive.start", value = 60.0 },
+  { at_ms = 1000, input = { turn_input = true } },
+  { at_ms = 1100, input = { turn_input = false } },
+  { at_ms = 2000, input = { turn_input = true } },
+  { at_ms = 2100, input = { turn_input = false } },
+  { at_ms = 2500, command = "drive.start", value = 10.0 },
+  { at_ms = 7000, input = { turn_input = true } },
+  { at_ms = 7300, input = { turn_input = false } },
+  { until_ms = 8000 },
+]
+
+[[scenario]]
+name = "never_turns"
+title = "It is started and no pulse comes: the speed goes to zero after `start_timeout_ms`, and Reset counts `stop_ms` again"
+steps = [
+  { at_ms = 0, command = "drive.start", value = 30.0 },
+  { at_ms = 11000, command = "drive.reset" },
+  { until_ms = 12500 },
+]
+
+[[scenario]]
+name = "stalls"
+title = "At 30 turns a minute, three times the lowest speed, the pulses stop: a fault after a third of `turn_timeout_ms`"
+steps = [
+  { at_ms = 0, command = "drive.start", value = 30.0 },
+  { at_ms = 1000, input = { turn_input = true } },
+  { at_ms = 1100, input = { turn_input = false } },
+  { at_ms = 3000, input = { turn_input = true } },
+  { at_ms = 3100, input = { turn_input = false } },
+  { until_ms = 6500 },
+]
+
+[[scenario]]
+name = "parks_from_rest"
+title = "Park from a standstill: it turns at `park_speed`, the speed goes to zero at the first pulse, and it is parked after `stop_ms`, also when it coasts off its sensor"
+steps = [
+  { at_ms = 1500, command = "drive.park" },
+  { at_ms = 4000, input = { turn_input = true } },
+  { at_ms = 4300, input = { turn_input = false } },
+  { until_ms = 5500 },
+]
+
+[[scenario]]
+name = "parks_from_running"
+title = "Park while it runs: it slows down over the first pulse and stops at the second"
+steps = [
+  { at_ms = 0, command = "drive.start", value = 60.0 },
+  { at_ms = 1000, input = { turn_input = true } },
+  { at_ms = 1100, input = { turn_input = false } },
+  { at_ms = 1500, command = "drive.park" },
+  { at_ms = 2100, input = { turn_input = true } },
+  { at_ms = 2200, input = { turn_input = false } },
+  { at_ms = 7500, input = { turn_input = true } },
+  { until_ms = 9000 },
+]
+
+[[scenario]]
+name = "parks_on_its_sensor"
+title = "Park from a standstill with the sensor on: it goes round once, since only a sensor that comes on is a pulse"
+steps = [
+  { at_ms = 0, input = { turn_input = true } },
+  { at_ms = 1500, command = "drive.park" },
+  { at_ms = 2000, input = { turn_input = false } },
+  { at_ms = 8000, input = { turn_input = true } },
+  { until_ms = 9500 },
+]
+
+[[scenario]]
+name = "stopped_while_parking"
+title = "Stop while it parks: it is `stopped`, not `parked`"
+steps = [
+  { at_ms = 1500, command = "drive.park" },
+  { at_ms = 2500, command = "drive.stop" },
+  { until_ms = 4000 },
+]
+
+[[scenario]]
+name = "stalls_while_parking"
+title = "It stops turning on the way to its second pulse"
+steps = [
+  { at_ms = 0, command = "drive.start", value = 60.0 },
+  { at_ms = 1000, input = { turn_input = true } },
+  { at_ms = 1100, input = { turn_input = false } },
+  { at_ms = 1500, command = "drive.park" },
+  { until_ms = 11000 },
+]
+
+[[scenario]]
+name = "goes_on_turning"
+title = "It turns on with its speed at zero: two pulses after `stop_ms`, no further apart than `turn_timeout_ms`, are a fault"
+steps = [
+  { at_ms = 0, command = "drive.start", value = 30.0 },
+  { at_ms = 1000, input = { turn_input = true } },
+  { at_ms = 1100, input = { turn_input = false } },
+  { at_ms = 2000, command = "drive.stop" },
+  { at_ms = 3500, input = { turn_input = true } },
+  { at_ms = 3600, input = { turn_input = false } },
+  { at_ms = 5500, input = { turn_input = true } },
+  { until_ms = 6000 },
+]
+
+[[scenario]]
+name = "one_pulse_at_rest"
+title = "One pulse at rest, as from a hand on the dome, is nothing"
+steps = [
+  { at_ms = 2000, input = { turn_input = true } },
+  { at_ms = 3000, input = { turn_input = false } },
+  { until_ms = 13000 },
+]
+
+[[scenario]]
+name = "contact_bounces"
+title = "The sensor drops out for less than `input_filter_ms` as it is passed: it is one pulse, and parking goes on to the second"
+steps = [
+  { at_ms = 0, command = "drive.start", value = 60.0 },
+  { at_ms = 1000, input = { turn_input = true } },
+  { at_ms = 1100, input = { turn_input = false } },
+  { at_ms = 1500, command = "drive.park" },
+  { at_ms = 2100, input = { turn_input = true } },
+  { at_ms = 2130, input = { turn_input = false } },
+  { at_ms = 2160, input = { turn_input = true } },
+  { at_ms = 2200, input = { turn_input = false } },
+  { until_ms = 3000 },
+]
+
+[[scenario]]
+name = "invalid_input"
+title = "An invalid input is nothing at rest, and a fault at once while it turns"
+steps = [
+  { at_ms = 1500, input = { valid = false } },
+  { at_ms = 2000, input = { valid = true } },
+  { at_ms = 2500, command = "drive.start", value = 30.0 },
+  { at_ms = 3500, input = { valid = false } },
+  { until_ms = 4000 },
+]
+
+[[scenario]]
+name = "started_with_an_invalid_input"
+title = "Start while the input is invalid faults in the same cycle, and no speed is set"
+steps = [
+  { at_ms = 1500, input = { valid = false } },
+  { at_ms = 2000, command = "drive.start", value = 30.0 },
+  { until_ms = 2500 },
+]
+
+[[scenario]]
+name = "bus_lost"
+title = "The bus is lost while it turns and comes back: the speed stays at zero until Reset and a new Start"
+steps = [
+  { at_ms = 0, command = "drive.start", value = 30.0 },
+  { at_ms = 1000, input = { bus_lost = true } },
+  { at_ms = 1500, input = { bus_lost = false } },
+  { at_ms = 2000, command = "drive.reset" },
+  { at_ms = 3500, command = "drive.start", value = 30.0 },
+  { until_ms = 4000 },
+]
+
+[[scenario]]
+name = "all_off"
+title = "All off sets the speed to zero at once; parked already, it stays so"
+steps = [
+  { at_ms = 0, command = "drive.start", value = 30.0 },
+  { at_ms = 1000, command = "all_off" },
+  { at_ms = 2500, command = "drive.park" },
+  { at_ms = 4000, input = { turn_input = true } },
+  { at_ms = 5500, command = "all_off" },
+  { until_ms = 6000 },
+]
+
+[[scenario]]
+name = "refused"
+title = "What is refused changes nothing: a speed below `min_speed` or above the output's scale, zero, Reset with no fault, and anything but Reset in one"
+steps = [
+  { at_ms = 1500, command = "drive.start", value = 5.0 },
+  { at_ms = 1600, command = "drive.start", value = 61.0 },
+  { at_ms = 1700, command = "drive.start", value = 0.0 },
+  { at_ms = 1800, command = "drive.reset" },
+  { at_ms = 1900, command = "drive.stop" },
+  { at_ms = 2000, command = "drive.start", value = 30.0 },
+  { at_ms = 12500, command = "drive.stop" },
+  { at_ms = 12600, command = "drive.start", value = 30.0 },
+  { until_ms = 13000 },
+]

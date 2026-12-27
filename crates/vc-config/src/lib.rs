@@ -13,6 +13,7 @@
 mod behaviors;
 mod bus;
 mod catalogue;
+mod curve;
 mod device_keys;
 mod devices;
 mod error;
@@ -35,19 +36,20 @@ pub use behaviors::{
 };
 pub use bus::{
     InstrumentRef, ResolvedBus, ResolvedSignal, ResolvedSlave, SIM_CONTROLLER, Sdo, SimActuator,
-    SimChamber, SimFault, SimForeline, SimGas, SimHeater, SimInput, SimLine, SimLinearGauge,
-    SimLink, SimLogGauge, SimThrottle, SimTurbo, resolve,
+    SimChamber, SimCryo, SimDrive, SimFault, SimForeline, SimGas, SimGeneva, SimHeater, SimInput,
+    SimLine, SimLinearGauge, SimLink, SimLogGauge, SimThrottle, SimTurbo, resolve,
 };
 pub use catalogue::{
     Catalogue, Direction, ParamDef, ParamType, Pdo, PdoEntry, PortDef, RawType, SignalDef,
     SignalKind, SyncManager, TerminalType,
 };
+pub use curve::{CURVE_UNIT, Curve};
 pub use device_keys::{
     DeviceKey, KeyDefault, KeyNeed, KeyType, KeyWhen, RangeEnd, device_keys, value_range_keys,
 };
 pub use devices::{
-    DeviceSpec, RF_STATUS_INPUTS, ResolvedDevice, ResolvedDevices, ResolvedSystem,
-    TEMPERATURE_UNIT, resolve_devices,
+    DeviceSpec, MAX_KELVIN, MAX_POSITION_INPUTS, MIN_KELVIN, RF_STATUS_INPUTS, ResolvedDevice,
+    ResolvedDevices, ResolvedSystem, TEMPERATURE_UNIT, resolve_devices,
 };
 pub use error::Error;
 pub use instruments::{
@@ -78,6 +80,8 @@ pub use tool::{
     BUILT_IN_FILES, BUILT_IN_TOOLS, BuiltInTool, TOOL_FILE, TOOL_FORMAT, ToolDef, built_in_file,
     built_in_tool, join_relative, parse_tool, valid_tool_name,
 };
+/// What a `[[sim.geneva]]` is described with.
+pub use vc_device::{GenevaCount, PocketCodes};
 
 /// The bus file for the VacuumCore bench, used when no `--config` is given.
 pub const BENCH_CONFIG: &str = include_str!("../../../tools/bench/bus.toml");
@@ -110,6 +114,24 @@ pub const BENCH_APC_DEVICES: &str = include_str!("../../../tools/bench/apc/devic
 pub const BENCH_MATCH_CONFIG: &str = include_str!("../../../tools/bench/match/bus.toml");
 /// An RF match on [`BENCH_MATCH_CONFIG`].
 pub const BENCH_MATCH_DEVICES: &str = include_str!("../../../tools/bench/match/devices.toml");
+
+/// The bench for the cryo pump check (Goal 21), its wires playing the pump;
+/// on the simulator, a chamber on one.
+pub const BENCH_CRYO_CONFIG: &str = include_str!("../../../tools/bench/cryo/bus.toml");
+/// A cryo pump on [`BENCH_CRYO_CONFIG`].
+pub const BENCH_CRYO_DEVICES: &str = include_str!("../../../tools/bench/cryo/devices.toml");
+
+/// The bench for the Geneva indexer check (Goal 21), its relays playing the
+/// sensors; on the simulator, a crucible of six pockets.
+pub const BENCH_GENEVA_CONFIG: &str = include_str!("../../../tools/bench/geneva/bus.toml");
+/// A Geneva indexer on [`BENCH_GENEVA_CONFIG`].
+pub const BENCH_GENEVA_DEVICES: &str = include_str!("../../../tools/bench/geneva/devices.toml");
+
+/// The bench for the rotation drive check (Goal 21), a relay playing the
+/// sensor; on the simulator, a dome.
+pub const BENCH_DRIVE_CONFIG: &str = include_str!("../../../tools/bench/drive/bus.toml");
+/// A rotation drive on [`BENCH_DRIVE_CONFIG`].
+pub const BENCH_DRIVE_DEVICES: &str = include_str!("../../../tools/bench/drive/devices.toml");
 
 /// The bench with an Omron E5CC on the EL6021 (Goal 17).
 pub const BENCH_HEATER_CONFIG: &str = include_str!("../../../tools/bench/heater/bus.toml");
@@ -217,6 +239,114 @@ pub fn demo_bus_without_plasma() -> String {
     let end = rest.find("[[sim.input]]").unwrap_or(rest.len());
     format!("{before}{}", &rest[end..])
 }
+
+/// A test fixture: a Geneva indexer of six pockets that turns both ways
+/// (Goal 21), until a tool has one.
+pub const GENEVA_BUS: &str = r#"
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[sim.geneva]]
+run = "do.ch1"
+reverse = "do.ch2"
+index_input = "di.ch1"
+position_inputs = ["di.ch2", "di.ch3", "di.ch4"]
+codes = [1, 2, 3, 4, 5, 6]
+turn_ms = 1000
+index_deg = 36.0
+"#;
+
+/// [`GENEVA_BUS`]'s device.
+pub const GENEVA_DEVICES: &str = r#"[[device]]
+name = "crucible"
+type = "geneva_indexer"
+run = "do.ch1"
+reverse = "do.ch2"
+index_input = "di.ch1"
+position_inputs = ["di.ch2", "di.ch3", "di.ch4"]
+codes = [1, 2, 3, 4, 5, 6]
+step_timeout_ms = 1500
+leave_ms = 500
+reverse_wait_ms = 200
+shortest = true
+"#;
+
+/// A test fixture: a chamber on a cryo pump (Goal 21), with nothing else on
+/// its bus. The vent, roughing, and high-vacuum valves are `do.ch1` to
+/// `do.ch3` and the compressor `do.ch4`, with its contact on `di.ch1`; the
+/// chamber's gauge is `ai.ch1`, 1 V a decade from 6 V at 1 Torr, and the
+/// pump's sensor `ai.ch2`. It cools in 60 s and warms in 120 s.
+pub const CRYO_CHAMBER_BUS: &str = r#"
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[slave]]
+position = 3
+type = "EL3064"
+name = "ai"
+
+[[sim.chamber]]
+gauge = "ai.ch1.value"
+volts_per_decade = 1.0
+offset_v = 6.0
+volume_l = 100.0
+atmosphere = 760.0
+leak = 1e-4
+
+[sim.chamber.vent]
+valve = "do.ch1"
+conductance = 5.0
+
+[sim.chamber.rough]
+valve = "do.ch2"
+conductance = 20.0
+
+[sim.chamber.foreline]
+volume_l = 5.0
+pump_speed = 10.0
+pump_base = 1e-3
+
+[sim.chamber.cryo]
+compressor = "do.ch4"
+temperature = "ai.ch2.value"
+running_input = "di.ch1"
+curve = "DT-500DRC-E1"
+valve = "do.ch3"
+speed = 1500.0
+cold_k = 15.0
+warm_k = 290.0
+cooldown_s = 60.0
+warmup_s = 120.0
+pumps_below_k = 20.0
+"#;
 
 /// A test fixture, not a demo: the demo tool as it was before Goal 9, with
 /// its gases in a second system, `gasbox` (D102). For tests about two

@@ -2626,6 +2626,132 @@ mod tests {
         }
     }
 
+    fn cryo(app: &OperatorApp) -> Option<vc_device::CryoState> {
+        match app.snapshot.devices.first() {
+            Some(vc_api::DeviceStatus::CryoPump(s)) => Some(s.state),
+            _ => None,
+        }
+    }
+
+    /// Goal 21 step 21.4: the bench's simulated cryo pump is started and
+    /// stopped from the tray, which shows its times.
+    #[test]
+    fn a_cryo_pump_starts_and_stops_from_the_tray() {
+        use vc_config::{BENCH_CRYO_CONFIG, BENCH_CRYO_DEVICES};
+        use vc_device::CryoState as S;
+        // Cold in a second and a half, not half a minute.
+        let bus = BENCH_CRYO_CONFIG.replace("cooldown_s = 30.0", "cooldown_s = 1.5");
+        assert_ne!(bus, BENCH_CRYO_CONFIG);
+        for theme in ["dark", "light"] {
+            let a = app_on(&bus, BENCH_CRYO_DEVICES, None, Some(theme), "");
+            let mut h = harness(a);
+            settle(&mut h, |a| cryo(a) == Some(S::Off));
+            h.get_by_label("cryo Off").click();
+            steps(&mut h, 2);
+            h.get_by_label("Cryo pump");
+            button(&h, "Start").click();
+            settle(&mut h, |a| cryo(a) == Some(S::Cooling));
+            h.get_by_label("cryo Cooling");
+            h.get_by_label_contains("s / 1 min 30 s");
+            settle(&mut h, |a| cryo(a) == Some(S::Cold));
+            h.get_by_label("cryo Cold");
+            h.get_by_label_contains("cold in 1.");
+            button(&h, "Stop").click();
+            settle(&mut h, |a| cryo(a) == Some(S::Off));
+        }
+    }
+
+    fn dome(app: &OperatorApp) -> Option<vc_device::DriveStatus> {
+        match app.snapshot.devices.first() {
+            Some(vc_api::DeviceStatus::RotationDrive(s)) => Some(*s),
+            _ => None,
+        }
+    }
+
+    /// Goal 21 step 21.7: the bench's simulated dome is started at a speed,
+    /// parked, and stopped from the tray.
+    #[test]
+    fn a_rotation_drive_starts_parks_and_stops_from_the_tray() {
+        use vc_config::{BENCH_DRIVE_CONFIG, BENCH_DRIVE_DEVICES};
+        use vc_device::DriveState as S;
+        // It counts as stopped at once at the start.
+        let devices = BENCH_DRIVE_DEVICES.replace("stop_ms = 3000", "stop_ms = 100");
+        assert_ne!(devices, BENCH_DRIVE_DEVICES);
+        for theme in ["dark", "light"] {
+            let a = app_on(BENCH_DRIVE_CONFIG, &devices, None, Some(theme), "");
+            let mut h = harness(a);
+            let is = |a: &OperatorApp, state| dome(a).is_some_and(|s| s.state == state);
+            settle(&mut h, |a| is(a, S::Stopped));
+            h.get_by_label("dome Stopped").click();
+            steps(&mut h, 2);
+            h.get_by_label("Rotation drive");
+            h.get_by_role_and_label(egui::Role::SpinButton, "Speed")
+                .focus();
+            h.step();
+            h.get_by_role_and_label(egui::Role::SpinButton, "Speed")
+                .type_text("45");
+            h.step();
+            button(&h, "Start").click();
+            settle(&mut h, |a| dome(a).is_some_and(|s| s.speed == 45.0));
+            h.get_by_label_contains("45.0 rpm, turning");
+            button(&h, "Park").click();
+            settle(&mut h, |a| is(a, S::Parking));
+            button(&h, "Stop").click();
+            settle(&mut h, |a| dome(a).is_some_and(|s| s.speed == 0.0));
+        }
+    }
+
+    fn indexer(app: &OperatorApp) -> Option<vc_device::GenevaStatus> {
+        match app.snapshot.devices.first() {
+            Some(vc_api::DeviceStatus::GenevaIndexer(s)) => Some(*s),
+            _ => None,
+        }
+    }
+
+    /// Goal 21 step 21.6: the bench's simulated crucible is sent to a pocket
+    /// and stopped in a move from the tray, and its icon says where it is.
+    #[test]
+    fn an_indexer_goes_to_a_pocket_and_stops_from_the_tray() {
+        use vc_config::{BENCH_GENEVA_CONFIG, BENCH_GENEVA_DEVICES};
+        use vc_device::GenevaState as S;
+        // A pocket in half a second, not five.
+        let bus = BENCH_GENEVA_CONFIG.replace("turn_ms = 5000", "turn_ms = 500");
+        assert_ne!(bus, BENCH_GENEVA_CONFIG);
+        let devices =
+            BENCH_GENEVA_DEVICES.replace("index_input", "input_filter_ms = 20\nindex_input");
+        for theme in ["dark", "light"] {
+            let a = app_on(&bus, &devices, None, Some(theme), "");
+            let mut h = harness(a);
+            settle(&mut h, |a| indexer(a).is_some_and(|s| s.pocket == Some(1)));
+            h.get_by_label("crucible At position").click();
+            steps(&mut h, 2);
+            h.get_by_label("Geneva indexer");
+            h.get_by_label_contains("pocket 1");
+            h.get_by_role_and_label(egui::Role::SpinButton, "Pocket")
+                .focus();
+            h.step();
+            h.get_by_role_and_label(egui::Role::SpinButton, "Pocket")
+                .type_text("3");
+            h.step();
+            button(&h, "Go").click();
+            settle(&mut h, |a| {
+                indexer(a).is_some_and(|s| s.state == S::Moving && s.wanted == Some(3))
+            });
+            h.get_by_label_contains("to pocket 3");
+            settle(&mut h, |a| indexer(a).is_some_and(|s| s.pocket == Some(3)));
+            h.get_by_role_and_label(egui::Role::SpinButton, "Pocket")
+                .focus();
+            h.step();
+            h.get_by_role_and_label(egui::Role::SpinButton, "Pocket")
+                .type_text("6");
+            h.step();
+            button(&h, "Go").click();
+            settle(&mut h, |a| indexer(a).is_some_and(|s| s.run));
+            button(&h, "Stop").click();
+            settle(&mut h, |a| indexer(a).is_some_and(|s| !s.run));
+        }
+    }
+
     fn rf_match(app: &OperatorApp) -> Option<vc_device::RfMatchStatus> {
         match app.snapshot.devices.first() {
             Some(vc_api::DeviceStatus::RfMatch(s)) => Some(*s),

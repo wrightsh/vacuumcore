@@ -4,12 +4,14 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use serde::Deserialize;
+use vc_device::{GenevaCount, MAX_POCKETS, PocketCodes};
 
 use crate::catalogue::RawScale;
+use crate::devices::MAX_POSITION_INPUTS;
 use crate::instruments::{RawBusInstrument, RawPort, resolve_instrument, resolve_port};
 use crate::{
-    Catalogue, Direction, Error, ParamType, RawType, ResolvedInstrument, ResolvedPort, Scale,
-    SignalKind, TerminalType,
+    Catalogue, Curve, Direction, Error, ParamType, RawType, ResolvedInstrument, ResolvedPort,
+    Scale, SignalKind, TerminalType,
 };
 
 /// A CoE object to write before the bus is activated.
@@ -95,6 +97,45 @@ pub struct SimActuator {
     pub actuated_input: usize,
     pub rest_input: usize,
     pub travel_ms: u32,
+}
+
+/// Simulator model of a rotation drive (Goal 21, D210). It turns at
+/// `full_speed_rpm` at the top of its output's scale and in proportion below
+/// it, but not at all below `runs_above`, which is in the output's unit. Its
+/// speed follows at an even rate. The input is on for `pulse_deg` of each
+/// turn. Indices are into [`ResolvedBus::signals`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimDrive {
+    pub speed: usize,
+    pub turn_input: usize,
+    pub runs_above: f32,
+    pub full_speed_rpm: f32,
+    /// From a standstill to full speed.
+    pub start_ms: u32,
+    /// And back.
+    pub stop_ms: u32,
+    pub pulse_deg: f32,
+}
+
+/// Simulator model of a Geneva indexer (Goal 21, D209). Its input turns once
+/// in `turn_ms` while `run` is on, backward while `reverse` is on as well;
+/// each turn is one pocket. The index is on for `index_deg` of a turn about
+/// the place of rest, and the pocket sensors give the pocket's code for half
+/// a turn about it and nothing in between. Indices are into
+/// [`ResolvedBus::signals`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimGeneva {
+    pub run: usize,
+    pub reverse: Option<usize>,
+    pub index_input: usize,
+    /// The lowest bit first.
+    pub position_inputs: Vec<usize>,
+    pub codes: PocketCodes,
+    pub forward: GenevaCount,
+    pub turn_ms: u32,
+    pub index_deg: f32,
+    /// The pocket it is in at the start.
+    pub start: u8,
 }
 
 /// Simulator model of a turbo pump on a digital output. While the output
@@ -239,6 +280,31 @@ pub struct SimTurbo {
     pub max_throughput: f32,
 }
 
+/// A cryo pump on a chamber, in place of a turbo (Goal 21). Cold, it pumps
+/// at `speed` l/s while its valve is off its seat, whatever the pressure. It
+/// cools at an even rate while its compressor runs and warms at another
+/// while it does not. It does not fill up, and gives back no gas.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimCryo {
+    /// Indices into [`ResolvedBus::signals`]: a digital output, an analog
+    /// input, a digital input, and the high-vacuum valve's output.
+    pub compressor: usize,
+    pub temperature: usize,
+    pub running_input: Option<usize>,
+    pub valve: usize,
+    /// Its sensor's, for an input in volts; without one it is in K.
+    pub curve: Option<Curve>,
+    pub speed: f32,
+    /// Where it settles with the compressor on, and off, in K.
+    pub cold_k: f32,
+    pub warm_k: f32,
+    /// From `warm_k` to `cold_k`, and back.
+    pub cooldown_s: f32,
+    pub warmup_s: f32,
+    /// It pumps at or below this.
+    pub pumps_below_k: f32,
+}
+
 /// A linear gauge the simulator drives (Goal 13): 0 V at 0 and 10 V at
 /// `full_scale` Torr, as a capacitance manometer puts it out, up to
 /// 10.5 V over its range.
@@ -319,6 +385,8 @@ pub struct SimChamber {
     pub turbo: Option<SimTurbo>,
     /// Only with a turbo: it throttles it.
     pub throttle: Option<SimThrottle>,
+    /// In place of a turbo.
+    pub cryo: Option<SimCryo>,
     pub gas: Vec<SimGas>,
 }
 
@@ -407,11 +475,15 @@ pub struct ResolvedBus {
     pub signals: Vec<ResolvedSignal>,
     /// The slaves that carry a serial line, in bus order.
     pub ports: Vec<ResolvedPort>,
+    /// The catalogue's sensor curves, for a device to name.
+    pub curves: Vec<Curve>,
     /// What is allowed and looks like a mistake.
     pub warnings: Vec<String>,
     pub sim_links: Vec<SimLink>,
     pub sim_actuators: Vec<SimActuator>,
     pub sim_pumps: Vec<SimPump>,
+    pub sim_genevas: Vec<SimGeneva>,
+    pub sim_drives: Vec<SimDrive>,
     pub sim_rf: Vec<SimRf>,
     pub sim_matches: Vec<SimMatch>,
     pub sim_plasmas: Vec<SimPlasma>,
@@ -434,6 +506,11 @@ impl ResolvedBus {
                 .sim_pumps
                 .iter()
                 .any(|p| p.at_speed_input == signal || p.accelerating_input == Some(signal))
+            || self
+                .sim_genevas
+                .iter()
+                .any(|g| g.index_input == signal || g.position_inputs.contains(&signal))
+            || self.sim_drives.iter().any(|d| d.turn_input == signal)
             || self.sim_rf.iter().any(|g| {
                 g.forward == signal || g.reflected == Some(signal) || g.rf_status == Some(signal)
             })
@@ -449,6 +526,9 @@ impl ResolvedBus {
                     || c.throttle.is_some_and(|t| {
                         [t.pressure, t.position, t.open_input, t.closed_input].contains(&signal)
                     })
+                    || c.cryo
+                        .as_ref()
+                        .is_some_and(|p| p.temperature == signal || p.running_input == Some(signal))
             })
     }
 
@@ -530,6 +610,10 @@ struct RawSim {
     #[serde(default)]
     pump: Vec<RawPump>,
     #[serde(default)]
+    geneva: Vec<RawGeneva>,
+    #[serde(default)]
+    drive: Vec<RawDrive>,
+    #[serde(default)]
     rf: Vec<RawRf>,
     #[serde(default, rename = "match")]
     matches: Vec<RawMatch>,
@@ -553,6 +637,47 @@ struct RawSimFault {
     value: Option<f64>,
     #[serde(default)]
     after_s: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDrive {
+    speed: String,
+    turn_input: String,
+    runs_above: f32,
+    full_speed_rpm: f32,
+    start_ms: u32,
+    stop_ms: u32,
+    pulse_deg: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGeneva {
+    run: String,
+    reverse: Option<String>,
+    index_input: String,
+    position_inputs: Vec<String>,
+    codes: Vec<u8>,
+    #[serde(default)]
+    forward_counts: RawCount,
+    turn_ms: u32,
+    index_deg: f32,
+    #[serde(default = "one")]
+    start: u8,
+}
+
+/// As a device file's `forward_counts`.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawCount {
+    #[default]
+    Up,
+    Down,
+}
+
+const fn one() -> u8 {
+    1
 }
 
 #[derive(Deserialize)]
@@ -583,6 +708,7 @@ struct RawChamber {
     foreline: RawForeline,
     turbo: Option<RawTurbo>,
     throttle: Option<RawThrottle>,
+    cryo: Option<RawCryo>,
     #[serde(default)]
     gas: Vec<RawGas>,
 }
@@ -631,6 +757,22 @@ struct RawTurbo {
     speed: f32,
     max_foreline: f32,
     max_throughput: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCryo {
+    compressor: String,
+    temperature: String,
+    running_input: Option<String>,
+    valve: String,
+    curve: Option<String>,
+    speed: f32,
+    cold_k: f32,
+    warm_k: f32,
+    cooldown_s: f32,
+    warmup_s: f32,
+    pumps_below_k: f32,
 }
 
 #[derive(Deserialize)]
@@ -794,10 +936,13 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
         slaves: Vec::new(),
         signals: Vec::new(),
         ports: Vec::new(),
+        curves: catalogue.curves().cloned().collect(),
         warnings: Vec::new(),
         sim_links: Vec::new(),
         sim_actuators: Vec::new(),
         sim_pumps: Vec::new(),
+        sim_genevas: Vec::new(),
+        sim_drives: Vec::new(),
         sim_rf: Vec::new(),
         sim_matches: Vec::new(),
         sim_plasmas: Vec::new(),
@@ -1068,6 +1213,16 @@ fn build(mut raw: RawBus, catalogue: &Catalogue) -> Result<ResolvedBus, String> 
             accel_ms: p.accel_ms,
             rundown_ms: p.rundown_ms,
         });
+    }
+
+    for g in raw.sim.geneva {
+        let sim = geneva(&bus, &g)?;
+        bus.sim_genevas.push(sim);
+    }
+
+    for d in raw.sim.drive {
+        let sim = drive(&bus, &d)?;
+        bus.sim_drives.push(sim);
     }
 
     for g in raw.sim.rf {
@@ -1627,7 +1782,76 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
             Some(throttle)
         }
     };
+    let cryo = match &c.cryo {
+        None => None,
+        Some(_) if turbo.is_some() => {
+            return Err(format!("{at}: give a `turbo` or a `cryo`, not both"));
+        }
+        Some(p) => {
+            let input = |key: &str, name: &str, kind: SignalKind| {
+                let idx = find(key, name, Direction::Input, kind)?;
+                let gauges = [Some(chamber_gauge.input), fore_gauge.map(|g| g.input)];
+                let linear = linear_gauge.is_some_and(|g| g.input == idx);
+                if bus.driven(idx) || linear || gauges.contains(&Some(idx)) {
+                    return Err(format!("{at}: `{key}`: `{name}` already has a source"));
+                }
+                Ok(idx)
+            };
+            let temperature = input("cryo.temperature", &p.temperature, SignalKind::Analog)?;
+            let curve = match &p.curve {
+                None => None,
+                Some(name) => {
+                    let found = bus.curves.iter().find(|c| c.name == *name);
+                    let none = || format!("{at}: `cryo.curve`: there is no curve `{name}`");
+                    Some(found.ok_or_else(none)?.clone())
+                }
+            };
+            let unit = bus.signals[temperature].scale.as_ref().map(|s| &*s.unit);
+            let wanted = if curve.is_some() { "V" } else { "K" };
+            if unit != Some(wanted) {
+                return Err(format!(
+                    "{at}: `cryo.temperature`: `{}` must be scaled in {wanted}",
+                    p.temperature
+                ));
+            }
+            let cryo = SimCryo {
+                compressor: output("cryo.compressor", &p.compressor)?,
+                temperature,
+                running_input: match &p.running_input {
+                    None => None,
+                    Some(name) => Some(input("cryo.running_input", name, SignalKind::Digital)?),
+                },
+                valve: output("cryo.valve", &p.valve)?,
+                speed: positive("cryo.speed", p.speed)?,
+                cold_k: positive("cryo.cold_k", p.cold_k)?,
+                warm_k: positive("cryo.warm_k", p.warm_k)?,
+                cooldown_s: positive("cryo.cooldown_s", p.cooldown_s)?,
+                warmup_s: positive("cryo.warmup_s", p.warmup_s)?,
+                pumps_below_k: positive("cryo.pumps_below_k", p.pumps_below_k)?,
+                curve,
+            };
+            if !(cryo.cold_k < cryo.pumps_below_k && cryo.pumps_below_k < cryo.warm_k) {
+                return Err(format!(
+                    "{at}: `cryo.pumps_below_k` must be between `cryo.cold_k` and `cryo.warm_k`"
+                ));
+            }
+            if let Some(curve) = &cryo.curve {
+                let (lo, hi) = curve.range();
+                if cryo.cold_k < lo || cryo.warm_k > hi {
+                    return Err(format!(
+                        "{at}: curve `{}` goes from {lo} to {hi} K, which `cryo.cold_k` and \
+                         `cryo.warm_k` must be within",
+                        curve.name
+                    ));
+                }
+            }
+            Some(cryo)
+        }
+    };
     let mut valves = vec![vent.valve, rough.valve];
+    if let Some(p) = &cryo {
+        valves.extend([p.valve, p.compressor]);
+    }
     if let Some(t) = &turbo {
         valves.extend([t.gate, t.fore]);
     }
@@ -1637,7 +1861,7 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
     if (1..valves.len()).any(|i| valves[..i].contains(&valves[i])) {
         return Err(format!(
             "{at}: `vent.valve`, `rough.valve`, `turbo.gate`, `turbo.fore`, `throttle.open`, \
-             and `throttle.close` must differ"
+             `throttle.close`, `cryo.valve`, and `cryo.compressor` must differ"
         ));
     }
     let mut gas = Vec::with_capacity(c.gas.len());
@@ -1675,7 +1899,158 @@ fn resolve_chamber(bus: &ResolvedBus, c: RawChamber) -> Result<SimChamber, Strin
         foreline,
         turbo,
         throttle,
+        cryo,
         gas,
+    })
+}
+
+/// Check one `[[sim.drive]]`.
+fn drive(bus: &ResolvedBus, d: &RawDrive) -> Result<SimDrive, String> {
+    let at = format!("sim drive on `{}`", d.speed);
+    let find = |key: &str, name: &str| {
+        let idx = bus.signal(name);
+        idx.ok_or_else(|| format!("{at}: `{key}`: there is no signal `{name}`"))
+    };
+    let speed = find("speed", &d.speed)?;
+    let sig = &bus.signals[speed];
+    let top = match &sig.scale {
+        Some(scale) if sig.direction == Direction::Output => scale.eng_range().1,
+        _ => {
+            return Err(format!(
+                "{at}: `speed` must be an analog output with a scale"
+            ));
+        }
+    };
+    let turn_input = find("turn_input", &d.turn_input)?;
+    let sig = &bus.signals[turn_input];
+    if sig.kind() != SignalKind::Digital || sig.direction != Direction::Input {
+        return Err(format!("{at}: `turn_input` must be a digital input"));
+    }
+    if bus.driven(turn_input) {
+        return Err(format!("{at}: `{}` already has a source", d.turn_input));
+    }
+    if !(0.0..top).contains(&d.runs_above) {
+        return Err(format!(
+            "{at}: `runs_above` must be 0 or more, and below {top}"
+        ));
+    }
+    if !(d.full_speed_rpm > 0.0 && d.full_speed_rpm.is_finite()) {
+        return Err(format!(
+            "{at}: `full_speed_rpm` must be a number above zero"
+        ));
+    }
+    if d.start_ms == 0 || d.stop_ms == 0 {
+        return Err(format!("{at}: `start_ms` and `stop_ms` must be at least 1"));
+    }
+    if !(d.pulse_deg > 0.0 && d.pulse_deg <= 180.0) {
+        return Err(format!("{at}: `pulse_deg` must be above 0, up to 180"));
+    }
+    // Shorter, and a cycle could pass over it.
+    let pulse_ms = 60_000.0 / d.full_speed_rpm * d.pulse_deg / 360.0;
+    if pulse_ms < 2.0 * bus.cycle_ms as f32 {
+        return Err(format!(
+            "{at}: at full speed the input is on for {pulse_ms:.1} ms; it must be two cycles"
+        ));
+    }
+    Ok(SimDrive {
+        speed,
+        turn_input,
+        runs_above: d.runs_above,
+        full_speed_rpm: d.full_speed_rpm,
+        start_ms: d.start_ms,
+        stop_ms: d.stop_ms,
+        pulse_deg: d.pulse_deg,
+    })
+}
+
+/// Check one `[[sim.geneva]]`.
+fn geneva(bus: &ResolvedBus, g: &RawGeneva) -> Result<SimGeneva, String> {
+    let at = format!("sim geneva on `{}`", g.run);
+    let find = |key: &str, name: &str, dir: Direction| {
+        let idx = bus
+            .signal(name)
+            .ok_or_else(|| format!("{at}: `{key}`: there is no signal `{name}`"))?;
+        let sig = &bus.signals[idx];
+        if sig.kind() != SignalKind::Digital || sig.direction != dir {
+            let want = match dir {
+                Direction::Output => "output",
+                Direction::Input => "input",
+            };
+            return Err(format!("{at}: `{key}`: `{name}` must be a digital {want}"));
+        }
+        Ok(idx)
+    };
+    let run = find("run", &g.run, Direction::Output)?;
+    let reverse = match &g.reverse {
+        Some(name) => Some(find("reverse", name, Direction::Output)?),
+        None => None,
+    };
+    if reverse == Some(run) {
+        return Err(format!("{at}: the two outputs must differ"));
+    }
+    let index_input = find("index_input", &g.index_input, Direction::Input)?;
+    let position_inputs = g
+        .position_inputs
+        .iter()
+        .map(|name| find("position_inputs", name, Direction::Input))
+        .collect::<Result<Vec<_>, _>>()?;
+    let count = position_inputs.len();
+    if count == 0 || count > MAX_POSITION_INPUTS {
+        return Err(format!(
+            "{at}: `position_inputs`: {count} inputs; give 1 to {MAX_POSITION_INPUTS}"
+        ));
+    }
+    let inputs: Vec<usize> = [index_input]
+        .into_iter()
+        .chain(position_inputs.iter().copied())
+        .collect();
+    for (n, input) in inputs.iter().enumerate() {
+        if inputs[..n].contains(input) {
+            return Err(format!("{at}: the inputs must differ"));
+        }
+        if bus.driven(*input) {
+            let name = &bus.signals[*input].name;
+            return Err(format!("{at}: `{name}` already has a source"));
+        }
+    }
+    let codes = PocketCodes::new(&g.codes)
+        .filter(|_| g.codes.iter().all(|c| u32::from(*c) < 1 << count))
+        .ok_or_else(|| {
+            format!(
+                "{at}: `codes`: give 2 to {MAX_POCKETS}, each once, that {count} inputs can read"
+            )
+        })?;
+    if !(1..=codes.count()).contains(&g.start) {
+        return Err(format!(
+            "{at}: `start`: {} is not a pocket; it has 1 to {}",
+            g.start,
+            codes.count()
+        ));
+    }
+    if !(g.index_deg > 0.0 && g.index_deg <= 180.0) {
+        return Err(format!("{at}: `index_deg` must be above 0, up to 180"));
+    }
+    // Shorter, and a cycle could pass over it.
+    let index_ms = g.turn_ms as f32 * g.index_deg / 360.0;
+    if index_ms < 2.0 * bus.cycle_ms as f32 {
+        return Err(format!(
+            "{at}: the index is on for {index_ms:.1} ms; `turn_ms` and `index_deg` must give two \
+             cycles"
+        ));
+    }
+    Ok(SimGeneva {
+        run,
+        reverse,
+        index_input,
+        position_inputs,
+        codes,
+        forward: match g.forward_counts {
+            RawCount::Up => GenevaCount::Up,
+            RawCount::Down => GenevaCount::Down,
+        },
+        turn_ms: g.turn_ms,
+        index_deg: g.index_deg,
+        start: g.start,
     })
 }
 
@@ -1696,6 +2071,72 @@ mod tests {
             }
             other => panic!("expected a bus error, got {other:?}"),
         }
+    }
+
+    /// A cryo pump on a chamber (Goal 21), and each way to get it wrong.
+    #[test]
+    fn a_chambers_cryo_pump() {
+        let text = crate::CRYO_CHAMBER_BUS;
+        let bus = resolve("bus.toml", text, &catalogue()).unwrap();
+        let cryo = bus.sim_chambers[0].cryo.as_ref().unwrap();
+        assert_eq!(bus.signals[cryo.compressor].name, "do.ch4");
+        assert_eq!(bus.signals[cryo.valve].name, "do.ch3");
+        assert_eq!(
+            (cryo.speed, cryo.cold_k, cryo.warm_k),
+            (1500.0, 15.0, 290.0)
+        );
+        let sensor = "temperature = \"ai.ch2.value\"";
+        for (from, to, want) in [
+            (
+                "speed = 1500.0",
+                "speed = 0.0",
+                "`cryo.speed` must be more than 0",
+            ),
+            (
+                "cooldown_s = 60.0",
+                "cooldown_s = nan",
+                "`cryo.cooldown_s` must be",
+            ),
+            (
+                "cold_k = 15.0",
+                "cold_k = 25.0",
+                "`cryo.pumps_below_k` must be between",
+            ),
+            ("warm_k = 290.0", "warm_k = 350.0", "goes from 1.4 to 330 K"),
+            ("DT-500DRC-E1", "DT-470", "there is no curve `DT-470`"),
+            ("curve = \"DT-500DRC-E1\"\n", "", "must be scaled in K"),
+            (
+                sensor,
+                "temperature = \"ai.ch1.value\"",
+                "already has a source",
+            ),
+            (
+                sensor,
+                "temperature = \"di.ch2\"",
+                "must be an analog input",
+            ),
+            ("valve = \"do.ch3\"", "valve = \"do.ch2\"", "must differ"),
+            (
+                "compressor = \"do.ch4\"",
+                "compressor = \"do.ch3\"",
+                "must differ",
+            ),
+        ] {
+            assert!(text.contains(from), "{from}");
+            let p = problem(&text.replace(from, to));
+            assert!(p.contains(want), "{to}: {p}");
+        }
+        // Its inputs have a source, and a turbo is not beside it.
+        let linked = format!("{text}\n[[sim.link]]\nfrom = \"do.ch5\"\nto = \"di.ch1\"\n");
+        assert!(resolve("bus.toml", &linked, &catalogue()).is_err());
+        let both = format!(
+            "{text}\n[sim.chamber.turbo]\npump = \"do.ch5\"\ngate = \"do.ch6\"\n\
+             fore = \"do.ch7\"\nspeed = 250.0\nmax_foreline = 1.0\nmax_throughput = 1.0\n\
+             [[sim.pump]]\noutput = \"do.ch5\"\nat_speed_input = \"di.ch5\"\n\
+             accel_ms = 1000\nrundown_ms = 1000\n"
+        );
+        let p = problem(&both);
+        assert!(p.contains("give a `turbo` or a `cryo`, not both"), "{p}");
     }
 
     #[test]
@@ -1894,7 +2335,8 @@ mod tests {
             (
                 "fore = \"do_h2.ch3\"",
                 "fore = \"do.ch1\"",
-                "`turbo.fore`, `throttle.open`, and `throttle.close` must differ",
+                "`turbo.fore`, `throttle.open`, `throttle.close`, `cryo.valve`, and `cryo.compressor` \
+                 must differ",
             ),
             (
                 "pump = \"do.ch5\"",
@@ -1995,7 +2437,7 @@ mod tests {
             (
                 "close = \"do_h2.apc_close\"",
                 "close = \"do_h2.ch3\"",
-                "`throttle.close` must differ",
+                "`throttle.close`, `cryo.valve`, and `cryo.compressor` must differ",
             ),
             (
                 "pressure = \"ai_apc.pressure\"\nposition",
@@ -2374,5 +2816,101 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("`do.ch6` has a match already"), "{err}");
+    }
+
+    #[test]
+    fn a_simulated_geneva() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let load = |text: &str| resolve("bus.toml", text, &catalogue).map_err(|e| e.to_string());
+        let bus = load(crate::GENEVA_BUS).unwrap();
+        let g = &bus.sim_genevas[0];
+        assert_eq!(bus.signals[g.run].name, "do.ch1");
+        assert_eq!(g.position_inputs.len(), 3);
+        assert_eq!((g.codes.count(), g.start), (6, 1));
+        for (from, to, want) in [
+            (
+                "run = \"do.ch1\"",
+                "run = \"di.ch1\"",
+                "must be a digital output",
+            ),
+            (
+                "run = \"do.ch1\"",
+                "run = \"do.ch2\"",
+                "the two outputs must differ",
+            ),
+            (
+                "\"di.ch2\", \"di.ch3\"",
+                "\"di.ch2\", \"di.ch2\"",
+                "the inputs must differ",
+            ),
+            (
+                "[1, 2, 3, 4, 5, 6]",
+                "[1, 2, 3, 4, 5, 8]",
+                "that 3 inputs can read",
+            ),
+            ("[1, 2, 3, 4, 5, 6]", "[1, 2, 2]", "each once"),
+            ("index_deg = 36.0", "index_deg = 0.0", "must be above 0"),
+            (
+                "index_deg = 36.0",
+                "index_deg = 3.0",
+                "must give two cycles",
+            ),
+            (
+                "index_deg = 36.0",
+                "index_deg = 36.0\nstart = 7",
+                "it has 1 to 6",
+            ),
+        ] {
+            assert!(crate::GENEVA_BUS.contains(from), "{from}");
+            let p = load(&crate::GENEVA_BUS.replace(from, to)).unwrap_err();
+            assert!(p.contains(want), "{to}: {p}");
+        }
+        let twice = format!(
+            "{}\n[[sim.link]]\nfrom = \"do.ch8\"\nto = \"di.ch2\"\n",
+            crate::GENEVA_BUS
+        );
+        assert!(load(&twice).unwrap_err().contains("already has a source"));
+    }
+
+    #[test]
+    fn a_simulated_drive() {
+        let catalogue = Catalogue::builtin().unwrap();
+        let load = |text: &str| resolve("bus.toml", text, &catalogue).map_err(|e| e.to_string());
+        let text = crate::BENCH_DRIVE_CONFIG;
+        let bus = load(text).unwrap();
+        assert_eq!(bus.signals[bus.sim_drives[0].speed].name, "ao.speed");
+        for (from, to, want) in [
+            (
+                "speed = \"ao.speed\"",
+                "speed = \"do.ch1\"",
+                "must be an analog output",
+            ),
+            (
+                "turn_input = \"di.ch6\"",
+                "turn_input = \"do.ch6\"",
+                "must be a digital input",
+            ),
+            (
+                "turn_input = \"di.ch6\"",
+                "turn_input = \"di.ch8\"",
+                "already has a source",
+            ),
+            (
+                "full_speed_rpm = 60.0",
+                "full_speed_rpm = 0.0",
+                "must be a number above zero",
+            ),
+            (
+                "full_speed_rpm = 60.0",
+                "full_speed_rpm = 600.0",
+                "it must be two cycles",
+            ),
+            ("pulse_deg = 15.0", "pulse_deg = 0.0", "must be above 0"),
+            ("runs_above = 7.4", "runs_above = 60.0", "and below 60"),
+        ] {
+            assert!(text.contains(from), "{from}");
+            let p = load(&text.replace(from, to)).unwrap_err();
+            assert!(p.contains(want), "{to}: {p}");
+        }
     }
 }

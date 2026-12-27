@@ -274,12 +274,16 @@ fn setpoint_field(
     let (name, slot) = match command {
         DeviceCommand::SetLoad(_) => ("Load setpoint", 0),
         DeviceCommand::SetTune(_) => ("Tune setpoint", 1),
+        DeviceCommand::GoTo(_) => ("Pocket", 0),
+        DeviceCommand::StartAt(_) => ("Speed", 0),
         _ => ("Setpoint", 0),
     };
     let id = ui.make_persistent_id(("tray setpoint", device.0, slot));
     let current = status.setpoint(command).unwrap_or(0.0);
     let mut value = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(current);
     let (lo, hi) = info.range.unwrap_or((0.0, f32::MAX));
+    // An indexer that does not know its pocket has none to begin with.
+    value = value.max(lo);
     let label = ui.label(name);
     let unit = if info.unit.is_empty() {
         String::new()
@@ -291,7 +295,8 @@ fn setpoint_field(
             enabled,
             DragValue::new(&mut value)
                 .range(lo..=hi)
-                .max_decimals(1)
+                .max_decimals(usize::from(!command.is_whole()))
+                .speed(if command.is_whole() { 0.1 } else { 1.0 })
                 .suffix(unit),
         )
         .labelled_by(label.id);
@@ -361,5 +366,8 @@ pub(crate) fn kind_title(kind: DeviceKind) -> &'static str {
         DeviceKind::TemperatureController => "Temperature controller",
         DeviceKind::Contactor => "Contactor",
         DeviceKind::RfMatch => "RF match",
+        DeviceKind::CryoPump => "Cryo pump",
+        DeviceKind::GenevaIndexer => "Geneva indexer",
+        DeviceKind::RotationDrive => "Rotation drive",
     }
 }

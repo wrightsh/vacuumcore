@@ -556,6 +556,7 @@ impl Leaves<Leaf, Condition> for ToolLeaves<'_> {
             // and has no recipe (D97).
             Condition::State { .. }
             | Condition::Threshold { .. }
+            | Condition::Position { .. }
             | Condition::Signal { .. }
             | Condition::Param { .. } => false,
         }

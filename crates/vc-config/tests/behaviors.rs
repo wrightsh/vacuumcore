@@ -1162,8 +1162,9 @@ fn a_system_cannot_be_named_tool() {
     );
 }
 
-/// The demo tool has no temperature controller and no contactor (Goal 17):
-/// the demo bus with what they need, and the two devices.
+/// The demo tool has no temperature controller and no contactor (Goal 17),
+/// and no cryo pump, indexer, or rotation drive (Goal 21): the demo bus with what they
+/// need, and the devices.
 fn with_a_heater(devices: &str) -> (vc_config::ResolvedBus, String) {
     let port = r#"
 [[slave]]
@@ -1181,6 +1182,18 @@ param = { decimals = 1 }
 position = 16
 type = "EL2008"
 name = "do_k"
+[[slave]]
+position = 17
+type = "EL3064"
+name = "ai_c"
+[[slave]]
+position = 18
+type = "EL1008"
+name = "di_k"
+[[slave]]
+position = 19
+type = "EL4002"
+name = "ao_k"
 "#;
     let device = r#"
 [[device]]
@@ -1203,6 +1216,40 @@ system = "chamber"
 type = "contactor"
 output = "do_k.ch1"
 switch_ms = 100
+
+[[device]]
+name = "cryo"
+system = "chamber"
+type = "cryo_pump"
+compressor = "do_k.ch2"
+temperature = "ai_c.ch1.value"
+curve = "DT-500DRC-E1"
+cold_below_k = 20.0
+warm_above_k = 25.0
+cooldown_timeout_ms = 10800000
+warm_ms = 60000
+
+[[device]]
+name = "crucible"
+system = "chamber"
+type = "geneva_indexer"
+run = "do_k.ch3"
+index_input = "di_k.ch1"
+position_inputs = ["di_k.ch2", "di_k.ch3", "di_k.ch4"]
+codes = [1, 2, 3, 4, 5, 6]
+step_timeout_ms = 8000
+
+[[device]]
+name = "dome"
+system = "chamber"
+type = "rotation_drive"
+speed = "ao_k.ch1.value"
+turn_input = "di_k.ch5"
+min_speed = 1.0
+start_timeout_ms = 20000
+turn_timeout_ms = 15000
+stop_ms = 3000
+park_speed = 1.0
 "#;
     let catalogue = Catalogue::builtin().expect("built-in catalogue");
     let bus = resolve("bus.toml", &format!("{DEMO_BUS}{port}"), &catalogue).expect("demo bus");
@@ -1225,6 +1272,9 @@ fn kind_index(kind: vc_api::DeviceKind) -> usize {
         K::TemperatureController => 7,
         K::Contactor => 8,
         K::RfMatch => 9,
+        K::CryoPump => 10,
+        K::GenevaIndexer => 11,
+        K::RotationDrive => 12,
     }
 }
 
@@ -1257,7 +1307,7 @@ fn every_command_and_settled_state_of_every_kind_reaches_a_command_node() {
     );
     let (bus, text) = with_a_heater(&text);
     let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
-    let mut seen = [false; 10];
+    let mut seen = [false; 13];
     // Per system: the nodes, and what each command node must compile to.
     let mut nodes: Vec<(String, Vec<String>, Vec<vc_api::behavior::NodeCommand>)> = Vec::new();
     for (n, d) in devices.devices.iter().enumerate() {
@@ -1383,7 +1433,7 @@ fn every_value_of_every_kind_reaches_a_recipe_with_its_devices_range() {
     use vc_api::ValuePlace;
     let (bus, text) = with_a_heater(DEMO_DEVICES);
     let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
-    let mut seen = [false; 10];
+    let mut seen = [false; 13];
     for d in &devices.devices {
         let kind = d.kind();
         let places = kind.value_places();
@@ -1476,5 +1526,134 @@ fn every_value_of_every_kind_reaches_a_recipe_with_its_devices_range() {
     ] {
         assert!(seen[n], "{kind:?} has a value place but no demo device");
         assert_eq!(kind_index(kind), n);
+    }
+}
+
+/// The heater set-up's crucible in a behavior of its system `chamber`.
+fn with_the_crucible(behaviors: &str) -> Result<vc_config::ResolvedBehaviors, String> {
+    let (bus, text) = with_a_heater(DEMO_DEVICES);
+    let devices = resolve_devices("devices.toml", &text, &bus).expect("devices");
+    let source = BehaviorSource {
+        owner: "chamber",
+        file: "chamber.json",
+        text: behaviors,
+    };
+    resolve_behaviors(&[source], &devices, &bus).map_err(|e| e.to_string())
+}
+
+/// Goal 21 (D205): a condition can name a pocket, and only one the indexer
+/// has.
+#[test]
+fn a_condition_names_a_pocket() {
+    let check = |condition: &str| {
+        with_the_crucible(&format!(
+            r#"{{ "states": ["s"], "behaviors": [ {{ "name": "b", "root":
+                {{ "kind": "check", "conditions": [ {condition} ] }} }} ] }}"#
+        ))
+    };
+    let all = check(r#"{ "device": "crucible", "position": 3 }"#).expect("a pocket");
+    let tree = &all.owner("chamber").expect("the system").behaviors[0].tree;
+    assert!(matches!(
+        tree.conditions(NodeId(0)),
+        [Condition::Position { position: 3, .. }]
+    ));
+    for (condition, want) in [
+        (
+            r#"{ "device": "crucible", "position": 7 }"#,
+            "7 is not a pocket of `crucible`; it has 1 to 6",
+        ),
+        (
+            r#"{ "device": "crucible", "position": 0 }"#,
+            "0 is not a pocket",
+        ),
+        (
+            r#"{ "device": "crucible", "position": 2.5 }"#,
+            "whole number",
+        ),
+        (
+            r#"{ "device": "crucible", "position": 3, "state": "at_position" }"#,
+            "has a `state` or a `position`",
+        ),
+        (r#"{ "device": "cryo", "position": 3 }"#, "has no pockets"),
+        (
+            r#"{ "signal": "di_k.ch1", "on": true, "position": 3 }"#,
+            "applies only to a `device`",
+        ),
+    ] {
+        let p = check(condition).expect_err(condition);
+        assert!(p.contains(want), "{condition}: {p}");
+    }
+}
+
+/// A pocket is a whole number wherever it is written: in a behavior, as a
+/// default, and in a recipe.
+#[test]
+fn a_pocket_is_a_whole_number_everywhere() {
+    let go = |value: &str, recipe: &str| {
+        with_the_crucible(&format!(
+            r#"{{ "states": ["s"], "behaviors": [ {{ "name": "b", {recipe} "root":
+                {{ "kind": "command", "commands": [
+                    {{ "device": "crucible", "command": "geneva.go", "value": {value},
+                       "until": "at_position" }} ] }} }} ] }}"#
+        ))
+    };
+    go("6", "").expect("pocket 6");
+    for value in ["2.5", "0", "7"] {
+        let p = go(value, "").expect_err(value);
+        assert!(
+            p.contains("is not a pocket of `crucible`; it has 1 to 6"),
+            "{p}"
+        );
+    }
+    let recipe = |default: &str| {
+        format!(
+            r#""recipe": {{ "run": [ {{ "name": "pocket", "type": "float", "min": 0,
+                "max": 20, "default": {default} }} ] }},"#
+        )
+    };
+    let param = r#"{ "param": "pocket" }"#;
+    let p = go(param, &recipe("1.5")).expect_err("a default of 1.5");
+    assert!(p.contains("whole number"), "{p}");
+    let all = go(param, &recipe("2")).expect("a recipe with a pocket");
+    let shape = all.owner("chamber").expect("the system").behaviors[0]
+        .recipe
+        .as_ref()
+        .expect("a recipe");
+    let pocket = shape.param("pocket").expect("the parameter");
+    assert!(pocket.is_whole());
+    assert_eq!(pocket.range, Some((1.0, 6.0)));
+
+    // A system's setting: its default here, and a saved value.
+    let with_setting = |default: &str| {
+        with_the_crucible(&format!(
+            r#"{{ "states": ["s"],
+                "settings": [ {{ "name": "load_pocket", "type": "float", "min": 1,
+                    "max": 6, "default": {default} }} ],
+                "behaviors": [ {{ "name": "b", "root":
+                {{ "kind": "command", "commands": [ {{ "device": "crucible",
+                    "command": "geneva.go", "value": {{ "setting": "load_pocket" }} }} ] }} }} ] }}"#
+        ))
+    };
+    let p = with_setting("1.5").expect_err("a default of 1.5");
+    assert!(p.contains("takes a whole number"), "{p}");
+    let all = with_setting("2").expect("a setting with a pocket");
+    assert!(all.owner("chamber").expect("the system").settings[0].is_whole());
+}
+
+/// A speed that the drive does not turn at is refused as the file is read:
+/// the device would refuse it in the run (Goal 21, D210).
+#[test]
+fn a_speed_the_drive_does_not_turn_at_is_refused() {
+    let start = |value: &str| {
+        with_the_crucible(&format!(
+            r#"{{ "states": ["s"], "behaviors": [ {{ "name": "b", "root":
+                {{ "kind": "command", "commands": [ {{ "device": "dome",
+                    "command": "drive.start", "value": {value}, "until": "running" }} ] }} }} ] }}"#
+        ))
+    };
+    start("1.5").expect("a speed, and no whole number");
+    for value in ["0", "0.9", "10.5"] {
+        let p = start(value).expect_err(value);
+        assert!(p.contains("is not a speed `dome` turns at"), "{p}");
     }
 }

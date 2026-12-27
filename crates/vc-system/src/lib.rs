@@ -1228,6 +1228,10 @@ impl<D: Devices> Leaves<Leaf, Condition> for SystemLeaves<'_, D> {
                     .status(device)
                     .is_some_and(|s| s.within(above.flatten(), below.flatten()))
             }
+            Condition::Position { device, position } => self
+                .devices
+                .status(device)
+                .is_some_and(|s| s.at_pocket(position)),
             Condition::Signal { signal, on } => self.devices.input(signal) == Some(on),
             Condition::Param { param, is } => self.param(param) == Some(f32::from(is)),
             // A system reads devices and signals, never another system.
