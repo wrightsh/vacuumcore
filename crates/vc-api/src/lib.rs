@@ -111,7 +111,20 @@ pub struct CycleStats {
     pub latency_max_ns: u64,
     /// Number of cycle deadlines missed entirely.
     pub overruns: u64,
+    /// The same delay's mean, and what 99.9 % of the wake-ups are within,
+    /// rounded up to a whole µs.
+    pub latency_mean_ns: u64,
+    pub latency_p999_ns: u64,
+    /// How many wake-ups were later than each of [`LATE_NS`].
+    pub late: [u64; LATE_NS.len()],
+    /// From a wake-up to the end of its cycle's work, the exchange with the
+    /// bus included: the mean and the longest.
+    pub work_mean_ns: u64,
+    pub work_max_ns: u64,
 }
+
+/// The delays that late wake-ups are counted by: 100, 150, and 200 µs.
+pub const LATE_NS: [u64; 3] = [100_000, 150_000, 200_000];
 
 impl CycleStats {
     /// The configured cycle rate in Hz, or 0 if the period is unknown.
@@ -121,5 +134,20 @@ impl CycleStats {
         } else {
             1e9 / self.nominal_period_ns as f64
         }
+    }
+
+    /// The spread of the delays and the time that the work takes, as a line to
+    /// print when a run ends.
+    pub fn spread(&self) -> String {
+        let us = |ns: u64| ns as f64 / 1000.0;
+        let [over_100, over_150, over_200] = self.late;
+        format!(
+            "latency mean {:.1} µs, 99.9 % within {:.0} µs, over 100/150/200 µs: \
+             {over_100}/{over_150}/{over_200}; work mean {:.1} / max {:.1} µs",
+            us(self.latency_mean_ns),
+            us(self.latency_p999_ns),
+            us(self.work_mean_ns),
+            us(self.work_max_ns),
+        )
     }
 }

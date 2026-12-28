@@ -304,6 +304,7 @@ fn run(config: RunnerConfig, stop: &AtomicBool, cycle: &mut impl FnMut(bool, Cyc
         // Next deadline on the grid; skip and count any missed ones.
         deadline = deadline.saturating_add(period_ns);
         let now = rt::now_ns();
+        stats.record_work(now);
         if deadline <= now {
             let missed = (now - deadline) / period_ns + 1;
             deadline = deadline.saturating_add(period_ns.saturating_mul(missed));

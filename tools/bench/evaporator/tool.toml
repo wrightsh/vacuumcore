@@ -1,0 +1,4 @@
+# The evaporator's three device kinds on the bench at once (Goal 21).
+format = 1
+name = "bench-evaporator"
+title = "Bench: evaporator devices"

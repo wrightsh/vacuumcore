@@ -1122,7 +1122,7 @@ impl Panel {
         let actual = self.snapshot.eng.get(signal).copied().unwrap_or(0.0);
         let raw = self.snapshot.raw.get(signal).copied().unwrap_or(0);
 
-        ui.label(self.short_name(signal));
+        let name = ui.label(self.short_name(signal));
         // A device owns this output: it is the only writer, so show it
         // read-only with the owner's name. A slider here would also follow
         // the device's value and send it back as an edit.
@@ -1133,15 +1133,37 @@ impl Panel {
             return;
         }
         let mut value = self.setpoints[signal].unwrap_or(actual);
-        let slider = Slider::new(&mut value, lo..=hi)
-            .suffix(suffix(&unit))
-            .max_decimals(3);
         let reason = Access::signal(&self.access.set_analog, signal).map(str::to_owned);
-        let mut response = ui.add_enabled(reason.is_none(), slider);
-        if let Some(reason) = &reason {
-            response = response.on_disabled_hover_text(reason);
-        }
-        if response.changed() {
+        // Beside the slider a field of its own: the slider's sends each digit
+        // as it is typed, so that 0.405 would be 0 V first, and loses the
+        // digits after it when the value comes back rounded.
+        let mut sent = None;
+        ui.horizontal(|ui| {
+            let slider = Slider::new(&mut value, lo..=hi)
+                .max_decimals(3)
+                .show_value(false);
+            let mut slid = ui.add_enabled(reason.is_none(), slider);
+            let mut entered = value;
+            let field = DragValue::new(&mut entered)
+                .range(lo..=hi)
+                .max_decimals(3)
+                .speed(f64::from(hi - lo) / 1000.0)
+                .suffix(suffix(&unit))
+                .update_while_editing(false);
+            let mut field = ui.add_enabled(reason.is_none(), field).labelled_by(name.id);
+            if let Some(reason) = &reason {
+                slid = slid.on_disabled_hover_text(reason);
+                field = field.on_disabled_hover_text(reason);
+            }
+            // Dragged, or typed and Enter; clicking away sends nothing.
+            let left = field.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if slid.changed() {
+                sent = Some(value);
+            } else if field.changed() && !left {
+                sent = Some(entered);
+            }
+        });
+        if let Some(value) = sent {
             self.set_analog(id, value);
         }
         ui.label(value_text(actual, &unit));
@@ -1654,6 +1676,47 @@ mod tests {
         assert_eq!(s.raw[ai2.index()], 0);
         // Shown once as the output's actual value and once as the input.
         assert_eq!(h.get_all_by_label("7.500 V").count(), 2);
+    }
+
+    /// Typed digit by digit, a value goes to the output once, whole, on
+    /// Enter; Esc or clicking away sends nothing.
+    #[test]
+    fn a_typed_analog_output_is_sent_whole_on_enter() {
+        let mut h = harness();
+        settle(&mut h, |s| s.cycle > 0);
+        let ao1 = id(&h, "ao.ch1.value");
+        let typed = |h: &mut Harness<'static, BenchApp>, text: &str, end: Option<egui::Key>| {
+            let field = egui::accesskit::Role::SpinButton;
+            h.get_by_role_and_label(field, "ch1.value").focus();
+            h.step();
+            h.step();
+            let before = h.state().setpoints[ao1.index()];
+            for c in text.chars() {
+                let focused = h.get_by(|n| n.is_focused());
+                focused.type_text(&c.to_string());
+                // Long enough for the task to have it, were it sent.
+                for _ in 0..5 {
+                    h.step();
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert_eq!(h.state().setpoints[ao1.index()], before, "sent at {c}");
+            }
+            match end {
+                Some(key) => h.key_press(key),
+                None => h.get_by_label("4 · ao — EL4002").click(),
+            }
+            h.step();
+            h.step();
+        };
+        typed(&mut h, "0.405", Some(egui::Key::Enter));
+        settle(&mut h, |s| (s.eng[ao1.index()] - 0.405).abs() < 0.001);
+        assert_eq!(h.state().setpoints[ao1.index()], Some(0.405));
+        typed(&mut h, "9.5", Some(egui::Key::Escape));
+        assert_eq!(h.state().setpoints[ao1.index()], Some(0.405));
+        typed(&mut h, "9.5", None);
+        assert_eq!(h.state().setpoints[ao1.index()], Some(0.405));
+        typed(&mut h, "0.411", Some(egui::Key::Enter));
+        assert_eq!(h.state().setpoints[ao1.index()], Some(0.411));
     }
 
     #[test]

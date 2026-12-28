@@ -2275,6 +2275,170 @@ vc-operator-0.16`, each on 0.16 with `do.ch3` on and `recipe` running:
 every output went off, checked by the operator. The turbo pump's test
 was run the same evening; see "Turbo pump" above.
 
+### The evaporator's devices on the bench (Goal 21 step 21.9)
+
+Run 2026-12-27: the scripts of step 2 passed, and the outputs went off in step 4.
+The timing of step 3 was accepted by the user for now, with a 30-minute pair
+owed. This is the list that was followed, with the results at its end.
+
+There is no cryo pump, indexer, or dome on the bench: its wires play their
+sensors. The rail as `ethercat slaves` showed it on 2026-12-27 is EK1100,
+EL2008, EL1008, EL3062, EL4002, EL2624, EL6021, and all four bus files are for
+that one. If a terminal has been added or taken off since, the program says
+which before it starts, and nothing is switched.
+
+**1. Wires.** Every one is from an earlier goal. Look that each is still there,
+with the 24 V off:
+
+| From | To | Used by |
+|---|---|---|
+| EL2624 relay 1 | EL1008 input 5 | indexer: index |
+| EL2624 relay 2 | EL1008 input 6 | cryo: compressor runs; indexer: bit 1; dome: once a turn |
+| EL2624 relay 3 | EL1008 input 7 | indexer: bit 2 |
+| EL2624 relay 4 | EL1008 input 8 | indexer: bit 3; cryo and dome: interlock |
+| EL2008 output 1 | EL1008 input 1 | indexer: interlock; step 4: once a turn |
+| EL4002 channel 1 | EL3062 channel 1 | cryo: sensor's voltage; dome: its speed read back |
+
+Each relay's other contact is at 24 V. Nothing but LEDs may be on EL2008
+outputs 4, 5, and 6. Put a voltmeter on EL4002 channel 1, and one on channel 2
+for step 4.
+
+**2. The three scripts,** about two minutes together. Close every other program
+that uses the bus first; "Device or resource busy" means that one still does.
+
+```
+cargo test --release -p vc-bench --features igh --test bench_evaporator \
+    -- --ignored --test-threads 1 --nocapture
+```
+
+One alone: put `the_cryo_pump`, `the_geneva_indexer`, or `the_rotation_drive`
+before the `--`. Each line that begins with `LOOK` is held for about three
+seconds, to compare with the meter and the LEDs:
+
+| Script | What to see |
+|---|---|
+| Cryo pump | About 0.41 V at 290 K and 2.02 V at 12 K. Output 4 on from Start, and still on in the `warm` fault; off when the interlock is lost and after All off |
+| Geneva indexer | Output 4 on in a move and off at the pocket. From 3 to 1, output 5 comes on half a second before output 4. Both off after All off |
+| Rotation drive | 5.00 V at 30 turns a minute, 1.25 V while it parks, and 0 V in a fault, when parked, and after All off |
+
+Keep what they print: the three temperatures, the times to the motor and the
+speed going off, and the bus losses, which must be 0.
+
+**3. Timing** (D165, D216), both runs on the same day, about 30 minutes each, with the
+screen's lock and blanking off. Run A is the program as it was before this
+goal, `99eea28`, with only the measurements of D215 added, in `target/bench-a/`:
+
+```
+target/bench-a/vc-operator --backend igh --rt --rt-cpu 5 \
+    --tool tools/bench/small-tool --config target/bench-a/bus.toml
+```
+
+Start `recipe` on `flow_steps`, and again whenever it ends. Beside it, in
+another terminal:
+
+```
+stress-ng --cpu 5 --io 1 --vm 1 --timeout 1800
+```
+
+Close the window when `stress-ng` ends, and keep the line with the cycles. Then
+run B, the program with the three kinds, in `target/bench-b/`. Both are copies,
+so that no build or `cargo run` replaces them:
+
+```
+target/bench-b/vc-operator --backend igh --rt --rt-cpu 5 \
+    --tool tools/bench/evaporator
+```
+
+Run C is the new program on run A's set-up, used as run A is:
+
+```
+target/bench-b/vc-operator --backend igh --rt --rt-cpu 5 \
+    --tool tools/bench/small-tool --config target/bench-a/bus.toml
+```
+
+For run B, log in as Admin. On the Maintenance tab set `ao.ch1.value` to 0.405 V, which is
+290 K, before anything else: at 0 V the cryo pump faults. On the Manual tab:
+
+- `cryo`: Start. Output 6 goes on, and it is `cooling`.
+- `crucible`: Go to pocket 2. Output 4 goes on, and it is `moving`.
+- `dome`: Start at 30. The meter on channel 2 shows 5.00 V, and it is `starting`.
+
+Their time-outs are three hours long in this set-up, so all three stay on with
+nobody playing them. Run `stress-ng` beside it as in run A. It passes with 0
+overruns in both, both maximum latencies under 200 µs, and the 99.9 % level of run
+B at most 35 µs above run A's (D216).
+
+**4. Outputs off,** with the three devices on as in run B, each from a new
+start. Look at outputs 4 and 6 and the meter on channel 2 each time:
+
+- Close the window.
+- `pkill -9 -x vc-operator`
+- Pull the EtherCAT cable. Put it back: the outputs stay off, and the devices
+  say `io_invalid`.
+
+The LEDs go off and the meter goes to 0 V within about 0.1 s.
+
+| Check | Result |
+|---|---|
+| Cryo pump script, 2026-12-27 | Passed. 10, 15, and 20 K played read 10.11, 15.05, and 20.04 K. Compressor lost 520 ms after its contact opened, cool-down time-out after 5000 ms |
+| Geneva indexer script, 2026-12-27 | Passed. The motor went off 20 ms after the index relay was set, and came on 500 ms after the direction. `MoveTimeout` after 3000 ms, `WrongPosition` and `NoPosition` after 20 ms, `Overran` and `PositionLost` after 70 ms |
+| Rotation drive script, 2026-12-27 | Passed. The speed at zero 20 ms after the sensor relay was set, start time-out after 12000 ms |
+| The three scripts together | 113 s, 0 bus losses at every step |
+| Meter and LEDs as the `LOOK` lines say | Not looked at, by the user's choice: the numbers read back through the loopback wires are taken |
+| Run A, 2026-12-27 | 191 188 cycles, period 9838 / 10000 / 10157 µs, max latency 181 µs, 0 overruns |
+| Run B, 2026-12-27 | 195 593 cycles, period 9824 / 10000 / 10195 µs, max latency 204 µs, 0 overruns. **Not met:** over 200 µs, though 23 µs above run A |
+| Run A again, 2026-12-27, after a reboot | 183 265 cycles, period 9858 / 9999 / 10143 µs, max latency 149 µs, 0 overruns |
+| Run B again, the same | 185 127 cycles, period 9838 / 10000 / 10188 µs, max latency 198 µs, 0 overruns. **Not met:** 49 µs above run A, where 35 is allowed |
+| A 30-minute pair by D216 | Not run. The user accepted the timing for now (2026-12-27) on the three 10-minute runs below; the pair is owed |
+| Off after closing, `kill -9`, cable pulled, 2026-12-27 | LEDs 4 and 6 went off in all three, seen by the user. After the cable was back each device took a Reset, so each had faulted, and by the command log none was started before it. The dome's speed was not metered |
+
+A relay on the bench is seen one cycle later than on the simulator, 20 ms in
+place of 10: its contact and the EL1008's filter. The measured speed, 56.1 for a
+pulse a second, is read 70 ms after the next pulse was due, and falls while it
+waits for one.
+
+Run B of 2026-12-27 does not meet D165. It is the first run on core 5 over
+200 µs, and run A, without the new kinds, was at 181 µs already, against a mean
+of 152. The figure is how late the thread wakes, taken before the cycle's work
+begins, so the three kinds' own work is not in it. The program sent no command
+from 19:05 until it was closed at 19:36.
+
+The second pair, after a reboot, does not meet it either, so chance is a weaker
+explanation: run B was above run A by 23 and by 49 µs, where nine earlier pairs
+went from −27 to +30. The pairs do not say what it comes from, because they
+differ in two things at once: the program, and what it runs. Run A has the small
+bench tool with `flow_steps` repeating, and run B has the three new kinds waiting
+with their outputs on. In the cyclic task the new program differs only in the new
+kinds' own code. Next is run C, the new program on run A's set-up: against run A
+it shows the program alone, and against run B the set-up alone.
+
+The runs above gave one number each, their worst cycle. From here on the program
+prints a second line (D215): the mean delay, what 99.9 % of the wake-ups are
+within, how many were over 100, 150, and 200 µs, and how long the cycles' work
+took. To find the cause, runs A, C, and B of 10 minutes each are enough
+(`stress-ng ... --timeout 600`): 60 000 cycles show the spread. The step is
+judged by a pair of 30-minute runs (D216).
+
+| 10-minute run | Max latency | The second line |
+|---|---|---|
+| A, 63 435 cycles | 199 µs | mean 24.3, 99.9 % within 154 µs, over 100/150/200: 2323/86/0; work mean 63.2, max 463.4 µs |
+| C, 62 720 cycles | 149 µs | mean 18.2, 99.9 % within 123 µs, over: 465/0/0; work mean 62.0, max 448.8 µs |
+| B, 65 224 cycles | 127 µs | mean 26.0, 99.9 % within 106 µs, over: 135/0/0; work mean 78.5, max 456.5 µs |
+
+2026-12-27, in that order between 21:00 and 21:44, 0 overruns in each. Run B is the
+best of the three by its late wake-ups and run A, the old program, the worst, so
+neither the program nor the new kinds make the thread wake later. What the two
+failed pairs show is how much this machine differs from run to run: the old
+program alone had maxima of 181, 149, and 199 µs that evening.
+
+Run B's work was 16 µs a cycle longer on average, and why is not known. It is not
+the kinds' own code: the task without the bus takes 0.95 µs a cycle on the small
+tool and 0.86 µs on the three kinds. It is 0.8 % of a cycle in all.
+
+In run B `ao.ch1` was at 0.4 and then 0.5 V: the Maintenance tab's field did not
+take 0.405. It sent each digit as it was typed, 0 V first. It now sends the whole
+value on Enter (D214).
+
 ### Where the wake-up latency comes from (2026-12-21)
 
 A quick look at why the worst case is about 150 µs, with short

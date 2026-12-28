@@ -98,4 +98,5 @@ fn report(t: &CycleStats, cycle: u64) {
         t.latency_max_ns / 1000,
         t.overruns
     );
+    println!("  {}", t.spread());
 }

@@ -2729,7 +2729,7 @@ command line; keeping it per tool in `operator.json`, which `vc-bench`
 does not read.
 
 **D165 (2026-12-20) — The timing criterion allows the spread between two
-runs (Goal 15).** D82 asked that run B's maximum latency be no worse
+runs (Goal 15).** *Its third point is replaced by D216.* D82 asked that run B's maximum latency be no worse
 than run A's. Since Goal 7 the runs have been made the same way: the
 cyclic core on the isolated core 5, `stress-ng --cpu 5 --io 1 --vm 1
 --timeout 1800` beside it, about 30 minutes each. From Goal 7 to Goal 15
@@ -3336,6 +3336,48 @@ its gauge, as a chamber's can. A pump that warms still gives back nothing.
 In the layout editor an icon that keeps its shape has one number for its size,
 not two (adds to D211): it is drawn at the smaller, so a change of one of them did
 nothing that could be seen.
+
+**D214 (2026-12-27) — A typed raw output is sent on Enter (Goal 21).** Found by
+the user on the bench: the number beside an analog output's slider on the
+Maintenance tab would not take 0.405. The slider's own field sent each digit as
+it was typed, so an output went to 0 V and then to 0.4 on the way, and dropped the
+text when the value came back rounded. It is now a field of its own: Enter sends
+the whole value, Esc or clicking away sends nothing, as in the editors (D113).
+The slider, and a drag on the number, send as they move, as before.
+
+**D215 (2026-12-27) — A run also says how its delays spread, and how long its
+work takes (Goal 21).** Asked for by the user, after two timing pairs that did not
+meet D165 and did not say why. The cyclic task was known by one figure a run, its
+latest wake-up. When a run ends the program now prints a second line: the mean
+delay, the µs that 99.9 % are within, how many were over 100, 150, and 200 µs, and
+the mean and longest time from a wake-up to the end of that cycle's work, the
+exchange with the bus included. The counting costs about 45 ns a cycle and nothing
+is allocated or searched. The criterion of D165 was left as it was, and changed the
+same evening (D216). The counts are from
+the program's start, so a bus that is still coming up is in them.
+
+**D216 (2026-12-27) — Two timing runs are compared by the 99.9 % level (Goal
+21).** Chosen by the user. It replaces the third point of D165; the rest of that
+stands. The criterion is now:
+
+- 0 overruns in both runs;
+- each run's maximum latency under 200 µs;
+- the delay that 99.9 % of run B's wake-ups are within no more than 35 µs above
+  run A's. If it is more, the pair is run again the same day, as D165 has it.
+
+It was changed after two pairs had failed the old one, and before the pair that is
+to decide step 21.9. Those two stay failed: the first is over 200 µs and fails
+this one as well, and the second, 49 µs apart by its maxima, has no 99.9 % level to
+judge. The reason: on that evening the old program alone had maxima of 181, 149,
+and 199 µs, so two worst cycles can be further apart than 35 µs with nothing
+changed. D165 did not take a percentile because the program printed none, which it
+does since D215, and because an overrun comes from the worst cycle; the 200 µs on
+each maximum still covers that.
+
+What is not known is how much the 99.9 % level itself differs from run to run. In
+the three 10-minute runs it was 154, 123, and 106 µs, the first two on the same
+set-up, so 35 µs may be tight for it too. The figure is to be looked at again when
+there are more runs.
 
 ## Open
 

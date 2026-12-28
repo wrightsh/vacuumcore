@@ -1,0 +1,38 @@
+# The evaporator's three kinds on the bench at once (Goal 21), for use with
+# tools/bench/evaporator/bus.toml. The time-outs are hours long, so that each
+# keeps its outputs on with nobody playing its sensors.
+
+[[device]]
+name = "cryo"
+type = "cryo_pump"
+compressor = "do.ch6"
+temperature = "ai.ch1.value"
+curve = "DT-500DRC-E1"
+cold_below_k = 20.0
+warm_above_k = 25.0
+cooldown_timeout_ms = 10800000
+warm_ms = 3000
+on_fault = "hold"
+
+[[device]]
+name = "crucible"
+type = "geneva_indexer"
+run = "do.ch4"
+reverse = "do.ch5"
+index_input = "di.ch5"
+position_inputs = ["di.ch6", "di.ch7", "di.ch8"]
+codes = [1, 2, 3, 4, 5, 6]
+step_timeout_ms = 10800000
+reverse_wait_ms = 500
+shortest = true
+
+[[device]]
+name = "dome"
+type = "rotation_drive"
+speed = "ao.speed"
+turn_input = "di.ch1"
+min_speed = 7.5
+start_timeout_ms = 10800000
+turn_timeout_ms = 12000
+stop_ms = 3000
+park_speed = 7.5
