@@ -1,6 +1,6 @@
 # The VacuumCore bench for the Geneva indexer check (Goal 21), without the
-# EL3314. There is no indexer on it: its relays play the sensors. Not yet run
-# on the bench (step 21.9).
+# EL3314 and with the EL6021 on its end. There is no indexer on it: its
+# relays play the sensors. It has run on the bench (step 21.9).
 #
 # - EL2008 output 4 is the motor's relay and output 5 the direction's, LEDs
 #   here.
@@ -49,6 +49,12 @@ name = "ao"
 position = 5
 type = "EL2624"
 name = "relay"
+
+# The E5CC's serial line (Goal 17), which nothing here uses: it is on the rail.
+[[slave]]
+position = 6
+type = "EL6021"
+name = "com"
 
 # Simulator only: the wire that plays the interlock to try.
 [[sim.link]]

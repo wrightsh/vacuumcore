@@ -125,5 +125,6 @@ impl eframe::App for BenchApp {
             t.latency_max_ns / 1000,
             t.overruns
         );
+        let _ = writeln!(std::io::stdout(), "{}", t.spread());
     }
 }

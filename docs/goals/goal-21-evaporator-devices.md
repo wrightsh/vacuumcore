@@ -718,7 +718,18 @@ As the add-device skill lists for every kind, three times. And:
   inside, which the gauge on the Regen port reads (D213). The stand-ins are the
   pocket codes, the curve, the dome's speeds, and the vent's output; the Aux
   Valve and the second high-vacuum line are given to no device.
-- [ ] **21.9 On the bench,** each kind with outputs looped to inputs.
+- [x] **21.9 On the bench,** each kind with outputs looped to inputs.
+  *Result (2026-12-27):* a script for each kind,
+  `apps/vc-bench/tests/bench_evaporator.rs`, passed on the real bus with 0 bus
+  losses; it also runs on the simulator with every `cargo test`. With the three
+  kinds on at once, `tools/bench/evaporator`, the outputs went off after closing,
+  `kill -9`, and a cable pull. The results are in `docs/target-setup.md`, "The
+  evaporator's devices on the bench".
+  *Timing, accepted by the user for now:* two 30-minute pairs did not meet D165
+  (run B 23 and 49 µs above run A, and once over 200 µs). Shorter runs with the
+  measurements of D215 show that the new kinds are not the cause, and the
+  criterion was changed (D216). **Owed:** a 30-minute pair by the new criterion.
+  *Found on the way:* the raw output's number field sent every digit (D214).
 - [ ] **21.10 Documents, the version.**
 
 ## Acceptance criteria

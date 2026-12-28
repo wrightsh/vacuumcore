@@ -32,6 +32,7 @@ interlocks, and the behaviors that use them.
 | [Bench: throttle valve](../tools/bench-apc.md) | [tools/bench/apc](../../tools/bench/apc) | 1 |
 | [Bench: cryo pump](../tools/bench-cryo.md) | [tools/bench/cryo](../../tools/bench/cryo) | 1 |
 | [Bench: rotation drive](../tools/bench-drive.md) | [tools/bench/drive](../../tools/bench/drive) | 1 |
+| [Bench: evaporator devices](../tools/bench-evaporator.md) | [tools/bench/evaporator](../../tools/bench/evaporator) | 3 |
 | [Bench: gauge](../tools/bench-gauge.md) | [tools/bench/gauge](../../tools/bench/gauge) | 1 |
 | [Bench: Geneva indexer](../tools/bench-geneva.md) | [tools/bench/geneva](../../tools/bench/geneva) | 1 |
 | [Bench: heater](../tools/bench-heater.md) | [tools/bench/heater](../../tools/bench/heater) | 2 |

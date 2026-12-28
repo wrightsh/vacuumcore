@@ -1,0 +1,89 @@
+# The VacuumCore bench with the cryo pump, the Geneva indexer, and the rotation
+# drive of Goal 21 on it at once, for the timing run and for what the outputs do
+# when the program ends or the cable is pulled (step 21.9). Without the EL3314
+# and with the EL6021 on its end. Each kind by itself has a set-up of its own,
+# and a script: docs/target-setup.md, "The evaporator's devices on the bench".
+#
+# - EL2008 output 4 is the indexer's motor and output 5 its direction, LEDs.
+#   Relays 1 to 4, wired to EL1008 inputs 5 to 8, are its index and pockets.
+# - EL2008 output 6 is the cryo pump's compressor, an LED. EL4002 channel 1,
+#   wired to EL3062 channel 1, is the voltage of its sensor.
+# - EL4002 channel 2 is the dome's speed, 60 turns a minute at 10 V. EL2008
+#   output 1, wired to EL1008 input 1, is its once-a-turn sensor.
+#
+# On the simulator the same wires are there and no plant: play them on the
+# Maintenance tab, as on the bench.
+
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[slave]]
+position = 3
+type = "EL3062"
+name = "ai"
+
+[[slave]]
+position = 4
+type = "EL4002"
+name = "ao"
+
+[slave.param]
+# Outputs to 0 V if process data stops (Goal 2 step 2.7).
+"ch1.watchdog" = "default_output"
+"ch2.watchdog" = "default_output"
+"ch1.default_output" = 0
+"ch2.default_output" = 0
+
+[slave.signal."ch2.value"]
+name = "speed"
+scale = { raw = [0, 32767], eng = [0.0, 60.0], unit = "rpm" }
+
+[[slave]]
+position = 5
+type = "EL2624"
+name = "relay"
+
+# The E5CC's serial line (Goal 17), which nothing here uses: it is on the rail.
+[[slave]]
+position = 6
+type = "EL6021"
+name = "com"
+
+# Simulator only: the bench's wires.
+[[sim.link]]
+from = "do.ch1"
+to = "di.ch1"
+
+[[sim.link]]
+from = "relay.ch1"
+to = "di.ch5"
+
+[[sim.link]]
+from = "relay.ch2"
+to = "di.ch6"
+
+[[sim.link]]
+from = "relay.ch3"
+to = "di.ch7"
+
+[[sim.link]]
+from = "relay.ch4"
+to = "di.ch8"
+
+[[sim.link]]
+from = "ao.ch1.value"
+to = "ai.ch1.value"
