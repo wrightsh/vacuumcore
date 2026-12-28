@@ -1,0 +1,22 @@
+[package]
+name = "vc-simview"
+version.workspace = true
+description = "The simulator window: the simulated plant as it is, beside what the tool reads of it"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+egui.workspace = true
+vc-sim.workspace = true
+vc-theme.workspace = true
+
+[dev-dependencies]
+egui = { workspace = true, features = ["default_fonts"] }
+egui_kittest.workspace = true
+vc-config.workspace = true
+vc-io.workspace = true
+
+[lints]
+workspace = true

@@ -101,9 +101,16 @@ fn a_simulator_fault_does_not_allocate() {
             .collect();
         assert!(faults.len() > 10, "{}", faults.len());
         let mut plant = sim.describe(&bus).snapshot();
+        let (hand, mut pace) = vc_io::pace();
         let before = violation_count();
         assert_no_alloc(|| {
             for fault in &faults {
+                // As the paced loop asks at each deadline (D220).
+                hand.pause();
+                assert!(!pace.take() && hand.step(1));
+                assert!(pace.take() && !pace.take());
+                hand.resume();
+                assert!(pace.take());
                 assert!(sim.set_fault(*fault).is_ok());
                 sim.receive();
                 sim.plant(&mut plant);

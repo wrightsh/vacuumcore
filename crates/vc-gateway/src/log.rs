@@ -63,6 +63,27 @@ pub struct Entry {
     pub body: Body,
 }
 
+/// Something a person did to the simulator, or a fault it was started with
+/// (Goal 22, D219). Never written on the real bus.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SimEntry {
+    /// `at_start`, `set`, `cleared`, `cleared_all`, `power_cycle`,
+    /// `refused`, `paused`, `resumed`, or `stepped`.
+    pub event: &'static str,
+    /// What it was done to, as `--sim-fault` names it.
+    pub target: Option<String>,
+    /// The device that has that signal.
+    pub device: Option<String>,
+    pub fault: Option<&'static str>,
+    pub value: Option<f64>,
+    /// For a fault with a time: how long after the first cycle.
+    pub after_s: Option<f64>,
+    /// How many, for an event that is about several.
+    pub count: Option<u64>,
+    /// The first cycle it can act in; for `paused` the last one before it.
+    pub cycle: Option<u64>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Body {
     /// A request, with what finally became of it.
@@ -174,6 +195,12 @@ pub enum Body {
         /// Its counters since the start.
         status: vc_api::InstrumentStatus,
         cycle: u64,
+    },
+    Sim {
+        entry: SimEntry,
+        /// Who was logged in at the station, empty for nobody. `None` for
+        /// what no person did.
+        user: Option<String>,
     },
     /// The application closed.
     Shutdown,
@@ -551,6 +578,35 @@ impl Entry {
                 put("malformed", json!(status.malformed));
                 put("exceptions", json!(status.exceptions.iter().sum::<u32>()));
                 put("cycle", json!(cycle));
+            }
+            Body::Sim { entry, user } => {
+                put("kind", json!("sim"));
+                put("source", json!(self.source));
+                put("event", json!(entry.event));
+                if let Some(target) = &entry.target {
+                    put("target", json!(target));
+                }
+                if let Some(device) = &entry.device {
+                    put("device", json!(device));
+                }
+                if let Some(fault) = entry.fault {
+                    put("fault", json!(fault));
+                }
+                if let Some(value) = entry.value {
+                    put("value", json!(value));
+                }
+                if let Some(after) = entry.after_s {
+                    put("after_s", json!(after));
+                }
+                if let Some(count) = entry.count {
+                    put("count", json!(count));
+                }
+                if let Some(user) = user {
+                    put("user", json!(user));
+                }
+                if let Some(cycle) = entry.cycle {
+                    put("cycle", json!(cycle));
+                }
             }
             Body::Shutdown => {
                 put("kind", json!("shutdown"));

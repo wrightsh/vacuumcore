@@ -145,7 +145,20 @@ was first done on Debian 12 (bookworm); the script works on both.
    ```
 
    It may repeat. A tool's bus file can hold the same as `[[sim.fault]]`
-   entries (`target`, `fault`, `value`, `after_s`). What a tool does on the
+   entries (`target`, `fault`, `value`, `after_s`).
+
+   To watch the plant itself, open the simulator window with its button in
+   the status bar, or from the start:
+
+   ```bash
+   cargo run --release -p vc-operator -- --sim-window
+   ```
+
+   It draws each part as it actually is, beside what the tool reads of it,
+   and the gas that flows between them. Drag to move the picture and scroll to
+   zoom. Click a part to make something go wrong with it. Pause, or Space, stops
+   the simulator between two cycles, and Step runs some more; until then
+   every command waits, All off too. What a tool does on the
    simulator shows its logic against a model, not against the hardware.
 
 ### Bench target
@@ -256,6 +269,7 @@ Do the development steps first, then:
 | [docs/goals/goal-19-rf-auto-match.md](docs/goals/goal-19-rf-auto-match.md) | Goal 19: an RF match that tunes by itself (current) |
 | [docs/goals/goal-20-simulated-plasma.md](docs/goals/goal-20-simulated-plasma.md) | Goal 20: a simulated plasma that has to be struck (done) |
 | [docs/goals/goal-21-evaporator-devices.md](docs/goals/goal-21-evaporator-devices.md) | Goal 21: a cryo pump, a Geneva indexer, a rotation drive, and a simulated evaporator (current) |
+| [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md) | Goal 22: a window on the simulated plant, with faults by a click, pause, and step (current) |
 | [docs/target-setup.md](docs/target-setup.md) | Debian, PREEMPT_RT, and IgH master setup |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and questions still open |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and coding agents |

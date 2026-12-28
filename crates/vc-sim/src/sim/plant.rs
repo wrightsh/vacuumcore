@@ -6,6 +6,7 @@ use std::ops::Range;
 use vc_config::{Direction, ResolvedBus};
 
 use super::{Glow, SimBackend, TUNES_FROM};
+use super::{TORR_L_PER_S_PER_SCCM, Through};
 use crate::fault::{Fault, FaultRow, Target};
 use crate::sim_port::Model as InstrumentModel;
 
@@ -89,10 +90,68 @@ pub struct Truth {
     pub unit: String,
 }
 
+/// What a part is to the one it belongs to, for whoever draws the plant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seat {
+    /// A chamber's vent valve.
+    Vent,
+    /// The valve from a chamber to its foreline.
+    Rough,
+    /// The valve between a chamber and its high-vacuum pump.
+    Gate,
+    /// The valve between a turbo pump and the foreline.
+    Fore,
+    /// A chamber's turbo or cryo pump.
+    Pump,
+    Throttle,
+    GasLine,
+    /// A gas line's valve.
+    GasValve,
+    /// A gas line's MFC.
+    Mfc,
+    /// The purge valve of a cryo pump.
+    Purge,
+    /// The valve from a cryo pump to the foreline.
+    Regen,
+    /// On a chamber, or inside a cryo pump.
+    Gauge,
+    /// On a chamber's foreline.
+    ForelineGauge,
+    /// The generator of a plasma in a chamber.
+    Generator,
+    /// A generator's match.
+    Match,
+    /// A match's capacitor.
+    Capacitor,
+    Plasma,
+}
+
+/// What of a part a [`Setting`] is of. A foreline and the pump behind it are
+/// no parts of their own: they are their chamber's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingOf {
+    Itself,
+    Foreline,
+    RoughingPump,
+}
+
+/// A number that the bus file gives a part, in words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setting {
+    pub of: SettingOf,
+    pub name: &'static str,
+    /// With its unit.
+    pub text: String,
+}
+
 /// One part of the plant.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
     pub kind: PartKind,
+    /// The part it belongs to, by its place in [`PlantDescription::parts`],
+    /// and what it is to that one. `None` for a chamber, and for a part that
+    /// has none.
+    pub belongs_to: Option<(usize, Seat)>,
     /// What a fault is set on. An RF generator's reflected power is a second
     /// target, among `writes`, and so is a cryo pump's temperature.
     pub target: Target,
@@ -100,6 +159,8 @@ pub struct Part {
     pub name: String,
     /// What it is like: a volume, a time.
     pub details: String,
+    /// The same, one by one. Only a chamber has them so far.
+    pub settings: Vec<Setting>,
     /// What moves it or acts on it: the part each plays, and a signal.
     pub follows: Vec<(&'static str, usize)>,
     /// The inputs it writes.
@@ -110,10 +171,73 @@ pub struct Part {
     pub values: Range<usize>,
 }
 
+/// Where gas comes from or goes to. The numbers are places in
+/// [`PlantDescription::parts`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum End {
+    /// The air outside, at this many Torr.
+    Air(f64),
+    /// What an MFC is fed from.
+    GasSupply,
+    Chamber(usize),
+    /// The foreline of this chamber.
+    Foreline(usize),
+    /// The roughing pump behind this chamber's foreline, and the least it
+    /// pumps to, in Torr.
+    RoughingPump(usize, f64),
+    CryoPump(usize),
+    /// The cold of a cryo pump whose inside is a volume of its own.
+    CryoCold(usize),
+}
+
+/// What sets how much gas takes a [`Path`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moves {
+    /// Its speed times the difference of the pressures at its ends.
+    Difference,
+    /// Its speed times the pressure it is pumped from.
+    Pump,
+    /// Nothing at its ends: a leak, an MFC.
+    Set,
+}
+
+/// A way gas takes from one volume to another.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Path {
+    pub from: End,
+    pub to: End,
+    /// The parts it goes through, in order: valves, a pump. Empty for a leak.
+    pub through: Vec<usize>,
+    pub moves: Moves,
+    /// Where its flow is in [`PlantSnapshot::values`], in Torr·l/s: below 0
+    /// while gas goes the other way. After it is its speed in l/s, which is 0
+    /// for [`Moves::Set`].
+    pub value: usize,
+}
+
+/// A path of a chamber, before the parts have their places.
+#[derive(Clone, Copy)]
+enum Route {
+    Leak,
+    /// By its gas line.
+    Gas(usize),
+    Vent,
+    Rough,
+    Turbo,
+    Cryo,
+    InsideLeak,
+    Purge,
+    Regen,
+    Captured,
+    Pump,
+}
+
 /// Everything the simulator models of a tool.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlantDescription {
     pub parts: Vec<Part>,
+    /// Every way gas takes.
+    pub paths: Vec<Path>,
     /// Outputs that nothing follows.
     pub unused_outputs: Vec<usize>,
     /// Inputs that nothing writes, and the raw value each keeps.
@@ -138,7 +262,7 @@ pub struct FaultInForce {
 pub struct PlantSnapshot {
     /// The first `receive` is cycle 0, as in the cyclic task.
     pub cycle: u64,
-    /// By [`Part::values`].
+    /// By [`Part::values`] and [`Path::value`].
     pub values: Box<[f64]>,
     pub faults: [Option<FaultInForce>; MAX_FAULTS],
     /// Faults sent through a handle and not set, for want of a slot, since
@@ -149,9 +273,10 @@ pub struct PlantSnapshot {
 impl PlantDescription {
     /// A snapshot of the right size, with every value 0.
     pub fn snapshot(&self) -> PlantSnapshot {
+        let parts = self.parts.last().map_or(0, |p| p.values.end);
         PlantSnapshot {
             cycle: 0,
-            values: vec![0.0; self.parts.last().map_or(0, |p| p.values.end)].into(),
+            values: vec![0.0; parts + 2 * self.paths.len()].into(),
             faults: [None; MAX_FAULTS],
             refused: 0,
         }
@@ -168,7 +293,7 @@ impl PlantDescription {
 }
 
 /// Which part of a [`SimBackend`] is meant, by its index there.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Place {
     Chamber(usize),
     Actuator(usize),
@@ -314,6 +439,101 @@ impl SimBackend {
         }
     }
 
+    /// Every way gas takes, by its chamber, always in the same order.
+    fn routes(&self, see: &mut impl FnMut(usize, Route, Through)) {
+        for (n, c) in self.chambers.iter().enumerate() {
+            let set = |flow| Through { flow, speed: 0.0 };
+            let f = &c.flows;
+            see(n, Route::Leak, set(f.leak));
+            for (m, line) in c.gas.iter().enumerate() {
+                let flow = line.entering * TORR_L_PER_S_PER_SCCM * c.warmth;
+                see(n, Route::Gas(m), set(flow));
+            }
+            see(n, Route::Vent, f.vent);
+            see(n, Route::Rough, f.rough);
+            if c.turbo.is_some() {
+                see(n, Route::Turbo, f.turbo);
+            }
+            if c.cryo.is_some() {
+                see(n, Route::Cryo, f.cryo);
+            }
+            if c.inside().is_some() {
+                see(n, Route::InsideLeak, set(f.inside_leak));
+                see(n, Route::Purge, f.purge);
+                see(n, Route::Regen, f.regen);
+                see(n, Route::Captured, f.captured);
+            }
+            see(n, Route::Pump, f.pump);
+        }
+    }
+
+    /// Route `route` of chamber `n`, with its flow at `value`.
+    fn path(&self, n: usize, route: Route, places: &[Place], value: usize) -> Path {
+        let c = &self.chambers[n];
+        let part = |place: Place| places.iter().position(|p| *p == place);
+        // A chamber and its cryo pump are always among the parts.
+        let own = part(Place::Chamber(n)).unwrap_or_default();
+        let cryo = part(Place::Cryo(n)).unwrap_or_default();
+        let air = End::Air(c.atmosphere);
+        let (chamber, foreline) = (End::Chamber(own), End::Foreline(own));
+        let valve = |n: usize| vec![Place::Actuator(n)];
+        let inside = c.inside();
+        let (from, to, through, moves) = match route {
+            Route::Leak => (air, chamber, vec![], Moves::Set),
+            Route::Gas(m) => {
+                let line = &c.gas[m];
+                let mfc = line.mfc.map(Place::Link).into_iter();
+                let rest = [Place::Actuator(line.valve), Place::GasLine(n, m)];
+                let through = mfc.chain(rest).collect();
+                (End::GasSupply, chamber, through, Moves::Set)
+            }
+            Route::Vent => (air, chamber, valve(c.vent.0), Moves::Difference),
+            Route::Rough => (chamber, foreline, valve(c.rough.0), Moves::Difference),
+            Route::Turbo => {
+                let mut through: Vec<Place> = Vec::new();
+                through.extend(c.throttle.iter().map(|_| Place::Throttle(n)));
+                if let Some(t) = &c.turbo {
+                    through.push(Place::Actuator(t.gate));
+                    through.push(Place::Pump(t.pump));
+                    through.push(Place::Actuator(t.fore));
+                }
+                (chamber, foreline, through, Moves::Pump)
+            }
+            Route::Cryo => {
+                let through = c.cryo.iter().map(|p| Place::Actuator(p.valve));
+                let moves = match inside {
+                    Some(_) => Moves::Difference,
+                    None => Moves::Pump,
+                };
+                (chamber, End::CryoPump(cryo), through.collect(), moves)
+            }
+            Route::InsideLeak => (air, End::CryoPump(cryo), vec![], Moves::Set),
+            Route::Purge => {
+                let through = inside.map_or_else(Vec::new, |i| valve(i.purge.0));
+                (air, End::CryoPump(cryo), through, Moves::Difference)
+            }
+            Route::Regen => {
+                let through = inside.map_or_else(Vec::new, |i| valve(i.regen.0));
+                (End::CryoPump(cryo), foreline, through, Moves::Difference)
+            }
+            Route::Captured => {
+                let (from, to) = (End::CryoPump(cryo), End::CryoCold(cryo));
+                (from, to, vec![], Moves::Pump)
+            }
+            Route::Pump => {
+                let to = End::RoughingPump(own, c.pump_base);
+                (foreline, to, vec![], Moves::Difference)
+            }
+        };
+        Path {
+            from,
+            to,
+            through: through.into_iter().filter_map(part).collect(),
+            moves,
+            value,
+        }
+    }
+
     /// Write the plant as it is into `out`, which was made for this bus by
     /// [`PlantDescription::snapshot`]. Allocates nothing.
     pub fn plant(&self, out: &mut PlantSnapshot) {
@@ -328,12 +548,18 @@ impl SimBackend {
                 *slot = *value;
             }
         });
+        self.routes(&mut |_, _, through| {
+            for (value, slot) in [through.flow, through.speed].iter().zip(slots.by_ref()) {
+                *slot = *value;
+            }
+        });
     }
 
     /// What is modelled of `bus`, the one this was made from. Not for the
     /// cyclic task: it allocates.
     pub fn describe(&self, bus: &ResolvedBus) -> PlantDescription {
         let mut parts: Vec<Part> = Vec::new();
+        let mut places = Vec::new();
         self.walk(&mut |place, truths| {
             let start = parts.last().map_or(0, |p| p.values.end);
             let mut part = self.part(place, bus);
@@ -346,6 +572,19 @@ impl SimBackend {
                 .collect();
             part.values = start..start + truths.len();
             parts.push(part);
+            places.push(place);
+        });
+        for (part, place) in parts.iter_mut().zip(&places) {
+            part.belongs_to = self.owner(*place).and_then(|(owner, seat)| {
+                let n = places.iter().position(|p| *p == owner)?;
+                Some((n, seat))
+            });
+        }
+        let mut paths = Vec::new();
+        let after = parts.last().map_or(0, |p| p.values.end);
+        self.routes(&mut |n, route, _| {
+            let value = after + 2 * paths.len();
+            paths.push(self.path(n, route, &places, value));
         });
         let used = |s: usize| {
             self.serial[s]
@@ -371,7 +610,116 @@ impl SimBackend {
                 .flat_map(|t| self.faults_of(t).map(move |row| (t, row)))
                 .collect(),
             parts,
+            paths,
         }
+    }
+
+    /// What `place` belongs to, and what it is to that. A valve or a pump
+    /// that two chambers name belongs to the first.
+    fn owner(&self, place: Place) -> Option<(Place, Seat)> {
+        let mut chambers = self.chambers.iter().enumerate();
+        match place {
+            Place::Actuator(a) => chambers.find_map(|(n, c)| {
+                let chamber = Place::Chamber(n);
+                if c.vent.0 == a {
+                    return Some((chamber, Seat::Vent));
+                }
+                if c.rough.0 == a {
+                    return Some((chamber, Seat::Rough));
+                }
+                if let Some(t) = &c.turbo {
+                    if t.gate == a {
+                        return Some((chamber, Seat::Gate));
+                    }
+                    if t.fore == a {
+                        return Some((chamber, Seat::Fore));
+                    }
+                }
+                if let Some(p) = &c.cryo {
+                    if p.valve == a {
+                        return Some((chamber, Seat::Gate));
+                    }
+                    if let Some(i) = &p.inside {
+                        if i.purge.0 == a {
+                            return Some((Place::Cryo(n), Seat::Purge));
+                        }
+                        if i.regen.0 == a {
+                            return Some((Place::Cryo(n), Seat::Regen));
+                        }
+                    }
+                }
+                let line = c.gas.iter().position(|g| g.valve == a)?;
+                Some((Place::GasLine(n, line), Seat::GasValve))
+            }),
+            Place::Pump(p) => {
+                let n = chambers.position(|(_, c)| c.turbo.as_ref().is_some_and(|t| t.pump == p));
+                n.map(|n| (Place::Chamber(n), Seat::Pump))
+            }
+            Place::Cryo(n) => Some((Place::Chamber(n), Seat::Pump)),
+            Place::Throttle(n) => Some((Place::Chamber(n), Seat::Throttle)),
+            Place::GasLine(n, _) => Some((Place::Chamber(n), Seat::GasLine)),
+            Place::Link(l) => chambers.find_map(|(n, c)| {
+                let line = c.gas.iter().position(|g| g.mfc == Some(l))?;
+                Some((Place::GasLine(n, line), Seat::Mfc))
+            }),
+            Place::Rf(g) => {
+                let plasma = self.plasmas.iter().find(|p| p.generator == g)?;
+                Some((Place::Chamber(plasma.chamber), Seat::Generator))
+            }
+            Place::Match(m) => Some((Place::Rf(self.matches[m].generator), Seat::Match)),
+            Place::MatchCapacitor(m, _) => Some((Place::Match(m), Seat::Capacitor)),
+            Place::Plasma(p) => Some((Place::Chamber(self.plasmas[p].chamber), Seat::Plasma)),
+            Place::Gauge(n, m) => {
+                let c = &self.chambers[n];
+                let input = c.gauges().nth(m)?;
+                if c.inside().is_some_and(|i| i.gauge.input == input) {
+                    return Some((Place::Cryo(n), Seat::Gauge));
+                }
+                let foreline = c.fore_gauge.as_ref().is_some_and(|g| g.input == input);
+                let seat = if foreline {
+                    Seat::ForelineGauge
+                } else {
+                    Seat::Gauge
+                };
+                Some((Place::Chamber(n), seat))
+            }
+            Place::Chamber(_) | Place::Geneva(_) | Place::Drive(_) | Place::Instrument(_) => None,
+        }
+    }
+
+    fn settings(place: Place, bus: &ResolvedBus) -> Vec<Setting> {
+        let Place::Chamber(n) = place else {
+            return Vec::new();
+        };
+        let c = &bus.sim_chambers[n];
+        let mut settings = Vec::new();
+        let mut add = |of, name, text| settings.push(Setting { of, name, text });
+        let own = SettingOf::Itself;
+        add(own, "Volume", format!("{} l", c.volume_l));
+        add(own, "Leak", format!("{} Torr·l/s", c.leak));
+        add(own, "Gas temperature", format!("{} °C", c.temperature_c));
+        add(own, "Air outside", format!("{} Torr", c.atmosphere));
+        add(own, "Vent, open", format!("{} l/s", c.vent.conductance));
+        add(
+            own,
+            "Roughing line, open",
+            format!("{} l/s", c.rough.conductance),
+        );
+        let line = SettingOf::Foreline;
+        add(line, "Volume", format!("{} l", c.foreline.volume_l));
+        add(line, "Leak", "none, it is not simulated".to_owned());
+        if let Some(t) = &c.turbo {
+            let text = format!("{} Torr", t.max_foreline);
+            add(line, "The turbo stops pumping at", text);
+        }
+        let pump = SettingOf::RoughingPump;
+        add(pump, "Speed", format!("{} l/s", c.foreline.pump_speed));
+        add(
+            pump,
+            "Lowest pressure",
+            format!("{} Torr", c.foreline.pump_base),
+        );
+        settings
     }
 
     fn part(&self, place: Place, bus: &ResolvedBus) -> Part {
@@ -737,10 +1085,12 @@ impl SimBackend {
         );
         Part {
             faults: faults.filter(|row| row.model.is_of(kind)).collect(),
+            belongs_to: None,
             kind,
             target,
             name,
             details,
+            settings: Self::settings(place, bus),
             follows,
             writes,
             truths: vec![],
@@ -774,6 +1124,104 @@ impl crate::fault::Model {
             Self::Link => kind == PartKind::Link,
             Self::Instrument => kind == PartKind::Instrument,
             Self::Input | Self::Bus | Self::Plant => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vc_config::{Catalogue, resolve};
+
+    use super::*;
+
+    fn describe(bus: &str) -> PlantDescription {
+        let bus = resolve("bus.toml", bus, &Catalogue::builtin().unwrap()).unwrap();
+        SimBackend::new(&bus, true).describe(&bus)
+    }
+
+    /// `name`, the part it belongs to, and as what.
+    fn seat(plant: &PlantDescription, kind: PartKind, name: &str) -> Option<(PartKind, Seat)> {
+        let mut parts = plant.parts.iter();
+        let part = parts.find(|p| p.kind == kind && p.name == name).unwrap();
+        part.belongs_to.map(|(n, s)| (plant.parts[n].kind, s))
+    }
+
+    #[test]
+    fn a_part_belongs_to_a_chamber_in_the_end_or_is_an_other_part() {
+        let rie = include_str!("../../../../tools/rie/bus.toml");
+        let evaporator = include_str!("../../../../tools/evaporator/bus.toml");
+        let heater = include_str!("../../../../tools/bench/heater/bus.toml");
+        for text in [rie, evaporator, heater] {
+            let plant = describe(text);
+            for part in &plant.parts {
+                let other = matches!(
+                    part.kind,
+                    PartKind::Chamber
+                        | PartKind::Geneva
+                        | PartKind::Drive
+                        | PartKind::Contactor
+                        | PartKind::Instrument
+                        | PartKind::Actuator
+                        | PartKind::Link
+                );
+                assert_eq!(part.belongs_to.is_none(), other, "{part:?}");
+                let (mut top, mut steps) = (part, 0);
+                while let Some((n, _)) = top.belongs_to {
+                    top = &plant.parts[n];
+                    steps += 1;
+                    assert!(steps < 5, "{part:?} belongs to itself");
+                }
+                assert!(other || top.kind == PartKind::Chamber, "{part:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_part_of_the_demo_and_the_evaporator_has_its_seat() {
+        use PartKind as K;
+        let rie = describe(include_str!("../../../../tools/rie/bus.toml"));
+        for (kind, name, owner, seat_there) in [
+            (K::Valve, "do_h2.ch2", K::Chamber, Seat::Vent),
+            (K::Valve, "do.ch1", K::Chamber, Seat::Rough),
+            (K::Valve, "do.ch2", K::Chamber, Seat::Gate),
+            (K::Valve, "do_h2.ch3", K::Chamber, Seat::Fore),
+            (K::Valve, "do.ch3", K::GasLine, Seat::GasValve),
+            (K::Pump, "do.ch5", K::Chamber, Seat::Pump),
+            (
+                K::ThrottleValve,
+                "ai_apc.position",
+                K::Chamber,
+                Seat::Throttle,
+            ),
+            (K::Mfc, "ai_mfc.ar_flow", K::GasLine, Seat::Mfc),
+            (K::GasLine, "ai_mfc.ar_flow", K::Chamber, Seat::GasLine),
+            (K::Rf, "ai_rf.forward", K::Chamber, Seat::Generator),
+            (K::Match, "relay_m.ch1", K::Rf, Seat::Match),
+            (K::MatchCapacitor, "ai_m.tune", K::Match, Seat::Capacitor),
+            (K::Plasma, "do.ch6", K::Chamber, Seat::Plasma),
+            (K::Gauge, "ai.ch1.value", K::Chamber, Seat::Gauge),
+            (K::Gauge, "ai.ch2.value", K::Chamber, Seat::ForelineGauge),
+        ] {
+            assert_eq!(seat(&rie, kind, name), Some((owner, seat_there)), "{name}");
+        }
+        let evaporator = describe(include_str!("../../../../tools/evaporator/bus.toml"));
+        for (kind, name, owner, seat_there) in [
+            (K::Valve, "do_108.hi_vac", K::Chamber, Seat::Gate),
+            (K::Valve, "do_110.cryo_purge", K::CryoPump, Seat::Purge),
+            (K::Valve, "do_108.regen", K::CryoPump, Seat::Regen),
+            (
+                K::CryoPump,
+                "do_108.cryo_compressor",
+                K::Chamber,
+                Seat::Pump,
+            ),
+            (K::Gauge, "ai_101.cryo_gauge", K::CryoPump, Seat::Gauge),
+        ] {
+            assert_eq!(
+                seat(&evaporator, kind, name),
+                Some((owner, seat_there)),
+                "{name}"
+            );
         }
     }
 }

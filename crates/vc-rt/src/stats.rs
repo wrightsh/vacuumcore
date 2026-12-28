@@ -67,6 +67,12 @@ impl StatsAccumulator {
         self.last_wake_ns = Some(wake_ns);
     }
 
+    /// The deadlines since the last wake-up went by on purpose, so the next
+    /// one does not end a period. Only the simulator's loop does that (D220).
+    pub(crate) fn stood_still(&mut self) {
+        self.last_wake_ns = None;
+    }
+
     fn record_latency(&mut self, ns: u64) {
         self.latency_max_ns = self.latency_max_ns.max(ns);
         self.latency_sum_ns += u128::from(ns);

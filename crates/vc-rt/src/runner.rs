@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use vc_api::CycleStats;
 use vc_api::local::CoreEnd;
 use vc_config::{ResolvedBehaviors, ResolvedBus, ResolvedDevices};
-use vc_io::IoBackend;
+use vc_io::{IoBackend, Pace};
 
 use crate::rt::{self, DmaLatency};
 use crate::{CyclicTask, RtConfig, RtStatus, StatsAccumulator};
@@ -177,8 +177,26 @@ pub fn spawn_with_behaviors<B>(
     bus: &ResolvedBus,
     devices: &ResolvedDevices,
     behaviors: &ResolvedBehaviors,
+    link: CoreEnd,
+    config: RunnerConfig,
+) -> std::io::Result<RunnerHandle>
+where
+    B: IoBackend + Send + 'static,
+{
+    spawn_paced(backend, bus, devices, behaviors, link, config, None)
+}
+
+/// [`spawn_with_behaviors`], and with a `pace` in the loop that can stand
+/// still between two cycles. Only the simulator gives one (D220): without it
+/// the loop is the one of the real bus.
+pub fn spawn_paced<B>(
+    backend: B,
+    bus: &ResolvedBus,
+    devices: &ResolvedDevices,
+    behaviors: &ResolvedBehaviors,
     mut link: CoreEnd,
     config: RunnerConfig,
+    pace: Option<Pace>,
 ) -> std::io::Result<RunnerHandle>
 where
     B: IoBackend + Send + 'static,
@@ -244,7 +262,10 @@ where
             let ok = entered.is_ok();
             let _ = entered_tx.send(entered);
             if ok {
-                run(config, &stop, &mut cycle);
+                match pace {
+                    None => run(config, &stop, &mut cycle),
+                    Some(pace) => run_paced(config, &stop, pace, &mut cycle),
+                }
             }
         }
     })?;
@@ -313,13 +334,66 @@ fn run(config: RunnerConfig, stop: &AtomicBool, cycle: &mut impl FnMut(bool, Cyc
     }
 }
 
+/// [`run`] for the simulator, whose deadlines `pace` can let go by with no
+/// cycle. One that goes by is on the same grid, is no overrun, and is in no
+/// statistic. A stop is seen at every deadline, paused or not.
+fn run_paced(
+    config: RunnerConfig,
+    stop: &AtomicBool,
+    mut pace: Pace,
+    cycle: &mut impl FnMut(bool, CycleStats),
+) {
+    let period_ns = u64::try_from(config.period.as_nanos())
+        .unwrap_or(u64::MAX)
+        .max(1);
+    let mut stats = StatsAccumulator::new(period_ns);
+    let mut deadline = rt::now_ns();
+    let mut shutdown_left = None;
+
+    loop {
+        rt::sleep_until(deadline);
+        let woke = rt::now_ns();
+        if shutdown_left.is_none() && stop.load(Ordering::Acquire) {
+            shutdown_left = Some(config.shutdown_cycles);
+        }
+        let runs = shutdown_left.is_some() || pace.take();
+        if runs {
+            stats.record_wake(woke, deadline);
+        } else {
+            stats.stood_still();
+        }
+        match shutdown_left {
+            None if runs => cycle(false, stats.current()),
+            None => {}
+            Some(0) => break,
+            Some(ref mut n) => {
+                *n -= 1;
+                cycle(true, stats.current());
+            }
+        }
+
+        deadline = deadline.saturating_add(period_ns);
+        let now = rt::now_ns();
+        if runs {
+            stats.record_work(now);
+        }
+        if deadline <= now {
+            let missed = (now - deadline) / period_ns + 1;
+            deadline = deadline.saturating_add(period_ns.saturating_mul(missed));
+            if runs {
+                stats.record_overruns(missed);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
 
     use vc_api::{Command, OutputMode, SignalId, Snapshot, local};
     use vc_config::{BENCH_CONFIG, Catalogue, resolve};
-    use vc_io::describe;
+    use vc_io::{PaceHandle, describe};
     use vc_sim::SimBackend;
 
     use super::*;
@@ -339,6 +413,84 @@ mod tests {
         };
         let runner = spawn(SimBackend::new(&bus, true), &bus, core, config).unwrap();
         Rig { client, runner }
+    }
+
+    /// [`rig`] with a pace.
+    fn paced(shutdown_cycles: u32) -> (Rig, PaceHandle) {
+        let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
+        let (client, core) = local::link(describe(&bus), 16);
+        let config = RunnerConfig {
+            period: Duration::from_millis(1),
+            shutdown_cycles,
+            ..RunnerConfig::default()
+        };
+        let (hand, pace) = vc_io::pace();
+        let (devices, behaviors) = (ResolvedDevices::default(), ResolvedBehaviors::default());
+        let sim = SimBackend::new(&bus, true);
+        let runner = spawn_paced(sim, &bus, &devices, &behaviors, core, config, Some(pace));
+        let runner = runner.unwrap();
+        (Rig { client, runner }, hand)
+    }
+
+    /// Paused, and the last cycle before it.
+    fn still(rig: &mut Rig, hand: &PaceHandle) -> u64 {
+        let give_up = Instant::now() + Duration::from_secs(5);
+        while !hand.stands_still() || hand.left() > 0 {
+            assert!(Instant::now() < give_up, "it does not stand still");
+            thread::sleep(Duration::from_millis(1));
+        }
+        rig.client.latest().cycle
+    }
+
+    #[test]
+    fn paused_no_cycle_runs_and_a_command_waits_for_the_next() {
+        let (mut rig, hand) = paced(2);
+        let out = rig.id("do.ch1");
+        rig.wait_for(|s| s.cycle > 20);
+        hand.pause();
+        let at = still(&mut rig, &hand);
+        let on = OutputMode::Manual { on: true };
+        let command = Command::SetDigital {
+            signal: out,
+            mode: on,
+        };
+        rig.client.send(command).unwrap();
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(rig.client.latest().cycle, at);
+        assert!(!rig.client.latest().is_on(out));
+        assert!(hand.step(1));
+        let s = rig.wait_for(|s| s.cycle > at);
+        assert!(s.cycle == at + 1 && s.is_on(out), "{}", s.cycle);
+        assert!(hand.step(10));
+        let s = rig.wait_for(|s| s.cycle >= at + 11);
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(rig.client.latest().cycle, at + 11);
+        // A machine that is busy may be late, and not by the pauses.
+        assert!(s.timing.period_max_ns < 50_000_000, "{:?}", s.timing);
+        assert!(s.timing.overruns < 50, "{:?}", s.timing);
+        hand.resume();
+        rig.wait_for(|s| s.cycle > at + 50);
+        rig.runner.stop().unwrap();
+    }
+
+    #[test]
+    fn a_stop_while_paused_leaves_the_outputs_off() {
+        let (mut rig, hand) = paced(2);
+        let out = rig.id("do.ch1");
+        let on = OutputMode::Manual { on: true };
+        let command = Command::SetDigital {
+            signal: out,
+            mode: on,
+        };
+        rig.client.send(command).unwrap();
+        rig.wait_for(|s| s.is_on(out));
+        hand.pause();
+        let at = still(&mut rig, &hand);
+        assert!(rig.client.latest().is_on(out));
+        assert!(rig.runner.stopper().stop_and_wait(Duration::from_secs(5)));
+        let last = rig.client.latest();
+        assert!(!last.is_on(out));
+        assert_eq!(last.cycle, at + 2);
     }
 
     impl Rig {

@@ -1,6 +1,6 @@
 ---
 name: add-device
-description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12; its device document from Goal 16; a kind on the registers of a serial instrument from Goal 17 (temperature controller); the simulator's layers and faults from Goal 18; bench scripts that also run on the simulator from Goal 21.
+description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12; its device document from Goal 16; a kind on the registers of a serial instrument from Goal 17 (temperature controller); the simulator's layers and faults from Goal 18; its place in the simulator window from Goal 22; bench scripts that also run on the simulator from Goal 21.
 ---
 
 # Adding a device type
@@ -236,6 +236,14 @@ the same. What differs:
   entry in `part`, and `is_of`. The tests `every_row_of_the_table_has_a_target`
   and `a_description_covers_the_table_and_the_snapshot` fail until a bus
   file they read has one. Show the user the new part of `--sim-list`.
+- Its place in the simulator window (Goal 22, `crates/vc-simview`): what it
+  belongs to and as what, in `owner` (a `Seat`), or nothing, and it goes under
+  "Other parts"; where a new seat is drawn, in `plan.rs`; its words in
+  `words.rs` (`truth`, `kind`, `share`); and a symbol in `symbols.rs`, or its
+  name in `these_kinds_have_only_the_plain_box`. If gas goes through it, a
+  `Route` in `sim/plant.rs` and its flow in `Flows`. The tests of the crate read
+  the demo, the evaporator, and the bench heater. Then look at it with
+  `--sim-window`, in both themes.
 - Ask the user how the volumes around it are joined before modelling them.
   Goal 21's first cryo pump had its inside as a chamber of its own; the user saw
   that a cold pump pumps that space out too (D213).

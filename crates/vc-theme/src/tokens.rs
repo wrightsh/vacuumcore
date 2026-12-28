@@ -210,6 +210,24 @@ impl Chart {
     }
 }
 
+/// The simulator window (Goal 22): the plant as it is beside what the tool
+/// reads of it, and the mark of a fault in force by its layer. A mark also
+/// has its layer's first letter, so it does not rest on colour alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sim {
+    /// A true value.
+    pub truth: Color32,
+    /// The reading beside it.
+    pub reading: Color32,
+    pub actuation: Color32,
+    pub physics: Color32,
+    pub sensing: Color32,
+    /// A line that carries gas or power.
+    pub flow: Color32,
+    /// What the simulator leaves out.
+    pub not_modelled: Color32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Colors {
     pub panel: Panel,
@@ -228,6 +246,7 @@ pub struct Colors {
     pub recipe: Recipe,
     pub table: Table,
     pub chart: Chart,
+    pub sim: Sim,
 }
 
 /// Spacing, in egui points.
@@ -300,6 +319,11 @@ pub struct Size {
     /// The width of a pane's Y axis, the same in every pane so their time
     /// axes line up.
     pub chart_axis: f32,
+    /// A part's symbol in the simulator window (Goal 22); its box is so many
+    /// times as large.
+    pub sim_part: f32,
+    /// The panel on the right of the simulator window.
+    pub sim_panel_width: f32,
     /// A short typed field: a date, or an axis's end.
     pub field: f32,
     pub border_width: f32,
@@ -436,6 +460,13 @@ colors! {
     "chart.window" => chart.window,
     "chart.limit" => chart.limit,
     "chart.out_of_limit" => chart.out_of_limit,
+    "sim.truth" => sim.truth,
+    "sim.reading" => sim.reading,
+    "sim.actuation" => sim.actuation,
+    "sim.physics" => sim.physics,
+    "sim.sensing" => sim.sensing,
+    "sim.flow" => sim.flow,
+    "sim.not_modelled" => sim.not_modelled,
 }
 
 macro_rules! metrics {
@@ -496,6 +527,8 @@ metrics! {
     "size.chart_pane" => size.chart_pane,
     "size.chart_line" => size.chart_line,
     "size.chart_axis" => size.chart_axis,
+    "size.sim_part" => size.sim_part,
+    "size.sim_panel_width" => size.sim_panel_width,
     "size.field" => size.field,
     "size.border_width" => size.border_width,
     "size.focus_width" => size.focus_width,
@@ -510,7 +543,8 @@ impl Theme {
     /// Contrast problems: each `text.primary` and `text.secondary` on each
     /// `panel` token, `text.on_accent` on the accent colours, and
     /// `control.text` on the control backgrounds, and `log.denied`, the
-    /// three `interlock` colours, and the four behavior statuses on each
+    /// three `interlock` colours, the behavior statuses, and the text
+    /// colours of `sim` on each
     /// `panel` token, all of which must reach
     /// 4.5:1; and the chart's series on `panel.sunken`, 3:1. `text.disabled` is exempt by convention. Built-in themes have
     /// none; a user theme that has some still loads, with these as warnings.
@@ -569,6 +603,12 @@ impl Theme {
             check("behavior.halted", c.behavior.halted, bg_name, bg);
             check("recipe.marked", c.recipe.marked, bg_name, bg);
             check("recipe.ask", c.recipe.ask, bg_name, bg);
+            check("sim.truth", c.sim.truth, bg_name, bg);
+            check("sim.reading", c.sim.reading, bg_name, bg);
+            check("sim.actuation", c.sim.actuation, bg_name, bg);
+            check("sim.physics", c.sim.physics, bg_name, bg);
+            check("sim.sensing", c.sim.sensing, bg_name, bg);
+            check("sim.not_modelled", c.sim.not_modelled, bg_name, bg);
         }
         // The running column holds values, marked or not.
         for (fg_name, fg) in [

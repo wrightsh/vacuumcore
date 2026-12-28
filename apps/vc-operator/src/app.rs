@@ -164,6 +164,8 @@ pub struct OperatorApp {
     session: Session,
     /// Dropped with the app; dropping it runs the shutdown cycles.
     runner: Option<RunnerHandle>,
+    /// The simulator window (Goal 22); `None` on the real bus.
+    sim_view: Option<vc_simview::SimView>,
     description: IoDescription,
     maintenance: Panel,
     manual: Manual,
@@ -271,6 +273,7 @@ impl OperatorApp {
             gateway,
             session,
             runner,
+            sim_view: None,
             tab: Tab::Manual,
             tool_name,
             backend_label,
@@ -301,6 +304,27 @@ impl OperatorApp {
         };
         app.idle_limit = app.idle_limit_of(app.session.level()).duration();
         app
+    }
+
+    /// The simulator's window, when that is the backend.
+    pub fn set_sim_view(&mut self, view: Option<vc_simview::SimView>) {
+        self.sim_view = view;
+        // What it was started with, before any window is drawn. No person
+        // did it.
+        self.log_sim(false);
+    }
+
+    /// Log what was done to the simulator, with who is logged in when a
+    /// person did it.
+    fn log_sim(&mut self, by_person: bool) {
+        let Some(view) = &mut self.sim_view else {
+            return;
+        };
+        for did in view.take_done() {
+            let by = by_person && did.event != "refused";
+            self.gateway
+                .sim_event(sim_entry(did), by.then_some(&self.session));
+        }
     }
 
     /// What an idle station does with `level`: the level's own setting in
@@ -652,7 +676,26 @@ impl OperatorApp {
         }
 
         egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        if let Some(view) = &mut self.sim_view {
+            view.refresh();
+        }
+        let status = egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        if let Some(view) = &mut self.sim_view {
+            if status.inner {
+                view.set_open(!view.is_open());
+            }
+            let (io, now, pressure) = (&self.description, &self.snapshot, self.pressure);
+            let read = |n: usize| vc_simview::Reading {
+                text: vc_panel::signal_text(io, now, n, pressure),
+                raw: now.raw[n],
+            };
+            view.show(ui.ctx(), &theme, &read);
+            // A person who steps through a run there is at the station.
+            if view.take_used() {
+                self.last_input = ui.input(|i| i.time);
+            }
+        }
+        self.log_sim(true);
         let mut command: Option<Command> = None;
         // A save, rename, or delete from the Behaviors tab.
         let mut edit: Option<(String, vc_gateway::Edit)> = None;
@@ -1631,8 +1674,10 @@ impl OperatorApp {
         ));
     }
 
-    fn status_bar(&self, ui: &mut Ui) {
+    /// True when the simulator window's button was clicked.
+    fn status_bar(&self, ui: &mut Ui) -> bool {
         let (s, theme) = (&self.snapshot, self.themes.theme());
+        let mut clicked = false;
         let warn = |ui: &mut Ui, text: String| {
             ui.colored_label(theme.color.warning.text, text);
         };
@@ -1666,6 +1711,21 @@ impl OperatorApp {
                 "{}; control runs in this process",
                 self.backend_label
             ));
+            if let Some(view) = &self.sim_view {
+                ui.separator();
+                clicked = ui.selectable_label(view.is_open(), "Simulator").clicked();
+                // With its window shut too: nobody takes a simulator with a
+                // fault for a healthy one, or one that stands still for one
+                // that runs.
+                if view.is_paused() {
+                    warn(ui, "Simulator paused: commands wait".to_owned());
+                }
+                match view.faults_in_force() {
+                    0 => {}
+                    1 => warn(ui, "1 simulated fault".to_owned()),
+                    n => warn(ui, format!("{n} simulated faults")),
+                }
+            }
         });
         if let Some(problem) = self.gateway.log_problem() {
             ui.colored_label(
@@ -1688,6 +1748,21 @@ impl OperatorApp {
         if let Some(first) = self.themes.warnings().first() {
             ui.colored_label(theme.color.warning.text, format!("theme: {first}"));
         }
+        clicked
+    }
+}
+
+/// What was done to the simulator, as the command log has it (D219).
+fn sim_entry(did: vc_simview::Did) -> vc_gateway::log::SimEntry {
+    vc_gateway::log::SimEntry {
+        event: did.event,
+        target: did.target,
+        device: did.device,
+        fault: did.fault,
+        value: did.value,
+        after_s: did.after_s,
+        count: did.count,
+        cycle: did.cycle,
     }
 }
 
@@ -2111,6 +2186,93 @@ mod tests {
         h.get_by_label_contains("loadlock.g_lock");
         assert!(h.query_by_label_contains("chamber.v_gate").is_none());
         assert_eq!(h.state().alarms(), 0);
+    }
+
+    /// The simulator window is opened from the status bar, says a reading as
+    /// the Manual tab does, and is not there without a simulator (Goal 22).
+    #[test]
+    fn the_simulator_window_opens_from_the_status_bar() {
+        let mut h = harness(demo_app(vc_config::DEMO_DEVICES));
+        steps(&mut h, 3);
+        assert!(
+            h.query_by_label("Simulator").is_none(),
+            "no simulator given"
+        );
+        let catalogue = Catalogue::builtin().unwrap();
+        let bus = resolve("bus.toml", vc_config::DEMO_BUS, &catalogue).unwrap();
+        let devices = resolve_devices("devices.toml", vc_config::DEMO_DEVICES, &bus).unwrap();
+        let (mut handle, mut sim) = vc_sim::link(&bus, true);
+        let rough = bus.signal("do.ch1").unwrap();
+        let stuck = vc_sim::Fault::on(rough, vc_sim::FaultKind::Stuck, None);
+        handle.send(vc_sim::SimCommand::Set(stuck)).unwrap();
+        let names = vc_host::signal_names(&bus, &devices).into_iter();
+        let names = names.map(|n| vc_simview::Name {
+            signal: n.signal,
+            device: n.device,
+            system: n.system,
+            status_bit: n.status_bit,
+        });
+        let systems = devices.systems.iter().map(|s| s.title.clone()).collect();
+        let mut view = vc_simview::SimView::new(handle, names.collect(), systems, bus.cycle_ms);
+        view.started_with(&[stuck], Vec::new());
+        let (hand, mut pace) = vc_io::pace();
+        view.set_pace(Some(hand));
+        h.state_mut().set_sim_view(Some(view));
+        // Logged before any window is drawn, and as nobody's doing.
+        let sim_lines = |h: &Harness<'static, OperatorApp>| -> Vec<serde_json::Value> {
+            let entries = h.state().gateway.entries().iter();
+            let lines = entries.map(|e| serde_json::from_str(&e.to_json()).unwrap());
+            lines
+                .filter(|l: &serde_json::Value| l["kind"] == "sim")
+                .collect()
+        };
+        let start = sim_lines(&h);
+        assert_eq!(start.len(), 1);
+        assert_eq!(start[0]["event"], "at_start");
+        assert_eq!(start[0]["target"], "do.ch1");
+        assert_eq!(start[0]["device"], "chamber.v_rough");
+        assert_eq!(start[0]["fault"], "stuck");
+        assert!(start[0].get("user").is_none());
+        steps(&mut h, 2);
+        assert!(h.query_by_label_contains("chamber.v_gate, Valve").is_none());
+        h.get_by_label("Simulator").click();
+        steps(&mut h, 3);
+        h.get_by_label_contains(
+            "chamber.v_gate, Valve: actual shut; tool reads actuated off, at rest on",
+        );
+        // The truth is this handle's, whose simulator never ran, and the
+        // reading the tool's, whose gauge this rig holds at 1 mTorr.
+        h.get_by_label_contains("chamber.g_chamber, Gauge: actual 0 Torr; tool reads 1.00 mTorr");
+        h.get_by_label("do_h2.ch1 (chamber.v_h2)");
+        // A fault is said in the status bar, with the window shut too.
+        vc_io::IoBackend::receive(&mut sim);
+        steps(&mut h, 2);
+        h.get_by_label("1 simulated fault");
+        let commands = |h: &Harness<'static, OperatorApp>| h.state().gateway.records().len();
+        let before = commands(&h);
+        h.get_by_label("Clear all").click();
+        steps(&mut h, 2);
+        let line = sim_lines(&h).pop().unwrap();
+        assert_eq!(line["event"], "cleared_all");
+        assert_eq!((&line["count"], &line["cycle"]), (&1.into(), &1.into()));
+        assert_eq!(line["user"], h.state().session.user());
+        assert_eq!(commands(&h), before, "it is no command of the tool");
+        // Paused, this window says so, and the log has it once it is so.
+        h.key_press(egui::Key::Space);
+        steps(&mut h, 2);
+        h.get_by_label("Simulator paused: commands wait");
+        assert!(!pace.take());
+        steps(&mut h, 2);
+        let line = sim_lines(&h).pop().unwrap();
+        assert_eq!(
+            (&line["event"], &line["cycle"]),
+            (&"paused".into(), &0.into())
+        );
+        // The window has its name in it too.
+        button(&h, "Simulator").click();
+        steps(&mut h, 2);
+        assert!(h.query_by_label_contains("chamber.v_gate, Valve").is_none());
+        h.get_by_label("1 simulated fault");
     }
 
     #[test]

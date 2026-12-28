@@ -59,7 +59,12 @@ Read this before changing anything. Then read the current goal document in
   the cryo pump, the Geneva indexer, and the dome drive, a sensor's curve
   as a catalogue file, and `tools/evaporator` on the simulator, with vacuum
   and motion only. The e-beam supply, the deposition controller, the ion
-  gauge, and the substrate heater are a later goal.
+  gauge, and the substrate heater are a later goal. Goal 22 is the
+  simulator window (D217 to D220): a second window, on the simulator
+  only, that draws the plant as it is, sets faults by a click, and pauses
+  and steps the cyclic thread. It commands nothing of the tool and is
+  given no gateway; no model and no fault is added, no run is judged, and
+  the loop of the real bus is not changed.
   Whole-tool configuration (with the device and I/O editor),
   alarms, retention, and the service split are future goals with no
   number yet (D130, D151).
@@ -186,14 +191,24 @@ in `docs/architecture.md`.
   range, one line of what it does, and a test of what it does and of what is
   left when it is cleared. The user reads a new row before it is built. A
   value out of range is refused, never clamped.
+- The simulator window (`crates/vc-simview`, D217 to D220) depends on egui,
+  `vc-sim`, and `vc-theme`, and never gets a gateway, a session, or a client. It
+  computes no physics: what it shows is in the snapshot or comes from the
+  application as text. The words are "actual" and "tool reads".
+- Pause and step are the simulator's. Only `run_paced` in `vc-rt` knows a pace;
+  `run`, the loop of the real bus, is not changed for it, and `open_backend`
+  gives no pace with the real bus.
 - `vc-sim` names signals and instruments, never a device. A screen or a list
   that shows a device's name looks it up outside.
 - It runs in the cyclic task: the real-time rules hold for all of it, and a
   new fault or command is covered by `a_simulator_fault_does_not_allocate`.
 - Nothing in `vc-rt`, `vc-system`, or `vc-gateway` is given the plant
   snapshot or the handle, but in tests. No fault can be set on the real bus.
-- A new part of the plant is in `--sim-list` and the snapshot
-  (`sim/plant.rs`) in the same change. What the simulator leaves out on every
+- A new part of the plant is in `--sim-list`, the snapshot (`sim/plant.rs`),
+  and the simulator window in the same change: its `Seat` says where it is
+  drawn, and `symbols.rs` and `words.rs` in `crates/vc-simview` do not compile
+  or fail a test until they know its kind. A new way for gas has a `Path`, and
+  the test that the flows of each volume add up covers it. What the simulator leaves out on every
   tool is in `NOT_MODELLED`; keep it true.
 - With no fault set, a change that moves a number is named and listed. One
   that was not meant is a finding.
@@ -208,7 +223,7 @@ Decisions D30, D35, D37 and D41 in `docs/decisions.md` hold the reasons;
 the token tables and the theme file format are in
 `docs/goals/goal-04-operator-application.md`.
 
-- Code in `apps/vc-operator` names theme tokens (`theme.color.…`,
+- Code in `apps/vc-operator` and `crates/vc-simview` names theme tokens (`theme.color.…`,
   `theme.space.…`, `theme.size.…`, `theme.font.…`, `theme.radius.…`), never
   a colour or a size. `cargo xtask ci` fails on colour constructors and
   numeric sizes there. Write `Vec2::X * gap`, not `Vec2::new(gap, 0.0)`.
