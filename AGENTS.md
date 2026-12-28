@@ -55,7 +55,7 @@ Read this before changing anything. Then read the current goal document in
   phase errors. The output is `hold`: off leaves the match to tune.
   Goal 20 is a simulated plasma, lit or dark (D197 to D200): only the
   simulator and the demo's recipes change, and nothing in control says
-  "lit". Goal 21 is an evaporator's devices (D201 to D206): three kinds,
+  "lit". Goal 21 is an evaporator's devices (D201 to D216): three kinds,
   the cryo pump, the Geneva indexer, and the dome drive, a sensor's curve
   as a catalogue file, and `tools/evaporator` on the simulator, with vacuum
   and motion only. The e-beam supply, the deposition controller, the ion
@@ -165,6 +165,9 @@ Decisions D176 to D185 hold the reasons; the design is in
 - A value that is not recent is not valid. Never show or use the last one as
   if it were.
 - A terminal's stored settings are read and compared, never written (D179).
+- A sensor's curve is a file in `catalog/` too (D204), from a public manual it
+  names, and says what has not been checked on a real one. A device names it;
+  nothing is read past its ends.
 - `at_start = "adopt"` is for an instrument that must run on (D184). A kind
   that takes such a register has to begin in the instrument's state; until
   there is one, the device file refuses it.

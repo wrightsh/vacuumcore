@@ -255,6 +255,7 @@ Do the development steps first, then:
 | [docs/goals/goal-18-simulated-plant-and-faults.md](docs/goals/goal-18-simulated-plant-and-faults.md) | Goal 18: the simulated plant, and faults at run time (current) |
 | [docs/goals/goal-19-rf-auto-match.md](docs/goals/goal-19-rf-auto-match.md) | Goal 19: an RF match that tunes by itself (current) |
 | [docs/goals/goal-20-simulated-plasma.md](docs/goals/goal-20-simulated-plasma.md) | Goal 20: a simulated plasma that has to be struck (done) |
+| [docs/goals/goal-21-evaporator-devices.md](docs/goals/goal-21-evaporator-devices.md) | Goal 21: a cryo pump, a Geneva indexer, a rotation drive, and a simulated evaporator (current) |
 | [docs/target-setup.md](docs/target-setup.md) | Debian, PREEMPT_RT, and IgH master setup |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and questions still open |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and coding agents |

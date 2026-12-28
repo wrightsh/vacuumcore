@@ -8,7 +8,7 @@
 
 format = 1
 approved = "2026-12-27"
-approved_digest = "bc2ab6bc3a75cb75c7060f4d9df330c32343e7a95fa368fc1a1afa97e689a293"
+approved_digest = "a28bcfa43d2803a5e56f3b881b0491f5fb03949cc7ef6601d6daaca0cc73e2b7"
 
 summary = "A cryo pump: one digital output runs its helium compressor, and one analog input reads the temperature of its cold head, in kelvin or as the volts of a sensor whose curve is in the catalogue. A digital input may say that the compressor runs. VacuumCore starts the compressor, waits hours for the pump to get cold, and faults when it does not get cold or does not stay so. Regenerating it is a behavior's work."
 models = [
@@ -94,7 +94,7 @@ id = "CRYO-A2"
 about = "hardware"
 text = "The compressor may be started again right after it was stopped, and as often as it is told to."
 source = ["D202"]
-not_checked = "It is not known whether a compressor such as the Helix 9600 needs a least time off. The device takes Start in every state but `fault`, and has no such time."
+not_checked = "The device takes Start in every state but `fault`, and keeps no time off. The Helix 9600 of the SJ-26 needs none, by its user (2026-12-27). Another compressor may."
 
 [[assumption]]
 id = "CRYO-A3"

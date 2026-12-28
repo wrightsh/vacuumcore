@@ -288,15 +288,18 @@ behavior trees; devices run state machines.
   Plan: [docs/goals/goal-20-simulated-plasma.md](docs/goals/goal-20-simulated-plasma.md)
 
 - **Goal 21 — Evaporator devices: cryo pump, Geneva indexer, dome drive.**
-  Current (D201 to D216).
+  Current; steps 21.1 to 21.9 done (D201 to D216), and the documents of
+  21.10. Its version, 0.21.0, waits for 0.17.0 to 0.20.0.
   Three kinds, their simulator models, and a simulated tool folder,
   `tools/evaporator`, laid out like the user's SJ-26, with vacuum and
   motion only. A cryo pump is a small kind (a compressor, a temperature,
   cold or not), its temperature may be a diode's volts read through a curve
   file, and its regeneration is behaviors. All off stops the compressor.
   The e-beam supply, the deposition controller, the ion gauge, and the
-  substrate heater are a later goal, so it evaporates nothing yet. It can
-  be cut after any kind.
+  substrate heater are a later goal, so it evaporates nothing yet. Each kind
+  has run on the bench, with wires that play its sensors, and none on a real
+  pump, crucible, or dome. Owed: a 30-minute timing pair (D216), and a look at
+  the SJ-26 for what its files only stand in for.
   Plan: [docs/goals/goal-21-evaporator-devices.md](docs/goals/goal-21-evaporator-devices.md)
 
 ## Later (sketch, order negotiable)
@@ -490,7 +493,8 @@ and the trials each need only the simulated plant.
 - **Simulated tools.** An evaporator, a PECVD tool, an RIE beyond the
   demo, and a track coater, each a tool folder (Goal 15) with the
   device kinds and the simulator model it needs (raised 2026-12-16).
-  The evaporator's first part is Goal 21: its vacuum and motion.
+  The evaporator's first part is Goal 21, `tools/evaporator`: its vacuum and
+  motion.
   Still to come for it: an e-beam power supply and a deposition
   controller. Each new model is written in `vc-sim`'s three layers,
   with its faults.
