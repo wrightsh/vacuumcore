@@ -44,6 +44,52 @@ pub fn sim_list(bus: &ResolvedBus, devices: &ResolvedDevices, loopback: bool) ->
     out
 }
 
+/// The device that has `signal`, as a person names it: `chamber.v_rough`.
+/// The simulator names signals and never a device (D188), so whoever shows
+/// one looks it up here.
+pub fn device_of(devices: &ResolvedDevices, signal: usize) -> Option<String> {
+    let device = &devices.devices[devices.owner(signal)?];
+    Some(match &device.system {
+        Some(system) => format!("{system}.{}", device.name),
+        None => device.name.clone(),
+    })
+}
+
+/// A signal as the simulator window names it (Goal 22).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignalName {
+    pub signal: String,
+    /// [`device_of`] it.
+    pub device: Option<String>,
+    /// That device's system, by its place in [`ResolvedDevices::systems`].
+    pub system: Option<usize>,
+    /// A bit that an analog input terminal sends beside its values.
+    pub status_bit: bool,
+}
+
+/// The name of each signal of `bus`, in its order.
+pub fn signal_names(bus: &ResolvedBus, devices: &ResolvedDevices) -> Vec<SignalName> {
+    let signals = bus.signals.iter().enumerate();
+    let name = |(n, signal): (usize, &vc_config::ResolvedSignal)| SignalName {
+        signal: signal.name.clone(),
+        device: device_of(devices, n),
+        system: devices.owner(n).and_then(|device| {
+            let mut systems = devices.systems.iter();
+            systems.position(|s| s.devices.contains(&device))
+        }),
+        status_bit: is_status(bus, n),
+    };
+    signals.map(name).collect()
+}
+
+/// A bit that an analog input terminal sends beside its values.
+fn is_status(bus: &ResolvedBus, signal: usize) -> bool {
+    let analog = |n: usize| bus.signals[n].kind() == vc_config::SignalKind::Analog;
+    let input = |n: usize| bus.signals[n].direction == vc_config::Direction::Input;
+    let slave = &bus.slaves[bus.signals[signal].slave];
+    !analog(signal) && slave.signals.clone().any(|n| analog(n) && input(n))
+}
+
 struct List<'a> {
     bus: &'a ResolvedBus,
     devices: &'a ResolvedDevices,
@@ -53,21 +99,10 @@ impl List<'_> {
     /// `signal`, with the device that has it.
     fn signal(&self, signal: usize) -> String {
         let name = &self.bus.signals[signal].name;
-        match self.devices.owner(signal).map(|n| &self.devices.devices[n]) {
-            Some(d) => match &d.system {
-                Some(system) => format!("{name} ({system}.{})", d.name),
-                None => format!("{name} ({})", d.name),
-            },
+        match device_of(self.devices, signal) {
+            Some(device) => format!("{name} ({device})"),
             None => name.clone(),
         }
-    }
-
-    /// A bit that an analog input terminal sends beside its values.
-    fn is_status(&self, signal: usize) -> bool {
-        let analog = |n: usize| self.bus.signals[n].kind() == vc_config::SignalKind::Analog;
-        let input = |n: usize| self.bus.signals[n].direction == vc_config::Direction::Input;
-        let slave = &self.bus.slaves[self.bus.signals[signal].slave];
-        !analog(signal) && slave.signals.clone().any(|n| analog(n) && input(n))
     }
 
     fn part(&self, out: &mut String, part: &Part) {
@@ -167,7 +202,7 @@ impl List<'_> {
             );
             let mut bits = 0;
             for (signal, raw) in &plant.fixed_inputs {
-                if *raw == 0 && self.is_status(*signal) {
+                if *raw == 0 && is_status(self.bus, *signal) {
                     bits += 1;
                 } else {
                     let _ = writeln!(out, "  {} = {raw}", self.signal(*signal));

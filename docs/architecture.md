@@ -1,6 +1,6 @@
 # Architecture
 
-This describes VacuumCore as built through Goal 16, where it is heading, and
+This describes VacuumCore as built through Goal 22, where it is heading, and
 the structural rules that hold from Goal 1 onward. Each part is marked with
 the goal that brought it; the parts of later goals are marked as planned.
 
@@ -675,12 +675,52 @@ handle ── ring ───┴► actuation ──► physics ──► sensing
   commands go in on a wait-free ring, taken at the start of a cycle, and the
   plant's true values come out each cycle. `open_backend` gives the handle to
   the application with the `sim` backend and none with the real bus.
-  Nothing in control is given it, and nothing is drawn from it yet.
+  Nothing in control is given it.
+- **Gas paths** (Goal 22). The physics joins volumes, each with one pressure:
+  a chamber, its foreline, and the room in a cryo pump that has one. What joins
+  them is written into the model, not into the bus file. The description names
+  each way gas takes, by its two ends and the parts it goes through, and the
+  snapshot has its flow in Torr·l/s and its speed in l/s, from the step that
+  moved the pressures. A turbo is a speed between two volumes and holds no gas:
+  there is no pressure at its exhaust behind a shut foreline valve, no gas
+  flows back through it, and a high pressure does not slow it. A foreline has no
+  leak.
 - **Real time and repeatable.** It runs inside the cyclic task, so nothing in
   a cycle allocates or waits. It has no clock: the same faults at the same
   times give the same run, cycle for cycle. `sim_cost`, an example of
   `vc-rt`, measures it; it is to stay under 10 µs a cycle on the demo tool and
   on the evaporator.
+
+### Its window (Goal 22)
+
+`vc-simview` draws the plant in a second window of both applications, with the
+simulator only, for a person who does not know the project (D217 to D220).
+
+```
+ SimHandle ───────────────┐
+ PaceHandle ──────────────┤► vc-simview ──► what a person did ──► the application
+ names, readings ─────────┘                                       │
+ (from the application, to read)                  Gateway::sim_event ─► log, kind `sim`
+```
+
+- **The wall.** The crate depends on egui, `vc-sim`, and `vc-theme`. It is given
+  no gateway and no session, so it cannot command the tool. What it did it
+  tells the application, which writes the log.
+- **The drawing** comes from the simulator's description by fixed rules, a tab
+  for each system (D218): no file, and nothing to lay out. Beside how each part
+  actually is stands what the tool reads of it. The window computes no physics
+  and does not say that a reading is wrong. A gas line has its flow and an arrow
+  the way it goes. What is not simulated is always listed.
+- **Faults** (D219) are the rows of the table, set and cleared by a click; an
+  input that nothing simulates can be forced. Anyone at the station may: it is
+  no command of the tool.
+- **Pause and step** (D220). `vc_io::pace` makes the two ends of a pace, a few
+  atomics. `open_backend` gives one with the simulator only, and `spawn_paced`
+  then runs a loop of its own, `run_paced`: at a deadline it either runs a cycle
+  or lets it go by. The task does not know of it, so a run with pauses is the
+  run without, cycle for cycle. Commands wait in their queue meanwhile, All off
+  too, and both applications say so. The loop of the real bus, `run`, has no
+  pace. What still goes by the wall clock is listed in the goal's document.
 
 A run on it shows the logic against the model and not the hardware. What the
 demo tool does with seven faults is in `crates/vc-gateway/tests/demo_faults.rs`.
@@ -701,7 +741,9 @@ crates/
   vc-config/       terminal catalogue, bus file, resolved bus (Goal 2)
                    + instrument files, ports                 (Goal 17)
   vc-io/           process image, I/O backend trait           (Goal 1)
+                   + the simulator's pace                    (Goal 22)
   vc-sim/          the simulated backend and its plant        (Goals 1, 18)
+  vc-simview/      the simulator window                       (Goal 22)
   vc-rt/           cyclic task, RT thread setup, statistics  (Goal 1)
   vc-api/          command and snapshot types shared with UIs (Goal 1, grows each goal)
                    + the command registry                     (Goal 5)
@@ -759,3 +801,8 @@ semantic tokens, and a JSON theme says what each token is. Both host the cyclic 
 both use only the command queue and snapshot types from `vc-api`. At the service split
 that boundary moves onto a socket, the cyclic task moves into
 `vacuumcored`, and both become clients with no change to their panels.
+
+On the simulator both open its window too, with the Simulator button or
+`--sim-window` ([The simulator](#its-window-goal-22)). It is a window of the
+same process, not a third application, and on the real bus there is no
+button and the flag is refused.

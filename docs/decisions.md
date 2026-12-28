@@ -3379,6 +3379,54 @@ the three 10-minute runs it was 154, 123, and 106 µs, the first two on the same
 set-up, so 35 µs may be tight for it too. The figure is to be looked at again when
 there are more runs.
 
+**D217 (2026-12-27) — Goal 22 is the simulator window (Goal 22).** Chosen by
+the user. A second window of `vc-operator` and `vc-bench`, only with the `sim`
+backend, for a person who does not know the project. It shows the plant and not
+the tool: each part of the simulator's description with its true value beside
+what its sensor reads, and in plain words what is not simulated. It lives in a
+crate of its own, `vc-simview`, which depends on egui, `vc-sim`, and `vc-theme`,
+and is given the simulator's handle, names and readings to read only, and a
+place to report what it did. It is given no gateway and no session, so it cannot
+command the tool. Trials, hazards, verdicts, and running faster than real time
+are not in it.
+
+**D218 (2026-12-27) — How the plant is drawn (Goal 22).** The user chose a
+diagram made from the description, with no file; the rest was accepted by the
+user. A tab for each system, asked for by the user after a first look; on it a
+box for each chamber with its parts around it by fixed rules, and what belongs
+to no chamber in a strip below. The two values are labelled "actual" and "tool
+reads". For that a part of the description
+says which part it belongs to, and as what. A part is named by the device that
+has its signal, with the signal beneath, and the application looks the device up
+(D188). A reading is the tool's own text, from its own snapshot. The window does
+not say that a reading is wrong: it puts two values side by side. A kind with no
+symbol is a plain box, so a new model is on screen before anyone draws it.
+No part is moved by hand and nothing is remembered from one start to the next.
+The picture is dragged and scrolled to zoom (asked for by the user 2026-12-28).
+Each gas line shows its flow and which way it goes (asked for by the user
+2026-12-28): the simulator keeps them from its own step, so the window computes
+no physics.
+`vc-operator` draws it in the theme in use and `vc-bench`, which has none, in the
+built-in light theme.
+
+**D219 (2026-12-27) — Faults from the window, and their log (Goal 22).** The
+user chose that a fault is logged; the rest was accepted by the user. A click on
+a part offers the rows of the fault table that it takes, and an input that no
+part has can be forced. Anyone at the station may do it, logged in or not: a
+fault is no command of the tool and exists only on the simulator. The command log
+gains the kind `sim`, written by the application through one method of the
+gateway that only writes, when the fault is sent, and once at the start for each
+fault of the command line and the bus file. Faults given with a time are shown
+and not edited. It settles what D191 left open.
+
+**D220 (2026-12-27) — Pause and step, on the simulator only (Goal 22).** Chosen
+by the user: pause and step, and not faster than real time. Paused, the cyclic
+thread wakes at each deadline and runs no cycle, so bus time stands still; a step
+is 1 cycle, 10 cycles, or 1 s of them, each at its deadline. A command sent while
+paused, All off among them, waits in the queue and acts in the first cycle that
+runs, and both windows say "paused". It is a second loop in `vc-rt`, used only
+when the backend is the simulator; the loop of the real bus is not changed.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

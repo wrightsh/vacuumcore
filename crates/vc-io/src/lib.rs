@@ -8,9 +8,11 @@
 #![forbid(unsafe_code)]
 
 mod describe;
+mod pace;
 mod ports;
 
 pub use describe::{describe, describe_tool, describe_with_devices};
+pub use pace::{Pace, PaceHandle, pace};
 pub use ports::{InstrumentChange, Ports};
 pub use vc_api::{BusState, SlaveState};
 pub use vc_device::BusTime;

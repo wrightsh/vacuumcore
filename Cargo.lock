@@ -2776,6 +2776,8 @@ dependencies = [
  "vc-panel",
  "vc-rt",
  "vc-sim",
+ "vc-simview",
+ "vc-theme",
 ]
 
 [[package]]
@@ -2909,6 +2911,7 @@ dependencies = [
  "vc-panel",
  "vc-rt",
  "vc-sim",
+ "vc-simview",
  "vc-theme",
 ]
 
@@ -2962,6 +2965,18 @@ dependencies = [
  "vc-config",
  "vc-io",
  "vc-serial",
+]
+
+[[package]]
+name = "vc-simview"
+version = "0.16.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "vc-config",
+ "vc-io",
+ "vc-sim",
+ "vc-theme",
 ]
 
 [[package]]

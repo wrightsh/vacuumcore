@@ -294,6 +294,32 @@ mod tests {
         assert!(*time >= before - ago && *time <= after - ago, "{time:?}");
     }
 
+    /// The simulator can stand still (D220): what was reported just before a
+    /// pause was taken in it, and what comes after is not dated back into it.
+    #[test]
+    fn a_pause_does_not_move_the_events_beside_it() {
+        let (drain, mut core, mut ring) = rig(100.0, 100);
+        let thread = drain.spawn().unwrap();
+        let before = SystemTime::now();
+        cycle(&mut core, &mut ring, 10, 1, 0);
+        let pause = Duration::from_millis(500);
+        std::thread::sleep(pause);
+        let resumed = SystemTime::now();
+        cycle(&mut core, &mut ring, 11, 1, 0);
+        drop(thread);
+        let (_, taken) = drain.take();
+        let times: Vec<SystemTime> = taken
+            .iter()
+            .map(|t| match t {
+                Taken::Event { time, .. } | Taken::Lost { time, .. } => *time,
+            })
+            .collect();
+        assert_eq!(times.len(), 2);
+        // Within a drain of its cycle, with room for a busy machine.
+        assert!(times[0] < before + pause / 2, "{taken:?}");
+        assert!(times[1] >= resumed, "{taken:?}");
+    }
+
     #[test]
     fn losses_take_the_place_of_what_was_dropped() {
         let (drain, mut core, mut ring) = rig(100.0, 3);

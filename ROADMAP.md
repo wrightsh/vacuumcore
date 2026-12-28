@@ -302,6 +302,16 @@ behavior trees; devices run state machines.
   the SJ-26 for what its files only stand in for.
   Plan: [docs/goals/goal-21-evaporator-devices.md](docs/goals/goal-21-evaporator-devices.md)
 
+- **Goal 22 — The simulator window.** Current; steps 22.1, 22.2,
+  and 22.4 to 22.8 done, and 22.3 built (D217 to D220).
+  A second window of both applications, only on the simulator, for a person
+  who does not know the project. It draws the plant from the simulator's
+  description, each part's true value beside what its sensor reads, and says
+  in plain words what is not simulated. A fault is set by clicking the part
+  and has a line in the command log, and the cyclic thread can be paused and
+  stepped. It sends no command to the tool.
+  Plan: [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
@@ -310,25 +320,8 @@ Future goals have no number until one becomes current (D130).
 draft or a sketch, none has a number, and nothing in them is accepted
 but what its "To settle" table marks):
 
-These three follow Goal 21 in the order the user wants them. The window
-and the trials each need only the simulated plant.
-
-- **The simulator window.** A second window of the application, only on
-  the simulator, for a person who does not know the project. It draws
-  the plant, not the tool: each model with its true value beside what
-  its sensor reads (the chamber's pressure beside the gauge, a valve's
-  position beside its switches), and what is not modelled said in plain
-  words, so the difference from a physical tool can be seen. A fault is
-  caused by clicking the part: a leak on the chamber, a stuck valve, a
-  dead gauge, the cable pulled; the faults in force are listed and can
-  be cleared. It reads `vc-sim`'s description and plant snapshot and
-  sends on its handle; it sends no command to the tool and does not go
-  through the gateway. To settle first: whether a fault a person sets
-  gets a line in the command log, so a recorded run can be explained;
-  how a part is named (the device that has its signal); whether it is a
-  window of `vc-operator` or a program of its own once the service is
-  split; pause and faster than real time, which the cyclic thread does
-  not have today; and its own theme tokens.
+These two follow Goal 22 in the order the user wants them. The trials
+need only the simulated plant.
 
 - **Trials: judging behaviors under faults.** How do we judge that a
   tool's behaviors do what we want, in normal operation and when faults
@@ -406,6 +399,23 @@ and the trials each need only the simulated plant.
   that changes control.
 
 **Not yet placed:**
+
+- **A gas network in the simulator** (raised by the user, 2026-12-28; not
+  accepted yet). The equations are already volumes joined by conductances, but
+  the shape is fixed: one chamber, one foreline, and with a cryo pump one room
+  between them (D89, D213). In its place: *nodes*, each a volume with a leak or
+  a fixed pressure such as the air, and *links* between two of them, each a
+  valve's conductance, a pump that moves gas one way, or a set flow. Each link's
+  flow is a true value already (`PlantDescription::paths`, Goal 22). It would give a turbo a volume at its
+  exhaust, and backflow. To settle: how the bus file writes it, with today's
+  files still read; that today's tools give the same pressures; how the window
+  lays out a network of any shape; and the solve's cost in a cycle.
+
+- **The Datalog tab's table of commands** (the user, 2026-12-28). Its headings do
+  not line up with its columns: they are a grid of their own, so each takes its
+  own widths. Wanted: headings and filters in one, as a filtered sheet has them,
+  each filter in the heading of its column. To settle: where the filters that
+  have no column go (the day, Behaviors, Simulator, Sessions and policy).
 
 - **DC bias as an interlock's condition.** A condition compares the reading
   of a gauge or a temperature controller with a number, and not a match's

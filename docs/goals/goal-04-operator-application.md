@@ -197,6 +197,7 @@ Semantic colours:
 | `recipe` | (Goal 9) the Recipe tab's cells, each mark also with a word or a tooltip: `marked`, a value outside its range or a row filled with a default, `{error.text}`; `ask`, a cell asked for at the start of a run, `{accent.700}` (light) and `{accent.300}` (dark), both checked for 4.5:1 on each `panel` token; `running`, the background of the step being run, `{accent.100}` (light) and `{accent.900}` (dark), as `accent.subtle`, with `text.primary`, `marked`, and `ask` checked for 4.5:1 on it |
 | `table` | (Goal 10) `stripe`, every other row of the run screen's variable table, under the object's `panel.raised`: `{neutral.50}` (light) and `#343940` (dark), a little lighter than `neutral.800`; `text.primary` and `text.secondary` checked for 4.5:1 on it |
 | `chart` | (Goal 12) the process data chart: `series_1` to `series_12`, a line's colour, by entry or by run, each checked for 3:1 on `panel.sunken`, the plot's background, as a graphic; `held`, the shading of the time a run was Held, `warning`'s hue at low alpha |
+| `sim` | (Goal 22) the simulator window: `truth`, a true value, `{text.primary}`; `reading`, what the tool reads beside it, `{text.secondary}`; the mark of a fault in force by its layer, each also with the layer's first letter: `actuation`, `{log.denied}` (light) and `{warning.text}` (dark), `physics`, `{error.text}`, and `sensing`, `{accent.700}` (light) and `{accent.300}` (dark); `not_modelled`, what is not simulated, `{text.secondary}`; all of these checked for 4.5:1 on every panel; and `flow`, a line that carries gas or power, `{viewport.device.active}` |
 
 The **viewport** is the Manual canvas. Its device colours are separate
 tokens so a theme can follow a site's convention for what colour "open"
@@ -218,7 +219,7 @@ Metrics:
 |---|---|
 | `space` | `xs`, `s`, `m`, `l`, `xl` |
 | `radius` | `none`, `s`, `m`, `l` |
-| `size` | `control_height`, `icon`, `device_icon`, `gauge_icon`, `tab_height`, `tray_width`, `interlock_badge` (Goal 6), `behavior_node`, `behavior_gap`, `behavior_panel_width` (Goal 7), `behavior_insert` (Goal 14), `recipe_list_width`, `recipe_label`, `recipe_cell` (Goal 9), `run_cell`, `run_anchor`, `run_panel_width` (Goal 10), `layout_handle`, `layout_panel_width` (Goal 14), `run_list_width`, `chart_tray_width`, `chart_pane`, `chart_line`, `chart_axis`, `field` (Goal 12), `border_width`, `focus_width` |
+| `size` | `control_height`, `icon`, `device_icon`, `gauge_icon`, `tab_height`, `tray_width`, `interlock_badge` (Goal 6), `behavior_node`, `behavior_gap`, `behavior_panel_width` (Goal 7), `behavior_insert` (Goal 14), `recipe_list_width`, `recipe_label`, `recipe_cell` (Goal 9), `run_cell`, `run_anchor`, `run_panel_width` (Goal 10), `layout_handle`, `layout_panel_width` (Goal 14), `run_list_width`, `chart_tray_width`, `chart_pane`, `chart_line`, `chart_axis`, `field` (Goal 12), `sim_part`, `sim_panel_width` (Goal 22), `border_width`, `focus_width` |
 | `font` | `small`, `body`, `heading`, `value`, `device_value` |
 
 Sizes are tokens so that a theme can suit a touch screen: a "Touch" theme

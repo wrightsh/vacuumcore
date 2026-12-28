@@ -13,7 +13,8 @@ mod panel;
 mod ports;
 
 pub use devices::{
-    DeviceText, PressureDisplay, flow_text, reading_text, text as device_text, value_text,
+    DeviceText, PressureDisplay, flow_text, reading_text, signal_text, text as device_text,
+    value_text,
 };
 pub use login::{LoginDialog, LoginEvent};
 pub use panel::{Panel, bus_text, slave_text};

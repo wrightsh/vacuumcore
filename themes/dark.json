@@ -119,6 +119,15 @@
       "window": "#4e9cf526",
       "limit": "#e8c547",
       "out_of_limit": "#ef6b6b"
+    },
+    "sim": {
+      "truth": "{text.primary}",
+      "reading": "{text.secondary}",
+      "actuation": "{warning.text}",
+      "physics": "{error.text}",
+      "sensing": "{accent.300}",
+      "flow": "{viewport.device.active}",
+      "not_modelled": "{text.secondary}"
     }
   },
   "space": {
@@ -159,6 +168,8 @@
     "chart_pane": 140,
     "chart_line": 1.5,
     "chart_axis": 56,
+    "sim_part": 48,
+    "sim_panel_width": 340,
     "field": 96,
     "border_width": 1,
     "focus_width": 2

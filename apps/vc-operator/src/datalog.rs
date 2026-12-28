@@ -37,6 +37,9 @@ pub struct Row {
     pub kind: Kind,
 }
 
+/// The source of a row about the simulator.
+const SIMULATOR: &str = "simulator";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// A request that was applied.
@@ -144,6 +147,37 @@ impl Row {
                     Kind::Other,
                 )
             }
+            // A fault of the simulator, set or cleared (Goal 22): the device
+            // that has its signal, or else the signal, the bus, or the air.
+            "sim" => {
+                let device = text("device");
+                let own = text("target");
+                let mut about = Vec::new();
+                if line["fault"].is_string() {
+                    about.push(text("fault"));
+                }
+                if !device.is_empty() {
+                    about.push(format!("on {own}"));
+                }
+                if let Some(n) = line["count"].as_u64() {
+                    let what = match line["event"].as_str() {
+                        Some("stepped") => "cycle",
+                        _ => "fault",
+                    };
+                    let s = if n == 1 { "" } else { "s" };
+                    about.push(format!("{n} {what}{s}"));
+                }
+                if let Some(after) = line["after_s"].as_f64() {
+                    about.push(format!("after {} s", number(after)));
+                }
+                (
+                    text("event").replace('_', " "),
+                    if device.is_empty() { own } else { device },
+                    line["value"].as_f64().map(number).unwrap_or_default(),
+                    about.join(" · "),
+                    Kind::Other,
+                )
+            }
             "shutdown" => (
                 "shutdown".into(),
                 String::new(),
@@ -171,6 +205,7 @@ impl Row {
             // command then reads apart from a person's.
             source: match line["kind"].as_str() {
                 Some("behavior") => "behavior".to_owned(),
+                Some("sim") => SIMULATOR.to_owned(),
                 _ => text("source"),
             },
             target,
@@ -251,6 +286,8 @@ pub struct Filters {
     /// What behaviors did (Goal 7): their device commands, and their
     /// starts, ends, states, and modes.
     pub show_behaviors: bool,
+    /// What was done to the simulator (Goal 22).
+    pub show_simulator: bool,
 }
 
 impl Default for Filters {
@@ -262,6 +299,7 @@ impl Default for Filters {
             result: ResultFilter::All,
             show_other: true,
             show_behaviors: true,
+            show_simulator: true,
         }
     }
 }
@@ -277,6 +315,10 @@ impl Filters {
         if behavior && !self.show_behaviors {
             return false;
         }
+        let simulator = row.source == SIMULATOR;
+        if simulator && !self.show_simulator {
+            return false;
+        }
         let target_ok = |target: &str| {
             self.target
                 .as_ref()
@@ -285,7 +327,9 @@ impl Filters {
         match row.kind {
             // A behavior's own rows name its owner: a system's are kept
             // with that system's devices.
-            Kind::Other if behavior => target_ok(&row.target) && self.result == ResultFilter::All,
+            Kind::Other if behavior || simulator => {
+                target_ok(&row.target) && self.result == ResultFilter::All
+            }
             Kind::Other => {
                 self.show_other && self.target.is_none() && self.result == ResultFilter::All
             }
@@ -556,6 +600,16 @@ impl Datalog {
                 "Sessions and policy",
             ));
             ui.add(Checkbox::new(&mut self.filters.show_behaviors, "Behaviors"));
+            // Only where there is something for it to hide: never on the real
+            // bus.
+            let shown: &[Row] = match (&self.filters.day, &self.earlier) {
+                (None, _) => &self.today,
+                (Some(_), Some((_, Ok(rows)))) => rows,
+                _ => &[],
+            };
+            if shown.iter().any(|r| r.source == SIMULATOR) {
+                ui.add(Checkbox::new(&mut self.filters.show_simulator, "Simulator"));
+            }
             if gateway.log_dir().is_none() {
                 ui.weak("No log file: today only, from memory.");
             }
@@ -714,6 +768,42 @@ mod tests {
             ..Filters::default()
         };
         assert!(f.keeps(&sent) && !f.keeps(&state));
+    }
+
+    #[test]
+    fn what_was_done_to_the_simulator_becomes_a_row() {
+        let line = |rest: &str| {
+            row(&format!(
+                r#"{{"kind":"sim","time":"2026-12-27T10:00:01.000-05:00","source":"vc-operator",{rest}}}"#
+            ))
+        };
+        let set = line(
+            r#""event":"set","target":"ai.ch1.value","device":"chamber.g_chamber","fault":"leak","value":5.0,"user":"process","cycle":7"#,
+        );
+        assert_eq!((set.kind, set.source.as_str()), (Kind::Other, "simulator"));
+        assert_eq!(
+            set.label(),
+            "10:00:01 process set chamber.g_chamber leak · on ai.ch1.value"
+        );
+        assert_eq!(set.value, "5");
+        let lost = line(r#""event":"at_start","target":"bus","fault":"lost","after_s":40.0"#);
+        assert_eq!(lost.label(), "10:00:01 - at start bus lost · after 40 s");
+        let all = line(r#""event":"cleared_all","count":2,"user":"","cycle":9"#);
+        assert_eq!(all.result, "2 faults");
+        let step = line(r#""event":"stepped","count":10,"user":"","cycle":9"#);
+        assert_eq!((&*step.command, &*step.result), ("stepped", "10 cycles"));
+        // With its device's system, and hidden by its own box.
+        let chamber = Filters {
+            target: Some("chamber".into()),
+            show_other: false,
+            ..Filters::default()
+        };
+        assert!(chamber.keeps(&set) && !chamber.keeps(&lost));
+        let hidden = Filters {
+            show_simulator: false,
+            ..Filters::default()
+        };
+        assert!(!hidden.keeps(&set));
     }
 
     #[test]

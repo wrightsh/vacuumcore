@@ -1,6 +1,6 @@
 //! How a device's status reads in the "Devices" section.
 
-use vc_api::DeviceStatus;
+use vc_api::{DeviceKind, DeviceStatus, IoDescription, SignalKind, Snapshot};
 use vc_device::{
     BusDuration, ContactorFault, ContactorState, CryoFault, DriveFault, GaugeState, GenevaFault,
     GenevaState, PressureUnit, RfMatchFault, TemperatureFault,
@@ -471,6 +471,46 @@ pub fn reading_text(
         (None, _) => "—".to_owned(),
         (Some(v), Some(pressure)) => display.format(v, pressure),
         (Some(v), None) => format!("{} {unit}", three_figures(v)).trim_end().to_owned(),
+    }
+}
+
+/// What the tool reads from signal `signal` of the bus, in its own words (Goal 22): `on` or
+/// `off`; a gauge's pressure and a cryo pump's temperature as their device
+/// has it, since the input itself is a voltage; any other number in its
+/// input's unit; and `—` for one that is not valid.
+pub fn signal_text(
+    description: &IoDescription,
+    snapshot: &Snapshot,
+    signal: usize,
+    display: PressureDisplay,
+) -> String {
+    let info = &description.signals[signal];
+    if !snapshot.valid[signal] {
+        return "—".to_owned();
+    }
+    if info.kind == SignalKind::Digital {
+        return if snapshot.raw[signal] != 0 {
+            "on"
+        } else {
+            "off"
+        }
+        .to_owned();
+    }
+    if let Some(owner) = info.owner {
+        let device = &description.devices[owner.index()];
+        if matches!(device.kind, DeviceKind::Gauge | DeviceKind::CryoPump) {
+            let status = &snapshot.devices[owner.index()];
+            return value_text(status, &device.unit, display).unwrap_or_else(|| "—".to_owned());
+        }
+    }
+    let v = snapshot.eng[signal];
+    match PressureUnit::parse(&info.unit) {
+        Some(unit) => display.format(v, unit),
+        None => {
+            let sign = if v < 0.0 { "-" } else { "" };
+            let text = format!("{sign}{} {}", three_figures(v.abs()), info.unit);
+            text.trim_end().to_owned()
+        }
     }
 }
 

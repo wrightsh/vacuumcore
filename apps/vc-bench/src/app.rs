@@ -5,9 +5,10 @@ use std::io::Write;
 
 use std::sync::Arc;
 
+use anyhow::Context;
 use eframe::egui::{self, Button, Ui};
 use vc_gateway::{Authenticator, Gateway, Session, SessionEvent, Users};
-use vc_panel::{LoginDialog, LoginEvent, Panel};
+use vc_panel::{LoginDialog, LoginEvent, Panel, PressureDisplay};
 use vc_rt::RunnerHandle;
 
 pub struct BenchApp {
@@ -20,6 +21,9 @@ pub struct BenchApp {
     /// Dropped with the app; dropping it runs the shutdown cycles.
     runner: Option<RunnerHandle>,
     backend_label: String,
+    /// The simulator window (Goal 22) and what it is drawn in, as this
+    /// application has no theme; `None` on the real bus.
+    sim: Option<(vc_simview::SimView, vc_theme::Theme)>,
 }
 
 impl BenchApp {
@@ -38,7 +42,45 @@ impl BenchApp {
             login: LoginDialog::default(),
             runner,
             backend_label,
+            sim: None,
         }
+    }
+
+    /// The simulator's window, when that is the backend, in the built-in
+    /// light theme.
+    pub fn set_sim_view(&mut self, view: Option<vc_simview::SimView>) -> anyhow::Result<()> {
+        let light = vc_theme::builtin_source("light").context("no built-in light theme")?;
+        let theme = vc_theme::resolve_builtin(&light)?.theme;
+        self.sim = view.map(|view| (view, theme));
+        self.log_sim(false);
+        Ok(())
+    }
+
+    /// Log what was done to the simulator, with who is logged in when a
+    /// person did it.
+    fn log_sim(&mut self, by_person: bool) {
+        let Some((view, _)) = &mut self.sim else {
+            return;
+        };
+        for did in view.take_done() {
+            let by = by_person && did.event != "refused";
+            self.gateway
+                .sim_event(sim_entry(did), by.then_some(&self.session));
+        }
+    }
+}
+
+/// What was done to the simulator, as the command log has it (D219).
+fn sim_entry(did: vc_simview::Did) -> vc_gateway::log::SimEntry {
+    vc_gateway::log::SimEntry {
+        event: did.event,
+        target: did.target,
+        device: did.device,
+        fault: did.fault,
+        value: did.value,
+        after_s: did.after_s,
+        count: did.count,
+        cycle: did.cycle,
     }
 }
 
@@ -88,6 +130,26 @@ impl eframe::App for BenchApp {
                         self.login.open();
                     }
                 }
+                if let Some((view, theme)) = &mut self.sim {
+                    view.refresh();
+                    ui.separator();
+                    if ui.selectable_label(view.is_open(), "Simulator").clicked() {
+                        view.set_open(!view.is_open());
+                    }
+                    let warning = theme.color.warning.text;
+                    if view.is_paused() {
+                        ui.colored_label(warning, "Simulator paused: commands wait");
+                    }
+                    match view.faults_in_force() {
+                        0 => {}
+                        1 => {
+                            ui.colored_label(warning, "1 simulated fault");
+                        }
+                        n => {
+                            ui.colored_label(warning, format!("{n} simulated faults"));
+                        }
+                    }
+                }
             });
         });
         if log_out {
@@ -104,6 +166,16 @@ impl eframe::App for BenchApp {
             &self.backend_label,
             stopped,
         );
+        if let Some((view, theme)) = &mut self.sim {
+            let (io, now) = (self.gateway.description(), &self.panel.snapshot);
+            let pressure = PressureDisplay::default();
+            let read = |n: usize| vc_simview::Reading {
+                text: vc_panel::signal_text(io, now, n, pressure),
+                raw: now.raw[n],
+            };
+            view.show(ui.ctx(), theme, &read);
+        }
+        self.log_sim(true);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

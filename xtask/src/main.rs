@@ -172,13 +172,16 @@ fn cargo(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// The operator application is drawn from theme tokens: no colour and no
-/// spacing literal in its source. A line-based check, so it is approximate
-/// by design; test code (from `#[cfg(test)]` on) is not checked.
+/// What is drawn from theme tokens alone.
+const THEMED: [&str; 2] = ["apps/vc-operator/src", "crates/vc-simview/src"];
+
+/// The operator application and the simulator window are drawn from theme
+/// tokens: no colour and no spacing literal in their source. A line-based
+/// check, so it is approximate by design; test code (from `#[cfg(test)]` on, and a `tests.rs`) is not
+/// checked.
 fn check_no_literals() -> Result<()> {
     let mut found = Vec::new();
-    let dir = std::path::Path::new("apps/vc-operator/src");
-    let mut files = vec![dir.to_path_buf()];
+    let mut files: Vec<_> = THEMED.iter().map(std::path::PathBuf::from).collect();
     while let Some(path) = files.pop() {
         if path.is_dir() {
             for entry in
@@ -186,7 +189,7 @@ fn check_no_literals() -> Result<()> {
             {
                 files.push(entry?.path());
             }
-        } else if path.extension().is_some_and(|e| e == "rs") {
+        } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("tests.rs") {
             let text = std::fs::read_to_string(&path)
                 .with_context(|| format!("reading {}", path.display()))?;
             for (line, problem) in literals_in(&text) {
@@ -198,7 +201,7 @@ fn check_no_literals() -> Result<()> {
         return Ok(());
     }
     bail!(
-        "colour or size literals in apps/vc-operator (use a token from vc-theme):\n  {}",
+        "colour or size literals in what is themed (use a token from vc-theme):\n  {}",
         found.join("\n  ")
     )
 }

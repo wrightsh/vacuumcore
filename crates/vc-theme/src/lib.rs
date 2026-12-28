@@ -25,7 +25,7 @@ mod resolve;
 mod source;
 mod tokens;
 
-pub use apply::apply;
+pub use apply::{apply, style};
 pub use color::{contrast_ratio, format_hex, parse_hex, ramp_from_seed};
 pub use error::ThemeError;
 pub use library::{Entry, ExportForm, Library, LibraryError, Origin, file_name_for};
@@ -33,7 +33,7 @@ pub use resolve::{Resolved, resolve, resolve_builtin};
 pub use source::{FORMAT, ThemeSource};
 pub use tokens::{
     Accent, Border, COLOR_TOKENS, Colors, Control, Device, Font, METRIC_TOKENS, Panel, RAMP_STEPS,
-    Radius, Ramp, Selection, Semantic, Size, Space, Text, Theme, Viewport,
+    Radius, Ramp, Selection, Semantic, Sim, Size, Space, Text, Theme, Viewport,
 };
 
 /// The built-in theme sources, as files in the same format as user themes.

@@ -15,9 +15,13 @@ mod sim;
 mod sim_port;
 
 pub use fault::{FAULTS, Fault, FaultError, FaultKind, FaultRow, FaultValue, Layer, Model, Target};
+/// Whether the simulated bus runs or stands still: made beside [`link`], and
+/// given with its handle.
+pub use vc_io::PaceHandle;
+
 pub use link::{COMMAND_CAPACITY, SimCommand, SimError, SimHandle, link};
 pub use named::NamedFaultError;
 pub use sim::{
-    FaultInForce, MAX_FAULTS, NOT_MODELLED, Part, PartKind, PlantDescription, PlantSnapshot,
-    SimBackend, Truth,
+    End, FaultInForce, MAX_FAULTS, Moves, NOT_MODELLED, Part, PartKind, Path, PlantDescription,
+    PlantSnapshot, Seat, Setting, SettingOf, SimBackend, TimedFault, Truth,
 };

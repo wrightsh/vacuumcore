@@ -27,12 +27,13 @@ pub enum NamedFaultError {
 impl SimBackend {
     /// Set `faults`, in order: those of no time now, and the others in the
     /// cycle whose bus time reaches theirs. Call it once, before the first
-    /// cycle: it allocates.
+    /// cycle: it allocates. What is set later is returned, as it is in no
+    /// snapshot until then.
     pub fn set_named(
         &mut self,
         bus: &ResolvedBus,
         faults: &[SimFault],
-    ) -> Result<(), NamedFaultError> {
+    ) -> Result<Vec<TimedFault>, NamedFaultError> {
         let mut timed = Vec::new();
         for named in faults {
             let fault = self.find(bus, named)?;
@@ -48,8 +49,8 @@ impl SimBackend {
                 self.set_fault(fault).map_err(refused)?;
             }
         }
-        self.set_timed(timed);
-        Ok(())
+        self.set_timed(timed.clone());
+        Ok(timed)
     }
 
     /// The fault that `named` means. A name can be two targets, such as an

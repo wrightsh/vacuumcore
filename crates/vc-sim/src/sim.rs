@@ -8,7 +8,8 @@ use crate::sim_port::{SimInstrument, SimPort};
 mod plant;
 
 pub use plant::{
-    FaultInForce, MAX_FAULTS, NOT_MODELLED, Part, PartKind, PlantDescription, PlantSnapshot, Truth,
+    End, FaultInForce, MAX_FAULTS, Moves, NOT_MODELLED, Part, PartKind, Path, PlantDescription,
+    PlantSnapshot, Seat, Setting, SettingOf, Truth,
 };
 
 /// How a linked input follows its output.
@@ -566,6 +567,42 @@ struct Chamber {
     dt: f64,
     pressure: f64,
     fore_pressure: f64,
+    flows: Flows,
+}
+
+/// What went through one line in the last cycle, in Torr·l/s and positive the
+/// way [`Path`] says, and the l/s it had.
+#[derive(Clone, Copy, Debug, Default)]
+struct Through {
+    flow: f64,
+    speed: f64,
+}
+
+impl Through {
+    /// `speed` at a pressure of `torr`, or at a difference of two.
+    fn at(speed: f64, torr: f64) -> Self {
+        let flow = speed * torr;
+        Through { flow, speed }
+    }
+}
+
+/// What the last step moved, of the speeds and the new pressures it was
+/// solved with: so what goes into a volume, less what leaves it, is what its
+/// pressure rose by.
+#[derive(Clone, Copy, Debug, Default)]
+struct Flows {
+    leak: f64,
+    vent: Through,
+    rough: Through,
+    turbo: Through,
+    /// From the chamber into its cryo pump.
+    cryo: Through,
+    purge: Through,
+    regen: Through,
+    inside_leak: f64,
+    /// Taken by the cold of a cryo pump that has an [`Inside`].
+    captured: Through,
+    pump: Through,
 }
 
 /// A chamber's cryo pump, as [`vc_config::SimCryo`], in K.
@@ -773,10 +810,11 @@ impl LogGauge {
 }
 
 /// A fault to be set at a bus time.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TimedFault {
-    pub(crate) after_ms: u64,
-    pub(crate) fault: Fault,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimedFault {
+    /// Bus time from the first cycle.
+    pub after_ms: u64,
+    pub fault: Fault,
 }
 
 /// How long an output stands with nothing sent to it: the terminals'
@@ -1139,6 +1177,7 @@ impl SimBackend {
                     dt: f64::from(bus.cycle_ms.max(1)) / 1000.0,
                     pressure: start,
                     fore_pressure: start,
+                    flows: Flows::default(),
                 }
             })
             .collect();
@@ -1894,6 +1933,7 @@ impl SimBackend {
             };
             // The cryo pump on the chamber, or its room between the two.
             let (mut cryo, mut room) = (0.0, None);
+            let (mut purge_speed, mut captures) = (0.0, 0.0);
             if let Some(p) = &mut c.cryo {
                 p.step();
                 let (pumping, seat) = (p.pumping(), open(p.valve));
@@ -1902,6 +1942,7 @@ impl SimBackend {
                     Some(i) => {
                         let k = c.dt / i.volume;
                         let purge = i.purge.1 * open(i.purge.0);
+                        (purge_speed, captures) = (purge, pumping);
                         let (valve, regen) = (i.valve * seat, i.regen.1 * open(i.regen.0));
                         // What leaves it other than into those two.
                         let away = 1.0 + k * (purge + pumping);
@@ -1940,10 +1981,25 @@ impl SimBackend {
             let det = a11 * a22 - a12 * a21;
             c.pressure = (b1 * a22 - a12 * b2) / det;
             c.fore_pressure = (a11 * b2 - a21 * b1) / det;
+            let (chamber, fore) = (c.pressure, c.fore_pressure);
+            c.flows = Flows {
+                leak: c.leak.get(),
+                vent: Through::at(vent, c.atmosphere - chamber),
+                rough: Through::at(rough, chamber - fore),
+                turbo: Through::at(turbo, chamber),
+                cryo: Through::at(cryo, chamber),
+                pump: Through::at(pump_speed, fore - c.pump_base),
+                ..Flows::default()
+            };
             let inside = c.cryo.as_mut().and_then(|p| p.inside.as_mut());
             if let (Some(i), Some((k, valve, regen, _, whole, holds))) = (inside, room) {
                 let back = k * (valve * c.pressure + regen * c.fore_pressure);
                 i.pressure = (holds + back) / whole;
+                c.flows.cryo = Through::at(valve, chamber - i.pressure);
+                c.flows.purge = Through::at(purge_speed, c.atmosphere - i.pressure);
+                c.flows.regen = Through::at(regen, i.pressure - fore);
+                c.flows.inside_leak = i.leak.get();
+                c.flows.captured = Through::at(captures, i.pressure);
             }
         }
         for p in &mut self.plasmas {
@@ -2778,6 +2834,98 @@ mod tests {
         run(&mut rig, &[], 10.0);
         let rate = (inside(&rig) - before) / 10.0;
         assert!((rate / 1e-3 - 1.0).abs() < 0.01, "{rate}");
+    }
+
+    /// What goes into each volume, less what leaves it, is what its pressure
+    /// rose by, in every cycle and with every valve open in turn.
+    #[test]
+    fn the_flows_of_each_volume_add_up_to_what_its_pressure_does() {
+        let turbo = matched();
+        let gas = [("ao.ar_setpoint", 16384), ("do.ch3", 1)];
+        let steps: [&[(&str, i32)]; 5] = [
+            &[("do.ch1", 1), ("do_h2.ch5", 1)],
+            &[("do.ch1", 0), ("do.ch5", 1), ("do_h2.ch3", 1)],
+            &[("do.ch2", 1), ("do_h2.apc_open", 1)],
+            &gas,
+            &[("do.ch2", 0), ("do_h2.ch2", 1), ("do_h2.ch4", 1)],
+        ];
+        adds_up(turbo, &steps);
+        let steps: [&[(&str, i32)]; 4] = [
+            &[(ROUGH_C, 1), (REGEN_C, 1), (COMPRESSOR, 1)],
+            &[(REGEN_C, 0), (ROUGH_C, 0), (HI_VAC, 1)],
+            &[(PURGE_C, 1), (COMPRESSOR, 0)],
+            &[(REGEN_C, 1), (VENT_C, 1)],
+        ];
+        adds_up(cryo_with_inside(), &steps);
+        // The same pump with no inside, and so no valve to the foreline.
+        let steps: [&[(&str, i32)]; 3] = [
+            &[(ROUGH_C, 1), (COMPRESSOR, 1)],
+            &[(HI_VAC, 1)],
+            &[(ROUGH_C, 0), (VENT_C, 1)],
+        ];
+        adds_up(cryo_chamber(), &steps);
+    }
+
+    fn adds_up(mut rig: Rig, steps: &[&[(&str, i32)]]) {
+        let plant = rig.sim.describe(&rig.bus);
+        let mut was = plant.snapshot();
+        let mut now = plant.snapshot();
+        let dt = f64::from(rig.bus.cycle_ms) / 1000.0;
+        let mut volumes = Vec::new();
+        for (n, part) in plant.parts.iter().enumerate() {
+            let v = part.values.start;
+            let mut chambers = rig.bus.sim_chambers.iter();
+            match part.kind {
+                PartKind::Chamber => {
+                    let c = chambers.find(|c| Target::Signal(c.gauge.input) == part.target);
+                    let c = c.unwrap();
+                    volumes.push((End::Chamber(n), v, f64::from(c.volume_l)));
+                    volumes.push((End::Foreline(n), v + 1, f64::from(c.foreline.volume_l)));
+                }
+                PartKind::CryoPump if part.values.len() == 3 => {
+                    volumes.push((End::CryoPump(n), v + 2, 10.0));
+                }
+                _ => {}
+            }
+        }
+        let mut most_of = vec![0.0_f64; plant.paths.len()];
+        for step in steps {
+            run(&mut rig, step, 0.01);
+            rig.sim.plant(&mut was);
+            // 35 s: a cryo pump is cold after two of them.
+            for _ in 0..3500 {
+                run(&mut rig, &[], 0.01);
+                rig.sim.plant(&mut now);
+                for (most, path) in most_of.iter_mut().zip(&plant.paths) {
+                    *most = most.max(now.values[path.value].abs());
+                }
+                for (end, pressure, litres) in &volumes {
+                    let mut net = 0.0;
+                    let mut most = 1e-9_f64;
+                    for path in &plant.paths {
+                        let flow = now.values[path.value];
+                        if path.to == *end {
+                            net += flow;
+                        } else if path.from == *end {
+                            net -= flow;
+                        } else {
+                            continue;
+                        }
+                        most = most.max(flow.abs());
+                    }
+                    let rose = (now.values[*pressure] - was.values[*pressure]) * litres / dt;
+                    // Two pressures are subtracted, so to their last figures.
+                    let to = 1e-9 * most + 1e-12 * now.values[*pressure] * litres / dt;
+                    assert!((net - rose).abs() <= to, "{end:?}: {net} and {rose}");
+                }
+                std::mem::swap(&mut was, &mut now);
+            }
+        }
+        // Each way was taken, but for the gas line that is left shut.
+        for (most, path) in most_of.iter().zip(&plant.paths) {
+            let shut = path.from == End::GasSupply;
+            assert!(*most > 0.0 || shut, "{path:?}");
+        }
     }
 
     /// The chamber is pumped through the valve and then the pump's room.
@@ -3782,6 +3930,10 @@ mod tests {
                 end = part.values.end;
                 assert!(!part.faults.is_empty() && !part.name.is_empty(), "{part:?}");
                 left.retain(|row| !part.faults.contains(row));
+            }
+            for path in &plant.paths {
+                assert_eq!(path.value, end);
+                end += 2;
             }
             assert_eq!(plant.snapshot().values.len(), end);
             left.retain(|row| !plant.whole.iter().any(|(_, r)| r == row));

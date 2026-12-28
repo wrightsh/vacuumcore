@@ -67,22 +67,54 @@ fn main() -> Result<()> {
     let behaviors = vc_host::load_behaviors(&locations, &tool)?;
     // Before the cyclic thread starts: a bad value stops startup (D141).
     let system_settings = vc_host::settings(&locations, &behaviors)?;
-    // `_sim` is the way into the simulator, kept for as long as the window
-    // is open. Nothing is drawn from it yet (Goal 18, D191).
+    // `sim` is the way into the simulator, and goes to its window. On the
+    // real bus there is none (D191, D217).
     let vc_host::Opened {
         backend,
         label: backend_label,
-        sim: _sim,
+        sim,
+        pace,
+        faults_at_start,
+        faults_to_come,
     } = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
+    let (hand, pace) = pace.unzip();
+    let sim_view = sim.map(|handle| {
+        let names = vc_host::signal_names(&tool.bus, &tool.devices);
+        let names = names.into_iter().map(|n| vc_simview::Name {
+            signal: n.signal,
+            device: n.device,
+            system: n.system,
+            status_bit: n.status_bit,
+        });
+        let systems = tool
+            .devices
+            .systems
+            .iter()
+            .map(|s| s.title.clone())
+            .collect();
+        let mut view =
+            vc_simview::SimView::new(handle, names.collect(), systems, tool.bus.cycle_ms);
+        view.started_with(&faults_at_start, faults_to_come);
+        view.set_open(args.sim_window);
+        view.set_pace(hand);
+        view
+    });
     let config = vc_host::runner_config(&args, &tool.bus);
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
     let description = vc_io::describe_tool(&tool.bus, &tool.devices, &behaviors);
     let policy = vc_host::load_policy(&args, &locations, &description)?;
     let recorder = vc_host::start_recorder(&locations, &policy)?;
     let (client, core) = local::link(description, COMMAND_CAPACITY);
-    let runner =
-        vc_rt::spawn_with_behaviors(backend, &tool.bus, &tool.devices, &behaviors, core, config)
-            .context("starting the cyclic thread")?;
+    let runner = vc_rt::spawn_paced(
+        backend,
+        &tool.bus,
+        &tool.devices,
+        &behaviors,
+        core,
+        config,
+        pace,
+    )
+    .context("starting the cyclic thread")?;
     let signal_exit = vc_host::exit_on_signal(runner.stopper())?;
     for warning in &runner.rt_status().warnings {
         eprintln!("warning: {warning}");
@@ -94,7 +126,8 @@ fn main() -> Result<()> {
     gateway.set_library(vc_host::library(&locations, &tool, &behaviors)?);
     gateway.set_settings(system_settings);
     let users = Arc::new(vc_host::users(&locations));
-    let app = BenchApp::new(gateway, users, Some(runner), backend_label, cycle_rate_hz);
+    let mut app = BenchApp::new(gateway, users, Some(runner), backend_label, cycle_rate_hz);
+    app.set_sim_view(sim_view)?;
 
     let title = match &locations.tool {
         Some(t) => format!("VacuumCore bench — {}", t.folder.def.title),
@@ -117,8 +150,11 @@ fn main() -> Result<()> {
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
             on_signal.on_signal_close(move || {
-                ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
-                ctx.request_repaint();
+                // This one by name: from another thread "the current window"
+                // may be the simulator's, which would close alone.
+                let main = eframe::egui::ViewportId::ROOT;
+                ctx.send_viewport_cmd_to(main, eframe::egui::ViewportCommand::Close);
+                ctx.request_repaint_of(main);
             });
             Ok(Box::new(app))
         }),

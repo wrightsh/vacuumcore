@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use vc_config::{Catalogue, ResolvedBus};
-use vc_io::IoBackend;
-use vc_sim::{Fault, FaultKind, SimHandle};
+use vc_io::{IoBackend, Pace, PaceHandle};
+use vc_sim::{Fault, FaultKind, SimHandle, TimedFault};
 
 use crate::{Backend, CommonArgs};
 
@@ -13,6 +13,15 @@ pub struct Opened {
     /// The way into the simulator, when that is the backend. On the real bus
     /// there is none, so no fault can be set there.
     pub sim: Option<SimHandle>,
+    /// For the cyclic loop, and for a person: with the simulator only, so the
+    /// real bus cannot be paused (D220).
+    pub pace: Option<(PaceHandle, Pace)>,
+    /// The simulator's faults that are in force from the first cycle, whichever
+    /// flag or file they came from.
+    pub faults_at_start: Vec<Fault>,
+    /// The simulator's faults that have a time, in the order they were given:
+    /// none is in a snapshot until it comes due.
+    pub faults_to_come: Vec<TimedFault>,
 }
 
 /// The backend the arguments ask for.
@@ -28,7 +37,8 @@ pub fn open_backend(args: &CommonArgs, bus: &ResolvedBus, catalogue: &Catalogue)
                 vec![]
             };
             faults.extend(args.sim_fault.iter().cloned());
-            sim.set_named(bus, &faults)
+            let faults_to_come = sim
+                .set_named(bus, &faults)
                 .context("--sim-fault, or [[sim.fault]] in the bus file")?;
             for (name, raw) in &args.sim_force {
                 let signal = bus
@@ -66,6 +76,8 @@ pub fn open_backend(args: &CommonArgs, bus: &ResolvedBus, catalogue: &Catalogue)
                 sim.set_fault(Fault::on_instrument(instrument, *kind, *value))
                     .with_context(|| format!("--sim-instrument: `{name}`"))?;
             }
+            let mut plant = handle.description().snapshot();
+            sim.plant(&mut plant);
             let label = if args.loopback {
                 "sim (loopback)"
             } else {
@@ -75,6 +87,9 @@ pub fn open_backend(args: &CommonArgs, bus: &ResolvedBus, catalogue: &Catalogue)
                 backend: Box::new(sim),
                 label: label.to_owned(),
                 sim: Some(handle),
+                pace: Some(vc_io::pace()),
+                faults_at_start: plant.faults.iter().flatten().map(|f| f.fault).collect(),
+                faults_to_come,
             })
         }
         Backend::Igh => {
@@ -83,6 +98,9 @@ pub fn open_backend(args: &CommonArgs, bus: &ResolvedBus, catalogue: &Catalogue)
                 backend,
                 label,
                 sim: None,
+                pace: None,
+                faults_at_start: Vec::new(),
+                faults_to_come: Vec::new(),
             })
         }
     }
@@ -190,6 +208,29 @@ mod tests {
         // 5 s are run: this one's time comes, and that one's does not.
         assert_eq!(flag("ai.ch1.value:dead@4"), Ok(0));
         assert_eq!(flag("ai.ch1.value:dead@6"), Ok(healthy));
+        let bus = vc_config::resolve("bus.toml", demo, &Catalogue::builtin().unwrap()).unwrap();
+        let flags = [
+            "--sim-fault",
+            "ai.ch1.value:dead@6",
+            "--sim-fault",
+            "bus:lost",
+        ];
+        let args = CommonArgs::parse(flags.map(str::to_owned), &[], "usage").unwrap();
+        let opened = open_backend(&args, &bus, &Catalogue::builtin().unwrap()).unwrap();
+        let gauge_dead = Fault::on(bus.signal("ai.ch1.value").unwrap(), FaultKind::Dead, None);
+        let lost = Fault {
+            target: vc_sim::Target::Bus,
+            kind: FaultKind::Lost,
+            value: None,
+        };
+        assert_eq!(opened.faults_at_start, [lost]);
+        assert_eq!(
+            opened.faults_to_come,
+            [TimedFault {
+                after_ms: 6000,
+                fault: gauge_dead
+            }]
+        );
         let why = flag("ai.ch1.value:asleep").unwrap_err();
         assert!(why.starts_with("--sim-fault, or [[sim.fault]] in the bus file: "));
         assert!(why.contains("has no fault `asleep`; it has "), "{why}");

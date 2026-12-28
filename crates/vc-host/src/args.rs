@@ -39,6 +39,8 @@ pub const COMMON_USAGE: &str = "\
   --set-password <level>
                         set the password of operator, process, service,
                         engineer, or admin from the terminal, and exit
+  --sim-window          simulator only: open the simulator window at the start,
+                        which its button in the status bar does too
   --sim-list            print what the simulator models of this tool, and the
                         faults each part can have, and exit
   --backend sim         simulated I/O (default)
@@ -100,6 +102,8 @@ pub struct CommonArgs {
     pub where_: bool,
     /// `--sim-list`: print what the simulator models, then exit.
     pub sim_list: bool,
+    /// `--sim-window`: open the simulator window at the start (Goal 22).
+    pub sim_window: bool,
     /// `--set-password`: the level whose password to set, then exit.
     pub set_password: Option<String>,
     pub backend: Backend,
@@ -145,6 +149,7 @@ impl CommonArgs {
             set_password: None,
             where_: false,
             sim_list: false,
+            sim_window: false,
             backend: Backend::Sim,
             loopback: true,
             sim_fault: Vec::new(),
@@ -178,6 +183,7 @@ impl CommonArgs {
                 "--set-password" => parsed.set_password = Some(value()?),
                 "--where" => parsed.where_ = true,
                 "--sim-list" => parsed.sim_list = true,
+                "--sim-window" => parsed.sim_window = true,
                 "--backend" => {
                     parsed.backend = match value()?.as_str() {
                         "sim" => Backend::Sim,
@@ -268,6 +274,9 @@ impl CommonArgs {
                     None => bail!("unknown option `{other}`\n\n{usage}"),
                 },
             }
+        }
+        if parsed.sim_window && parsed.backend == Backend::Igh {
+            bail!("--sim-window: there is no simulator with --backend igh\n\n{usage}");
         }
         Ok(parsed)
     }
@@ -378,6 +387,14 @@ mod tests {
         assert!(parse(&["--help"]).unwrap().help);
         assert!(parse(&["--where"]).unwrap().where_);
         assert!(parse(&["--sim-list"]).unwrap().sim_list);
+        assert!(parse(&["--sim-window"]).unwrap().sim_window);
+        for args in [
+            ["--sim-window", "--backend", "igh"],
+            ["--backend", "igh", "--sim-window"],
+        ] {
+            let e = parse(&args).unwrap_err().to_string();
+            assert!(e.starts_with("--sim-window: there is no simulator"), "{e}");
+        }
         let a = parse(&["--rt", "--rt-cpu", "2", "--rt-priority", "60"]).unwrap();
         assert_eq!((a.rt, a.rt_cpu, a.rt_priority), (true, 2, 60));
     }

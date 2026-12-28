@@ -31,6 +31,18 @@ fn widget(
 /// light/dark slots, so the result does not depend on the system theme.
 /// Takes effect in the next frame; nothing is restarted.
 pub fn apply(ctx: &egui::Context, theme: &Theme) {
+    ctx.all_styles_mut(|style| set(style, theme));
+}
+
+/// `base` as `theme` has it, for one [`egui::Ui`] of an application that is
+/// drawn in another style or none.
+pub fn style(base: &egui::Style, theme: &Theme) -> egui::Style {
+    let mut style = base.clone();
+    set(&mut style, theme);
+    style
+}
+
+fn set(style: &mut egui::Style, theme: &Theme) {
     let c = &theme.color;
     let corner = radius(theme.radius.m);
     let width = theme.size.border_width;
@@ -108,17 +120,15 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
         (TextStyle::Heading, theme.font.heading),
         (TextStyle::Monospace, theme.font.body),
     ];
-    ctx.all_styles_mut(|style| {
-        style.visuals = visuals.clone();
-        style.spacing.item_spacing = Vec2::splat(space.s);
-        style.spacing.button_padding = Vec2::new(space.m, space.xs + 1.0);
-        style.spacing.window_margin = egui::Margin::same(space.m.round() as i8);
-        style.spacing.interact_size.y = theme.size.control_height;
-        style.spacing.icon_width = theme.size.icon;
-        for (text_style, size) in &fonts {
-            if let Some(font) = style.text_styles.get_mut(text_style) {
-                *font = FontId::new(*size, font.family.clone());
-            }
+    style.visuals = visuals;
+    style.spacing.item_spacing = Vec2::splat(space.s);
+    style.spacing.button_padding = Vec2::new(space.m, space.xs + 1.0);
+    style.spacing.window_margin = egui::Margin::same(space.m.round() as i8);
+    style.spacing.interact_size.y = theme.size.control_height;
+    style.spacing.icon_width = theme.size.icon;
+    for (text_style, size) in &fonts {
+        if let Some(font) = style.text_styles.get_mut(text_style) {
+            *font = FontId::new(*size, font.family.clone());
         }
-    });
+    }
 }

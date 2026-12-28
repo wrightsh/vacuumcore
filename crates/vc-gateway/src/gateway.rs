@@ -2103,6 +2103,14 @@ impl Gateway {
         self.write(body, chrono::Local::now());
     }
 
+    /// Record something done to the simulator (D219), with who was logged in,
+    /// or `None` for a fault it was started with. It only writes: it is no
+    /// command, and has no id, no level, and no outcome.
+    pub fn sim_event(&mut self, entry: crate::log::SimEntry, by: Option<&Session>) {
+        let user = by.map(|session| session.user().to_owned());
+        self.write(Body::Sim { entry, user }, chrono::Local::now());
+    }
+
     /// The application is closing: requests still waiting get no outcome,
     /// a `shutdown` entry is written, and the log is synced and closed.
     pub fn shutdown(&mut self) {

@@ -97,6 +97,12 @@ impl SimHandle {
         &self.description
     }
 
+    /// Every fault that can be set, with what it is set on and the raw values
+    /// that one's input can carry.
+    pub fn faults(&self) -> impl Iterator<Item = (Target, &'static FaultRow, (i32, i32))> + '_ {
+        self.takes.iter().map(|t| (t.target, t.row, t.raw))
+    }
+
     /// Ask for `command` from the next cycle on. It is checked here against
     /// the table, so only one thing can still go wrong in the simulator: a
     /// fault for which no slot is free, which
