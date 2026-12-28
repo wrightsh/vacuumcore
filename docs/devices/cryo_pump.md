@@ -490,7 +490,7 @@ About the hardware:
 | Id | Assumption | Source | Checked by |
 | --- | --- | --- | --- |
 | CRYO-A1 | The compressor runs for as long as the output is on and stops when it is off. One that is started by a pulse, or that can be run from its own panel as well, may go on running while the device says `off`. | [D202](../decisions.md) | **not checked.** The running input is looked at only while the compressor is told to run. One that stays on after Stop is shown and is no fault. |
-| CRYO-A2 | The compressor may be started again right after it was stopped, and as often as it is told to. | [D202](../decisions.md) | **not checked.** It is not known whether a compressor such as the Helix 9600 needs a least time off. The device takes Start in every state but `fault`, and has no such time. |
+| CRYO-A2 | The compressor may be started again right after it was stopped, and as often as it is told to. | [D202](../decisions.md) | **not checked.** The device takes Start in every state but `fault`, and keeps no time off. The Helix 9600 of the SJ-26 needs none, by its user (2026-12-27). Another compressor may. |
 | CRYO-A4 | One temperature stands for the whole pump. The first stage and its radiation shield may be too warm while the cold head is cold. | [D202](../decisions.md) | **not checked.** There is one temperature input. |
 | CRYO-A12 | The pump has a relief valve of its own. As it warms, the gas it holds comes back, and with its valves shut the pressure in it goes far above atmosphere. | [D202](../decisions.md) | **not checked.** The device has no pressure of the pump, and stops the compressor on All off whatever the valves are doing. |
 

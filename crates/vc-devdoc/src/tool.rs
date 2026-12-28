@@ -1045,6 +1045,7 @@ mod tests {
     fn a_device_is_known_by_its_system() {
         for (name, folder) in [
             ("rie", "tools/rie"),
+            ("evaporator", "tools/evaporator"),
             ("test-two-systems", "tools/test-two-systems"),
         ] {
             let sheet = sheet(name, Some(folder), str::to_owned);

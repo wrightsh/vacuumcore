@@ -5,29 +5,27 @@ Status: current. Written 2026-12-26 from the draft of 2026-12-24
 drawings of the SJ-26 evaporator, the manual of its temperature monitor, and
 the user's answers of the same day. What the user has answered is under
 "Answered" and in the last column of "To settle", all of it accepted. The
-decisions are D201 to D206.
+decisions are D201 to D216.
 
 Written against the repository at 0.16.0 with Goal 20 done.
 
 ## Where this stands (for whoever picks it up)
 
-- The hardware is named: see "The hardware". What is built is ticked under
-  "Steps".
-- **Two of the three designs of the first draft were wrong for this tool,**
-  and are written again here. The crucible indexer has no select lines:
-  VacuumCore runs a motor and stops it at a sensor. The dome drive has no
-  run output: it has a speed.
-- **The cryo pump's temperature arrives as a diode's voltage,** not as a
-  voltage in kelvin. The kind needs a curve. See "The temperature".
-- **Three things have to be looked at on the tool** before the kinds they
-  belong to are built: which code the three sensors give for each pocket,
-  which sensor curve the monitor has, and what the dome's speeds are. They
-  are in "First questions".
-- Each kind is added with the add-device skill, whose step 0 settles with
-  the user what this document only proposes. A step 0 is not skipped
-  because this document has a table.
-- It is three kinds and a tool folder. It can be cut after any kind: they
-  share no code.
+- **Built, on the simulator and on the bench:** steps 21.1 to 21.9, and the
+  documents of 21.10. What each criterion rests on is under "Acceptance
+  criteria".
+- **Waiting:** the version, 0.21.0, for 0.17.0 to 0.20.0; Goals 17, 18, and 19
+  have steps open for the E5CC and for each other.
+- **Owed:** a 30-minute timing pair by D216 (`docs/target-setup.md`, "The
+  evaporator's devices on the bench").
+- **Not known until someone looks at the SJ-26:** questions 1 to 7. Each has a
+  stand-in in `tools/evaporator` that says so, and is a value in a file, but
+  for question 6: a high-vacuum valve with two coils would change the valve.
+- **No real pump, crucible, or dome has been driven.** On the bench its wires
+  play their sensors. A pass there and on the simulator shows the logic.
+- **Changed on the way** from what is written below: one system in place of
+  two, `park_dome` in place of `load`, no jog with the door open (D212), and the
+  room inside the cryo pump (D213). Icons have a size of their own (D211).
 
 ## Outcome
 
@@ -731,32 +729,28 @@ As the add-device skill lists for every kind, three times. And:
   criterion was changed (D216). **Owed:** a 30-minute pair by the new criterion.
   *Found on the way:* the raw output's number field sent every digit (D214).
 - [ ] **21.10 Documents, the version.**
+  *Documents (2026-12-27):* the criteria looked through one by one, the roadmap,
+  the architecture, the rules, and the skills. CRYO-A2 no longer says that the
+  compressor's time off is not known (question 8). *The version waits* for
+  0.17.0 to 0.20.0.
 
 ## Acceptance criteria
 
-- Each of the three `type` words loads from a device file; each bad key is
-  refused by name.
-- **The curve:** the simulator's cryo pump at 15 K gives 1.839 V with the
-  E1 file, and the device reads 15 K from it.
-- **Cryo pump:** Start to `cold` within the time-out on the simulator; a
-  pump that does not get cold is `cooldown_timeout`; a cold pump made warm
-  is `warm` after its time, the high-vacuum valve closes by its trip, and
-  the chamber's state is `unknown`.
-- All off, a lost bus, and `kill -9` stop the compressor (A1); the kind's
-  document says so as an assumption.
-- **Geneva indexer:** each pocket is reached from each other and named in
-  the reading; the motor is off in the cycle the index of the wanted pocket
-  is seen; a move that does not end is `move_timeout`; a wrong code is
-  `wrong_position`; an interlock that requires pocket 3 is met only there.
-- **Dome drive:** `running` only while pulses come; a dome that stops is
-  `stalled` within its time; `drive.park` ends with the speed at zero in
-  the cycle the pulse is seen.
-- `tools/evaporator` starts with `--tool evaporator`; `pump_down`, `vent`,
-  `regenerate`, and `load` end as written; its sheet is built.
-- Three documents pass `--check`, each with its assumptions approved.
-- The simulator stays under 10 µs a cycle on the evaporator.
-- Timing on the real bus, and outputs off after closing, `kill -9`, and a
-  cable pull, as in every goal.
+What each rests on, looked through on 2026-12-27. The tests are in `crates/`.
+
+| Criterion | Rests on | |
+|---|---|---|
+| Each of the three `type` words loads from a device file; each bad key is refused by name | `vc-config/src/devices.rs`: `a_bad_cryo_pump_is_refused_by_key` and its like for the other two | Met |
+| **The curve:** the simulator's cryo pump at 15 K gives 1.839 V with the E1 file, and the device reads 15 K from it | `vc-sim/src/sim.rs`: `a_cryo_pump_cools_and_warms_with_its_compressor`; `vc-rt/tests/cryo.rs`: `volts_become_kelvin_through_the_curve`. On the bench 15 K played read 15.05 K | Met |
+| **Cryo pump:** Start to `cold` within the time-out; not cold is `cooldown_timeout`; made warm it is `warm` after its time, the high-vacuum valve closes by its trip, and the system's state is `unknown` | `vc-rt/tests/cryo.rs`; `vc-rt/tests/evaporator.rs`: `the_high_vacuum_valve_closes_when_the_pump_warms` | Met |
+| All off, a lost bus, and `kill -9` stop the compressor (A1); the kind's document says so as an assumption | `all_off_a_lost_bus_and_the_end_stop_the_compressor`; the bench, by its LED; CRYO-A10 | Met |
+| **Geneva indexer:** each pocket from each other, named in the reading; the motor off in the cycle of the index; `move_timeout`; `wrong_position`; an interlock on pocket 3 met only there | `vc-device/src/geneva.rs`: `every_pocket_from_every_pocket`, `the_motor_is_off_in_the_cycle_of_the_index`; `vc-rt/tests/geneva.rs`: `a_condition_on_a_pocket_is_met_only_at_rest_in_it` | Met |
+| **Dome drive:** `running` only while pulses come; `stalled` within its time; `drive.park` ends with the speed at zero in the cycle of the pulse | `vc-device/src/drive.rs`: `a_stall_is_seen_in_a_turns_time_at_its_speed`, `parks_at_the_first_pulse_from_a_standstill` | Met |
+| `tools/evaporator` starts with `--tool evaporator`; its behaviors end as written; its sheet is built | `vc-host/src/tool.rs`; `vc-rt/tests/evaporator.rs`; `docs/tools/evaporator.md`. `load` is `park_dome` (D212) | Met |
+| Three documents pass `--check`, each with its assumptions approved | `cargo xtask device-docs --check`, in `cargo xtask ci` | Met |
+| The simulator stays under 10 µs a cycle on the evaporator | `sim_cost`: 0.65 µs | Met |
+| Outputs off after closing, `kill -9`, and a cable pull | The bench, 2026-12-27, by two LEDs; the dome's speed was not metered | Met |
+| Timing on the real bus | Two 30-minute pairs did not meet D165; 0 overruns. Accepted by the user for now, with a pair by D216 owed | **Not met** |
 
 ## To settle
 

@@ -152,15 +152,30 @@ device and in Alarms. A trip of a device whose system runs a behavior
 runs that behavior's `on_abort`, or is caught by its `hold` (Goal 11,
 D117).
 
+What a condition may ask is the kind's to say. A state, a pressure, and a
+temperature came first; a Geneva indexer adds a pocket, `position = 3`, which
+holds only while it is at rest there (Goal 21, D205, D209).
+
+## Sensor curves
+
+A sensor whose voltage is not a straight line has a curve (Goal 21, D204): a
+file in `catalog/` with points of volts and kelvin from a public manual that it
+names. A device names the curve, and its input stays a voltage in the image.
+Between two points the value is on the line between them; off either end it is
+not valid, so a wire that is off is no temperature. The table is loaded before
+the task starts, and a reading is a search in a fixed array. Only a cryo pump
+names one today. The simulator reads the same file the other way, for the volts
+of its true temperature.
+
 ## Behavior trees
 
 Systems and the tool run behavior trees (Goal 7, D72). A behavior is a
 named tree that belongs to one system or to the tool, its **owner**.
 
 - A system's tree sequences that system's devices by sending them
-  commands and reading their states; it never writes I/O and never names
-  another system's device. Its commands go through the software
-  interlocks like a person's, but not through the access levels: whoever
+  commands and reading their states; it never writes I/O and never commands
+  another system's device. A condition may read one, by its full name. Its
+  commands go through the software interlocks like a person's, but not through the access levels: whoever
   started it needed `behavior.start` (D77).
 - The tool's tree runs system behaviors (the `run` node) and reads system
   states. It never names a device or a signal (D74).
@@ -642,7 +657,10 @@ handle ── ring ───┴► actuation ──► physics ──► sensing
   fails are different faults, and a wrong reading never changes the plant:
   gas follows an MFC's real flow, not what it reads (D190), and reflected
   power where a match's capacitors are (Goal 19) and whether the plasma is
-  lit (Goal 20). A serial port,
+  lit (Goal 20). A chamber is pumped by a turbo or by a cryo pump; the room
+  inside a cryo pump can be a pressure of its own, joined to the chamber by the
+  high-vacuum valve and to the foreline by its regeneration valve (Goal 21,
+  D213). A serial port,
   with its instruments and heater, takes its whole step in sensing.
 - **Faults are data** (D188). `FAULTS` in `fault.rs` has every fault with its
   model, layer, unit, range, and one line of what it does. A fault is a
@@ -661,7 +679,8 @@ handle ── ring ───┴► actuation ──► physics ──► sensing
 - **Real time and repeatable.** It runs inside the cyclic task, so nothing in
   a cycle allocates or waits. It has no clock: the same faults at the same
   times give the same run, cycle for cycle. `sim_cost`, an example of
-  `vc-rt`, measures it; it is to stay under 10 µs a cycle on the demo tool.
+  `vc-rt`, measures it; it is to stay under 10 µs a cycle on the demo tool and
+  on the evaporator.
 
 A run on it shows the logic against the model and not the hardware. What the
 demo tool does with seven faults is in `crates/vc-gateway/tests/demo_faults.rs`.

@@ -279,6 +279,11 @@ mod tests {
         assert_eq!(t.json_files("recipes").unwrap().len(), 4);
         assert_eq!(t.file("nothing.json").unwrap(), None);
 
+        let evaporator = ToolFolder::find("evaporator", Backend::Sim).unwrap();
+        assert_eq!(evaporator.def.title, "Evaporator (demo)");
+        assert_eq!(evaporator.json_files("behaviors").unwrap().len(), 1);
+        assert!(evaporator.file("layout.json").unwrap().is_some());
+
         let two = ToolFolder::find("test-two-systems", Backend::Sim).unwrap();
         assert_eq!(two.path(&two.def.bus), Path::new("tools/rie/bus.toml"));
         assert!(two.file(&two.def.bus).unwrap().is_some());

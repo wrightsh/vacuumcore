@@ -1,6 +1,6 @@
 ---
 name: add-device
-description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12; its device document from Goal 16; a kind on the registers of a serial instrument from Goal 17 (temperature controller); the simulator's layers and faults from Goal 18.
+description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12; its device document from Goal 16; a kind on the registers of a serial instrument from Goal 17 (temperature controller); the simulator's layers and faults from Goal 18; bench scripts that also run on the simulator from Goal 21.
 ---
 
 # Adding a device type
@@ -236,6 +236,9 @@ the same. What differs:
   entry in `part`, and `is_of`. The tests `every_row_of_the_table_has_a_target`
   and `a_description_covers_the_table_and_the_snapshot` fail until a bus
   file they read has one. Show the user the new part of `--sim-list`.
+- Ask the user how the volumes around it are joined before modelling them.
+  Goal 21's first cryo pump had its inside as a chamber of its own; the user saw
+  that a cold pump pumps that space out too (D213).
 - Run `sim_cost` (`cargo run --release -p vc-rt --example sim_cost`) before
   and after: under 10 µs a cycle for the simulator alone.
 
@@ -513,6 +516,22 @@ assumptions, with their own hands: never run `--approve`.
   other side through the loopback wires and relays, check every state and
   fault, print what a meter or LED should show, and **report the bus-loss
   count against a baseline at every step**, so a loss names its step.
+- **Write the script once for any backend, and run it on the simulator with
+  every `cargo test`,** the bus file's `[sim]` part replaced by the bench's
+  wires, as `apps/vc-bench/tests/bench_evaporator.rs` does (Goal 21). It then
+  reaches the bench with its own mistakes already found.
+- **Read what is on the rail before writing the bus file** (`ethercat slaves`,
+  which only reads). A terminal more or less than the file says stops the
+  program at its start.
+- **Timing is a pair of runs of the same set-up** (D165, D216): the program from
+  before the change and the one with it, doing the same thing. Goal 21 compared
+  two programs on two tools, and a failed pair could not say which of the two it
+  came from. The line a run prints at its end has the spread of the delays and
+  the time the work takes (D215); 10-minute runs are enough to look for a cause.
+- **Copy the two programs out of `target/release`,** which any `cargo run`
+  replaces, and check that each is the one it should be. Never build a worktree
+  into the main checkout's target directory: cargo then takes the old build for
+  the new one and says nothing.
 - Give the user the command; only one program may hold the master
   ("Device or resource busy" means another one does). On the Debian 13
   bench machine pass `--rt-cpu 5`, the isolated core; plain `--rt` uses core 3.
