@@ -29,7 +29,7 @@ enum Hold {
     LetGo,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Written {
     link: OutputLink,
     hold: Hold,
@@ -37,7 +37,7 @@ struct Written {
     doubts: Box<[usize]>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Registers {
     inputs: Box<[InputLink]>,
     outputs: Box<[Written]>,
@@ -47,7 +47,7 @@ struct Registers {
     lost: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct PortSignals {
     /// `None` only for a list of instruments that cannot be polled, which
     /// [`vc_config::resolve`] refuses: every read is then stale.
@@ -64,7 +64,7 @@ struct PortSignals {
 /// [`send`](Self::send) before the outputs are taken from it. Neither
 /// allocates or waits, and each does a bounded amount for each port: at most
 /// [`CHUNK`] bytes each way and one step of one request.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Ports {
     ports: Box<[PortSignals]>,
 }

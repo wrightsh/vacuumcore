@@ -1,6 +1,14 @@
 {
   "states": ["idle", "preparing", "ready", "shutting_down", "running_recipe",
              "recipe_done"],
+  "definitions": {
+    "idle": { "conditions": [
+      { "system": "chamber", "state": "high_vacuum" },
+      { "system": "loadlock", "state": "rough_vacuum" }
+    ] },
+    "ready": { "conditions": [ { "system": "chamber", "state": "gas_flowing" } ] },
+    "recipe_done": { "conditions": [ { "system": "chamber", "state": "high_vacuum" } ] }
+  },
   "behaviors": [
     {
       "name": "prepare",

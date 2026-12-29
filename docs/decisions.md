@@ -3427,6 +3427,74 @@ paused, All off among them, waits in the queue and acts in the first cycle that
 runs, and both windows say "paused". It is a second loop in `vc-rt`, used only
 when the backend is the simulator; the loop of the real bus is not changed.
 
+**D221 (2026-12-28) — Goal 23 is the trials (Goal 23).** The user went through
+the goal's rows one by one. A headless runner, `vc-trials`, steps the real cyclic
+task on the simulator, sets one fault at one cycle, and judges the run with nobody
+reading it. Control is not changed, no fault or model is added, and what a trial
+finds is listed and fixed in a change of its own. A table of passes shows the
+logic against the model: it is not proof of the hardware and not a safety case.
+Nothing in `vc-rt`, `vc-system`, or `vc-gateway` depends on the crate or is given
+the plant. Its release is 0.23.0, after 0.22.0.
+
+**D222 (2026-12-28) — What we want, written down (Goal 23).** Accepted by the
+user. Three things are authored, drafted by anyone and approved by the user alone.
+Hazards, per tool, in `trials.toml`: conditions on the plant's true values that
+must not hold together (with `any`, at least one of a second list), each with an id kept for good, a source, and `for_ms`, how
+long it may, with no default. One on a device that nothing simulates names its
+output, and the document says so. A hazard that the simulator has no part for is an `unseen`
+line, which the document lists. Definitions, per system, in its behavior file: a
+state that a behavior ends on with success has conditions, or a `none` with its
+reason. Rest, per behavior, beside `on_abort`. The tool's states are defined by its
+systems' states, and its behaviors have no rest of their own, since a tool's tree
+names no device (D74). The task reads none of them in this goal; the Behaviors tab
+shows them and keeps them through a save.
+
+**D223 (2026-12-28) — How a run is judged (Goal 23).** Accepted by the user. Six
+classes, the worst first: hang; detected with a hazard; detected and not at rest;
+detected at rest; silent; masked. (That is the order they are asked in. From
+2026-12-29, step 23.5: of a cell's points any fail is worse than any pass, so
+silent comes before detected at rest.) The third is new since the roadmap's sketch, and
+a fail. Definitions are asked by the readings and by the plant, rest and hazards of
+the plant; what the plant cannot answer is by its reading, and listed. Rest is not
+asked of the very part that the fault holds; a hazard is never excused. A result
+out of its limit, or with no value, is noticed. The plant differs when a true value
+behind the log shape is more than 5 % from the run with no fault, or 1 % of its
+largest value where that is more, at the end of a wait or of the run. A held run is
+aborted. A run hangs past the time of the one with no fault, the longest time-out
+in its trees, and 60 s; it is watched for 30 s after its end.
+
+**D224 (2026-12-28) — What is tried (Goal 23).** Accepted by the user. Every fault
+of the table against every behavior it can reach, before the start, at each node's
+start in a recipe's first and last steps, at 10, 50, and 90 % of what lasts longer than 1 s, and 1 s
+after a success. Values are written per tool, or the fault is `untried` with a
+reason; a digital input is forced to 0 and to 1, and a terminal's status bit to 1
+alone, unless the task cannot tell that bit from no fault or from another bit,
+which is shown from the tool's files. The steps between the first and the last,
+and those bits, were cut by the user when step 23.3 had measured the times: they
+halve them. Two faults at once only as a case named by hand. So that nothing before a
+point is run twice, a task can be copied: the control crates gain that and nothing
+else, it is used by the trials alone, and a test holds a copy to its original.
+
+**D225 (2026-12-28) — The trials' document, approval, and CI (Goal 23).** Accepted
+by the user. `docs/trials/<tool>.md` is built, and `<tool>.approved` beside it is
+written only by `--approve`, which only the user runs (D171): one approval for the
+authored lines and the classes. A failing cell can be approved, and is then pinned.
+For a tool elsewhere both are in the `--out` folder, never in the tool folder. A
+changed tree is compared by class, and "points changed" is said apart from "a class
+moved". The check is a job of its own on Linux; elsewhere it compares classes and
+not bytes, and does not approve. `--approve` runs the trials itself, and refuses
+while the document is not the one they give, so that what is approved is what was
+read (step 23.6). The job may take 15 minutes, its build apart: by
+step 23.3 the trials take about 10 on four threads of the target.
+
+**D226 (2026-12-28) — Which files, and replay (Goal 23).** Accepted by the user.
+A trial reads the tool folder; with `--as-started`, what an application would start
+with on the simulator, through `Locations`. The output names every file it read.
+`--behavior` runs one behavior and the tool behaviors that run it. A cell is
+replayed by `vc-operator --replay`, on the simulator only: the trial's own cycles,
+then paused one cycle before its fault, with one line in the log. Which faults are
+made by hand at the bench is chosen at that step.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

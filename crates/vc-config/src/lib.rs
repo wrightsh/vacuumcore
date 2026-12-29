@@ -26,13 +26,15 @@ mod run_screen;
 mod scale;
 mod settings;
 mod tool;
+mod trials;
 
 pub use behaviors::{
-    BehaviorDef, BehaviorProblem, BehaviorSource, Binding, CommandDef, ConditionDef, DefaultDef,
-    FileDef, LogDef, LogEntryDef, NodeDef, NodePath, Number, OptionDef, OwnerBehaviors, ParamKind,
-    ParamScope, PathStep, ResolvedBehavior, ResolvedBehaviors, ResolvedLog, ResolvedLogEntry,
-    ResolvedParam, ResolvedSetting, ResolvedShape, ResultDef, SettingDef, SettingKind, ShapeDef,
-    ShapeParamDef, parse_behavior_file, resolve_behaviors,
+    BehaviorDef, BehaviorProblem, BehaviorSource, Binding, Claim, ClaimDef, CommandDef,
+    ConditionDef, DefaultDef, Definition, FileDef, LogDef, LogEntryDef, NodeDef, NodePath, Number,
+    OptionDef, OwnerBehaviors, ParamKind, ParamScope, PathStep, ResolvedBehavior,
+    ResolvedBehaviors, ResolvedLog, ResolvedLogEntry, ResolvedParam, ResolvedSetting,
+    ResolvedShape, ResultDef, SettingDef, SettingKind, ShapeDef, ShapeParamDef,
+    parse_behavior_file, resolve_behaviors,
 };
 pub use bus::{
     InstrumentRef, ResolvedBus, ResolvedSignal, ResolvedSlave, SIM_CONTROLLER, Sdo, SimActuator,
@@ -82,6 +84,10 @@ pub use tool::{
     built_in_tool, join_relative, parse_tool, valid_tool_name,
 };
 /// What a `[[sim.geneva]]` is described with.
+pub use trials::{
+    ALL, CaseAt, CaseDef, CaseFault, FaultValues, HazardDef, NodeAt, TRIALS_FILE, TRIALS_FORMAT,
+    TrialDef, TrialsDef, Untried, UntriedDef, WhenDef, parse_trials,
+};
 pub use vc_device::{GenevaCount, PocketCodes};
 
 /// The bus file for the VacuumCore bench, used when no `--config` is given.

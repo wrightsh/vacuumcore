@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 
 mod device_docs;
 mod layout;
+mod trials;
 
 const USAGE: &str = "\
 usage: cargo xtask <task>
@@ -29,8 +30,31 @@ tasks:
                record that the user has approved the assumptions in
                docs/devices/<kind>.toml (D169). Run by the user, never by
                an agent.
-  ci [--igh]   fmt check, clippy, the device documents, tests, and the
-               feature matrix.
+  trials [--check] [--tool <name>]
+               run every trial of the built-in tools, or of one, and build
+               docs/trials/<name>.md (Goal 23). It takes minutes, and is
+               built in release for it. --check writes nothing, and fails
+               if a cell's class is not the one approved, if the document
+               is stale, or if an authored line is missing.
+  trials --tool <name or folder> --cell '<id>'
+               run one cell by its id, as the document has it, and print
+               its timeline: 'chamber.vent / chamber.v_vent:stuck @ n4', or
+               every point of it without the @.
+  trials --approve <name>
+               run every trial of the tool, and record that the user has
+               approved its hazards, definitions, rests, and classes
+               (D225). Run by the user, never by an agent.
+  trials --tool <name or folder> --list
+               print every true value of the simulated plant that a hazard
+               can name, by device, and which conditions the plant can
+               answer (Goal 23).
+  trials --tool <name or folder> --authored
+               print the tool's hazards, what its states mean, what each
+               behavior leaves, and what is tried, in words; fails if a line
+               is wrong or missing.
+  ci [--igh] [--no-trials]
+               fmt check, clippy, the device documents, tests, the feature
+               matrix, and last the trials, which --no-trials leaves out.
                When the IgH master is installed, also compiles (never runs)
                the real-bus bench tests in apps/vc-bench/tests.
                --igh adds the `igh` feature (Linux with libethercat only).";
@@ -40,6 +64,7 @@ fn main() -> Result<()> {
     match args.first().map(String::as_str) {
         Some("ci") => ci(&args[1..]),
         Some("device-docs") => device_docs::device_docs(&args[1..]),
+        Some("trials") => trials::trials(&args[1..]),
         Some("layout-json") => layout::layout_json(&args[1..]),
         Some("-h" | "--help") | None => {
             println!("{USAGE}");
@@ -51,9 +76,11 @@ fn main() -> Result<()> {
 
 fn ci(args: &[String]) -> Result<()> {
     let mut with_igh = false;
+    let mut with_trials = true;
     for arg in args {
         match arg.as_str() {
             "--igh" => with_igh = true,
+            "--no-trials" => with_trials = false,
             other => bail!("unknown option `{other}` for `ci`\n\n{USAGE}"),
         }
     }
@@ -88,6 +115,11 @@ fn ci(args: &[String]) -> Result<()> {
     }
 
     bench_tests_compile()?;
+
+    // Last: they take the longest, and what they find is of another kind.
+    if with_trials {
+        trials::trials(&["--check".to_owned()])?;
+    }
 
     println!("xtask ci: all checks passed");
     Ok(())

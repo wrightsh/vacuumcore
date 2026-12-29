@@ -27,6 +27,49 @@
     { "name": "flow_tolerance", "title": "Flow tolerance", "type": "float", "unit": "%",
       "min": 0, "max": 100, "default": 2 }
   ],
+  "definitions": {
+    "vented": { "conditions": [
+      { "device": "g_chamber", "above": 700.0 },
+      { "device": "v_gate", "state": "closed" },
+      { "device": "v_rough", "state": "closed" },
+      { "device": "v_fore", "state": "closed" },
+      { "device": "tmp", "state": "stopped" },
+      { "device": "rf", "state": "off" },
+      { "device": "mfc_ar", "state": "idle" },
+      { "device": "mfc_o2", "state": "idle" },
+      { "device": "v_ar", "state": "closed" },
+      { "device": "v_o2", "state": "closed" }
+    ] },
+    "high_vacuum": { "conditions": [
+      { "device": "v_gate", "state": "open" },
+      { "device": "tmp", "state": "at_speed" },
+      { "device": "v_fore", "state": "open" },
+      { "device": "v_rough", "state": "closed" },
+      { "device": "v_vent", "state": "closed" },
+      { "device": "mfc_ar", "state": "idle" },
+      { "device": "mfc_o2", "state": "idle" },
+      { "device": "v_ar", "state": "closed" },
+      { "device": "v_o2", "state": "closed" },
+      { "device": "g_chamber", "below": 1e-4 }
+    ] },
+    "gas_flowing": { "conditions": [
+      { "device": "mfc_ar", "state": "controlling" },
+      { "device": "mfc_o2", "state": "controlling" },
+      { "device": "v_ar", "state": "open" },
+      { "device": "v_o2", "state": "open" },
+      { "device": "v_gate", "state": "open" },
+      { "device": "tmp", "state": "at_speed" },
+      { "device": "g_chamber", "below": 0.1 }
+    ] },
+    "gas_off": { "conditions": [
+      { "device": "mfc_ar", "state": "idle" },
+      { "device": "mfc_o2", "state": "idle" },
+      { "device": "v_ar", "state": "closed" },
+      { "device": "v_o2", "state": "closed" }
+    ] },
+    "process_aborted": { "none": "it says what was done, which no reading shows" },
+    "check_aborted": { "none": "it says what was done, which no reading shows" }
+  },
   "behaviors": [
     {
       "name": "pump_down",
@@ -71,7 +114,12 @@
             ] },
           { "kind": "set_state", "state": "high_vacuum" }
         ]
-      }
+      },
+      "rest": { "conditions": [
+        { "device": "v_vent", "state": "closed" },
+        { "device": "v_gate", "state": "closed" },
+        { "device": "v_rough", "state": "closed" }
+      ] }
     },
     {
       "name": "vent",
@@ -107,7 +155,12 @@
       "on_abort": { "kind": "command", "title": "Close vent valve",
         "commands": [
           { "device": "v_vent", "command": "valve.close", "until": "closed" }
-        ] }
+        ] },
+      "rest": { "conditions": [
+        { "device": "v_vent", "state": "closed" },
+        { "device": "v_gate", "state": "closed" },
+        { "device": "rf", "state": "off" }
+      ] }
     },
     {
       "name": "argon_oxygen",
@@ -129,7 +182,13 @@
             "timeout_ms": 10000 },
           { "kind": "set_state", "state": "gas_flowing" }
         ]
-      }
+      },
+      "rest": { "conditions": [
+        { "device": "mfc_ar", "state": "idle" },
+        { "device": "mfc_o2", "state": "idle" },
+        { "device": "v_ar", "state": "closed" },
+        { "device": "v_o2", "state": "closed" }
+      ] }
     },
     {
       "name": "gas_off",
@@ -163,7 +222,13 @@
               { "kind": "set_state", "state": "gas_off" }
             ] }
         ]
-      }
+      },
+      "rest": { "conditions": [
+        { "device": "mfc_ar", "state": "idle" },
+        { "device": "mfc_o2", "state": "idle" },
+        { "device": "v_ar", "state": "closed" },
+        { "device": "v_o2", "state": "closed" }
+      ] }
     },
     {
       "name": "process",
@@ -436,7 +501,16 @@
             ] },
           { "kind": "set_state", "state": "process_aborted" }
         ]
-      }
+      },
+      "rest": { "conditions": [
+        { "device": "rf", "state": "off" },
+        { "device": "mfc_ar", "state": "idle" },
+        { "device": "mfc_o2", "state": "idle" },
+        { "device": "v_ar", "state": "closed" },
+        { "device": "v_o2", "state": "closed" },
+        { "device": "apc", "state": "open" },
+        { "device": "v_vent", "state": "closed" }
+      ] }
     },
     {
       "name": "leak_check",
@@ -492,7 +566,13 @@
             ] },
           { "kind": "set_state", "state": "check_aborted" }
         ]
-      }
+      },
+      "rest": { "conditions": [
+        { "device": "v_vent", "state": "closed" },
+        { "device": "v_rough", "state": "closed" },
+        { "device": "v_ar", "state": "closed" },
+        { "device": "v_o2", "state": "closed" }
+      ] }
     },
     {
       "name": "flow_check_ar",
@@ -632,7 +712,14 @@
             ] },
           { "kind": "set_state", "state": "check_aborted" }
         ]
-      }
+      },
+      "rest": { "conditions": [
+        { "device": "mfc_ar", "state": "idle" },
+        { "device": "v_ar", "state": "closed" },
+        { "device": "v_o2", "state": "closed" },
+        { "device": "v_rough", "state": "closed" },
+        { "device": "v_vent", "state": "closed" }
+      ] }
     },
     {
       "name": "flow_check_o2",
@@ -772,7 +859,14 @@
             ] },
           { "kind": "set_state", "state": "check_aborted" }
         ]
-      }
+      },
+      "rest": { "conditions": [
+        { "device": "mfc_o2", "state": "idle" },
+        { "device": "v_o2", "state": "closed" },
+        { "device": "v_ar", "state": "closed" },
+        { "device": "v_rough", "state": "closed" },
+        { "device": "v_vent", "state": "closed" }
+      ] }
     }
   ]
 }

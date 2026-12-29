@@ -35,6 +35,12 @@
 //! at Engineer. A tree reads one as `{ "setting": "volume" }` wherever
 //! it reads a parameter of that type, `on_abort` and `on_hold` too. A
 //! setting read on a device must lie inside what the device takes.
+//!
+//! From Goal 23 a file can say what a state means (`definitions`), and a
+//! system behavior what it leaves when it fails or is aborted (`rest`), each
+//! in conditions or a `none` with its reason (D222). They are checked here,
+//! kept through a save, and compiled into nothing: the task never sees them.
+//! Only the trials read them, and ask that none is missing.
 
 use std::fmt;
 
@@ -65,7 +71,39 @@ pub struct FileDef {
     /// D116). It reads no recipe parameter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_abort: Option<NodeDef>,
+    /// What each state means, by its name (Goal 23, D222); in the order of
+    /// `states`.
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "definitions_as_map"
+    )]
+    pub definitions: Vec<(String, ClaimDef)>,
     pub behaviors: Vec<BehaviorDef>,
+}
+
+/// As the file has them: an object with a key for each state.
+fn definitions_as_map<S: serde::Serializer>(
+    definitions: &[(String, ClaimDef)],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(definitions.iter().map(|(state, claim)| (state, claim)))
+}
+
+/// What a state means, or what a behavior leaves, as written (Goal 23, D222).
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClaimDef {
+    /// These hold, all of them.
+    Conditions(Vec<ConditionDef>),
+    /// No condition can say it, for this reason.
+    None(String),
+}
+
+/// One, checked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Claim {
+    Conditions(Vec<Condition>),
+    None(String),
 }
 
 impl FileDef {
@@ -126,6 +164,10 @@ pub struct BehaviorDef {
     /// D116); the file's, when this is left out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_abort: Option<NodeDef>,
+    /// What it leaves when it fails or is aborted (Goal 23, D222); systems
+    /// only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rest: Option<ClaimDef>,
 }
 
 /// One result as written (Goal 13, D144). Which keys apply depends on
@@ -548,6 +590,8 @@ pub struct ResolvedBehavior {
     pub windows: Vec<String>,
     /// Its results, checked (Goal 13, D144); none without a log.
     pub results: Vec<ResolvedResult>,
+    /// Its `rest`, checked (Goal 23). For the trials alone.
+    pub rest: Option<Claim>,
     /// As written, for the editor.
     pub def: BehaviorDef,
 }
@@ -761,11 +805,27 @@ pub struct OwnerBehaviors {
     pub settings: Vec<ResolvedSetting>,
     /// The file's `on_abort`, as written.
     pub on_abort: Option<NodeDef>,
+    /// The file's `definitions`, as written and checked (Goal 23). For the
+    /// trials alone.
+    pub definitions: Vec<Definition>,
     /// In file order; a [`BehaviorId`] is an index into it.
     pub behaviors: Vec<ResolvedBehavior>,
 }
 
+/// What a state of an owner means (Goal 23, D222).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Definition {
+    pub state: StateId,
+    pub claim: Claim,
+    pub def: ClaimDef,
+}
+
 impl OwnerBehaviors {
+    /// What `state` means, if the file says so.
+    pub fn definition(&self, state: StateId) -> Option<&Definition> {
+        self.definitions.iter().find(|d| d.state == state)
+    }
+
     /// The owner's file as written: its states and each behavior's
     /// definition.
     pub fn file(&self) -> FileDef {
@@ -773,6 +833,14 @@ impl OwnerBehaviors {
             states: self.states.clone(),
             settings: self.settings.iter().map(|s| s.def.clone()).collect(),
             on_abort: self.on_abort.clone(),
+            definitions: self
+                .definitions
+                .iter()
+                .filter_map(|d| {
+                    let state = self.states.get(usize::from(d.state.0))?;
+                    Some((state.clone(), d.def.clone()))
+                })
+                .collect(),
             behaviors: self.behaviors.iter().map(|b| b.def.clone()).collect(),
         }
     }
@@ -956,6 +1024,7 @@ pub fn resolve_behaviors(
                 states: Vec::new(),
                 settings: Vec::new(),
                 on_abort: None,
+                definitions: Vec::new(),
                 behaviors: Vec::new(),
             },
             Some((source, file)) => scope.owner(*owner, name, file).map_err(|p| at(source, p))?,
@@ -1115,7 +1184,11 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
         key: None,
         ..problem("", format!("not valid JSON: {e}"))
     })?;
-    let file = Object::new(&value, "", &["states", "settings", "on_abort", "behaviors"])?;
+    let file = Object::new(
+        &value,
+        "",
+        &["states", "settings", "on_abort", "definitions", "behaviors"],
+    )?;
     let mut out = FileDef::default();
     for (n, state) in file.list("states")?.unwrap_or(&[]).iter().enumerate() {
         let Value::String(state) = state else {
@@ -1144,6 +1217,26 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
     if let Some(value) = file.map.get("on_abort") {
         out.on_abort = Some(parse_node(value, &mut NodePath::on_abort())?);
     }
+    match file.map.get("definitions") {
+        None => {}
+        Some(Value::Object(all)) => {
+            for (state, value) in all {
+                let claim = parse_claim(value, &format!("definitions.{state}"))?;
+                out.definitions.push((state.clone(), claim));
+            }
+            // Always in one order, whatever the file's: a save changes no
+            // line that nobody changed.
+            let place = |state: &String| out.states.iter().position(|s| s == state);
+            out.definitions
+                .sort_by_key(|(state, _)| place(state).unwrap_or(usize::MAX));
+        }
+        Some(_) => {
+            return Err(problem(
+                "definitions",
+                "must be an object with a key for each state, `{ … }`",
+            ));
+        }
+    }
     for (n, value) in file.list("behaviors")?.unwrap_or(&[]).iter().enumerate() {
         let prefix = format!("behaviors[{n}].");
         let behavior = Object::new(
@@ -1159,6 +1252,7 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
                 "results",
                 "root",
                 "on_abort",
+                "rest",
             ],
         )?;
         let name = behavior
@@ -1184,6 +1278,10 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
             None => None,
             Some(value) => Some(parse_node(value, &mut NodePath::on_abort()).map_err(named)?),
         };
+        let rest = match behavior.map.get("rest") {
+            None => None,
+            Some(value) => Some(parse_claim(value, "rest").map_err(named)?),
+        };
         let results = match behavior.list("results").map_err(named)? {
             None => Vec::new(),
             Some(items) => items
@@ -1202,10 +1300,29 @@ pub fn parse_behavior_file(text: &str) -> Result<FileDef, BehaviorProblem> {
             results,
             root: parse_node(root, &mut NodePath::default()).map_err(named)?,
             on_abort,
+            rest,
             name: name.clone(),
         });
     }
     Ok(out)
+}
+
+/// A definition or a `rest` as written, at `key`.
+fn parse_claim(value: &Value, key: &str) -> Result<ClaimDef, BehaviorProblem> {
+    let claim = Object::new(value, &format!("{key}."), &["conditions", "none"])?;
+    match (claim.list("conditions")?, claim.string("none")?) {
+        (Some(items), None) => {
+            let item = |(n, item)| parse_condition(item, &format!("{key}.conditions[{n}]."));
+            let all: Result<_, _> = items.iter().enumerate().map(item).collect();
+            Ok(ClaimDef::Conditions(all?))
+        }
+        (None, Some(why)) => Ok(ClaimDef::None(why)),
+        (Some(_), Some(_)) => Err(claim.bad("none", "give `conditions` or `none`, not both")),
+        (None, None) => Err(claim.bad(
+            "conditions",
+            "missing; give `conditions`, or `none` and the reason",
+        )),
+    }
 }
 
 /// One of `results` as written. Keys are named from `results[n].`.
@@ -2081,6 +2198,20 @@ impl Scope<'_> {
             check.start_on_abort(true);
             check.node(on_abort)?;
         }
+        let mut definitions: Vec<Definition> = Vec::new();
+        for (state, def) in &file.definitions {
+            let key = format!("definitions.{state}");
+            let Some(n) = file.states.iter().position(|s| s == state) else {
+                return Err(problem(key, format!("`{state}` is not among `states`")));
+            };
+            let mut check = self.check(owner, &file.states, &settings, None);
+            definitions.push(Definition {
+                // At most MAX_STATES, so it fits.
+                state: StateId(n as u8),
+                claim: check.claim(&key, def)?,
+                def: def.clone(),
+            });
+        }
         let mut behaviors = Vec::new();
         // Where each behavior reads a setting on a device, kept for after.
         let mut bound: Vec<(SettingId, String, Binding)> = Vec::new();
@@ -2143,6 +2274,20 @@ impl Scope<'_> {
                 })
             })?;
             let results = check.results(&def.results, log.as_ref()).map_err(named)?;
+            let rest = match (&def.rest, owner) {
+                (None, _) => None,
+                (Some(_), Owner::Tool) => {
+                    return Err(named(problem(
+                        "rest",
+                        "applies only to a system's behavior: when the tool's fails, the \
+                         `rest` of the system behavior that ran is what has to hold",
+                    )));
+                }
+                (Some(rest), _) => {
+                    let mut check = self.check(owner, &file.states, &settings, None);
+                    Some(check.claim("rest", rest).map_err(named)?)
+                }
+            };
             let recipe = check.finish(def.recipe.as_ref()).map_err(named)?;
             bound.extend(
                 check
@@ -2161,6 +2306,7 @@ impl Scope<'_> {
                 passes: check.passes.map(|(target, _)| target),
                 windows: std::mem::take(&mut check.windows),
                 results,
+                rest,
                 log,
                 def: def.clone(),
             });
@@ -2176,6 +2322,7 @@ impl Scope<'_> {
             states: file.states.clone(),
             settings,
             on_abort: file.on_abort.clone(),
+            definitions,
             behaviors,
         })
     }
@@ -3379,6 +3526,59 @@ impl Check<'_> {
         self.condition_list("conditions", def.conditions.as_deref())
     }
 
+    /// A definition or a `rest`, at `key`: the conditions a `check` takes, by
+    /// the same code, but for a recipe's parameters, which are gone when it is
+    /// asked.
+    fn claim(&mut self, key: &str, def: &ClaimDef) -> Result<Claim, BehaviorProblem> {
+        let defs = match def {
+            ClaimDef::Conditions(defs) => defs,
+            ClaimDef::None(why) if why.trim().is_empty() => {
+                return Err(problem(
+                    format!("{key}.none"),
+                    "empty; say why no condition can say it",
+                ));
+            }
+            ClaimDef::None(why) => return Ok(Claim::None(why.clone())),
+        };
+        let list = format!("{key}.conditions");
+        for (n, c) in defs.iter().enumerate() {
+            let limits = c.thresholds();
+            let mut limits = limits.iter().filter_map(|(k, v)| Some((*k, (*v)?)));
+            let read = limits.find_map(|(k, v)| v.param().map(|_| k));
+            if let Some(k) = c.param.as_ref().map(|_| "param").or(read) {
+                return Err(problem(
+                    format!("{list}[{n}].{k}"),
+                    "a definition or a `rest` reads no recipe parameter",
+                ));
+            }
+        }
+        // It is on no node, so a node's most does not count: it is compiled
+        // into nothing.
+        let conditions = self.conditions_at(&list, defs);
+        let conditions = conditions.map_err(|p| BehaviorProblem { node: None, ..p })?;
+        // A tree may read another system's device; what this system's state
+        // means, and what its behavior leaves, is said of its own.
+        if let Some((n, system)) = self.system() {
+            let own = &self.scope.devices.systems[n].devices;
+            for (k, condition) in conditions.iter().enumerate() {
+                let device = match condition {
+                    Condition::State { device, .. }
+                    | Condition::Threshold { device, .. }
+                    | Condition::Position { device, .. } => usize::from(device.0),
+                    _ => continue,
+                };
+                if !own.contains(&device) {
+                    let name = self.scope.devices.devices[device].full_name();
+                    return Err(problem(
+                        format!("{list}[{k}].device"),
+                        format!("`{name}` is not a device of `{system}`"),
+                    ));
+                }
+            }
+        }
+        Ok(Claim::Conditions(conditions))
+    }
+
     /// The conditions at key `list`, `conditions` or `while`.
     fn condition_list(
         &mut self,
@@ -3386,9 +3586,6 @@ impl Check<'_> {
         defs: Option<&[ConditionDef]>,
     ) -> Result<Vec<Condition>, BehaviorProblem> {
         let defs = defs.ok_or_else(|| self.bad(list, "missing"))?;
-        if defs.is_empty() {
-            return Err(self.bad(list, "empty; give at least one condition"));
-        }
         if defs.len() > MAX_CONDITIONS {
             return Err(self.bad(
                 list,
@@ -3397,6 +3594,18 @@ impl Check<'_> {
                     defs.len()
                 ),
             ));
+        }
+        self.conditions_at(list, defs)
+    }
+
+    /// Those at key `list`, however many.
+    fn conditions_at(
+        &mut self,
+        list: &str,
+        defs: &[ConditionDef],
+    ) -> Result<Vec<Condition>, BehaviorProblem> {
+        if defs.is_empty() {
+            return Err(self.bad(list, "empty; give at least one condition"));
         }
         let mut out = Vec::with_capacity(defs.len());
         for (n, c) in defs.iter().enumerate() {

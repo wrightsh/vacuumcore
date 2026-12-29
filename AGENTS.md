@@ -65,6 +65,13 @@ Read this before changing anything. Then read the current goal document in
   and steps the cyclic thread. It commands nothing of the tool and is
   given no gateway; no model and no fault is added, no run is judged, and
   the loop of the real bus is not changed.
+  Goal 23 is the trials (D221 to D226): a headless runner, `vc-trials`,
+  that sets one fault at one cycle and judges the run against hazards,
+  definitions, and rests that the user approves. The task reads none of
+  them, nothing a device, a behavior, or an interlock does changes, and a
+  failing cell is a finding, fixed in a change of its own. The control
+  crates gain only that a task can be copied. An agent never runs
+  `--approve`.
   Whole-tool configuration (with the device and I/O editor),
   alarms, retention, and the service split are future goals with no
   number yet (D130, D151).
@@ -140,7 +147,11 @@ These apply to everything that runs inside the cyclic task.
 - Everything except the IgH backend must build and test on macOS and
   non-RT Linux. Hardware-dependent code sits behind the `igh` feature.
 - One CI entry point: `cargo xtask ci` (fmt, clippy, device documents,
-  tests, feature matrix).
+  tests, feature matrix, and last the trials, which take minutes;
+  `--no-trials` leaves them out, and GitHub runs them as a job of their own).
+- `docs/trials/<tool>.md` is built by `cargo xtask trials`. Never edit it.
+  A class that changed and was not meant to is a finding. `<tool>.approved`
+  is written by `--approve` alone, which only the user runs (D171, D225).
 - Errors: `thiserror` in libraries, `anyhow` in binaries. No `unwrap` outside
   tests and startup code.
 - One version for the whole workspace: `version` under `[workspace.package]`

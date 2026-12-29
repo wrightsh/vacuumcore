@@ -2998,6 +2998,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "vc-trials"
+version = "0.16.0"
+dependencies = [
+ "blake2",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+ "vc-api",
+ "vc-bt",
+ "vc-config",
+ "vc-device",
+ "vc-gateway",
+ "vc-io",
+ "vc-rt",
+ "vc-sim",
+]
+
+[[package]]
 name = "vello_common"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3681,6 +3699,8 @@ dependencies = [
  "vc-api",
  "vc-config",
  "vc-devdoc",
+ "vc-host",
+ "vc-trials",
 ]
 
 [[package]]

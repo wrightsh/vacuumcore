@@ -1,0 +1,25 @@
+[package]
+name = "vc-trials"
+version.workspace = true
+description = "Trials: a tool's behaviors under the simulator's faults, judged against what the plant truly did"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+blake2.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+vc-api.workspace = true
+vc-bt.workspace = true
+vc-config.workspace = true
+vc-device.workspace = true
+vc-gateway.workspace = true
+vc-io.workspace = true
+vc-rt.workspace = true
+vc-sim.workspace = true
+
+[lints]
+workspace = true

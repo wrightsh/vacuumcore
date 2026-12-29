@@ -6,13 +6,16 @@
 
 use eframe::egui::{self, Checkbox, ComboBox, DragValue, RichText, TextEdit, Ui};
 use vc_api::{DeviceCommand, DeviceKind, Direction, IoDescription, SignalKind};
-use vc_config::{BehaviorDef, CommandDef, ConditionDef, DefaultDef, NodeDef, NodePath, Number};
+use vc_config::{
+    BehaviorDef, ClaimDef, CommandDef, ConditionDef, DefaultDef, NodeDef, NodePath, Number,
+};
 use vc_theme::Theme;
 
 mod result_fields;
 
 use crate::editor::{
-    self, Content, Draft, in_handler, kind_label, new_on_abort, node_at_mut, state_users,
+    self, Content, Draft, claim_lines, in_handler, kind_label, new_on_abort, node_at_mut,
+    state_users,
 };
 
 /// What can be picked, for one owner.
@@ -191,6 +194,9 @@ fn of_kind(params: &[Param], kind: &str) -> Vec<Param> {
 pub struct Others<'a> {
     pub owner: &'a [BehaviorDef],
     pub tool: &'a [BehaviorDef],
+    /// What the owner's states mean (Goal 23), as saved: shown, and edited
+    /// in the file.
+    pub definitions: &'a [(String, ClaimDef)],
 }
 
 /// A sub-tree cut or copied, and whose it is: it is pasted only within
@@ -237,6 +243,22 @@ fn states(
     } else {
         ui.label(states.join(", "));
     }
+    if !others.definitions.is_empty() {
+        let count = others.definitions.len();
+        claims(
+            ui,
+            "definitions",
+            &format!("What they mean: {count} said"),
+            |ui| {
+                for (state, claim) in others.definitions {
+                    ui.label(RichText::new(state).strong());
+                    for line in claim_lines(claim) {
+                        ui.weak(line);
+                    }
+                }
+            },
+        );
+    }
     if picked.as_ref().is_some_and(|p| !states.contains(p)) {
         *picked = None;
     }
@@ -255,12 +277,17 @@ fn states(
     let users = picked.as_ref().map(|state| {
         let mut owner: Vec<&BehaviorDef> = others.owner.iter().collect();
         owner.push(&draft.content().behavior);
-        state_users(
+        let mut users = state_users(
             &draft.owner_name,
             state,
             &owner,
             &others.tool.iter().collect::<Vec<_>>(),
-        )
+        );
+        // It is approved with its name: a rename is made in the file.
+        if others.definitions.iter().any(|(s, _)| s == state) {
+            users.push("its definition in the file".to_owned());
+        }
+        users
     });
     let named = users.as_ref().filter(|u| !u.is_empty());
     let named_text = named.map(|u| format!("Named by {}", u.join(", ")));
@@ -298,6 +325,18 @@ fn states(
             draft.edit(|c| c.states.retain(|s| *s != old));
         }
     });
+}
+
+/// What is written for the trials (Goal 23, D222), closed at first: it is
+/// kept through a save, and edited in the file.
+fn claims(ui: &mut Ui, id: &str, summary: &str, body: impl FnOnce(&mut Ui)) {
+    egui::CollapsingHeader::new(RichText::new(summary).strong())
+        .id_salt(id)
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.weak("For the trials alone. Edited in the behavior file.");
+            body(ui);
+        });
 }
 
 /// The behavior's name (only before its first save), title, and for a
@@ -348,6 +387,13 @@ fn behavior_fields(ui: &mut Ui, theme: &Theme, draft: &mut Draft, choices: &Choi
     if !choices.tool {
         log_shape(ui, theme, draft, choices);
         result_fields::results(ui, draft, choices);
+    }
+    if let Some(rest) = &draft.content().behavior.rest {
+        claims(ui, "rest", "What it leaves when it fails", |ui| {
+            for line in claim_lines(rest) {
+                ui.label(line);
+            }
+        });
     }
 }
 

@@ -128,6 +128,7 @@ pub fn new_behavior(name: &str) -> BehaviorDef {
         results: Vec::new(),
         root,
         on_abort: None,
+        rest: None,
     }
 }
 
@@ -760,6 +761,14 @@ pub fn written_text(node: &NodeDef) -> (String, Vec<String>) {
         lines.push(format!("up to {}", t.seconds_text()));
     }
     (title, lines)
+}
+
+/// A definition or a `rest` (Goal 23), a line each.
+pub fn claim_lines(claim: &vc_config::ClaimDef) -> Vec<String> {
+    match claim {
+        vc_config::ClaimDef::Conditions(all) => all.iter().map(condition_line).collect(),
+        vc_config::ClaimDef::None(why) => vec![format!("Not said: {why}")],
+    }
 }
 
 fn condition_line(c: &ConditionDef) -> String {

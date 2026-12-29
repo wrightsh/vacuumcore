@@ -20,6 +20,7 @@ members = [
     "crates/vc-simview",
     "crates/vc-system",
     "crates/vc-theme",
+    "crates/vc-trials",
     "xtask",
 ]
 
@@ -46,6 +47,7 @@ vc-serial = { path = "crates/vc-serial" }
 vc-sim = { path = "crates/vc-sim" }
 vc-simview = { path = "crates/vc-simview" }
 vc-system = { path = "crates/vc-system" }
+vc-trials = { path = "crates/vc-trials" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 assert_no_alloc = { version = "1.1", features = ["warn_debug"] }

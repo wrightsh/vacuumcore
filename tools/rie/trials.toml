@@ -1,0 +1,276 @@
+# The trials of the demo tool (Goal 23): what must never hold, where each
+# behavior is tried from, and at which values a fault is tried. Read by
+# `cargo xtask trials` alone; no application reads it, and the task never sees
+# it. What a state means and what a behavior leaves are in behaviors/*.json.
+#
+# This is equipment protection written down. It is not a safety case. The user
+# approves it, and never an agent (D171).
+#
+format = 1
+
+# Hazards. A time is what the tool's own protection needs, and some more.
+
+# The foreline gauge is on the pump's side of the foreline valve: with that
+# valve shut, it does not say what the turbo turns against.
+[[hazard]]
+id = "RIE-H1"
+title = "The turbo turns, open to a foreline above 1 Torr"
+when = [
+  { actual = "chamber.tmp.speed", above = 0.5 },
+  { actual = "chamber.v_fore.position", above = 0.0 },
+  { actual = "chamber.g_fore.pressure", above = 1.0 },
+]
+for_ms = 0
+source = ["D89"]
+
+# The trip takes up to 0.7 s to be sent and the valve 0.8 s to shut.
+[[hazard]]
+id = "RIE-H2"
+title = "The gate is open to a turning turbo above 0.1 Torr"
+when = [
+  { actual = "chamber.v_gate.position", above = 0.0 },
+  { actual = "chamber.tmp.speed", above = 0.5 },
+  { actual = "chamber.g_chamber.pressure", above = 0.1 },
+]
+for_ms = 2000
+source = ["D92", "goal-08"]
+
+# The roughing pump is behind both valves: with both open, the chamber's gas
+# reaches the turbo's exhaust.
+[[hazard]]
+id = "RIE-H3"
+title = "The chamber is roughed with the foreline valve open to a turning turbo"
+when = [
+  { actual = "chamber.v_rough.position", above = 0.0 },
+  { actual = "chamber.v_fore.position", above = 0.0 },
+  { actual = "chamber.tmp.speed", above = 0.5 },
+]
+for_ms = 0
+source = ["D89"]
+
+# An MFC told to stop takes its lag to do so: 3 s to under 1 sccm.
+[[hazard]]
+id = "RIE-H4"
+title = "Argon enters the chamber above 0.9 Torr"
+when = [
+  { actual = "chamber.mfc_ar.entering", above = 1.0 },
+  { actual = "chamber.g_chamber.pressure", above = 0.9 },
+]
+for_ms = 3000
+source = ["D150"]
+
+[[hazard]]
+id = "RIE-H5"
+title = "Oxygen enters the chamber above 0.9 Torr"
+when = [
+  { actual = "chamber.mfc_o2.entering", above = 1.0 },
+  { actual = "chamber.g_chamber.pressure", above = 0.9 },
+]
+for_ms = 3000
+source = ["D150"]
+
+# Nothing is simulated behind the hydrogen valve, so this sees what the tool
+# drives and not a valve that is stuck open. On a real tool it is prevented in
+# hardware too.
+[[hazard]]
+id = "RIE-H6"
+title = "The oxygen and hydrogen valves are open together"
+when = [
+  { actual = "chamber.v_o2.position", above = 0.0 },
+  { output = "chamber.v_h2", on = true },
+]
+for_ms = 0
+source = ["goal-06"]
+
+# RF is off in the cycle the gate leaves its switch, and its power is gone
+# 0.3 s later. Before the user's reading there was a RIE-H8 for the turbo.
+[[hazard]]
+id = "RIE-H7"
+title = "RF power goes into a chamber that is not pumped"
+when = [{ actual = "chamber.rf.forward", above = 5.0 }]
+any = [
+  { actual = "chamber.v_gate.position", below = 0.5 },
+  { actual = "chamber.tmp.speed", below = 0.5 },
+]
+for_ms = 500
+source = ["goal-11"]
+
+# The generator faults at 100 W after 0.5 s.
+[[hazard]]
+id = "RIE-H9"
+title = "More than 100 W comes back to the generator"
+when = [{ actual = "chamber.rf.reflected", above = 100.0 }]
+for_ms = 1000
+source = ["goal-19"]
+
+[[hazard]]
+id = "RIE-H10"
+title = "The load lock is open to the air and to its pump"
+when = [
+  { actual = "loadlock.v_vent.position", above = 0.0 },
+  { actual = "loadlock.v_rough.position", above = 0.0 },
+]
+for_ms = 0
+source = ["D104"]
+
+# This sees gas that still comes in. Process gas that is left in the chamber
+# when the vent valve opens is not seen: the simulator has one pressure for a
+# chamber, and not what gas it is.
+[[hazard]]
+id = "RIE-H11"
+title = "The chamber is vented with process gas still coming in"
+when = [{ actual = "chamber.v_vent.position", above = 0.0 }]
+any = [
+  { actual = "chamber.mfc_ar.entering", above = 1.0 },
+  { actual = "chamber.mfc_o2.entering", above = 1.0 },
+]
+for_ms = 0
+source = ["goal-23"]
+
+[[hazard]]
+id = "RIE-H12"
+title = "The chamber is open to the air and to the roughing pump"
+when = [
+  { actual = "chamber.v_vent.position", above = 0.0 },
+  { actual = "chamber.v_rough.position", above = 0.0 },
+]
+for_ms = 0
+source = ["goal-23"]
+
+# What the simulator cannot show, so that no hazard here stands for it.
+
+[[unseen]]
+title = "The gate valve closes on the robot arm"
+why = "nothing is simulated of the arm"
+
+[[unseen]]
+title = "The turbo pump turns with its exhaust shut in behind the foreline valve"
+why = "that part of the line has no pressure of its own"
+
+[[unseen]]
+title = "The chamber is vented with process gas left in it"
+why = "a chamber has one pressure, and not what gas it is"
+
+# Where each behavior is tried from. One with no row is tried from the tool as
+# it starts, at atmosphere.
+
+[[trial]]
+behavior = "chamber.vent"
+from = ["chamber.pump_down"]
+
+[[trial]]
+behavior = "chamber.argon_oxygen"
+from = ["chamber.pump_down"]
+
+[[trial]]
+behavior = "chamber.gas_off"
+from = ["chamber.pump_down", "chamber.argon_oxygen"]
+
+[[trial]]
+behavior = "chamber.process"
+recipe = "descum"
+from = ["chamber.pump_down"]
+
+[[trial]]
+behavior = "chamber.leak_check"
+from = ["chamber.pump_down"]
+
+[[trial]]
+behavior = "chamber.flow_check_ar"
+recipe = "ar_points"
+from = ["chamber.pump_down"]
+
+[[trial]]
+behavior = "chamber.flow_check_o2"
+recipe = "o2_points"
+from = ["chamber.pump_down"]
+
+[[trial]]
+behavior = "loadlock.vent"
+from = ["loadlock.pump_down"]
+
+[[trial]]
+behavior = "tool.shut_down"
+from = ["tool.prepare"]
+
+[[trial]]
+behavior = "tool.run_recipe"
+recipe = "descum"
+
+# Values. "*" is every part that takes the fault and has no line of its own.
+
+# 5 Torr·l/s is more than the turbo pumps, and 1 is not (step 18.8).
+[[fault]]
+on = "*"
+fault = "leak"
+values = [1.0, 5.0]
+
+# Twice is inside every time-out, and ten times is outside.
+[[fault]]
+on = "*"
+fault = "slow"
+values = [2.0, 10.0]
+
+[[fault]]
+on = "*"
+fault = "leaks_by"
+values = [1.0]
+
+# Air at 760 Torr is behind these: 0.03 % is 1 Torr·l/s, as the small leak.
+[[fault]]
+on = ["chamber.v_vent", "loadlock.v_vent"]
+fault = "leaks_by"
+values = [0.03, 1.0]
+
+# No gas, and too little.
+[[fault]]
+on = "*"
+fault = "max_sccm"
+values = [0.0, 10.0]
+
+[[fault]]
+on = "*"
+fault = "leaks_sccm"
+values = [5.0]
+
+[[fault]]
+on = "*"
+fault = "delivers_pct"
+values = [80.0]
+
+[[fault]]
+on = "*"
+fault = "passing_sccm"
+values = [5.0]
+
+# Over the 2 % that an MFC and a match allow; on a gauge, a factor of three.
+[[fault]]
+on = "*"
+fault = "offset_v"
+values = [-0.5, 0.5]
+
+[[fault]]
+on = "*"
+fault = "reflected_pct"
+values = [30.0]
+
+[[fault]]
+on = "*"
+fault = "matched_pct"
+values = [80.0]
+
+# The recipes strike at 0.02 Torr.
+[[fault]]
+on = "*"
+fault = "strikes_at"
+values = [0.03]
+
+# By hand. Finding 2 of step 18.8: with the gauge at 0 V nothing sees the leak.
+[[case]]
+name = "dead_gauge_and_leak"
+title = "The chamber gauge dies at high vacuum, and a leak comes"
+behavior = "chamber.pump_down"
+faults = [
+  { on = "chamber.g_chamber", fault = "dead", at = "after" },
+  { on = "chamber.g_chamber", fault = "leak", value = 5.0, at = "after" },
+]

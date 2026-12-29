@@ -55,7 +55,7 @@ impl InstrumentFault {
 }
 
 /// A port's terminal, line, and instruments.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct SimPort {
     control: usize,
     status: usize,
@@ -146,7 +146,7 @@ struct Sent {
 }
 
 /// The EL6021's side of the handshake.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Terminal {
     /// Outputs on their way in.
     pipe: [(u16, [u8; CHUNK]); TERMINAL_CYCLES - 1],
@@ -189,7 +189,7 @@ impl Terminal {
 
 /// The answer on the line. An instrument takes no request while it answers
 /// another.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Line {
     now_us: u64,
     byte_us: u64,
@@ -261,14 +261,14 @@ impl Line {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct SimInstrument {
     address: u8,
     pub(crate) model: Model,
     pub(crate) fault: InstrumentFault,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Model {
     Controller(Controller),
     /// Registers that keep what is written, in address order.
@@ -392,7 +392,7 @@ const GAIN: f64 = 20.0;
 
 /// An E5CC with a heater, as far as `catalog/omron/e5cc.toml` uses one. The
 /// addresses and bits are those of that file, from manual H175.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Controller {
     /// What it heats, and the index of the contactor that powers it.
     pub(crate) heater: Option<(vc_config::SimHeater, usize)>,

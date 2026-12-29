@@ -363,7 +363,8 @@ fn is_number(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn source_problem(source: &str, refs: &References<'_>) -> Option<String> {
+/// What is wrong with a source, of an assumption or of a hazard (Goal 23).
+pub fn source_problem(source: &str, refs: &References<'_>) -> Option<String> {
     if let Some((prefix, what)) = source.split_once(':') {
         return if !matches!(prefix, "manual" | "bench") {
             Some(format!(

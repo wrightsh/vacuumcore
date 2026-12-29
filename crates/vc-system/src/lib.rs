@@ -91,7 +91,7 @@ pub use vc_api::behavior::Behavior;
 /// An owner's behaviors: a fixed number of slots, each empty or holding
 /// one. A [`BehaviorId`] is a slot. What is in a slot changes only by a
 /// swap, so nothing is allocated or freed after the owner is made.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Slots {
     list: Box<[Option<Box<Behavior>>]>,
     /// Per slot, the load that last filled it; 0 since startup.
@@ -144,6 +144,19 @@ pub(crate) struct Events {
     lost: u32,
 }
 
+impl Clone for Events {
+    /// With the same room: a `Vec`'s own clone has only as much as it holds,
+    /// and [`push`](Self::push) would count every event of the copy as lost.
+    fn clone(&self) -> Self {
+        let mut list = Vec::with_capacity(self.list.capacity());
+        list.extend_from_slice(&self.list);
+        Events {
+            list,
+            lost: self.lost,
+        }
+    }
+}
+
 impl Events {
     pub(crate) fn new() -> Self {
         Events {
@@ -178,7 +191,7 @@ pub(crate) fn set_state(state: &mut Option<StateId>, to: Option<StateId>, events
 }
 
 /// One declared system.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct System {
     /// The system's own devices.
     devices: Box<[DeviceId]>,

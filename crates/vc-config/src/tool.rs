@@ -198,7 +198,7 @@ pub fn built_in_file(path: &str) -> Option<&'static str> {
 
 /// Every file of every built-in tool, as `(path under the tools
 /// directory, text)`.
-pub const BUILT_IN_FILES: [(&str, &str); 24] = [
+pub const BUILT_IN_FILES: [(&str, &str); 25] = [
     (
         "rie/tool.toml",
         include_str!("../../../tools/rie/tool.toml"),
@@ -207,6 +207,10 @@ pub const BUILT_IN_FILES: [(&str, &str); 24] = [
     ("rie/devices.toml", crate::DEMO_DEVICES),
     ("rie/layout.json", crate::DEMO_LAYOUT),
     ("rie/run.json", crate::DEMO_RUN_SCREEN),
+    (
+        "rie/trials.toml",
+        include_str!("../../../tools/rie/trials.toml"),
+    ),
     ("rie/behaviors/tool.json", crate::DEMO_BEHAVIORS[0].1),
     ("rie/behaviors/chamber.json", crate::DEMO_BEHAVIORS[1].1),
     ("rie/behaviors/loadlock.json", crate::DEMO_BEHAVIORS[2].1),
