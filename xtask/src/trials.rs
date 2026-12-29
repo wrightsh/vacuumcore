@@ -559,6 +559,7 @@ mod tests {
 
     /// A folder with what [`Repo::open`] reads, so that no test approves or
     /// builds the repository's.
+    #[cfg(target_os = "linux")]
     fn elsewhere(name: &str) -> Repo {
         let name = format!("vc-trials-{}-{name}", std::process::id());
         let to = std::env::temp_dir().join(name);
@@ -638,6 +639,7 @@ mod tests {
     }
 
     /// The class of the first point of `cell` in an approved file.
+    #[cfg(target_os = "linux")]
     fn was_letter(approved: &str, cell: &str) -> Class {
         let mut lines = approved.lines();
         let line = lines
