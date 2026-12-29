@@ -461,7 +461,7 @@ it checks `apps/vc-operator`.
   *Result (2026-12-27):* `Part::belongs_to` is the part it belongs to and its
   `Seat` there. `--sim-list` of the three built-in tools is byte for byte what
   it was. `Opened::faults_to_come`; `vc_host::signal_names`.
-- [ ] **22.3 The window, to look at.** `vc-simview`: the drawing, truth
+- [x] **22.3 The window, to look at.** `vc-simview`: the drawing, truth
   beside reading, the panel of what is not simulated; opened from both
   applications by the button and by `--sim-window`.
   *Check:* the user looks at the demo and the evaporator on screen, and
@@ -485,6 +485,9 @@ it checks `apps/vc-operator`.
   *Looked at by the user:* the demo in the dark theme (2026-12-27), and the
   evaporator in the light one (2026-12-28). Owed: a person who has not seen the
   bus file.
+  *Closed by the user (2026-12-28) without the second half of its check:* no person
+  who has not seen the bus file has looked at the window. The user has looked at
+  the demo and the evaporator.
 - [x] **22.4 The theme tokens,** in one commit, with the colour check
   for the new crate. Built before 22.3, which is drawn from them.
   *Check:* both built-in themes pass; the user looks at light and dark.
@@ -564,6 +567,35 @@ it checks `apps/vc-operator`.
   backflow, no load), which is in the architecture document.
 - [ ] **22.9 On the target. The version.**
   *Check:* the acceptance criteria below. 0.22.0 comes after 0.21.0.
+  *So far (2026-12-28), on the target with the simulator:*
+  - The program before this goal (`39d592f`) and `main` with it (`4ae16d0`) give
+    the same snapshot in each of 60,000 cycles, on the demo tool through
+    `pump_down` and on the evaporator through `cool_down`, with no fault and no
+    pause.
+  - `--sim-list` of the three built-in tools and the 13 bench folders is byte
+    for byte what it was.
+  - `sim_cost`, 60 simulated minutes, five times, the median:
+
+    | Tool | The simulator alone | The task with it | Times real time |
+    |---|---|---|---|
+    | Demo, before | 0.70 µs a cycle | 3.59 µs | 2,783 |
+    | Demo, now | 0.71 µs | 3.65 µs | 2,737 |
+    | Evaporator, before | 0.60 µs | 3.35 µs | 2,987 |
+    | Evaporator, now | 0.59 µs | 3.24 µs | 3,083 |
+
+    `sim_cost` opens no window. The window takes no time from the task but
+    through the triple buffer and the ring.
+  - `--sim-window` with `--backend igh` is refused by name.
+
+  - On the real bus, two 30-minute runs by D216: 0 overruns, 149 and 168 µs at
+    most, and the 99.9 % level 110 and 129 µs. Met (`docs/target-setup.md`, "The
+    simulator window's goal on the target"). Run A was the program from before
+    Goal 21, so the pair Goal 21 owed is this one.
+
+  - On the real bus outputs 4 and 6 went off after closing, `kill -9`, and a
+    cable pull, and there is no button for the window. Seen by the user.
+
+  *Left:* the version, after 0.21.0.
 
 Anything a fault shows about the tool on the way is listed in its
 step's result and fixed in a change of its own, as in Goals 16 and 18.

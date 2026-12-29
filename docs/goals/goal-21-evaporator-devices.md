@@ -16,8 +16,9 @@ Written against the repository at 0.16.0 with Goal 20 done.
   criteria".
 - **Waiting:** the version, 0.21.0, for 0.17.0 to 0.20.0; Goals 17, 18, and 19
   have steps open for the E5CC and for each other.
-- **Owed:** a 30-minute timing pair by D216 (`docs/target-setup.md`, "The
-  evaporator's devices on the bench").
+- **Timing:** the 30-minute pair by D216 was run on 2026-12-28, with Goal 22 in
+  run B's program too, and is met (`docs/target-setup.md`, "The simulator
+  window's goal on the target").
 - **Not known until someone looks at the SJ-26:** questions 1 to 7. Each has a
   stand-in in `tools/evaporator` that says so, and is a value in a file, but
   for question 6: a high-vacuum valve with two coils would change the valve.
@@ -726,7 +727,8 @@ As the add-device skill lists for every kind, three times. And:
   *Timing, accepted by the user for now:* two 30-minute pairs did not meet D165
   (run B 23 and 49 µs above run A, and once over 200 µs). Shorter runs with the
   measurements of D215 show that the new kinds are not the cause, and the
-  criterion was changed (D216). **Owed:** a 30-minute pair by the new criterion.
+  criterion was changed (D216). A 30-minute
+  pair by the new criterion was run on 2026-12-28 and is met: 129 µs against 110.
   *Found on the way:* the raw output's number field sent every digit (D214).
 - [ ] **21.10 Documents, the version.**
   *Documents (2026-12-27):* the criteria looked through one by one, the roadmap,
@@ -750,7 +752,7 @@ What each rests on, looked through on 2026-12-27. The tests are in `crates/`.
 | Three documents pass `--check`, each with its assumptions approved | `cargo xtask device-docs --check`, in `cargo xtask ci` | Met |
 | The simulator stays under 10 µs a cycle on the evaporator | `sim_cost`: 0.65 µs | Met |
 | Outputs off after closing, `kill -9`, and a cable pull | The bench, 2026-12-27, by two LEDs; the dome's speed was not metered | Met |
-| Timing on the real bus | Two 30-minute pairs did not meet D165; 0 overruns. Accepted by the user for now, with a pair by D216 owed | **Not met** |
+| Timing on the real bus | Two 30-minute pairs did not meet D165; 0 overruns. The pair by D216, 2026-12-28: 0 overruns, at most 168 µs, the 99.9 % level 19 µs above run A | Met |
 
 ## To settle
 
