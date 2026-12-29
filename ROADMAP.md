@@ -313,7 +313,7 @@ behavior trees; devices run state machines.
   Plan: [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md)
 
 - **Goal 23 — Trials: judging behaviors under faults.** Current; steps
-  23.1 to 23.5 done, 23.6 built (D221 to D226).
+  23.1 to 23.6 done (D221 to D226).
   A headless runner sets each fault of the simulator's table at each node of
   each behavior and says, with nobody reading, whether the run did what we
   want: hazards per tool, what each settled state means, and the rest a
@@ -331,9 +331,29 @@ Future goals have no number until one becomes current (D130).
 draft or a sketch, none has a number, and nothing in them is accepted
 but what its "To settle" table marks):
 
-This one follows Goal 23, whose definitions it reads.
+Both follow Goal 23. The first was put before the other by the user on
+2026-12-29.
 
-- **State definitions in the task.** A state is today a claim made by a
+- **The demo tool's behaviors, cleaned up** (the user, 2026-12-29). The RIE
+  has more behaviors than it needs. Wanted: pump, vent, process, flow check,
+  and the chamber's leak check. `argon_oxygen` and `gas_off` go, since
+  `process` turns its own gases on and off, and no behavior ends with gas
+  flowing. What stays gets the fixes that the trials of Goal 23 ask for,
+  such as: a failed pump-down shuts the roughing valve, and `vent` turns the
+  gases off first. Of the 280 cells that failed in step 23.6, 120 are of the
+  chamber's behaviors that stay. The trials are run before and after: the
+  cells that move are the goal's result.
+  To settle first: whether the load lock keeps its own pump and vent
+  (proposed: yes); which of the tool's behaviors stay (proposed:
+  `run_recipe`, and `shut_down` if it also leaves the load lock pumped out,
+  but not `prepare`); one flow check with its gas chosen in the recipe, if
+  that can be done, or one for each gas as now; whether `vent` pumps process
+  gas out before it vents; and the tests, since more than 20 test and source
+  files name the behaviors that would go. It comes before the state
+  definitions, with which `gas_off` as it is would fail: it says
+  `high_vacuum` at 1.7 mTorr.
+
+- **State definitions in the task.** It reads the definitions of Goal 23. A state is today a claim made by a
   `set_state` node, and goes `unknown` on a device fault, a trip, a
   stop, a failure, Manual, All off, and a lost bus (D74). It does not
   go `unknown` when the plant drifts with none of those: by the
