@@ -2389,7 +2389,7 @@ The LEDs go off and the meter goes to 0 V within about 0.1 s.
 | Run B, 2026-12-27 | 195 593 cycles, period 9824 / 10000 / 10195 µs, max latency 204 µs, 0 overruns. **Not met:** over 200 µs, though 23 µs above run A |
 | Run A again, 2026-12-27, after a reboot | 183 265 cycles, period 9858 / 9999 / 10143 µs, max latency 149 µs, 0 overruns |
 | Run B again, the same | 185 127 cycles, period 9838 / 10000 / 10188 µs, max latency 198 µs, 0 overruns. **Not met:** 49 µs above run A, where 35 is allowed |
-| A 30-minute pair by D216 | Not run. The user accepted the timing for now (2026-12-27) on the three 10-minute runs below; the pair is owed |
+| A 30-minute pair by D216 | Not run then: the user accepted the timing for now (2026-12-27) on the three 10-minute runs below. Run 2026-12-28 and met, under "The simulator window's goal on the target" |
 | Off after closing, `kill -9`, cable pulled, 2026-12-27 | LEDs 4 and 6 went off in all three, seen by the user. After the cable was back each device took a Reset, so each had faulted, and by the command log none was started before it. The dome's speed was not metered |
 
 A relay on the bench is seen one cycle later than on the simulator, 20 ms in
@@ -2438,6 +2438,67 @@ tool and 0.86 µs on the three kinds. It is 0.8 % of a cycle in all.
 In run B `ao.ch1` was at 0.4 and then 0.5 V: the Maintenance tab's field did not
 take 0.405. It sent each digit as it was typed, 0 V first. It now sends the whole
 value on Enter (D214).
+
+### The simulator window's goal on the target (Goal 22 step 22.9)
+
+Run 2026-12-28; every check met. Goal 22 adds nothing to the cyclic task on the real bus: its loop
+that can pause is used with the simulator only. This run shows that. The set-up,
+the wires, and the rail are those of "The evaporator's devices on the bench"
+above.
+
+**1. Timing** (D216), both runs on the same day, 30 minutes each, with the
+screen's lock and blanking off and every other program that uses the bus closed.
+Run A is the program from before Goal 21, the same one as there, so that this
+pair is also the one Goal 21 owes. Run B is `main` with Goal 22, `4ae16d0`, in
+`target/bench-22b/`.
+
+Run A. Start `recipe` on `flow_steps`, and again whenever it ends:
+
+```
+target/bench-a/vc-operator --backend igh --rt --rt-cpu 5 \
+    --tool tools/bench/small-tool --config target/bench-a/bus.toml
+```
+
+Run B. As Admin, set `ao.ch1.value` to 0.405 V on the Maintenance tab and press
+Enter, before anything else. Then on the Manual tab: `cryo` Start, `crucible` Go
+to pocket 2, `dome` Start at 30:
+
+```
+target/bench-22b/vc-operator --backend igh --rt --rt-cpu 5 \
+    --tool tools/bench/evaporator
+```
+
+Beside each, in another terminal, and close the window when it ends:
+
+```
+stress-ng --cpu 5 --io 1 --vm 1 --timeout 1800
+```
+
+Keep both lines that each run prints at its end. It passes with 0 overruns in
+both, both maximum latencies under 200 µs, and the 99.9 % level of run B at most
+35 µs above run A's. If it does not, the program from just before Goal 22,
+`39d592f`, is in `target/bench-22a/`: on run B's set-up it shows Goal 22 alone.
+
+**2. Nothing of the simulator.** In run B, look that the status bar has no button
+for the simulator window.
+
+**3. Outputs off,** with the three devices on as in run B, each from a new start:
+close the window; `pkill -9 -x vc-operator`; pull the EtherCAT cable. Outputs 4 and
+6 go off each time, and stay off when the cable is back.
+
+| Check | Result |
+|---|---|
+| Run A, 2026-12-28 | 190 261 cycles, period 9871 / 10000 / 10144 µs, max latency 149 µs, 0 overruns. Mean 18.0, 99.9 % within 110 µs, over 100/150/200: 554/0/0; work mean 63.1, max 470.2 µs. `stress-ng` beside it for its 30 minutes |
+| Run B, 2026-12-28 | 186 364 cycles, period 9858 / 10000 / 10139 µs, max latency 168 µs, 0 overruns. Mean 36.6, 99.9 % within 129 µs, over 100/150/200: 2550/21/0; work mean 99.6, max 478.9 µs. The three devices were started in the first 38 s and got no other command; `stress-ng` beside it for its 30 minutes |
+| The pair by D216 | **Met.** 0 overruns, both maxima under 200 µs, the 99.9 % level of B 19 µs above A's, where 35 is allowed |
+| No simulator button on the real bus, 2026-12-28 | None, seen by the user |
+| Off after closing, `kill -9`, cable pulled, 2026-12-28 | Outputs 4 and 6 went off in all three, seen by the user |
+
+Run B's work took 36 µs a cycle longer on average than run A's. Yesterday's
+10-minute pair, before Goal 22, differed by 15 µs in the same way, with 78.5 µs
+for run B. Why is not known in either case, nor whether Goal 22 has a part in it:
+`target/bench-22a/` on run B's set-up would show that. The longest cycle's work is
+as it was, 479 µs of 10,000.
 
 ### Where the wake-up latency comes from (2026-12-21)
 

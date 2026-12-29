@@ -298,12 +298,12 @@ behavior trees; devices run state machines.
   The e-beam supply, the deposition controller, the ion gauge, and the
   substrate heater are a later goal, so it evaporates nothing yet. Each kind
   has run on the bench, with wires that play its sensors, and none on a real
-  pump, crucible, or dome. Owed: a 30-minute timing pair (D216), and a look at
-  the SJ-26 for what its files only stand in for.
+  pump, crucible, or dome. Owed: a look at the SJ-26 for what its
+  files only stand in for.
   Plan: [docs/goals/goal-21-evaporator-devices.md](docs/goals/goal-21-evaporator-devices.md)
 
-- **Goal 22 — The simulator window.** Current; steps 22.1, 22.2,
-  and 22.4 to 22.8 done, and 22.3 built (D217 to D220).
+- **Goal 22 — The simulator window.** Current; steps 22.1 to 22.8 done
+  (D217 to D220). Its version, 0.22.0, waits for 0.21.0.
   A second window of both applications, only on the simulator, for a person
   who does not know the project. It draws the plant from the simulator's
   description, each part's true value beside what its sensor reads, and says
