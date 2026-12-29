@@ -510,7 +510,7 @@ mod tests {
         for wanted in ["RIE-H1  ", "high_vacuum:", "chamber.process[descum]"] {
             assert!(text.contains(wanted), "{wanted:?} is not in\n{text}");
         }
-        let none = authored(&repo, "evaporator").unwrap_err().to_string();
+        let none = authored(&repo, "test-two-systems").unwrap_err().to_string();
         assert!(none.contains("has no trials.toml"), "{none}");
     }
 
