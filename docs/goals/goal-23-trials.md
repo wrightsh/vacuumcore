@@ -1018,6 +1018,25 @@ the `--sim-fault` line and the time in its timeline.
   before this step.)
   *Check:* the user replays one Silent cell and one Detected with a hazard,
   and sees in the window what the timeline says.
+  *Built 2026-12-29; the user's check is still to do.* What was decided on the way:
+  - `vc-operator --tool <name or folder> --replay '<cell>'`, by an id as the document
+    has it, a case too. With no point it is the first worst one. The terminal has the
+    cell's timeline, and the bus time that its times are from.
+  - It reads the tool folder alone, as the documents do, so the cell is the one in
+    them. What the application saves goes to a folder that is taken away at the end,
+    process data too, so this station's own files are neither read nor written over.
+    The command log and the passwords are the station's. `--as-started` reads and
+    saves the station's files.
+  - A test holds six replays to their trials for up to 3,000 cycles after the pause,
+    snapshot for snapshot and true value for true value.
+  - Where the fault comes before the behavior, the start is still to come at the
+    pause. The cyclic loop gives it in its own cycle, so a replay needs no person to
+    start it and `vc-rt` has an entry for a task that has run already
+    (`spawn_opened`). The loop of a normal start is as it was.
+  - One difference is left on purpose: a run that is held is aborted by the trial in
+    the next cycle, and in a replay by the person.
+  - Refused by name: the real bus, the other `--sim` faults, `--no-loopback`, and
+    file flags without `--as-started`. `vc-bench` does not take the flag.
 - [ ] **23.10 At the bench.** The user chooses the faults (row 17), and they
   are made by hand, against their cells. `tools/bench/small-tool` has no
   trials file, so it gets one here if it is the set-up.

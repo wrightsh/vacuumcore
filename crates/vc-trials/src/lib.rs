@@ -19,6 +19,7 @@ mod list;
 mod number;
 mod on_plant;
 mod part;
+mod replay;
 mod results;
 mod run;
 mod timeline;
@@ -36,6 +37,7 @@ pub use judge::{Judge, Tried};
 pub use list::list;
 pub use on_plant::{OnPlant, PlantTest};
 pub use part::Part;
+pub use replay::Replay;
 pub use results::{BehaviorResult, CaseResult, Cell, Results, Timeline};
 pub use run::{End, Point, Reference, shared};
 

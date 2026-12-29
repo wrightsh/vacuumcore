@@ -4,18 +4,14 @@
 
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use vc_config::{
-    BUILT_IN_TOOLS, BehaviorSource, CheckedRecipe, TRIALS_FILE, TrialsDef, check_recipe,
-    parse_recipe, parse_trials, problems_text, resolve_behaviors,
-};
+use vc_config::{BUILT_IN_TOOLS, TRIALS_FILE, TrialsDef};
 use vc_host::{
-    CommonArgs, Homes, Location, Locations, Place, Start, ToolFile, choose_tool, load_tool,
+    CommonArgs, Homes, Locations, Start, TrialTool, choose_tool, load_tool, load_trials,
 };
 use vc_trials::{
-    Approved, Bench, Class, Judge, Names, Plan, Results, Standing, cell_text, digest, document,
+    Approved, Class, Judge, Names, Plan, Results, Standing, cell_text, digest, document,
     reference_text,
 };
 
@@ -546,7 +542,8 @@ fn changed(repo: &Repo, ran: &Ran<'_>, whole: &Plan, name: &str) -> Result<(Stri
         let timeline = ran.judge.timeline_at(set.0, set.1, set.2, &cell.name);
         let timeline = timeline.map_err(|e| anyhow!(e))?;
         let words = &ran.loaded.words;
-        out += &cell_text(&ran.judge, behavior, cell, (at.point, &timeline), words);
+        let point = &behavior.tried.reference.points[at.point].name;
+        out += &cell_text(&ran.judge, &behavior.name, cell, (point, &timeline), words);
     }
     let _ = writeln!(out, "\nAgainst what was approved on {}:", then.approved);
     for change in &changes {
@@ -646,25 +643,23 @@ fn authored(repo: &Repo, loaded: &Loaded) -> Result<(String, Vec<String>)> {
     Ok((heading(loaded) + "\n" + &text, problems))
 }
 
-/// A tool's files, made ready for its trials.
+/// A tool made ready for its trials, and how it was named.
 struct Loaded {
-    /// `rie`.
-    name: String,
-    title: String,
+    /// What was read of it: also by its fields.
+    read: TrialTool,
     /// The tool as it was named, for a command.
     arg: String,
     /// The same with the flags that give the same files.
     words: String,
-    /// Its folder; `None` for a built-in tool.
-    folder: Option<PathBuf>,
     as_started: bool,
-    /// What was read, and where it is.
-    files: Vec<(&'static str, String)>,
-    bench: Bench,
-    /// Checked.
-    recipes: Vec<(String, CheckedRecipe)>,
-    /// `None` when the tool has no `trials.toml`.
-    def: Option<TrialsDef>,
+}
+
+impl std::ops::Deref for Loaded {
+    type Target = TrialTool;
+
+    fn deref(&self) -> &TrialTool {
+        &self.read
+    }
 }
 
 /// The tool folder's files and nothing else (row 23): what a station has
@@ -680,73 +675,7 @@ fn load(name: &str, asked: &Asked<'_>, homes: &Homes) -> Result<Loaded> {
         ..Start::default()
     };
     let locations = Locations::resolve(&args, &start, homes)?;
-    let tool = load_tool(&locations)?;
-    let mut files = vec![
-        ("bus", read_from(&locations.bus)),
-        ("devices", read_from(&locations.devices)),
-    ];
-    // There is a tool: it was named.
-    let Some(folder) = chosen.as_ref().map(|c| &c.folder) else {
-        bail!("{USAGE}");
-    };
-    let texts = folder.json_files("behaviors")?;
-    let (behaviors, settings, recipes) = if asked.as_started {
-        let behaviors = vc_host::load_behaviors(&locations, &tool)?;
-        for owner in &behaviors.owners {
-            let saved = locations
-                .behaviors_dir()
-                .join(format!("{}.json", owner.name));
-            if saved.is_file() {
-                files.push(("behaviors", saved.display().to_string()));
-            } else if let Some((_, own)) = texts.iter().find(|(name, _)| *name == owner.name) {
-                files.push(("behaviors", own.name.clone()));
-            }
-        }
-        let settings = vc_host::settings(&locations, &behaviors)?;
-        if settings.path().is_file() {
-            files.push(("settings", settings.path().display().to_string()));
-        }
-        let entries = settings.entries(&behaviors);
-        let saved = saved_recipes(locations.recipes_dir())?;
-        (behaviors, entries, saved)
-    } else {
-        files.extend(texts.iter().map(|(_, f)| ("behaviors", f.name.clone())));
-        let sources: Vec<BehaviorSource<'_>> = texts
-            .iter()
-            .map(|(owner, file)| BehaviorSource {
-                owner,
-                file: &file.name,
-                text: &file.text,
-            })
-            .collect();
-        let behaviors = resolve_behaviors(&sources, &tool.devices, &tool.bus)?;
-        (behaviors, Vec::new(), Vec::new())
-    };
-    let saved = !recipes.is_empty();
-    let texts = match saved {
-        true => recipes,
-        // An application writes these into its empty recipe folder.
-        false => folder.json_files("recipes")?,
-    };
-    let mut recipes = Vec::new();
-    for (name, file) in texts {
-        let checked = parse_recipe(&file.text)
-            .map_err(|p| vec![p])
-            .and_then(|def| check_recipe(&def, &behaviors))
-            .map_err(|p| format!("{}: {}", file.name, problems_text(&p)));
-        match checked {
-            Ok(checked) => {
-                files.push(("recipes", file.name));
-                recipes.push((name, checked));
-            }
-            // As an application: marked, and no reason not to start.
-            Err(why) if saved => eprintln!("note: recipe left out: {why}"),
-            Err(why) => bail!(why),
-        }
-    }
-    let trials = folder.file(TRIALS_FILE)?;
-    files.extend(trials.iter().map(|f| ("trials", f.name.clone())));
-    let def = trials.map(|f| parse_trials(&f.name, &f.text)).transpose()?;
+    let read = load_trials(&locations, &load_tool(&locations)?, asked.as_started)?;
     let arg = quoted(name);
     let mut words = arg.clone();
     if asked.as_started {
@@ -756,40 +685,11 @@ fn load(name: &str, asked: &Asked<'_>, homes: &Homes) -> Result<Loaded> {
         words += &format!(" {}", quoted(word));
     }
     Ok(Loaded {
-        name: folder.def.name.clone(),
-        title: tool.name,
+        read,
         arg,
         words,
-        folder: (!folder.is_built_in()).then(|| folder.path("")),
         as_started: asked.as_started,
-        files,
-        bench: Bench::new(tool.bus, tool.devices, behaviors, settings),
-        recipes,
-        def,
     })
-}
-
-/// The recipe files of a station, by name; none where there is no folder.
-fn saved_recipes(dir: &Path) -> Result<Vec<(String, ToolFile)>> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::new();
-    for entry in entries {
-        let path = entry?.path();
-        let name = path.file_stem().and_then(|s| s.to_str());
-        let (Some(name), true) = (name, path.extension().is_some_and(|e| e == "json")) else {
-            continue;
-        };
-        let text = std::fs::read_to_string(&path);
-        let file = ToolFile {
-            name: path.display().to_string(),
-            text: text.with_context(|| format!("reading {}", path.display()))?,
-        };
-        out.push((name.to_owned(), file));
-    }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(out)
 }
 
 /// The tool, and the files that were read.
@@ -808,16 +708,10 @@ fn list(loaded: &Loaded) -> String {
     heading(loaded) + "\n" + &list
 }
 
-fn read_from(location: &Location) -> String {
-    match &location.place {
-        Place::Path(path) => path.display().to_string(),
-        Place::BuiltIn { name, .. } => name.clone(),
-        Place::Nothing => "none".to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use super::*;
 
     /// A tool as `cargo xtask trials --tool <tool>` reads it.
@@ -856,7 +750,7 @@ mod tests {
     fn a_tool_from_its_folder_runs_its_behaviors() {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/evaporator");
         for tool in ["evaporator", folder] {
-            let Loaded { files, bench, .. } = of(tool).unwrap();
+            let TrialTool { files, bench, .. } = of(tool).unwrap().read;
             let behaviors: Vec<_> = files.iter().filter(|(w, _)| *w == "behaviors").collect();
             assert_eq!(behaviors.len(), 1, "{files:?}");
             let case = vc_trials::Case {
@@ -1205,9 +1099,10 @@ mod tests {
             load("rie", &asked, &homes).unwrap()
         };
         // Nothing is saved: the same files, and no folder is made.
-        let sorted = |mut loaded: Loaded| {
-            loaded.files.sort();
-            loaded.files
+        let sorted = |loaded: Loaded| {
+            let mut files = loaded.read.files;
+            files.sort();
+            files
         };
         assert_eq!(sorted(with(true)), sorted(with(false)));
         assert!(!dir.join("config").exists());

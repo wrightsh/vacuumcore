@@ -2869,6 +2869,7 @@ dependencies = [
  "vc-io",
  "vc-rt",
  "vc-sim",
+ "vc-trials",
 ]
 
 [[package]]

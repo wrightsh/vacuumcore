@@ -65,6 +65,24 @@ pub(crate) struct SimEnd {
 /// Everything is allocated here.
 pub fn link(bus: &ResolvedBus, loopback: bool) -> (SimHandle, SimBackend) {
     let mut sim = SimBackend::new(bus, loopback);
+    // Nothing is known of the plant until the first cycle.
+    let handle = attach(&mut sim, bus, |_, _| ());
+    (handle, sim)
+}
+
+/// A handle for `sim`, a simulator of `bus` that may have run already: for a
+/// trial that a person goes on with (Goal 23, D226). One it had is cut off.
+/// The handle has the plant as it is now. Everything is allocated here.
+pub fn link_to(sim: &mut SimBackend, bus: &ResolvedBus) -> SimHandle {
+    attach(sim, bus, SimBackend::plant)
+}
+
+/// A handle whose first plant is what `fill` writes into an empty one.
+fn attach(
+    sim: &mut SimBackend,
+    bus: &ResolvedBus,
+    fill: impl FnOnce(&SimBackend, &mut PlantSnapshot),
+) -> SimHandle {
     let description = sim.describe(bus);
     let signals = bus.signals.iter().enumerate();
     let instruments = bus.instruments().count();
@@ -79,16 +97,17 @@ pub fn link(bus: &ResolvedBus, loopback: bool) -> (SimHandle, SimBackend) {
         })
         .collect();
     let (sender, commands) = rtrb::RingBuffer::new(COMMAND_CAPACITY);
-    let (plant, latest) = triple_buffer::triple_buffer(&description.snapshot());
+    let mut now = description.snapshot();
+    fill(sim, &mut now);
+    let (plant, latest) = triple_buffer::triple_buffer(&now);
     sim.attach(SimEnd { commands, plant });
-    let handle = SimHandle {
+    SimHandle {
         description,
         takes,
         instruments,
         commands: sender,
         plant: latest,
-    };
-    (handle, sim)
+    }
 }
 
 impl SimHandle {

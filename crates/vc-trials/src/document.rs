@@ -267,7 +267,8 @@ fn failing(out: &mut String, judge: &Judge<'_>, results: &Results, tool: &str) {
     for (b, cell) in cells {
         let point = cell.worst_point();
         if let Some(t) = &cell.timeline {
-            *out += &cell_text(judge, b, cell, (point, t), tool);
+            let at = &b.tried.reference.points[point].name;
+            *out += &cell_text(judge, &b.name, cell, (at, t), tool);
         }
     }
 }
@@ -275,13 +276,12 @@ fn failing(out: &mut String, judge: &Judge<'_>, results: &Results, tool: &str) {
 /// A cell with the timeline of one of its points, as the document has it.
 pub fn cell_text(
     judge: &Judge<'_>,
-    behavior: &BehaviorResult,
+    behavior: &str,
     cell: &Cell,
-    (point, t): (usize, &Timeline),
+    (at, t): (&str, &Timeline),
     tool: &str,
 ) -> String {
-    let points = &behavior.tried.reference.points;
-    let id = format!("{} / {} @ {}", behavior.name, cell.name, points[point].name);
+    let id = format!("{behavior} / {} @ {at}", cell.name);
     let mut out = format!("\n### `{id}`\n\n**{}**.", t.class.name());
     if !cell.points.is_empty() {
         let counts = Class::ALL.into_iter().filter_map(|class| {

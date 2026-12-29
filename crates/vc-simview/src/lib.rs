@@ -60,9 +60,10 @@ pub struct Reading {
 pub struct Did {
     /// `at_start`, `set`, `cleared`, `cleared_all`, `power_cycle`,
     /// `refused`: that many were sent and found no slot; `paused`, `resumed`,
-    /// or `stepped`: by that many cycles.
+    /// or `stepped`: by that many cycles; `replay`: that many had run.
     pub event: &'static str,
     /// As `--sim-fault` takes it: a signal, an instrument, `bus`, `plant`.
+    /// For `replay` the cell.
     pub target: Option<String>,
     pub device: Option<String>,
     pub fault: Option<&'static str>,
@@ -71,6 +72,8 @@ pub struct Did {
     pub count: Option<u64>,
     /// The first cycle it can act in; for `paused` the last one before it.
     pub cycle: Option<u64>,
+    /// What else has to be said of it.
+    pub note: Option<&'static str>,
 }
 
 /// What the tool reads from a signal, by its place on the bus.
@@ -230,6 +233,22 @@ impl SimView {
                 ..did
             });
         }
+        self.to_come = to_come;
+    }
+
+    /// The simulator starts in the middle of the trial `cell`: `cycles` have
+    /// run, with the trial's own commands, and `to_come` are its faults. Call
+    /// it once, in place of [`SimView::started_with`].
+    pub fn replays(&mut self, cell: String, cycles: u64, to_come: Vec<TimedFault>) {
+        self.done.push(Did {
+            event: "replay",
+            target: Some(cell),
+            count: Some(cycles),
+            cycle: Some(cycles),
+            // They are in no other line of the log.
+            note: Some("run by the trials' own code, its commands not through the gateway"),
+            ..Did::default()
+        });
         self.to_come = to_come;
     }
 

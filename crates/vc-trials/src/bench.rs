@@ -241,6 +241,16 @@ impl Rig {
         self.rows.extend(self.feed.rows());
     }
 
+    /// The number of the cycle that the next step runs.
+    pub fn next_cycle(&self) -> u64 {
+        self.task.next_cycle()
+    }
+
+    /// The task alone, and the snapshot of its last cycle.
+    pub(crate) fn into_task(self) -> (CyclicTask<SimBackend>, Snapshot) {
+        (self.task, self.snapshot)
+    }
+
     /// Set `fault`, from the next cycle on.
     pub fn fault(&mut self, fault: Fault) -> Result<(), FaultError> {
         self.task.backend_mut().set_fault(fault)
@@ -263,7 +273,11 @@ impl Rig {
     }
 
     /// The command that starts it, its recipe loaded.
-    fn start_command(&mut self, bench: &Bench, start: &Start) -> Result<Command, TrialError> {
+    pub(crate) fn start_command(
+        &mut self,
+        bench: &Bench,
+        start: &Start,
+    ) -> Result<Command, TrialError> {
         let recipe = match &start.recipe {
             None => None,
             Some(recipe) => {
