@@ -893,10 +893,47 @@ the `--sim-fault` line and the time in its timeline.
     `--as-started`.
   - On GitHub `main` has no branch protection, so no job is needed for a merge
     until the user sets it.
-- [ ] **23.7 The demo tool's trials.** Every failing cell read with the
+- [x] **23.7 The demo tool's trials.** Every failing cell read with the
   user. Each is a finding, listed here, with the goal or the roadmap entry
   that has it.
   *Check:* the user approves the demo tool.
+  *Result, 2026-12-29:* the user approved the demo tool, its 280 failing cells as known
+  findings. The user chose to read the 120 failing cells of the
+  chamber's behaviors that stay (pump, vent, process, flow checks, leak check).
+  The other 160 are of behaviors that the clean-up goes through (`ROADMAP.md`).
+  Each cell is under one cause, that of its worst point. The last column was
+  proposed, and agreed by the user the same day, with F changed.
+
+  | | What happens | Cells | Goes to |
+  |---|---|---|---|
+  | A | A failed `pump_down` or flow check leaves the roughing valve open: `pump_down` has no `on_abort`, and the flow checks' does not name the valve | 43 | Clean-up |
+  | B | `pump_down` fails while the gate opens, and leaves the gate open, in four of the six on a turbo that is not turning | 6 | Clean-up |
+  | C | A state is said that the chamber gauge does not agree with, then or soon after: nothing looks at it when the state is set, or later | 17 | State definitions |
+  | D | The wide-range gauge reads wrong and is believed. In the flow checks the gate opens to a turning turbo at 0.16 to 0.6 Torr, while the manometer reads right | 10 | Clean-up, for the gate |
+  | E | 5 sccm enters past the MFC and its valve, and the MFC reads 0 | 12 | A pressure asked for by C sees most of it; the rest is accepted |
+  | F | A valve with no position switches is stuck open and is taken for shut: `v_fore`, `v_o2`. In the flow checks the chamber is roughed with the foreline open (RIE-H3) | 6 | `v_fore` gets switches in the clean-up (4 cells). A gas box valve is too small for them (the user), so `v_o2` stays as it is: accepted (2 cells) |
+  | G | In `process` the match does not tune, or tunes to another point, and up to 37 W comes back where 15 does with no fault. Nothing asks for a limit under the generator's 100 W | 4 | Clean-up |
+  | H | In `process` a line delivers 80 % of what the MFC reads | 2 | Accepted: the flow checks are for it |
+  | I | The roughing pump stops in `process`, and the turbo stays open to a foreline above 1 Torr for 32 s (RIE-H1): nothing watches the foreline once the turbo runs | 1 | Clean-up |
+  | J | The roughing valve's shut switch is stuck on, so the foreline opens 0.4 s too soon (RIE-H3) | 2 | Accepted: one switch that lies |
+  | K | `vent` is refused while the arm is not home, and so the gate stays open. The tool did what it should, and the rest asks too much | 1 | The rest of `vent` |
+  | L | The gate leaks by, so the leak check reads less than half of the leak-up there is | 1 | Accepted, and to say in the check |
+  | M | Set in the last moment of a step or a run, or too small to matter: there was no time to notice it | 15 | Accepted |
+
+  A cell can have another cause at another point: 16 of the 49 in A and B are
+  Silent somewhere too, and would be left with that.
+
+  Three fixes were tried on a copy of the tool, on 13 cells, and nothing in the
+  repository was changed:
+  - An `on_abort` that shuts the gate and the roughing valve. No cell that was
+    tried is "not at rest" any more. What is left of them is C.
+  - The gate's interlock on the manometer too, below 0.1 Torr. RIE-H2 is gone from
+    the three gauge faults of the argon flow check, which fail at rest instead. One
+    to three points of each stay Silent, by C.
+  - The foreline valve shuts when its gauge is above a limit. At 1 Torr RIE-H1 still
+    holds for 0.02 s; at
+    0.5 Torr the cell passes. The turbo then turns against a shut valve, which the
+    simulator cannot show (`[[unseen]]`), so its pump's manual has to be asked.
 - [ ] **23.8 The evaporator.** Its `trials.toml`, definitions, and rests.
   *Check:* the step writes no Rust but the evaporator's line in
   `BUILT_IN_FILES` (row 30). The user approves it.

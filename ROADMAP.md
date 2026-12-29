@@ -313,7 +313,7 @@ behavior trees; devices run state machines.
   Plan: [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md)
 
 - **Goal 23 — Trials: judging behaviors under faults.** Current; steps
-  23.1 to 23.6 done (D221 to D226).
+  23.1 to 23.7 done (D221 to D226).
   A headless runner sets each fault of the simulator's table at each node of
   each behavior and says, with nobody reading, whether the run did what we
   want: hazards per tool, what each settled state means, and the rest a
@@ -343,7 +343,17 @@ Both follow Goal 23. The first was put before the other by the user on
   gases off first. Of the 280 cells that failed in step 23.6, 120 are of the
   chamber's behaviors that stay. The trials are run before and after: the
   cells that move are the goal's result.
-  To settle first: whether the load lock keeps its own pump and vent
+  From the user's reading of those 120 (step 23.7, causes A to M there), it
+  has: a failed run shuts the gate and the roughing valve (A, B); the gate's
+  interlock asks the manometer too (D); position switches on the foreline
+  valve (F); a check of the match or the reflected power in `process` (G); the
+  foreline valve or the turbo protected when the foreline rises (I); the rest
+  of `vent` when it is refused (K); and a note in the leak check on a gate
+  that leaks (L). Gas box valves are too small for switches (the user), so
+  `v_o2` keeps none.
+  To settle first: whether `v_ar` loses its two switches for the same reason;
+  what the foreline's protection does, since a turbo must not turn long
+  against a shut valve; whether the load lock keeps its own pump and vent
   (proposed: yes); which of the tool's behaviors stay (proposed:
   `run_recipe`, and `shut_down` if it also leaves the load lock pumped out,
   but not `prepare`); one flow check with its gas chosen in the recipe, if

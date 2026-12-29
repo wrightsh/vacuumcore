@@ -2,7 +2,7 @@
 
 # RIE (demo): trials
 
-What is authored and the classes: **not approved**.
+What is authored and the classes: approved 2026-12-29.
 
 Each behavior of the tool is run on the simulator with one thing broken at one moment, and
 the run is held against what the plant truly did.
