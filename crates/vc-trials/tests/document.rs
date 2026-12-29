@@ -7,7 +7,7 @@ mod common;
 
 use common::{demo, recipe};
 use vc_config::{CheckedRecipe, DEMO_RECIPES, TrialsDef, built_in_file, parse_trials};
-use vc_trials::{Approved, Bench, Class, Judge, Plan, Results, Standing, digest, document};
+use vc_trials::{Approved, Bench, Class, Judge, Names, Plan, Results, Standing, digest, document};
 
 fn def(text: &str) -> TrialsDef {
     parse_trials("trials.toml", text).unwrap()
@@ -38,7 +38,12 @@ fn few(bench: &Bench, def: &TrialsDef) -> Plan {
 }
 
 fn built(judge: &Judge<'_>, plan: &Plan, results: &Results) -> String {
-    document(judge, plan, results, ("rie", "RIE"), &Standing::Never)
+    let names = Names {
+        title: "RIE",
+        tool: "rie",
+        files: "tools/rie",
+    };
+    document(judge, plan, results, names, &Standing::Never)
 }
 
 #[test]
@@ -93,7 +98,7 @@ fn an_approval_is_read_back_and_what_moved_is_named() {
     let mut results = Results::of(&judge, &plan, 4, |_, _| ()).unwrap();
     let digest = digest(&bench, &def);
     let approved = Approved::of(&digest, &results, "2026-01-02");
-    let text = approved.text("rie");
+    let text = approved.text("rie", "rie");
     let read = Approved::parse("rie.approved", &text).unwrap();
     assert_eq!(read, approved);
     let on = "2026-01-02".to_owned();
@@ -224,4 +229,47 @@ fn a_case_sets_each_fault_at_its_own_point() {
         why.contains("case `two`: `chamber.pump_down` has no point"),
         "{why}"
     );
+}
+
+/// A behavior alone brings the tool's behaviors that run it, and names those
+/// that only start from it.
+#[test]
+fn a_part_is_a_behavior_and_what_runs_it() {
+    let (bench, def) = (demo(), def(own()));
+    let plan = whole(&bench, &def);
+    let names = |name: &str| {
+        let part = plan.part(&bench, name).unwrap();
+        let run = part.plan.behaviors.iter().map(|b| b.name.clone());
+        (run.collect::<Vec<_>>(), part)
+    };
+    let (run, part) = names("chamber.pump_down");
+    assert_eq!(
+        run,
+        [
+            "tool.prepare",
+            "tool.run_recipe[descum]",
+            "chamber.pump_down"
+        ]
+    );
+    assert!(part.from_it.contains(&"chamber.vent".to_owned()));
+    assert!(
+        part.plan
+            .cases
+            .iter()
+            .any(|c| c.name == "dead_gauge_and_leak")
+    );
+    assert_eq!(part.plan.faults, plan.faults);
+    for name in ["chamber.process", "chamber.process[descum]"] {
+        let (run, part) = names(name);
+        assert_eq!(run, ["tool.run_recipe[descum]", "chamber.process[descum]"]);
+        assert!(part.plan.cases.is_empty());
+    }
+    assert_eq!(names("tool.shut_down").0, ["tool.shut_down"]);
+    for (name, wanted) in [
+        ("chamber.went", "there is no behavior `chamber.went`"),
+        ("chamber.process[other]", "is not tried"),
+    ] {
+        let why = plan.part(&bench, name).unwrap_err();
+        assert!(why.contains(wanted), "{why}");
+    }
 }

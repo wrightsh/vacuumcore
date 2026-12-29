@@ -53,6 +53,38 @@ struct BehaviorThen {
     cells: BTreeMap<String, String>,
 }
 
+/// One thing that is not as it was approved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    /// In words, from what to what.
+    pub text: String,
+    /// A cell that was run, where it is one.
+    pub cell: Option<ChangedCell>,
+    /// The behavior's place in [`Results`], where it is its run with no fault.
+    pub reference: Option<usize>,
+    /// Only that a behavior's points are others: no class has moved by it.
+    pub points_only: bool,
+}
+
+/// A cell's place in [`Results`], and the point to look at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChangedCell {
+    pub behavior: usize,
+    pub cell: usize,
+    pub point: usize,
+}
+
+impl Change {
+    fn new(text: String) -> Self {
+        Self {
+            text,
+            cell: None,
+            reference: None,
+            points_only: false,
+        }
+    }
+}
+
 /// How a tool stands against its approval.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Standing {
@@ -102,11 +134,12 @@ impl Approved {
         }
     }
 
-    /// The file, for the tool called `tool`.
-    pub fn text(&self, tool: &str) -> String {
+    /// The file, for the tool called `tool`, approved with `--approve
+    /// {approve}`.
+    pub fn text(&self, tool: &str, approve: &str) -> String {
         let mut out = format!(
             "# What the user approved of the trials of `{tool}`. Written by `cargo xtask trials\n\
-             # --approve {tool}`, which only the user runs, and by nothing else (D171, D225).\n\
+             # --approve {approve}`, which only the user runs, and by nothing else (D171, D225).\n\
              # A cell has its class, then a letter for each point:\n"
         );
         for class in Class::ALL {
@@ -147,46 +180,84 @@ impl Approved {
         }
     }
 
+    /// This approval for the behaviors and the cases that `behavior` and
+    /// `case` take by their names, for results of those alone.
+    pub fn only(&self, behavior: impl Fn(&str) -> bool, case: impl Fn(&str) -> bool) -> Self {
+        let mut part = self.clone();
+        part.behavior.retain(|b| behavior(&b.name));
+        part.cases.retain(|name, _| case(name));
+        part
+    }
+
+    /// [`Self::compared`], in words.
+    pub fn changes(&self, results: &Results) -> Vec<String> {
+        let all = self.compared(results).into_iter();
+        all.map(|change| change.text).collect()
+    }
+
     /// Every class that is not as approved, each from what to what. Of a
     /// behavior whose points are others, that is said, and its cells are
-    /// compared by their class alone.
-    pub fn changes(&self, results: &Results) -> Vec<String> {
+    /// compared by their class alone. The runs with no fault come first: every
+    /// trial is held against one.
+    pub fn compared(&self, results: &Results) -> Vec<Change> {
         let mut out = Vec::new();
-        for b in &results.behaviors {
+        for (place, b) in results.behaviors.iter().enumerate() {
             let name = &b.name;
             let Some(then) = self.behavior.iter().find(|t| t.name == *name) else {
-                out.push(format!("{name}: not there when this was approved"));
+                out.push(Change::new(format!(
+                    "{name}: not there when this was approved"
+                )));
                 continue;
             };
             let now = b.tried.seen.class();
             if then.reference != now.letter() {
                 let was = named(then.reference);
                 let now = now.name();
-                out.push(format!("{name}, with no fault: {was}, now {now}"));
+                out.push(Change {
+                    reference: Some(place),
+                    ..Change::new(format!("{name}, with no fault: {was}, now {now}"))
+                });
             }
             let points = point_names(b);
             let same_points = points == then.points;
             if !same_points {
-                out.push(format!(
+                let text = format!(
                     "{name}: its points changed, {} then and {} now; its cells are compared by \
                      class alone",
                     then.points.len(),
                     points.len()
-                ));
+                );
+                out.push(Change {
+                    points_only: true,
+                    ..Change::new(text)
+                });
             }
-            for cell in &b.cells {
+            for (n, cell) in b.cells.iter().enumerate() {
+                let changed = |text: String, point: usize| Change {
+                    cell: Some(ChangedCell {
+                        behavior: place,
+                        cell: n,
+                        point,
+                    }),
+                    ..Change::new(text)
+                };
                 let id = format!("{name} / {}", cell.name);
                 let Some(was) = then.cells.get(&cell.name) else {
                     let class = cell.class().name();
-                    out.push(format!("{id}: a new cell, {class}"));
+                    let text = format!("{id}: a new cell, {class}");
+                    out.push(changed(text, cell.worst_point()));
                     continue;
                 };
                 let (class_was, points_was) = was.split_once(' ').unwrap_or((was, ""));
                 let class_was = class_was.chars().next().unwrap_or(' ');
                 let mut at: Vec<(String, Vec<&str>)> = Vec::new();
+                let mut first = None;
                 if same_points {
                     let both = points.iter().zip(points_was.chars().zip(&cell.points));
-                    for (point, (was, now)) in both.filter(|(_, (w, n))| *w != n.letter()) {
+                    let both = both.enumerate();
+                    for (n, (point, (was, now))) in both.filter(|(_, (_, (w, n)))| *w != n.letter())
+                    {
+                        first.get_or_insert(n);
                         let moved = format!("{}, now {}", named(was), now.name());
                         match at.iter_mut().find(|(m, _)| *m == moved) {
                             Some((_, all)) => all.push(point),
@@ -205,26 +276,35 @@ impl Approved {
                 let at = at
                     .iter()
                     .map(|(m, all)| format!("; {m} at {}", all.join(", ")));
-                out.push(format!("{id}: {what}{}", at.collect::<String>()));
+                let text = format!("{id}: {what}{}", at.collect::<String>());
+                out.push(changed(text, first.unwrap_or(cell.worst_point())));
             }
             let gone = then.cells.keys();
             let gone = gone.filter(|c| !b.cells.iter().any(|cell| cell.name == **c));
-            out.extend(gone.map(|c| format!("{name} / {c}: no longer tried")));
+            out.extend(gone.map(|c| Change::new(format!("{name} / {c}: no longer tried"))));
         }
         let gone = self.behavior.iter();
         let gone = gone.filter(|t| !results.behaviors.iter().any(|b| b.name == t.name));
-        out.extend(gone.map(|t| format!("{}: no longer tried", t.name)));
+        out.extend(gone.map(|t| Change::new(format!("{}: no longer tried", t.name))));
         for case in &results.cases {
             let now = case.class.name();
             match self.cases.get(&case.name) {
                 Some(was) if *was == case.class.letter() => {}
-                Some(was) => out.push(format!("case {}: {}, now {now}", case.name, named(*was))),
-                None => out.push(format!("case {}: a new case, {now}", case.name)),
+                Some(was) => out.push(Change::new(format!(
+                    "case {}: {}, now {now}",
+                    case.name,
+                    named(*was)
+                ))),
+                None => out.push(Change::new(format!(
+                    "case {}: a new case, {now}",
+                    case.name
+                ))),
             }
         }
         let gone = self.cases.keys();
         let gone = gone.filter(|c| !results.cases.iter().any(|case| case.name == **c));
-        out.extend(gone.map(|c| format!("case {c}: no longer there")));
+        out.extend(gone.map(|c| Change::new(format!("case {c}: no longer there"))));
+        out.sort_by_key(|change| change.reference.is_none());
         out
     }
 }

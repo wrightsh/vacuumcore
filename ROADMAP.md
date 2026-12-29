@@ -313,7 +313,7 @@ behavior trees; devices run state machines.
   Plan: [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md)
 
 - **Goal 23 — Trials: judging behaviors under faults.** Current; steps
-  23.1 to 23.8 done (D221 to D226).
+  23.1 to 23.8a done (D221 to D226).
   A headless runner sets each fault of the simulator's table at each node of
   each behavior and says, with nobody reading, whether the run did what we
   want: hazards per tool, what each settled state means, and the rest a
@@ -362,6 +362,13 @@ Both follow Goal 23. The first was put before the other by the user on
   files name the behaviors that would go. It comes before the state
   definitions, with which `gas_off` as it is would fail: it says
   `high_vacuum` at 1.7 mTorr.
+  When it is done, look again at which moments the trials set a fault at (the
+  user, 2026-12-29). Today it is every point of a behavior; the other way is
+  only a fault that is there when the behavior starts. By the results approved
+  that day, that is 1,958 trials in place of 46,518, and finds 196 of the 322
+  failing cells and 8 of the 17 whose class is a hazard. With the point just
+  after the end as well it is 3,916 trials, 240 cells, and 9. Count again on
+  the cleaned behaviors before choosing.
 
 - **State definitions in the task.** It reads the definitions of Goal 23. A state is today a claim made by a
   `set_state` node, and goes `unknown` on a device fault, a trip, a

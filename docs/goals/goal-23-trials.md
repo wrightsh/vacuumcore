@@ -527,10 +527,13 @@ is not in the bytes.
 
 ```
 cargo xtask trials [--check] [--tool <name>]
-                   # step 23.8a: a folder, --out, --behavior, --as-started
-cargo xtask trials --tool <name> --list
-cargo xtask trials --tool <name> --cell <id>
-cargo xtask trials --approve <tool or folder> [--out <folder>]
+cargo xtask trials [--check] --tool <name or folder> --out <folder>
+cargo xtask trials --tool <name or folder> --check --behavior <system>.<behavior>
+cargo xtask trials --tool <name or folder> --list | --authored
+cargo xtask trials --tool <name or folder> --cell <id>
+cargo xtask trials --approve <name>
+cargo xtask trials --approve <name or folder> --out <folder>
+                   # --as-started with --check, --cell, --list, --authored
 ```
 
 - A cell's id is what a person would say:
@@ -612,7 +615,8 @@ and beside them.
 1. Edit the behavior, on the Behaviors tab of the simulator or in its
    file.
 2. `cargo xtask trials --tool <name or folder> --check --behavior
-   chamber.vent`, with `--as-started` if it was saved from the tab.
+   chamber.vent`, with `--as-started` if it was saved from the tab, and
+   with `--out` for a tool outside the repository.
 3. Read what it lists. No cell whose class moved: the edit is as it was
    to every fault at every point. Otherwise each such cell has its old and
    new class and its timeline, and its id replays it.
@@ -684,8 +688,10 @@ the `--sim-fault` line and the time in its timeline.
   definition nor a `none`: each refused by name.
 - **A new kind** without its line in the table does not compile.
 - **A changed behavior:** a node added to `vent` that changes nothing
-  gives "points changed" and no cell; the close of the roughing valve
-  taken out of it gives the cells that moved, and only those. With
+  gives "points changed" and no cell; the vent valve no longer shut by its
+  `on_abort` gives the cells that moved, and only those. (The close of the
+  roughing valve, named here first, is no such edit: `pump_down` has shut that
+  valve already, and no cell moves.) With
   `--as-started` a behavior file in station data is the one tried, and
   without it the tool folder's is. A folder outside the repository is
   checked and approved in its `--out` folder.
@@ -966,12 +972,48 @@ the `--sim-fault` line and the time in its timeline.
   | C | A valve with no position switches is stuck, or has no air, and is taken for where it was sent (EVAP-H1 to H3, H6 to H8, H10) | 8 | To settle: which valves of the SJ-26 can have switches |
   | D | The high-vacuum valve leaks by while the pump cools or warms, and nothing looks at the cryo gauge then | 2 | Accepted |
   | E | The bus is lost in `park_dome`, and the contactor's state is by reading only, so it cannot be shown to be off | 1 | Accepted: the judge cannot know, and the output is off |
-- [ ] **23.8a A changed behavior, and a tool elsewhere.** `--behavior`,
+- [x] **23.8a A changed behavior, and a tool elsewhere.** `--behavior`,
   `--as-started`, the comparison by cell where the points changed, and
   `--check` and `--approve` in an `--out` folder.
   *Check:* the user copies `tools/rie` to a folder outside the repository,
   approves it there, changes `vent` on the Behaviors tab, and reads what
   the check lists; the time it took is written here.
+  *Result, 2026-12-29:* the user copied `tools/rie` as `rie-copy`, approved it there
+  (about 5 minutes, as its document before), and changed `vent` on the Behaviors tab.
+  - The first save waited for 600 Torr and had lost its last node, so `vent` ended on
+    `venting`, which has no definition. The check refused it.
+  - With the node back, 2,744 trials took 10 s, and 9 changes were listed. The first
+    of them by weight: `vent` with nothing broken went from Masked to Silent, since it
+    says `vented` at 600 Torr and that is defined as above 700.
+  - Two cells went from Silent to Masked, the chamber gauge reading high, and are no
+    better: what the run with no fault shows too is left out of a cell.
+  - Two messages were made clearer after it. The refusal names the behavior that ends
+    on the state. A run with no fault whose class moved comes first, with its timeline,
+    and says that it can make cells look better than they are.
+
+  The comparison by cell was there since step 23.6. What was found or decided on the
+  way:
+  - `vent` alone, with `tool.shut_down` that runs it, is 2,744 trials and 11 s on
+    the target. With the vent valve left open by its `on_abort`, on a copy, 24 cells
+    are listed, each with its timeline.
+  - `--behavior` ends well where only the points are others: no class has moved.
+    The whole check still asks for the new points to be approved.
+  - It names the behaviors that are not run, though they start from where the edited
+    one leaves the tool. An edit to `pump_down` can move cells of `vent`, and only the
+    whole check sees those.
+  - `--as-started` is for `--check`, `--cell`, `--list`, and `--authored`. It compares
+    classes and no document, and it is refused with `--approve` and with building a
+    document: what is approved is a tool folder. A behavior saved from the tab is
+    copied into the tool folder first.
+  - The document of a folder names it `<folder>`, so its bytes do not depend on where
+    it is. `--out` is refused inside the tool folder (D158).
+  - A copy of `tools/rie` is still called `rie`, so it shares the station data of the
+    built-in tool. Give the copy another `name` in its `tool.toml` before editing it on
+    the Behaviors tab.
+  - Behaviors that a station saved before step 23.4 have no `definitions` and no
+    `rest`, so `--as-started` refuses them and names each one missing. The target's own
+    saved files for `rie` are such. The keys are copied from the tool folder's files, or
+    the behavior is saved again from these.
 - [ ] **23.9 Replay.** `--replay`, the log's line. (The goal can be cut
   before this step.)
   *Check:* the user replays one Silent cell and one Detected with a hazard,
