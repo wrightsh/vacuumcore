@@ -510,7 +510,7 @@ mod tests {
         for wanted in ["RIE-H1  ", "high_vacuum:", "chamber.process[descum]"] {
             assert!(text.contains(wanted), "{wanted:?} is not in\n{text}");
         }
-        let none = authored(&repo, "evaporator").unwrap_err().to_string();
+        let none = authored(&repo, "test-two-systems").unwrap_err().to_string();
         assert!(none.contains("has no trials.toml"), "{none}");
     }
 
@@ -559,6 +559,7 @@ mod tests {
 
     /// A folder with what [`Repo::open`] reads, so that no test approves or
     /// builds the repository's.
+    #[cfg(target_os = "linux")]
     fn elsewhere(name: &str) -> Repo {
         let name = format!("vc-trials-{}-{name}", std::process::id());
         let to = std::env::temp_dir().join(name);
@@ -638,6 +639,7 @@ mod tests {
     }
 
     /// The class of the first point of `cell` in an approved file.
+    #[cfg(target_os = "linux")]
     fn was_letter(approved: &str, cell: &str) -> Class {
         let mut lines = approved.lines();
         let line = lines

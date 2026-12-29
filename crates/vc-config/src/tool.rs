@@ -198,7 +198,7 @@ pub fn built_in_file(path: &str) -> Option<&'static str> {
 
 /// Every file of every built-in tool, as `(path under the tools
 /// directory, text)`.
-pub const BUILT_IN_FILES: [(&str, &str); 25] = [
+pub const BUILT_IN_FILES: [(&str, &str); 26] = [
     (
         "rie/tool.toml",
         include_str!("../../../tools/rie/tool.toml"),
@@ -231,6 +231,10 @@ pub const BUILT_IN_FILES: [(&str, &str); 25] = [
     (
         "evaporator/run.json",
         include_str!("../../../tools/evaporator/run.json"),
+    ),
+    (
+        "evaporator/trials.toml",
+        include_str!("../../../tools/evaporator/trials.toml"),
     ),
     (
         "evaporator/behaviors/chamber.json",

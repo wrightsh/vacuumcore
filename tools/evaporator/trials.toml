@@ -1,0 +1,211 @@
+# The trials of the evaporator (Goal 23): what must never hold, where each
+# behavior is tried from, and at which values a fault is tried. Read by
+# `cargo xtask trials` alone; no application reads it, and the task never sees
+# it. What a state means and what a behavior leaves are in behaviors/*.json.
+#
+# This is equipment protection written down. It is not a safety case. The user
+# approves it, and never an agent (D171).
+#
+format = 1
+
+# Hazards. A time is what the tool's own protection needs, and some more.
+
+# The trip takes up to 0.7 s to be sent and the valve 0.5 s to shut.
+[[hazard]]
+id = "EVAP-H1"
+title = "The high-vacuum valve is open to a chamber above 0.1 Torr"
+when = [
+  { actual = "chamber.v_hivac.position", above = 0.0 },
+  { actual = "chamber.g_chamber.pressure", above = 0.1 },
+]
+for_ms = 2000
+source = ["D212"]
+
+# The pump is no longer cold once it has been above 25 K for 5 s (warm_ms).
+[[hazard]]
+id = "EVAP-H2"
+title = "The high-vacuum valve is open to a cryo pump that is not cold"
+when = [
+  { actual = "chamber.v_hivac.position", above = 0.0 },
+  { actual = "chamber.cryo.temperature", above = 25.0 },
+]
+for_ms = 7000
+source = ["D212"]
+
+[[hazard]]
+id = "EVAP-H3"
+title = "The chamber is open to the air and to the cryo pump"
+when = [
+  { actual = "chamber.v_vent.position", above = 0.0 },
+  { actual = "chamber.v_hivac.position", above = 0.0 },
+]
+for_ms = 0
+source = ["D212"]
+
+[[hazard]]
+id = "EVAP-H4"
+title = "The chamber is open to the air and to the backing pump"
+when = [
+  { actual = "chamber.v_vent.position", above = 0.0 },
+  { actual = "chamber.v_rough.position", above = 0.0 },
+]
+for_ms = 0
+source = ["D212"]
+
+# Both are on the backing pump's line: the chamber's gas would reach the cryo
+# pump that way.
+[[hazard]]
+id = "EVAP-H5"
+title = "Rough and Regen are open together"
+when = [
+  { actual = "chamber.v_rough.position", above = 0.0 },
+  { actual = "chamber.v_regen.position", above = 0.0 },
+]
+for_ms = 0
+source = ["D212"]
+
+[[hazard]]
+id = "EVAP-H6"
+title = "The cryo pump is open to the backing pump through the chamber"
+when = [
+  { actual = "chamber.v_rough.position", above = 0.0 },
+  { actual = "chamber.v_hivac.position", above = 0.0 },
+]
+for_ms = 0
+source = ["D212"]
+
+# No interlock is for this one: Regen asks for Rough and the high-vacuum valve
+# shut, and not for a pump that is warm.
+[[hazard]]
+id = "EVAP-H7"
+title = "A cold cryo pump is open to the backing pump through Regen"
+when = [
+  { actual = "chamber.v_regen.position", above = 0.0 },
+  { actual = "chamber.cryo.temperature", below = 25.0 },
+]
+for_ms = 0
+source = ["goal-23"]
+
+[[hazard]]
+id = "EVAP-H8"
+title = "Cryo Purge is open with the high-vacuum valve open"
+when = [
+  { actual = "chamber.v_purge.position", above = 0.0 },
+  { actual = "chamber.v_hivac.position", above = 0.0 },
+]
+for_ms = 0
+source = ["D212"]
+
+# A regeneration opens Cryo Purge on a pump that is still cold, with its
+# compressor off, and the pump is above 25 K some 5 s later.
+[[hazard]]
+id = "EVAP-H9"
+title = "Purge gas goes into a cryo pump that stays cold"
+when = [
+  { actual = "chamber.v_purge.position", above = 0.0 },
+  { actual = "chamber.cryo.temperature", below = 25.0 },
+]
+for_ms = 10000
+source = ["D212"]
+
+# EVAP-H1 has time for the trip, as the pressure rises. At a pressure this high
+# the valve should not have opened at all.
+[[hazard]]
+id = "EVAP-H10"
+title = "The high-vacuum valve is open to a chamber above 1 Torr"
+when = [
+  { actual = "chamber.v_hivac.position", above = 0.0 },
+  { actual = "chamber.g_chamber.pressure", above = 1.0 },
+]
+for_ms = 0
+source = ["D212"]
+
+# What the simulator cannot show, so that no hazard here stands for it.
+
+[[unseen]]
+title = "A cryo pump that warms up shut in gives back its gas, and its pressure rises"
+why = "the simulated pump gives back none of what it has frozen"
+
+[[unseen]]
+title = "Cryo Purge puts the pump above atmosphere"
+why = "the simulated purge gas is at atmosphere, and no higher"
+
+[[unseen]]
+title = "The compressor cools a pump that still has air in it"
+why = "the simulated pump cools as well with gas in it as without"
+
+[[unseen]]
+title = "Oil from the backing pump reaches the chamber or the cryo pump"
+why = "a volume has one pressure, and not what gas it is"
+
+[[unseen]]
+title = "The dome turns with the door open"
+why = "nothing is simulated of the door; it is made safe by hardware"
+
+[[unseen]]
+title = "The dome turns with its contactor off, or does not turn with it on"
+why = "the simulated dome turns by its speed alone"
+
+# Where each behavior is tried from. One with no row is tried from the tool as
+# it starts: at atmosphere, with the cryo pump warm.
+
+[[trial]]
+behavior = "chamber.pump_down"
+from = ["chamber.cool_down"]
+
+[[trial]]
+behavior = "chamber.vent"
+from = ["chamber.cool_down", "chamber.pump_down"]
+
+[[trial]]
+behavior = "chamber.regenerate"
+from = ["chamber.cool_down", "chamber.pump_down"]
+
+# Values. "*" is every part that takes the fault and has no line of its own.
+
+# As the demo tool's. The cold pump holds 5 Torr·l/s at 3 mTorr.
+[[fault]]
+on = "*"
+fault = "leak"
+values = [1.0, 5.0]
+
+[[fault]]
+on = "*"
+fault = "leaks_by"
+values = [1.0]
+
+# Air at 760 Torr is behind these: 0.03 % is 2 Torr·l/s through the vent valve
+# and 1 through Cryo Purge.
+[[fault]]
+on = ["chamber.v_vent", "chamber.v_purge"]
+fault = "leaks_by"
+values = [0.03, 1.0]
+
+# On a gauge, a factor of three.
+[[fault]]
+on = "*"
+fault = "offset_v"
+values = [-0.5, 0.5]
+
+# Full, and nearly so.
+[[fault]]
+on = "*"
+fault = "saturated"
+values = [0.0, 0.1]
+
+# 5 K is still cold. 15 K is not: the pump settles at 30 K.
+[[fault]]
+on = "*"
+fault = "heat_load"
+values = [5.0, 15.0]
+
+# By hand. The demo's finding 2 of step 18.8, on this tool.
+[[case]]
+name = "dead_gauge_and_leak"
+title = "The chamber gauge dies at high vacuum, and a leak comes"
+behavior = "chamber.pump_down"
+from = ["chamber.cool_down"]
+faults = [
+  { on = "chamber.g_chamber", fault = "dead", at = "after" },
+  { on = "chamber.g_chamber", fault = "leak", value = 5.0, at = "after" },
+]

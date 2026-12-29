@@ -934,9 +934,38 @@ the `--sim-fault` line and the time in its timeline.
     holds for 0.02 s; at
     0.5 Torr the cell passes. The turbo then turns against a shut valve, which the
     simulator cannot show (`[[unseen]]`), so its pump's manual has to be asked.
-- [ ] **23.8 The evaporator.** Its `trials.toml`, definitions, and rests.
+- [x] **23.8 The evaporator.** Its `trials.toml`, definitions, and rests.
   *Check:* the step writes no Rust but the evaporator's line in
   `BUILT_IN_FILES` (row 30). The user approves it.
+  *Result, 2026-12-29:* the user approved the evaporator, its 42 failing cells as
+  known findings.
+  - No Rust but the line in `BUILT_IN_FILES`, and one test in `xtask` that used the
+    evaporator as its tool with no `trials.toml`: it uses `test-two-systems` now.
+  - 565 cells in 8,249 trials, 5.3 minutes on the 5 threads of the target. 42 cells
+    fail: 2 Detected with a hazard, 1 Detected and not at rest, 39 Silent, no Hang.
+    74 are Detected at rest and 449 Masked.
+  - With the demo's 5.1 that is some 10.5 minutes on the target. GitHub took 5.3
+    and 6.7 minutes for the demo alone, so both may take 11 to 14 there, under the
+    limit of 15 and not by much. Not yet measured.
+  - A finding with nothing broken: `cool_down` and `regenerate` say `pump_cold` in
+    the cycle the pump reads cold, before it has pumped out its own inside.
+  - EVAP-H7 (Regen open on a cold pump) has no interlock: Regen asks for Rough and
+    the high-vacuum valve shut, and not for a warm pump. The user kept the hazard
+    (2026-12-29). An interlock for it would be a change of its own.
+  - Two lines were changed after the first run. `vented` was above 700 Torr, which is
+    what `vent` waits for, so the gauge's rounding made it false with nothing broken; it
+    is 695. EVAP-H10 was added: with the chamber gauge dead, the high-vacuum valve
+    opens at 667 Torr, and EVAP-H1 has 2 s for the trip and did not see it.
+
+  Each cell under one cause, that of its worst point. The last column is proposed.
+
+  | | What happens | Cells | Goes to |
+  |---|---|---|---|
+  | A | A state is said that the gauge does not agree with, then or soon after: nothing looks at it when the state is set, or later | 26 | State definitions |
+  | B | A gauge reads wrong and is believed. With the chamber gauge at 0 V, `pump_down` opens the cold pump to 667 Torr (EVAP-H10) and says `high_vacuum`; with the cryo gauge at 0 V, the pump is cooled at 400 Torr | 5 | To settle: a gauge at 0 V reads its lowest pressure and is valid |
+  | C | A valve with no position switches is stuck, or has no air, and is taken for where it was sent (EVAP-H1 to H3, H6 to H8, H10) | 8 | To settle: which valves of the SJ-26 can have switches |
+  | D | The high-vacuum valve leaks by while the pump cools or warms, and nothing looks at the cryo gauge then | 2 | Accepted |
+  | E | The bus is lost in `park_dome`, and the contactor's state is by reading only, so it cannot be shown to be off | 1 | Accepted: the judge cannot know, and the output is off |
 - [ ] **23.8a A changed behavior, and a tool elsewhere.** `--behavior`,
   `--as-started`, the comparison by cell where the points changed, and
   `--check` and `--approve` in an `--out` folder.
