@@ -134,19 +134,19 @@ fn kind_of(word: &str) -> Result<DeviceKind> {
 }
 
 /// The repository, wherever the command is run.
-fn root() -> PathBuf {
+pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
 /// The repository's files, and those every kind's sources are looked up in.
-struct Repo {
-    root: PathBuf,
+pub struct Repo {
+    pub root: PathBuf,
     decisions: String,
     goals: Vec<Goal>,
 }
 
 impl Repo {
-    fn open(root: PathBuf) -> Result<Self> {
+    pub fn open(root: PathBuf) -> Result<Self> {
         let mut goals = Vec::new();
         for entry in fs::read_dir(root.join("docs/goals")).context("reading docs/goals")? {
             let path = entry?.path();
@@ -167,11 +167,11 @@ impl Repo {
         Ok(repo)
     }
 
-    fn read(&self, path: &str) -> Result<String> {
+    pub fn read(&self, path: &str) -> Result<String> {
         fs::read_to_string(self.root.join(path)).with_context(|| format!("reading {path}"))
     }
 
-    fn write(&self, path: &str, text: &str) -> Result<()> {
+    pub fn write(&self, path: &str, text: &str) -> Result<()> {
         fs::write(self.root.join(path), text).with_context(|| format!("writing {path}"))
     }
 
@@ -188,6 +188,13 @@ impl Repo {
             scenarios: &names,
             file: &|file| fs::read_to_string(self.root.join(file)).ok(),
         })
+    }
+
+    /// What is wrong with `source`, by the rules of a device document's: for
+    /// whatever else names one (Goal 23).
+    pub fn source_problem(&self, source: &str) -> Option<String> {
+        let problem = |refs: &References<'_>| vc_devdoc::source_problem(source, refs);
+        self.with_references(&[], problem)
     }
 
     fn authored(&self, kind: DeviceKind) -> Result<(String, Authored)> {
@@ -238,7 +245,7 @@ fn build(repo: &Repo, kind: DeviceKind) -> Result<Built> {
     }))
 }
 
-fn write_built(repo: &Repo, path: &str, text: &str) -> Result<()> {
+pub fn write_built(repo: &Repo, path: &str, text: &str) -> Result<()> {
     if repo.read(path).is_ok_and(|old| old == text) {
         println!("{path}: unchanged");
         return Ok(());

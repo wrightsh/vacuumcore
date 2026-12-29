@@ -18,6 +18,7 @@ mod tool;
 
 pub use authored::{
     About, Assumption, Authored, Entry, Goal, References, approve, authored_path, parse_authored,
+    source_problem,
 };
 pub use facts::{CommandFacts, Facts, RefusalTable, StateFacts, TripFacts, ValuePlaceFacts};
 pub use run::{Edge, Reaction, Row, Runs, Timeline, Transition, run};

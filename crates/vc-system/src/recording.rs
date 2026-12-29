@@ -26,7 +26,7 @@ pub(crate) struct Where {
 }
 
 /// The run being recorded, if any.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Recording {
     /// `Some` while a run is recorded: its log shape, kept for the whole
     /// run (a load never changes a running behavior's slot).

@@ -879,6 +879,47 @@ pub struct SimBackend {
     end: Option<SimEnd>,
 }
 
+impl Clone for SimBackend {
+    /// The plant as it is, faults and all, but for the link: a handle stays
+    /// with the simulator it was made for. For the trials (D224); it
+    /// allocates.
+    fn clone(&self) -> Self {
+        Self {
+            is_input: self.is_input.clone(),
+            serial: self.serial.clone(),
+            range: self.range.clone(),
+            links: self.links.clone(),
+            sensors: self.sensors.clone(),
+            forced: self.forced.clone(),
+            presets: self.presets.clone(),
+            inputs: self.inputs.clone(),
+            received: self.received.clone(),
+            pending: self.pending.clone(),
+            on_bus: self.on_bus.clone(),
+            actuators: self.actuators.clone(),
+            pumps: self.pumps.clone(),
+            genevas: self.genevas.clone(),
+            drives: self.drives.clone(),
+            rf: self.rf.clone(),
+            matches: self.matches.clone(),
+            plasmas: self.plasmas.clone(),
+            chambers: self.chambers.clone(),
+            ports: self.ports.clone(),
+            slaves: self.slaves,
+            cycle_ms: self.cycle_ms,
+            exchanges: self.exchanges,
+            lost: self.lost,
+            silent_ms: self.silent_ms,
+            watched: self.watched.clone(),
+            air_lost: self.air_lost,
+            in_force: self.in_force,
+            refused: self.refused,
+            timed: self.timed.clone(),
+            end: None,
+        }
+    }
+}
+
 /// A Geneva indexer, as [`vc_config::SimGeneva`].
 #[derive(Clone, Debug)]
 struct Geneva {

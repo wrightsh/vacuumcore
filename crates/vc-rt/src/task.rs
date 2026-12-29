@@ -25,6 +25,7 @@ use vc_io::{InstrumentChange, IoBackend, Ports};
 use vc_system::{Devices, System, Taken, Tool};
 
 /// A device state machine.
+#[derive(Clone)]
 enum Machine {
     TwoPosition(TwoPosition),
     Valve(Valve),
@@ -62,6 +63,7 @@ const OUTPUTS: usize = 3;
 type OutputScale = Option<(Scale, (i32, i32))>;
 
 /// A state machine and its connection to the process image.
+#[derive(Clone)]
 struct Device {
     machine: Machine,
     kind: DeviceKind,
@@ -1046,6 +1048,39 @@ impl<B: IoBackend> CyclicTask<B> {
             events_lost: 0,
             rows: None,
             rows_lost: 0,
+        }
+    }
+
+    /// A task that goes on from where this one is, and of its own: what one
+    /// does the other does not see. It has no rings: give it its own with
+    /// [`set_events`](Self::set_events) and [`set_rows`](Self::set_rows).
+    /// For the trials (D224), and never used by an application: it
+    /// allocates.
+    pub fn copy(&self) -> Self
+    where
+        B: Clone,
+    {
+        Self {
+            backend: self.backend.clone(),
+            ports: self.ports.clone(),
+            cycle: self.cycle,
+            signals: self.signals.clone(),
+            image: self.image.clone(),
+            rejected: self.rejected,
+            outcomes_lost: self.outcomes_lost,
+            bad_cycles: self.bad_cycles,
+            exchanged: self.exchanged,
+            bus_losses: self.bus_losses,
+            bus_lost: self.bus_lost,
+            devices: self.devices.clone(),
+            systems: self.systems.clone(),
+            system_slots: self.system_slots.clone(),
+            system_numbers: self.system_numbers.clone(),
+            tool: self.tool.clone(),
+            events: None,
+            events_lost: self.events_lost,
+            rows: None,
+            rows_lost: self.rows_lost,
         }
     }
 

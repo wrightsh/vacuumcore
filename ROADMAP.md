@@ -312,6 +312,17 @@ behavior trees; devices run state machines.
   stepped. It sends no command to the tool.
   Plan: [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md)
 
+- **Goal 23 — Trials: judging behaviors under faults.** Current; steps
+  23.1 to 23.7 done (D221 to D226).
+  A headless runner sets each fault of the simulator's table at each node of
+  each behavior and says, with nobody reading, whether the run did what we
+  want: hazards per tool, what each settled state means, and the rest a
+  failed behavior must leave, written once and approved by the user. A
+  document per tool has a class for each behavior against each fault, the
+  failing ones first, and CI keeps it true. Control does not change; what
+  fails is a finding.
+  Plan: [docs/goals/goal-23-trials.md](docs/goals/goal-23-trials.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
@@ -320,69 +331,45 @@ Future goals have no number until one becomes current (D130).
 draft or a sketch, none has a number, and nothing in them is accepted
 but what its "To settle" table marks):
 
-These two follow Goal 22 in the order the user wants them. The trials
-need only the simulated plant.
+Both follow Goal 23. The first was put before the other by the user on
+2026-12-29.
 
-- **Trials: judging behaviors under faults.** How do we judge that a
-  tool's behaviors do what we want, in normal operation and when faults
-  happen (the user, 2026-12-24)? A headless runner on the simulator
-  steps the real cyclic task, as the tests of Goal 7 do, with no
-  pacing: a behavior, one fault, the cycle it is set in. The demo tool
-  runs about 5,000 times real time (measured 2026-12-24 on a
-  development machine), so ten thousand runs of two minutes are a few
-  minutes of machine time.
-  What "does what we want" means is written in three small authored
-  files, approved by the user as a kind's assumptions are (D169):
-  1. **Hazards, per tool,** as conditions on the plant's true values
-     that must never hold, or not for longer than a time: the turbo
-     turning with the foreline above 1 Torr; gas entering above
-     0.9 Torr; oxygen and hydrogen open together. They are the damage
-     the interlocks exist to prevent, written once, for every behavior
-     and every fault.
-  2. **State definitions, per system:** what a settled state such as
-     `high_vacuum` means in device states and readings, in the
-     condition language that interlocks and `wait_until` already use.
-     A new key of the behavior file that only the judge reads in this
-     goal.
-  3. **Rest, per behavior:** what the plant must be brought to when the
-     behavior fails or is aborted.
+- **The demo tool's behaviors, cleaned up** (the user, 2026-12-29). The RIE
+  has more behaviors than it needs. Wanted: pump, vent, process, flow check,
+  and the chamber's leak check. `argon_oxygen` and `gas_off` go, since
+  `process` turns its own gases on and off, and no behavior ends with gas
+  flowing. What stays gets the fixes that the trials of Goal 23 ask for,
+  such as: a failed pump-down shuts the roughing valve, and `vent` turns the
+  gases off first. Of the 280 cells that failed in step 23.6, 120 are of the
+  chamber's behaviors that stay. The trials are run before and after: the
+  cells that move are the goal's result.
+  From the user's reading of those 120 (step 23.7, causes A to M there), it
+  has: a failed run shuts the gate and the roughing valve (A, B); the gate's
+  interlock asks the manometer too (D); position switches on the foreline
+  valve (F); a check of the match or the reflected power in `process` (G); the
+  foreline valve or the turbo protected when the foreline rises (I); the rest
+  of `vent` when it is refused (K); and a note in the leak check on a gate
+  that leaks (L). Gas box valves are too small for switches (the user), so
+  `v_o2` keeps none.
+  To settle first: whether `v_ar` loses its two switches for the same reason;
+  what the foreline's protection does, since a turbo must not turn long
+  against a shut valve; whether the load lock keeps its own pump and vent
+  (proposed: yes); which of the tool's behaviors stay (proposed:
+  `run_recipe`, and `shut_down` if it also leaves the load lock pumped out,
+  but not `prepare`); one flow check with its gas chosen in the recipe, if
+  that can be done, or one for each gas as now; whether `vent` pumps process
+  gas out before it vents; and the tests, since more than 20 test and source
+  files name the behaviors that would go. It comes before the state
+  definitions, with which `gas_off` as it is would fail: it says
+  `high_vacuum` at 1.7 mTorr.
 
-  Everything else is computed. Each run is compared with the same
-  behavior with no fault and put in one class:
-
-  | Class | Meaning | Verdict |
-  |---|---|---|
-  | Masked | The outcome is as with no fault | Pass |
-  | Detected, at rest | A device fault, a trip, or a failure; no hazard; rest reached | Pass |
-  | Detected, hazard | Noticed, but a hazard held | Fail |
-  | Silent | The behavior succeeded, and the plant differs or a state is claimed that its definition or the truth denies | Fail |
-  | Hang | No progress and no failure within the time allowed | Fail |
-
-  Faults are taken from `vc-sim`'s table for the tool's own models, so
-  a new tool folder gets its trials without writing cases; the
-  evaporator is the test of that. A fault is set at each node of the
-  behavior's tree as it starts, and at a few times inside each wait.
-  The result is a built document per tool, `docs/trials/<tool>.md`:
-  behaviors against faults, a class in each cell, the failing cells
-  first with their timelines. The same bytes every run; `cargo xtask
-  ci` fails when a cell changes class; the user approves the classes
-  with `--approve`, and an agent never does (D171). A failing cell is
-  three values, so it is replayed live in the simulator window.
-  To settle first: how a hazard is written and how long it may hold;
-  how "differs" is measured (the run file and results of Goals 12 and
-  13, or the plant snapshot at the end); two faults at once; how many
-  injection times are enough; how long CI may take, and what runs only
-  on request; which few faults are confirmed at the bench, since a pass
-  shows the logic against the model and not the hardware; and that a
-  hazard list is equipment protection, never a safety case.
-
-- **State definitions in the task.** A state is today a claim made by a
+- **State definitions in the task.** It reads the definitions of Goal 23. A state is today a claim made by a
   `set_state` node, and goes `unknown` on a device fault, a trip, a
   stop, a failure, Manual, All off, and a lost bus (D74). It does not
   go `unknown` when the plant drifts with none of those: by the
   simulator's numbers the demo chamber with a 1 Torr·l/s leak settles
   near 4 mTorr, under the gate's 0.1 Torr trip, and still says
-  `high_vacuum`. With the definitions of the trials goal read by the
+  `high_vacuum`. With the definitions of Goal 23 read by the
   task: a `set_state` whose definition does not hold fails; and a state
   whose definition stops holding for longer than a grace time goes
   `unknown`, with the condition that was lost in the log. `set_state`

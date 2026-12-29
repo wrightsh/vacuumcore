@@ -28,6 +28,10 @@ pub enum Error {
     #[error("tool file {file}: {problem}")]
     Tool { file: String, problem: String },
 
+    /// A tool folder's `trials.toml` (Goal 23, D222).
+    #[error("trials file {file}: {problem}")]
+    Trials { file: String, problem: String },
+
     #[error("layout file {file}: {problem}")]
     Layout { file: String, problem: String },
 

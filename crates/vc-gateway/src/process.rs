@@ -98,26 +98,12 @@ impl StartBook {
                 let (Some(log), Ok(slot)) = (&b.log, u8::try_from(n)) else {
                     continue;
                 };
-                let columns = log
-                    .entries
-                    .iter()
-                    .map(|e| Column {
-                        name: e.name.clone(),
-                        title: e.title.clone(),
-                        unit: e.unit.clone(),
-                        device: e
-                            .name
-                            .rsplit_once('.')
-                            .map_or_else(String::new, |(d, _)| d.to_owned()),
-                        reading: e.reading.name().to_owned(),
-                    })
-                    .collect();
                 self.shapes.insert(
                     (system, slot),
                     Arc::new(LogShape {
                         period_ms: log.period_ms,
                         held_period_ms: log.held_period_ms,
-                        columns,
+                        columns: columns(log),
                         windows: b.windows.clone(),
                         results: b.results.clone(),
                     }),
@@ -416,7 +402,11 @@ impl Process {
             steps: recipe.map(|r| r.steps.clone()).unwrap_or_default(),
             settings: settings.clone(),
             windows: shape.windows.clone(),
-            results: result_headers(&shape.results, &settings, recipe),
+            results: result_headers(
+                &shape.results,
+                &settings,
+                recipe.and_then(|r| r.values.as_ref()),
+            ),
             period_ms: shape.period_ms,
             held_period_ms: shape.held_period_ms,
             cycle_ms: self.cycle_ms,
@@ -460,15 +450,31 @@ impl Process {
     }
 }
 
+/// The columns of a run file, from the log shape.
+pub(crate) fn columns(log: &vc_config::ResolvedLog) -> Vec<Column> {
+    let entries = log.entries.iter();
+    entries
+        .map(|e| Column {
+            name: e.name.clone(),
+            title: e.title.clone(),
+            unit: e.unit.clone(),
+            device: e
+                .name
+                .rsplit_once('.')
+                .map_or_else(String::new, |(d, _)| d.to_owned()),
+            reading: e.reading.name().to_owned(),
+        })
+        .collect()
+}
+
 /// Each result as the run starts with it: every setting and recipe
 /// parameter made a number (Goal 13, D144).
-fn result_headers(
+pub(crate) fn result_headers(
     results: &[vc_config::ResolvedResult],
     settings: &[SettingHeader],
-    recipe: Option<&RecipeRun>,
+    values: Option<&serde_json::Value>,
 ) -> Vec<ResultHeader> {
     use vc_config::{ResultKind, Source};
-    let values = recipe.and_then(|r| r.values.as_ref());
     let number = |source: &Source| -> SpecNumber {
         match source {
             Source::Number(v) => SpecNumber::Number(*v),
@@ -608,7 +614,7 @@ mod result_header_tests {
             asked: Vec::new(),
             steps: vec!["a".into(), "b".into()],
         };
-        let headers = result_headers(&[rate, flow], &settings, Some(&recipe));
+        let headers = result_headers(&[rate, flow], &settings, recipe.values.as_ref());
         let flow = &headers[1];
         assert_eq!(
             flow.volume,

@@ -30,7 +30,7 @@ enum ChildEnd {
 
 /// The tool as an owner. It has no mode and no devices: it can always be
 /// started, and a `run` node fails on a system that is in Manual.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Tool {
     /// How many states it declares.
     states: u8,

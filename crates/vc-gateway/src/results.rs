@@ -23,10 +23,18 @@
 
 use std::collections::HashMap;
 
-use vc_api::process_data::{RowStatus, window_of};
-use vc_config::{MIN_WINDOW_ROWS, rate_scale, torr_per};
+use serde_json::{Map, Value, json};
+use vc_api::behavior::BehaviorId;
+use vc_api::process_data::{Row, RowStatus, window_of};
+use vc_config::{
+    CheckedRecipe, MIN_WINDOW_ROWS, OwnerBehaviors, ParamKind, ParamScope, SettingKind, rate_scale,
+    torr_per,
+};
 
-use crate::run_file::{Header, ResultHeader, ResultRecord, RowData, Verdict};
+use crate::process::{columns, result_headers};
+use crate::run_file::{
+    self, Header, ResultHeader, ResultRecord, RowData, SettingHeader, Started, Verdict,
+};
 
 /// The outcome a result needs for a value.
 pub const SUCCEEDED: &str = "succeeded";
@@ -72,6 +80,95 @@ pub fn calculate(
     }
     out.sort_by_key(|(n, r)| (*n, r.step));
     out.into_iter().map(|(_, r)| r).collect()
+}
+
+/// The results of a run that succeeded and that nobody recorded (Goal 23):
+/// `rows` as the task sent them, `settings` as the task has them, and the
+/// recipe it ran. By the same header and the same [`calculate`] as a file's.
+/// Empty for a behavior with no results.
+pub fn of_rows(
+    owner: &OwnerBehaviors,
+    behavior: BehaviorId,
+    settings: &[f64],
+    recipe: Option<&CheckedRecipe>,
+    cycle_ms: u64,
+    rows: &[Row],
+) -> Vec<ResultRecord> {
+    let Some(run) = owner.behaviors.get(usize::from(behavior.0)) else {
+        return Vec::new();
+    };
+    let Some(log) = run.log.as_ref().filter(|_| !run.results.is_empty()) else {
+        return Vec::new();
+    };
+    // The task has a time in milliseconds, and a file in seconds.
+    let settings: Vec<SettingHeader> = owner
+        .settings
+        .iter()
+        .zip(settings)
+        .map(|(s, v)| SettingHeader {
+            name: s.name.clone(),
+            title: None,
+            value: match s.kind {
+                SettingKind::Time => v / 1000.0,
+                SettingKind::Float { .. } => *v,
+            },
+            unit: None,
+            default: false,
+        })
+        .collect();
+    let values = recipe.zip(run.recipe.as_ref()).map(|(recipe, shape)| {
+        let named = |scope: ParamScope, values: &[f64]| -> Value {
+            let params = shape.params.iter().filter(|p| p.scope == scope);
+            let named = params.zip(values).map(|(p, v)| {
+                let time = matches!(p.kind, ParamKind::Time);
+                (p.name.clone(), json!(if time { v / 1000.0 } else { *v }))
+            });
+            Value::Object(named.collect::<Map<_, _>>())
+        };
+        let steps = recipe.steps.iter().map(|s| named(ParamScope::Step, s));
+        json!({ "run": named(ParamScope::Run, &recipe.run),
+                "steps": steps.collect::<Vec<_>>() })
+    });
+    let columns = columns(log);
+    let header = Header {
+        run: String::new(),
+        system: owner.name.clone(),
+        behavior: run.name.clone(),
+        behavior_title: None,
+        started: Started {
+            local: String::new(),
+            cycle: 0,
+        },
+        user: None,
+        level: None,
+        tool_run: None,
+        recipe: None,
+        // Counted, not named.
+        steps: recipe.map_or_else(Vec::new, |r| vec![String::new(); r.steps.len()]),
+        results: result_headers(&run.results, &settings, values.as_ref()),
+        settings,
+        windows: run.windows.clone(),
+        period_ms: log.period_ms,
+        held_period_ms: log.held_period_ms,
+        cycle_ms,
+        encoding: "raw".to_owned(),
+        row_bytes: run_file::row_bytes(columns.len()),
+        columns,
+        version: String::new(),
+    };
+    let rows: Vec<RowData> = rows
+        .iter()
+        .map(|r| RowData {
+            t_ms: r.t_ms,
+            counted_ms: r.counted_ms,
+            step: r.step,
+            status: Some(r.status),
+            retries: r.retries,
+            flags: r.flags,
+            values: r.values().to_vec(),
+        })
+        .collect();
+    calculate(&header, &rows, SUCCEEDED, 0)
 }
 
 /// Every result of a run with no value, for `reason`: the limits and

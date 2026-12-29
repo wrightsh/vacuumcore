@@ -1,5 +1,16 @@
 {
   "states": ["vented", "pumping_down", "rough_vacuum", "venting"],
+  "definitions": {
+    "vented": { "conditions": [
+      { "device": "v_rough", "state": "closed" },
+      { "device": "g_lock", "above": 700.0 }
+    ] },
+    "rough_vacuum": { "conditions": [
+      { "device": "v_vent", "state": "closed" },
+      { "device": "v_rough", "state": "open" },
+      { "device": "g_lock", "below": 0.1 }
+    ] }
+  },
   "behaviors": [
     {
       "name": "pump_down",
@@ -21,7 +32,11 @@
             "timeout_ms": 60000 },
           { "kind": "set_state", "state": "rough_vacuum" }
         ]
-      }
+      },
+      "rest": { "conditions": [
+        { "device": "v_vent", "state": "closed" },
+        { "device": "v_rough", "state": "closed" }
+      ] }
     },
     {
       "name": "vent",
@@ -43,7 +58,11 @@
             "timeout_ms": 60000 },
           { "kind": "set_state", "state": "vented" }
         ]
-      }
+      },
+      "rest": { "conditions": [
+        { "device": "v_vent", "state": "closed" },
+        { "device": "v_rough", "state": "closed" }
+      ] }
     }
   ]
 }

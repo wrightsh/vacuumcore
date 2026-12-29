@@ -547,6 +547,10 @@ impl Behaviors {
             .owner(vc_api::behavior::TOOL)
             .map(|o| o.behaviors.iter().map(|b| b.def.clone()).collect())
             .unwrap_or_default();
+        let definitions = saved
+            .owner(&draft.owner_name)
+            .map(|o| o.file().definitions)
+            .unwrap_or_default();
         if let Some(problem) = &problem {
             let on = problem_node(draft, problem);
             if on == draft.selected_path() {
@@ -562,6 +566,7 @@ impl Behaviors {
             &Others {
                 owner: &own,
                 tool: &tool,
+                definitions: &definitions,
             },
             &mut self.state_text,
             &mut self.state_picked,

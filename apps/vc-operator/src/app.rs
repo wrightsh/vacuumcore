@@ -6339,6 +6339,31 @@ mod tests {
         h.get_by_label("vent Idle");
     }
 
+    /// What is written for the trials (Goal 23) is shown, and a state that
+    /// has a definition keeps its name.
+    #[test]
+    fn a_rest_and_the_definitions_are_shown_and_not_edited() {
+        let mut h = editing_as_admin("dark", "Chamber");
+        h.get_by_label("vent Idle").click();
+        steps(&mut h, 3);
+        button(&h, "Edit").click();
+        steps(&mut h, 3);
+        assert!(
+            h.query_by_label("v_vent closed").is_none(),
+            "closed at first"
+        );
+        h.get_by_label("What it leaves when it fails").click();
+        steps(&mut h, 20);
+        h.get_by_label("v_vent closed");
+        h.get_by_label("rf off");
+        h.get_by_label("What they mean: 6 said").click();
+        steps(&mut h, 20);
+        h.get_by_label("g_chamber above 700");
+        h.get_all_by_label("Not said: it says what was done, which no reading shows")
+            .next()
+            .unwrap();
+    }
+
     #[test]
     fn editing_needs_admin_and_says_so() {
         for theme in ["dark", "light"] {

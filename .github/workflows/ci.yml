@@ -18,5 +18,21 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      # Non-igh build only: CI runners have no libethercat.
-      - run: cargo xtask ci
+      # Non-igh build only: CI runners have no libethercat. The trials are the
+      # job below.
+      - run: cargo xtask ci --no-trials
+
+  # Every trial of the built-in tools against what the user approved (Goal 23,
+  # D225). On Linux alone, whose numbers are the ones approved, and in release.
+  trials:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --locked -p xtask
+      # The limit the user set: 15 minutes, the build apart.
+      - name: Trials
+        timeout-minutes: 15
+        run: cargo run --quiet --release --locked -p xtask -- trials --check

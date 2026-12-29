@@ -38,9 +38,13 @@ impl Drop for Rig {
 /// The demo tool and its behaviors, with a library in a directory of the
 /// test's own.
 fn rig(name: &str, access: &str) -> Rig {
+    rig_on(name, access, &TWO_SYSTEM_BEHAVIORS)
+}
+
+fn rig_on(name: &str, access: &str, files: &[(&str, &str)]) -> Rig {
     let bus = resolve("bus.toml", DEMO_BUS, &Catalogue::builtin().unwrap()).unwrap();
     let devices = resolve_devices("devices.toml", TWO_SYSTEM_DEVICES, &bus).unwrap();
-    let sources: Vec<BehaviorSource<'_>> = TWO_SYSTEM_BEHAVIORS
+    let sources: Vec<BehaviorSource<'_>> = files
         .iter()
         .map(|(owner, text)| BehaviorSource {
             owner,
@@ -1009,4 +1013,89 @@ fn a_failed_on_abort_is_logged_with_where() {
     let failed = r.events("abort_failed");
     assert_eq!(failed.len(), 1, "{:?}", r.log());
     assert_eq!(failed[0]["node"], "Bad");
+}
+
+/// What is written for the trials (Goal 23): a save from the Behaviors tab
+/// keeps it, of the behavior that is saved and of the others, and the task is
+/// loaded with nothing for it.
+#[test]
+fn a_save_keeps_the_definitions_and_the_rests() {
+    let gasbox = TWO_SYSTEM_BEHAVIORS
+        .iter()
+        .find(|(owner, _)| *owner == "gasbox")
+        .unwrap()
+        .1;
+    let claimed = gasbox
+        .replacen(
+            "\"behaviors\": [",
+            "\"definitions\": { \"flowing\": { \"conditions\": [ { \"device\": \"v_ar\", \
+             \"state\": \"open\" } ] }, \"closed\": { \"none\": \"for this test\" } },\n\
+             \"behaviors\": [",
+            1,
+        )
+        .replacen(
+            "\"name\": \"gas_off\",",
+            "\"name\": \"gas_off\", \"rest\": { \"conditions\": [ { \"device\": \"v_ar\", \
+             \"state\": \"closed\" } ] },",
+            1,
+        );
+    let files = TWO_SYSTEM_BEHAVIORS.map(|(owner, text)| match owner {
+        "gasbox" => (owner, claimed.as_str()),
+        _ => (owner, text),
+    });
+    let mut r = rig_on("claims", "", &files);
+    let before = parse_behavior_file(&claimed).unwrap();
+    // The task is given the same behaviors as without them.
+    let plain = parse_behavior_file(gasbox).unwrap();
+    assert_eq!(plain.behaviors.len(), before.behaviors.len());
+
+    let result = r
+        .gateway
+        .edit_behavior(&admin(), None, "gasbox", save(ARGON_ONLY));
+    assert_eq!(result, Ok(()));
+    let text = std::fs::read_to_string(r.dir.join("gasbox.json")).unwrap();
+    let after = parse_behavior_file(&text).unwrap();
+    assert_eq!(after.definitions, before.definitions);
+    // In the order of the states, whatever the file's.
+    assert_eq!(after.definitions[0].0, "closed");
+    let rest = |file: &vc_config::FileDef| {
+        let mut all = file.behaviors.iter();
+        all.find(|b| b.name == "gas_off").unwrap().rest.clone()
+    };
+    assert!(rest(&after).is_some() && rest(&after) == rest(&before));
+
+    // The behavior itself, saved again with a new title.
+    let mut def = before
+        .behaviors
+        .iter()
+        .find(|b| b.name == "gas_off")
+        .unwrap()
+        .clone();
+    def.title = Some("Everything off".to_owned());
+    let edit = Edit::Save {
+        states: gasbox_states(),
+        behavior: Box::new(def),
+    };
+    r.cycles(2);
+    assert_eq!(
+        r.gateway.edit_behavior(&admin(), None, "gasbox", edit),
+        Ok(())
+    );
+    let text = std::fs::read_to_string(r.dir.join("gasbox.json")).unwrap();
+    assert_eq!(rest(&parse_behavior_file(&text).unwrap()), rest(&before));
+
+    // A state with a definition cannot be taken away under it.
+    let fewer = Edit::Save {
+        states: vec!["closed".into(), "starting".into(), "stopping".into()],
+        behavior: Box::new(
+            parse_behavior_file(
+                r#"{ "behaviors": [ { "name": "n", "root": { "kind": "success" } } ] }"#,
+            )
+            .unwrap()
+            .behaviors
+            .remove(0),
+        ),
+    };
+    let refused = r.gateway.edit_behavior(&admin(), None, "gasbox", fewer);
+    assert!(matches!(refused, Err(EditError::Problem(_))), "{refused:?}");
 }

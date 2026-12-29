@@ -92,7 +92,8 @@ was first done on Debian 12 (bookworm); the script works on both.
    ```
 
    `cargo xtask ci` runs formatting, clippy, a check of the device
-   documents, and every test, as the GitHub workflow does. The panel shows the bench bus from
+   documents, every test, and last the trials, as the GitHub workflow does.
+   The trials take some minutes; `--no-trials` leaves them out. The panel shows the bench bus from
    `tools/bench/bus.toml` with its outputs looped back to its inputs.
 
    On a HiDPI screen under X11, the panel takes its scale from `Xft.dpi`,
@@ -270,6 +271,8 @@ Do the development steps first, then:
 | [docs/goals/goal-20-simulated-plasma.md](docs/goals/goal-20-simulated-plasma.md) | Goal 20: a simulated plasma that has to be struck (done) |
 | [docs/goals/goal-21-evaporator-devices.md](docs/goals/goal-21-evaporator-devices.md) | Goal 21: a cryo pump, a Geneva indexer, a rotation drive, and a simulated evaporator (current) |
 | [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md) | Goal 22: a window on the simulated plant, with faults by a click, pause, and step (current) |
+| [docs/goals/goal-23-trials.md](docs/goals/goal-23-trials.md) | Goal 23: trials, which judge every behavior under every simulated fault (current) |
+| [docs/trials/rie.md](docs/trials/rie.md) | The trials of the demo tool: what each behavior does under each simulated fault. Built, not edited |
 | [docs/target-setup.md](docs/target-setup.md) | Debian, PREEMPT_RT, and IgH master setup |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and questions still open |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and coding agents |
