@@ -264,7 +264,7 @@ where
             if ok {
                 match pace {
                     None => run(config, &stop, &mut cycle),
-                    Some(pace) => run_paced(config, &stop, pace, &mut cycle),
+                    Some(pace) => run_paced(config, &stop, pace, &mut Monotonic, &mut cycle),
                 }
             }
         }
@@ -334,6 +334,25 @@ fn run(config: RunnerConfig, stop: &AtomicBool, cycle: &mut impl FnMut(bool, Cyc
     }
 }
 
+/// The time [`run_paced`] goes by, so that a test can say how late it wakes.
+trait Clock {
+    fn now_ns(&self) -> u64;
+    fn sleep_until(&mut self, deadline_ns: u64);
+}
+
+/// The clock of [`run`].
+struct Monotonic;
+
+impl Clock for Monotonic {
+    fn now_ns(&self) -> u64 {
+        rt::now_ns()
+    }
+
+    fn sleep_until(&mut self, deadline_ns: u64) {
+        rt::sleep_until(deadline_ns);
+    }
+}
+
 /// [`run`] for the simulator, whose deadlines `pace` can let go by with no
 /// cycle. One that goes by is on the same grid, is no overrun, and is in no
 /// statistic. A stop is seen at every deadline, paused or not.
@@ -341,18 +360,19 @@ fn run_paced(
     config: RunnerConfig,
     stop: &AtomicBool,
     mut pace: Pace,
+    clock: &mut impl Clock,
     cycle: &mut impl FnMut(bool, CycleStats),
 ) {
     let period_ns = u64::try_from(config.period.as_nanos())
         .unwrap_or(u64::MAX)
         .max(1);
     let mut stats = StatsAccumulator::new(period_ns);
-    let mut deadline = rt::now_ns();
+    let mut deadline = clock.now_ns();
     let mut shutdown_left = None;
 
     loop {
-        rt::sleep_until(deadline);
-        let woke = rt::now_ns();
+        clock.sleep_until(deadline);
+        let woke = clock.now_ns();
         if shutdown_left.is_none() && stop.load(Ordering::Acquire) {
             shutdown_left = Some(config.shutdown_cycles);
         }
@@ -373,7 +393,7 @@ fn run_paced(
         }
 
         deadline = deadline.saturating_add(period_ns);
-        let now = rt::now_ns();
+        let now = clock.now_ns();
         if runs {
             stats.record_work(now);
         }
@@ -389,6 +409,7 @@ fn run_paced(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::time::Instant;
 
     use vc_api::{Command, OutputMode, SignalId, Snapshot, local};
@@ -465,12 +486,106 @@ mod tests {
         let s = rig.wait_for(|s| s.cycle >= at + 11);
         thread::sleep(Duration::from_millis(20));
         assert_eq!(rig.client.latest().cycle, at + 11);
-        // A machine that is busy may be late, and not by the pauses.
-        assert!(s.timing.period_max_ns < 50_000_000, "{:?}", s.timing);
-        assert!(s.timing.overruns < 50, "{:?}", s.timing);
+        // A busy machine may be as late as it likes, so the pauses are held
+        // against how late the cycles that ran were. From one wake-up to the
+        // next is at most the work, a period, and the delay; and a cycle
+        // misses no more deadlines than its delay and its work are long.
+        let t = &s.timing;
+        let longest = t.work_max_ns + t.nominal_period_ns + t.latency_max_ns;
+        assert!(t.period_max_ns <= longest, "{t:?}");
+        // The first cycle is 0, and the means are rounded down.
+        let behind = (s.cycle + 1) * (t.latency_mean_ns + t.work_mean_ns + 2);
+        assert!(t.overruns * t.nominal_period_ns <= behind, "{t:?}");
         hand.resume();
         rig.wait_for(|s| s.cycle > at + 50);
         rig.runner.stop().unwrap();
+    }
+
+    const PERIOD: u64 = 1_000_000;
+    const DELAY: u64 = 70_000;
+    const WORK: u64 = 30_000;
+
+    /// A clock that wakes [`DELAY`] late, or as `at_wake` says for the
+    /// wake-up of that number. `at_wake` is also the person's hand.
+    struct Scripted<'a, F> {
+        now: &'a Cell<u64>,
+        wakes: u64,
+        at_wake: F,
+    }
+
+    impl<F: FnMut(u64) -> u64> Clock for Scripted<'_, F> {
+        fn now_ns(&self) -> u64 {
+            self.now.get()
+        }
+
+        fn sleep_until(&mut self, deadline_ns: u64) {
+            let delay = (self.at_wake)(self.wakes);
+            self.wakes += 1;
+            self.now.set(self.now.get().max(deadline_ns) + delay);
+        }
+    }
+
+    /// The timing each cycle of [`run_paced`] was given, on a [`Scripted`]
+    /// clock, up to the wake-up `stop_at`.
+    fn timings(stop_at: u64, mut at_wake: impl FnMut(u64, &PaceHandle) -> u64) -> Vec<CycleStats> {
+        let config = RunnerConfig {
+            period: Duration::from_nanos(PERIOD),
+            shutdown_cycles: 0,
+            ..RunnerConfig::default()
+        };
+        let (hand, pace) = vc_io::pace();
+        let stop = AtomicBool::new(false);
+        let now = Cell::new(PERIOD);
+        let mut clock = Scripted {
+            now: &now,
+            wakes: 0,
+            at_wake: |wake| {
+                stop.store(wake == stop_at, Ordering::Release);
+                at_wake(wake, &hand)
+            },
+        };
+        let mut seen = Vec::new();
+        run_paced(config, &stop, pace, &mut clock, &mut |_, timing| {
+            seen.push(timing);
+            now.set(now.get() + WORK);
+        });
+        seen
+    }
+
+    #[test]
+    fn a_pause_is_in_no_timing() {
+        // 10 cycles, a pause, a step of 3, a pause, and 10 more. In a pause
+        // the thread also wakes whole periods late.
+        let paused = timings(80, |wake, hand| {
+            match wake {
+                10 => hand.pause(),
+                40 => assert!(hand.step(3)),
+                70 => hand.resume(),
+                _ => {}
+            }
+            match wake {
+                10..40 | 43..70 => 5 * PERIOD + DELAY,
+                _ => DELAY,
+            }
+        });
+        // Cycle for cycle as if nobody had paused.
+        let never = timings(23, |_, _| DELAY);
+        assert_eq!(paused.len(), 23);
+        assert_eq!(paused, never);
+        let last = paused.last().unwrap();
+        assert_eq!((last.overruns, last.latency_max_ns), (0, DELAY));
+        assert_eq!((last.period_min_ns, last.period_max_ns), (PERIOD, PERIOD));
+    }
+
+    #[test]
+    fn a_late_cycle_counts_with_a_pace_too() {
+        // Cycle 5 wakes two periods late, and 6 is the next one.
+        let late = 2 * PERIOD + DELAY;
+        let seen = timings(8, |wake, _| if wake == 5 { late } else { DELAY });
+        assert_eq!(seen[4].overruns, 0);
+        assert_eq!(seen[5].latency_max_ns, late);
+        assert_eq!(seen[5].period_max_ns, 3 * PERIOD);
+        assert_eq!(seen[6].overruns, 2);
     }
 
     #[test]
