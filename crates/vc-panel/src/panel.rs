@@ -1453,6 +1453,7 @@ fn ms(ns: u64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::time::{Duration, Instant};
 
     use egui_kittest::Harness;
@@ -1553,20 +1554,25 @@ mod tests {
         h.state().description.signal(name).unwrap()
     }
 
-    /// Step frames until `done` holds for the shown snapshot.
+    /// Step frames until `done` holds for the shown snapshot. It gives up
+    /// after 500 cycles, 5 s at their rate, however long a slow machine takes
+    /// for them; or when no cycle has come for 10 s, as the thread has stopped.
     fn settle(h: &mut Harness<'static, BenchApp>, done: impl Fn(&Snapshot) -> bool) {
-        let give_up = Instant::now() + Duration::from_secs(5);
+        let last_cycle = h.state().snapshot.cycle + 500;
+        let (mut cycle, mut came) = (0, Instant::now());
         loop {
             h.step();
-            if done(&h.state().snapshot) {
+            let s = &h.state().snapshot;
+            if done(s) {
                 h.step();
                 return;
             }
-            assert!(
-                Instant::now() < give_up,
-                "timed out: {:?}",
-                h.state().snapshot
-            );
+            assert!(s.cycle < last_cycle, "not in 500 cycles: {s:?}");
+            if s.cycle != cycle {
+                (cycle, came) = (s.cycle, Instant::now());
+            }
+            let still = came.elapsed();
+            assert!(still < Duration::from_secs(10), "no more cycles: {s:?}");
             std::thread::sleep(Duration::from_millis(2));
         }
     }
@@ -1637,14 +1643,11 @@ mod tests {
         };
         settle(&mut h, |s| s.modes[do1.index()] == toggling);
         // Toggling at 16.67 Hz: the loopback input changes level.
-        let mut seen = [false; 2];
-        let give_up = Instant::now() + Duration::from_secs(5);
-        while seen != [true, true] {
-            assert!(Instant::now() < give_up, "input 1 never toggled");
-            h.step();
-            seen[usize::from(h.state().snapshot.is_on(di1))] = true;
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let seen = [Cell::new(false), Cell::new(false)];
+        settle(&mut h, |s| {
+            seen[usize::from(s.is_on(di1))].set(true);
+            seen.iter().all(Cell::get)
+        });
 
         // Back to manual leaves the output off.
         h.get_all_by_label("Manual").next().unwrap().click();
