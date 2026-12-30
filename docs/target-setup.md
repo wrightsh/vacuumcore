@@ -2751,6 +2751,27 @@ cargo run --release -p vc-bench --features igh -- --backend igh --rt
 gdb -batch -ex "thread apply all bt" target/release/vc-bench core
 ```
 
+2026-12-29: once on the simulator too, with no real bus and no `--rt`:
+`vc-operator --tool rie --replay '…'` (Goal 23, step 23.9), from `cargo run` in
+a terminal, crashed before a window appeared. The last line it printed was the
+note on the recipes, and the last in the command log the `replay` line, so
+the cyclic thread was running. Core dumps were off again. Starts on that day
+in loops, from no terminal, at most five at once:
+
+| Setup (simulator, `vc-operator`) | Starts | Crashes |
+|---|---|---|
+| By hand, `--replay`, from the terminal | 5 | 1 |
+| `--replay`, in loops | 350 | 0 |
+| `--sim-window`, no replay, in loops | 33 | 0 |
+| Neither, in loops | 237 | 0 |
+
+It may be the same crash or another. If it is the same, it does not need the
+real bus. At 1 start in 100, 620 clean ones would come by luck about once in
+500 times, so on this setup it is rarer, or needs something that the loops do
+not have, such as the terminal. Whether replay has a part in it is not known.
+There is no `gdb` on the target; a small library that prints a backtrace on
+SIGSEGV, loaded with `LD_PRELOAD`, does without.
+
 ### Fixed: segfault on exit after SIGTERM
 
 2026-11-26: on the simulator, `pkill -TERM -x vc-operator` with the window

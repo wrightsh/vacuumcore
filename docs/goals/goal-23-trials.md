@@ -1014,11 +1014,17 @@ the `--sim-fault` line and the time in its timeline.
     `rest`, so `--as-started` refuses them and names each one missing. The target's own
     saved files for `rie` are such. The keys are copied from the tool folder's files, or
     the behavior is saved again from these.
-- [ ] **23.9 Replay.** `--replay`, the log's line. (The goal can be cut
+- [x] **23.9 Replay.** `--replay`, the log's line. (The goal can be cut
   before this step.)
   *Check:* the user replays one Silent cell and one Detected with a hazard,
   and sees in the window what the timeline says.
-  *Built 2026-12-29; the user's check is still to do.* What was decided on the way:
+  *Result, 2026-12-29:* the user replayed `loadlock.vent / loadlock.v_rough:stuck @
+  before` (a hazard) and `chamber.vent / chamber.g_chamber:offset_v=0.5 @ before`
+  (Silent), and the window showed what the timelines say. The command log has each
+  event in the cycle the timeline gives, up to the time-out at 60.52 s in the first.
+  Of the user's five starts one crashed before a window appeared. The cause is not
+  known; it is with the open issue on the startup crash in `docs/target-setup.md`.
+  What was decided on the way:
   - `vc-operator --tool <name or folder> --replay '<cell>'`, by an id as the document
     has it, a case too. With no point it is the first worst one. The terminal has the
     cell's timeline, and the bus time that its times are from.
