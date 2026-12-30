@@ -3493,7 +3493,12 @@ with on the simulator, through `Locations`. The output names every file it read.
 `--behavior` runs one behavior and the tool behaviors that run it. A cell is
 replayed by `vc-operator --replay`, on the simulator only: the trial's own cycles,
 then paused one cycle before its fault, with one line in the log. Which faults are
-made by hand at the bench is chosen at that step.
+made by hand at the bench is chosen at that step. (Added 2026-12-29. `--as-started` checks
+and never approves or builds a document: what is approved is a tool folder, step
+23.8a. A replay reads the tool folder unless `--as-started` is given, and starts from
+a copy of the task, so an application too uses the copy of D224, before its cyclic
+thread starts, step 23.9. The four faults and their results are in
+`docs/target-setup.md`, step 23.10.)
 
 ## Open
 

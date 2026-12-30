@@ -1059,10 +1059,15 @@ the `--sim-fault` line and the time in its timeline.
   checked for two: 2.00 s for the switch that never reports, and 1.0 to 1.1 s, against
   1.00 s, for the flow. This says that the tool's logic does on the real bus what it
   does in a trial. It says nothing of a plant: there is none on the bench.
-- [ ] **23.11 Documents:** architecture ("Trials"); AGENTS.md, a section
+- [x] **23.11 Documents:** architecture ("Trials"); AGENTS.md, a section
   of the same name; the README; the roadmap; the add-device skill's step
   for a kind's line in the table; a skill for drafting a tool's trials
   file, the one place an agent writes it (D171).
+  *Result, 2026-12-29:* all of them. The skill is `draft-trials`. Its commands and the
+  forms of its lines were tried on a copy of the evaporator with a rest taken out. D226
+  says what steps 23.8a to 23.10 settled. In the add-device skill the lines that do not
+  compile without a new kind are told apart from two that do, and so are easily missed:
+  `threshold_on_plant` and `driven`.
 - [ ] **23.12 On the target. The version.**
   *Check:* the acceptance criteria below. 0.23.0 comes after 0.22.0.
 

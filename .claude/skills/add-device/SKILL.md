@@ -1,6 +1,6 @@
 ---
 name: add-device
-description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12; its device document from Goal 16; a kind on the registers of a serial instrument from Goal 17 (temperature controller); the simulator's layers and faults from Goal 18; its place in the simulator window from Goal 22; bench scripts that also run on the simulator from Goal 21.
+description: Add a new device type to VacuumCore — a state machine in vc-device with its config section, simulator model, cyclic-task wiring, its place in software interlocks and behavior trees, panel and operator screens, demo-tool entry, docs, and a bench hardware test. Use when a goal step says to add a device (a pump, gauge, controller, generator, heater, …), when someone asks for a new device type, or when an existing device needs a new signal role or command. Written from Goal 4 steps 4.7 to 4.10 (gauge, MFC, turbo pump, RF generator); interlocks from Goal 6; behaviors from Goal 7; trips from Goal 8; recipes from Goal 9; readings on the run screen from Goal 10; abort, hold, and retry from Goal 11 (throttle valve); logged readings from Goal 12; its device document from Goal 16; a kind on the registers of a serial instrument from Goal 17 (temperature controller); the simulator's layers and faults from Goal 18; its place in the simulator window from Goal 22; its lines in the trials from Goal 23; bench scripts that also run on the simulator from Goal 21.
 ---
 
 # Adding a device type
@@ -250,6 +250,31 @@ the same. What differs:
 - Run `sim_cost` (`cargo run --release -p vc-rt --example sim_cost`) before
   and after: under 10 µs a cycle for the simulator alone.
 
+### Its lines in the trials (Goal 23, `crates/vc-trials`)
+
+The trials ask what is true of a device, so a kind says where that is. Read "The
+trials" in `AGENTS.md` first. These do not compile until the kind is there:
+
+- `behind` in `actual.rs`: the true values behind the device, from the part of
+  the simulator that has its signal, with the names a hazard is written with
+  (`position`, `speed`, `entering`). None, if nothing is simulated of it.
+- `state_on_plant` in `on_plant.rs`: for each settled state, the true value that answers it,
+  or `None` with a comment: judged by the reading only. For a value that lags towards 0,
+  such as power or gas, "none" is less than a reading could show, as `NO_POWER` and
+  `NO_GAS` are, and not exactly 0.
+- For a new `Reading`, its line in `behind` in `judge.rs`: the true value that a log
+  entry is compared with, or that it is what the device is told.
+
+These compile without it, so look at each:
+
+- `threshold_on_plant` in `on_plant.rs`, if a behavior can wait for its value to be
+  above or below something.
+- `driven` in `authored.rs`, if one output switches it on and off. Then a hazard can name
+  that output on a tool where nothing is simulated behind the device.
+
+Then `cargo xtask trials --tool <tool> --list` prints what a hazard can name. Show the
+user the kind's part of it, and add the kind to `crates/vc-trials/tests/on_plant.rs`.
+
 ## 5. Cyclic task (`crates/vc-rt/src/task.rs`)
 
 - A `Machine` variant; in `Device::new`, map the spec onto `outputs`,
@@ -487,6 +512,13 @@ Add the kind to a bench behavior:
   the behavior in `tools/rie/behaviors/chamber.json` and to the
   count in `crates/vc-config/tests/logs.rs`; the Behaviors tab's helper
   "Add the readings of the devices it commands" offers them too.
+- The demo's trials change with it. A new fault that takes a value needs a
+  `[[fault]]` line with its values in `tools/rie/trials.toml`, or an `[[untried]]` one
+  with the reason; so does every other tool with trials that has the part. A state that a
+  behavior ends on, and a rest, may have to name the device. Ask whether the kind
+  brings a hazard. `cargo xtask trials --tool rie --authored` names what is
+  missing; the `draft-trials` skill has the rest. The user reads the new cells and
+  runs `--approve`, with their own hands: never run it.
 - Then fix the counts this breaks: the layout tests in
   `vc-config/src/layout.rs` (the `chamber()` helper and the device counts)
   and the device count in `vc-config/tests/configs.rs`.
@@ -515,7 +547,9 @@ assumptions, with their own hands: never run `--approve`.
   choices, the ones you made, and anything the bench found, including
   the kind's interlockable commands, condition states, and trips as the user
   approved them.
-- `cargo fmt`, then `cargo xtask ci` clean.
+- `cargo fmt`, then `cargo xtask ci` clean. Its last part, the trials, takes
+  some 10 minutes and fails until the user has approved what changed in them;
+  `--no-trials` leaves them out while you work.
 
 ## 12. Bench check (the user runs it)
 
