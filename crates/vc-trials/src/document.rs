@@ -16,16 +16,26 @@ use crate::{Class, Judge, Plan, Results, Timeline};
 /// A run that is Masked and takes this much longer, in ms, is listed.
 const LONGER_MS: u64 = 1000;
 
-/// The document of the tool `name`, called `title`.
+/// What a document calls the tool and its files.
+#[derive(Clone, Copy, Debug)]
+pub struct Names<'a> {
+    pub title: &'a str,
+    /// After `--tool`: `rie`.
+    pub tool: &'a str,
+    /// `tools/rie`.
+    pub files: &'a str,
+}
+
+/// The document of a tool.
 pub fn document(
     judge: &Judge<'_>,
     plan: &Plan,
     results: &Results,
-    (name, title): (&str, &str),
+    Names { title, tool, files }: Names<'_>,
     standing: &Standing,
 ) -> String {
     let mut out = format!(
-        "<!-- Built by `cargo xtask trials --tool {name}` from the files of tools/{name} and the \
+        "<!-- Built by `cargo xtask trials --tool {tool}` from the files of {files} and the \
          code. Do not edit it: change those and build again. -->\n\n# {title}: trials\n\n"
     );
     let approved = match standing {
@@ -38,8 +48,8 @@ pub fn document(
     what_was_run(&mut out, judge, plan, results);
     authored(&mut out, judge);
     references(&mut out, judge, results);
-    cases(&mut out, judge, results, name);
-    failing(&mut out, judge, results, name);
+    cases(&mut out, judge, results, tool);
+    failing(&mut out, judge, results, tool);
     longer(&mut out, judge, results);
     table(&mut out, judge, plan, results);
     not_tried(&mut out, judge, plan);
@@ -257,7 +267,8 @@ fn failing(out: &mut String, judge: &Judge<'_>, results: &Results, tool: &str) {
     for (b, cell) in cells {
         let point = cell.worst_point();
         if let Some(t) = &cell.timeline {
-            *out += &cell_text(judge, b, cell, (point, t), tool);
+            let at = &b.tried.reference.points[point].name;
+            *out += &cell_text(judge, &b.name, cell, (at, t), tool);
         }
     }
 }
@@ -265,13 +276,12 @@ fn failing(out: &mut String, judge: &Judge<'_>, results: &Results, tool: &str) {
 /// A cell with the timeline of one of its points, as the document has it.
 pub fn cell_text(
     judge: &Judge<'_>,
-    behavior: &BehaviorResult,
+    behavior: &str,
     cell: &Cell,
-    (point, t): (usize, &Timeline),
+    (at, t): (&str, &Timeline),
     tool: &str,
 ) -> String {
-    let points = &behavior.tried.reference.points;
-    let id = format!("{} / {} @ {}", behavior.name, cell.name, points[point].name);
+    let id = format!("{behavior} / {} @ {at}", cell.name);
     let mut out = format!("\n### `{id}`\n\n**{}**.", t.class.name());
     if !cell.points.is_empty() {
         let counts = Class::ALL.into_iter().filter_map(|class| {
@@ -293,6 +303,31 @@ pub fn cell_text(
         cell.sim_fault
     );
     timeline(&mut out, judge, t);
+    out
+}
+
+/// The run of a behavior with no fault: what is wrong with it, and what
+/// happened.
+pub fn reference_text(judge: &Judge<'_>, behavior: &BehaviorResult) -> String {
+    let tried = &behavior.tried;
+    let class = tried.seen.class();
+    let mut out = format!(
+        "\n### `{}`, with no fault\n\n**{}**.",
+        behavior.name,
+        class.name()
+    );
+    if !class.passes() {
+        out += " Its trials are held against this run, and what is wrong here is left out of \
+                them. So a cell can look better than it is.";
+    }
+    out += "\n\n```text\n";
+    for (cycle, text) in &tried.events {
+        let _ = writeln!(out, "{:>10}  {text}", judge.at(*cycle));
+    }
+    for line in judge.said(&tried.seen) {
+        let _ = writeln!(out, "     found  {line}");
+    }
+    out += "```\n";
     out
 }
 

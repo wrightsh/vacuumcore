@@ -4,8 +4,8 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use vc_api::CycleStats;
 use vc_api::local::CoreEnd;
+use vc_api::{Command, CycleStats, Request, Snapshot};
 use vc_config::{ResolvedBehaviors, ResolvedBus, ResolvedDevices};
 use vc_io::{IoBackend, Pace};
 
@@ -194,7 +194,7 @@ pub fn spawn_paced<B>(
     bus: &ResolvedBus,
     devices: &ResolvedDevices,
     behaviors: &ResolvedBehaviors,
-    mut link: CoreEnd,
+    link: CoreEnd,
     config: RunnerConfig,
     pace: Option<Pace>,
 ) -> std::io::Result<RunnerHandle>
@@ -202,10 +202,56 @@ where
     B: IoBackend + Send + 'static,
 {
     let cycle_rate_hz = 1.0 / config.period.as_secs_f64();
-    // Everything the loop needs is allocated here, before the thread
-    // starts. The task is dropped on the cyclic thread when the loop ends,
-    // including by panic.
-    let mut task = CyclicTask::with_behaviors(backend, bus, devices, behaviors, cycle_rate_hz);
+    // Everything the loop needs is allocated here, before the thread starts.
+    let task = CyclicTask::with_behaviors(backend, bus, devices, behaviors, cycle_rate_hz);
+    start(task, link, config, pace, |_| None)
+}
+
+/// What a task that has run already goes on with ([`spawn_opened`]).
+#[derive(Clone, Debug)]
+pub struct Opening {
+    /// Its last cycle's snapshot: the client has it before the next one runs.
+    pub now: Snapshot,
+    /// Commands that are given in a cycle to come, by its number, after the
+    /// client's own of that cycle. Their outcomes are request 0's.
+    pub commands: Vec<(u64, Command)>,
+}
+
+/// Go on with `task` on a thread of its own, from where it is: for a trial
+/// that is replayed on the simulator (Goal 23, D226). `link` is as
+/// [`spawn_paced`] has it.
+pub fn spawn_opened<B>(
+    task: CyclicTask<B>,
+    mut link: CoreEnd,
+    config: RunnerConfig,
+    pace: Pace,
+    opening: Opening,
+) -> std::io::Result<RunnerHandle>
+where
+    B: IoBackend + Send + 'static,
+{
+    link.exchange(|_, snapshot, _| snapshot.clone_from(&opening.now));
+    let commands = opening.commands;
+    start(task, link, config, Some(pace), move |cycle| {
+        let mut all = commands.iter();
+        all.find(|(at, _)| *at == cycle).map(|(_, c)| *c)
+    })
+}
+
+/// Run `task` on its thread. `given` is asked for a command in every cycle, by
+/// its number; without an opening there is none, and nothing is asked.
+fn start<B>(
+    mut task: CyclicTask<B>,
+    mut link: CoreEnd,
+    config: RunnerConfig,
+    pace: Option<Pace>,
+    given: impl Fn(u64) -> Option<Command> + Send + 'static,
+) -> std::io::Result<RunnerHandle>
+where
+    B: IoBackend + Send + 'static,
+{
+    // The task is dropped on the cyclic thread when the loop ends, including
+    // by panic.
     if let Some(events) = link.take_events() {
         task.set_events(events);
     }
@@ -221,7 +267,8 @@ where
             if shutdown {
                 task.shutdown_step(timing, snapshot);
             } else {
-                task.step(requests, timing, snapshot, &mut outcomes);
+                let given = given(task.next_cycle()).map(Request::from);
+                task.step(requests.chain(given), timing, snapshot, &mut outcomes);
             }
         });
     };
@@ -412,7 +459,7 @@ mod tests {
     use std::cell::Cell;
     use std::time::Instant;
 
-    use vc_api::{Command, OutputMode, SignalId, Snapshot, local};
+    use vc_api::{OutputMode, SignalId, local};
     use vc_config::{BENCH_CONFIG, Catalogue, resolve};
     use vc_io::{PaceHandle, describe};
     use vc_sim::SimBackend;
@@ -498,6 +545,43 @@ mod tests {
         assert!(t.overruns * t.nominal_period_ns <= behind, "{t:?}");
         hand.resume();
         rig.wait_for(|s| s.cycle > at + 50);
+        rig.runner.stop().unwrap();
+    }
+
+    #[test]
+    fn an_opened_task_goes_on_from_where_it_was() {
+        let bus = resolve("bench.toml", BENCH_CONFIG, &Catalogue::builtin().unwrap()).unwrap();
+        let (client, core) = local::link(describe(&bus), 16);
+        let out = client.description().signal("do.ch1").unwrap();
+        let mut task = CyclicTask::new(SimBackend::new(&bus, true), &bus, 1000.0);
+        let mut now = Snapshot::for_description(client.description());
+        for _ in 0..50 {
+            task.step([], CycleStats::default(), &mut now, &mut Vec::new());
+        }
+        let config = RunnerConfig {
+            period: Duration::from_millis(1),
+            ..RunnerConfig::default()
+        };
+        let (hand, pace) = vc_io::pace();
+        hand.pause();
+        let on = Command::SetDigital {
+            signal: out,
+            mode: OutputMode::Manual { on: true },
+        };
+        let opening = Opening {
+            now,
+            commands: vec![(52, on)],
+        };
+        let runner = spawn_opened(task, core, config, pace, opening).unwrap();
+        let mut rig = Rig { client, runner };
+        // The client has the last cycle before any has run here.
+        assert_eq!(still(&mut rig, &hand), 49);
+        assert!(hand.step(2));
+        let s = rig.wait_for(|s| s.cycle == 51);
+        assert!(!s.is_on(out));
+        assert!(hand.step(1));
+        let s = rig.wait_for(|s| s.cycle == 52);
+        assert!(s.is_on(out));
         rig.runner.stop().unwrap();
     }
 

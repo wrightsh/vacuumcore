@@ -149,9 +149,6 @@ These apply to everything that runs inside the cyclic task.
 - One CI entry point: `cargo xtask ci` (fmt, clippy, device documents,
   tests, feature matrix, and last the trials, which take minutes;
   `--no-trials` leaves them out, and GitHub runs them as a job of their own).
-- `docs/trials/<tool>.md` is built by `cargo xtask trials`. Never edit it.
-  A class that changed and was not meant to is a finding. `<tool>.approved`
-  is written by `--approve` alone, which only the user runs (D171, D225).
 - Errors: `thiserror` in libraries, `anyhow` in binaries. No `unwrap` outside
   tests and startup code.
 - One version for the whole workspace: `version` under `[workspace.package]`
@@ -227,6 +224,39 @@ in `docs/architecture.md`.
   a safety case. A fault that shows a tool reacting badly is a finding: list
   it, pin what happens today in a test that says so, and fix it in a change
   of its own.
+
+## The trials
+
+Decisions D221 to D226 hold the reasons; the design is in
+`docs/goals/goal-23-trials.md`, how it fits together in `docs/architecture.md`,
+and the way to write a tool's files in the `draft-trials` skill.
+
+- An agent never runs `cargo xtask trials --approve`, on any tool or copy of one,
+  and never writes a `<tool>.approved`. Only the user does (D171, D225). Until then
+  `--check` fails on the approval, and that is right.
+- `docs/trials/<tool>.md` is built. Never edit it: change the tool's files or the
+  code, and build again with `cargo xtask trials --tool <name>`.
+- A failing cell is a finding. List it with its cause; do not fix a behavior, an
+  interlock, or a device to make it pass, but in a change of its own. A class that
+  changed and was not meant to is a finding too, also where it became a pass.
+- Never weaken an authored line to make a cell pass: a hazard's limit or `for_ms`, a
+  definition, a rest, a fault's values. A line that is wrong is shown to the user with
+  the reason. A hazard's id is kept for good and never used again.
+- After a change to a behavior: `cargo xtask trials --tool <name> --check --behavior
+  <system>.<behavior>`. Before a commit that touches a tool's files, the simulator, or
+  the control crates: `cargo xtask trials --check`, all of it, some 10 minutes on the
+  target.
+- Look at the run with no fault first. What it gets wrong is left out of the
+  trials held against it, so its cells look better than they are.
+- Nothing in `vc-rt`, `vc-system`, or `vc-gateway` depends on `vc-trials`, and the
+  task reads no hazard, definition, or rest. `CyclicTask::copy` allocates: it is for
+  the trials and for a replay's start, never for a cycle.
+- A trial reads no clock and no order of threads, and the document is the same
+  bytes each time. Keep it so: numbers are printed to three figures.
+- What a trial asks, it asks of the plant (`on_plant.rs`); what it can only ask of
+  a reading is listed in the document. A new kind and a new reading say which.
+- A trial is never run on the real bus, and `--replay` is refused there. A pass is never
+  documented as proof of the hardware, or as a safety case.
 
 ## Themes and the operator screens
 
@@ -555,7 +585,7 @@ themes/      theme files, shared
 tools/       a folder per tool (D157):
   rie/                the demo tool, built in: tool.toml, bus.toml,
                       devices.toml, layout.json, run.json,
-                      behaviors/, recipes/
+                      trials.toml, behaviors/, recipes/
   evaporator/         an evaporator after the SJ-26, built in, on the
                       simulator (Goal 21)
   test-two-systems/   a test fixture, built in, on rie's bus
@@ -563,11 +593,12 @@ tools/       a folder per tool (D157):
                       bus-*.toml variants, and a folder per set-up
                       (gauge, turbo, interlocks, mfc, rf, apc,
                       small-tool, heater, cryo, geneva, drive,
-                      evaporator)
+                      evaporator, trials)
 xtask/       CI and developer tasks
 docs/        architecture, goals, setup, decisions; examples/;
-             devices/ (a document per device kind) and tools/ (a
-             sheet per tool folder), both built
+             devices/ (a document per device kind), tools/ (a
+             sheet per tool folder), and trials/ (a document per tool
+             of its trials), all built
 ```
 
 `configs/` became `tools/` in 0.15.0 (D157); closed goal documents,

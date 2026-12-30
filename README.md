@@ -162,6 +162,31 @@ was first done on Debian 12 (bookworm); the script works on both.
    every command waits, All off too. What a tool does on the
    simulator shows its logic against a model, not against the hardware.
 
+6. See what a tool does when something breaks. The trials run every behavior
+   with each simulated fault at each point, and judge the run. The results are in
+   `docs/trials/`, the failing ones first. To run one of them again:
+
+   ```bash
+   cargo xtask trials --tool rie --cell 'chamber.vent / chamber.g_chamber:dead @ before'
+   ```
+
+   To watch it, paused one cycle before its fault, with the simulator window open:
+
+   ```bash
+   cargo run --release -p vc-operator -- --tool rie --replay 'chamber.vent / chamber.g_chamber:dead @ before'
+   ```
+
+   After a change to a behavior, this runs it and the tool behaviors that run it,
+   and says what is not as it was approved, in seconds:
+
+   ```bash
+   cargo xtask trials --tool rie --check --behavior chamber.vent
+   ```
+
+   `--as-started` tries what you saved on the Behaviors tab in place of the tool
+   folder's files. A tool of your own needs a `trials.toml`, and a folder for its
+   results, named with `--out`.
+
 ### Bench target
 
 Do the development steps first, then:
@@ -273,6 +298,7 @@ Do the development steps first, then:
 | [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md) | Goal 22: a window on the simulated plant, with faults by a click, pause, and step (current) |
 | [docs/goals/goal-23-trials.md](docs/goals/goal-23-trials.md) | Goal 23: trials, which judge every behavior under every simulated fault (current) |
 | [docs/trials/rie.md](docs/trials/rie.md) | The trials of the demo tool: what each behavior does under each simulated fault. Built, not edited |
+| [docs/trials/evaporator.md](docs/trials/evaporator.md) | The same for the simulated evaporator |
 | [docs/target-setup.md](docs/target-setup.md) | Debian, PREEMPT_RT, and IgH master setup |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far and questions still open |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and coding agents |

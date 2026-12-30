@@ -313,7 +313,8 @@ behavior trees; devices run state machines.
   Plan: [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md)
 
 - **Goal 23 — Trials: judging behaviors under faults.** Current; steps
-  23.1 to 23.8 done (D221 to D226).
+  23.1 to 23.11 done (D221 to D226). The target
+  runs of 23.12 are met too. Left: the version, 0.23.0, which waits for 0.22.0.
   A headless runner sets each fault of the simulator's table at each node of
   each behavior and says, with nobody reading, whether the run did what we
   want: hazards per tool, what each settled state means, and the rest a
@@ -362,6 +363,13 @@ Both follow Goal 23. The first was put before the other by the user on
   files name the behaviors that would go. It comes before the state
   definitions, with which `gas_off` as it is would fail: it says
   `high_vacuum` at 1.7 mTorr.
+  When it is done, look again at which moments the trials set a fault at (the
+  user, 2026-12-29). Today it is every point of a behavior; the other way is
+  only a fault that is there when the behavior starts. By the results approved
+  that day, that is 1,958 trials in place of 46,518, and finds 196 of the 322
+  failing cells and 8 of the 17 whose class is a hazard. With the point just
+  after the end as well it is 3,916 trials, 240 cells, and 9. Count again on
+  the cleaned behaviors before choosing.
 
 - **State definitions in the task.** It reads the definitions of Goal 23. A state is today a claim made by a
   `set_state` node, and goes `unknown` on a device fault, a trip, a
@@ -386,6 +394,19 @@ Both follow Goal 23. The first was put before the other by the user on
   that changes control.
 
 **Not yet placed:**
+
+- **The trials on macOS, against Linux** (the user, 2026-12-29). Step 23.3 was to find
+  out whether the two give the same documents, and no result is written down. They
+  can differ in the last bit of a logarithm or a power, which each platform rounds
+  its own way, and a run that sits on a threshold can carry that into a
+  timeline or a class. Two questions, each once for both built-in tools: does a class
+  differ (`cargo xtask trials --check` on a Mac says that today), and do the
+  documents' bytes, for which building one there has to be let through for the
+  comparison. A macOS machine of GitHub's can do both by hand, apart from the
+  checks of a pull request. If the bytes are the same, row 27 of Goal 23 falls away:
+  a document can be built, checked by its bytes, and approved on either. If they are not,
+  what differs is written there, and a class that differs is a cell too near a
+  threshold to rest on.
 
 - **A gas network in the simulator** (raised by the user, 2026-12-28; not
   accepted yet). The equations are already volumes joined by conductances, but

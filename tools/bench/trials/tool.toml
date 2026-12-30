@@ -1,0 +1,4 @@
+# The bench for the faults that are made by hand (Goal 23 step 23.10).
+format = 1
+name = "bench-trials"
+title = "Bench: trials by hand"

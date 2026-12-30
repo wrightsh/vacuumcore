@@ -81,6 +81,7 @@ fn sim_entry(did: vc_simview::Did) -> vc_gateway::log::SimEntry {
         after_s: did.after_s,
         count: did.count,
         cycle: did.cycle,
+        note: did.note,
     }
 }
 

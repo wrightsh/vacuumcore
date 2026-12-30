@@ -2500,6 +2500,134 @@ for run B. Why is not known in either case, nor whether Goal 22 has a part in it
 `target/bench-22a/` on run B's set-up would show that. The longest cycle's work is
 as it was, 479 µs of 10,000.
 
+### Faults by hand against their trials (Goal 23 step 23.10)
+
+Run 2026-12-29 by the user; all four faults went as their trials say. The user chose
+them the same day. Each was made on the real bus and held against its cell, so that it
+is known where the simulator and the hardware differ. This is the list that was
+followed, with the results at its end. The set-up is `tools/bench/trials`: behavior `flow` opens a valve, asks for
+250 sccm for 20 s, and shuts both. The rail is that of "The evaporator's devices on
+the bench" above.
+
+**1. Before.** Nothing but an LED on EL2008 output 1. Close every other program that
+uses the bus. A voltmeter on EL4002 channel 1 is useful. Two loop wires are used:
+
+| From | To | Plays |
+|---|---|---|
+| EL2008 output 1 | EL1008 input 1 | the valve's open switch |
+| EL4002 channel 1 | EL3062 channel 1 | the flow that is read back |
+
+Pull a wire at its **output** end, so that the end that hangs loose is not live, and
+keep it clear of everything else. Pull nothing but these two and the EtherCAT cable.
+
+**2. Start** the program and log in as Service or higher. On the Behaviors tab put
+"By hand" in Behavior.
+
+```
+target/bench-23/vc-operator --backend igh --rt --rt-cpu 5 --tool tools/bench/trials
+```
+
+**3. Run `flow` once with nothing broken.** It succeeds after 20.56 s. If it does
+not, the rest says nothing.
+
+**4. The faults,** one run of `flow` each. "During the flow" is some 5 to 15 s after
+the start. After each, put the wire or the cable back, press Reset on both devices,
+and put "By hand" in Behavior again where it is in Manual.
+
+| | Fault | The trial says |
+|---|---|---|
+| a | The switch's wire pulled before the start | `v1` faults with `open_timeout` 2.00 s after the start, and the run fails at 2.04 s. No flow is asked for |
+| b | The switch's wire pulled during the flow | `v1` faults with `position_lost` 0.06 s after the pull; then the flow is set to 0, and the run fails 0.04 s after the fault |
+| c | The flow's wire pulled during the flow | `mfc1` faults with `deviation` 1.00 s after the pull; the valve is told to shut 0.04 s after the fault, and the run fails 0.34 s after it |
+| d | The EtherCAT cable pulled during the flow | Within 0.02 s the bus is lost, the run is halted, and both devices fault with `io_invalid` |
+
+Look at the LED and the meter each time: both are to go off, in d by the terminals'
+own watchdogs, within about 0.1 s. In a trial of a to c the last lines say that the
+valve is not shut or the flow not idle. That is because the device is in Fault, which
+is all that can be known there: nothing is simulated behind these two.
+
+The command log has every time but that of the pull. For c the run's process data
+has the flow each 0.1 s, so it shows when that fell.
+
+**5. Results**
+
+| Fault | Date | Real bus | Against the trial |
+|---|---|---|---|
+| none | 2026-12-29 | Succeeded after 20.59 s | 0.03 s later than 20.56 s: `flowing` came at 0.27 s and not 0.24 s, by the way through the terminals and the wires. The rest is the same |
+| a | 2026-12-29 | The run aborted at 2.01 s for `v1`'s fault and failed at 2.04 s. No flow was asked for: setpoint 0 throughout | The same, to the cycle |
+| b | 2026-12-29 | Aborted at 7.30 s for `v1`'s fault, flow set to 0 after 0.02 s, failed after 0.03 s | The same from the abort on. The 0.06 s from the pull to the fault cannot be checked: nothing records the pull |
+| c | 2026-12-29 | The flow read 249.6 sccm, then 197.9 at 6.90 s, 0.4 at 7.00 s, and 0.1 or less from 7.60 s. Aborted at 7.91 s for `mfc1`'s fault, valve told to shut after 0.03 s, failed after 0.33 s | The same from the abort on. The fault came 1.0 to 1.1 s after the flow began to fall, where the trial has 1.00 s |
+| d | 2026-12-29 | Halted at 8.12 s, bus lost, "By hand" in Manual | The same: the run was halted, not aborted. The 0.02 s from the pull cannot be checked |
+
+The user watched the outputs and said that all four looked good. 28 625 cycles in the
+session, 0 overruns, max latency 188 µs.
+
+What differs from the simulator:
+
+- A wire that is pulled does not read 0 at once: the open input fell within about
+  0.1 s, and then read 0.03 to 0.4 sccm. The trial sets it to 0 in one cycle. It
+  changes nothing here, since the time runs from where the flow leaves its band.
+- After the cable a Reset was refused, "bus not exchanging", 25 to 36 s after the
+  bus was lost, and taken at 54 s. When the cable was put back was not noted, so
+  this is not the time the bus needs. The simulator does not have that wait at all,
+  which every document of the trials says.
+
+### The trials' goal on the target (Goal 23 step 23.12)
+
+Run 2026-12-29; every check met. Goal 23 adds nothing to the cyclic task on the real bus; the application
+gained `--replay`. The set-up, the wires, and the rail are those of "The evaporator's
+devices on the bench" above.
+
+**1. Timing** (D216), both runs on the same day, 30 minutes each, with the screen's
+lock and blanking off and every other program that uses the bus closed. Both do the
+same thing on the same set-up. Run A is the program from before Goal 23, `4ae16d0`,
+which was run B of Goal 22; no code changed from there to the start of this goal. Run B
+is the program with it, in `target/bench-23/`.
+
+Run A:
+
+```
+target/bench-22b/vc-operator --backend igh --rt --rt-cpu 5 \
+    --tool tools/bench/small-tool --config target/bench-a/bus.toml
+```
+
+Run B:
+
+```
+target/bench-23/vc-operator --backend igh --rt --rt-cpu 5 \
+    --tool tools/bench/small-tool --config target/bench-a/bus.toml
+```
+
+In each, log in as Service or higher, put "Bench" in Behavior, and start `recipe` on
+`flow_steps`, which repeats until it is stopped. Beside it, in another terminal, and close the window when it ends:
+
+```
+stress-ng --cpu 5 --io 1 --vm 1 --timeout 1800
+```
+
+Keep both lines that each run prints at its end. It passes with 0 overruns in both,
+both maximum latencies under 200 µs, and the 99.9 % level of run B at most 35 µs above
+run A's.
+
+**2. Nothing of this goal on the real bus.** In run B the status bar has no button for
+the simulator window. `--replay` with `--backend igh` is refused by name.
+
+**3. Outputs off,** with `recipe` running, so that the LED on EL2008 output 5 blinks
+and the meter on EL4002 channel 1 steps. Both go off each time: close the window (the end
+of run B will do); from a new start, `pkill -9 -x vc-operator`. The cable was pulled in
+step 23.10, with this same program.
+
+| Check | Result |
+|---|---|
+| Run A, 2026-12-29 | 184 098 cycles, period 9869 / 9999 / 10146 µs, max latency 163 µs, 0 overruns. Mean 19.1, 99.9 % within 119 µs, over 100/150/200: 1341/4/0; work mean 64.0, max 545.0 µs. `recipe` ran, `stress-ng` beside it for its 30 minutes |
+| Run B, 2026-12-29 | 185 334 cycles, period 9853 / 10000 / 10151 µs, max latency 170 µs, 0 overruns. Mean 18.6, 99.9 % within 124 µs, over 100/150/200: 1697/10/0; work mean 62.5, max 600.2 µs. The same beside it; 150 MB of memory was free at its start, where run A had 511 |
+| The pair by D216 | **Met.** 0 overruns, both maxima under 200 µs, the 99.9 % level of B 5 µs above A's, where 35 is allowed |
+| No simulator button on the real bus, 2026-12-29 | None, seen by the user |
+| `--replay` with `--backend igh`, 2026-12-29 | Refused before the bus is opened: "--replay is for the simulator: a trial is never run on the real bus" |
+| Off after closing, 2026-12-29 | The LED and the meter went off, seen by the user, at the end of both runs with `recipe` running |
+| Off after `kill -9`, 2026-12-29 | The LED and the meter went off, seen by the user. `recipe` had run for 37 s, and the log ends in the middle of a step with no `shutdown` entry |
+| Off after the cable was pulled, 2026-12-29 | In step 23.10, fault d, watched by the user |
+
 ### Where the wake-up latency comes from (2026-12-21)
 
 A quick look at why the worst case is about 150 µs, with short
@@ -2750,6 +2878,27 @@ ulimit -c unlimited
 cargo run --release -p vc-bench --features igh -- --backend igh --rt
 gdb -batch -ex "thread apply all bt" target/release/vc-bench core
 ```
+
+2026-12-29: once on the simulator too, with no real bus and no `--rt`:
+`vc-operator --tool rie --replay '…'` (Goal 23, step 23.9), from `cargo run` in
+a terminal, crashed before a window appeared. The last line it printed was the
+note on the recipes, and the last in the command log the `replay` line, so
+the cyclic thread was running. Core dumps were off again. Starts on that day
+in loops, from no terminal, at most five at once:
+
+| Setup (simulator, `vc-operator`) | Starts | Crashes |
+|---|---|---|
+| By hand, `--replay`, from the terminal | 5 | 1 |
+| `--replay`, in loops | 350 | 0 |
+| `--sim-window`, no replay, in loops | 33 | 0 |
+| Neither, in loops | 237 | 0 |
+
+It may be the same crash or another. If it is the same, it does not need the
+real bus. At 1 start in 100, 620 clean ones would come by luck about once in
+500 times, so on this setup it is rarer, or needs something that the loops do
+not have, such as the terminal. Whether replay has a part in it is not known.
+There is no `gdb` on the target; a small library that prints a backtrace on
+SIGSEGV, loaded with `LD_PRELOAD`, does without.
 
 ### Fixed: segfault on exit after SIGTERM
 

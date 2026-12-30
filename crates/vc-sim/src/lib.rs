@@ -19,7 +19,7 @@ pub use fault::{FAULTS, Fault, FaultError, FaultKind, FaultRow, FaultValue, Laye
 /// given with its handle.
 pub use vc_io::PaceHandle;
 
-pub use link::{COMMAND_CAPACITY, SimCommand, SimError, SimHandle, link};
+pub use link::{COMMAND_CAPACITY, SimCommand, SimError, SimHandle, link, link_to};
 pub use named::NamedFaultError;
 pub use sim::{
     End, FaultInForce, MAX_FAULTS, Moves, NOT_MODELLED, Part, PartKind, Path, PlantDescription,

@@ -1054,8 +1054,8 @@ impl<B: IoBackend> CyclicTask<B> {
     /// A task that goes on from where this one is, and of its own: what one
     /// does the other does not see. It has no rings: give it its own with
     /// [`set_events`](Self::set_events) and [`set_rows`](Self::set_rows).
-    /// For the trials (D224), and never used by an application: it
-    /// allocates.
+    /// For the trials (D224): it allocates. An application uses it only to
+    /// make a trial ready to replay (D226), before its thread starts.
     pub fn copy(&self) -> Self
     where
         B: Clone,

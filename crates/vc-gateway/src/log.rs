@@ -68,9 +68,9 @@ pub struct Entry {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SimEntry {
     /// `at_start`, `set`, `cleared`, `cleared_all`, `power_cycle`,
-    /// `refused`, `paused`, `resumed`, or `stepped`.
+    /// `refused`, `paused`, `resumed`, `stepped`, or `replay`.
     pub event: &'static str,
-    /// What it was done to, as `--sim-fault` names it.
+    /// What it was done to, as `--sim-fault` names it; for `replay` the cell.
     pub target: Option<String>,
     /// The device that has that signal.
     pub device: Option<String>,
@@ -82,6 +82,8 @@ pub struct SimEntry {
     pub count: Option<u64>,
     /// The first cycle it can act in; for `paused` the last one before it.
     pub cycle: Option<u64>,
+    /// What else has to be said of it.
+    pub note: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -600,6 +602,9 @@ impl Entry {
                 }
                 if let Some(count) = entry.count {
                     put("count", json!(count));
+                }
+                if let Some(note) = entry.note {
+                    put("note", json!(note));
                 }
                 if let Some(user) = user {
                     put("user", json!(user));

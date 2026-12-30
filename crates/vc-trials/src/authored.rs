@@ -2,7 +2,7 @@
 //! in `trials.toml`, and that nothing is missing there or in the behavior
 //! files. All problems are given, not the first.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use vc_api::behavior::{Leaf, Owner, StateId, Tree};
@@ -406,10 +406,14 @@ impl Bench {
     /// behavior has its rest: conditions, or a `none` with its reason.
     fn check_claims(&self, problems: &mut Vec<String>) {
         for owner in &self.behaviors.owners {
-            let mut ends = BTreeSet::new();
+            // The behaviors that end on each state.
+            let mut ends: BTreeMap<_, Vec<String>> = BTreeMap::new();
             for b in &owner.behaviors {
                 let (states, _) = ends_on(&b.tree, NodeId(0));
-                ends.extend(states);
+                for state in states {
+                    let all = ends.entry(state).or_default();
+                    all.push(format!("`{}.{}`", owner.name, b.name));
+                }
                 if owner.owner != Owner::Tool && b.rest.is_none() {
                     problems.push(format!(
                         "`{}.{}` has no `rest`: what it leaves when it fails or is aborted",
@@ -417,12 +421,13 @@ impl Bench {
                     ));
                 }
             }
-            for state in ends {
+            for (state, by) in ends {
                 if owner.definition(StateId(state)).is_none() {
                     problems.push(format!(
-                        "state `{}` of `{}` has no definition, and a behavior ends on it",
+                        "state `{}` of `{}` has no definition, and a success of {} ends on it",
                         owner.states[usize::from(state)],
-                        owner.name
+                        owner.name,
+                        by.join(", ")
                     ));
                 }
             }

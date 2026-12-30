@@ -17,6 +17,7 @@ mod signals;
 mod sim_list;
 mod station_file;
 mod tool;
+mod trials;
 mod users;
 
 pub use access::{TARGET_ACCESS_FILE, load_policy};
@@ -38,6 +39,7 @@ pub use station_file::{STATION_FILE, StationFile};
 pub use tool::{
     ChosenTool, DEFAULT_TOOL, TARGET_TOOL_DIR, ToolFile, ToolFolder, ToolPlace, choose_tool,
 };
+pub use trials::{REPLAY_FLAGS, ReplayHome, TrialTool, load_trials, replay, replay_asked};
 pub use users::{
     TARGET_LOG_DIR, TARGET_RUNS_DIR, TARGET_USERS_FILE, config_dir, data_dir, set_password_command,
     start_log, start_recorder, users,

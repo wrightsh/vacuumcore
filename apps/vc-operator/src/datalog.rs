@@ -161,7 +161,7 @@ impl Row {
                 }
                 if let Some(n) = line["count"].as_u64() {
                     let what = match line["event"].as_str() {
-                        Some("stepped") => "cycle",
+                        Some("stepped" | "replay") => "cycle",
                         _ => "fault",
                     };
                     let s = if n == 1 { "" } else { "s" };
@@ -169,6 +169,9 @@ impl Row {
                 }
                 if let Some(after) = line["after_s"].as_f64() {
                     about.push(format!("after {} s", number(after)));
+                }
+                if line["note"].is_string() {
+                    about.push(text("note"));
                 }
                 (
                     text("event").replace('_', " "),
@@ -792,6 +795,11 @@ mod tests {
         assert_eq!(all.result, "2 faults");
         let step = line(r#""event":"stepped","count":10,"user":"","cycle":9"#);
         assert_eq!((&*step.command, &*step.result), ("stepped", "10 cycles"));
+        let replay = line(
+            r#""event":"replay","target":"a.b / c:d @ n4","count":712,"note":"by itself","cycle":712"#,
+        );
+        assert_eq!(replay.target, "a.b / c:d @ n4");
+        assert_eq!(replay.result, "712 cycles · by itself");
         // With its device's system, and hidden by its own box.
         let chamber = Filters {
             target: Some("chamber".into()),

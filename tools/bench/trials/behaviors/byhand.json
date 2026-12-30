@@ -1,0 +1,69 @@
+{
+  "states": ["stopped", "flowing"],
+  "definitions": {
+    "stopped": { "conditions": [
+      { "device": "v1", "state": "closed" },
+      { "device": "mfc1", "state": "idle" }
+    ] }
+  },
+  "behaviors": [
+    {
+      "name": "flow",
+      "title": "Flow for 20 s",
+      "log": {
+        "period_ms": 100,
+        "entries": [
+          { "variable": "mfc1.setpoint", "title": "Flow setpoint" },
+          { "variable": "mfc1.flow", "title": "Flow" }
+        ]
+      },
+      "root": {
+        "kind": "sequence",
+        "children": [
+          { "kind": "command", "title": "Open v1",
+            "commands": [
+              { "device": "v1", "command": "valve.open", "until": "open" }
+            ],
+            "timeout_ms": 5000 },
+          { "kind": "command", "title": "Flow 250 sccm",
+            "commands": [
+              { "device": "mfc1", "command": "mfc.set_flow", "value": 250.0, "until": "controlling" }
+            ],
+            "timeout_ms": 5000 },
+          { "kind": "set_state", "state": "flowing" },
+          { "kind": "wait", "title": "Flow", "ms": 20000 },
+          { "kind": "command", "title": "Flow off",
+            "commands": [
+              { "device": "mfc1", "command": "mfc.set_flow", "value": 0.0, "until": "idle" }
+            ],
+            "timeout_ms": 5000 },
+          { "kind": "command", "title": "Close v1",
+            "commands": [
+              { "device": "v1", "command": "valve.close", "until": "closed" }
+            ],
+            "timeout_ms": 5000 },
+          { "kind": "set_state", "state": "stopped" }
+        ]
+      },
+      "on_abort": {
+        "kind": "all", "title": "Bring to rest",
+        "children": [
+          { "kind": "command", "title": "Flow off",
+            "commands": [
+              { "device": "mfc1", "command": "mfc.set_flow", "value": 0.0, "until": "idle" }
+            ],
+            "timeout_ms": 5000 },
+          { "kind": "command", "title": "Close v1",
+            "commands": [
+              { "device": "v1", "command": "valve.close", "until": "closed" }
+            ],
+            "timeout_ms": 5000 }
+        ]
+      },
+      "rest": { "conditions": [
+        { "device": "v1", "state": "closed" },
+        { "device": "mfc1", "state": "idle" }
+      ] }
+    }
+  ]
+}

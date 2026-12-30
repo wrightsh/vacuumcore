@@ -1,0 +1,35 @@
+# A valve and a flow controller on two loop wires of the bench, for faults made
+# by hand (Goal 23 step 23.10): see bus.toml. Nothing here is real equipment.
+#
+# The system is not called `bench`: on the real bus every tool's saved behaviors
+# are in one folder, by system, and the small tool's are `bench.json`.
+
+[[system]]
+name = "byhand"
+title = "By hand"
+
+# The loop wire is on whenever the output is, so it is an open switch. There is
+# none for shut: that takes its travel time.
+[[device]]
+name = "v1"
+system = "byhand"
+type = "valve"
+normally = "closed"
+output = "do.ch1"
+open_input = "di.ch1"
+open_timeout_ms = 2000
+close_travel_ms = 300
+on_fault = "off"
+
+[[device]]
+name = "mfc1"
+system = "byhand"
+type = "mfc"
+setpoint = "ao.flow"
+flow = "ai.flow"
+full_scale = 500.0
+tolerance_pct = 2.0
+settle_ms = 200
+settle_timeout_ms = 3000
+deviation_ms = 1000
+on_fault = "zero"

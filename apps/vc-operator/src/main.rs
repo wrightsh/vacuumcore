@@ -51,22 +51,25 @@ use crate::app::{Host, OperatorApp};
 /// Commands in flight between the application and the cyclic task.
 const COMMAND_CAPACITY: usize = 64;
 
-const USAGE: &str = "usage: vc-operator [options]\n\nWith no --tool, --config, or --devices, runs the demo tool, rie, on the\nsimulator.\n\n  --layout <file>       layout file: how each system is drawn (default:\n                        layout.json beside the behaviors directory; with\n                        none, a plain grid). A layout.toml of 0.13:\n                        cargo xtask layout-json converts it\n  --theme <name>        start in this theme (by name) instead of the\n                        saved choice\n";
+const USAGE: &str = "usage: vc-operator [options]\n\nWith no --tool, --config, or --devices, runs the demo tool, rie, on the\nsimulator.\n\n  --layout <file>       layout file: how each system is drawn (default:\n                        layout.json beside the behaviors directory; with\n                        none, a plain grid). A layout.toml of 0.13:\n                        cargo xtask layout-json converts it\n  --replay <cell>       simulator only: a trial of the tool, paused one cycle\n                        before its fault, with the simulator window open. The\n                        cell is as docs/trials names it, e.g.\n                        'chamber.vent / chamber.v_vent:stuck @ before'. The\n                        tool folder's files are read, and nothing is saved\n  --as-started          with --replay: the files this station has saved, and\n                        they are saved to\n  --theme <name>        start in this theme (by name) instead of the\n                        saved choice\n";
 
 fn usage() -> String {
     format!("{USAGE}{COMMON_USAGE}")
 }
 
 fn main() -> Result<()> {
+    let [replay, as_started] = vc_host::REPLAY_FLAGS;
     let args = CommonArgs::parse(
         std::env::args().skip(1),
-        &[("--theme", true), ("--layout", true)],
+        &[("--theme", true), ("--layout", true), replay, as_started],
         &usage(),
     )?;
     if args.help {
         println!("{}", usage());
         return Ok(());
     }
+    // A trial to go on with (D226), refused by name on the real bus.
+    let cell = vc_host::replay_asked(&args)?;
     // `--layout`, which only the operator takes.
     let given = args
         .extra("--layout")
@@ -88,7 +91,15 @@ fn main() -> Result<()> {
         layout: given.as_deref(),
     };
     // Every location, once (D159).
-    let locations = Locations::resolve(&args, &start, &Homes::here())?;
+    let homes = Homes::here();
+    let own_home = match args.extra("--as-started") {
+        None if cell.is_some() => Some(vc_host::ReplayHome::new()?),
+        _ => None,
+    };
+    let locations = match &own_home {
+        Some(home) => home.locations(&args, &start, &homes)?,
+        None => Locations::resolve(&args, &start, &homes)?,
+    };
     if vc_host::where_command(&args, &locations, &settings::Storage::per_user().rows()) {
         return Ok(());
     }
@@ -144,6 +155,27 @@ fn main() -> Result<()> {
         faults_to_come,
     } = vc_host::open_backend(&args, &tool.bus, &tool.catalogue)?;
     let (hand, pace) = pace.unzip();
+    // Run before the thread starts, and paused before its first cycle.
+    let mut replay = match &cell {
+        Some(cell) => Some(vc_host::replay(&args, &locations, &tool, cell)?),
+        None => None,
+    };
+    let sim = match &mut replay {
+        Some(replay) => {
+            println!("{}", replay.text.trim_start());
+            println!(
+                "Times are from the behavior's start, at bus time {:.2} s. Paused one cycle before \
+                 the fault: Step or Resume in the simulator window. A run that is held stays so \
+                 until you abort it; the trial aborts it in the next cycle.",
+                replay.starts_s
+            );
+            if let Some(hand) = &hand {
+                hand.pause();
+            }
+            Some(vc_sim::link_to(replay.task.backend_mut(), &tool.bus))
+        }
+        None => sim,
+    };
     let sim_view = sim.map(|handle| {
         let names = vc_host::signal_names(&tool.bus, &tool.devices);
         let names = names.into_iter().map(|n| vc_simview::Name {
@@ -160,8 +192,11 @@ fn main() -> Result<()> {
             .collect();
         let mut view =
             vc_simview::SimView::new(handle, names.collect(), systems, tool.bus.cycle_ms);
-        view.started_with(&faults_at_start, faults_to_come);
-        view.set_open(args.sim_window);
+        match &replay {
+            Some(r) => view.replays(r.cell.clone(), r.task.next_cycle(), r.faults.clone()),
+            None => view.started_with(&faults_at_start, faults_to_come),
+        }
+        view.set_open(args.sim_window || replay.is_some());
         view.set_pace(hand);
         view
     });
@@ -171,15 +206,28 @@ fn main() -> Result<()> {
     let policy = vc_host::load_policy(&args, &locations, &description)?;
     let recorder = vc_host::start_recorder(&locations, &policy)?;
     let (client, core) = local::link(description, COMMAND_CAPACITY);
-    let runner = vc_rt::spawn_paced(
-        backend,
-        &tool.bus,
-        &tool.devices,
-        &behaviors,
-        core,
-        config,
-        pace,
-    )
+    let backend_label = match &replay {
+        Some(replay) => format!("sim, replay of {}", replay.cell),
+        None => backend_label,
+    };
+    let runner = match (replay, pace) {
+        (Some(replay), Some(pace)) => {
+            let opening = vc_rt::Opening {
+                now: replay.now,
+                commands: replay.commands,
+            };
+            vc_rt::spawn_opened(replay.task, core, config, pace, opening)
+        }
+        (_, pace) => vc_rt::spawn_paced(
+            backend,
+            &tool.bus,
+            &tool.devices,
+            &behaviors,
+            core,
+            config,
+            pace,
+        ),
+    }
     .context("starting the cyclic thread")?;
     let signal_exit = vc_host::exit_on_signal(runner.stopper())?;
     for warning in &runner.rt_status().warnings {
@@ -249,5 +297,7 @@ fn main() -> Result<()> {
         }),
     )
     .map_err(|e| anyhow!("application failed: {e}"));
+    // Before `finish`, which does not come back after a signal.
+    drop(own_home);
     signal_exit.finish(result)
 }

@@ -725,6 +725,63 @@ simulator only, for a person who does not know the project (D217 to D220).
 A run on it shows the logic against the model and not the hardware. What the
 demo tool does with seven faults is in `crates/vc-gateway/tests/demo_faults.rs`.
 
+## Trials (Goal 23)
+
+`vc-trials` runs a tool's behaviors on the simulator with something broken, and
+says with nobody reading whether each run did what is wanted (D221 to D226). One
+**trial** is a behavior, a fault, and the cycle it is set in. A **cell** is a behavior
+against one fault with one value, at every point of the behavior.
+
+```
+ tools/<tool>/ ──► Bench ──► reference: the behavior with no fault
+  trials.toml        │            │ its points; a copy of the task at each
+  behaviors/*.json   │            ▼
+                     │       trial: the copy, one fault, to 30 s after the end
+                     ▼            │ events, the tool's snapshot, the plant's
+                   Judge ◄────────┘
+                     │ a class for each point of each cell
+                     ▼
+     docs/trials/<tool>.md, built      <tool>.approved, by the user alone
+```
+
+- **The real task, with no thread.** A trial steps `CyclicTask` on `SimBackend`, as
+  the cyclic thread does, and nothing paces it. It has no gateway, so no
+  access level and no file; the interlocks are in the task and act as ever. No clock
+  is read, so a trial is a function of the tool's files, the fault, and the cycle.
+- **A copy, and not a new start.** The reference is run, and the whole task is
+  copied at each of its points, simulator and all. For this the control crates can
+  be copied (`CyclicTask::copy`), which allocates and is never done in a cycle.
+- **What is wanted is written down** (D222), and approved by the user:
+  *hazards* in `trials.toml`, conditions on the plant's true values that must not hold;
+  *definitions* in the behavior files, what a state means; and *rest*, what a behavior
+  leaves when it fails. The task reads none of them.
+- **Asked of the plant.** `Actuals` finds the true value behind a device, and
+  `on_plant.rs` turns a condition as the tool sees it, `v_gate` is `open`, into a test
+  of that value. What no true value answers is asked of the reading, and listed.
+- **Six classes** (D223), the worst first: Hang; Detected, with a hazard; Detected, not
+  at rest; Silent, which is wrong with nothing noticed; Detected, at rest; Masked. The
+  last two pass. A cell has the class of its worst point. What the run with no fault
+  gets wrong too is its own finding and is left out of the trials held against it, so
+  a wrong reference makes its cells look better than they are.
+- **The document** has the failing cells first, each with a timeline. It is
+  the same bytes each time on Linux. A failing cell can be approved: it is then a
+  finding the user has seen, and the check fails when it changes either way.
+- **Which files** (D226). The tool folder's, so that a verdict depends on no
+  machine; with `--as-started`, those an application would start with. `load_trials`
+  in `vc-host` reads both, for `xtask` and for a replay.
+- **A replay** (D226). `vc-operator --replay '<cell>'` runs the trial to one cycle before
+  its fault, before the cyclic thread starts. The thread then goes on with that
+  task (`spawn_opened` in `vc-rt`), paused, with the fault among the simulator's faults
+  to come. It is on the simulator only, and keeps what it saves in a folder that is
+  taken away at the end.
+
+**The wall.** `vc-trials` depends on the control crates, and nothing in `vc-rt`,
+`vc-system`, or `vc-gateway` depends on it or is given the plant. It can reach no
+real bus. A pass shows the logic against the model: it is not proof of the
+hardware and not a safety case. Four faults were made by hand on the bench and went as
+their trials say (`docs/target-setup.md`, "Faults by hand against their trials"),
+which speaks for the tool's logic and not for the model of a plant.
+
 ## Workspace
 
 ```
@@ -737,6 +794,7 @@ crates/
   vc-ethercat/     safe wrapper, terminal definitions, domain (Goal 1)
   vc-host/         startup shared by the applications         (Goal 4)
                    + tool folders, locations, the Files table (Goal 15)
+                   + loading a tool's trials, and a replay    (Goal 23)
   vc-panel/        the raw I/O and device panel               (Goal 4)
   vc-config/       terminal catalogue, bus file, resolved bus (Goal 2)
                    + instrument files, ports                 (Goal 17)
@@ -757,6 +815,7 @@ crates/
   vc-device/       device state machines, no I/O              (Goal 3)
   vc-serial/       serial ports: the handshake, Modbus RTU    (Goal 17)
   vc-devdoc/       device documents and tool sheets           (Goal 16)
+  vc-trials/       the trials: runner, judge, document        (Goal 23)
   vc-theme/        design tokens, theme files, egui styling   (Goal 4)
   vc-bt/           behavior tree engine                       (Goal 7)
   vc-system/       systems and the tool at run time           (Goal 7)
@@ -769,13 +828,16 @@ tools/             a folder per tool, each with tool.toml   (Goal 15)
   bench/           the bench: bus.toml, devices.toml, the
                    bus-*.toml variants of Goal 2, and a folder
                    per set-up (gauge, turbo, interlocks, mfc,
-                   rf, apc, small-tool, heater)
+                   rf, apc, small-tool, heater, trials, …)
 docs/examples/     the access example
 docs/devices/      a document per device kind, built          (Goal 16)
 docs/tools/        a sheet per tool folder, built             (Goal 16)
+docs/trials/       a document per tool of its trials, built, and
+                   what the user approved of it               (Goal 23)
 xtask/             cargo xtask ci; layout-json, the 0.13 layout
                    converter                                  (Goal 14);
-                   device-docs                                (Goal 16)
+                   device-docs                                (Goal 16);
+                   trials                                     (Goal 23)
 ```
 
 `configs/` became `tools/` in 0.15.0 (D157); older documents name the
@@ -803,6 +865,7 @@ that boundary moves onto a socket, the cyclic task moves into
 `vacuumcored`, and both become clients with no change to their panels.
 
 On the simulator both open its window too, with the Simulator button or
-`--sim-window` ([The simulator](#its-window-goal-22)). It is a window of the
+`--sim-window` ([The simulator](#its-window-goal-22)), and `vc-operator` opens it on a
+trial with `--replay` ([Trials](#trials-goal-23)). It is a window of the
 same process, not a third application, and on the real bus there is no
 button and the flag is refused.

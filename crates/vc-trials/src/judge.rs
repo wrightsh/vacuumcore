@@ -93,6 +93,14 @@ pub struct Tried {
     base: Base,
 }
 
+impl Tried {
+    /// The tool at the point at `point`, just before its cycle.
+    pub(crate) fn copy_at(&self, bench: &Bench, point: usize) -> Rig {
+        let rig = self.copies[point].lock();
+        rig.unwrap_or_else(|e| e.into_inner()).copy(bench)
+    }
+}
+
 /// What a trial is compared with.
 #[derive(Default)]
 struct Base {
@@ -207,10 +215,7 @@ impl<'a> Judge<'a> {
         mut also: impl FnMut(i64, &Rig),
     ) -> Result<(Seen, Rig), TrialError> {
         let here = &tried.reference.points[point];
-        let mut rig = {
-            let rig = tried.copies[point].lock();
-            rig.unwrap_or_else(|e| e.into_inner()).copy(self.bench)
-        };
+        let mut rig = tried.copy_at(self.bench, point);
         let mut watch = Watch::new(self, &tried.case, Some(&tried.base), here.cycle);
         watch.take_over(&rig);
         let to = (&tried.reference, here);

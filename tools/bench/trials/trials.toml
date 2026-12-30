@@ -1,0 +1,17 @@
+# The trials of the bench's faults by hand (Goal 23 step 23.10). Nothing is
+# simulated behind these two devices, so what is true is what the tool reads.
+# Run one cell at a time; no document of this tool is kept or approved.
+format = 1
+
+[[hazard]]
+id = "BYHAND-H1"
+title = "The valve's output stays on when the run should be over"
+when = [ { output = "byhand.v1", on = true } ]
+for_ms = 30000
+source = ["goal-23"]
+
+# The loop wire pulled out: an open input reads 0 V.
+[[fault]]
+on = ["byhand.mfc1[ai.flow]"]
+fault = "force"
+values = [0]

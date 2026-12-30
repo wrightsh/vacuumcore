@@ -1575,6 +1575,16 @@ impl SimBackend {
         row.check(fault.value, raw)
     }
 
+    /// Set each of `faults` in the cycle whose bus time reaches its own, and no
+    /// others that were to come. Call it between two cycles: it allocates.
+    pub fn set_later(&mut self, faults: Vec<TimedFault>) -> Result<(), FaultError> {
+        for timed in &faults {
+            self.check_fault(timed.fault)?;
+        }
+        self.set_timed(faults);
+        Ok(())
+    }
+
     /// Set each of `faults` at its time from now on, and those of one time
     /// in their order.
     pub(crate) fn set_timed(&mut self, mut faults: Vec<TimedFault>) {

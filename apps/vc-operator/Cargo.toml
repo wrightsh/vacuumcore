@@ -28,12 +28,12 @@ vc-host.workspace = true
 vc-io.workspace = true
 vc-panel.workspace = true
 vc-rt.workspace = true
+vc-sim.workspace = true
 vc-simview.workspace = true
 vc-theme.workspace = true
 
 [dev-dependencies]
 egui_kittest.workspace = true
-vc-sim.workspace = true
 
 [lints]
 workspace = true

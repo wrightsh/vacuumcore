@@ -527,10 +527,13 @@ is not in the bytes.
 
 ```
 cargo xtask trials [--check] [--tool <name>]
-                   # step 23.8a: a folder, --out, --behavior, --as-started
-cargo xtask trials --tool <name> --list
-cargo xtask trials --tool <name> --cell <id>
-cargo xtask trials --approve <tool or folder> [--out <folder>]
+cargo xtask trials [--check] --tool <name or folder> --out <folder>
+cargo xtask trials --tool <name or folder> --check --behavior <system>.<behavior>
+cargo xtask trials --tool <name or folder> --list | --authored
+cargo xtask trials --tool <name or folder> --cell <id>
+cargo xtask trials --approve <name>
+cargo xtask trials --approve <name or folder> --out <folder>
+                   # --as-started with --check, --cell, --list, --authored
 ```
 
 - A cell's id is what a person would say:
@@ -612,7 +615,8 @@ and beside them.
 1. Edit the behavior, on the Behaviors tab of the simulator or in its
    file.
 2. `cargo xtask trials --tool <name or folder> --check --behavior
-   chamber.vent`, with `--as-started` if it was saved from the tab.
+   chamber.vent`, with `--as-started` if it was saved from the tab, and
+   with `--out` for a tool outside the repository.
 3. Read what it lists. No cell whose class moved: the edit is as it was
    to every fault at every point. Otherwise each such cell has its old and
    new class and its timeline, and its id replays it.
@@ -684,8 +688,10 @@ the `--sim-fault` line and the time in its timeline.
   definition nor a `none`: each refused by name.
 - **A new kind** without its line in the table does not compile.
 - **A changed behavior:** a node added to `vent` that changes nothing
-  gives "points changed" and no cell; the close of the roughing valve
-  taken out of it gives the cells that moved, and only those. With
+  gives "points changed" and no cell; the vent valve no longer shut by its
+  `on_abort` gives the cells that moved, and only those. (The close of the
+  roughing valve, named here first, is no such edit: `pump_down` has shut that
+  valve already, and no cell moves.) With
   `--as-started` a behavior file in station data is the one tried, and
   without it the tool folder's is. A folder outside the repository is
   checked and approved in its `--out` folder.
@@ -966,26 +972,126 @@ the `--sim-fault` line and the time in its timeline.
   | C | A valve with no position switches is stuck, or has no air, and is taken for where it was sent (EVAP-H1 to H3, H6 to H8, H10) | 8 | To settle: which valves of the SJ-26 can have switches |
   | D | The high-vacuum valve leaks by while the pump cools or warms, and nothing looks at the cryo gauge then | 2 | Accepted |
   | E | The bus is lost in `park_dome`, and the contactor's state is by reading only, so it cannot be shown to be off | 1 | Accepted: the judge cannot know, and the output is off |
-- [ ] **23.8a A changed behavior, and a tool elsewhere.** `--behavior`,
+- [x] **23.8a A changed behavior, and a tool elsewhere.** `--behavior`,
   `--as-started`, the comparison by cell where the points changed, and
   `--check` and `--approve` in an `--out` folder.
   *Check:* the user copies `tools/rie` to a folder outside the repository,
   approves it there, changes `vent` on the Behaviors tab, and reads what
   the check lists; the time it took is written here.
-- [ ] **23.9 Replay.** `--replay`, the log's line. (The goal can be cut
+  *Result, 2026-12-29:* the user copied `tools/rie` as `rie-copy`, approved it there
+  (about 5 minutes, as its document before), and changed `vent` on the Behaviors tab.
+  - The first save waited for 600 Torr and had lost its last node, so `vent` ended on
+    `venting`, which has no definition. The check refused it.
+  - With the node back, 2,744 trials took 10 s, and 9 changes were listed. The first
+    of them by weight: `vent` with nothing broken went from Masked to Silent, since it
+    says `vented` at 600 Torr and that is defined as above 700.
+  - Two cells went from Silent to Masked, the chamber gauge reading high, and are no
+    better: what the run with no fault shows too is left out of a cell.
+  - Two messages were made clearer after it. The refusal names the behavior that ends
+    on the state. A run with no fault whose class moved comes first, with its timeline,
+    and says that it can make cells look better than they are.
+
+  The comparison by cell was there since step 23.6. What was found or decided on the
+  way:
+  - `vent` alone, with `tool.shut_down` that runs it, is 2,744 trials and 11 s on
+    the target. With the vent valve left open by its `on_abort`, on a copy, 24 cells
+    are listed, each with its timeline.
+  - `--behavior` ends well where only the points are others: no class has moved.
+    The whole check still asks for the new points to be approved.
+  - It names the behaviors that are not run, though they start from where the edited
+    one leaves the tool. An edit to `pump_down` can move cells of `vent`, and only the
+    whole check sees those.
+  - `--as-started` is for `--check`, `--cell`, `--list`, and `--authored`. It compares
+    classes and no document, and it is refused with `--approve` and with building a
+    document: what is approved is a tool folder. A behavior saved from the tab is
+    copied into the tool folder first.
+  - The document of a folder names it `<folder>`, so its bytes do not depend on where
+    it is. `--out` is refused inside the tool folder (D158).
+  - A copy of `tools/rie` is still called `rie`, so it shares the station data of the
+    built-in tool. Give the copy another `name` in its `tool.toml` before editing it on
+    the Behaviors tab.
+  - Behaviors that a station saved before step 23.4 have no `definitions` and no
+    `rest`, so `--as-started` refuses them and names each one missing. The target's own
+    saved files for `rie` are such. The keys are copied from the tool folder's files, or
+    the behavior is saved again from these.
+- [x] **23.9 Replay.** `--replay`, the log's line. (The goal can be cut
   before this step.)
   *Check:* the user replays one Silent cell and one Detected with a hazard,
   and sees in the window what the timeline says.
-- [ ] **23.10 At the bench.** The user chooses the faults (row 17), and they
+  *Result, 2026-12-29:* the user replayed `loadlock.vent / loadlock.v_rough:stuck @
+  before` (a hazard) and `chamber.vent / chamber.g_chamber:offset_v=0.5 @ before`
+  (Silent), and the window showed what the timelines say. The command log has each
+  event in the cycle the timeline gives, up to the time-out at 60.52 s in the first.
+  Of the user's five starts one crashed before a window appeared. The cause is not
+  known; it is with the open issue on the startup crash in `docs/target-setup.md`.
+  What was decided on the way:
+  - `vc-operator --tool <name or folder> --replay '<cell>'`, by an id as the document
+    has it, a case too. With no point it is the first worst one. The terminal has the
+    cell's timeline, and the bus time that its times are from.
+  - It reads the tool folder alone, as the documents do, so the cell is the one in
+    them. What the application saves goes to a folder that is taken away at the end,
+    process data too, so this station's own files are neither read nor written over.
+    The command log and the passwords are the station's. `--as-started` reads and
+    saves the station's files.
+  - A test holds six replays to their trials for up to 3,000 cycles after the pause,
+    snapshot for snapshot and true value for true value.
+  - Where the fault comes before the behavior, the start is still to come at the
+    pause. The cyclic loop gives it in its own cycle, so a replay needs no person to
+    start it and `vc-rt` has an entry for a task that has run already
+    (`spawn_opened`). The loop of a normal start is as it was.
+  - One difference is left on purpose: a run that is held is aborted by the trial in
+    the next cycle, and in a replay by the person.
+  - Refused by name: the real bus, the other `--sim` faults, `--no-loopback`, and
+    file flags without `--as-started`. `vc-bench` does not take the flag.
+- [x] **23.10 At the bench.** The user chooses the faults (row 17), and they
   are made by hand, against their cells. `tools/bench/small-tool` has no
   trials file, so it gets one here if it is the set-up.
   *Check:* each is written into `docs/target-setup.md` with what differed.
-- [ ] **23.11 Documents:** architecture ("Trials"); AGENTS.md, a section
+  *Chosen by the user, 2026-12-29:* four. A switch that never reports; a switch lost
+  during a run; an analog input at 0 V during a run; the EtherCAT cable pulled
+  during a run. The set-up is a new one, `tools/bench/trials`, on wires that are
+  there: `small-tool` expects the EL3314, which is off the rail, and its switches
+  are played by a person, so a run of it has no reference. The list to follow is in
+  `docs/target-setup.md`, "Faults by hand against their trials".
+  *Result, 2026-12-29:* all four went as their trials say, in the same order and,
+  from the moment the tool noticed, within one cycle. With nothing broken the run was
+  0.03 s longer. The moments of the pulls are in no log, so the time to notice is
+  checked for two: 2.00 s for the switch that never reports, and 1.0 to 1.1 s, against
+  1.00 s, for the flow. This says that the tool's logic does on the real bus what it
+  does in a trial. It says nothing of a plant: there is none on the bench.
+- [x] **23.11 Documents:** architecture ("Trials"); AGENTS.md, a section
   of the same name; the README; the roadmap; the add-device skill's step
   for a kind's line in the table; a skill for drafting a tool's trials
   file, the one place an agent writes it (D171).
+  *Result, 2026-12-29:* all of them. The skill is `draft-trials`. Its commands and the
+  forms of its lines were tried on a copy of the evaporator with a rest taken out. D226
+  says what steps 23.8a to 23.10 settled. In the add-device skill the lines that do not
+  compile without a new kind are told apart from two that do, and so are easily missed:
+  `threshold_on_plant` and `driven`.
 - [ ] **23.12 On the target. The version.**
   *Check:* the acceptance criteria below. 0.23.0 comes after 0.22.0.
+  *Begun 2026-12-29.* The list for the target is in `docs/target-setup.md`, "The trials'
+  goal on the target". Checked so far:
+  - A run with no fault is as it was before the goal. The demo's nine behaviors that take
+    no recipe and the evaporator's five were run one after the other by the
+    program before the goal (`4ae16d0`) and by this one: the snapshot, the plant, and the
+    outcomes were the same in each of 51,157 cycles. The behaviors with a recipe were
+    not in it.
+  - `sim_cost`, before and after, in µs a cycle: the demo's task 3.79 and 3.76, its simulator
+    0.72 and 0.75; the evaporator's task 3.19 and 3.25, its simulator 0.61 and 0.61. The task
+    is over 2,600 times real time.
+  - On GitHub, on `main` with step 23.8: all three jobs passed, macOS for the first time
+    in this goal. The trials of both tools with their build took 11 minutes 17 s, and the
+    code's job on Linux 5 minutes 30 s. It took 2 minutes 48 s before the goal, so
+    "takes what it took" is not met; what the trials' own tests add to it was not
+    measured.
+  - `main` has no branch protection, so the trials' job is not needed for a merge
+    until the user sets that on GitHub.
+  - The timing pair, 2026-12-29: met. 0 overruns, maxima of 163 and 170 µs, and the
+    99.9 % level 119 µs before the goal and 124 with it. The outputs went off when the
+    window was closed and after `kill -9`, and the status bar has no simulator button.
+  - Left: the version, and the two criteria above that are not met as written, for the
+    user to settle: the time of the code's own job, and the trials' job needed for a merge.
 
 What a trial shows about the tool on the way is listed in its step's
 result and fixed in a change of its own, as in Goals 16, 18, and 22.
@@ -1078,7 +1184,7 @@ alone.
 | 14 | How many points are enough | Before; each node's start; 10 %, 50 %, and 90 % of each leaf longer than 1 s; after. Counted and timed in step 23.3 before it is fixed | Accepted; in a recipe, the first and the last step alone (row 15) |
 | 15 | How long CI may take, and what runs only on request | Every trial of both built-in tools for every change, in a job of its own on Linux, in release, beside the code's job and needed for a merge as it is: no more than 5 minutes on the CI machine, its build apart. If it is more: first the tool as `from` leaves it is kept and not run again for each trial, then the points inside waits run only with `--full`. Nothing is left out without a line in the document | Changed, from the times of step 23.3: a job of its own on Linux, with status bits that the task cannot tell apart left out, and points in a recipe's first and last steps alone. 15 minutes and not 5 |
 | 16 | The new keys on the Behaviors tab | Shown, kept through a save, and edited in the file | Accepted |
-| 17 | Which faults are confirmed at the bench | Three that a hand can make on `tools/bench/small-tool` with indicator loads: a switch that does not report (its loop wire pulled); the cable pulled in a behavior; an analog input at 0 V. The user may name others | Open: chosen at step 23.10 |
+| 17 | Which faults are confirmed at the bench | Three that a hand can make on `tools/bench/small-tool` with indicator loads: a switch that does not report (its loop wire pulled); the cable pulled in a behavior; an analog input at 0 V. The user may name others | Chosen 2026-12-29: these three, and the switch lost during a run; on `tools/bench/trials` |
 | 18 | The time allowed, and the dwell | The reference's time, the longest time-out in the trees, and 60 s; 30 s. Both can be set for one `[[trial]]` | Accepted |
 | 19 | Where approval is kept | `docs/trials/<tool>.approved`, written by `--approve` alone: one command for the authored lines and the classes. A tool folder holds no approval | Accepted |
 | 20 | Replay | `--replay <cell>`: the application runs the trial's cycles itself before the thread starts, then pauses. Not chosen: a fault at a bus time and a person starting the behavior, which is never the same cycle | Accepted |

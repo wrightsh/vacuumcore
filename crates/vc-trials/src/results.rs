@@ -197,6 +197,13 @@ impl Judge<'_> {
         tool: &str,
         threads: usize,
     ) -> Result<String, String> {
+        let found = self.find(plan, id, threads)?;
+        self.found_text(&found, tool)
+    }
+
+    /// The trial that `id` names, up to its first fault. Of a whole cell that
+    /// is the first point with the cell's class.
+    pub(crate) fn find(&self, plan: &Plan, id: &str, threads: usize) -> Result<Found, String> {
         let (behavior, what) = id
             .split_once(" / ")
             .ok_or("a cell is `<behavior> / <fault> @ <point>`, or `<behavior> / case <name>`")?;
@@ -204,7 +211,18 @@ impl Judge<'_> {
             let mut all = plan.cases.iter();
             let case = all.find(|c| c.name == name && c.run.name == behavior);
             let case = case.ok_or(format!("`{behavior}` has no case `{name}`"))?;
-            return Ok(case_text(self, &self.case(case, &[])?, tool));
+            let wrong = |e: String| format!("case `{}`: {e}", case.name);
+            let tried = self.reference(&case.run);
+            let tried = tried.map_err(|e| wrong(e.to_string()))?;
+            let (point, faults) = case_faults(case, &tried).map_err(wrong)?;
+            return Ok(Found {
+                id: id.to_owned(),
+                behavior: behavior.to_owned(),
+                tried,
+                point,
+                faults,
+                what: Named::Case(case.clone()),
+            });
         }
         let (fault, at) = match what.split_once(" @ ") {
             Some((fault, at)) => (fault, Some(at)),
@@ -235,13 +253,27 @@ impl Judge<'_> {
                 cell.worst_point()
             }
         };
-        let timeline = self.timeline_at(&tried, point, cell.set, &cell.name)?;
-        let behavior = BehaviorResult {
-            name: planned.name.clone(),
+        let at = &points[point];
+        Ok(Found {
+            id: format!("{behavior} / {} @ {}", cell.name, at.name),
+            behavior: planned.name.clone(),
+            faults: vec![(at.cycle, cell.set, cell.name.clone())],
             tried,
-            cells: Vec::new(),
-        };
-        Ok(cell_text(self, &behavior, &cell, (point, &timeline), tool))
+            point,
+            what: Named::Cell(cell),
+        })
+    }
+
+    /// What `find` found, with its timeline, as the document of `tool` has it.
+    pub(crate) fn found_text(&self, found: &Found, tool: &str) -> Result<String, String> {
+        let timeline = self.timeline(&found.tried, found.point, &found.faults)?;
+        Ok(match &found.what {
+            Named::Case(case) => case_text(self, &case_result(case, timeline), tool),
+            Named::Cell(cell) => {
+                let at = &found.tried.reference.points[found.point].name;
+                cell_text(self, &found.behavior, cell, (at, &timeline), tool)
+            }
+        })
     }
 
     /// `set` at the point at `point`, with its timeline.
@@ -270,31 +302,62 @@ impl Judge<'_> {
                 &own
             }
         };
-        let names = &tried.reference.names;
-        let mut faults = Vec::new();
-        for f in &case.faults {
-            let at = names.iter().find(|(name, _)| *name == f.at);
-            let (_, at) = at.ok_or_else(|| {
-                wrong(format!(
-                    "`{}` has no point `{}`: a node that runs, in a recipe's first or last step, \
-                     and a `pct` only of what lasts longer than 1 s",
-                    case.run.name, f.at
-                ))
-            })?;
-            faults.push((*at, f.fault, f.name.clone()));
-        }
-        faults.sort_by_key(|(at, ..)| *at);
-        // A case has a fault, and a point is in the cycle of every name.
-        let first = faults.first().map_or(-1, |(at, ..)| *at);
-        let mut points = tried.reference.points.iter();
-        let point = points.position(|p| p.cycle == first).unwrap_or(0);
+        let (point, faults) = case_faults(case, tried).map_err(wrong)?;
         let timeline = self.timeline(tried, point, &faults).map_err(wrong)?;
-        Ok(CaseResult {
-            name: case.name.clone(),
-            title: case.title.clone(),
-            run: case.run.name.clone(),
-            class: timeline.class,
-            timeline,
-        })
+        Ok(case_result(case, timeline))
     }
+}
+
+/// A trial found by its id.
+pub(crate) struct Found {
+    /// With its point, whether that was given or not.
+    pub id: String,
+    pub behavior: String,
+    pub tried: Tried,
+    pub point: usize,
+    /// Each with its cycle and its name, the first of them at `point`.
+    pub faults: Vec<(i64, Fault, String)>,
+    pub what: Named,
+}
+
+pub(crate) enum Named {
+    Cell(Cell),
+    Case(PlannedCase),
+}
+
+fn case_result(case: &PlannedCase, timeline: Timeline) -> CaseResult {
+    CaseResult {
+        name: case.name.clone(),
+        title: case.title.clone(),
+        run: case.run.name.clone(),
+        class: timeline.class,
+        timeline,
+    }
+}
+
+/// The point of the first fault of `case`, and each with its cycle.
+#[allow(clippy::type_complexity)] // as `Judge::timeline` takes them
+fn case_faults(
+    case: &PlannedCase,
+    tried: &Tried,
+) -> Result<(usize, Vec<(i64, Fault, String)>), String> {
+    let names = &tried.reference.names;
+    let mut faults = Vec::new();
+    for f in &case.faults {
+        let at = names.iter().find(|(name, _)| *name == f.at);
+        let (_, at) = at.ok_or_else(|| {
+            format!(
+                "`{}` has no point `{}`: a node that runs, in a recipe's first or last step, \
+                 and a `pct` only of what lasts longer than 1 s",
+                case.run.name, f.at
+            )
+        })?;
+        faults.push((*at, f.fault, f.name.clone()));
+    }
+    faults.sort_by_key(|(at, ..)| *at);
+    // A case has a fault, and a point is in the cycle of every name.
+    let first = faults.first().map_or(-1, |(at, ..)| *at);
+    let mut points = tried.reference.points.iter();
+    let point = points.position(|p| p.cycle == first).unwrap_or(0);
+    Ok((point, faults))
 }
