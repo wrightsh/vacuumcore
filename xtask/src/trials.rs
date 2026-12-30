@@ -860,98 +860,6 @@ mod tests {
         assert_eq!(own.folder, DOCUMENTS);
     }
 
-    /// A folder with what [`Repo::open`] reads, so that no test approves or
-    /// builds the repository's.
-    #[cfg(target_os = "linux")]
-    fn elsewhere(name: &str) -> Repo {
-        let name = format!("vc-trials-{}-{name}", std::process::id());
-        let to = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(to.join("docs/goals")).unwrap();
-        std::fs::write(to.join("docs/decisions.md"), "").unwrap();
-        Repo::open(to).unwrap()
-    }
-
-    /// The whole way of a tool, on a few of the demo's trials: not approved,
-    /// built, approved, checked, changed.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_class_that_changes_is_named_until_it_is_approved() {
-        let repo = elsewhere("approve");
-        let loaded = of("rie").unwrap();
-        let def = loaded.def.as_ref().unwrap();
-        let (mut plan, _) = loaded.bench.plan(def, &loaded.recipes);
-        plan.behaviors.retain(|b| b.name == "loadlock.vent");
-        plan.faults.retain(|(f, _)| f.on == "loadlock.v_vent");
-        plan.cases.clear();
-        let mut ran = Ran::run(&loaded, kept(&loaded, None).unwrap(), def, plan).unwrap();
-        let found = |ran: &Ran<'_>| check(&repo, ran).unwrap();
-        let says = |found: &[String], wanted: &[&str]| {
-            assert_eq!(found.len(), wanted.len(), "{found:#?}");
-            for (line, wanted) in found.iter().zip(wanted) {
-                assert!(line.contains(wanted), "{wanted:?}: {found:#?}");
-            }
-        };
-        says(
-            &found(&ran),
-            &["rie: not approved until", "there is no docs/trials/rie.md"],
-        );
-        // Nothing to have read, so nothing to approve.
-        let why = approve(&repo, &ran, "2026-01-02").unwrap_err().to_string();
-        assert!(why.contains("read it, and approve it then"), "{why}");
-        let document = ran.document(&Standing::Never);
-        write_built(&repo, "docs/trials/rie.md", &document).unwrap();
-        says(&found(&ran), &["rie: not approved until"]);
-
-        approve(&repo, &ran, "2026-01-02").unwrap();
-        says(&found(&ran), &[]);
-        let first = repo.read("docs/trials/rie.approved").unwrap();
-        let built = repo.read("docs/trials/rie.md").unwrap();
-        assert!(built.contains("the classes: approved 2026-01-02."));
-        // Again on another day: nothing changed, so the day stays.
-        approve(&repo, &ran, "2026-03-04").unwrap();
-        assert_eq!(repo.read("docs/trials/rie.approved").unwrap(), first);
-
-        // One class moves.
-        let cell = &mut ran.results.behaviors[0].cells[0];
-        let (id, was) = (cell.name.clone(), cell.class().name());
-        cell.points[0] = Class::Hang;
-        let now = found(&ran);
-        let line = format!("loadlock.vent / {id}: {was}, now Hang; ");
-        says(
-            &now,
-            &[
-                "rie: not as approved on 2026-01-02",
-                &line,
-                "is not what would be built",
-            ],
-        );
-        assert!(now[1].contains(" at before"), "{now:#?}");
-        ran.results.behaviors[0].cells[0].points[0] = was_letter(&first, &id);
-        says(&found(&ran), &[]);
-
-        // An authored line.
-        ran.digest = "0".to_owned();
-        says(
-            &found(&ran),
-            &[
-                "has changed since it was approved on 2026-01-02",
-                "is not what would be built",
-            ],
-        );
-        std::fs::remove_dir_all(&repo.root).unwrap();
-    }
-
-    /// The class of the first point of `cell` in an approved file.
-    #[cfg(target_os = "linux")]
-    fn was_letter(approved: &str, cell: &str) -> Class {
-        let mut lines = approved.lines();
-        let line = lines
-            .find(|l| l.starts_with(&format!("\"{cell}\"")))
-            .unwrap();
-        let (_, letters) = line.rsplit_once(' ').unwrap();
-        Class::of_letter(letters.chars().next().unwrap()).unwrap()
-    }
-
     /// The document in the repository has every fault that the simulator
     /// takes, in its table or under what is not tried, and every behavior.
     #[test]
@@ -981,139 +889,13 @@ mod tests {
         to
     }
 
-    /// The demo's folder copied to `to`, with `edit` on its chamber's
-    /// behaviors.
-    fn copy_of_the_demo(to: &Path, edit: impl Fn(String) -> String) {
-        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/rie");
-        for dir in ["", "behaviors", "recipes"] {
-            std::fs::create_dir_all(to.join(dir)).unwrap();
-            for entry in std::fs::read_dir(from.join(dir)).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_file() {
-                    let text = std::fs::read_to_string(&path).unwrap();
-                    let name = path.file_name().unwrap();
-                    let text = match name == "chamber.json" {
-                        true => edit(text),
-                        false => text,
-                    };
-                    std::fs::write(to.join(dir).join(name), text).unwrap();
-                }
-            }
-        }
-    }
-
     /// `text` with `old` replaced in its one place.
     fn edited(text: &str, old: &str, new: &str) -> String {
         assert_eq!(text.matches(old).count(), 1, "{old}");
         text.replacen(old, new, 1)
     }
 
-    const FULL: &str = r#"[ { "device": "g_chamber", "above": 700.0 } ]"#;
     const LAST: &str = r#"{ "kind": "set_state", "state": "vented" }"#;
-    /// The close of the vent valve when `vent` fails, and one of the roughing
-    /// valve, which is shut already.
-    const ON_ABORT: &str = r#"{ "kind": "command", "title": "Close vent valve",
-        "commands": [
-          { "device": "v_vent", "command": "valve.close", "until": "closed" }"#;
-
-    /// The whole way of a tool outside the repository: approved in its
-    /// `--out` folder, a behavior edited, and what the check lists.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn an_edited_behavior_is_checked_alone_against_its_approval() {
-        let repo = elsewhere("edited");
-        let dir = scratch("edited-tool");
-        let (tool, out) = (dir.join("tool"), dir.join("kept"));
-        let (tool, out) = (tool.to_str().unwrap(), out.to_str().unwrap());
-        // The trials of `vent` and what runs it, on two of the faults.
-        let run = |loaded: &Loaded, then: &dyn Fn(&Ran<'_>, &Plan)| {
-            let def = loaded.def.as_ref().unwrap();
-            let (whole, problems) = loaded.bench.plan(def, &loaded.recipes);
-            assert!(problems.is_empty(), "{problems:#?}");
-            let mut part = whole.part(&loaded.bench, "chamber.vent").unwrap();
-            part.plan.faults.retain(|(f, _)| {
-                let fault = (&*f.on, f.row.kind.name());
-                [("chamber.v_rough", "stuck"), ("chamber.g_chamber", "dead")].contains(&fault)
-            });
-            part.plan.behaviors.retain(|b| b.name == "chamber.vent");
-            let kept = kept(loaded, Some(out)).unwrap();
-            let ran = Ran::run(loaded, kept, def, part.plan).unwrap();
-            then(&ran, &whole);
-        };
-        copy_of_the_demo(Path::new(tool), |text| text);
-        run(&of(tool).unwrap(), &|ran, whole| {
-            let why = changed(&repo, ran, whole, "chamber.vent").unwrap_err();
-            assert!(why.to_string().contains("nothing to compare with"), "{why}");
-            let text = ran.document(&Standing::Never);
-            assert!(text.contains("--tool <folder> --cell"), "{text}");
-            assert!(!text.contains(tool));
-            write_built(&repo, &ran.document_path(), &text).unwrap();
-            let found = check(&repo, ran).unwrap();
-            assert!(found[0].contains(&format!("--approve {tool} --out {out}")));
-            approve(&repo, ran, "2026-01-02").unwrap();
-            assert_eq!(check(&repo, ran).unwrap(), Vec::<String>::new());
-            let (text, moved) = changed(&repo, ran, whole, "chamber.vent").unwrap();
-            assert_eq!(moved, 0);
-            assert!(text.ends_with("2026-01-02:\n  no class moved\n"), "{text}");
-        });
-        assert!(Path::new(out).join("rie.approved").is_file());
-        assert!(!repo.root.join(DOCUMENTS).exists());
-
-        // A node that changes nothing.
-        let twice = |text: String| edited(&text, LAST, &format!("{LAST}, {LAST}"));
-        copy_of_the_demo(Path::new(tool), twice);
-        run(&of(tool).unwrap(), &|ran, whole| {
-            let (text, moved) = changed(&repo, ran, whole, "chamber.vent").unwrap();
-            assert_eq!(moved, 0, "{text}");
-            assert!(text.contains("chamber.vent: its points changed"), "{text}");
-            assert!(text.contains("  no class moved\n"), "{text}");
-        });
-
-        // The vent valve is no longer shut when it fails.
-        let open = |text: String| {
-            let other = ON_ABORT.replace("v_vent", "v_rough");
-            edited(&text, ON_ABORT, &other)
-        };
-        copy_of_the_demo(Path::new(tool), open);
-        run(&of(tool).unwrap(), &|ran, whole| {
-            let (text, moved) = changed(&repo, ran, whole, "chamber.vent").unwrap();
-            assert_eq!(moved, 1, "{text}");
-            let id = "chamber.vent / chamber.g_chamber:dead";
-            let line = format!("  {id}: Silent, now Detected, not at rest; ");
-            assert!(text.contains(&line), "{text}");
-            // With its timeline, and the words that show it again.
-            assert!(text.contains(&format!("### `{id} @ ")), "{text}");
-            assert!(text.contains(&format!("--tool {tool} --cell '{id} @ ")));
-        });
-        // It says `vented` too soon, with nothing broken: that is said first.
-        let soon = |text: String| edited(&text, FULL, &FULL.replace("700", "600"));
-        copy_of_the_demo(Path::new(tool), soon);
-        run(&of(tool).unwrap(), &|ran, whole| {
-            let (text, moved) = changed(&repo, ran, whole, "chamber.vent").unwrap();
-            assert!(moved > 0);
-            let head = "\n### `chamber.vent`, with no fault\n\n**Silent**. Its trials are";
-            assert!(text.starts_with(head), "{text}");
-            assert!(
-                text.contains("s: chamber says vented, but not on the plant"),
-                "{text}"
-            );
-            let (_, list) = text.split_once("Against what was approved").unwrap();
-            let first = list.lines().nth(1).unwrap();
-            assert_eq!(first, "  chamber.vent, with no fault: Masked, now Silent");
-        });
-
-        // It ends on a state that nothing defines.
-        copy_of_the_demo(Path::new(tool), |text| {
-            edited(&text, LAST, &LAST.replace("vented", "venting"))
-        });
-        let (_, problems) = authored(&repo, &of(tool).unwrap()).unwrap();
-        let wanted = "state `venting` of `chamber` has no definition, and a success of \
-                      `chamber.vent` ends on it";
-        assert!(problems.iter().any(|p| p == wanted), "{problems:#?}");
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::remove_dir_all(&repo.root).unwrap();
-    }
-
     /// What a station has saved is read where that is asked for, and only
     /// there; nothing is written.
     #[test]
@@ -1158,5 +940,228 @@ mod tests {
         assert!(!heading(&shipped).contains(&file));
         assert_eq!(started.words, "rie --as-started");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What is built and approved, which is for Linux alone (row 27). The helpers
+    /// that only these tests use are in here with them: outside, macOS has them
+    /// unused, and clippy fails there.
+    #[cfg(target_os = "linux")]
+    mod on_linux {
+        use super::*;
+
+        /// A folder with what [`Repo::open`] reads, so that no test approves or
+        /// builds the repository's.
+        fn elsewhere(name: &str) -> Repo {
+            let name = format!("vc-trials-{}-{name}", std::process::id());
+            let to = std::env::temp_dir().join(name);
+            std::fs::create_dir_all(to.join("docs/goals")).unwrap();
+            std::fs::write(to.join("docs/decisions.md"), "").unwrap();
+            Repo::open(to).unwrap()
+        }
+
+        /// The class of the first point of `cell` in an approved file.
+        fn was_letter(approved: &str, cell: &str) -> Class {
+            let mut lines = approved.lines();
+            let line = lines
+                .find(|l| l.starts_with(&format!("\"{cell}\"")))
+                .unwrap();
+            let (_, letters) = line.rsplit_once(' ').unwrap();
+            Class::of_letter(letters.chars().next().unwrap()).unwrap()
+        }
+
+        /// The demo's folder copied to `to`, with `edit` on its chamber's
+        /// behaviors.
+        fn copy_of_the_demo(to: &Path, edit: impl Fn(String) -> String) {
+            let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/rie");
+            for dir in ["", "behaviors", "recipes"] {
+                std::fs::create_dir_all(to.join(dir)).unwrap();
+                for entry in std::fs::read_dir(from.join(dir)).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path.is_file() {
+                        let text = std::fs::read_to_string(&path).unwrap();
+                        let name = path.file_name().unwrap();
+                        let text = match name == "chamber.json" {
+                            true => edit(text),
+                            false => text,
+                        };
+                        std::fs::write(to.join(dir).join(name), text).unwrap();
+                    }
+                }
+            }
+        }
+
+        const FULL: &str = r#"[ { "device": "g_chamber", "above": 700.0 } ]"#;
+
+        /// The close of the vent valve when `vent` fails, and one of the roughing
+        /// valve, which is shut already.
+        const ON_ABORT: &str = r#"{ "kind": "command", "title": "Close vent valve",
+        "commands": [
+          { "device": "v_vent", "command": "valve.close", "until": "closed" }"#;
+
+        /// The whole way of a tool, on a few of the demo's trials: not approved,
+        /// built, approved, checked, changed.
+        #[test]
+        fn a_class_that_changes_is_named_until_it_is_approved() {
+            let repo = elsewhere("approve");
+            let loaded = of("rie").unwrap();
+            let def = loaded.def.as_ref().unwrap();
+            let (mut plan, _) = loaded.bench.plan(def, &loaded.recipes);
+            plan.behaviors.retain(|b| b.name == "loadlock.vent");
+            plan.faults.retain(|(f, _)| f.on == "loadlock.v_vent");
+            plan.cases.clear();
+            let mut ran = Ran::run(&loaded, kept(&loaded, None).unwrap(), def, plan).unwrap();
+            let found = |ran: &Ran<'_>| check(&repo, ran).unwrap();
+            let says = |found: &[String], wanted: &[&str]| {
+                assert_eq!(found.len(), wanted.len(), "{found:#?}");
+                for (line, wanted) in found.iter().zip(wanted) {
+                    assert!(line.contains(wanted), "{wanted:?}: {found:#?}");
+                }
+            };
+            says(
+                &found(&ran),
+                &["rie: not approved until", "there is no docs/trials/rie.md"],
+            );
+            // Nothing to have read, so nothing to approve.
+            let why = approve(&repo, &ran, "2026-01-02").unwrap_err().to_string();
+            assert!(why.contains("read it, and approve it then"), "{why}");
+            let document = ran.document(&Standing::Never);
+            write_built(&repo, "docs/trials/rie.md", &document).unwrap();
+            says(&found(&ran), &["rie: not approved until"]);
+
+            approve(&repo, &ran, "2026-01-02").unwrap();
+            says(&found(&ran), &[]);
+            let first = repo.read("docs/trials/rie.approved").unwrap();
+            let built = repo.read("docs/trials/rie.md").unwrap();
+            assert!(built.contains("the classes: approved 2026-01-02."));
+            // Again on another day: nothing changed, so the day stays.
+            approve(&repo, &ran, "2026-03-04").unwrap();
+            assert_eq!(repo.read("docs/trials/rie.approved").unwrap(), first);
+
+            // One class moves.
+            let cell = &mut ran.results.behaviors[0].cells[0];
+            let (id, was) = (cell.name.clone(), cell.class().name());
+            cell.points[0] = Class::Hang;
+            let now = found(&ran);
+            let line = format!("loadlock.vent / {id}: {was}, now Hang; ");
+            says(
+                &now,
+                &[
+                    "rie: not as approved on 2026-01-02",
+                    &line,
+                    "is not what would be built",
+                ],
+            );
+            assert!(now[1].contains(" at before"), "{now:#?}");
+            ran.results.behaviors[0].cells[0].points[0] = was_letter(&first, &id);
+            says(&found(&ran), &[]);
+
+            // An authored line.
+            ran.digest = "0".to_owned();
+            says(
+                &found(&ran),
+                &[
+                    "has changed since it was approved on 2026-01-02",
+                    "is not what would be built",
+                ],
+            );
+            std::fs::remove_dir_all(&repo.root).unwrap();
+        }
+
+        /// The whole way of a tool outside the repository: approved in its
+        /// `--out` folder, a behavior edited, and what the check lists.
+        #[test]
+        fn an_edited_behavior_is_checked_alone_against_its_approval() {
+            let repo = elsewhere("edited");
+            let dir = scratch("edited-tool");
+            let (tool, out) = (dir.join("tool"), dir.join("kept"));
+            let (tool, out) = (tool.to_str().unwrap(), out.to_str().unwrap());
+            // The trials of `vent` and what runs it, on two of the faults.
+            let run = |loaded: &Loaded, then: &dyn Fn(&Ran<'_>, &Plan)| {
+                let def = loaded.def.as_ref().unwrap();
+                let (whole, problems) = loaded.bench.plan(def, &loaded.recipes);
+                assert!(problems.is_empty(), "{problems:#?}");
+                let mut part = whole.part(&loaded.bench, "chamber.vent").unwrap();
+                part.plan.faults.retain(|(f, _)| {
+                    let fault = (&*f.on, f.row.kind.name());
+                    [("chamber.v_rough", "stuck"), ("chamber.g_chamber", "dead")].contains(&fault)
+                });
+                part.plan.behaviors.retain(|b| b.name == "chamber.vent");
+                let kept = kept(loaded, Some(out)).unwrap();
+                let ran = Ran::run(loaded, kept, def, part.plan).unwrap();
+                then(&ran, &whole);
+            };
+            copy_of_the_demo(Path::new(tool), |text| text);
+            run(&of(tool).unwrap(), &|ran, whole| {
+                let why = changed(&repo, ran, whole, "chamber.vent").unwrap_err();
+                assert!(why.to_string().contains("nothing to compare with"), "{why}");
+                let text = ran.document(&Standing::Never);
+                assert!(text.contains("--tool <folder> --cell"), "{text}");
+                assert!(!text.contains(tool));
+                write_built(&repo, &ran.document_path(), &text).unwrap();
+                let found = check(&repo, ran).unwrap();
+                assert!(found[0].contains(&format!("--approve {tool} --out {out}")));
+                approve(&repo, ran, "2026-01-02").unwrap();
+                assert_eq!(check(&repo, ran).unwrap(), Vec::<String>::new());
+                let (text, moved) = changed(&repo, ran, whole, "chamber.vent").unwrap();
+                assert_eq!(moved, 0);
+                assert!(text.ends_with("2026-01-02:\n  no class moved\n"), "{text}");
+            });
+            assert!(Path::new(out).join("rie.approved").is_file());
+            assert!(!repo.root.join(DOCUMENTS).exists());
+
+            // A node that changes nothing.
+            let twice = |text: String| edited(&text, LAST, &format!("{LAST}, {LAST}"));
+            copy_of_the_demo(Path::new(tool), twice);
+            run(&of(tool).unwrap(), &|ran, whole| {
+                let (text, moved) = changed(&repo, ran, whole, "chamber.vent").unwrap();
+                assert_eq!(moved, 0, "{text}");
+                assert!(text.contains("chamber.vent: its points changed"), "{text}");
+                assert!(text.contains("  no class moved\n"), "{text}");
+            });
+
+            // The vent valve is no longer shut when it fails.
+            let open = |text: String| {
+                let other = ON_ABORT.replace("v_vent", "v_rough");
+                edited(&text, ON_ABORT, &other)
+            };
+            copy_of_the_demo(Path::new(tool), open);
+            run(&of(tool).unwrap(), &|ran, whole| {
+                let (text, moved) = changed(&repo, ran, whole, "chamber.vent").unwrap();
+                assert_eq!(moved, 1, "{text}");
+                let id = "chamber.vent / chamber.g_chamber:dead";
+                let line = format!("  {id}: Silent, now Detected, not at rest; ");
+                assert!(text.contains(&line), "{text}");
+                // With its timeline, and the words that show it again.
+                assert!(text.contains(&format!("### `{id} @ ")), "{text}");
+                assert!(text.contains(&format!("--tool {tool} --cell '{id} @ ")));
+            });
+            // It says `vented` too soon, with nothing broken: that is said first.
+            let soon = |text: String| edited(&text, FULL, &FULL.replace("700", "600"));
+            copy_of_the_demo(Path::new(tool), soon);
+            run(&of(tool).unwrap(), &|ran, whole| {
+                let (text, moved) = changed(&repo, ran, whole, "chamber.vent").unwrap();
+                assert!(moved > 0);
+                let head = "\n### `chamber.vent`, with no fault\n\n**Silent**. Its trials are";
+                assert!(text.starts_with(head), "{text}");
+                assert!(
+                    text.contains("s: chamber says vented, but not on the plant"),
+                    "{text}"
+                );
+                let (_, list) = text.split_once("Against what was approved").unwrap();
+                let first = list.lines().nth(1).unwrap();
+                assert_eq!(first, "  chamber.vent, with no fault: Masked, now Silent");
+            });
+
+            // It ends on a state that nothing defines.
+            copy_of_the_demo(Path::new(tool), |text| {
+                edited(&text, LAST, &LAST.replace("vented", "venting"))
+            });
+            let (_, problems) = authored(&repo, &of(tool).unwrap()).unwrap();
+            let wanted = "state `venting` of `chamber` has no definition, and a success of \
+                      `chamber.vent` ends on it";
+            assert!(problems.iter().any(|p| p == wanted), "{problems:#?}");
+            std::fs::remove_dir_all(&dir).unwrap();
+            std::fs::remove_dir_all(&repo.root).unwrap();
+        }
     }
 }
