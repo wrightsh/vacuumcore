@@ -254,16 +254,15 @@ behavior trees; devices run state machines.
   a contactor on a real output. Room is kept for a chiller, a later goal.
   Plan: [docs/goals/goal-17-serial-instruments.md](docs/goals/goal-17-serial-instruments.md)
 
-- **Goal 18 — A simulated plant, and faults at run time.** Current; steps
-  18.1 to 18.9 done (D186 to D191).
+- **Goal 18 — A simulated plant, and faults at run time.** Done; steps
+  18.1 to 18.10 (D186 to D191).
   The simulator in a crate of its own, `vc-sim`, in three layers
   (actuation, physics, sensing), so that a valve that does not move and a
   switch that does not report are different faults. One table of faults as
   data; a fault set and cleared while the task runs, or at a given bus
   time; the plant's true values readable each cycle; `--sim-list` prints
   what is modelled. No run is judged, and nothing a device or a behavior
-  does changes: what a fault shows is listed as a finding. Step 18.10, the
-  target run and the version, waits for 0.17.0.
+  does changes: what a fault shows is listed as a finding.
   Plan: [docs/goals/goal-18-simulated-plant-and-faults.md](docs/goals/goal-18-simulated-plant-and-faults.md)
 
 - **Goal 19 — RF auto match.** Current; steps 19.1 to 19.9 done (D192 to
@@ -288,7 +287,7 @@ behavior trees; devices run state machines.
 
 - **Goal 21 — Evaporator devices: cryo pump, Geneva indexer, dome drive.**
   Current; steps 21.1 to 21.9 done (D201 to D216), and the documents of
-  21.10. Its version, 0.21.0, waits for 0.17.0 to 0.20.0.
+  21.10. Its version, 0.21.0, waits for 0.19.0 and 0.20.0.
   Three kinds, their simulator models, and a simulated tool folder,
   `tools/evaporator`, laid out like the user's SJ-26, with vacuum and
   motion only. A cryo pump is a small kind (a compressor, a temperature,
@@ -552,6 +551,6 @@ Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
 
 Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
-between goals is `v0.N.1`. The current release is `v0.17.0`. Until 1.0, a
+between goals is `v0.N.1`. The current release is `v0.18.0`. Until 1.0, a
 new release may change the format of device, behavior, recipe, or access
 files; the goal document says what changed.

@@ -21,8 +21,8 @@ Written against the repository at 0.16.0 with Goal 18 done but for step
 - **No match is on the bench, and which one comes is open.** The design is
   for an interface that several makers share ("The hardware"), so nothing
   up to step 19.9 needs one.
-- The version, 0.19.0, comes after 0.18.0, which waits for 0.17.0 and so
-  for the E5CC.
+- The version, 0.19.0, comes after 0.18.0, which is out (2026-12-30). What it
+  waits for is step 19.10.
 - The kind is added with the add-device skill. Its step 0 asks about
   commands, Reset, faults, interlocks, abort and hold, assumptions, and
   readings; the answers are in the design and under "Step 19.2".
