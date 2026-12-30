@@ -1101,7 +1101,7 @@ mod tests {
                  [`heater.tc_heater`](#heatertc_heater), `run_output` |",
                 "| `e5cc.pv` | analog input | `0x2000` | read every 100 ms | 0 to 1 °C for raw 0 to \
                  10 | [`heater.tc_heater`](#heatertc_heater), `temperature` |",
-                "| `e5cc.status.alarm_2` | digital input | `0x2001` bit 13 | read every 100 ms |  |  |",
+                "| `e5cc.status.alarm_1` | digital input | `0x2001` bit 12 | read every 100 ms |  |  |",
             ],
         );
         assert!(!rie().contains("Serial port"));

@@ -469,8 +469,10 @@ reason = "the chiller must run and have no alarm"
 ## 13. An E5CC on an EL6021
 
 For the bench heater (`tools/bench/heater`, Goal 17) and any Omron E5CC on a
-serial line. **From the manuals, and not yet done with a real E5CC** (steps
-17.2a and 17.8). Sources: Omron H175-E1-17, sections 1-1 and 5-1; Beckhoff
+serial line. From the manuals, and tried with a real E5CC and a small heater on
+2026-12-30 (steps 17.2a and 17.8). The contactor is a relay on `do.ch6`, in series
+with the SSR. **The bench has no thermal cut-out,** by the
+user's decision; a tool's heater has one. Sources: Omron H175-E1-17, sections 1-1 and 5-1; Beckhoff
 EL600x/EL602x documentation 6.2.0, sections "Level interfaces", "LEDs and
 connector assignments", and "Object description" (`0x4073` to `0x4075`).
 
@@ -525,7 +527,35 @@ next one.
    |---|---|---|
    | `in-t`, input type | 5: K, whole degrees, -200 to 1300 °C | **6: K in 0.1 °C, -20.0 to 500.0 °C** |
 
-   It must agree with `decimals` in the bus file: type 6 is `decimals = 1`,
+   Then, further on in the same level, alarm 2, which `tools/bench/heater`
+   takes as a fault of the controller:
+
+   | Setting | Found on the bench's, a used one | Set to |
+   |---|---|---|
+   | `alt2`, alarm 2 type | 2: upper limit, counted from the set point | **8: absolute upper limit** |
+   | `al-2`, alarm value 2, in the operation level | 0.0 | above the device file's `max` and the contactor's limit |
+
+   With type 2 and 0.0 the alarm is on whenever the temperature is above the
+   set point, stopped or not, and the controller is always in Fault.
+   `alt1` is not shown on a model with heater burnout detection, as the 802
+   is, while its auxiliary output 1 is assigned to the burnout alarm.
+
+   And for the heater, before it has power. The values are the bench's, for a
+   small cartridge heater that is far too strong for its load; another heater
+   is tuned again:
+
+   | Setting | Found on the bench's | Set to |
+   |---|---|---|
+   | Self-tuning | on, Omron's default | **off:** a new set point can start it, with a step of the output |
+   | MV upper limit | 100.0 % | **5.0 %:** 8 s at 100 % took the heater from 25 to 71 °C |
+   | Highest set point | | 60.0, the device file's `max` |
+   | P, I, D | 6.7 °C, 103 s, 18 s | 50.0 °C, 80 s, 12 s |
+
+   The 5 % is not a protection: held there, a fit of the runs says that this
+   heater levels off at 70 to 100 °C. Autotune was not used: the manuals read
+   do not say that the MV upper limit holds during it.
+
+   The input type must agree with `decimals` in the bus file: type 6 is `decimals = 1`,
    type 5 is `decimals = 0`. With type 5 and `decimals = 1`, 80.0 °C is sent
    as 800 °C. Compare `e5cc.decimal_point` on the Maintenance tab with
    `decimals`; VacuumCore does not.
@@ -560,6 +590,14 @@ registers and they can be set by hand on the Maintenance tab:
    `e5cc.decimal_point` is 1.
 3. A set point of 30.0 °C shows as 30.0 on the E5CC. Only then go on to run,
    the contactor, and power.
+
+`bench_e5cc` does the first of these without a window, and prints the
+settings of a used E5CC without writing any:
+
+```
+cargo test --release -p vc-bench --features igh --test bench_e5cc \
+    -- --ignored --test-threads 1 --nocapture
+```
 
 What to look at first when it does not answer:
 
@@ -2628,7 +2666,42 @@ step 23.10, with this same program.
 | Off after `kill -9`, 2026-12-29 | The LED and the meter went off, seen by the user. `recipe` had run for 37 s, and the log ends in the middle of a step with no `shutdown` entry |
 | Off after the cable was pulled, 2026-12-29 | In step 23.10, fault d, watched by the user |
 
+### Serial instruments on the target (Goal 17 step 17.15)
+
+Run 2026-12-30. **Timing** (D216), both runs on the same day, 30 minutes each, from the
+operator application on the small bench set-up, with `recipe` on `flow_steps` running and
+`stress-ng --cpu 5 --io 1 --vm 1 --timeout 1800` beside it. The heater's switch was off.
+
+- Run A is version 0.16.0, the program from before Goal 17, with only the lines that
+  print the spread (D215) added, and the same bus without the port.
+- Run B is this branch, with the EL6021's port and the E5CC in the bus file, polled at
+  9600 baud all through. After 10 minutes one wire of the serial line was taken off, and
+  put back a minute later.
+
+| Check | Result |
+|---|---|
+| Run A | 184 201 cycles, period 9932 / 9999 / 10066 µs, max latency 77 µs, 0 overruns. Mean 7.4, 99.9 % within 52 µs, none over 100 µs; work mean 22.8, max 205.9 µs. The screen was locked for 16 s of it, at 14:28:35 |
+| Run B | 182 265 cycles, period 9933 / 9999 / 10072 µs, max latency 78 µs, 0 overruns. Mean 7.7, 99.9 % within 55 µs, none over 100 µs; work mean 28.0, max 250.0 µs |
+| The pair by D216 | **Met.** 0 overruns, both maxima under 200 µs, the 99.9 % level of B 3 µs above A's, where 35 is allowed |
+| The line unplugged and back, in run B | Logged as `lost` at 15:16:57 and `back` at 15:17:58, `recipe` running on. Two timeouts and one malformed answer up to the loss, after 6514 polls |
+
+- **A first run B gave no timing.** `light-locker` locked the screen at 14:56:37, and the
+  window was not drawn from then on. At the end the window did not close within 3 s of
+  SIGTERM, so the program exited without its last lines. The log's last six minutes and
+  its `shutdown` entry were lost: what waits for the window is only in memory. The run
+  file was complete, so the cyclic task had gone on. **Open.** The run was repeated with
+  XFCE's presentation mode on, which kept the screen from locking.
+- **Not to be compared with the runs before this day.** On the morning of 2026-12-30 a
+  second 8 GB memory module was fitted, in DIMM2 beside the one in DIMM1. The day before, the pair of
+  Goal 23 had 99.9 % within 119 and 124 µs and maxima of 163 and 170 µs, with nearly the
+  same program as run B here. The memory is the likely reason, by two channels in place of
+  one, but it was not tested by taking the module out, and the computer was also started
+  again in between.
+
 ### Where the wake-up latency comes from (2026-12-21)
+
+*Later:* these are from before the second memory module of 2026-12-30, after which the
+latency was about half (the section above). They have not been repeated since.
 
 A quick look at why the worst case is about 150 µs, with short
 `cyclictest` runs on the isolated core 5, without VacuumCore or the bus.

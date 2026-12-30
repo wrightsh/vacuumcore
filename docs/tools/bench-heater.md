@@ -8,7 +8,7 @@
 | Bus file | [tools/bench/heater/bus.toml](../../tools/bench/heater/bus.toml) |
 | Device file | [tools/bench/heater/devices.toml](../../tools/bench/heater/devices.toml) |
 | Cycle | 10 ms |
-| VacuumCore | 0.16.0 |
+| VacuumCore | 0.17.0 |
 
 What a kind does with its settings is in its own document, linked from each
 device. The interlocks here are software. They protect the equipment and the
@@ -41,7 +41,7 @@ Its interlocks. All that one requires must hold, or it blocks.
 
 |  | Blocks | Requires | Reason shown | When lost | Can be overridden |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `contactor.on` | [`heater.tc_heater`](#heatertc_heater) is below 160 °C | heater temperature known and below 160 °C | sends `contactor.off` | no |
+| 1 | `contactor.on` | [`heater.tc_heater`](#heatertc_heater) is below 70 °C | heater temperature known and below 70 °C | sends `contactor.off` | no |
 
 Named by the interlocks of:
 
@@ -62,13 +62,13 @@ In the behaviors:
 | `setpoint` | analog output | `e5cc.sp` | E5CC at address 1 on port `com` | -3276.8 to 3276.7 °C for raw -32768 to 32767 |
 | `temperature` | analog input | `e5cc.pv` | E5CC at address 1 on port `com` | 0 to 1 °C for raw 0 to 10 |
 | `run_output` | digital output | `e5cc.run` | E5CC at address 1 on port `com` |  |
-| `alarm_input` | digital input | `e5cc.status.alarm_1` | E5CC at address 1 on port `com` |  |
+| `alarm_input` | digital input | `e5cc.status.alarm_2` | E5CC at address 1 on port `com` |  |
 | `power` | analog input | `e5cc.mv` | E5CC at address 1 on port `com` | 0 to 1 % for raw 0 to 10 |
 
 | Setting | Value |
 | --- | --- |
 | `min` | 20 |
-| `max` | 150 |
+| `max` | 60 |
 | `tolerance` | 2 |
 | `settle_ms` | 10000 |
 | `settle_timeout_ms` | 1800000 |
@@ -76,8 +76,8 @@ In the behaviors:
 | `input_filter_ms` | 50 (default) |
 | `on_fault` | `"off"` (default) |
 
-`temp.set` takes 20 to 150 °C.
-A `temperature_above` or `temperature_below` from a recipe or a setting takes 20 to 150 °C.
+`temp.set` takes 20 to 60 °C.
+A `temperature_above` or `temperature_below` from a recipe or a setting takes 20 to 60 °C.
 
 Its interlocks. All that one requires must hold, or it blocks.
 
@@ -87,7 +87,7 @@ Its interlocks. All that one requires must hold, or it blocks.
 
 Named by the interlocks of:
 
-- [`heater.k_heater`](#heaterk_heater), interlock 1: [`heater.tc_heater`](#heatertc_heater) is below 160 °C
+- [`heater.k_heater`](#heaterk_heater), interlock 1: [`heater.tc_heater`](#heatertc_heater) is below 70 °C
 
 In the behaviors:
 
@@ -140,8 +140,8 @@ Written first, at the start and whenever it comes back: `0x0001` to register `0x
 | `e5cc.mv` | analog input | `0x2004` | read every 100 ms | 0 to 1 % for raw 0 to 10 | [`heater.tc_heater`](#heatertc_heater), `power` |
 | `e5cc.pv` | analog input | `0x2000` | read every 100 ms | 0 to 1 °C for raw 0 to 10 | [`heater.tc_heater`](#heatertc_heater), `temperature` |
 | `e5cc.status.ad_error` | digital input | `0x2001` bit 2 | read every 100 ms |  |  |
-| `e5cc.status.alarm_1` | digital input | `0x2001` bit 12 | read every 100 ms |  | [`heater.tc_heater`](#heatertc_heater), `alarm_input` |
-| `e5cc.status.alarm_2` | digital input | `0x2001` bit 13 | read every 100 ms |  |  |
+| `e5cc.status.alarm_1` | digital input | `0x2001` bit 12 | read every 100 ms |  |  |
+| `e5cc.status.alarm_2` | digital input | `0x2001` bit 13 | read every 100 ms |  | [`heater.tc_heater`](#heatertc_heater), `alarm_input` |
 | `e5cc.status.heater_burnout` | digital input | `0x2001` bit 10 | read every 100 ms |  |  |
 | `e5cc.status.input_error` | digital input | `0x2001` bit 6 | read every 100 ms |  |  |
 | `e5cc.status.output_on` | digital input | `0x2001` bit 8 | read every 100 ms |  |  |
