@@ -2777,14 +2777,14 @@ mod tests {
                 .focus();
             h.step();
             h.get_by_role_and_label(egui::Role::SpinButton, "Setpoint")
-                .type_text("80");
+                .type_text("50");
             h.step();
             button(&h, set).click();
             settle(&mut h, |a| {
-                heater(a).is_some_and(|s| s.setpoint == Some(80.0) && s.state == S::Settling)
+                heater(a).is_some_and(|s| s.setpoint == Some(50.0) && s.state == S::Settling)
             });
             h.get_by_label("heater.tc_heater Settling");
-            h.get_by_label_contains("/ 80.0 °C");
+            h.get_by_label_contains("/ 50.0 °C");
             button(&h, "Off").click();
             settle(&mut h, |a| heater(a).is_some_and(|s| s.state == S::Off));
         }

@@ -245,14 +245,13 @@ behavior trees; devices run state machines.
   D171).
   Plan: [docs/goals/goal-16-device-documents.md](docs/goals/goal-16-device-documents.md)
 
-- **Goal 17 — Serial instruments.** Current; steps 17.1 to 17.7,
-  and 17.9 to 17.14 done (D176 to D185).
+- **Goal 17 — Serial instruments.** Done; steps 17.1 to 17.15, checked
+  with a real E5CC and heater on 2026-12-30 (D176 to D185).
   An instrument on an RS-485 line, polled by Modbus RTU in the cyclic task
   through an EL6021, with its registers as signals described by a catalogue
   file. A temperature controller kind, for an Omron E5CC, a contactor kind, and a temperature
   condition for interlocks. A register is not an output: a heater's power is
   a contactor on a real output. Room is kept for a chiller, a later goal.
-  Steps 17.2a, 17.8, and 17.15 wait for the E5CC.
   Plan: [docs/goals/goal-17-serial-instruments.md](docs/goals/goal-17-serial-instruments.md)
 
 - **Goal 18 — A simulated plant, and faults at run time.** Current; steps
@@ -553,6 +552,6 @@ Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
 
 Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
-between goals is `v0.N.1`. The current release is `v0.16.0`. Until 1.0, a
+between goals is `v0.N.1`. The current release is `v0.17.0`. Until 1.0, a
 new release may change the format of device, behavior, recipe, or access
 files; the goal document says what changed.

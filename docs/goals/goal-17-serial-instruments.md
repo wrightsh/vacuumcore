@@ -1,6 +1,7 @@
 # Goal 17 — Serial instruments
 
-Status: current; steps 17.1 to 17.7 and 17.9 to 17.14 done (D176 to D185, 2026-12-24). The user
+Status: done; steps 17.1 to 17.15 (D176 to D185), at the bench on 2026-12-30, version
+0.17.0. What was not shown there is under "Where this stands". The user
 answered the first round of questions on 2026-12-23: a heater is two
 devices, a contactor and a controller; a chiller keeps running; a
 chiller is a kind of its own, in a later goal; this goal only keeps
@@ -22,7 +23,7 @@ settle is marked "to check" and has a step.
 
 ## Where this stands (for whoever picks it up)
 
-As of 2026-12-24.
+As of 2026-12-30.
 
 - **Settled with the user:** pathway A; a heater as two devices, with
   the two interlocks under "A heater is two devices"; a chiller keeps
@@ -31,21 +32,21 @@ As of 2026-12-24.
 - **On the bench:** the EL6021 is on the bus at position 6. It is the
   older terminal (hardware `V00.01`, the `0x3003`/`0x3103` image, the
   `0x4073` to `0x4076` settings); "Beckhoff EL6021" below has what
-  was read from it. **Its data frame was left at 4** (`0x4074`),
-  changed from the default 3 during the test, and its baud rate at
-  the default 6. To put the frame back: `ethercat download -p 6
-  0x4074 0 3 --type uint16`.
-- **The E5CC is not on hand** for a couple of days. Nothing about it
-  has been checked at the bench.
-- **Next:** 17.2a and 17.8, which need the E5CC, then 17.15, all
-  at the bench. The loopback wires are off the terminal
-  (2026-12-24). The terminal works under IgH (17.2), so pathway C is not
-  needed. The port's code has not yet run against the real terminal.
-- **Not verified, and written here as if likely:** the E5CC's
-  defaults, and that it has no host timeout; the time of a
-  poll (about 100 ms is an estimate); the EL2624 relay's rating against
-  the contactor's coil; everything about the HRZ's serial side beyond
-  "Modicon Modbus".
+  was read from it. It is stored at 9600 baud, 8E1, half duplex. A used
+  E5CC-QX2ASM-802 is on its line, with a K thermocouple and a small
+  cartridge heater on an SSR; no 120 Ω at the ends of a very short line.
+- **Done at the bench on 2026-12-30:** the line at 9600 and 38400 baud
+  (17.2a); heating, the thermocouple and the line pulled, and a power cycle
+  (17.8); the timing pair (17.15).
+- **The contactor** is a relay on `do.ch6`, in series with the SSR, fitted
+  and tried the same day. A person also has a switch in the heater's supply.
+  The relay is rated 6 A, the heater is 100 W at 110 V, some 0.9 A, and the
+  contact is on the SSR's power side (the user, 2026-12-30).
+- **No thermal cut-out on the bench,** by the user's decision of 2026-12-30:
+  nothing in hardware acts on over-temperature there. A tool's heater still
+  has one of its own.
+- **Not verified:** a power cycle of the E5CC while VacuumCore polls it; everything about the
+  HRZ's serial side beyond "Modicon Modbus".
 - The steps were written before the bench findings and do not all
   say "older terminal"; where a step and "Beckhoff EL6021" differ,
   that section is the newer.
@@ -861,10 +862,28 @@ Not built in this goal. What is decided here so that it fits later:
   - The IgH master's serial support (`ectty.h`) is a kernel-side
     interface, so pathway F is out.
   - The feature bits were put back: half duplex on, point to point off.
-- [ ] **17.2a The E5CC on the line,** when it arrives: the same
+- [x] **17.2a The E5CC on the line,** when it arrives: the same
   example reads PV; the time of a poll at 9 600 and at 38 400.
   *Check:* PV on the terminal's screen and on the E5CC agree. Steps
   17.3 to 17.7 do not wait for this.
+  *Done 2026-12-30:* a used E5CC-QX2ASM-802 answers at 9 600, 8E1,
+  read by the cyclic task's own port code (`bench_e5cc`, in `vc-bench`'s
+  tests), on a short line without termination. 273 requests, no timeout,
+  no CRC, parity, or framing error, nothing refused. 208 requests in
+  20 s, so about 96 ms a poll, where 100 was reckoned; a new temperature
+  every 100 to 250 ms, once 410. The set-up writes were taken: writing on,
+  RAM mode, stopped. PV read 37.0 falling to 35.8 °C.
+  Its alarms were on: both are type 2, upper limit from the set point,
+  with the value 0. `tools/bench/heater` took alarm 1 as a fault; it takes
+  alarm 2 now, because the panel of an 802 does not show alarm 1's type, and
+  alarm 2 must be set there first (`docs/target-setup.md`, section 13).
+  PV read 18.0 to 18.1 °C where the panel had shown 17.7 a few minutes
+  before, at room temperature.
+  At 38 400, both ends changed for it, on the same line: 291 requests, no
+  timeout and no error. 222 requests in 20 s, which is about all that the
+  instrument file asks for, so a poll takes 90 ms at most; a new temperature
+  every 90 to 190 ms, where 9 600 had 100 to 250 and once 410. The bench
+  stays at 9 600.
 - [x] **17.3 The EL6021 in the catalogue:** its signals and
   parameters, for the older terminal; the starter file; the
   simulator's terminal.
@@ -951,7 +970,7 @@ Not built in this goal. What is decided here so that it fits later:
     takes less than 1 % of a 10 ms cycle.
   - Not checked: the port's code and the settings check on the real
     terminal.
-- [ ] **17.8 The E5CC's file, on the bench:** the status bits and the
+- [x] **17.8 The E5CC's file, on the bench:** the status bits and the
   decimal point from the manual and the bench; the heater's wiring
   and its thermal cut-out, before power; PV read, SP written, RUN and
   STOP, the set-up writes after a power cycle. Also whether an E5CC
@@ -962,6 +981,91 @@ Not built in this goal. What is decided here so that it fits later:
   with the bus file's `decimals`, which could then be checked at run
   time.
   *Check:* from the raw panel, with no device yet.
+  *So far (2026-12-30),* stopped and with no heat: set points of 30.0 and
+  45.5 °C were taken; 61.0 was refused with exception 3, the highest set
+  point on its panel being 60.0, and the one before it stayed.
+  `decimal_point` is 1, as in the bus file. The bench has no contactor yet: a
+  person has a switch in the heater's supply. The bench files are lowered to
+  60 °C (set point), 70 (contactor), and 80 (alarm 2, on the panel). Open:
+  the thermal cut-out (heat was tried next, below).
+  After a power cycle with nothing of VacuumCore's running, read before
+  anything was written: stopped, RAM write mode and communications writing
+  still on, output 0 %. The set point was 30.0, the last one given on its
+  panel, and not the 0.0 written over the line: that one was in RAM only.
+  Not tried: a power cycle while it runs, and one shorter than the stale
+  limit while VacuumCore polls it.
+  RUN was taken (`bench_heater`): the E5CC put out 100 % and went back to
+  STOP. In the first run the heater's switch was off, and the test gave up
+  after 20 s without warming, as it should. In the next, from 24.9 °C to a
+  set point of 30.0, some 8 s of full output overshot: 32 °C when the output
+  went to 0 %, 45 °C, where the test gave up, some 7 s later, and 71 °C at
+  the thermocouple within about a minute, stopped and at 0 % all the while.
+  The stored PID values (6.7 °C, 103, 18) do not suit this heater, and the
+  contactor's limit and alarm 2 act too late to hold a temperature back once
+  the heat is in. The PID values were the same before the power cycle and
+  after the heat, so neither changed them. Self-tuning (`2D15`) is on, which
+  is Omron's default: a set point more than about 15 °C away can start it,
+  with a step of the output. Before more heat: self-tuning off and a low MV
+  upper limit (`2A05`, 100.0 % now), on the panel.
+  A model fitted to the next run (two lags of 4 and 18 s, a time constant of
+  173 s, 0.09 °C/s for each %; 0.04 °C rms): 60 °C needs 2.5 to 4 %, and 5 %
+  for good would level off at 70 to 100 °C. The upper figure is the fit's and
+  the lower one agrees better with the run at full output.
+  With self-tuning off and the MV upper limit at 5.0 %, from 22.7 °C to a set
+  point of 30.0 (`bench_heater`, passed): Settling, then At temperature after
+  104 s, at 28.3 °C, inside the tolerance of 2 °C. The hottest was 28.4 when
+  it was told to stop, so it had not reached 30: the output came in short
+  pushes with the stored PID values. `temp.off` was read back as stopped, at
+  0 %, after 0.75 s.
+  Two wires taken off while it was told to heat, each put back within the
+  same run (`bench_heater`, run by the user, both passed):
+  - One wire of the thermocouple: Fault, the contactor's output off, and the
+    E5CC stopped at 0 %. The fault was `Alarm` and not `IoInvalid`, as the
+    criterion below has it: with the thermocouple open the E5CC's reading
+    most likely runs up through alarm 2's 80 °C before it calls the sensor
+    open, and the device takes what comes first. The temperature is shown as
+    not known all the same. Left so; a finding, not a fault in the tool.
+  - One wire of the serial line: Fault with `IoInvalid`, the instrument lost,
+    and the contactor's output off. Connected again, the E5CC said it was
+    stopped, and nothing had started by itself. Run a second time, for its
+    lamp: STOP came on only when the line was back, so it runs on without
+    the line, as assumed (D177).
+  In both the contactor's output could not be switched on without a reading,
+  and Reset led to Off.
+  Left in RUN with VacuumCore gone, and its power cycled with nobody writing
+  to it (`bench_heater`, run by the user, the heater's switch off): it ran on
+  at 5 % until then, and came back stopped, at 0 %, in RAM write mode, 6.2 s
+  after it went silent, and was still stopped 5 s later. So RUN sent in RAM
+  mode was not kept. Not known: whether it is a setting of this E5CC, and
+  what it does after RUN given on its panel; the contactor stays what is
+  relied on. RAM write mode is kept through a power-up, so refreshes do not
+  reach its non-volatile memory, and the set-up need not be sent again when
+  `status.ram_mode` goes off.
+  Left in RUN again, with no power cycle, and VacuumCore started: it said
+  that it was stopped 3.7 s after the start, 2.4 s of it on the bus.
+  Open: PID values for this heater. Its autotune is not used: the manuals
+  read do not say that the MV upper limit holds during it. To try first, from
+  the model: P 80.0 °C, I 150 s, D 12 s. The model with the stored values does
+  not show the short pushes that the E5CC made, so its own rule is not the
+  model's, and the values are a start.
+  Tried, from 20.6 °C to 30.0 (`bench_heater`, failed on its limit of 180 s):
+  smooth, and too slow. The output began at 4.2 %, went to 0 by 30 s, and then
+  stayed near 1 %; 28.1 °C after 180 s, still rising, with no overshoot. One
+  model does not fit both runs well (0.6 °C rms), so what it says of other
+  values is a guide only.
+  Then P 50.0 °C, I 80 s, D 12 s, from 24.9 °C (passed): a smooth output, At
+  temperature after 60 s at 28.3 °C, and 28.5 °C and rising 10 s later, when
+  the test ended. No overshoot seen, but it was not run long enough to reach
+  30. Good enough for the bench; these stay on the E5CC, and a heater in
+  another mounting is tuned again.
+  The contactor, a relay on `do.ch6` in series with the SSR, was fitted later
+  that day (`bench_heater`, `real_relay_cuts_the_heat`, run by the user,
+  passed): through it the heater went from 19.9 to 26.0 °C. Then it was
+  dropped with the E5CC left in RUN and nobody to stop it. The temperature
+  rose to 26.4 °C and fell to 25.6 at 60 s, while the E5CC asked for more and
+  more, 5.0 % for the last 30 s: the relay alone cuts the heat. The pulled
+  wires, above, were tried before it was fitted, and looked at its output only.
+  The thermal cut-out was left out for the bench by the user.
 - [x] **17.9 The kind: state machine, device file, simulator.** The
   add-device skill, as far as the cyclic task.
   *Done 2026-12-24 (D181):* `crates/vc-device/src/temperature.rs`, the
@@ -1071,8 +1175,18 @@ Not built in this goal. What is decided here so that it fits later:
     on the line. The bench terminal has it on. At the user's word it is now
     checked with the baud rate and the frame (D179). Tested without the
     terminal; the first start at the bench shows it (17.2a).
-- [ ] **17.15 On the target.** The version, 0.17.0.
+- [x] **17.15 On the target.** The version, 0.17.0.
   *Check:* the acceptance criteria below.
+  *Timing done 2026-12-30:* the pair is met by D216 (0 overruns, 77 and 78 µs,
+  the 99.9 % level 52 and 55 µs), the line unplugged and back during the second
+  run and both logged. The first try at the second run was lost to the lock
+  screen, which showed that the log's last entries are lost when the program is
+  ended while the window is not drawn. Both are in `docs/target-setup.md`,
+  "Serial instruments on the target".
+  Of the criteria below, not shown on the real E5CC: the power cycle with RUN
+  set, while VacuumCore polls it (it came back stopped with nobody writing to
+  it), and refusals and trips that go by the contactor's state. Those pass on
+  the simulator only.
 
 ## Acceptance criteria
 

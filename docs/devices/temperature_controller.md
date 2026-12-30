@@ -6,7 +6,7 @@
 | --- | --- |
 | In a device file | `type = "temperature_controller"` |
 | State machine | [crates/vc-device/src/temperature.rs](../../crates/vc-device/src/temperature.rs) |
-| VacuumCore | 0.16.0 |
+| VacuumCore | 0.17.0 |
 | [Assumptions](#assumptions) | approved 2026-12-24 |
 
 ## What it is
@@ -62,10 +62,10 @@ type = "temperature_controller"
 setpoint = "e5cc.sp"
 temperature = "e5cc.pv"
 run_output = "e5cc.run"
-alarm_input = "e5cc.status.alarm_1"
+alarm_input = "e5cc.status.alarm_2"
 power = "e5cc.mv"
 min = 20.0
-max = 150.0
+max = 60.0 # also the highest set point on the E5CC itself
 tolerance = 2.0
 settle_ms = 10000
 settle_timeout_ms = 1800000

@@ -194,10 +194,10 @@ impl Rig {
         assert_eq!(self.send(HEATER, set), CommandResult::Applied);
     }
 
-    /// At 80 °C.
+    /// At 50 °C.
     fn heat(&mut self) {
         self.close_contactor();
-        self.set(80.0);
+        self.set(50.0);
         for _ in 0..3000 {
             self.step(None);
             if self.tc().state != TemperatureState::Settling {
@@ -227,10 +227,10 @@ fn heats_settles_and_goes_off() {
     assert_eq!((s.temperature, s.alarm), (Some(22.0), Some(false)));
     r.heat();
     let s = r.tc();
-    assert!((s.temperature.unwrap() - 80.0).abs() <= 2.0, "{s:?}");
+    assert!((s.temperature.unwrap() - 50.0).abs() <= 2.0, "{s:?}");
     assert!(s.power.unwrap() > 0.0 && s.last_settle.is_some(), "{s:?}");
     // The E5CC says so itself.
-    assert_eq!(r.raw("e5cc.internal_sp"), 800);
+    assert_eq!(r.raw("e5cc.internal_sp"), 500);
     assert_eq!(r.raw("e5cc.status.stopped"), 0);
 
     assert_eq!(
@@ -241,14 +241,14 @@ fn heats_settles_and_goes_off() {
     r.steps(200);
     // Told to stop, still hot, and the set point left as it was.
     assert_eq!(r.raw("e5cc.status.stopped"), 1);
-    assert_eq!(r.raw("e5cc.internal_sp"), 800);
-    assert!(r.tc().temperature.unwrap() > 60.0);
+    assert_eq!(r.raw("e5cc.internal_sp"), 500);
+    assert!(r.tc().temperature.unwrap() > 40.0);
 }
 
 #[test]
 fn no_set_point_without_the_contactor_and_off_when_it_opens() {
     let mut r = rig("");
-    let set = DeviceCommand::SetTemperature(80.0);
+    let set = DeviceCommand::SetTemperature(50.0);
     assert_eq!(r.send(HEATER, set), INTERLOCKED);
     assert_eq!(r.tc().state, TemperatureState::Off);
     r.heat();
@@ -286,7 +286,7 @@ fn a_silent_instrument_is_a_fault_and_opens_the_contactor() {
     assert_eq!(r.tc().state, TemperatureState::Off);
     assert_eq!(r.raw("do.ch6"), 0);
     r.close_contactor();
-    r.set(80.0);
+    r.set(50.0);
     assert_eq!(r.tc().state, TemperatureState::Settling);
 }
 
@@ -295,16 +295,16 @@ fn a_silent_instrument_is_a_fault_and_opens_the_contactor() {
 #[test]
 fn above_its_limit_the_contactor_opens() {
     let limited =
-        BENCH_HEATER_DEVICES.replace("temperature_below = 160.0", "temperature_below = 60.0");
+        BENCH_HEATER_DEVICES.replace("temperature_below = 70.0", "temperature_below = 40.0");
     assert_ne!(limited, BENCH_HEATER_DEVICES);
     let mut r = rig_on(&limited, "");
     r.close_contactor();
-    r.set(80.0);
+    r.set(50.0);
     let mut hottest = 0.0f32;
     for _ in 0..2000 {
         r.step(None);
         hottest = hottest.max(r.tc().temperature.unwrap());
-        if hottest >= 60.0 {
+        if hottest >= 40.0 {
             break;
         }
         assert_eq!(r.raw("do.ch6"), 1, "at {hottest}");
@@ -313,7 +313,7 @@ fn above_its_limit_the_contactor_opens() {
     // temperature one cycle later.
     r.step(None);
     assert_eq!(r.raw("do.ch6"), 0);
-    assert!((60.0..63.0).contains(&hottest), "{hottest}");
+    assert!((40.0..43.0).contains(&hottest), "{hottest}");
     r.steps(5);
     assert_eq!(r.tc().state, TemperatureState::Off);
     assert_eq!(r.send(CONTACTOR, DeviceCommand::SwitchOn), INTERLOCKED);
@@ -403,7 +403,7 @@ fn without_power_it_deviates_and_then_times_out() {
     let s = r.tc();
     assert_eq!((s.fault, s.run), (Some(TemperatureFault::Deviation), false));
     r.send(HEATER, DeviceCommand::Reset);
-    r.set(80.0);
+    r.set(50.0);
     r.steps(3100);
     let s = r.tc();
     assert_eq!(s.fault, Some(TemperatureFault::SettleTimeout));
@@ -427,7 +427,7 @@ fn hold_runs_on_and_all_off_stops() {
         r.steps(2);
         assert_eq!((r.raw("e5cc.run"), r.raw("do.ch6")), (0, 0), "{more}");
         // The set point's register keeps its value.
-        assert_eq!(r.raw("e5cc.sp"), 800, "{more}");
+        assert_eq!(r.raw("e5cc.sp"), 500, "{more}");
         assert_eq!(r.tc().state, TemperatureState::Fault, "until Reset");
     }
 }
@@ -450,7 +450,7 @@ fn all_off_leaves_it_off_with_its_set_point() {
     r.heat();
     r.step(Some(Command::AllOff));
     assert_eq!((r.raw("e5cc.run"), r.raw("do.ch6")), (0, 0));
-    assert_eq!(r.raw("e5cc.sp"), 800);
+    assert_eq!(r.raw("e5cc.sp"), 500);
     r.steps(200);
     assert_eq!(r.tc().state, TemperatureState::Off);
     assert_eq!(r.raw("e5cc.status.stopped"), 1);

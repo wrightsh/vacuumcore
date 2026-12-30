@@ -3623,7 +3623,7 @@ deviation_ms = 30000
         };
         assert_eq!(
             (config.min, config.max, config.tolerance),
-            (20.0, 150.0, 2.0)
+            (20.0, 60.0, 2.0)
         );
         assert_eq!(config.settle_timeout, BusDuration::from_millis(1_800_000));
         assert_eq!(config.input_filter, BusDuration::from_millis(50));
@@ -3640,7 +3640,7 @@ deviation_ms = 30000
         assert_eq!(roles, all);
         assert_eq!(tc.unit(), Some("°C"));
         let place = vc_api::ValuePlace::Command(vc_api::DeviceCommand::SetTemperature(0.0));
-        assert_eq!(tc.value_range(place), Some((20.0, 150.0)));
+        assert_eq!(tc.value_range(place), Some((20.0, 60.0)));
         assert_eq!(
             tc.interlocks[0].on_lost,
             Some(vc_api::DeviceCommand::TempOff)
