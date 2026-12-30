@@ -395,6 +395,19 @@ Both follow Goal 23. The first was put before the other by the user on
 
 **Not yet placed:**
 
+- **The trials on macOS, against Linux** (the user, 2026-12-29). Step 23.3 was to find
+  out whether the two give the same documents, and no result is written down. They
+  can differ in the last bit of a logarithm or a power, which each platform rounds
+  its own way, and a run that sits on a threshold can carry that into a
+  timeline or a class. Two questions, each once for both built-in tools: does a class
+  differ (`cargo xtask trials --check` on a Mac says that today), and do the
+  documents' bytes, for which building one there has to be let through for the
+  comparison. A macOS machine of GitHub's can do both by hand, apart from the
+  checks of a pull request. If the bytes are the same, row 27 of Goal 23 falls away:
+  a document can be built, checked by its bytes, and approved on either. If they are not,
+  what differs is written there, and a class that differs is a cell too near a
+  threshold to rest on.
+
 - **A gas network in the simulator** (raised by the user, 2026-12-28; not
   accepted yet). The equations are already volumes joined by conductances, but
   the shape is fixed: one chamber, one foreline, and with a cryo pump one room
