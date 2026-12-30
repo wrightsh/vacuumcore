@@ -1,0 +1,100 @@
+# The VacuumCore bench for the trials (Goal 23 step 23.10): faults made by hand
+# on the real bus, held against what `cargo xtask trials` says of them. Without
+# the EL3314 and with the EL6021 on its end, as the rail has been since
+# 2026-12-27. The list to follow is in docs/target-setup.md, "Faults by hand
+# against their trials".
+#
+# - EL2008 output 1 is the valve, an LED. Its wire to EL1008 input 1 is the
+#   valve's open switch.
+# - EL4002 channel 1 is the setpoint of a 0-500 sccm mass flow controller on
+#   0-10 V. Its wire to EL3062 channel 1 plays a controller that follows at
+#   once: 250 sccm is 5 V on the meter.
+
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[slave]]
+position = 3
+type = "EL3062"
+name = "ai"
+
+[slave.signal."ch1.value"]
+name = "flow"
+scale = { raw = [0, 32767], eng = [0.0, 500.0], unit = "sccm" }
+
+[[slave]]
+position = 4
+type = "EL4002"
+name = "ao"
+
+[slave.param]
+# Outputs to 0 V if process data stops (Goal 2 step 2.7).
+"ch1.watchdog" = "default_output"
+"ch2.watchdog" = "default_output"
+"ch1.default_output" = 0
+"ch2.default_output" = 0
+
+[slave.signal."ch1.value"]
+name = "flow"
+scale = { raw = [0, 32767], eng = [0.0, 500.0], unit = "sccm" }
+
+[[slave]]
+position = 5
+type = "EL2624"
+name = "relay"
+
+# Simulator only: the bench's wires.
+[[slave]]
+position = 6
+type = "EL6021"
+name = "com"
+
+[[sim.link]]
+from = "do.ch1"
+to = "di.ch1"
+
+[[sim.link]]
+from = "do.ch2"
+to = "di.ch2"
+
+[[sim.link]]
+from = "do.ch3"
+to = "di.ch3"
+
+[[sim.link]]
+from = "relay.ch1"
+to = "di.ch5"
+
+[[sim.link]]
+from = "relay.ch2"
+to = "di.ch6"
+
+[[sim.link]]
+from = "relay.ch3"
+to = "di.ch7"
+
+[[sim.link]]
+from = "relay.ch4"
+to = "di.ch8"
+
+[[sim.link]]
+from = "ao.flow"
+to = "ai.flow"
+
+[[sim.link]]
+from = "ao.ch2.value"
+to = "ai.ch2.value"

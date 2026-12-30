@@ -1043,10 +1043,22 @@ the `--sim-fault` line and the time in its timeline.
     the next cycle, and in a replay by the person.
   - Refused by name: the real bus, the other `--sim` faults, `--no-loopback`, and
     file flags without `--as-started`. `vc-bench` does not take the flag.
-- [ ] **23.10 At the bench.** The user chooses the faults (row 17), and they
+- [x] **23.10 At the bench.** The user chooses the faults (row 17), and they
   are made by hand, against their cells. `tools/bench/small-tool` has no
   trials file, so it gets one here if it is the set-up.
   *Check:* each is written into `docs/target-setup.md` with what differed.
+  *Chosen by the user, 2026-12-29:* four. A switch that never reports; a switch lost
+  during a run; an analog input at 0 V during a run; the EtherCAT cable pulled
+  during a run. The set-up is a new one, `tools/bench/trials`, on wires that are
+  there: `small-tool` expects the EL3314, which is off the rail, and its switches
+  are played by a person, so a run of it has no reference. The list to follow is in
+  `docs/target-setup.md`, "Faults by hand against their trials".
+  *Result, 2026-12-29:* all four went as their trials say, in the same order and,
+  from the moment the tool noticed, within one cycle. With nothing broken the run was
+  0.03 s longer. The moments of the pulls are in no log, so the time to notice is
+  checked for two: 2.00 s for the switch that never reports, and 1.0 to 1.1 s, against
+  1.00 s, for the flow. This says that the tool's logic does on the real bus what it
+  does in a trial. It says nothing of a plant: there is none on the bench.
 - [ ] **23.11 Documents:** architecture ("Trials"); AGENTS.md, a section
   of the same name; the README; the roadmap; the add-device skill's step
   for a kind's line in the table; a skill for drafting a tool's trials
@@ -1145,7 +1157,7 @@ alone.
 | 14 | How many points are enough | Before; each node's start; 10 %, 50 %, and 90 % of each leaf longer than 1 s; after. Counted and timed in step 23.3 before it is fixed | Accepted; in a recipe, the first and the last step alone (row 15) |
 | 15 | How long CI may take, and what runs only on request | Every trial of both built-in tools for every change, in a job of its own on Linux, in release, beside the code's job and needed for a merge as it is: no more than 5 minutes on the CI machine, its build apart. If it is more: first the tool as `from` leaves it is kept and not run again for each trial, then the points inside waits run only with `--full`. Nothing is left out without a line in the document | Changed, from the times of step 23.3: a job of its own on Linux, with status bits that the task cannot tell apart left out, and points in a recipe's first and last steps alone. 15 minutes and not 5 |
 | 16 | The new keys on the Behaviors tab | Shown, kept through a save, and edited in the file | Accepted |
-| 17 | Which faults are confirmed at the bench | Three that a hand can make on `tools/bench/small-tool` with indicator loads: a switch that does not report (its loop wire pulled); the cable pulled in a behavior; an analog input at 0 V. The user may name others | Open: chosen at step 23.10 |
+| 17 | Which faults are confirmed at the bench | Three that a hand can make on `tools/bench/small-tool` with indicator loads: a switch that does not report (its loop wire pulled); the cable pulled in a behavior; an analog input at 0 V. The user may name others | Chosen 2026-12-29: these three, and the switch lost during a run; on `tools/bench/trials` |
 | 18 | The time allowed, and the dwell | The reference's time, the longest time-out in the trees, and 60 s; 30 s. Both can be set for one `[[trial]]` | Accepted |
 | 19 | Where approval is kept | `docs/trials/<tool>.approved`, written by `--approve` alone: one command for the authored lines and the classes. A tool folder holds no approval | Accepted |
 | 20 | Replay | `--replay <cell>`: the application runs the trial's cycles itself before the thread starts, then pauses. Not chosen: a fault at a bus time and a person starting the behavior, which is never the same cycle | Accepted |

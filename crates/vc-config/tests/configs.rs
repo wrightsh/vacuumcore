@@ -135,6 +135,7 @@ fn every_bench_file_sets_the_el4002_watchdog_to_zero_volts() {
         "bench/geneva/bus.toml",
         "bench/drive/bus.toml",
         "bench/evaporator/bus.toml",
+        "bench/trials/bus.toml",
         "evaporator/bus.toml",
     ] {
         let bus = load(name);
@@ -382,8 +383,8 @@ fn every_tool_folder_loads() {
         }
     }
     assert_eq!(
-        found, 17,
-        "rie, evaporator, test-two-systems, and the bench's fourteen"
+        found, 18,
+        "rie, evaporator, test-two-systems, and the bench's fifteen"
     );
 }
 

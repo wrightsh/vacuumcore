@@ -563,7 +563,7 @@ tools/       a folder per tool (D157):
                       bus-*.toml variants, and a folder per set-up
                       (gauge, turbo, interlocks, mfc, rf, apc,
                       small-tool, heater, cryo, geneva, drive,
-                      evaporator)
+                      evaporator, trials)
 xtask/       CI and developer tasks
 docs/        architecture, goals, setup, decisions; examples/;
              devices/ (a document per device kind) and tools/ (a

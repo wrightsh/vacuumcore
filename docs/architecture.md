@@ -769,7 +769,7 @@ tools/             a folder per tool, each with tool.toml   (Goal 15)
   bench/           the bench: bus.toml, devices.toml, the
                    bus-*.toml variants of Goal 2, and a folder
                    per set-up (gauge, turbo, interlocks, mfc,
-                   rf, apc, small-tool, heater)
+                   rf, apc, small-tool, heater, trials, …)
 docs/examples/     the access example
 docs/devices/      a document per device kind, built          (Goal 16)
 docs/tools/        a sheet per tool folder, built             (Goal 16)

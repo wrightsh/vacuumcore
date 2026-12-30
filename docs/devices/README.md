@@ -41,6 +41,7 @@ interlocks, and the behaviors that use them.
 | [Bench: MFC](../tools/bench-mfc.md) | [tools/bench/mfc](../../tools/bench/mfc) | 1 |
 | [Bench: RF generator](../tools/bench-rf.md) | [tools/bench/rf](../../tools/bench/rf) | 1 |
 | [Bench as a small tool](../tools/bench-small-tool.md) | [tools/bench/small-tool](../../tools/bench/small-tool) | 5 |
+| [Bench: trials by hand](../tools/bench-trials.md) | [tools/bench/trials](../../tools/bench/trials) | 2 |
 | [Bench: turbo pump](../tools/bench-turbo.md) | [tools/bench/turbo](../../tools/bench/turbo) | 1 |
 | [Evaporator (demo)](../tools/evaporator.md) | [tools/evaporator](../../tools/evaporator) | 13 |
 | [RIE (demo)](../tools/rie.md) | [tools/rie](../../tools/rie) | 19 |

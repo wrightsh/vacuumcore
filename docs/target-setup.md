@@ -2500,6 +2500,78 @@ for run B. Why is not known in either case, nor whether Goal 22 has a part in it
 `target/bench-22a/` on run B's set-up would show that. The longest cycle's work is
 as it was, 479 µs of 10,000.
 
+### Faults by hand against their trials (Goal 23 step 23.10)
+
+Run 2026-12-29 by the user; all four faults went as their trials say. The user chose
+them the same day. Each was made on the real bus and held against its cell, so that it
+is known where the simulator and the hardware differ. This is the list that was
+followed, with the results at its end. The set-up is `tools/bench/trials`: behavior `flow` opens a valve, asks for
+250 sccm for 20 s, and shuts both. The rail is that of "The evaporator's devices on
+the bench" above.
+
+**1. Before.** Nothing but an LED on EL2008 output 1. Close every other program that
+uses the bus. A voltmeter on EL4002 channel 1 is useful. Two loop wires are used:
+
+| From | To | Plays |
+|---|---|---|
+| EL2008 output 1 | EL1008 input 1 | the valve's open switch |
+| EL4002 channel 1 | EL3062 channel 1 | the flow that is read back |
+
+Pull a wire at its **output** end, so that the end that hangs loose is not live, and
+keep it clear of everything else. Pull nothing but these two and the EtherCAT cable.
+
+**2. Start** the program and log in as Service or higher. On the Behaviors tab put
+"By hand" in Behavior.
+
+```
+target/bench-23/vc-operator --backend igh --rt --rt-cpu 5 --tool tools/bench/trials
+```
+
+**3. Run `flow` once with nothing broken.** It succeeds after 20.56 s. If it does
+not, the rest says nothing.
+
+**4. The faults,** one run of `flow` each. "During the flow" is some 5 to 15 s after
+the start. After each, put the wire or the cable back, press Reset on both devices,
+and put "By hand" in Behavior again where it is in Manual.
+
+| | Fault | The trial says |
+|---|---|---|
+| a | The switch's wire pulled before the start | `v1` faults with `open_timeout` 2.00 s after the start, and the run fails at 2.04 s. No flow is asked for |
+| b | The switch's wire pulled during the flow | `v1` faults with `position_lost` 0.06 s after the pull; then the flow is set to 0, and the run fails 0.04 s after the fault |
+| c | The flow's wire pulled during the flow | `mfc1` faults with `deviation` 1.00 s after the pull; the valve is told to shut 0.04 s after the fault, and the run fails 0.34 s after it |
+| d | The EtherCAT cable pulled during the flow | Within 0.02 s the bus is lost, the run is halted, and both devices fault with `io_invalid` |
+
+Look at the LED and the meter each time: both are to go off, in d by the terminals'
+own watchdogs, within about 0.1 s. In a trial of a to c the last lines say that the
+valve is not shut or the flow not idle. That is because the device is in Fault, which
+is all that can be known there: nothing is simulated behind these two.
+
+The command log has every time but that of the pull. For c the run's process data
+has the flow each 0.1 s, so it shows when that fell.
+
+**5. Results**
+
+| Fault | Date | Real bus | Against the trial |
+|---|---|---|---|
+| none | 2026-12-29 | Succeeded after 20.59 s | 0.03 s later than 20.56 s: `flowing` came at 0.27 s and not 0.24 s, by the way through the terminals and the wires. The rest is the same |
+| a | 2026-12-29 | The run aborted at 2.01 s for `v1`'s fault and failed at 2.04 s. No flow was asked for: setpoint 0 throughout | The same, to the cycle |
+| b | 2026-12-29 | Aborted at 7.30 s for `v1`'s fault, flow set to 0 after 0.02 s, failed after 0.03 s | The same from the abort on. The 0.06 s from the pull to the fault cannot be checked: nothing records the pull |
+| c | 2026-12-29 | The flow read 249.6 sccm, then 197.9 at 6.90 s, 0.4 at 7.00 s, and 0.1 or less from 7.60 s. Aborted at 7.91 s for `mfc1`'s fault, valve told to shut after 0.03 s, failed after 0.33 s | The same from the abort on. The fault came 1.0 to 1.1 s after the flow began to fall, where the trial has 1.00 s |
+| d | 2026-12-29 | Halted at 8.12 s, bus lost, "By hand" in Manual | The same: the run was halted, not aborted. The 0.02 s from the pull cannot be checked |
+
+The user watched the outputs and said that all four looked good. 28 625 cycles in the
+session, 0 overruns, max latency 188 µs.
+
+What differs from the simulator:
+
+- A wire that is pulled does not read 0 at once: the open input fell within about
+  0.1 s, and then read 0.03 to 0.4 sccm. The trial sets it to 0 in one cycle. It
+  changes nothing here, since the time runs from where the flow leaves its band.
+- After the cable a Reset was refused, "bus not exchanging", 25 to 36 s after the
+  bus was lost, and taken at 54 s. When the cable was put back was not noted, so
+  this is not the time the bus needs. The simulator does not have that wait at all,
+  which every document of the trials says.
+
 ### Where the wake-up latency comes from (2026-12-21)
 
 A quick look at why the worst case is about 150 µs, with short

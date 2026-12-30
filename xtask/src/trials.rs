@@ -809,6 +809,39 @@ mod tests {
         assert_eq!(asked.files, ["--recipes", "r", "--catalog", "c"]);
     }
 
+    /// What was compared with the real bus by hand (step 23.10) is still what
+    /// the trials say.
+    #[test]
+    fn the_benchs_faults_by_hand_have_their_cells() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/bench/trials");
+        let repo = Repo::open(root()).unwrap();
+        let loaded = of(folder).unwrap();
+        let (def, plan) = planned(&repo, &loaded).unwrap();
+        let judge = Judge::new(&loaded.bench, def).unwrap();
+        for (cell, wanted) in [
+            (
+                "bus:lost @ n4+50%",
+                "10.26 s  byhand.flow was halted: bus lost",
+            ),
+            (
+                "byhand.v1[di.ch1]:force=0 @ before",
+                " 2.00 s  byhand.v1 went to Fault",
+            ),
+            (
+                "byhand.v1[di.ch1]:force=0 @ n4+50%",
+                "10.30 s  byhand.v1 went to Fault",
+            ),
+            (
+                "byhand.mfc1[ai.flow]:force=0 @ n4+50%",
+                "11.24 s  byhand.mfc1 went to Fault",
+            ),
+        ] {
+            let text = judge.by_id(&plan, &format!("byhand.flow / {cell}"), "x", 1);
+            let text = text.unwrap();
+            assert!(text.contains(wanted), "{cell}: {text}");
+        }
+    }
+
     #[test]
     fn a_folder_has_its_document_where_out_names_it_and_never_in_itself() {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/evaporator");
