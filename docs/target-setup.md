@@ -2572,6 +2572,62 @@ What differs from the simulator:
   this is not the time the bus needs. The simulator does not have that wait at all,
   which every document of the trials says.
 
+### The trials' goal on the target (Goal 23 step 23.12)
+
+Run 2026-12-29; every check met. Goal 23 adds nothing to the cyclic task on the real bus; the application
+gained `--replay`. The set-up, the wires, and the rail are those of "The evaporator's
+devices on the bench" above.
+
+**1. Timing** (D216), both runs on the same day, 30 minutes each, with the screen's
+lock and blanking off and every other program that uses the bus closed. Both do the
+same thing on the same set-up. Run A is the program from before Goal 23, `4ae16d0`,
+which was run B of Goal 22; no code changed from there to the start of this goal. Run B
+is the program with it, in `target/bench-23/`.
+
+Run A:
+
+```
+target/bench-22b/vc-operator --backend igh --rt --rt-cpu 5 \
+    --tool tools/bench/small-tool --config target/bench-a/bus.toml
+```
+
+Run B:
+
+```
+target/bench-23/vc-operator --backend igh --rt --rt-cpu 5 \
+    --tool tools/bench/small-tool --config target/bench-a/bus.toml
+```
+
+In each, log in as Service or higher, put "Bench" in Behavior, and start `recipe` on
+`flow_steps`, which repeats until it is stopped. Beside it, in another terminal, and close the window when it ends:
+
+```
+stress-ng --cpu 5 --io 1 --vm 1 --timeout 1800
+```
+
+Keep both lines that each run prints at its end. It passes with 0 overruns in both,
+both maximum latencies under 200 µs, and the 99.9 % level of run B at most 35 µs above
+run A's.
+
+**2. Nothing of this goal on the real bus.** In run B the status bar has no button for
+the simulator window. `--replay` with `--backend igh` is refused by name.
+
+**3. Outputs off,** with `recipe` running, so that the LED on EL2008 output 5 blinks
+and the meter on EL4002 channel 1 steps. Both go off each time: close the window (the end
+of run B will do); from a new start, `pkill -9 -x vc-operator`. The cable was pulled in
+step 23.10, with this same program.
+
+| Check | Result |
+|---|---|
+| Run A, 2026-12-29 | 184 098 cycles, period 9869 / 9999 / 10146 µs, max latency 163 µs, 0 overruns. Mean 19.1, 99.9 % within 119 µs, over 100/150/200: 1341/4/0; work mean 64.0, max 545.0 µs. `recipe` ran, `stress-ng` beside it for its 30 minutes |
+| Run B, 2026-12-29 | 185 334 cycles, period 9853 / 10000 / 10151 µs, max latency 170 µs, 0 overruns. Mean 18.6, 99.9 % within 124 µs, over 100/150/200: 1697/10/0; work mean 62.5, max 600.2 µs. The same beside it; 150 MB of memory was free at its start, where run A had 511 |
+| The pair by D216 | **Met.** 0 overruns, both maxima under 200 µs, the 99.9 % level of B 5 µs above A's, where 35 is allowed |
+| No simulator button on the real bus, 2026-12-29 | None, seen by the user |
+| `--replay` with `--backend igh`, 2026-12-29 | Refused before the bus is opened: "--replay is for the simulator: a trial is never run on the real bus" |
+| Off after closing, 2026-12-29 | The LED and the meter went off, seen by the user, at the end of both runs with `recipe` running |
+| Off after `kill -9`, 2026-12-29 | The LED and the meter went off, seen by the user. `recipe` had run for 37 s, and the log ends in the middle of a step with no `shutdown` entry |
+| Off after the cable was pulled, 2026-12-29 | In step 23.10, fault d, watched by the user |
+
 ### Where the wake-up latency comes from (2026-12-21)
 
 A quick look at why the worst case is about 150 µs, with short

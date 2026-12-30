@@ -1070,6 +1070,28 @@ the `--sim-fault` line and the time in its timeline.
   `threshold_on_plant` and `driven`.
 - [ ] **23.12 On the target. The version.**
   *Check:* the acceptance criteria below. 0.23.0 comes after 0.22.0.
+  *Begun 2026-12-29.* The list for the target is in `docs/target-setup.md`, "The trials'
+  goal on the target". Checked so far:
+  - A run with no fault is as it was before the goal. The demo's nine behaviors that take
+    no recipe and the evaporator's five were run one after the other by the
+    program before the goal (`4ae16d0`) and by this one: the snapshot, the plant, and the
+    outcomes were the same in each of 51,157 cycles. The behaviors with a recipe were
+    not in it.
+  - `sim_cost`, before and after, in µs a cycle: the demo's task 3.79 and 3.76, its simulator
+    0.72 and 0.75; the evaporator's task 3.19 and 3.25, its simulator 0.61 and 0.61. The task
+    is over 2,600 times real time.
+  - On GitHub, on `main` with step 23.8: all three jobs passed, macOS for the first time
+    in this goal. The trials of both tools with their build took 11 minutes 17 s, and the
+    code's job on Linux 5 minutes 30 s. It took 2 minutes 48 s before the goal, so
+    "takes what it took" is not met; what the trials' own tests add to it was not
+    measured.
+  - `main` has no branch protection, so the trials' job is not needed for a merge
+    until the user sets that on GitHub.
+  - The timing pair, 2026-12-29: met. 0 overruns, maxima of 163 and 170 µs, and the
+    99.9 % level 119 µs before the goal and 124 with it. The outputs went off when the
+    window was closed and after `kill -9`, and the status bar has no simulator button.
+  - Left: the version, and the two criteria above that are not met as written, for the
+    user to settle: the time of the code's own job, and the trials' job needed for a merge.
 
 What a trial shows about the tool on the way is listed in its step's
 result and fixed in a change of its own, as in Goals 16, 18, and 22.

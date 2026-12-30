@@ -313,8 +313,8 @@ behavior trees; devices run state machines.
   Plan: [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md)
 
 - **Goal 23 — Trials: judging behaviors under faults.** Current; steps
-  23.1 to 23.11 done (D221 to D226). Left: the target and the version, 0.23.0,
-  which waits for 0.22.0.
+  23.1 to 23.11 done (D221 to D226). The target
+  runs of 23.12 are met too. Left: the version, 0.23.0, which waits for 0.22.0.
   A headless runner sets each fault of the simulator's table at each node of
   each behavior and says, with nobody reading, whether the run did what we
   want: hazards per tool, what each settled state means, and the rest a
