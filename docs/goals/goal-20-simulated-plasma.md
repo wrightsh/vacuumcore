@@ -1,6 +1,6 @@
 # Goal 20 — A simulated plasma that has to be struck
 
-Status: done, steps 20.1 to 20.5. Written
+Status: done, steps 20.1 to 20.5; version 0.20.0 (2026-12-30). Written
 2026-12-25; the user accepted the scope and every row of "Settled" the same
 day (D197 to D200).
 

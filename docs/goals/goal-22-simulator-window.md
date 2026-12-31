@@ -1,6 +1,6 @@
 # Goal 22 — The simulator window
 
-Status: current. Written 2026-12-27 from the sketch in `ROADMAP.md` ("The
+Status: done; steps 22.1 to 22.9, version 0.22.0 (2026-12-30). Written 2026-12-27 from the sketch in `ROADMAP.md` ("The
 simulator window") and the user's answers of the same day. Every row of "To
 settle" is accepted. The decisions are D217 to D220.
 
@@ -21,7 +21,6 @@ and the documents of 21.10 (merged as PR #176).
   Trials and state definitions come after it, and are sketches in
   `ROADMAP.md`. The trials goal replays a failing cell in this window, so
   read its sketch before changing the scope here.
-- Its version, 0.22.0, waits for 0.17.0 to 0.21.0, as Goal 21's does.
 
 ## Why
 
@@ -565,9 +564,9 @@ it checks `apps/vc-operator`.
   demo tool with the gas flows kept (`sim_cost`, a development machine), under
   its 10 µs. Not in `NOT_MODELLED` yet: what a turbo leaves out (no volume, no
   backflow, no load), which is in the architecture document.
-- [ ] **22.9 On the target. The version.**
+- [x] **22.9 On the target. The version.**
   *Check:* the acceptance criteria below. 0.22.0 comes after 0.21.0.
-  *So far (2026-12-28), on the target with the simulator:*
+  *Result (2026-12-28), on the target with the simulator:*
   - The program before this goal (`39d592f`) and `main` with it (`4ae16d0`) give
     the same snapshot in each of 60,000 cycles, on the demo tool through
     `pump_down` and on the evaporator through `cool_down`, with no fault and no
@@ -595,7 +594,7 @@ it checks `apps/vc-operator`.
   - On the real bus outputs 4 and 6 went off after closing, `kill -9`, and a
     cable pull, and there is no button for the window. Seen by the user.
 
-  *Left:* the version, after 0.21.0.
+  The version: 2026-12-30, after 0.21.0.
 
 Anything a fault shows about the tool on the way is listed in its
 step's result and fixed in a change of its own, as in Goals 16 and 18.

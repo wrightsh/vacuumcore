@@ -6,7 +6,7 @@
 | --- | --- |
 | In a device file | `type = "geneva_indexer"` |
 | State machine | [crates/vc-device/src/geneva.rs](../../crates/vc-device/src/geneva.rs) |
-| VacuumCore | 0.19.0 |
+| VacuumCore | 0.23.0 |
 | [Assumptions](#assumptions) | approved 2026-12-27 |
 
 ## What it is

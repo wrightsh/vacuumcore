@@ -286,8 +286,7 @@ behavior trees; devices run state machines.
   Plan: [docs/goals/goal-20-simulated-plasma.md](docs/goals/goal-20-simulated-plasma.md)
 
 - **Goal 21 — Evaporator devices: cryo pump, Geneva indexer, dome drive.**
-  Current; steps 21.1 to 21.9 done (D201 to D216), and the documents of
-  21.10. Its version, 0.21.0, waits for 0.20.0.
+  Done (D201 to D216) but for step 21.1's look at the SJ-26, below.
   Three kinds, their simulator models, and a simulated tool folder,
   `tools/evaporator`, laid out like the user's SJ-26, with vacuum and
   motion only. A cryo pump is a small kind (a compressor, a temperature,
@@ -300,8 +299,8 @@ behavior trees; devices run state machines.
   files only stand in for.
   Plan: [docs/goals/goal-21-evaporator-devices.md](docs/goals/goal-21-evaporator-devices.md)
 
-- **Goal 22 — The simulator window.** Current; steps 22.1 to 22.8 done
-  (D217 to D220). Its version, 0.22.0, waits for 0.21.0.
+- **Goal 22 — The simulator window.** Done; steps 22.1 to 22.9
+  (D217 to D220).
   A second window of both applications, only on the simulator, for a person
   who does not know the project. It draws the plant from the simulator's
   description, each part's true value beside what its sensor reads, and says
@@ -310,9 +309,9 @@ behavior trees; devices run state machines.
   stepped. It sends no command to the tool.
   Plan: [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md)
 
-- **Goal 23 — Trials: judging behaviors under faults.** Current; steps
-  23.1 to 23.11 done (D221 to D226). The target
-  runs of 23.12 are met too. Left: the version, 0.23.0, which waits for 0.22.0.
+- **Goal 23 — Trials: judging behaviors under faults.** Done; steps
+  23.1 to 23.12 (D221 to D226), with two criteria not met as written and
+  accepted so.
   A headless runner sets each fault of the simulator's table at each node of
   each behavior and says, with nobody reading, whether the run did what we
   want: hazards per tool, what each settled state means, and the rest a
@@ -563,6 +562,8 @@ Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
 
 Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
-between goals is `v0.N.1`. The current release is `v0.19.0`. Until 1.0, a
+between goals is `v0.N.1`. The current release is `v0.23.0`. The
+code of Goals 17 to 23 was on `main` before `v0.17.0` was tagged, so the releases
+from `v0.17.0` to `v0.23.0` differ in little but their goals' last steps. Until 1.0, a
 new release may change the format of device, behavior, recipe, or access
 files; the goal document says what changed.

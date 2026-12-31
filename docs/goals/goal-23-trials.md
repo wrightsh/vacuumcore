@@ -1,6 +1,7 @@
 # Goal 23 — Trials: judging behaviors under faults
 
-Status: current. Written 2026-12-28 from the sketch in `ROADMAP.md`
+Status: done; steps 23.1 to 23.12, version 0.23.0 (2026-12-30), with two
+criteria not met as written and accepted so by the user (step 23.12). Written 2026-12-28 from the sketch in `ROADMAP.md`
 ("Trials: judging behaviors under faults"), the aim in Goal 18's document,
 and the code as it is. The user went through the rows of "Settled" the same
 day (D221 to D226). One is left open on purpose: which faults are made at the
@@ -26,7 +27,6 @@ of 22.9 only the version is left.
 - The demo's seven faults of step 18.8 were run and read by hand. Its
   findings 1 and 2 are the first things the trials have to find by
   themselves.
-- Its version, 0.23.0, waits for 0.22.0.
 
 ## Why
 
@@ -1068,7 +1068,7 @@ the `--sim-fault` line and the time in its timeline.
   says what steps 23.8a to 23.10 settled. In the add-device skill the lines that do not
   compile without a new kind are told apart from two that do, and so are easily missed:
   `threshold_on_plant` and `driven`.
-- [ ] **23.12 On the target. The version.**
+- [x] **23.12 On the target. The version.**
   *Check:* the acceptance criteria below. 0.23.0 comes after 0.22.0.
   *Begun 2026-12-29.* The list for the target is in `docs/target-setup.md`, "The trials'
   goal on the target". Checked so far:
@@ -1090,8 +1090,15 @@ the `--sim-fault` line and the time in its timeline.
   - The timing pair, 2026-12-29: met. 0 overruns, maxima of 163 and 170 µs, and the
     99.9 % level 119 µs before the goal and 124 with it. The outputs went off when the
     window was closed and after `kill -9`, and the status bar has no simulator button.
-  - Left: the version, and the two criteria above that are not met as written, for the
-    user to settle: the time of the code's own job, and the trials' job needed for a merge.
+  - Since 2026-12-30 CI has a job for each tool's trials, each with the 15 minutes
+    (D225): one job for both was stopped by its limit on a slow machine. On the pull
+    request of 0.19.0 they took 6 minutes 17 s and 7 minutes 34 s with their build, and the
+    code's job on Linux 4 minutes 19 s.
+  - The version: 2026-12-30, after 0.22.0.
+  - **Two criteria are not met as written, and accepted so by the user** on 2026-12-30:
+    the code's own job takes longer than before the goal, and the trials' jobs are not
+    needed for a merge. That is a setting on GitHub, left off for now: its machines can
+    be slow to start.
 
 What a trial shows about the tool on the way is listed in its step's
 result and fixed in a change of its own, as in Goals 16, 18, and 22.
