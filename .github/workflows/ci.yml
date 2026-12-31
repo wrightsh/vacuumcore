@@ -24,7 +24,13 @@ jobs:
 
   # Every trial of the built-in tools against what the user approved (Goal 23,
   # D225). On Linux alone, whose numbers are the ones approved, and in release.
+  # A job for each tool; a test of xtask holds this list to the tools that have
+  # trials, and looks for documents of a tool that is gone.
   trials:
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [rie, evaporator]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +38,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --release --locked -p xtask
-      # The limit the user set: 15 minutes, the build apart.
+      # The limit the user set: 15 minutes, the build apart, for each tool.
       - name: Trials
         timeout-minutes: 15
-        run: cargo run --quiet --release --locked -p xtask -- trials --check
+        run: cargo run --quiet --release --locked -p xtask -- trials --check --tool ${{ matrix.tool }}

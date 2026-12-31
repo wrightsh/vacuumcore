@@ -3485,7 +3485,9 @@ moved". The check is a job of its own on Linux; elsewhere it compares classes an
 not bytes, and does not approve. `--approve` runs the trials itself, and refuses
 while the document is not the one they give, so that what is approved is what was
 read (step 23.6). The job may take 15 minutes, its build apart: by
-step 23.3 the trials take about 10 on four threads of the target.
+step 23.3 the trials take about 10 on four threads of the target. (Changed
+2026-12-30: CI has a job for each tool, each with the 15 minutes, since one job for
+both came to the limit on a slow machine.)
 
 **D226 (2026-12-28) — Which files, and replay (Goal 23).** Accepted by the user.
 A trial reads the tool folder; with `--as-started`, what an application would start
