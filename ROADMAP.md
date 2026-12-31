@@ -265,7 +265,7 @@ behavior trees; devices run state machines.
   does changes: what a fault shows is listed as a finding.
   Plan: [docs/goals/goal-18-simulated-plant-and-faults.md](docs/goals/goal-18-simulated-plant-and-faults.md)
 
-- **Goal 19 — RF auto match.** Current; steps 19.1 to 19.10 done (D192 to
+- **Goal 19 — RF auto match.** Done; steps 19.1 to 19.11 (D192 to
   D196).
   A kind for a matching network that tunes by itself, on analog and
   digital lines: left in auto, or told to hold, at two set positions where
@@ -274,7 +274,7 @@ behavior trees; devices run state machines.
   generator's `reflected_high` is reached for a physical reason. The demo
   RIE gains one, with a strike before it is left to tune. VacuumCore closes
   no loop on the match. Tried on the bench with outputs looped to inputs; no
-  match has been on it. Left: the target run and the version, 0.19.0.
+  match has been on it.
   Plan: [docs/goals/goal-19-rf-auto-match.md](docs/goals/goal-19-rf-auto-match.md)
 
 - **Goal 20 — A simulated plasma that has to be struck.** Done; steps
@@ -287,7 +287,7 @@ behavior trees; devices run state machines.
 
 - **Goal 21 — Evaporator devices: cryo pump, Geneva indexer, dome drive.**
   Current; steps 21.1 to 21.9 done (D201 to D216), and the documents of
-  21.10. Its version, 0.21.0, waits for 0.19.0 and 0.20.0.
+  21.10. Its version, 0.21.0, waits for 0.20.0.
   Three kinds, their simulator models, and a simulated tool folder,
   `tools/evaporator`, laid out like the user's SJ-26, with vacuum and
   motion only. A cryo pump is a small kind (a compressor, a temperature,
@@ -563,6 +563,6 @@ Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
 
 Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
-between goals is `v0.N.1`. The current release is `v0.18.0`. Until 1.0, a
+between goals is `v0.N.1`. The current release is `v0.19.0`. Until 1.0, a
 new release may change the format of device, behavior, recipe, or access
 files; the goal document says what changed.

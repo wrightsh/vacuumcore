@@ -1,6 +1,6 @@
 # Goal 19 — RF auto match
 
-Status: current; steps 19.1 to 19.10 done. Written 2026-12-24 from the user's
+Status: done; steps 19.1 to 19.11, version 0.19.0 (2026-12-30). Written 2026-12-24 from the user's
 description: an RF match with a load and a tune capacitor that tunes by
 itself, with analog and digital lines. The user accepted the hardware and
 the design the same day (D192 to D195; "Settled").
@@ -22,8 +22,6 @@ Written against the repository at 0.16.0 with Goal 18 done but for step
   is for an interface that several makers share ("The hardware"). Step 19.10
   was done with outputs looped to inputs, so "To find out on a real one" is
   still to find out.
-- The version, 0.19.0, comes after 0.18.0, which is out (2026-12-30). What is
-  left for it is step 19.11.
 - The kind is added with the add-device skill. Its step 0 asks about
   commands, Reset, faults, interlocks, abort and hold, assumptions, and
   readings; the answers are in the design and under "Step 19.2".
@@ -431,7 +429,22 @@ As the add-device skill lists for every kind. And for this kind:
   output, and is an open issue in `docs/target-setup.md`; the user put its fix in
   the roadmap for later.
   Not shown: anything of a real match. The wires arrive at once and never tune.
-- [ ] **19.11 On the target. Documents, the version.** After 0.18.0.
+- [x] **19.11 On the target. Documents, the version.** After 0.18.0.
+  *Result, 2026-12-30:* no run was made for this step alone, as for step 18.10:
+  the code of this goal was on `main` when 0.17.0 was tagged.
+  - **Timing:** the pair of Goal 17 step 17.15 stands for it, accepted by the
+    user. Its run A is 0.16.0, from before this goal, and its run B has Goals 17
+    to 23 in it: 0 overruns in both, maxima 77 and 78 µs, 99.9 % within 52 and
+    55 µs. Neither run had a match on its bus, so the pair does not show what one
+    costs in the cycle.
+  - **`hold` off:** after each fault, All off, and a lost bus on the bench (step
+    19.10), but for the pulse when the cable is put back, an open issue in
+    `docs/target-setup.md`. Closing and `kill -9` were not tried with the match
+    itself: the EL2624's relays opened after both in Goal 2.
+  - **Cost,** on the target, the demo tool with its match: the simulator alone
+    0.73 µs a cycle, the task with it 2,789 times real time.
+  - The rest is held by tests, which pass, and the kind's document by `--check`,
+    its assumptions as approved on 2026-12-25.
 
 An EL3102 or EL3104 goes into the catalogue only when someone taps the two
 errors, in a step of its own.

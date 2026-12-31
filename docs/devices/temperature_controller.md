@@ -6,7 +6,7 @@
 | --- | --- |
 | In a device file | `type = "temperature_controller"` |
 | State machine | [crates/vc-device/src/temperature.rs](../../crates/vc-device/src/temperature.rs) |
-| VacuumCore | 0.18.0 |
+| VacuumCore | 0.19.0 |
 | [Assumptions](#assumptions) | approved 2026-12-24 |
 
 ## What it is
