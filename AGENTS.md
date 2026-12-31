@@ -109,7 +109,9 @@ These apply to everything that runs inside the cyclic task.
   gateway's ring drain thread empties the outcome and event rings; a
   behavior entry takes its time from the event's cycle, never from when
   it is written; and what never reached the log is logged as `lost`.
-  Do not empty those rings anywhere else in an application.
+  Do not empty those rings anywhere else in an application. An
+  application keeps its gateway in a `Seat` and leaves it there between
+  frames, where a thread polls it (D227): never hold it across frames.
 
 ## Safety rules
 

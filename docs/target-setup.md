@@ -2689,8 +2689,12 @@ operator application on the small bench set-up, with `recipe` on `flow_steps` ru
   window was not drawn from then on. At the end the window did not close within 3 s of
   SIGTERM, so the program exited without its last lines. The log's last six minutes and
   its `shutdown` entry were lost: what waits for the window is only in memory. The run
-  file was complete, so the cyclic task had gone on. **Open.** The run was repeated with
-  XFCE's presentation mode on, which kept the screen from locking.
+  file was complete, so the cyclic task had gone on. The run was repeated with
+  XFCE's presentation mode on, which kept the screen from locking. Fixed 2026-12-31
+  (D227), and tested on this computer on the simulator, with a display that was stopped
+  from answering: an instrument lost after that was in the log while the program ran on,
+  and SIGTERM ended the log with `shutdown` and printed the timing. The program of run B
+  lost both in the same test. Not yet repeated with the real screen lock or on the bus.
 - **Not to be compared with the runs before this day.** On the morning of 2026-12-30 a
   second 8 GB memory module was fitted, in DIMM2 beside the one in DIMM1. The day before, the pair of
   Goal 23 had 99.9 % within 119 and 124 µs and maxima of 163 and 170 µs, with nearly the

@@ -1,19 +1,17 @@
 //! The bench window: the shared panel over a cyclic task hosted in this
 //! process.
 
-use std::io::Write;
-
 use std::sync::Arc;
 
 use anyhow::Context;
 use eframe::egui::{self, Button, Ui};
-use vc_gateway::{Authenticator, Gateway, Session, SessionEvent, Users};
+use vc_gateway::{Authenticator, Gateway, Seat, Session, SessionEvent, Users};
 use vc_panel::{LoginDialog, LoginEvent, Panel, PressureDisplay};
 use vc_rt::RunnerHandle;
 
 pub struct BenchApp {
     panel: Panel,
-    gateway: Gateway,
+    gateway: Seat,
     /// Who is at the station; nobody, at Viewer, until someone logs in.
     session: Session,
     users: Arc<Users>,
@@ -36,7 +34,7 @@ impl BenchApp {
     ) -> Self {
         BenchApp {
             panel: Panel::new(gateway.description().clone(), cycle_rate_hz),
-            gateway,
+            gateway: Seat::new(gateway),
             session: Session::nobody(),
             users,
             login: LoginDialog::default(),
@@ -44,6 +42,11 @@ impl BenchApp {
             backend_label,
             sim: None,
         }
+    }
+
+    /// What ends the command log if the window does not (D227).
+    pub fn closer(&self) -> vc_gateway::Closer {
+        self.gateway.closer()
     }
 
     /// The simulator's window, when that is the backend, in the built-in
@@ -87,6 +90,30 @@ fn sim_entry(did: vc_simview::Did) -> vc_gateway::log::SimEntry {
 
 impl eframe::App for BenchApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        // Not here only when the program is being ended without us.
+        if self.gateway.take_back() {
+            self.show(ui);
+            self.gateway.leave();
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Stop explicitly rather than rely on drop order inside eframe.
+        if let Some(runner) = self.runner.take() {
+            let _ = runner.stop();
+        }
+        // Outputs are off; now the log's `shutdown` entry, synced. After a
+        // signal it may have been written for us, with the timing.
+        if let Some(last) = self.gateway.end() {
+            // The timing of the whole run, for the record.
+            vc_host::print_timing(&last);
+        }
+    }
+}
+
+impl BenchApp {
+    /// Draw one frame.
+    fn show(&mut self, ui: &mut Ui) {
         let stopped = self.runner.as_ref().is_some_and(RunnerHandle::is_finished);
         // The same login as the operator application (D60). There is no
         // idle logout here: the panel is a bench tool.
@@ -177,27 +204,5 @@ impl eframe::App for BenchApp {
             view.show(ui.ctx(), theme, &read);
         }
         self.log_sim(true);
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // Stop explicitly rather than rely on drop order inside eframe.
-        if let Some(runner) = self.runner.take() {
-            let _ = runner.stop();
-        }
-        // Outputs are off; now the log's `shutdown` entry, synced.
-        self.gateway.shutdown();
-        // The timing of the whole run, for the record.
-        let (t, cycles) = (self.panel.snapshot.timing, self.panel.snapshot.cycle);
-        // Not `println!`, which panics when stdout is closed.
-        let _ = writeln!(
-            std::io::stdout(),
-            "{cycles} cycles: period min {} / mean {} / max {} µs, max latency {} µs, overruns {}",
-            t.period_min_ns / 1000,
-            t.period_mean_ns / 1000,
-            t.period_max_ns / 1000,
-            t.latency_max_ns / 1000,
-            t.overruns
-        );
-        let _ = writeln!(std::io::stdout(), "{}", t.spread());
     }
 }

@@ -3,6 +3,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use vc_api::Snapshot;
+use vc_gateway::{Closed, Closer};
 use vc_rt::Stopper;
 
 /// How long the cyclic thread gets to run its shutdown cycles.
@@ -11,6 +13,9 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long the window gets to close after a signal before the signal
 /// thread ends the process itself.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long the command log then gets to be ended without the window.
+const LOG_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Asks the window to close; set by the application once it has one.
 type CloseRequest = Box<dyn Fn() + Send>;
@@ -21,6 +26,8 @@ struct State {
     signal: Option<i32>,
     /// How to ask the window to close, once the application has set it.
     close: Option<CloseRequest>,
+    /// How to end the command log if the window does not (D227).
+    closer: Option<Closer>,
     /// `main` has finished with the window and is exiting itself.
     finished: bool,
 }
@@ -49,6 +56,11 @@ impl SignalExit {
             close();
         }
         state.close = Some(Box::new(close));
+    }
+
+    /// What ends the command log when the window does not close.
+    pub fn set_closer(&self, closer: Closer) {
+        self.lock().closer = Some(closer);
     }
 
     /// Call when the window has closed, with what it returned. After a
@@ -83,8 +95,9 @@ impl SignalExit {
 /// panicked the GUI thread. Instead the signal thread asks the window to
 /// close (see [`SignalExit::on_signal_close`]); `main` then calls
 /// [`SignalExit::finish`], which exits with `128 + signal`. If the window
-/// does not close within a few seconds, or none was set up, the signal
-/// thread exits itself.
+/// does not close within a few seconds, as when the screen is locked, or
+/// none was set up, the signal thread ends the command log (see
+/// [`SignalExit::set_closer`]) and exits itself.
 pub fn exit_on_signal(stopper: Stopper) -> Result<SignalExit> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
 
@@ -130,10 +143,39 @@ pub fn exit_on_signal(stopper: Stopper) -> Result<SignalExit> {
                         "signal {signal}: the window did not close within {} s; exiting",
                         CLOSE_TIMEOUT.as_secs()
                     );
+                    // The lock is held, so `main` cannot exit before the
+                    // log is on the disk.
+                    match state.closer.as_ref().map(|c| c.close(LOG_TIMEOUT)) {
+                        Some(Closed::Now(last)) => print_timing(&last),
+                        Some(Closed::No) => {
+                            let _ = writeln!(
+                                std::io::stderr(),
+                                "signal {signal}: the command log could not be ended; its last \
+                                 entries may be missing"
+                            );
+                        }
+                        Some(Closed::Before) | None => {}
+                    }
                     std::process::exit(128 + number);
                 }
             }
         })
         .context("starting the signal thread")?;
     Ok(shared)
+}
+
+/// Print the timing of the whole run, as an application does when it ends.
+/// Not with `println!`, which panics when stdout is closed.
+pub fn print_timing(last: &Snapshot) {
+    let (t, cycles) = (last.timing, last.cycle);
+    let _ = writeln!(
+        std::io::stdout(),
+        "{cycles} cycles: period min {} / mean {} / max {} µs, max latency {} µs, overruns {}",
+        t.period_min_ns / 1000,
+        t.period_mean_ns / 1000,
+        t.period_max_ns / 1000,
+        t.latency_max_ns / 1000,
+        t.overruns
+    );
+    let _ = writeln!(std::io::stdout(), "{}", t.spread());
 }
