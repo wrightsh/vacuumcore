@@ -87,6 +87,11 @@ ring of their own, made after step 11.
   Each event is dated by its cycle, so an entry written late keeps the
   time it happened. Anything the task dropped, or the drain had no room
   for, is logged as a `lost` entry with the counts.
+- **Seat (D227).** An application has the gateway only during a frame.
+  Between frames it is left in a `Seat`, whose thread polls it once it has
+  been left for 250 ms, so the log is written with the screen locked. When a
+  signal ends the program and the window does not answer, the signal thread
+  ends the log through the seat's `Closer`.
 - **I/O backend (Goal 1).** A trait with two implementations: `igh` (real
   bus) and `sim` (a simulated plant behind the terminals, in `vc-sim`; see
   "The simulator"). The rest of the program does not know which is in use.

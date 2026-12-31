@@ -1642,6 +1642,7 @@ were then written with the time the screen woke. Three changes:
   well would need the whole gateway behind a lock, used in some 150
   places; until the service (Goal 12) runs the gateway on its own
   loop, the entries reach the file when the window is next drawn.
+  (Changed 2026-12-31: a thread writes them, D227.)
 - Each behavior and trip entry is dated by its cycle: the drain reads
   the cycle of the last published snapshot and the clock together, and
   takes off one period for each cycle since the event's. The cyclic
@@ -3501,6 +3502,30 @@ and never approves or builds a document: what is approved is a tool folder, step
 a copy of the task, so an application too uses the copy of D224, before its cyclic
 thread starts, step 23.9. The four faults and their results are in
 `docs/target-setup.md`, step 23.10.)
+
+**D227 (2026-12-31) — The command log is written while the window is not drawn.**
+D114 kept what the task reported while the window was not drawn, but in memory: only
+the window's next frame wrote it. On 2026-12-30 the screen locked during a timing run,
+the drawing thread stood still, SIGTERM ended the program after 3 s without it, and the
+log's last six minutes and its `shutdown` entry were gone. Three changes:
+
+- An application has its gateway only for as long as a frame takes. Between frames it
+  is left in a `Seat` (`vc-gateway`), whose thread polls it when it has been left for
+  250 ms, and every 250 ms from then on. So an entry is in the file, and synced, within
+  about a second and a half, drawn or not, and a crash or a power cut loses no more.
+- When the window has not closed 3 s after a signal, the signal thread ends the log
+  itself: the last entries, `shutdown`, the run files, and the timing lines. It gets 2 s,
+  so a disk that hangs cannot keep the program from ending. The outputs are off before
+  any of this, as they were.
+- If the application is stuck in the middle of a frame it still has the gateway, and
+  nothing can be written for it. The program says so as it ends.
+
+This is the lock D114 did not want in some 150 places: the applications use the
+gateway as before, and it changes hands twice a frame. A recipe's start that waits for
+its table is now also sent on while the window is not drawn. What belongs to the window
+still waits for it: the idle logout, the times in the Alarms tab, the live charts, and
+the log entries of what was done to the simulator. Not chosen: writing the log from the
+ring drain, since an entry needs the records and names that the gateway holds.
 
 ## Open
 

@@ -2207,8 +2207,9 @@ impl Gateway {
     }
 
     /// Take the latest snapshot, and log the outcomes and behavior events
-    /// reported since the last call. Call once a frame. What was reported
-    /// while it was not called has been kept, and an event's entry has
+    /// reported since the last call. Call once a frame; between frames a
+    /// [`Seat`](crate::Seat) calls it (D227). What was reported while it
+    /// was not called has been kept, and an event's entry has
     /// the time of its cycle (D114).
     pub fn poll(&mut self) {
         self.snapshot.clone_from(self.client.latest());

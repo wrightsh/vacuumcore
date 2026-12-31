@@ -6,7 +6,7 @@
 
 #![allow(clippy::unwrap_used)] // test helpers
 
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 use vc_api::behavior::{BehaviorEvent, EventKind, Owner};
@@ -15,7 +15,7 @@ use vc_config::{
     BehaviorSource, Catalogue, DEMO_BUS, TWO_SYSTEM_BEHAVIORS, TWO_SYSTEM_DEVICES, resolve,
     resolve_behaviors, resolve_devices,
 };
-use vc_gateway::{DRAIN_PERIOD, Gateway, Policy};
+use vc_gateway::{Closed, CommandLog, DRAIN_PERIOD, Gateway, Policy, Seat};
 use vc_io::describe_tool;
 
 const RATE_HZ: f64 = 100.0;
@@ -185,4 +185,116 @@ fn the_row_ring_holds_four_systems_at_a_row_a_cycle_for_a_late_drain() {
     );
     let bench_cycle = Duration::from_millis(10);
     assert!(bench_cycle * (capacity / systems) >= Duration::from_millis(2500));
+}
+
+/// A log folder of this test's own, and the entries its files hold.
+struct LogDir(std::path::PathBuf);
+
+impl LogDir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("vc-seat-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        LogDir(dir)
+    }
+
+    fn lines(&self) -> Vec<Value> {
+        let mut lines = Vec::new();
+        for file in std::fs::read_dir(&self.0).into_iter().flatten() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            lines.extend(text.lines().map(|l| serde_json::from_str(l).unwrap()));
+        }
+        lines
+    }
+
+    fn states(&self) -> usize {
+        self.lines()
+            .iter()
+            .filter(|l| l["event"] == "state")
+            .count()
+    }
+}
+
+impl Drop for LogDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn push_state(core: &mut CoreEnd, ring: &mut EventSender, cycle: u64) {
+    assert!(ring.push(BehaviorEvent {
+        cycle,
+        owner: Owner::System(0),
+        kind: EventKind::State(None),
+    }));
+    core.exchange(|_, snapshot, _| snapshot.cycle = cycle);
+}
+
+/// The window stops after a frame and never draws again (D227): what
+/// happens then is in the file while the program runs on.
+#[test]
+fn a_gateway_left_by_the_window_still_writes_the_log() {
+    let dir = LogDir::new("left");
+    let mut r = rig();
+    r.gateway.set_log(CommandLog::start(&dir.0).unwrap());
+    let mut seat = Seat::new(r.gateway);
+    assert!(seat.take_back(), "here from the start");
+    seat.poll();
+    seat.leave();
+    push_state(&mut r.core, &mut r.ring, 1);
+    let give_up = Instant::now() + Duration::from_secs(10);
+    while dir.states() < 1 {
+        assert!(Instant::now() < give_up, "not written: {:?}", dir.lines());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The window is back: it has the entry too, once.
+    assert!(seat.take_back());
+    seat.poll();
+    let states = seat.entries().iter().map(vc_gateway::log::Entry::to_json);
+    assert_eq!(states.filter(|l| l.contains("\"state\"")).count(), 1);
+    assert_eq!(seat.end().map(|s| s.cycle), Some(1));
+    assert_eq!(dir.states(), 1);
+    assert_eq!(dir.lines().last().unwrap()["kind"], "shutdown");
+}
+
+/// Told to stop with a window that does not answer (D227).
+#[test]
+fn a_closer_ends_the_log_without_the_window() {
+    let dir = LogDir::new("closer");
+    let mut r = rig();
+    r.gateway.set_log(CommandLog::start(&dir.0).unwrap());
+    let mut seat = Seat::new(r.gateway);
+    let closer = seat.closer();
+    // In the middle of a frame it is not taken away.
+    push_state(&mut r.core, &mut r.ring, 1);
+    assert!(matches!(
+        closer.close(Duration::from_millis(50)),
+        Closed::No
+    ));
+    seat.leave();
+    match closer.close(Duration::from_secs(10)) {
+        Closed::Now(last) => assert_eq!(last.cycle, 1),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(dir.states(), 1);
+    let lines = dir.lines();
+    assert_eq!(lines.last().unwrap()["kind"], "shutdown");
+    // The window wakes: it does not get the gateway, and ends nothing twice.
+    assert!(!seat.take_back());
+    assert!(seat.end().is_none());
+    assert!(matches!(closer.close(Duration::ZERO), Closed::Before));
+    drop(seat);
+    assert_eq!(dir.lines(), lines);
+}
+
+/// The window closed in time after all: there is nothing left to end.
+#[test]
+fn a_closer_finds_an_ended_log_ended() {
+    let mut seat = Seat::new(rig().gateway);
+    let closer = seat.closer();
+    seat.leave();
+    assert!(seat.end().is_some());
+    assert!(matches!(
+        closer.close(Duration::from_secs(10)),
+        Closed::Before
+    ));
 }

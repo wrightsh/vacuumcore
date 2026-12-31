@@ -1,13 +1,12 @@
 //! The application shell: tabs, status bar, settings, theme.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use eframe::egui::{self, Align, Button, DragValue, Layout, RadioButton, RichText, TextEdit, Ui};
 use vc_api::{Command, DeviceCommand, DeviceId, InterlockAction, IoDescription, Snapshot};
-use vc_gateway::{Authenticator, Denial, Gateway, IdleLogout, Session, SessionEvent, Users};
+use vc_gateway::{Authenticator, Denial, Gateway, IdleLogout, Seat, Session, SessionEvent, Users};
 use vc_panel::{LoginDialog, LoginEvent, Panel, PressureDisplay};
 use vc_rt::RunnerHandle;
 use vc_theme::{ExportForm, Origin};
@@ -159,7 +158,7 @@ enum DialogPurpose {
 }
 
 pub struct OperatorApp {
-    gateway: Gateway,
+    gateway: Seat,
     /// Who is at the station.
     session: Session,
     /// Dropped with the app; dropping it runs the shutdown cycles.
@@ -270,7 +269,7 @@ impl OperatorApp {
             alarms: Alarms::new(description.devices.len()),
             datalog: Datalog::default(),
             description,
-            gateway,
+            gateway: Seat::new(gateway),
             session,
             runner,
             sim_view: None,
@@ -611,6 +610,11 @@ impl OperatorApp {
         });
         self.datalog.results.exported = Some(outcome);
         self.datalog.results.export_folder = Some(folder.to_path_buf());
+    }
+
+    /// What ends the command log if the window does not (D227).
+    pub fn closer(&self) -> vc_gateway::Closer {
+        self.gateway.closer()
     }
 
     /// How many devices are in Alarms.
@@ -1769,7 +1773,11 @@ fn sim_entry(did: vc_simview::Did) -> vc_gateway::log::SimEntry {
 
 impl eframe::App for OperatorApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        self.show(ui);
+        // Not here only when the program is being ended without us.
+        if self.gateway.take_back() {
+            self.show(ui);
+            self.gateway.leave();
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1777,21 +1785,12 @@ impl eframe::App for OperatorApp {
         if let Some(runner) = self.runner.take() {
             let _ = runner.stop();
         }
-        // Outputs are off; now the log's `shutdown` entry, synced.
-        self.gateway.shutdown();
-        // The timing of the whole run, for the record, as `vc-bench` prints.
-        let (t, cycles) = (self.snapshot.timing, self.snapshot.cycle);
-        // Not `println!`, which panics when stdout is closed.
-        let _ = writeln!(
-            std::io::stdout(),
-            "{cycles} cycles: period min {} / mean {} / max {} µs, max latency {} µs, overruns {}",
-            t.period_min_ns / 1000,
-            t.period_mean_ns / 1000,
-            t.period_max_ns / 1000,
-            t.latency_max_ns / 1000,
-            t.overruns
-        );
-        let _ = writeln!(std::io::stdout(), "{}", t.spread());
+        // Outputs are off; now the log's `shutdown` entry, synced. After a
+        // signal it may have been written for us, with the timing.
+        if let Some(last) = self.gateway.end() {
+            // The timing of the whole run, for the record.
+            vc_host::print_timing(&last);
+        }
     }
 }
 

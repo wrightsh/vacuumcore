@@ -143,6 +143,9 @@ fn main() -> Result<()> {
     // which runs the shutdown cycles with all outputs at their safe values.
     // A signal closes the window the same way, after switching the outputs
     // off; `finish` then exits with the signal's status.
+    // If the window does not answer, as with the screen locked, the signal
+    // thread ends the command log itself (D227).
+    signal_exit.set_closer(app.closer());
     let on_signal = signal_exit.clone();
     let result = eframe::run_native(
         "VacuumCore bench",
