@@ -52,7 +52,15 @@ impl Runs {
     /// The runs `filter` lets through, newest first. Only the months its
     /// dates take are read.
     pub fn list(&self, filter: &RunFilter) -> Vec<RunSummary> {
-        let open = self.open();
+        self.list_with(filter, &|| self.open())
+    }
+
+    /// `now` gives the runs being written. The recorder goes on meanwhile, so
+    /// it is asked before a month is read and again after: a run open at
+    /// either has not been cut short.
+    fn list_with(&self, filter: &RunFilter, now: &dyn Fn() -> Vec<String>) -> Vec<RunSummary> {
+        let before = now();
+        let open = || [before.as_slice(), &now()].concat();
         let mut out = Vec::new();
         for system in dirs(&self.dir) {
             let name = file_name(&system);
@@ -140,10 +148,11 @@ fn mark_changed_recipes(runs: &mut [RunSummary]) {
 }
 
 /// The runs of one month's folder: from its index, or from its files
-/// when the index is missing or does not parse.
-fn month_runs(folder: &Path, open: &[String]) -> Vec<RunSummary> {
+/// when the index is missing or does not parse. `open` is asked after they
+/// are read.
+fn month_runs(folder: &Path, open: &dyn Fn() -> Vec<String>) -> Vec<RunSummary> {
     match std::fs::read_to_string(folder.join(INDEX)) {
-        Ok(text) => match parse_index(&text, open) {
+        Ok(text) => match parse_index(&text, &open()) {
             Some(runs) => runs,
             None => rebuild(folder, open),
         },
@@ -247,7 +256,7 @@ fn parse_index(text: &str, open: &[String]) -> Option<Vec<RunSummary>> {
 /// The runs of a folder from its files' headers and footers; its index
 /// is written again unless one of them is still being recorded, whose
 /// lines the recorder is about to add.
-fn rebuild(folder: &Path, open: &[String]) -> Vec<RunSummary> {
+fn rebuild(folder: &Path, open: &dyn Fn() -> Vec<String>) -> Vec<RunSummary> {
     let Ok(read) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -277,7 +286,7 @@ fn rebuild(folder: &Path, open: &[String]) -> Vec<RunSummary> {
     }
     let mut text = lines.join("\n");
     text.push('\n');
-    let runs = parse_index(&text, open).unwrap_or_default();
+    let runs = parse_index(&text, &open()).unwrap_or_default();
     if lines.is_empty() || runs.iter().any(|r| r.end == RunEnd::Running) {
         return runs;
     }
@@ -503,4 +512,88 @@ pub fn export(file: &RunFile, folder: &Path) -> std::io::Result<Vec<PathBuf>> {
         written.push(path);
     }
     Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    const RUN: &str = "20261230-120000-chamber-pump_down";
+
+    /// A month's folder of its own, removed at the end.
+    struct Month(PathBuf);
+
+    impl Month {
+        fn new(name: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("vc-runs-list-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("chamber/2026/12")).unwrap();
+            Self(root)
+        }
+
+        fn path(&self, file: &str) -> PathBuf {
+            self.0.join("chamber/2026/12").join(file)
+        }
+
+        /// The one run's end, listed while the recorder does `meanwhile`: it
+        /// is done just after the open runs were first asked for. `open` is
+        /// what they are then, and afterwards.
+        fn listed(&self, open: [bool; 2], meanwhile: impl Fn()) -> RunEnd {
+            let asked = Cell::new(0);
+            let list = Runs::at(&self.0).list_with(&RunFilter::default(), &|| {
+                let n = asked.replace(asked.get() + 1);
+                if n == 0 {
+                    meanwhile();
+                }
+                let is_open = open[n.min(1)];
+                is_open.then(|| RUN.to_owned()).into_iter().collect()
+            });
+            assert_eq!(list.len(), 1, "{list:?}");
+            list[0].end
+        }
+    }
+
+    impl Drop for Month {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn start_line() -> String {
+        json!({ "line": "start", "run": RUN, "system": "chamber", "format": FORMAT }).to_string()
+    }
+
+    #[test]
+    fn a_run_that_starts_while_the_list_is_read_is_running() {
+        let month = Month::new("starts");
+        let start = || std::fs::write(month.path(INDEX), start_line()).unwrap();
+        assert_eq!(month.listed([false, true], start), RunEnd::Running);
+    }
+
+    /// And no index is written for it: the recorder is about to.
+    #[test]
+    fn a_months_first_run_that_starts_while_the_list_is_read_is_running() {
+        let month = Month::new("first");
+        // Made, and nothing in it yet.
+        let start = || std::fs::write(month.path(&format!("{RUN}.{EXTENSION}")), "").unwrap();
+        assert_eq!(month.listed([false, true], start), RunEnd::Running);
+        assert!(!month.path(INDEX).exists());
+    }
+
+    #[test]
+    fn a_run_that_ends_after_the_index_was_read_is_not_cut_short() {
+        let month = Month::new("ends");
+        std::fs::write(month.path(INDEX), start_line()).unwrap();
+        assert_eq!(month.listed([true, false], || ()), RunEnd::Running);
+    }
+
+    #[test]
+    fn a_run_never_open_with_no_end_is_cut_short() {
+        let month = Month::new("cut");
+        std::fs::write(month.path(INDEX), start_line()).unwrap();
+        assert_eq!(month.listed([false, false], || ()), RunEnd::CutShort);
+    }
 }
