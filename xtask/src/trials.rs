@@ -745,6 +745,26 @@ mod tests {
         assert!(none.contains("has no trials.toml"), "{none}");
     }
 
+    /// CI runs one tool in each job, so neither a new tool nor a document left
+    /// over would be seen there.
+    #[test]
+    fn ci_has_a_job_for_each_tool_with_trials_and_nothing_is_left_over() {
+        let repo = Repo::open(root()).unwrap();
+        let ci = repo.read(".github/workflows/ci.yml").unwrap();
+        let listed = ci
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("tool: [")?.strip_suffix(']'))
+            .expect("the tools of the trials job");
+        let listed: Vec<String> = listed.split(',').map(|t| t.trim().to_owned()).collect();
+        let with_trials: Vec<String> = BUILT_IN_TOOLS
+            .iter()
+            .filter(|t| t.file(TRIALS_FILE).is_some())
+            .map(|t| t.def().unwrap().name)
+            .collect();
+        assert_eq!(listed, with_trials);
+        assert_eq!(left_over(&repo).unwrap(), Vec::<String>::new());
+    }
+
     /// Its behaviors too, and no station's: a run of it can be made.
     #[test]
     fn a_tool_from_its_folder_runs_its_behaviors() {

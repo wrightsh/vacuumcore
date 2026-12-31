@@ -1,6 +1,6 @@
 # Goal 18 — A simulated plant, and faults at run time
 
-Status: current; steps 18.1 to 18.9 done. Written 2026-12-24 from the
+Status: done; steps 18.1 to 18.10, version 0.18.0 (2026-12-30). Written 2026-12-24 from the
 user's description of the aim (below); accepted by the user the same day,
 row by row under "Settled" (D186 to D191).
 
@@ -19,10 +19,7 @@ was written Goal 17 reached step 17.14 (PR #157); what is left of it
   `crates/vc-sim/src/link.rs`, and `open_backend` gives its handle (step
   18.7). Faults by name and at a time are `crates/vc-sim/src/named.rs`, and
   the demo tool with faults `crates/vc-gateway/tests/demo_faults.rs` (step
-  18.8). All that is left is step 18.10, which waits for 0.17.0 (D186).
-- **Goal 17's steps 17.2a, 17.8, and 17.15 wait for the E5CC.** Step 17.8
-  may change the simulated controller in `sim_port.rs`; that change is now
-  made in `vc-sim`.
+  18.8). Step 18.10 was done after 0.17.0 (D186).
 - This is the first of four goals with one aim. The other three are
   sketches in `ROADMAP.md`: the simulator window, trials, and state
   definitions. Read them before changing the scope of this one, since
@@ -533,8 +530,24 @@ after_s = 40.0              # optional: from the first cycle
   *Result, 2026-12-24:* written, with the comments of the demo's bus file
   that this goal made wrong. Findings 2 and 3 of step 18.8 are in the
   roadmap under "Not yet placed"; finding 1 is the state definitions goal's.
-- [ ] **18.10 On the target. The version.**
+- [x] **18.10 On the target. The version.**
   *Check:* the acceptance criteria below.
+  *Result, 2026-12-30:* no run was made for this step alone. The code of
+  Goals 18 to 23 was on `main` when 0.17.0 was tagged, so a run on 0.17 and
+  one on 0.18 would be one program twice.
+  - **Timing:** the pair of Goal 17 step 17.15 stands for it, accepted by the
+    user. Its run A is 0.16.0, from before this goal, and its run B has Goals 17
+    to 23 in it: 0 overruns in both, maxima 77 and 78 µs, 99.9 % within 52 and
+    55 µs (`docs/target-setup.md`, "Serial instruments on the target"). It
+    gives what these goals cost together, and not this one's share.
+  - **Outputs off** after closing, `kill -9`, and a pulled cable: seen by the user
+    on 2026-12-28 and 29 (Goals 22 and 23), with this goal's code. No code of the
+    program has changed since, only its tests, the bench's files, and documents.
+  - **Cost,** on the target, the demo tool, one simulated hour, five times: the
+    simulator alone 0.73 µs a cycle; the task with it 3.57 µs, 2,799 times real
+    time. Both are within the limits. The simulator took 0.43 µs in step 18.2,
+    before the snapshot and the later goals' models.
+  - The rest was checked in steps 18.4 to 18.8, and its tests pass.
 
 ## Acceptance criteria
 

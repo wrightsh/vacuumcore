@@ -6,7 +6,7 @@
 | --- | --- |
 | In a device file | `type = "contactor"` |
 | State machine | [crates/vc-device/src/contactor.rs](../../crates/vc-device/src/contactor.rs) |
-| VacuumCore | 0.17.0 |
+| VacuumCore | 0.18.0 |
 | [Assumptions](#assumptions) | approved 2026-12-24 |
 
 ## What it is
