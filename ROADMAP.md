@@ -287,7 +287,7 @@ behavior trees; devices run state machines.
 
 - **Goal 21 — Evaporator devices: cryo pump, Geneva indexer, dome drive.**
   Current; steps 21.1 to 21.9 done (D201 to D216), and the documents of
-  21.10. Its version, 0.21.0, waits for 0.20.0.
+  21.10. Left: the version, 0.21.0.
   Three kinds, their simulator models, and a simulated tool folder,
   `tools/evaporator`, laid out like the user's SJ-26, with vacuum and
   motion only. A cryo pump is a small kind (a compressor, a temperature,
@@ -563,6 +563,8 @@ Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
 
 Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
-between goals is `v0.N.1`. The current release is `v0.19.0`. Until 1.0, a
+between goals is `v0.N.1`. The current release is `v0.20.0`. The
+code of Goals 17 to 23 was on `main` before `v0.17.0` was tagged, so the releases
+from `v0.17.0` to `v0.23.0` differ in little but their goals' last steps. Until 1.0, a
 new release may change the format of device, behavior, recipe, or access
 files; the goal document says what changed.
