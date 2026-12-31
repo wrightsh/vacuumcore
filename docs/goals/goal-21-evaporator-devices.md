@@ -1,6 +1,7 @@
 # Goal 21 — Evaporator devices: cryo pump, Geneva indexer, dome drive
 
-Status: current. Written 2026-12-26 from the draft of 2026-12-24
+Status: done but for the look at the SJ-26 (step 21.1); version 0.21.0
+(2026-12-30). Written 2026-12-26 from the draft of 2026-12-24
 (`goal-NN-evaporator-devices.md`, which this takes the place of), the user's
 drawings of the SJ-26 evaporator, the manual of its temperature monitor, and
 the user's answers of the same day. What the user has answered is under
@@ -14,8 +15,6 @@ Written against the repository at 0.16.0 with Goal 20 done.
 - **Built, on the simulator and on the bench:** steps 21.1 to 21.9, and the
   documents of 21.10. What each criterion rests on is under "Acceptance
   criteria".
-- **Waiting:** the version, 0.21.0, for 0.17.0 to 0.20.0; Goals 17, 18, and 19
-  have steps open for the E5CC and for each other.
 - **Timing:** the 30-minute pair by D216 was run on 2026-12-28, with Goal 22 in
   run B's program too, and is met (`docs/target-setup.md`, "The simulator
   window's goal on the target").
@@ -730,11 +729,11 @@ As the add-device skill lists for every kind, three times. And:
   criterion was changed (D216). A 30-minute
   pair by the new criterion was run on 2026-12-28 and is met: 129 µs against 110.
   *Found on the way:* the raw output's number field sent every digit (D214).
-- [ ] **21.10 Documents, the version.**
+- [x] **21.10 Documents, the version.**
   *Documents (2026-12-27):* the criteria looked through one by one, the roadmap,
   the architecture, the rules, and the skills. CRYO-A2 no longer says that the
-  compressor's time off is not known (question 8). *The version waits* for
-  0.17.0 to 0.20.0.
+  compressor's time off is not known (question 8). The version: 2026-12-30,
+  after 0.20.0. Step 21.1 stays open for its questions.
 
 ## Acceptance criteria
 
