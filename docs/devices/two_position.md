@@ -6,7 +6,7 @@
 | --- | --- |
 | In a device file | `type = "two_position"` |
 | State machine | [crates/vc-device/src/two_position.rs](../../crates/vc-device/src/two_position.rs) |
-| VacuumCore | 0.22.0 |
+| VacuumCore | 0.23.0 |
 | [Assumptions](#assumptions) | approved 2026-12-23 |
 
 ## What it is

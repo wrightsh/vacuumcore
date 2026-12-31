@@ -309,9 +309,9 @@ behavior trees; devices run state machines.
   stepped. It sends no command to the tool.
   Plan: [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md)
 
-- **Goal 23 — Trials: judging behaviors under faults.** Current; steps
-  23.1 to 23.11 done (D221 to D226). The target
-  runs of 23.12 are met too. Left: the version, 0.23.0.
+- **Goal 23 — Trials: judging behaviors under faults.** Done; steps
+  23.1 to 23.12 (D221 to D226), with two criteria not met as written and
+  accepted so.
   A headless runner sets each fault of the simulator's table at each node of
   each behavior and says, with nobody reading, whether the run did what we
   want: hazards per tool, what each settled state means, and the rest a
@@ -562,7 +562,7 @@ Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
 
 Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
-between goals is `v0.N.1`. The current release is `v0.22.0`. The
+between goals is `v0.N.1`. The current release is `v0.23.0`. The
 code of Goals 17 to 23 was on `main` before `v0.17.0` was tagged, so the releases
 from `v0.17.0` to `v0.23.0` differ in little but their goals' last steps. Until 1.0, a
 new release may change the format of device, behavior, recipe, or access

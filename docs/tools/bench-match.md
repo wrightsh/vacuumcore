@@ -8,7 +8,7 @@
 | Bus file | [tools/bench/match/bus.toml](../../tools/bench/match/bus.toml) |
 | Device file | [tools/bench/match/devices.toml](../../tools/bench/match/devices.toml) |
 | Cycle | 10 ms |
-| VacuumCore | 0.22.0 |
+| VacuumCore | 0.23.0 |
 
 What a kind does with its settings is in its own document, linked from each
 device. The interlocks here are software. They protect the equipment and the
