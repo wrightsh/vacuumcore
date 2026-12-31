@@ -1,5 +1,5 @@
 # The VacuumCore bench for the RF match check (Goal 19), without the
-# EL3314. There is no match on it: the bench wires play one, with 0-10 V for
+# EL3314 and with the EL6021, which has no part in it. There is no match on it: the bench wires play one, with 0-10 V for
 # 0-100 % of travel, as an ENI MW-5D has it.
 #
 # - EL4002 channels 1 and 2 are the load and tune set positions. The
@@ -9,6 +9,8 @@
 # - The match's hold line is the EL2624's relay 1: a contact, since such a
 #   line is pulled to ground or takes 5 V logic. Never wire a 24 V output to
 #   one.
+#   The extra wire from it to EL1008 input 5 shows whether the contact is
+#   closed; no device reads it.
 # - Its failure and motors-running outputs are EL1008 inputs 2 and 3, played
 #   through the extra wires from EL2008 outputs 2 and 3.
 
@@ -66,6 +68,11 @@ scale = { raw = [0, 32767], eng = [0.0, 100.0], unit = "%" }
 position = 5
 type = "EL2624"
 name = "relay"
+
+[[slave]]
+position = 6
+type = "EL6021"
+name = "com"
 
 # Simulator only: the bench loopback wiring.
 [[sim.link]]

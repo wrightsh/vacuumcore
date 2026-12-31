@@ -2909,6 +2909,58 @@ wiring. Another terminal dropping would point at the E-bus supply or the
 coupler. Whether a pass without the EL3314 counts for 8.8 is not decided.
 While it is out, `configs/bench.toml` does not match the block.
 
+### Open issue: an output pulses on when the cable is put back
+
+Found by the user on 2026-12-30, in Goal 19 step 19.10. Relay 1 was on when the
+EtherCAT cable came out. It went off, as it should. When the cable was put back
+it closed for a moment, long before the bus ran again: its light and that of the
+input its contact is wired to both flashed, for about 30 ms by a phone's video, which
+is about one of its frames. Not every time: of six pulls at 10 ms, three gave none, one did for
+certain, and in the first two it was seen at least once.
+
+**Any output that is on when the cable comes out can do this,** however long the
+cable was out. Until it is fixed: switch off the supply of what must not pulse
+(gas, a heater, RF) before the cable is put back. What a pulse would make
+dangerous needs an interlock in hardware in any case.
+
+**The cause is the network card** (an Intel I210, driver `igb`, under IgH's generic
+driver). For some milliseconds after the pull the computer does not know that the link
+is gone and hands over more frames. The card keeps them, and sends them as soon
+as the link is back. They still say "on". VacuumCore's next frame says "off".
+At 10 ms a cycle a frame falls into that time only now and then.
+
+Shown with `bench_cable`, which sends every 1 ms and counts the frames that IgH
+has sent and not got back, against before the pull:
+
+| Pull | With the cable out | With it back |
+|---|---|---|
+| 3 pulls | 7, 5, 7 missing | 0, 0, 0 |
+| 1 pull | 7 | 0 |
+| 1 pull | 0 | 0 |
+| 4 pulls, the card reset while the cable was out | 3, 5, 6, 7 | 4, 6, 7, 8 |
+
+- Without a reset every frame came back, so the terminals were sent it.
+- **With a reset none did.** One more is missing each time: a new one, lost as the
+  link started. The bus came back as usual. The reset, as root:
+  `ip link set enp1s0 down`, a second later `ip link set enp1s0 up`.
+- No relay flashed at 1 ms, as expected: the last frames kept there already say
+  "off".
+- The pulse itself was not seen in the same pull as the frame that made it: the
+  counts at 10 ms were taken in two pulls, which kept no frame and gave no flash.
+- Earlier cable pulls in this file say that the outputs stayed off once the cable
+  was back. They were judged by eye and would have missed a flash.
+
+Not built: a service that resets the port each time the link drops
+(`ROADMAP.md`).
+
+**IgH's own `igb` driver would not cure it,** by its source (1.6.13, for kernel 6.12);
+not tried. It looks at the link every 2 s only and never empties the card. So up to 2 s of
+frames could be kept, and nearly all would say "off", since VacuumCore switches off within
+three cycles: a relay would seldom have time to move, though a fast output may. When the
+look at the link falls just after the pull, the last frame kept still says "on". The next
+look can then be 2 s after the cable is back, so that pulse would last until the
+terminal's watchdog ends it, some 100 ms.
+
 ### Wanted: a screen that can go black without costing latency
 
 The operator wants the station's screen to be able to blank with no effect
