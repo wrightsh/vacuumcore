@@ -3819,8 +3819,8 @@ deviation_ms = 30000
     /// The bench match's bus, with an EL4002 and an EL3062 to spare for the
     /// keys the bench does not wire.
     fn match_bus() -> ResolvedBus {
-        let more = "\n[[slave]]\nposition = 6\ntype = \"EL4002\"\nname = \"ao2\"\n\
-                    [[slave]]\nposition = 7\ntype = \"EL3064\"\nname = \"ai2\"\n";
+        let more = "\n[[slave]]\nposition = 7\ntype = \"EL4002\"\nname = \"ao2\"\n\
+                    [[slave]]\nposition = 8\ntype = \"EL3064\"\nname = \"ai2\"\n";
         let text = format!("{}{more}", crate::BENCH_MATCH_CONFIG);
         resolve("match.toml", &text, &Catalogue::builtin().unwrap()).unwrap()
     }

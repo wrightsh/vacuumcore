@@ -61,7 +61,7 @@ struct Rig {
 }
 
 /// An EL3064 for the readings the bench does not wire.
-const MORE: &str = "\n[[slave]]\nposition = 6\ntype = \"EL3064\"\nname = \"ai2\"\n";
+const MORE: &str = "\n[[slave]]\nposition = 7\ntype = \"EL3064\"\nname = \"ai2\"\n";
 
 fn rig_on(devices: &str) -> Rig {
     let text = format!("{BENCH_MATCH_CONFIG}{MORE}");

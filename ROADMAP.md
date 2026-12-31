@@ -265,7 +265,7 @@ behavior trees; devices run state machines.
   does changes: what a fault shows is listed as a finding.
   Plan: [docs/goals/goal-18-simulated-plant-and-faults.md](docs/goals/goal-18-simulated-plant-and-faults.md)
 
-- **Goal 19 — RF auto match.** Current; steps 19.1 to 19.9 done (D192 to
+- **Goal 19 — RF auto match.** Current; steps 19.1 to 19.10 done (D192 to
   D196).
   A kind for a matching network that tunes by itself, on analog and
   digital lines: left in auto, or told to hold, at two set positions where
@@ -273,8 +273,8 @@ behavior trees; devices run state machines.
   power comes from how far the capacitors are from a matched point, so the
   generator's `reflected_high` is reached for a physical reason. The demo
   RIE gains one, with a strike before it is left to tune. VacuumCore closes
-  no loop on the match. No match is on the bench yet, and 0.19.0 comes after
-  0.18.0.
+  no loop on the match. Tried on the bench with outputs looped to inputs; no
+  match has been on it. Left: the target run and the version, 0.19.0.
   Plan: [docs/goals/goal-19-rf-auto-match.md](docs/goals/goal-19-rf-auto-match.md)
 
 - **Goal 20 — A simulated plasma that has to be struck.** Done; steps
@@ -434,6 +434,18 @@ Both follow Goal 23. The first was put before the other by the user on
   a bias of either sign, or a wire that is off and reads 0 V, means for it.
   It is equipment protection, not a safety function.
 
+- **Old frames after the EtherCAT cable is put back** (the user, 2026-12-30; found
+  at the bench in Goal 19). The network card keeps the frames it is given as
+  the cable comes out, and sends them when it is put back. An output that was
+  on then pulses on, for about 30 ms by the user's video, which breaks the
+  rule that an output stays off after a lost bus until it is commanded. A
+  reset of the card while the cable is out threw the frames away, 4 times out
+  of 4. To build: a service on the target that resets the EtherCAT port once
+  each time its link drops. It needs root, so the user installs it. It cannot
+  help when the cable is out for only a moment. To check when it is built: the match's cable
+  test at 10 ms, `bench_cable`, and that a link that drops by itself comes
+  back. The measurements are in [target-setup.md](docs/target-setup.md),
+  "Open issue: an output pulses on when the cable is put back".
 - **To place in a goal: timing with the screen black.** The station's screen
   can blank, and wake, with no effect on the cyclic thread; and a log of
   when latency peaks and bus losses happen, which the application does not

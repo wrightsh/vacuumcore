@@ -1,6 +1,6 @@
 # Goal 19 — RF auto match
 
-Status: current; steps 19.1 to 19.9 done. Written 2026-12-24 from the user's
+Status: current; steps 19.1 to 19.10 done. Written 2026-12-24 from the user's
 description: an RF match with a load and a tune capacitor that tunes by
 itself, with analog and digital lines. The user accepted the hardware and
 the design the same day (D192 to D195; "Settled").
@@ -18,11 +18,12 @@ Written against the repository at 0.16.0 with Goal 18 done but for step
 - The simulator's model is `Match` in `crates/vc-sim/src/sim.rs`, from a
   `[[sim.match]]` (step 19.5). The demo tool has one, `chamber.match`, and
   `process` strikes on it (step 19.8).
-- **No match is on the bench, and which one comes is open.** The design is
-  for an interface that several makers share ("The hardware"), so nothing
-  up to step 19.9 needs one.
-- The version, 0.19.0, comes after 0.18.0, which is out (2026-12-30). What it
-  waits for is step 19.10.
+- **No match has been on the bench, and which one comes is open.** The design
+  is for an interface that several makers share ("The hardware"). Step 19.10
+  was done with outputs looped to inputs, so "To find out on a real one" is
+  still to find out.
+- The version, 0.19.0, comes after 0.18.0, which is out (2026-12-30). What is
+  left for it is step 19.11.
 - The kind is added with the add-device skill. Its step 0 asks about
   commands, Reset, faults, interlocks, abort and hold, assumptions, and
   readings; the answers are in the design and under "Step 19.2".
@@ -410,10 +411,26 @@ As the add-device skill lists for every kind. And for this kind:
      motors still on for the last of the way, and RF comes on then.
   *Check:* the user approves the assumptions; what was found is listed
   here.
-- [ ] **19.10 On the bench,** with the match, or with outputs looped to
+- [x] **19.10 On the bench,** with the match, or with outputs looped to
   inputs if none has come.
   *Check:* with a match, each line of "To find out on a real one" that is
   about it.
+  *Result, 2026-12-30,* with outputs looped to inputs, chosen by the user, and
+  `apps/vc-bench/tests/bench_match.rs`, whose three tests also run on the
+  simulator in CI. The relay's contact was read back by a wire to `di.ch5`. All
+  three passed:
+  - Held at 40 and 60 %, moved to 0, 12.5, 75, and 100 % while held, let go, a
+    failure reported while held and again after Reset, and All off. The
+    positions read within 0.4 % of what was set. The contact followed within 20 ms.
+  - The wire of the load position pulled while held: `position_lost`. Held again
+    without it: `move_timeout`, after 5 s. With it back it held as before.
+  - The EtherCAT cable pulled while held: `io_invalid`, `hold` off, and nothing on
+    once the bus ran again.
+  **Found, not the match's:** when the cable is put back the hold relay can close for
+  about 30 ms. The network card kept a frame from the pull. It concerns every
+  output, and is an open issue in `docs/target-setup.md`; the user put its fix in
+  the roadmap for later.
+  Not shown: anything of a real match. The wires arrive at once and never tune.
 - [ ] **19.11 On the target. Documents, the version.** After 0.18.0.
 
 An EL3102 or EL3104 goes into the catalogue only when someone taps the two
