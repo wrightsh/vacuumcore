@@ -1,8 +1,8 @@
 # Goal 24 — An Omega CN16DPT on the serial line
 
-Status: done; steps 24.1 to 24.9, version 0.24.0 (2027-01-01, D228 to D230), with one
-criterion not met as written and accepted so by the user. Step 24.10, giving the borrowed
-controller its settings back, waits until it is returned. Written 2026-12-31 from the user's
+Status: done; steps 24.1 to 24.10, version 0.24.0 (2027-01-01, D228 to D230), with one
+criterion not met as written and accepted so by the user. The borrowed
+controller has its own settings back (24.10). Written 2026-12-31 from the user's
 description: add an Omega CN16DPT-305-C24 temperature controller, as the
 Omron E5CC was added in Goal 17. One is on the bench, on the RS-485 port, with
 the same heater and relay as the E5CC had. The user accepted every row of
@@ -529,10 +529,16 @@ file as it is found.
   *The timing pair is met* (2027-01-01, `docs/target-setup.md`, "The Omega on the target"):
   maxima 80 and 75 µs, 99.9 % within 57 µs in both, 0 overruns, and no error in about
   17 000 requests over 30 minutes. The version: 2027-01-01.
-- [ ] **24.10 The controller's own settings, before it is returned.** It gets back the
+- [x] **24.10 The controller's own settings, before it is returned.** It gets back the
   settings it came with, from the USB stick, the stored set point of 45.0 among them, and
   they are read back against the record of 24.2. Its serial settings may stay. Part of 24.9
   until 2027-01-01; no code waits for it.
+  *Done 2027-01-01.* The user loaded them from the stick, and `the_settings` read them back:
+  of the 125 registers only the live temperature, peak, and valley differ from the record.
+  **It needs a restart after the load:** until then `0x0440`, the read-only hardware type of
+  output 3 (the analog output), read 0 in place of 4112, in two reads. After one it read
+  4112, and the controller was idle with its output at 0 %. Not read, as in 24.2: the menu
+  passwords, the ramp and soak programs, and the rest of output 3's settings.
 
 24.3 to 24.5 need no controller. 24.2 comes first because its answers can change
 the instrument file.

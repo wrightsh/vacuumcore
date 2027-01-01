@@ -322,9 +322,8 @@ behavior trees; devices run state machines.
   Plan: [docs/goals/goal-23-trials.md](docs/goals/goal-23-trials.md)
 
 - **Goal 24 — An Omega CN16DPT on the serial line.** Done; steps
-  24.1 to 24.9 (D228 to D230), with one criterion not met as written and accepted
-  so. Left: the borrowed controller gets its own settings back before it is
-  returned (24.10).
+  24.1 to 24.10 (D228 to D230), with one criterion not met as written and accepted
+  so.
   A second make of temperature controller, on the EL6021 and the bench heater
   of Goal 17, for the kind that is there. Its values are 32-bit floating point
   numbers over two registers, which the port now reads and writes.
