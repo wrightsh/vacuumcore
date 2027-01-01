@@ -233,7 +233,7 @@ In the behaviors:
 | Behavior | Commands | Waits for or checks | Records |
 | --- | --- | --- | --- |
 | Pump down (`chamber.pump_down`) |  | below setting `crossover_pressure` | `pressure` |
-| Vent (`chamber.vent`) |  | above 700 Torr |  |
+| Vent (`chamber.vent`) |  | above 705 Torr |  |
 | Run process (`chamber.process`) |  | below recipe `base_pressure` | `pressure` |
 | Leak-up check (`chamber.leak_check`) |  | below setting `base_pressure`; below setting `leak_max_pressure` | `pressure`; result `leak_rate` from `pressure` |
 | Argon flow check (`chamber.flow_check_ar`) |  | below setting `base_pressure`; below setting `leak_max_pressure`; below setting `crossover_pressure` | `pressure`; result `leak_rate` from `pressure` |
@@ -615,7 +615,7 @@ In the behaviors:
 | Behavior | Commands | Waits for or checks | Records |
 | --- | --- | --- | --- |
 | Pump down (`loadlock.pump_down`) |  | below 0.1 Torr |  |
-| Vent (`loadlock.vent`) |  | above 700 Torr |  |
+| Vent (`loadlock.vent`) |  | above 705 Torr |  |
 
 ### `loadlock.v_vent`
 

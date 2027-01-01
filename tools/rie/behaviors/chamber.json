@@ -146,8 +146,8 @@
             "commands": [
               { "device": "v_vent", "command": "valve.open", "until": "open" }
             ] },
-          { "kind": "wait_until", "title": "Wait for 700 Torr",
-            "conditions": [ { "device": "g_chamber", "above": 700.0 } ],
+          { "kind": "wait_until", "title": "Wait for 705 Torr",
+            "conditions": [ { "device": "g_chamber", "above": 705.0 } ],
             "timeout_ms": 120000 },
           { "kind": "set_state", "state": "vented" }
         ]
@@ -562,7 +562,8 @@
               { "kind": "command", "title": "Open gate valve",
                 "commands": [
                   { "device": "v_gate", "command": "valve.open", "until": "open" }
-                ] }
+                ],
+                "timeout_ms": 5000 }
             ] },
           { "kind": "set_state", "state": "check_aborted" }
         ]

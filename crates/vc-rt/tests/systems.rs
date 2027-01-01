@@ -1994,7 +1994,7 @@ fn a_vent_that_cannot_reach_atmosphere_times_out_and_the_tool_fails_with_it() {
     assert_eq!(
         r.failure("chamber"),
         Failure {
-            node: r.node_index("chamber", "Wait for 700 Torr"),
+            node: r.node_index("chamber", "Wait for 705 Torr"),
             reason: FailReason::TimedOut,
         }
     );

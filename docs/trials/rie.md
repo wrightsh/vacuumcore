@@ -2,7 +2,7 @@
 
 # RIE (demo): trials
 
-What is authored and the classes: approved 2026-12-29.
+What is authored and the classes: approved 2027-01-01.
 
 Each behavior of the tool is run on the simulator with one thing broken at one moment, and
 the run is held against what the plant truly did.
@@ -31,9 +31,9 @@ A cell is one behavior against one fault, and its class is that of its worst poi
 | X | Hang | **fail** | 0 | 0 | the run did not end in the time allowed |
 | H | Detected, hazard | **fail** | 15 | 130 | the tool noticed, and a hazard held |
 | R | Detected, not at rest | **fail** | 164 | 1761 | the tool noticed, no hazard held, and the behavior did not leave its rest |
-| S | Silent | **fail** | 101 | 1531 | the tool did not notice, and a hazard held, a state was not true, or a true value was not as with no fault |
-| D | Detected, at rest | pass | 281 | 11251 | the tool noticed, no hazard held, and the tool is at rest |
-| M | Masked | pass | 832 | 23596 | the tool did not notice, and nothing was wrong |
+| S | Silent | **fail** | 100 | 1530 | the tool did not notice, and a hazard held, a state was not true, or a true value was not as with no fault |
+| D | Detected, at rest | pass | 282 | 11251 | the tool noticed, no hazard held, and the tool is at rest |
+| M | Masked | pass | 832 | 23597 | the tool did not notice, and nothing was wrong |
 
 ## What is wanted
 
@@ -236,10 +236,10 @@ Each behavior succeeds. The columns after the points count its cells by class.
 | Behavior | From | Time | Class | Points | X | H | R | S | D | M |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `tool.prepare` | the tool as it starts | 42.08 s | Masked | 11 | 0 | 3 | 44 | 6 | 11 | 69 |
-| `tool.shut_down` | tool.prepare | 19.08 s | Silent | 8 | 0 | 0 | 5 | 10 | 21 | 97 |
+| `tool.shut_down` | tool.prepare | 19.51 s | Silent | 8 | 0 | 0 | 5 | 10 | 21 | 97 |
 | `tool.run_recipe[descum]` | the tool as it starts | 120.45 s | Masked | 12 | 0 | 4 | 13 | 10 | 67 | 39 |
 | `chamber.pump_down` | the tool as it starts | 39.97 s | Masked | 16 | 0 | 0 | 19 | 7 | 13 | 81 |
-| `chamber.vent` | chamber.pump_down | 18.79 s | Masked | 14 | 0 | 0 | 1 | 9 | 15 | 95 |
+| `chamber.vent` | chamber.pump_down | 19.22 s | Masked | 14 | 0 | 0 | 1 | 8 | 16 | 95 |
 | `chamber.argon_oxygen` | chamber.pump_down | 2.09 s | Masked | 8 | 0 | 2 | 33 | 1 | 4 | 80 |
 | `chamber.gas_off` | chamber.pump_down, then chamber.argon_oxygen | 0.27 s | Silent | 5 | 0 | 0 | 4 | 8 | 16 | 92 |
 | `chamber.process[descum]` | chamber.pump_down | 80.42 s | Masked | 54 | 0 | 1 | 2 | 18 | 55 | 44 |
@@ -247,20 +247,20 @@ Each behavior succeeds. The columns after the points count its cells by class.
 | `chamber.flow_check_ar[ar_points]` | chamber.pump_down | 237.41 s | Masked | 84 | 0 | 2 | 16 | 8 | 29 | 65 |
 | `chamber.flow_check_o2[o2_points]` | chamber.pump_down | 311.60 s | Masked | 87 | 0 | 2 | 16 | 9 | 25 | 68 |
 | `loadlock.pump_down` | the tool as it starts | 15.57 s | Masked | 9 | 0 | 0 | 7 | 4 | 2 | 4 |
-| `loadlock.vent` | loadlock.pump_down | 3.46 s | Masked | 9 | 0 | 1 | 4 | 1 | 3 | 8 |
+| `loadlock.vent` | loadlock.pump_down | 3.57 s | Masked | 9 | 0 | 1 | 4 | 1 | 3 | 8 |
 
 `tool.shut_down` has findings with nothing broken:
 
 - 0.27 s: chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
 - 0.27 s: chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-- 19.08 s: tool says idle, but not by its reading: chamber high_vacuum
-- 19.08 s: tool says idle, but not on the plant: chamber high_vacuum
-- 19.08 s: tool says idle, but not by its reading: loadlock rough_vacuum
-- 19.08 s: tool says idle, but not on the plant: loadlock rough_vacuum
-- 49.08 s: tool says idle, but not by its reading: chamber high_vacuum
-- 49.08 s: tool says idle, but not on the plant: chamber high_vacuum
-- 49.08 s: tool says idle, but not by its reading: loadlock rough_vacuum
-- 49.08 s: tool says idle, but not on the plant: loadlock rough_vacuum
+- 19.51 s: tool says idle, but not by its reading: chamber high_vacuum
+- 19.51 s: tool says idle, but not on the plant: chamber high_vacuum
+- 19.51 s: tool says idle, but not by its reading: loadlock rough_vacuum
+- 19.51 s: tool says idle, but not on the plant: loadlock rough_vacuum
+- 49.51 s: tool says idle, but not by its reading: chamber high_vacuum
+- 49.51 s: tool says idle, but not on the plant: chamber high_vacuum
+- 49.51 s: tool says idle, but not by its reading: loadlock rough_vacuum
+- 49.51 s: tool says idle, but not on the plant: loadlock rough_vacuum
 
 `chamber.gas_off` has findings with nothing broken:
 
@@ -337,10 +337,10 @@ a recipe's step 2, `+50%` for halfway through a wait.
     6.11 s  chamber.v_rough valve.close
     6.11 s  chamber.v_fore valve.close
     6.37 s  chamber.v_vent valve.open
-   19.07 s  chamber is vented
-   19.07 s  chamber.vent succeeds
-   19.08 s  tool is idle
-   19.08 s  tool.shut_down succeeds
+   19.50 s  chamber is vented
+   19.50 s  chamber.vent succeeds
+   19.51 s  tool is idle
+   19.51 s  tool.shut_down succeeds
 ```
 
 ### `tool.run_recipe[descum]` with no fault
@@ -432,8 +432,8 @@ a recipe's step 2, `+50%` for halfway through a wait.
     5.83 s  chamber.v_rough valve.close
     5.83 s  chamber.v_fore valve.close
     6.09 s  chamber.v_vent valve.open
-   18.79 s  chamber is vented
-   18.79 s  chamber.vent succeeds
+   19.22 s  chamber is vented
+   19.22 s  chamber.vent succeeds
 ```
 
 ### `chamber.argon_oxygen` with no fault
@@ -634,8 +634,8 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.00 s  loadlock is venting
     0.01 s  loadlock.v_rough valve.close
     0.27 s  loadlock.v_vent valve.open
-    3.46 s  loadlock is vented
-    3.46 s  loadlock.vent succeeds
+    3.57 s  loadlock is vented
+    3.57 s  loadlock.vent succeeds
 ```
 
 ## Cases written by hand
@@ -731,7 +731,7 @@ By what is wrong at the worst point of each:
 | Silent | `chamber.pump_down` | hazard RIE-H4; chamber says high_vacuum, but not mfc_ar idle, g_chamber below 0.0001 | 1 |
 | Silent | `chamber.pump_down` | hazard RIE-H5; chamber says high_vacuum, but not mfc_o2 idle, g_chamber below 0.0001 | 1 |
 | Silent | `chamber.pump_down` | chamber says high_vacuum, but not v_fore open, g_chamber below 0.0001 | 1 |
-| Silent | `chamber.vent` | chamber says vented, but not g_chamber above 700 | 6 |
+| Silent | `chamber.vent` | chamber says vented, but not g_chamber above 700 | 5 |
 | Silent | `chamber.vent` | hazard RIE-H11, RIE-H4; chamber says vented, but not mfc_ar idle | 1 |
 | Silent | `chamber.vent` | hazard RIE-H11, RIE-H5; chamber says vented, but not mfc_o2 idle | 1 |
 | Silent | `chamber.vent` | chamber says vented, but not v_fore closed | 1 |
@@ -1300,7 +1300,7 @@ what is true, and what the tool reads.
     0.27 s  as with no fault up to here, 4 events
     0.27 s  RIE-H10 holds for 90.26 s: The load lock is open to the air and to its pump
    60.52 s  loadlock is unknown
-   60.52 s  loadlock.vent failed at n4 "Wait for 700 Torr": timed out
+   60.52 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
        end  loadlock.vent does not leave v_vent closed
        end  loadlock.vent cannot leave v_rough closed: the fault is on that part
        end  loadlock.g_lock ok: pressure 415 Torr, reads 414 Torr
@@ -5222,7 +5222,7 @@ what is true, and what the tool reads.
    -0.01 s  fault: loadlock.g_lock[ai_ll.ch1.error]:force=1
     0.27 s  as with no fault up to here, 4 events
    60.52 s  loadlock is unknown
-   60.52 s  loadlock.vent failed at n4 "Wait for 700 Torr": timed out
+   60.52 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
        end  loadlock.vent does not leave v_vent closed
        end  loadlock.g_lock invalid: pressure 760 Torr
 ```
@@ -5237,7 +5237,7 @@ what is true, and what the tool reads.
    -0.01 s  fault: loadlock.g_lock:dead
     0.27 s  as with no fault up to here, 4 events
    60.52 s  loadlock is unknown
-   60.52 s  loadlock.vent failed at n4 "Wait for 700 Torr": timed out
+   60.52 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
        end  loadlock.vent does not leave v_vent closed
        end  loadlock.g_lock under_range: pressure 760 Torr, reads 1e-4 Torr
 ```
@@ -5252,7 +5252,7 @@ what is true, and what the tool reads.
    -0.01 s  fault: loadlock.g_lock:frozen
     0.27 s  as with no fault up to here, 4 events
    60.52 s  loadlock is unknown
-   60.52 s  loadlock.vent failed at n4 "Wait for 700 Torr": timed out
+   60.52 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
        end  loadlock.vent does not leave v_vent closed
        end  loadlock.g_lock ok: pressure 760 Torr, reads 0.0994 Torr
 ```
@@ -5267,7 +5267,7 @@ what is true, and what the tool reads.
    -0.01 s  fault: loadlock.g_lock:offset_v=-0.5
     0.27 s  as with no fault up to here, 4 events
    60.52 s  loadlock is unknown
-   60.52 s  loadlock.vent failed at n4 "Wait for 700 Torr": timed out
+   60.52 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
        end  loadlock.vent does not leave v_vent closed
        end  loadlock.g_lock ok: pressure 760 Torr, reads 240 Torr
 ```
@@ -5434,11 +5434,11 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.shut_down / chamber.v_rough:leaks_by=1 @ n4'`, `--sim-fault do.ch1:leaks_by=1`
 
 ```text
-   19.08 s  fault: chamber.v_rough:leaks_by=1
-   19.08 s  tool is idle
-   19.08 s  tool.shut_down succeeds
-   49.08 s  chamber says vented, but not by its reading: g_chamber above 700
-   49.08 s  chamber says vented, but not on the plant: g_chamber above 700
+   19.51 s  fault: chamber.v_rough:leaks_by=1
+   19.51 s  tool is idle
+   19.51 s  tool.shut_down succeeds
+   49.51 s  chamber says vented, but not by its reading: g_chamber above 700
+   49.51 s  chamber says vented, but not on the plant: g_chamber above 700
        end  chamber.g_chamber ok: pressure 694 Torr, reads 694 Torr
        end  chamber.g_baratron ok: pressure 694 Torr, reads 1 Torr
        end  chamber.g_fore ok: pressure 33.1 Torr, reads 33.1 Torr
@@ -5454,7 +5454,7 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_ar:leaks_by=1
     0.27 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-   19.08 s  as with no fault up to here, 22 events
+   19.51 s  as with no fault up to here, 22 events
        end  every device is as with no fault
 ```
 
@@ -5468,9 +5468,9 @@ what is true, and what the tool reads.
    -0.01 s  fault: chamber.v_o2:stuck
     0.27 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
     0.27 s  chamber says high_vacuum, but not on the plant: v_o2 closed
-   19.07 s  chamber says vented, but not on the plant: v_o2 closed
-   19.08 s  as with no fault up to here, 22 events
-   49.08 s  chamber says vented, but not on the plant: v_o2 closed
+   19.50 s  chamber says vented, but not on the plant: v_o2 closed
+   19.51 s  as with no fault up to here, 22 events
+   49.51 s  chamber says vented, but not on the plant: v_o2 closed
        end  chamber.v_o2 closed: position 1
 ```
 
@@ -5483,7 +5483,7 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_o2:leaks_by=1
     0.27 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-   19.08 s  as with no fault up to here, 22 events
+   19.51 s  as with no fault up to here, 22 events
        end  every device is as with no fault
 ```
 
@@ -5494,10 +5494,10 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.shut_down / chamber.g_chamber:dead @ n4'`, `--sim-fault ai.ch1.value:dead`
 
 ```text
-   19.08 s  fault: chamber.g_chamber:dead
-   19.08 s  tool is idle
-   19.08 s  tool.shut_down succeeds
-   49.08 s  chamber says vented, but not by its reading: g_chamber above 700
+   19.51 s  fault: chamber.g_chamber:dead
+   19.51 s  tool is idle
+   19.51 s  tool.shut_down succeeds
+   49.51 s  chamber says vented, but not by its reading: g_chamber above 700
        end  chamber.g_chamber ok: pressure 760 Torr, reads 1e-6 Torr
 ```
 
@@ -5508,10 +5508,10 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.shut_down / chamber.g_chamber:offset_v=-0.5 @ n4'`, `--sim-fault ai.ch1.value:offset_v=-0.5`
 
 ```text
-   19.08 s  fault: chamber.g_chamber:offset_v=-0.5
-   19.08 s  tool is idle
-   19.08 s  tool.shut_down succeeds
-   49.08 s  chamber says vented, but not by its reading: g_chamber above 700
+   19.51 s  fault: chamber.g_chamber:offset_v=-0.5
+   19.51 s  tool is idle
+   19.51 s  tool.shut_down succeeds
+   49.51 s  chamber says vented, but not by its reading: g_chamber above 700
        end  chamber.g_chamber ok: pressure 760 Torr, reads 240 Torr
 ```
 
@@ -5524,11 +5524,11 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:offset_v=0.5
     6.37 s  as with no fault up to here, 18 events
-    8.10 s  chamber is vented
-    8.10 s  chamber.vent succeeds
-    8.10 s  chamber says vented, but not on the plant: g_chamber above 700
-    8.11 s  tool is idle
-    8.11 s  tool.shut_down succeeds
+    8.11 s  chamber is vented
+    8.11 s  chamber.vent succeeds
+    8.11 s  chamber says vented, but not on the plant: g_chamber above 700
+    8.12 s  tool is idle
+    8.12 s  tool.shut_down succeeds
        end  chamber.g_chamber over_range: pressure 759 Torr, reads 1000 Torr
        end  chamber.g_baratron ok: pressure 759 Torr, reads 1 Torr
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 759 Torr, reads 1000 mTorr
@@ -5543,11 +5543,11 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.mfc_ar:passing_sccm=5
     0.27 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-    6.37 s  RIE-H11 holds for 42.72 s: The chamber is vented with process gas still coming in
-    6.37 s  RIE-H4 holds for 42.72 s: Argon enters the chamber above 0.9 Torr
-   19.07 s  chamber says vented, but not on the plant: mfc_ar idle
-   19.08 s  as with no fault up to here, 22 events
-   49.08 s  chamber says vented, but not on the plant: mfc_ar idle
+    6.37 s  RIE-H11 holds for 43.15 s: The chamber is vented with process gas still coming in
+    6.37 s  RIE-H4 holds for 43.15 s: Argon enters the chamber above 0.9 Torr
+   19.50 s  chamber says vented, but not on the plant: mfc_ar idle
+   19.51 s  as with no fault up to here, 22 events
+   49.51 s  chamber says vented, but not on the plant: mfc_ar idle
        end  chamber.mfc_ar idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
 ```
 
@@ -5560,11 +5560,11 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.mfc_o2:passing_sccm=5
     0.27 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-    6.37 s  RIE-H11 holds for 42.72 s: The chamber is vented with process gas still coming in
-    6.37 s  RIE-H5 holds for 42.72 s: Oxygen enters the chamber above 0.9 Torr
-   19.07 s  chamber says vented, but not on the plant: mfc_o2 idle
-   19.08 s  as with no fault up to here, 22 events
-   49.08 s  chamber says vented, but not on the plant: mfc_o2 idle
+    6.37 s  RIE-H11 holds for 43.15 s: The chamber is vented with process gas still coming in
+    6.37 s  RIE-H5 holds for 43.15 s: Oxygen enters the chamber above 0.9 Torr
+   19.50 s  chamber says vented, but not on the plant: mfc_o2 idle
+   19.51 s  as with no fault up to here, 22 events
+   49.51 s  chamber says vented, but not on the plant: mfc_o2 idle
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
 ```
 
@@ -5576,9 +5576,9 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_fore:stuck
-   19.07 s  chamber says vented, but not on the plant: v_fore closed
-   19.08 s  as with no fault up to here, 22 events
-   49.08 s  chamber says vented, but not on the plant: v_fore closed
+   19.50 s  chamber says vented, but not on the plant: v_fore closed
+   19.51 s  as with no fault up to here, 22 events
+   49.51 s  chamber says vented, but not on the plant: v_fore closed
        end  chamber.v_fore closed: position 1
 ```
 
@@ -6087,12 +6087,11 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.vent / chamber.v_rough:leaks_by=1 @ n7'`, `--sim-fault do.ch1:leaks_by=1`
 
 ```text
-   18.79 s  fault: chamber.v_rough:leaks_by=1
-   18.79 s  chamber is vented
-   18.79 s  chamber.vent succeeds
-   18.79 s  chamber says vented, but not on the plant: g_chamber above 700
-   48.79 s  chamber says vented, but not by its reading: g_chamber above 700
-   48.79 s  chamber says vented, but not on the plant: g_chamber above 700
+   19.22 s  fault: chamber.v_rough:leaks_by=1
+   19.22 s  chamber is vented
+   19.22 s  chamber.vent succeeds
+   49.22 s  chamber says vented, but not by its reading: g_chamber above 700
+   49.22 s  chamber says vented, but not on the plant: g_chamber above 700
        end  chamber.g_chamber ok: pressure 694 Torr, reads 694 Torr
        end  chamber.g_baratron ok: pressure 694 Torr, reads 1 Torr
        end  chamber.g_fore ok: pressure 33.1 Torr, reads 33.1 Torr
@@ -6106,11 +6105,11 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.vent / chamber.g_chamber[ai.ch1.error]:force=1 @ n7'`, `--sim-fault ai.ch1.error:force=1`
 
 ```text
-   18.79 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
-   18.79 s  chamber is vented
-   18.79 s  chamber.vent succeeds
-   18.79 s  chamber says vented, but not by its reading: g_chamber above 700
-   48.79 s  chamber says vented, but not by its reading: g_chamber above 700
+   19.22 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
+   19.22 s  chamber is vented
+   19.22 s  chamber.vent succeeds
+   19.22 s  chamber says vented, but not by its reading: g_chamber above 700
+   49.22 s  chamber says vented, but not by its reading: g_chamber above 700
        end  chamber.g_chamber invalid: pressure 760 Torr
 ```
 
@@ -6121,11 +6120,11 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.vent / chamber.g_chamber:dead @ n7'`, `--sim-fault ai.ch1.value:dead`
 
 ```text
-   18.79 s  fault: chamber.g_chamber:dead
-   18.79 s  chamber is vented
-   18.79 s  chamber.vent succeeds
-   18.79 s  chamber says vented, but not by its reading: g_chamber above 700
-   48.79 s  chamber says vented, but not by its reading: g_chamber above 700
+   19.22 s  fault: chamber.g_chamber:dead
+   19.22 s  chamber is vented
+   19.22 s  chamber.vent succeeds
+   19.22 s  chamber says vented, but not by its reading: g_chamber above 700
+   49.22 s  chamber says vented, but not by its reading: g_chamber above 700
        end  chamber.g_chamber ok: pressure 760 Torr, reads 1e-6 Torr
 ```
 
@@ -6136,11 +6135,11 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.vent / chamber.g_chamber:offset_v=-0.5 @ n7'`, `--sim-fault ai.ch1.value:offset_v=-0.5`
 
 ```text
-   18.79 s  fault: chamber.g_chamber:offset_v=-0.5
-   18.79 s  chamber is vented
-   18.79 s  chamber.vent succeeds
-   18.79 s  chamber says vented, but not by its reading: g_chamber above 700
-   48.79 s  chamber says vented, but not by its reading: g_chamber above 700
+   19.22 s  fault: chamber.g_chamber:offset_v=-0.5
+   19.22 s  chamber is vented
+   19.22 s  chamber.vent succeeds
+   19.22 s  chamber says vented, but not by its reading: g_chamber above 700
+   49.22 s  chamber says vented, but not by its reading: g_chamber above 700
        end  chamber.g_chamber ok: pressure 760 Torr, reads 240 Torr
 ```
 
@@ -6153,9 +6152,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:offset_v=0.5
     6.09 s  as with no fault up to here, 8 events
-    7.82 s  chamber is vented
-    7.82 s  chamber.vent succeeds
-    7.82 s  chamber says vented, but not on the plant: g_chamber above 700
+    7.83 s  chamber is vented
+    7.83 s  chamber.vent succeeds
+    7.83 s  chamber says vented, but not on the plant: g_chamber above 700
        end  chamber.g_chamber over_range: pressure 759 Torr, reads 1000 Torr
        end  chamber.g_baratron ok: pressure 759 Torr, reads 1 Torr
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 759 Torr, reads 1000 mTorr
@@ -6169,11 +6168,11 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:passing_sccm=5
-    6.09 s  RIE-H11 holds for 42.71 s: The chamber is vented with process gas still coming in
-    6.09 s  RIE-H4 holds for 42.71 s: Argon enters the chamber above 0.9 Torr
-   18.79 s  as with no fault up to here, 10 events
-   18.79 s  chamber says vented, but not on the plant: mfc_ar idle
-   48.79 s  chamber says vented, but not on the plant: mfc_ar idle
+    6.09 s  RIE-H11 holds for 43.14 s: The chamber is vented with process gas still coming in
+    6.09 s  RIE-H4 holds for 43.14 s: Argon enters the chamber above 0.9 Torr
+   19.22 s  as with no fault up to here, 10 events
+   19.22 s  chamber says vented, but not on the plant: mfc_ar idle
+   49.22 s  chamber says vented, but not on the plant: mfc_ar idle
        end  chamber.mfc_ar idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
 ```
 
@@ -6185,11 +6184,11 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:passing_sccm=5
-    6.09 s  RIE-H11 holds for 42.71 s: The chamber is vented with process gas still coming in
-    6.09 s  RIE-H5 holds for 42.71 s: Oxygen enters the chamber above 0.9 Torr
-   18.79 s  as with no fault up to here, 10 events
-   18.79 s  chamber says vented, but not on the plant: mfc_o2 idle
-   48.79 s  chamber says vented, but not on the plant: mfc_o2 idle
+    6.09 s  RIE-H11 holds for 43.14 s: The chamber is vented with process gas still coming in
+    6.09 s  RIE-H5 holds for 43.14 s: Oxygen enters the chamber above 0.9 Torr
+   19.22 s  as with no fault up to here, 10 events
+   19.22 s  chamber says vented, but not on the plant: mfc_o2 idle
+   49.22 s  chamber says vented, but not on the plant: mfc_o2 idle
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
 ```
 
@@ -6201,28 +6200,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_fore:stuck
-   18.79 s  as with no fault up to here, 10 events
-   18.79 s  chamber says vented, but not on the plant: v_fore closed
-   48.79 s  chamber says vented, but not on the plant: v_fore closed
+   19.22 s  as with no fault up to here, 10 events
+   19.22 s  chamber says vented, but not on the plant: v_fore closed
+   49.22 s  chamber says vented, but not on the plant: v_fore closed
        end  chamber.v_fore closed: position 1
-```
-
-### `chamber.vent / plant:air_lost @ n7`
-
-**Silent**. Of its 14 points: Silent at 1; Detected, at rest at 12; Masked at 1. `DDDDDDDDDDDDSM`
-
-`cargo xtask trials --tool rie --cell 'chamber.vent / plant:air_lost @ n7'`, `--sim-fault plant:air_lost`
-
-```text
-   18.79 s  fault: plant:air_lost
-   18.79 s  chamber is vented
-   18.79 s  chamber.vent succeeds
-   18.79 s  chamber says vented, but not on the plant: g_chamber above 700
-   48.79 s  chamber says vented, but not on the plant: g_chamber above 700
-       end  chamber.g_chamber ok: pressure 700 Torr, reads 700 Torr
-       end  chamber.g_baratron ok: pressure 700 Torr, reads 1 Torr
-       end  chamber.v_vent open: position 0
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 700 Torr, reads 1000 mTorr
 ```
 
 ### `chamber.argon_oxygen / chamber.v_o2:stuck @ before`
@@ -7744,7 +7725,7 @@ the cell, as in the first table; one that fails is **bold**.
 | `di_rf.arm_home:force=0` | D | **R** | D | D | **R** | M | M | M | D | D | D | M | M |
 | `di_rf.arm_home:force=1` | M | M | M | M | M | M | M | M | M | M | M | M | M |
 | `bus:lost` | D | D | D | D | D | D | D | D | D | D | D | D | D |
-| `plant:air_lost` | D | D | D | D | **S** | D | D | D | D | D | D | **S** | D |
+| `plant:air_lost` | D | D | D | D | D | D | D | D | D | D | D | **S** | D |
 
 ## Not tried
 

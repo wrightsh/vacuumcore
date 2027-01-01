@@ -313,7 +313,7 @@ fn an_abort_of_the_vent_closes_the_vent_valve() {
         r.status("chamber"),
         r.device_status("chamber.tmp")
     );
-    // The gauge is held at 1 mTorr: it waits for 700 Torr.
+    // The gauge is held at 1 mTorr: it waits for 705 Torr.
     assert_eq!(r.run("chamber"), RunStatus::Running);
     r.act("chamber", "vent", BehaviorAction::Abort);
     assert!(r.until(5 * HZ, |r| r.run("chamber") == RunStatus::Aborted));
@@ -507,6 +507,33 @@ fn a_pressure_or_power_deviation_holds_the_step_and_retry_runs_what_was_left() {
         assert_eq!(r.events("retried").len(), 1, "{name}");
         assert!(r.until(30 * HZ, |r| r.run("chamber") == RunStatus::Succeeded));
     }
+}
+
+/// The leak check's `on_abort` opens the gate valve again. When the
+/// pressure trips it shut on the way, it will never be open: the abort gives
+/// up and ends, with the state unknown and the valve shut.
+#[test]
+fn an_abort_of_the_leak_check_ends_when_a_trip_shuts_the_gate() {
+    let mut r = demo("leak-trip");
+    r.act("chamber", "leak_check", BehaviorAction::Start);
+    let leak = r.node("chamber", "leak_check", "Leak-up");
+    assert!(r.until(20 * HZ, |r| {
+        r.status("chamber").nodes[leak] == vc_bt::NodeStatus::Running
+    }));
+    assert_eq!(r.valve("chamber.v_gate"), ValveState::Closed);
+
+    r.act("chamber", "leak_check", BehaviorAction::Abort);
+    assert!(r.until(HZ, |r| r.valve("chamber.v_gate") == ValveState::Opening));
+    // 7 V is 10 Torr: the gate's trip closes it.
+    r.force("ai.ch1.value", Some(22_937));
+    assert!(
+        r.until(10 * HZ, |r| !r.run("chamber").is_active()),
+        "{:?}",
+        r.status("chamber")
+    );
+    assert_eq!(r.run("chamber"), RunStatus::Failed);
+    assert_eq!(r.state("chamber"), None);
+    assert_eq!(r.valve("chamber.v_gate"), ValveState::Closed);
 }
 
 /// Halt during the descum step leaves every device as it was, and the
