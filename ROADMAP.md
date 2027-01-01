@@ -78,7 +78,7 @@ Later goals are sketches and will be rewritten when they become current.
 The tool is a tree, Tool → System → Device. The tool and its systems run
 behavior trees; devices run state machines.
 
-- **Goal 7 — System and tool behavior trees.** Current; steps 7.1 to 7.13 done (timing 11 µs
+- **Goal 7 — System and tool behavior trees.** Steps 7.1 to 7.13 done (timing 11 µs
   over, accepted, D88; a physical chamber, D89), acceptance next.
   Each system has named behaviors: trees of standard nodes (sequence,
   selector, repeat, success, failure, and a few more) with a command node
@@ -329,16 +329,23 @@ behavior trees; devices run state machines.
   numbers over two registers, which the port now reads and writes.
   Plan: [docs/goals/goal-24-omega-platinum.md](docs/goals/goal-24-omega-platinum.md)
 
+- **Goal 25 — Cyclic control integrity.** Current, planning complete.
+  Implementation starts at 25.1. Observe devices before acting, resolve
+  conflicting commands, bound cycle work and reserve intervention
+  capacity. Limit manual overrides to one attempt. Distinguish a new
+  trip from an action already due at startup or recovery. Keep both
+  tools unchanged for comparison. See D231 and D235–D250.
+  Plan: [docs/goals/goal-25-cyclic-control-integrity.md](docs/goals/goal-25-cyclic-control-integrity.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
+The [production review](docs/review/summary/remediation-roadmap.md)
+proposes the remaining prerequisites for the RIE cleanup.
 
-**Next, in this order** (chosen by the user 2026-12-24; each has a
-draft or a sketch, none has a number, and nothing in them is accepted
-but what its "To settle" table marks):
-
-Both follow Goal 23. The first was put before the other by the user on
-2026-12-29. Goal 24 was put before both on 2026-12-31.
+**Relative order of the next two tool and behavior goals** (chosen by
+the user 2026-12-29). Cleanup still precedes state definitions.
+The sketches below are proposals.
 
 - **The demo tool's behaviors, cleaned up** (the user, 2026-12-29). The RIE
   has more behaviors than it needs. Wanted: pump, vent, process, flow check,
@@ -399,6 +406,18 @@ Both follow Goal 23. The first was put before the other by the user on
   that changes control.
 
 **Not yet placed:**
+
+- **[System availability, initialization and recovery](docs/goals/system-availability-initialization-and-recovery.md).**
+  Draft, 2027-01-01 (D232 to D234). Manual for device commands, Offline
+  for locally started system behaviors, Online for tool-started system
+  behaviors only. A chamber can run a local leak-up check and stay out
+  of production between checks. Determine whether a system is ready or
+  needs initialization. Keep Acknowledge, Reset, Retry and Abort
+  distinct. Propose this after Goal 25 and the work on
+  command identity and feedback, before the RIE recovery changes.
+  [To settle](docs/goals/system-availability-initialization-and-recovery.md#to-settle)
+  includes withdrawal during transfers, reset authority and the
+  conditions for repeating work.
 
 - **The trials on macOS, against Linux** (the user, 2026-12-29). Step 23.3 was to find
   out whether the two give the same documents, and no result is written down. They

@@ -3558,6 +3558,273 @@ which only the CN16DPT-305-C24 is tried. (Added the same day, from the bench: it
 point is written to the register its PID uses, `0x0224`, since it does not follow set
 point 1, and its own limits do not hold there.)
 
+**D231 (2027-01-01) — Separate observation from actuation in the
+cyclic task.** Chosen by the user for the first production-hardening
+goal. Each device kind has an observation phase and an actuation phase.
+A decision on a reading available this cycle must not depend on which
+device comes first in the file. Running the gauges first would settle
+the demo gate case alone. The next kind could have the same problem.
+[Goal 25](goals/goal-25-cyclic-control-integrity.md) records the
+settled design in D235–D250. Implementation follows separately.
+It leaves D75 and D118 on Manual, Reset and Retry in force.
+
+**D232 (2027-01-01) — A system has one owner for new work.**
+Chosen by the user for the [system availability draft](goals/system-availability-initialization-and-recovery.md).
+In Manual a person commands devices. In Offline a person starts system
+behaviors locally. In Online only the tool may start system behaviors,
+even when the system is idle. A person may start the tool. Answering a
+held child under D128 is intervention in the existing run. A chamber
+can be at high vacuum yet unavailable to the tool for maintenance.
+This will revise D75's single Behavior mode. Transition and migration
+rules are open. D75 still describes the implementation.
+
+**D233 (2027-01-01) — Acknowledge, Reset, Retry and Abort are
+separate actions.** Chosen by the user for the same draft. Acknowledge
+records that an alarm was seen and causes no equipment action. Allow
+a restricted reset of an eligible idle fault without switching the
+system to Manual. Retry can request the necessary resets, check recovery
+and repeat the permitted work in one operator action. Abort abandons
+the interrupted work and follows its defined handling. Keep direct
+device control out of a held run. The scope of resets, authority while
+Online and treatment of failed attempts are open. D75 and D118 still
+describe the existing reset and retry paths.
+
+**D234 (2027-01-01) — Determine readiness at the system level.**
+A system may already be ready, or it may need initialization. Device
+feedback contributes to that determination. It does not by itself
+describe the state of a chamber or a transfer. Do not require every
+system to run an initialize behavior. How evidence is combined, what
+actions initialization may take and how it is authorized remain open
+in the [draft](goals/system-availability-initialization-and-recovery.md#to-settle).
+
+**D235 (2027-01-01) — One observation for each cycle.** The user
+accepted [decision 1 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#settled).
+Building on D231, establish current observations before ticking the
+tool or systems. Trees, interlocks and trips use the same fixed view
+of feedback, validity, filtered conditions, observable faults and
+previously committed demands. Device file order cannot decide the result.
+Keep D74's limits on what each tree may read.
+
+A tree can advance through several satisfied nodes in one tick. The
+tool can start a system behavior that ticks in the same cycle. Neither
+tree ticks twice. A pending command cannot establish its own success.
+The requesting tree reads the command result on a later tick. A parent
+sees a child's completion on a subsequent parent tick. Physical
+completion needs the appropriate evidence. This is the contract for
+Goal 25. D236 settles fault precedence.
+
+**D236 (2027-01-01) — Judge the previous operation before a new
+ordinary command.** The user accepted [decision 2 of cyclic control
+integrity](goals/goal-25-cyclic-control-integrity.md#settled). In the observation
+phase of D231 and D235, check communication and input validity, then
+confirmed equipment faults and contradictory feedback, then valid
+completion, then expiry of the existing operation's timeout. Evaluate
+Reset of a previously latched fault and finally new ordinary commands.
+Each kind defines the evidence, filters, fault priorities and reset
+conditions. Preserve the initiating cause when other symptoms follow.
+
+Valid completion exactly at the deadline wins over timeout. Without
+valid completion or a higher-priority fault, latch the timeout even
+when a reversal arrives in that cycle. A permitted reversal before the
+deadline may supersede the movement. A new command cannot erase a
+failure. A Reset received in the cycle of a new fault cannot clear it.
+Accepting Reset is not proof of recovery. Require subsequent evidence
+appropriate to the device. This ordering preserves the separate
+priority of All off and protective actions under their own rules.
+
+**D237 (2027-01-01) — Refuse conflicting ordinary commands before
+actuation.** The user accepted [decision 3 of cyclic control
+integrity](goals/goal-25-cyclic-control-integrity.md#settled). This revises
+D65's reliance on sequential device steps for the planned task.
+Evaluate otherwise eligible demands together against D235's fixed
+observations. A pending command cannot establish a prerequisite.
+A demand withdrawing a prerequisite can prevent another command
+from relying on it.
+
+In a mutual conflict refuse both ordinary commands. In a one-way
+conflict refuse only the dependent command. The other must still pass
+its own checks. Neither file order nor request order within the same
+cycle breaks a tie. Report each refusal without replay. Protective
+interventions retain their own precedence. A behavior that needs a
+sequence waits for confirmation between operations.
+
+**D238 (2027-01-01) — Withdraw invalid system states before the
+parent ticks.** The user accepted [decision 4 of cyclic control
+integrity](goals/goal-25-cyclic-control-integrity.md#settled). Apply D74 and
+D94 system-wide for now. After observing devices and before ticking the
+tool, invalidate the owning system's declared state on a new device
+fault or a newly due trip, even if another interlock blocks the trip.
+Keep the blocked action visible and distinguish it from a sent trip.
+Ignoring a fault for execution does not preserve the previous claim.
+
+Apply the invalidation once for that event, including on an idle
+system. A behavior, including a hold or abort handler, can subsequently
+declare a new state (D120). The parent can read it on its next tick,
+subject to intervening invalidation. Child completion follows D235.
+Do not tick a tree twice. Revisit narrower dependencies when continuous
+state definitions are available.
+
+**D239 (2027-01-01) — Require valid, fresh evidence for control.**
+The user accepted [decision 5 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#settled).
+Retain existing source defaults. Allow a stricter maximum age on a
+signal or instrument read. Apply the shortest applicable limit,
+inclusive, to every consumer. Serial age runs from the last good
+reply, independently of EtherCAT success. Missing, invalid or stale
+evidence cannot satisfy a prerequisite, prove completion or earn
+condition-dependent process time. Elapsed equipment deadlines still
+apply.
+
+An incomplete exchange immediately makes affected process data
+unavailable. Keep short-loss handling, the three-consecutive-miss
+bus-loss threshold and existing device fault and trip policies.
+Re-evaluate faults, trips and state validity from current observations
+before resuming normal execution. Never automatically restart a lost run.
+
+**D240 (2027-01-01) — Reserve admission for six interventions.**
+Amended by D248. Five interventions remain after removing release.
+The user accepted [decision 6 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#reserved-admission-d240).
+Ordinary queue saturation cannot prevent a timely controller decision.
+Give highest priority to All off, mandatory override revocation and
+explicit override release. Apply all three locally even without an
+exchange. Physical confirmation remains separate.
+
+Also reserve admission for Halt, switching to Manual and Abort.
+Preserve authorization, target checks and D122. Halt and Manual remain
+available without communication. Abort requires communication and an
+eligible run. Report a refusal without replay or substitution of Halt.
+Start, Retry, Reset, override grants and device commands remain ordinary.
+All off cancellation and re-enable rules are a separate decision.
+
+**D241 (2027-01-01) — Latch All off until explicit Enable Control.**
+The user accepted [decision 7 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#all-off-and-enable-control-d241).
+All off takes precedence throughout its cycle regardless of request
+order. Retain D75, clear overrides, request configured rest outputs
+and latch a visible, controller-owned inhibit across the tool. Cancel
+incompatible queued and in-flight work. Never replay commands issued
+during the inhibit. Preserve protective actions.
+
+Require a fresh, authorized Enable Control for this inhibit in a later
+cycle with healthy communication and current observations. Reconnection,
+login, acknowledgement and Reset cannot clear it. Enabling alone causes
+no equipment action. Systems stay in Manual, behaviors stopped, faults
+retained and overrides cleared. New commands undergo normal checks.
+Keep ordinary startup unchanged and system availability separate.
+The inhibit provides no physical isolation guarantee.
+
+**D242 (2027-01-01) — Session changes affect command authority only.**
+The user settled part of [decision 8 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#session-changes-and-command-authority-d242).
+Login, logout, automatic logout and privilege changes must not cause
+equipment movement, including indirectly by restoring a suppressed
+trip. Revoke lost command permissions and reject pending requests that
+depend on them. Keep active suppression separate from those permissions.
+
+This revises D67 and D93 where a session change cleared a shared latch.
+D240 still reserves admission for mandatory revocation and explicit
+release. Independent trips, faults, bus loss and All off retain their
+own rules. D248 subsequently removed persistent suppression.
+
+**D243 (2027-01-01) — Confirm immediate and pending trip actions.**
+Superseded by [D248](goals/goal-25-cyclic-control-integrity.md#one-time-manual-overrides-d248).
+The user chose Option A for deliberate restoration of trip protection
+in decision 8. An authorized operator may end maintenance suppression
+with the condition still violated. Explicitly confirm the resulting
+action whether it can occur immediately or later, including after a
+delay or once another interlock permits it. Show what is holding it.
+Use ordinary release when there is no resulting action.
+
+Recheck the consequences in the cyclic task before release. Refuse
+unknown consequences and require fresh confirmation if they change
+materially. Respect D93 and keep pending trips visible. D242 stands.
+D250 covers interruptions and controller restart under the new policy.
+
+**D244 (2027-01-01) — Bound ordinary commands and configuration loads separately.**
+The user accepted [decision 9 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#ordinary-work-per-cycle-d244).
+Give each queue its own internal per-cycle budget. Process in FIFO order
+within each queue, limited to work waiting at its cutoff. Count refusals
+and defer excess work. Reserve D240 interventions independently. Bound
+individual load cost and defer loads when return capacity is unavailable.
+
+Select numerical limits through performance tests on supported targets.
+Include concurrent queue refill, refusals, return handling and the rest
+of the control cycle. The example counts were not adopted.
+
+**D245 (2027-01-01) — Reserve ordinary command results and keep interventions independent.**
+The user accepted [decision 10 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#reporting-results-d245).
+Reserve acknowledgement capacity for each ordinary command before
+admission and hold it through gateway collection. Refuse new ordinary
+commands when full. Continue control and accepted work without waiting.
+Account for applied, rejected and superseded commands. Never replay a
+command solely because its result is unknown.
+
+Preserve independent admission and status reporting for the D240
+interventions as amended by D248. Keep the latest decision and effective state visible
+even if intervention history has gaps. Report those gaps explicitly.
+Controller acknowledgement, physical completion and durable logging
+are separate.
+
+**D246 (2027-01-01) — Limit maximum measured cyclic work to 50% of the period.**
+For [decision 11 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#acceptance-criteria),
+keep D216 unchanged. In each target qualification run, the longest
+measured cycle work time (`work_max_ns`, including bus exchange) must
+not exceed half the configured period. At 10 ms the limit is 5 ms.
+
+**D247 (2027-01-01) — Allow alternative groups of interlock conditions.**
+The user accepted [grouped AND/OR conditions](goals/goal-25-cyclic-control-integrity.md#alternative-interlock-conditions-d247)
+as part of decision 8. Keep `require` unchanged. Alternatively,
+`require_any` passes when at least one nonempty group has all its
+conditions satisfied by valid, fresh evidence. Use that result for
+command permissions and loss of the interlock, with one delay for the
+whole interlock. Other interlocks remain independent requirements.
+Override policy and any change to D95 are separate decisions.
+
+**D248 (2027-01-01) — One-time manual command overrides only.**
+The user accepted [the override policy in decision 8](goals/goal-25-cyclic-control-integrity.md#one-time-manual-overrides-d248).
+Default to `override = false`. Allow explicit opt-in only for command
+permissives. Reject `override = true` with any `on_lost`. Review existing
+tool files before migration. Do not preserve implicit grants.
+
+Bind an authorized Manual exception to one attempt, the device, exact
+command and value, and the confirmed interlocks. Recheck authority and
+remaining conditions at execution. Audit the exception and disposition.
+No reuse after refusal or cancellation. Existing demand can persist.
+No behavior or trip can use the exception. Trips remain active.
+
+Replace D67's device latch and D93's suppression rule. D242 stands.
+D243 is superseded because there is no suppression to release. Amend
+D240 and D245 to remove explicit override release. Keep independent
+authority revocation for pending requests. See D249 for the narrow
+exception to D95.
+
+**D249 (2027-01-01) — Permit explicitly supported active protective trips.**
+The user accepted [active protective trip commands](goals/goal-25-cyclic-control-integrity.md#active-protective-trip-commands-d249)
+as part of decision 8. Narrow D95 to allow an output to energize for
+a protective action only where the device implementation explicitly
+supports that trip. A manual command alone does not qualify. Keep all
+other interlocks, D248's prohibition on trip overrides and the existing
+outputs-off requirements for All off, bus loss and shutdown. Verify
+completion from available feedback separately from issuing the command.
+
+D241 still applies. Enable Control alone must not initiate movement.
+D250 settles activation at startup, after All off and on recovery.
+No specific hardware is approved here.
+
+**D250 (2027-01-01) — Distinguish a new loss from a condition found on recovery.**
+The user settled [active trip timing](goals/goal-25-cyclic-control-integrity.md#when-active-protection-takes-effect-d250)
+in decision 8. Evaluate protection whenever evidence permits. Establish
+active protection from valid observations of a permissible condition,
+including on a warm start with no prior command from VacuumCore. A
+subsequent loss during established operation invokes the normal trip
+rules, including delays and blocking interlocks.
+
+At startup, after declared bus loss, after a fault interrupts control
+of the device or after All off, reconcile from current observations.
+If an active action is already required, report Recovery required and
+block ordinary use of the affected equipment pending deliberate
+reconciliation. Never energize from the old condition or replay a
+pending action. Unknown evidence cannot establish permission. Enable
+Control clears only the tool inhibit (D241). Brief missed exchanges
+retain context under D239. Passive protection is unchanged.
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary
