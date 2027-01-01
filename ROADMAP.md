@@ -321,6 +321,13 @@ behavior trees; devices run state machines.
   fails is a finding.
   Plan: [docs/goals/goal-23-trials.md](docs/goals/goal-23-trials.md)
 
+- **Goal 24 — An Omega CN16DPT on the serial line.** Under way: steps
+  24.1 to 24.6 done (D228 to D230).
+  A second make of temperature controller, on the EL6021 and the bench heater
+  of Goal 17, for the kind that is there. Its values are 32-bit floating point
+  numbers over two registers, which the port now reads and writes.
+  Plan: [docs/goals/goal-24-omega-platinum.md](docs/goals/goal-24-omega-platinum.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
@@ -330,7 +337,7 @@ draft or a sketch, none has a number, and nothing in them is accepted
 but what its "To settle" table marks):
 
 Both follow Goal 23. The first was put before the other by the user on
-2026-12-29.
+2026-12-29. Goal 24 was put before both on 2026-12-31.
 
 - **The demo tool's behaviors, cleaned up** (the user, 2026-12-29). The RIE
   has more behaviors than it needs. Wanted: pump, vent, process, flow check,

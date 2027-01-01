@@ -130,6 +130,7 @@ fn every_bench_file_sets_the_el4002_watchdog_to_zero_volts() {
         "bench/bus-tc-j.toml",
         "bench/apc/bus.toml",
         "bench/heater/bus.toml",
+        "bench/heater-omega/bus.toml",
         "bench/match/bus.toml",
         "bench/cryo/bus.toml",
         "bench/geneva/bus.toml",
@@ -293,18 +294,31 @@ fn the_bench_behaviors_resolve_against_the_bench_tool() {
 #[test]
 fn the_bench_heaters_behavior_resolves() {
     use vc_config::{BENCH_HEATER_BEHAVIORS, BENCH_HEATER_DEVICES};
-    let bus = load("bench/heater/bus.toml");
-    let devices =
-        vc_config::resolve_devices("devices.toml", BENCH_HEATER_DEVICES, &bus).expect("devices");
-    let sources = BENCH_HEATER_BEHAVIORS.map(|(owner, text)| vc_config::BehaviorSource {
-        owner,
-        file: owner,
-        text,
-    });
-    let all = vc_config::resolve_behaviors(&sources, &devices, &bus).expect("behaviors");
-    let heater = all.owner("heater").expect("the heater system");
-    assert_eq!(heater.behaviors[0].name, "heat");
-    assert_eq!(heater.settings.len(), 3);
+    use vc_config::{BENCH_OMEGA_BEHAVIORS, BENCH_OMEGA_DEVICES};
+    for (bus, devices, behaviors) in [
+        (
+            "bench/heater/bus.toml",
+            BENCH_HEATER_DEVICES,
+            BENCH_HEATER_BEHAVIORS,
+        ),
+        (
+            "bench/heater-omega/bus.toml",
+            BENCH_OMEGA_DEVICES,
+            BENCH_OMEGA_BEHAVIORS,
+        ),
+    ] {
+        let bus = load(bus);
+        let devices = vc_config::resolve_devices("devices.toml", devices, &bus).expect("devices");
+        let sources = behaviors.map(|(owner, text)| vc_config::BehaviorSource {
+            owner,
+            file: owner,
+            text,
+        });
+        let all = vc_config::resolve_behaviors(&sources, &devices, &bus).expect("behaviors");
+        let heater = all.owner("heater").expect("the heater system");
+        assert_eq!(heater.behaviors[0].name, "heat");
+        assert_eq!(heater.settings.len(), 3);
+    }
 }
 
 #[test]
@@ -383,8 +397,8 @@ fn every_tool_folder_loads() {
         }
     }
     assert_eq!(
-        found, 18,
-        "rie, evaporator, test-two-systems, and the bench's fifteen"
+        found, 19,
+        "rie, evaporator, test-two-systems, and the bench's sixteen"
     );
 }
 

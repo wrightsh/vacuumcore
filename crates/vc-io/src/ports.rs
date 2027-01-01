@@ -177,7 +177,7 @@ impl Ports {
                     if w.hold == Hold::Told
                         && let Some(slot) = image.get(w.link.signal)
                     {
-                        port.master.set_output(n, k, w.link.word(*slot));
+                        port.master.set_output(n, k, w.link.value(*slot));
                     }
                 }
             }

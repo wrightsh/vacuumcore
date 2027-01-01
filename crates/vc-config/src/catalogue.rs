@@ -586,7 +586,7 @@ fn signal(
 }
 
 /// The terminal and instrument types compiled into the binary.
-const BUILTIN: [(&str, &str); 13] = [
+const BUILTIN: [(&str, &str); 14] = [
     (
         "catalog/beckhoff/ek1100.toml",
         include_str!("../../../catalog/beckhoff/ek1100.toml"),
@@ -626,6 +626,10 @@ const BUILTIN: [(&str, &str); 13] = [
     (
         "catalog/beckhoff/el6021.toml",
         include_str!("../../../catalog/beckhoff/el6021.toml"),
+    ),
+    (
+        "catalog/omega/cnpt.toml",
+        include_str!("../../../catalog/omega/cnpt.toml"),
     ),
     (
         "catalog/omron/e5cc.toml",

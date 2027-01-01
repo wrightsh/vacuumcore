@@ -38,8 +38,8 @@ impl Port {
         if self.handshake.can_send()
             && let Some(request) = self.master.request(now)
         {
-            // Not refused: it can send, and a request is 8 bytes. If it
-            // were, the request would time out.
+            // Not refused: it can send, and a request is 13 bytes at
+            // most. If it were, the request would time out.
             let _ = self.handshake.send(now, &request);
         }
     }

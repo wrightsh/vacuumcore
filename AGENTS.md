@@ -71,7 +71,11 @@ Read this before changing anything. Then read the current goal document in
   them, nothing a device, a behavior, or an interlock does changes, and a
   failing cell is a finding, fixed in a change of its own. The control
   crates gain only that a task can be copied. An agent never runs
-  `--approve`.
+  `--approve`. Goal 24 is an Omega CN16DPT on the serial line (D228 to
+  D230): an instrument file, 32-bit floating point registers in the port,
+  and the simulator's registers for it. No kind is added and
+  `temperature_controller` does what it did; nothing non-volatile is
+  written to the controller, and it is not set up from VacuumCore.
   Whole-tool configuration (with the device and I/O editor),
   alarms, retention, and the service split are future goals with no
   number yet (D130, D151).
@@ -162,7 +166,7 @@ These apply to everything that runs inside the cyclic task.
 
 ## Serial instruments
 
-Decisions D176 to D185 hold the reasons; the design is in
+Decisions D176 to D185, D229, and D230 hold the reasons; the design is in
 `docs/goals/goal-17-serial-instruments.md`, and how it fits together in
 `docs/architecture.md`.
 
@@ -177,6 +181,9 @@ Decisions D176 to D185 hold the reasons; the design is in
   first on a full line (D185). A change to what is asked next is measured
   with several instruments on the line: nothing may starve, and a new value
   goes before every repeat.
+- A 32-bit value is written in one request, never in halves (D229), and one
+  that is no number is not taken: it goes stale.
+- A fault signal speaks for its input only while its own read is recent (D229).
 - A value that is not recent is not valid. Never show or use the last one as
   if it were.
 - A terminal's stored settings are read and compared, never written (D179).
@@ -594,7 +601,7 @@ tools/       a folder per tool (D157):
   bench/              the bench: bus.toml, devices.toml, the
                       bus-*.toml variants, and a folder per set-up
                       (gauge, turbo, interlocks, mfc, rf, apc,
-                      small-tool, heater, cryo, geneva, drive,
+                      small-tool, heater, heater-omega, cryo, geneva, drive,
                       evaporator, trials)
 xtask/       CI and developer tasks
 docs/        architecture, goals, setup, decisions; examples/;

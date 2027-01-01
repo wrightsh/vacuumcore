@@ -610,6 +610,118 @@ What to look at first when it does not answer:
 This is process control. What protects against over-temperature is a cut-out
 of its own on the heater, in hardware, outside the E5CC and VacuumCore.
 
+## 14. An Omega CN16DPT on an EL6021
+
+For the bench heater (`tools/bench/heater-omega`, Goal 24) and any controller of
+Omega's Platinum series on a serial line. From the manuals, and tried with a real
+CN16DPT-305-C24 and the bench's small heater on 2026-12-31 (steps 24.6 and 24.7);
+no other model has been tried. The contactor is a relay on `do.ch6`, in series with
+the SSR, and **the bench has no thermal cut-out,** as in section 13. Sources: Omega
+M5451 (user's guide) and M5458 (Modbus).
+
+### The wiring
+
+The line, on the Omega's 10-pin input connector. The terminal, its settings, and
+what section 13 says of cable, ends, and one master are the same.
+
+| EL6021 | Omega | |
+|---|---|---|
+| 1 (TxD+) and 2 (RxD+), joined | 9 (`RX/A`), which is + here | The manual does not say so. The other way round the bench's did not answer |
+| 5 (TxD-) and 6 (RxD-), joined | 10 (`TX/B`), which is - here | |
+| not connected on the bench | 8, isolated ground | |
+
+The thermocouple is on 2 and 3 of the same connector. The Omega names no
+termination of its own.
+
+The output, on its 8-pin connector, for a -305, which has a relay and an analog
+output:
+
+| Omega | To |
+|---|---|
+| 5, common, and 6, normally open | 24 V, through the relay, to the SSR's control input |
+| 4, normally closed | not connected. On it the SSR would be on whenever the relay is off |
+| 7 and 8 | **The Omega's own supply, mains.** Off before any wire is touched |
+
+- **A mechanical relay is a poor switch for an SSR.** It wears, and a short pulse
+  may not close it: 2 % of a 10 s cycle, 0.2 s, gave no heat. At 5 % each pulse
+  warms the bench's heater by nearly 3 °C, so it cannot be held steady there. A model
+  with a DC pulse output suits an SSR better and needs no other code.
+
+### Before it is changed
+
+A used controller holds the settings of another heater. Save them to a USB stick
+from its panel, and print them, which writes nothing:
+
+```
+cargo test --release -p vc-bench --features igh --test bench_cnpt \
+    the_settings -- --ignored --nocapture
+```
+
+It needs the serial settings below first. **Do not let it run with adaptive tuning
+on:** that changes its P, I, and D.
+
+### The Omega's front panel
+
+Before the heater has power. The names are those on the bench's controller, whose
+menus differ in places from the manual.
+
+| Setting | Menu | As shipped | Set to |
+|---|---|---|---|
+| Protocol | `CoMM` `SER` `PRot` | Omega | Modbus, RTU |
+| Bus | `C.PAR` `bUS.F` | RS-232 | 485 |
+| Baud, parity, data, stop | `C.PAR` | 19.2, odd, 8, 1 | 9600, even, 8, 1 |
+| Address | `AddR` | | the bus file's `address` |
+| Input, unit | `INPt`, `RdG` | | K, °C |
+| **Highest output** | `PidS` `PoHi` | **100 %** | **5.0 %** for the bench's heater, which is far too strong for its load |
+| Lowest output | `PidS` `Polo` | -100 % | 0 |
+| **Adaptive tuning** | `PidS` `AdPt` | **on** | **off** |
+| P, I, D | `PidS` `GAIN` | | 2.0, 0.1, 24 on the bench; another heater is tuned again |
+| **Power-up** | `SFty` `PwoN` | runs again | **`ENbL`**, to wait for a person. A newer one has `wAIt` |
+| Highest set point | `SFty` `SP.LM` `SP.HI` | | 60.0, the device file's `max` |
+| Open thermocouple | `SEN.M` `o.CRk` | on | on |
+| Sensor error latch | `SEN.M` `E.LAt` | | off |
+| Alarm 1 | `ALM.1`, `ALR.H` | off | above 80 °C, absolute, not latched |
+| The relay | `oUt` `dtR1` | PID, 5 s | PID, with a cycle of 10 s |
+| The analog output | `oUt` | PID | off |
+
+- **The stored set point** is what it goes back to after a power cut. VacuumCore
+  does not write it. On the bench it is 45.0 °C; a low one is safer.
+- **No autotune** with a limited output: the manual does not say that the limit
+  holds during one.
+- The 5 % is not a protection, as in section 13.
+
+### What to know when it runs
+
+- **Its display goes on showing the stored set point,** not the one it controls to. The
+  set point in force is on VacuumCore's screen. Neither volatile set point register changes the
+  display, and the stored one is not for writing at every set point. A low stored set point
+  at least does not look like one that is in use.
+- **Its own set point limit does not hold over the line:** it took 61 with a limit
+  of 60. The device file's `max` is what holds.
+- **After a power cut it waits** (run mode 5) with 0 % out, once it is set to, and
+  VacuumCore tells it to stop when it answers. As shipped it would heat to its stored
+  set point, if the heater had power.
+- **An open thermocouple read -115 °C, "valid",** and a loose one up to 299 °C. What
+  makes the temperature not valid is its fault mode, run mode 10.
+- **With I at 0 it adds a constant** of about its highest output to what P and D
+  ask for, and settles above the set point. Give it some I.
+
+### The first start
+
+Before the heater has power, its switch off:
+
+1. `the_settings`, above: `PoHi` 5, adaptive tuning off, the alarm, the limits.
+2. `it_takes_a_set_point_run_and_stop`, in the same file: it tells the controller to run and to stop.
+3. Then `bench_heater` with `HEATER_ON=omega`, a person at the heater's switch: first
+   `real_heat`, then the faults, of which `real_relay_cuts_the_heat` shows that the contactor
+   alone cuts the heat.
+
+When it does not answer: the two wires swapped, the serial menu, or a restart of
+the controller after a change there.
+
+This is process control. What protects against over-temperature is a cut-out of
+its own on the heater, in hardware, outside the Omega and VacuumCore.
+
 ## Measurements
 
 Filled in by Goal 1 step 1.1.

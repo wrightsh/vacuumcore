@@ -9,12 +9,13 @@
 # never by hand.
 
 format = 1
-approved = "2026-12-24"
-approved_digest = "a2c073227da9f24a9a9b020eff74e87cd7cce6abe34de52ea429de31dabcd05f"
+approved = "2026-12-31"
+approved_digest = "743d13c781b618f584d65fba837018cce26846c190a0afe82f0eb6620dd77eb9"
 
 summary = "A temperature controller that closes its own loop, such as one on a serial line. VacuumCore gives it a set point, tells it to run or to stop, waits for the temperature to settle, and faults when it does not get there, does not stay, or cannot be read. What gives the heater its power is a device of its own."
 models = [
-  "An Omron E5CC on an EL6021, by Modbus RTU (catalog/omron/e5cc.toml). It has not been tried on a real one yet.",
+  "An Omron E5CC on an EL6021, by Modbus RTU (catalog/omron/e5cc.toml). Tried on a real one with a small heater.",
+  "An Omega Platinum series controller (CNPT) on an EL6021, by Modbus RTU (catalog/omega/cnpt.toml). Tried on a real CN16DPT-305-C24 with a small heater; no other model has been.",
 ]
 
 [state.off]
@@ -143,7 +144,7 @@ checked_by = ["scenario: settle", "test: crates/vc-rt/tests/temperature.rs::heat
 [[assumption]]
 id = "TEMP-A7"
 about = "process"
-text = "The set point may stay in the instrument while it is off. One that is started from its own panel, or that starts by itself after a power cut, heats to the last set point if its heater has power."
+text = "The set point may stay in the instrument while it is off. One that is started from its own panel, or that starts by itself after a power cut, heats to the last set point, or to one stored in it, which may be higher, if its heater has power."
 source = ["D181"]
 not_checked = "Whether the instrument runs while it is told to stop is not watched. Stop is sent again at each refresh."
 
@@ -198,6 +199,12 @@ text = "Tie the two with an interlock on `temp.set` that requires the contactor 
 
 [[builder]]
 text = "Set the input type on the instrument, and give the same decimal places in the bus file. Compare the temperature on the screen with the instrument's own display before the heater has power."
+
+[[builder]]
+text = "Find out what the instrument does when its power comes back: it may run again by itself, and to a set point stored in it, not the last one VacuumCore gave. Set it to wait or to stay stopped, and its stored set point low."
+
+[[builder]]
+text = "Pull the thermocouple, and see that the temperature is then not valid. An instrument may report a number for an open sensor and call it good."
 
 [[builder]]
 text = "Take `settle_timeout_ms` from the longest heating and the longest cooling down the process asks for, with room, and `deviation_ms` from the longest disturbance that does no harm."

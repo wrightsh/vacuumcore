@@ -1,0 +1,4 @@
+# The bench heater on an Omega CN16DPT (Goal 24).
+format = 1
+name = "bench-heater-omega"
+title = "Bench: heater on an Omega"

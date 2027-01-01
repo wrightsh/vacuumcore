@@ -109,6 +109,11 @@ the same. What differs:
   `crates/vc-sim/src/sim_port.rs`, and its faults are rows of the table
   on `Model::Instrument`, set with `--sim-fault <name>:<fault>`; `force`
   does not take a serial port's inputs.
+- **A second make of a kind that is there** needs no new kind: its file, a
+  face of `Controller` in `sim_port.rs`, its name in `SIM_CONTROLLERS`, and the
+  tests of `temperature.rs` on both (the Omega CNPT, Goal 24). A manual is not enough: see on
+  the real one that it follows the set point register that is written, what
+  it reads with its sensor open, and what it does after a power cut.
 - **Tests** (step 5): the line needs seconds of bus time for its first
   answers. Beside the usual faults: the instrument silent, back, and
   power-cycled; see `crates/vc-rt/tests/temperature.rs`.

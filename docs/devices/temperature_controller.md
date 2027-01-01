@@ -7,7 +7,7 @@
 | In a device file | `type = "temperature_controller"` |
 | State machine | [crates/vc-device/src/temperature.rs](../../crates/vc-device/src/temperature.rs) |
 | VacuumCore | 0.23.0 |
-| [Assumptions](#assumptions) | approved 2026-12-24 |
+| [Assumptions](#assumptions) | approved 2026-12-31 |
 
 ## What it is
 
@@ -15,7 +15,8 @@ A temperature controller that closes its own loop, such as one on a serial line.
 
 It stands for:
 
-- An Omron E5CC on an EL6021, by Modbus RTU (catalog/omron/e5cc.toml). It has not been tried on a real one yet.
+- An Omron E5CC on an EL6021, by Modbus RTU (catalog/omron/e5cc.toml). Tried on a real one with a small heater.
+- An Omega Platinum series controller (CNPT) on an EL6021, by Modbus RTU (catalog/omega/cnpt.toml). Tried on a real CN16DPT-305-C24 with a small heater; no other model has been.
 
 ## Not a safety function
 
@@ -451,7 +452,7 @@ About the process:
 | Id | Assumption | Source | Checked by |
 | --- | --- | --- | --- |
 | TEMP-A6 | Off is not cool. A part may be at its set point when the state becomes `off`, and the state holds at any temperature. | [D180](../decisions.md) | scenario [`settle`](#settle), test [`heats_settles_and_goes_off`](../../crates/vc-rt/tests/temperature.rs) |
-| TEMP-A7 | The set point may stay in the instrument while it is off. One that is started from its own panel, or that starts by itself after a power cut, heats to the last set point if its heater has power. | [D181](../decisions.md) | **not checked.** Whether the instrument runs while it is told to stop is not watched. Stop is sent again at each refresh. |
+| TEMP-A7 | The set point may stay in the instrument while it is off. One that is started from its own panel, or that starts by itself after a power cut, heats to the last set point, or to one stored in it, which may be higher, if its heater has power. | [D181](../decisions.md) | **not checked.** Whether the instrument runs while it is told to stop is not watched. Stop is sent again at each refresh. |
 | TEMP-A8 | Asking for stop is right whenever the bus is lost, also for a tool that chose `hold`. A controller that was running stays off until Reset and a new set point. | [D70](../decisions.md), [D181](../decisions.md) | test [`a_lost_bus_stops_it_whatever_on_fault_says`](../../crates/vc-device/src/temperature.rs), test [`a_lost_bus_is_a_fault_and_nothing_starts_when_it_is_back`](../../crates/vc-rt/tests/temperature.rs), scenario [`bus_lost`](#bus_lost) |
 | TEMP-A9 | While off, a temperature that is not valid is no fault. | [D181](../decisions.md) | test [`off_stops_and_leaves_the_set_point`](../../crates/vc-device/src/temperature.rs), scenario [`invalid_temperature`](#invalid_temperature) |
 | TEMP-A10 | A set point that is at the temperature the part already has counts as reached with no heat at all. | [D180](../decisions.md) | scenario [`already_there`](#already_there) |
@@ -469,6 +470,8 @@ About the process:
 - Put the heater's power through a contactor on a digital output of a terminal with a watchdog, and make it a `contactor` device. Protect the heater with a thermal cut-out.
 - Tie the two with an interlock on `temp.set` that requires the contactor `on`, with `on_lost = "temp.off"`, as tools/bench/heater/devices.toml does. Tie the contactor to the temperature with one on `contactor.on` that requires a `temperature_below`, with `on_lost = "contactor.off"`: a temperature that is too high, or not known, then cuts the power, also with `on_fault` `hold`.
 - Set the input type on the instrument, and give the same decimal places in the bus file. Compare the temperature on the screen with the instrument's own display before the heater has power.
+- Find out what the instrument does when its power comes back: it may run again by itself, and to a set point stored in it, not the last one VacuumCore gave. Set it to wait or to stay stopped, and its stored set point low.
+- Pull the thermocouple, and see that the temperature is then not valid. An instrument may report a number for an open sensor and call it good.
 - Take `settle_timeout_ms` from the longest heating and the longest cooling down the process asks for, with room, and `deviation_ms` from the longest disturbance that does no harm.
 - With the heater on, open the contactor and see the controller go off; pull the serial line and see the fault.
 
