@@ -290,13 +290,16 @@ Do the development steps first, then:
 | [docs/goals/goal-14-editors.md](docs/goals/goal-14-editors.md) | Goal 14: one ribbon for every editor, and the layout editor |
 | [docs/goals/goal-15-tool-folders-and-files.md](docs/goals/goal-15-tool-folders-and-files.md) | Goal 15: a folder per tool, and where every file is |
 | [docs/goals/goal-16-device-documents.md](docs/goals/goal-16-device-documents.md) | Goal 16: the device documents and tool sheets |
-| [docs/goals/goal-17-serial-instruments.md](docs/goals/goal-17-serial-instruments.md) | Goal 17: serial instruments, Modbus on an EL6021 (current) |
-| [docs/goals/goal-18-simulated-plant-and-faults.md](docs/goals/goal-18-simulated-plant-and-faults.md) | Goal 18: the simulated plant, and faults at run time (current) |
-| [docs/goals/goal-19-rf-auto-match.md](docs/goals/goal-19-rf-auto-match.md) | Goal 19: an RF match that tunes by itself (current) |
+| [docs/goals/goal-17-serial-instruments.md](docs/goals/goal-17-serial-instruments.md) | Goal 17: serial instruments, Modbus on an EL6021 |
+| [docs/goals/goal-18-simulated-plant-and-faults.md](docs/goals/goal-18-simulated-plant-and-faults.md) | Goal 18: the simulated plant, and faults at run time |
+| [docs/goals/goal-19-rf-auto-match.md](docs/goals/goal-19-rf-auto-match.md) | Goal 19: an RF match that tunes by itself |
 | [docs/goals/goal-20-simulated-plasma.md](docs/goals/goal-20-simulated-plasma.md) | Goal 20: a simulated plasma that has to be struck (done) |
-| [docs/goals/goal-21-evaporator-devices.md](docs/goals/goal-21-evaporator-devices.md) | Goal 21: a cryo pump, a Geneva indexer, a rotation drive, and a simulated evaporator (current) |
-| [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md) | Goal 22: a window on the simulated plant, with faults by a click, pause, and step (current) |
-| [docs/goals/goal-23-trials.md](docs/goals/goal-23-trials.md) | Goal 23: trials, which judge every behavior under every simulated fault (current) |
+| [docs/goals/goal-21-evaporator-devices.md](docs/goals/goal-21-evaporator-devices.md) | Goal 21: a cryo pump, a Geneva indexer, a rotation drive, and a simulated evaporator |
+| [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md) | Goal 22: a window on the simulated plant, with faults by a click, pause, and step |
+| [docs/goals/goal-23-trials.md](docs/goals/goal-23-trials.md) | Goal 23: trials, which judge every behavior under every simulated fault |
+| [docs/goals/goal-24-omega-platinum.md](docs/goals/goal-24-omega-platinum.md) | Goal 24: Omega CN16DPT temperature controller over Modbus RTU |
+| [docs/goals/goal-25-cyclic-control-integrity.md](docs/goals/goal-25-cyclic-control-integrity.md) | Goal 25: cyclic control integrity (current) |
+| [docs/review/README.md](docs/review/README.md) | Production review, findings and remediation roadmap |
 | [docs/trials/rie.md](docs/trials/rie.md) | The trials of the demo tool: what each behavior does under each simulated fault. Built, not edited |
 | [docs/trials/evaporator.md](docs/trials/evaporator.md) | The same for the simulated evaporator |
 | [docs/target-setup.md](docs/target-setup.md) | Debian, PREEMPT_RT, and IgH master setup |

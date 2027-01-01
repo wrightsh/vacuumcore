@@ -2,13 +2,13 @@
 
 Status: draft, 2027-01-01. No number until current (D130). Written
 against `54914ed`, after Goal 23 and D227. The user chose the ownership
-model and the direction for recovery (D232–234). [Settled](#settled)
+model and the direction for recovery (D232–D234). [Settled](#settled)
 records those choices. [To settle](#to-settle) lists what still needs
 an answer. No implementation or acceptance results yet.
 
 ## Where this stands (for whoever picks it up)
 
-Read [Cyclic control integrity](cyclic-control-integrity.md), especially
+Read [Goal 25 — Cyclic control integrity](goal-25-cyclic-control-integrity.md), especially
 the observation boundary and intervention rules, and [Goal 11](goal-11-abort-hold-retry.md)
 on Hold, Retry and Abort. See also the [recovery traces](../review/reviews/R11.md)
 and [production review](../review/summary/remediation-roadmap.md).
@@ -152,7 +152,7 @@ active run and process state independently. A ready chamber can be
 Offline. A held chamber can remain Online while unavailable for new
 work. Being ready for pump-down does not imply readiness for processing.
 
-Respect [active trip reconciliation](cyclic-control-integrity.md#when-active-protection-takes-effect-d250)
+Respect [active trip reconciliation](goal-25-cyclic-control-integrity.md#when-active-protection-takes-effect-d250)
 at startup and after interruptions. While a required active action
 remains unresolved, keep the affected equipment out of ordinary use.
 Enable Control alone does not establish readiness.

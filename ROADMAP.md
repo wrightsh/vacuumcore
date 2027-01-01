@@ -78,7 +78,7 @@ Later goals are sketches and will be rewritten when they become current.
 The tool is a tree, Tool → System → Device. The tool and its systems run
 behavior trees; devices run state machines.
 
-- **Goal 7 — System and tool behavior trees.** Current; steps 7.1 to 7.13 done (timing 11 µs
+- **Goal 7 — System and tool behavior trees.** Steps 7.1 to 7.13 done (timing 11 µs
   over, accepted, D88; a physical chamber, D89), acceptance next.
   Each system has named behaviors: trees of standard nodes (sequence,
   selector, repeat, success, failure, and a few more) with a command node
@@ -329,20 +329,19 @@ behavior trees; devices run state machines.
   numbers over two registers, which the port now reads and writes.
   Plan: [docs/goals/goal-24-omega-platinum.md](docs/goals/goal-24-omega-platinum.md)
 
+- **Goal 25 — Cyclic control integrity.** Current, planning complete.
+  Implementation starts at 25.1. Observe devices before acting, resolve
+  conflicting commands, bound cycle work and reserve intervention
+  capacity. Limit manual overrides to one attempt. Distinguish a new
+  trip from an action already due at startup or recovery. Keep both
+  tools unchanged for comparison. See D231 and D235–D250.
+  Plan: [docs/goals/goal-25-cyclic-control-integrity.md](docs/goals/goal-25-cyclic-control-integrity.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
-
-**First production-hardening goal, in draft** (2027-01-01).
-
-- **[Cyclic control integrity](docs/goals/cyclic-control-integrity.md).**
-  Observe every device before acting on the observations (D231).
-  Bound work and reserve interventions. Limit manual overrides to one
-  attempt. Distinguish new losses from active trips already required
-  on recovery. The [design decisions](docs/goals/cyclic-control-integrity.md#settled)
-  are settled. Implementation and qualification remain. Keep the tool
-  files unchanged for the comparison. The [production review](docs/review/summary/remediation-roadmap.md)
-  proposes the remaining prerequisites for the RIE cleanup.
+The [production review](docs/review/summary/remediation-roadmap.md)
+proposes the remaining prerequisites for the RIE cleanup.
 
 **Relative order of the next two tool and behavior goals** (chosen by
 the user 2026-12-29). Cleanup still precedes state definitions.
@@ -414,7 +413,7 @@ The sketches below are proposals.
   behaviors only. A chamber can run a local leak-up check and stay out
   of production between checks. Determine whether a system is ready or
   needs initialization. Keep Acknowledge, Reset, Retry and Abort
-  distinct. Propose this after cyclic control integrity and the work on
+  distinct. Propose this after Goal 25 and the work on
   command identity and feedback, before the RIE recovery changes.
   [To settle](docs/goals/system-availability-initialization-and-recovery.md#to-settle)
   includes withdrawal during transfers, reset authority and the

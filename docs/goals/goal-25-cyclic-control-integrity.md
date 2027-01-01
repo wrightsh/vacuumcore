@@ -1,8 +1,11 @@
-# Cyclic control integrity
+# Goal 25 — Cyclic control integrity
 
-Status: design decisions settled, 2027-01-01. First production-hardening
-goal, still a draft until selected and numbered (D130). Baseline
-`54914ed`, after Goal 23. No implementation or acceptance results yet.
+Status: current, planning complete (2027-01-01). No implementation
+or acceptance results yet. Start with step 25.1. The baseline is `46cb0c7`, including
+Goal 24's final settings record after the v0.24.0 tag (`65b8ff2`).
+The [production review](../review/README.md) records evidence at
+`54914ed`, before Goal 24. Reproduce the relevant cases on the updated
+code before comparing changes.
 
 The controller evaluates one observation per cycle, resolves conflicts
 before writing outputs and keeps interventions available under load.
@@ -14,15 +17,26 @@ steps](#steps) and [acceptance criteria](#acceptance-criteria).
 ## Where this stands (for whoever picks it up)
 
 Read [Goal 7](goal-07-behavior-trees.md), [Goal 8](goal-08-interlock-trips.md)
-(D92 to D95), [Goal 11](goal-11-abort-hold-retry.md) and
-[Goal 23](goal-23-trials.md). The production review gives the
+(D92 to D95), [Goal 11](goal-11-abort-hold-retry.md),
+[Goal 23](goal-23-trials.md) and
+[Goal 24](goal-24-omega-platinum.md#a-fault-bit-from-another-read). The production review gives the
 [gate trace](../review/reviews/R07.md#diagnostic-results),
 [tool check](../review/reviews/R10.md), [queue limits](../review/reviews/R04.md)
 and [logout cases](../review/reviews/R09.md).
 
-This goal changes control. Keep the RIE files as they are while measuring
-it. Then the same failing trials can tell us which problems remain with
-the tool and which went away with the controller change.
+Keep the RIE and evaporator tool files and their approved results
+unchanged for comparison. Record the exact revision used in each run.
+Separate changes in controller behavior from existing tool defects.
+
+### Compatibility
+
+Existing `require` groups and serial age defaults remain valid. The
+new `require_any` form and stricter age limits are optional. The
+override change is intentional and affects existing files. Omitting
+`override` now means no exception is allowed. Explicit `override = true`
+with `on_lost` becomes a load error. Inventory both cases before rollout.
+Replace the existing grant and release workflow in both clients and
+update configuration examples and migration notes during implementation.
 
 ## Why
 
@@ -215,7 +229,9 @@ Allow an optional stricter maximum age on a signal or instrument read.
 Use the smallest applicable limit, including the source default.
 Age equal to the limit passes the age check. A cap cannot make invalid
 data usable or extend the source lifetime. Keep the limit with the
-source so every consumer of that observation agrees.
+source so every consumer of that observation agrees. Preserve D229.
+If a value depends on fault signals in other reads, check each
+dependency against its own validity and age limit.
 
 ### Reserved admission (D240)
 
@@ -434,7 +450,7 @@ during a run halts it. That loses the retry context.
 
 The [system availability draft](system-availability-initialization-and-recovery.md)
 records the chosen direction for ownership, restricted idle Reset,
-confirmed Retry and system readiness (D232–234). This goal owns the
+confirmed Retry and system readiness (D232–D234). This goal owns the
 D250 block on ordinary use and its visible reason.
 System readiness, recovery behaviors and retry workflows belong to the
 follow-up. No implicit reset, retry or recovery movement here.
@@ -471,35 +487,35 @@ expectations. Preserve baseline traces for comparison.
 
 ### 1. Capture the baseline and establish the cycle boundary
 
-- [ ] When selected, assign a goal number and update the scope rule.
-  Preserve the original tool files, trial results and R07, R10, R03,
-  R04 and R09 reproductions. Record the existing D95 failure cases.
-- [ ] Write per-kind observation tables. Separate observation from
+- [ ] **25.1** Capture the Goal 24 baseline before changing control.
+  Reproduce the R07, R10, R03, R04 and R09 cases and D95 regressions.
+  Record actual traces, differences from the review and the trial counts.
+- [ ] **25.2** Write per-kind observation tables. Separate observation from
   actuation for gauge, valve and serial temperature first, then the
   remaining kinds. Check one good cycle, missed feedback, simultaneous
   timeout and Reset, and allocation behavior.
 
 ### 2. Resolve interlocks and system decisions
 
-- [ ] Implement grouped conditions and age limits. Keep one observation
+- [ ] **25.3** Implement grouped conditions and age limits. Keep one observation
   for every consumer. Verify all alternatives and boundary cases.
-- [ ] Invalidate before the parent ticks. Resolve cross-device conflicts
+- [ ] **25.4** Invalidate before the parent ticks. Resolve cross-device conflicts
   before actuation. Specify the bounded treatment of longer dependency
   chains and compare traces under reordered devices and requests.
 
 ### 3. Bound requests and preserve intervention authority
 
-- [ ] Implement FIFO budgets, result reservations and independent
+- [ ] **25.5** Implement FIFO budgets, result reservations and independent
   intervention admission and reporting. Test full queues, simultaneous
   refill and both sides of the intervention cutoff.
-- [ ] Implement All off, cancellation and Enable Control. Replace
+- [ ] **25.6** Implement All off, cancellation and Enable Control. Replace
   persistent overrides with one-time exceptions across the task,
   gateway and both applications. Test session changes, stale requests
   and history eviction. Review omitted override settings on both tools.
 
 ### 4. Exercise active protection and recovery
 
-- [ ] Use an explicitly supported simulated action to verify D249–250
+- [ ] **25.7** Implement D249–D250. Verify a simulated active trip
   against the completed inhibit and authority paths. Exercise cold and
   warm startup, an interruption during a pending trip, and deliberate
   recovery. Compare what both applications show with the controller
@@ -507,13 +523,14 @@ expectations. Preserve baseline traces for comparison.
 
 ### 5. Qualify the integrated controller
 
-- [ ] Rerun both complete trial sets. Explain changed observations even
+- [ ] **25.8** Rerun both complete trial sets. Explain changed observations even
   when the verdict stays the same. Preserve approval records.
-- [ ] Select D244 limits from target measurements of the complete
+- [ ] **25.9** Select D244 limits from target measurements of the complete
   path, including saturated requests and worst supported loads. Record
   counts, margin, D216 comparisons and D246 maxima. Repeat after tuning.
-- [ ] Record unresolved hardware questions and review the acceptance
+- [ ] **25.10** Record unresolved hardware questions and review the acceptance
   evidence with the user before changing the version or closing the goal.
+  At close, update the workspace version and lockfile per AGENTS.md.
 
 ## Acceptance criteria
 
@@ -575,6 +592,12 @@ disposition in the tests. Compare by name when file order changes.
   missed exchanges and successful exchanges without a reply. Test
   missing, invalid and unchanged new replies. Verify permission,
   completion, credited process time and elapsed timeout separately.
+- Repeat serial freshness checks with the Goal 24 CNPT simulator.
+  Keep the process value fresh while either the input-validity read
+  or the run-mode read ages out. Neither can be replaced by a fresh
+  temperature alone. Check recovery and compare the E5CC single-read
+  case. Preserve whole-register-pair reads and writes (D229).
+
 ### Capacity, intervention and authority
 
 - Refill both queues during processing. Verify FIFO within each queue,
