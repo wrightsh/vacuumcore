@@ -5,9 +5,12 @@
 //! The task cannot see the silence on the line that ends an RTU message, so
 //! an answer's end is known from its function code and byte count.
 
-/// Bytes of every request in this goal: address, function, two words, CRC.
-/// It leaves the terminal in one piece.
-pub const REQUEST: usize = 8;
+/// Bytes of the longest request, a write of two registers. It leaves the
+/// terminal in one piece.
+pub const REQUEST: usize = 13;
+/// Bytes of every other request, and of the answer to any write: address,
+/// function, two words, CRC.
+const SHORT: usize = 8;
 /// The longest answer taken, so that a cycle's check has a bound.
 pub const ANSWER: usize = 64;
 /// The most registers one read may ask for.
@@ -16,6 +19,7 @@ pub const MAX_REGISTERS: u16 = ((ANSWER - 5) / 2) as u16;
 pub const MAX_BITS: u16 = ((ANSWER - 5) * 8) as u16;
 
 const WRITE_REGISTER: u8 = 6;
+const WRITE_REGISTERS: u8 = 16;
 const EXCEPTION: u8 = 0x80;
 
 /// What a read asks for.
@@ -51,6 +55,54 @@ impl Function {
     }
 }
 
+/// What a write gives an instrument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Value {
+    /// One register, with function 6.
+    Word(u16),
+    /// A register and the one after it, in one request with function 16, so
+    /// that an instrument never has half a value.
+    Pair([u16; 2]),
+}
+
+impl From<u16> for Value {
+    fn from(word: u16) -> Self {
+        Self::Word(word)
+    }
+}
+
+/// A request as bytes, which it derefs to.
+#[derive(Clone, Copy, Debug)]
+pub struct Message {
+    bytes: [u8; REQUEST],
+    length: usize,
+}
+
+impl Message {
+    /// `body`, of at most [`REQUEST`] less two bytes, with its CRC.
+    fn new(body: &[u8]) -> Self {
+        let mut bytes = [0; REQUEST];
+        let length = body.len() + 2;
+        bytes[..body.len()].copy_from_slice(body);
+        bytes[body.len()..length].copy_from_slice(&crc(body).to_le_bytes());
+        Self { bytes, length }
+    }
+}
+
+impl std::ops::Deref for Message {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes[..self.length]
+    }
+}
+
+impl<const N: usize> PartialEq<[u8; N]> for Message {
+    fn eq(&self, other: &[u8; N]) -> bool {
+        **self == other[..]
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
     Read {
@@ -63,11 +115,23 @@ pub enum Request {
         register: u16,
         value: u16,
     },
+    /// `values` to `register` and the one after it.
+    WritePair {
+        register: u16,
+        values: [u16; 2],
+    },
 }
 
 impl Request {
+    pub fn write(register: u16, value: Value) -> Self {
+        match value {
+            Value::Word(value) => Self::Write { register, value },
+            Value::Pair(values) => Self::WritePair { register, values },
+        }
+    }
+
     /// The message that asks the instrument at `address`.
-    pub fn encode(self, address: u8) -> [u8; REQUEST] {
+    pub fn encode(self, address: u8) -> Message {
         let (function, a, b) = match self {
             Self::Read {
                 function,
@@ -75,10 +139,15 @@ impl Request {
                 count,
             } => (function.code(), register, count),
             Self::Write { register, value } => (WRITE_REGISTER, register, value),
+            Self::WritePair { register, .. } => (WRITE_REGISTERS, register, 2),
         };
         let ([a1, a0], [b1, b0]) = (a.to_be_bytes(), b.to_be_bytes());
-        let [c0, c1] = crc(&[address, function, a1, a0, b1, b0]).to_le_bytes();
-        [address, function, a1, a0, b1, b0, c0, c1]
+        let head = [address, function, a1, a0, b1, b0];
+        let Self::WritePair { values, .. } = self else {
+            return Message::new(&head);
+        };
+        let [[v3, v2], [v1, v0]] = values.map(u16::to_be_bytes);
+        Message::new(&[address, function, a1, a0, b1, b0, 4, v3, v2, v1, v0])
     }
 
     /// What `bytes`, all that has come so far, is as an answer to this
@@ -92,8 +161,9 @@ impl Request {
                 function, count, ..
             } => (function.code(), usize::from(count) * 2),
             Self::Write { .. } => (WRITE_REGISTER, 0),
+            Self::WritePair { .. } => (WRITE_REGISTERS, 0),
         };
-        let write = matches!(self, Self::Write { .. });
+        let write = matches!(self, Self::Write { .. } | Self::WritePair { .. });
         let exception = bytes.get(1) == Some(&(code | EXCEPTION));
         // Nothing past the first byte that is wrong can be trusted, its
         // length least of all.
@@ -105,7 +175,7 @@ impl Request {
         }
         let length = match (exception, write) {
             (true, _) => 5,
-            (false, true) => REQUEST,
+            (false, true) => SHORT,
             (false, false) => 5 + data,
         };
         let Some(message) = bytes.get(..length) else {
@@ -118,8 +188,9 @@ impl Request {
         if exception {
             return Answer::Exception(body[2]);
         }
-        // A write is answered with the request itself.
-        if write && message != self.encode(address) {
+        // A write is answered with how its request begins: the register, and
+        // the value, or how many registers.
+        if write && body != &self.encode(address)[..body.len()] {
             return Answer::Malformed;
         }
         Answer::Good
@@ -258,6 +329,29 @@ mod tests {
         };
         assert_eq!(request.answer(1, &other.encode(1)), Answer::Malformed);
         assert_eq!(request.value(&echo, 0), None);
+    }
+
+    #[test]
+    fn two_registers_are_written_in_one_message() {
+        // The example of the Modbus organisation's specification, section
+        // 6.12: 0x000a and 0x0102 to two registers from 0x0001.
+        let request = Request::write(1, Value::Pair([0x000a, 0x0102]));
+        let sent = request.encode(1);
+        assert_eq!(sent.len(), REQUEST);
+        assert_eq!(sent[..11], [1, 0x10, 0, 1, 0, 2, 4, 0x00, 0x0a, 0x01, 0x02]);
+        assert_eq!(crc(&sent), 0);
+
+        let good = with_crc(&[1, 0x10, 0, 1, 0, 2]);
+        assert_eq!(request.answer(1, &good[..7]), Answer::More);
+        assert_eq!(request.answer(1, &good), Answer::Good);
+        for wrong in [[1, 0x10, 0, 2, 0, 2], [1, 0x10, 0, 1, 0, 1]] {
+            assert_eq!(request.answer(1, &with_crc(&wrong)), Answer::Malformed);
+        }
+        let refused = with_crc(&[1, 0x90, 3]);
+        assert_eq!(request.answer(1, &refused), Answer::Exception(3));
+        // A line that hears itself does not make it look taken.
+        assert_ne!(request.answer(1, &sent), Answer::Good);
+        assert_eq!(request.value(&good, 0), None);
     }
 
     #[test]

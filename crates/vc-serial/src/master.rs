@@ -25,7 +25,7 @@
 
 use vc_device::{BusDuration, BusTime};
 
-use crate::rtu::{ANSWER, Answer, Function, REQUEST, Request};
+use crate::rtu::{ANSWER, Answer, Function, Message, Request, Value};
 
 /// How often a lost instrument is tried.
 const LOST_RETRY: BusDuration = BusDuration::from_millis(1000);
@@ -55,8 +55,28 @@ pub struct Output {
     pub refresh: BusDuration,
 }
 
+/// A 32-bit floating point value over two registers of a read, the upper
+/// half first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Float {
+    pub read: usize,
+    /// Its first register, counted from the read's.
+    pub index: usize,
+    /// The largest it may be, either side of 0.
+    pub limit: f32,
+}
+
+impl Float {
+    /// The value in `words`, the registers of its read.
+    pub fn of(words: &[u16], index: usize) -> Option<f32> {
+        let high = u32::from(*words.get(index)?);
+        let low = u32::from(*words.get(index + 1)?);
+        Some(f32::from_bits(high << 16 | low))
+    }
+}
+
 /// One instrument on the line.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Instrument {
     /// 1 to 247.
     pub address: u8,
@@ -64,6 +84,9 @@ pub struct Instrument {
     pub setup: Vec<Write>,
     pub reads: Vec<Read>,
     pub outputs: Vec<Output>,
+    /// An answer in which one of these is no number, or is past its limit,
+    /// is not taken.
+    pub floats: Vec<Float>,
     /// How long it may go without a good answer before it is lost and what
     /// was read is stale. A read is never stale before three of its
     /// periods.
@@ -132,7 +155,8 @@ pub struct InstrumentStatus {
     /// Requests with no answer at all.
     pub timeouts: u32,
     pub crc_errors: u32,
-    /// Answers cut short, or not to the request.
+    /// Answers cut short, or not to the request, or with a value that is no
+    /// number.
     pub malformed: u32,
     /// Requests the instrument refused, by exception code: 1 (function), 2
     /// (address), 3 (value), 4 (failure), and every other code.
@@ -155,9 +179,9 @@ struct ReadState {
 struct OutputState {
     output: Output,
     /// `None` until the caller gives one: nothing is written before that.
-    wanted: Option<u16>,
+    wanted: Option<Value>,
     /// The last value the instrument took or refused, and when.
-    given: Option<(u16, BusTime)>,
+    given: Option<(Value, BusTime)>,
 }
 
 #[derive(Clone, Debug)]
@@ -168,6 +192,7 @@ struct State {
     setup_done: usize,
     reads: Box<[ReadState]>,
     outputs: Box<[OutputState]>,
+    floats: Box<[Float]>,
     /// The output to look at first, so that one that changes all the time
     /// does not hold off the others.
     next_output: usize,
@@ -188,7 +213,7 @@ enum Job {
     Setup(usize),
     Output {
         index: usize,
-        value: u16,
+        value: Value,
     },
     Read(usize),
 }
@@ -298,6 +323,7 @@ impl Master {
                         given: None,
                     })
                     .collect(),
+                floats: i.floats.into(),
                 next_output: 0,
                 stale: i.stale,
                 unanswered: None,
@@ -420,7 +446,7 @@ impl Master {
 
     /// The next request, if there is one to send in this cycle. The caller
     /// must send it. Call it only when the port can send.
-    pub fn request(&mut self, now: BusTime) -> Option<[u8; REQUEST]> {
+    pub fn request(&mut self, now: BusTime) -> Option<Message> {
         let poll = match self.phase {
             Phase::Free(from) if now >= from => self.next(now)?,
             Phase::Again(poll) => Poll { last: true, ..poll },
@@ -434,10 +460,10 @@ impl Master {
     }
 
     /// Give output `output` of `instrument` its value for this cycle.
-    pub fn set_output(&mut self, instrument: usize, output: usize, value: u16) {
+    pub fn set_output(&mut self, instrument: usize, output: usize, value: impl Into<Value>) {
         let outputs = self.instruments.get_mut(instrument).map(|i| &mut i.outputs);
         if let Some(o) = outputs.and_then(|o| o.get_mut(output)) {
-            o.wanted = Some(value);
+            o.wanted = Some(value.into());
         }
     }
 
@@ -547,8 +573,7 @@ impl Master {
             Job::Output { index, value } => {
                 self.next_write = (instrument + 1) % count;
                 i.next_output = (index + 1) % i.outputs.len();
-                let register = i.outputs[index].output.register;
-                Request::Write { register, value }
+                Request::write(i.outputs[index].output.register, value)
             }
             Job::Read(n) => {
                 self.next_read = (instrument + 1) % count;
@@ -685,7 +710,7 @@ impl State {
     }
 
     /// The output whose turn it is, of those that are `due`.
-    fn next_output(&self, due: impl Fn(&OutputState, u16) -> bool) -> Option<Job> {
+    fn next_output(&self, due: impl Fn(&OutputState, Value) -> bool) -> Option<Job> {
         let outputs = self.outputs.len();
         (0..outputs).find_map(|n| {
             let index = (self.next_output + n) % outputs;
@@ -719,6 +744,9 @@ impl State {
                 self.outputs[index].given = Some((value, now));
             }
             Job::Output { .. } => {}
+            // It answers, but what it says is not to be believed: the read
+            // goes stale as if it had been refused.
+            Job::Read(n) if !self.numbers(n, poll, bytes) => count(&mut self.status.malformed),
             Job::Read(n) => {
                 let r = &mut self.reads[n];
                 for (k, slot) in r.values.iter_mut().enumerate() {
@@ -732,6 +760,18 @@ impl State {
                 r.good = Some(now);
             }
         }
+    }
+
+    /// Every floating point value of a good answer to read `n` is a number
+    /// inside its limit.
+    fn numbers(&self, n: usize, poll: &Poll, bytes: &[u8]) -> bool {
+        self.floats.iter().filter(|f| f.read == n).all(|f| {
+            let word = |k| poll.request.value(bytes, k);
+            let words = word(f.index).zip(word(f.index + 1));
+            let value = words.and_then(|(high, low)| Float::of(&[high, low], 0));
+            // Not so for a NaN.
+            value.is_some_and(|v| v.abs() <= f.limit)
+        })
     }
 
     /// The instrument answered that it will not. A refused read leaves its

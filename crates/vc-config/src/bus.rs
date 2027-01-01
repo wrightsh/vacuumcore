@@ -416,9 +416,9 @@ pub struct SimInput {
     pub raw: i32,
 }
 
-/// The instrument type whose temperature control the simulator plays. Any
+/// The instrument types whose temperature control the simulator plays. Any
 /// other is simulated as registers that keep what is written to them.
-pub const SIM_CONTROLLER: &str = "E5CC";
+pub const SIM_CONTROLLERS: [&str; 2] = ["E5CC", "CNPT"];
 
 /// Simulator only: what a simulated temperature controller heats (Goal 17).
 /// With none, its temperature stays at 22 °C.
@@ -1590,10 +1590,11 @@ fn resolve_heater(bus: &ResolvedBus, h: RawHeater) -> Result<SimHeater, String> 
         })
         .find(|(_, i)| i.name == h.instrument)
         .ok_or_else(|| format!("{at}: there is no such instrument"))?;
-    if found.ty.name != SIM_CONTROLLER {
+    if !SIM_CONTROLLERS.contains(&found.ty.name.as_str()) {
         return Err(format!(
-            "{at}: the simulator has no temperature control for {}, only for {SIM_CONTROLLER}",
-            found.ty.name
+            "{at}: the simulator has no temperature control for {}, only for {}",
+            found.ty.name,
+            SIM_CONTROLLERS.join(" and ")
         ));
     }
     if bus.sim_heaters.iter().any(|o| o.instrument == instrument) {

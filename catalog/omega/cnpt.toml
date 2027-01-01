@@ -1,0 +1,103 @@
+# Omega Platinum series controllers (CNPt), from the public manual "Modbus
+# Interface", M5458/0716: sections 2 (messages and values), 3.1 (registers),
+# and 3.2 (their numbers). Tried on a CN16DPT-305-C24 on 2026-12-31, without
+# heat (Goal 24 step 24.6). No other model has been.
+#
+# Nothing here writes a register that the manual marks non-volatile. The
+# controller takes 23 registers a read at the most, refuses a read that has an
+# address in it that the manual does not list, and asks for no more than 10
+# requests a second: these reads are 9.
+
+name = "CNPT"
+description = "Omega Platinum series temperature and process controller, Modbus RTU"
+protocol = ["modbus-rtu"]
+
+[[read]] # the process value
+register = 0x0210
+count = 2
+every_ms = 250
+
+[[read]] # set point, peak and valley, PID output, input valid, alarms
+register = 0x0224
+count = 10
+every_ms = 500
+
+[[read]] # run mode
+register = 0x0240
+count = 1
+every_ms = 500
+
+[[read]] # alarm 1
+register = 0x0500
+count = 1
+every_ms = 1000
+
+[signal.pv]
+register = 0x0210
+type = "f32"
+scale = { step = 0.01, unit = "°C" }
+fault = ["status.input_invalid", "status.fault"]
+
+[signal.internal_sp] # the one its PID uses
+register = 0x0224
+type = "f32"
+scale = { step = 0.01, unit = "°C" }
+
+[signal.mv]
+register = 0x022a
+type = "f32"
+scale = { step = 0.01, unit = "%" }
+
+[signal."status.input_invalid"]
+register = 0x022c
+equals = 0
+
+# Which of its bits is which alarm the manual does not say.
+[signal.alarm_state]
+register = 0x022d
+type = "u16"
+
+[signal."status.alarm_1"]
+register = 0x0500
+bit = 0
+
+# The number of the run mode, and those that matter.
+[signal.run_mode]
+register = 0x0240
+type = "u16"
+
+[signal."status.running"]
+register = 0x0240
+equals = 6
+
+[signal."status.stopped"]
+register = 0x0240
+equals = 8
+
+# In its own fault mode it does not control, whatever it reads. With an open
+# thermocouple this is what says so: the one on the bench read -115 °C and called
+# it valid (2026-12-31).
+[signal."status.fault"]
+register = 0x0240
+equals = 10
+
+[signal."status.autotune"]
+register = 0x0240
+equals = 12
+
+# The set point its PID uses. Set point 1, 0x0220, takes a value and the PID goes
+# on with the stored one, 0x02e2 (seen on 2026-12-31), which is not written. Its
+# own limits of the set point do not hold here: it took 61 with a limit of 60.
+[signal.sp]
+direction = "output"
+register = 0x0224
+type = "f32"
+scale = { step = 0.01, unit = "°C" }
+refresh_ms = 5000
+
+[signal.run] # stop, which keeps the alarms, not standby
+direction = "output"
+register = 0x0240
+on = 6
+off = 8
+refresh_ms = 5000

@@ -36,6 +36,7 @@ interlocks, and the behaviors that use them.
 | [Bench: gauge](../tools/bench-gauge.md) | [tools/bench/gauge](../../tools/bench/gauge) | 1 |
 | [Bench: Geneva indexer](../tools/bench-geneva.md) | [tools/bench/geneva](../../tools/bench/geneva) | 1 |
 | [Bench: heater](../tools/bench-heater.md) | [tools/bench/heater](../../tools/bench/heater) | 2 |
+| [Bench: heater on an Omega](../tools/bench-heater-omega.md) | [tools/bench/heater-omega](../../tools/bench/heater-omega) | 2 |
 | [Bench: interlocks](../tools/bench-interlocks.md) | [tools/bench/interlocks](../../tools/bench/interlocks) | 4 |
 | [Bench: RF match](../tools/bench-match.md) | [tools/bench/match](../../tools/bench/match) | 1 |
 | [Bench: MFC](../tools/bench-mfc.md) | [tools/bench/mfc](../../tools/bench/mfc) | 1 |

@@ -7,10 +7,10 @@ use std::collections::BTreeMap;
 
 use vc_api::{DeviceCommand, DeviceKind, ValuePlace, registry};
 use vc_config::{
-    BehaviorDef, CommandDef, Condition, ConditionDef, Direction, KeyDefault, KeyNeed, KeyType,
-    KeyWhen, NodeDef, Number, ResolvedBehaviors, ResolvedBus, ResolvedDevice, ResolvedDevices,
-    ResolvedInstrument, ResolvedInterlock, ResolvedPort, ResolvedSignal, ResolvedSystem,
-    SignalKind, ToolDef, device_keys, join_relative,
+    BehaviorDef, CommandDef, Condition, ConditionDef, Direction, Form, KeyDefault, KeyNeed,
+    KeyType, KeyWhen, NodeDef, Number, ResolvedBehaviors, ResolvedBus, ResolvedDevice,
+    ResolvedDevices, ResolvedInstrument, ResolvedInterlock, ResolvedPort, ResolvedSignal,
+    ResolvedSystem, SignalKind, ToolDef, device_keys, join_relative,
 };
 use vc_device::BusDuration;
 use vc_serial::rtu::Function;
@@ -343,8 +343,11 @@ fn instrument(tool: &Tool<'_>, i: &ResolvedInstrument) -> String {
         let read = &i.ty.reads[l.read];
         // Within the read, which is checked to end at 0xffff.
         let mut at = hex(read.register.saturating_add(l.index as u16));
-        if let Some(bit) = l.bit {
-            at.push_str(&format!(" bit {bit}"));
+        match l.form {
+            Form::Bit(bit) => at.push_str(&format!(" bit {bit}")),
+            Form::Equals(number) => at.push_str(&format!(" is {number}")),
+            Form::F32 { .. } => at.push_str(" and the next, `f32`"),
+            Form::Whole | Form::I16 | Form::U16 => {}
         }
         let of = match read.function {
             Function::HoldingRegisters => "",
@@ -368,7 +371,8 @@ fn instrument(tool: &Tool<'_>, i: &ResolvedInstrument) -> String {
             let from = code(&tool.bus.signals[readback].name);
             how.push_str(&format!("; at the start it takes the value of {from}"));
         }
-        (l.signal, hex(l.register), how)
+        let next = l.step.map_or("", |_| " and the next, `f32`");
+        (l.signal, format!("{}{next}", hex(l.register)), how)
     });
     let rows: Vec<Vec<String>> = outputs
         .chain(inputs)

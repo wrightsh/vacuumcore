@@ -189,7 +189,10 @@ impl Rig {
     fn with_bus(text: &str) -> Self {
         let mut catalogue = Catalogue::builtin().unwrap();
         catalogue.add_str("cooler.toml", COOLER).unwrap();
-        let bus = resolve("bus.toml", text, &catalogue).unwrap();
+        Self::resolved(resolve("bus.toml", text, &catalogue).unwrap())
+    }
+
+    fn resolved(bus: ResolvedBus) -> Self {
         let (client, mut core) = local::link(describe(&bus), 64);
         let sim = SimBackend::new(&bus, true);
         let mut task = CyclicTask::new(Line { sim, cut: false }, &bus, 100.0);
@@ -724,4 +727,168 @@ fn three_instruments_fit_on_a_line_and_four_with_a_longer_limit() {
             }
         }
     }
+}
+
+/// An instrument with 32-bit floating point values and a run mode, as an
+/// Omega CN16DPT has them (Goal 24 step 24.3). It is made up, and its
+/// registers only keep what they are given.
+const FLOATS: &str = r#"
+name = "FLOATS"
+protocol = ["modbus-rtu"]
+
+[[read]]
+register = 0x0210
+count = 2
+every_ms = 200
+
+[[read]]
+register = 0x0220
+count = 4
+every_ms = 200
+
+[signal.pv]
+register = 0x0210
+type = "f32"
+scale = { step = 0.01, unit = "°C" }
+fault = ["invalid"]
+
+[signal.sp_now]
+register = 0x0220
+type = "f32"
+scale = { step = 0.01, unit = "°C" }
+
+[signal.invalid]
+register = 0x0222
+equals = 0
+
+[signal.stopped]
+register = 0x0223
+equals = 8
+
+[signal.sp]
+direction = "output"
+register = 0x0220
+type = "f32"
+scale = { step = 0.01, unit = "°C" }
+
+[signal.run]
+direction = "output"
+register = 0x0223
+on = 6
+off = 8
+"#;
+
+/// The same to a tenth of a step: a scale rounds as an `f32` does.
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+fn floats() -> Rig {
+    let mut catalogue = Catalogue::builtin().unwrap();
+    catalogue.add_str("floats.toml", FLOATS).unwrap();
+    let text = COOLER_BUS
+        .replace("COOLER", "FLOATS")
+        .replace("\"ch\"", "\"x\"");
+    let mut r = Rig::resolved(resolve("bus.toml", &text, &catalogue).unwrap());
+    r.temperature(24.29);
+    r.register(0x0222, 1);
+    r
+}
+
+impl Rig {
+    fn register(&mut self, register: u16, value: u16) {
+        let sim = &mut self.task.backend_mut().sim;
+        assert!(sim.set_instrument_register(0, register, value));
+    }
+
+    fn temperature(&mut self, value: f32) {
+        let bits = value.to_bits();
+        self.register(0x0210, (bits >> 16) as u16);
+        self.register(0x0211, bits as u16);
+    }
+}
+
+#[test]
+fn floats_go_both_ways() {
+    let mut r = floats();
+    r.run(1);
+    assert!(!r.valid("x.pv"));
+    r.run(300);
+    assert!(r.valid("x.pv"));
+    assert!(near(r.eng("x.pv"), 24.29));
+    // It is told to stop at the start, and set to 0.
+    assert!(r.on("x.stopped"));
+    assert_eq!(r.eng("x.sp_now"), 0.0);
+
+    for value in [30.0, 45.55, -12.3] {
+        r.set("x.sp", value);
+        r.run(100);
+        assert!(near(r.eng("x.sp_now"), value), "{value}");
+    }
+    r.switch("x.run", true);
+    r.run(100);
+    assert!(!r.on("x.stopped"));
+    r.temperature(-3.5);
+    r.run(100);
+    assert!(near(r.eng("x.pv"), -3.5));
+    let s = r.status(0);
+    assert_eq!((s.timeouts, s.crc_errors, s.malformed), (0, 0, 0));
+    assert_eq!(s.exceptions, [0; 5]);
+}
+
+#[test]
+fn a_float_that_is_no_number_is_never_shown() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30] {
+        let mut r = floats();
+        r.run(300);
+        r.temperature(bad);
+        for _ in 0..200 {
+            r.run(1);
+            // The last good one until it is stale, and never the bad one.
+            assert!(!r.valid("x.pv") || near(r.eng("x.pv"), 24.29), "{bad}");
+        }
+        assert!(r.on("x.stale.1") && !r.valid("x.pv"), "{bad}");
+        // The instrument answers, and its other read is as good as before.
+        assert!(r.valid("x.sp_now"));
+        let s = r.status(0);
+        assert_eq!(s.link, InstrumentLink::Answering);
+        assert!(s.malformed > 2, "{s:?}");
+        r.temperature(25.0);
+        r.run(100);
+        assert!(r.valid("x.pv"));
+        assert!(near(r.eng("x.pv"), 25.0));
+    }
+}
+
+#[test]
+fn a_state_that_says_invalid_is_a_fault() {
+    let mut r = floats();
+    r.run(300);
+    r.register(0x0222, 0);
+    r.run(60);
+    assert!(r.on("x.invalid") && !r.valid("x.pv"));
+    assert!(!r.on("x.stale.1"), "the read itself is good");
+    r.register(0x0222, 1);
+    r.run(60);
+    assert!(r.valid("x.pv"));
+}
+
+/// Bad answers: a write that was not heard is sent again whole.
+#[test]
+fn a_float_is_written_whole_or_not_at_all() {
+    let mut r = floats();
+    r.run(300);
+    r.set("x.sp", 30.0);
+    r.run(100);
+    r.fault(0, SILENT);
+    r.set("x.sp", 61.25);
+    r.run(300);
+    r.clear_faults();
+    for _ in 0..400 {
+        r.run(1);
+        let now = r.eng("x.sp_now");
+        // 0 and 30 share no half with 61.25: a mix would be neither.
+        assert!([0.0, 30.0, 61.25].iter().any(|v| near(now, *v)), "{now}");
+    }
+    assert!(near(r.eng("x.sp_now"), 61.25));
 }

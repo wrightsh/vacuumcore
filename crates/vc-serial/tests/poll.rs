@@ -48,6 +48,7 @@ fn controller(address: u8) -> Instrument {
             every: ms(100),
         }],
         outputs: vec![output(SP), output(COMMAND)],
+        floats: Vec::new(),
         stale: ms(1000),
     }
 }

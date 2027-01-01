@@ -14,8 +14,8 @@ use std::ops::Range;
 
 use serde::Deserialize;
 use vc_device::BusDuration;
-use vc_serial::rtu::Function;
-use vc_serial::{Instrument, Master, Output, PollError, Read, Timing, Write};
+use vc_serial::rtu::{Function, Value};
+use vc_serial::{Float, Instrument, Master, Output, PollError, Read, Timing, Write};
 
 use crate::bus::{ResolvedBus, ResolvedSignal};
 use crate::catalogue::{HALF_DUPLEX, RawScale};
@@ -43,16 +43,42 @@ pub enum RegisterScale {
         param: String,
         unit: String,
     },
+    /// A floating point value, which the image holds in whole steps of this
+    /// size.
+    Step {
+        step: f64,
+        unit: String,
+    },
+}
+
+/// The most steps an output may be from 0: a [`Scale`] still finds each of
+/// them, and an `f32` holds them all.
+const MOST_STEPS: i32 = 1_000_000;
+
+/// What a register is, and so how its input signal is made of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Form {
+    Bit(u8),
+    /// On while the whole register is this number.
+    Equals(u16),
+    /// One value of coils or discrete inputs.
+    Whole,
+    I16,
+    U16,
+    /// This register and the next, the upper half first, in steps of this.
+    F32 {
+        step: f64,
+    },
 }
 
 /// Where a register signal's value comes from or goes to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Register {
-    /// Value `index` of read `read`, or one bit of it.
+    /// Value `index` of read `read`, or what is made of it.
     Input {
         read: usize,
         index: usize,
-        bit: Option<u8>,
+        form: Form,
     },
     Output {
         register: u16,
@@ -69,6 +95,7 @@ pub enum Register {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RegisterDef {
     pub name: String,
+    /// Of its slot in the image.
     pub raw_type: RawType,
     pub scale: Option<RegisterScale>,
     /// Indices into [`InstrumentType::signals`] of bits that mark this
@@ -148,6 +175,20 @@ fn input() -> Direction {
     Direction::Input
 }
 
+/// `type` of a register: a terminal's, or `f32`, which only registers have.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum RegisterType {
+    Bool,
+    U8,
+    I8,
+    U16,
+    I16,
+    U32,
+    I32,
+    F32,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawRegister {
@@ -156,8 +197,9 @@ struct RawRegister {
     register: u16,
     function: Option<RawFunction>,
     #[serde(rename = "type")]
-    ty: Option<RawType>,
+    ty: Option<RegisterType>,
     bit: Option<u8>,
+    equals: Option<u16>,
     scale: Option<RawRegisterScale>,
     #[serde(default)]
     fault: Vec<String>,
@@ -184,6 +226,7 @@ struct RawRegisterScale {
     raw: Option<[i32; 2]>,
     eng: Option<[f32; 2]>,
     decimals: Option<String>,
+    step: Option<f64>,
     #[serde(default)]
     unit: String,
 }
@@ -332,6 +375,7 @@ fn register(
     let (raw_type, register) = if output {
         let inputs_only = "applies to inputs only";
         refuse(s.bit.is_some(), "bit", inputs_only)?;
+        refuse(s.equals.is_some(), "equals", inputs_only)?;
         refuse(s.function.is_some(), "function", inputs_only)?;
         let refresh_ms = s.refresh_ms.unwrap_or(DEFAULT_REFRESH_MS);
         if refresh_ms == 0 {
@@ -342,15 +386,20 @@ fn register(
             return Err("`at_start = \"adopt\"` and `readback` need each other".into());
         }
         let (raw_type, words) = match (s.on, s.off, s.ty) {
-            (Some(on), Some(off), None | Some(RawType::Bool)) if on != off => {
+            (Some(on), Some(off), None | Some(RegisterType::Bool)) if on != off => {
                 (RawType::Bool, Some((on, off)))
             }
-            (Some(_), Some(_), None | Some(RawType::Bool)) => {
+            (Some(_), Some(_), None | Some(RegisterType::Bool)) => {
                 return Err("`on` and `off` are the same".into());
             }
-            (None, None, Some(ty @ (RawType::I16 | RawType::U16))) => (ty, None),
+            (None, None, Some(RegisterType::I16)) => (RawType::I16, None),
+            (None, None, Some(RegisterType::U16)) => (RawType::U16, None),
+            (None, None, Some(RegisterType::F32)) if s.register == u16::MAX => {
+                return Err("an `f32` goes past register 0xffff".into());
+            }
+            (None, None, Some(RegisterType::F32)) => (RawType::I32, None),
             (None, None, _) => {
-                return Err("needs a `type` of `i16` or `u16`, or `on` and `off`".into());
+                return Err("needs a `type` of `i16`, `u16`, or `f32`, or `on` and `off`".into());
             }
             _ => return Err("a one-bit output needs both `on` and `off`, and no number".into()),
         };
@@ -378,21 +427,40 @@ fn register(
             .map(|(n, r)| (n, usize::from(s.register - r.register)))
             .ok_or_else(|| format!("no [[read]] has register {:#06x}", s.register))?;
         let bits = matches!(function, Function::Coils | Function::DiscreteInputs);
-        let raw_type = match (bits, s.bit, s.ty) {
-            (true, None, None | Some(RawType::Bool)) => RawType::Bool,
+        if s.equals.is_some() && (bits || s.bit.is_some() || s.ty.is_some()) {
+            return Err("`equals` is for a whole register, with no `bit` or `type`".into());
+        }
+        let (raw_type, form) = match (bits, s.bit, s.ty) {
+            (true, None, None | Some(RegisterType::Bool)) => (RawType::Bool, Form::Whole),
             (true, _, _) => return Err("a coil or discrete input is one bit".into()),
-            (false, Some(0..=15), None | Some(RawType::Bool)) => RawType::Bool,
-            (false, Some(_), None | Some(RawType::Bool)) => {
+            (false, Some(bit @ 0..=15), None | Some(RegisterType::Bool)) => {
+                (RawType::Bool, Form::Bit(bit))
+            }
+            (false, Some(_), None | Some(RegisterType::Bool)) => {
                 return Err("`bit` must be 0 to 15".into());
             }
-            (false, None, Some(ty @ (RawType::I16 | RawType::U16))) => ty,
-            _ => return Err("needs a `type` of `i16` or `u16`, or a `bit`".into()),
+            (false, None, Some(RegisterType::I16)) => (RawType::I16, Form::I16),
+            (false, None, Some(RegisterType::U16)) => (RawType::U16, Form::U16),
+            (false, None, Some(RegisterType::F32)) => {
+                if index + 1 >= usize::from(reads[read].count) {
+                    return Err("an `f32` needs the next register in the same [[read]]".into());
+                }
+                // Its step is put in below, with the scale.
+                (RawType::I32, Form::F32 { step: 0.0 })
+            }
+            (false, None, None) if s.equals.is_some() => {
+                (RawType::Bool, Form::Equals(s.equals.unwrap_or_default()))
+            }
+            _ => {
+                return Err(
+                    "needs a `type` of `i16`, `u16`, or `f32`, or a `bit`, or `equals`".into(),
+                );
+            }
         };
-        let bit = s.bit;
-        (raw_type, Register::Input { read, index, bit })
+        (raw_type, Register::Input { read, index, form })
     };
+    let float = s.ty == Some(RegisterType::F32);
     let scale = match s.scale {
-        None => None,
         Some(_) if raw_type == RawType::Bool => {
             return Err("a one-bit signal cannot have a `scale`".into());
         }
@@ -400,19 +468,46 @@ fn register(
             raw: None,
             eng: None,
             decimals: Some(param),
+            step: None,
             unit,
-        }) => Some(RegisterScale::Decimals { param, unit }),
+        }) if !float => Some(RegisterScale::Decimals { param, unit }),
+        Some(RawRegisterScale {
+            raw: None,
+            eng: None,
+            decimals: None,
+            step: Some(step),
+            unit,
+        }) if float => {
+            // Neither its ends nor its reciprocal may leave an f32.
+            if !(1e-6..=1e6).contains(&step) {
+                return Err("scale: `step` must be 0.000001 to 1000000".into());
+            }
+            Some(RegisterScale::Step { step, unit })
+        }
+        _ if float => return Err("an `f32` needs a `scale` with `step` and no other number".into()),
+        None => None,
         Some(RawRegisterScale {
             raw: Some(raw),
             eng: Some(eng),
             decimals: None,
+            step: None,
             unit,
         }) => Some(RegisterScale::Fixed(
             RawScale { raw, eng, unit }
                 .build()
                 .map_err(|p| format!("scale: {p}"))?,
         )),
+        Some(RawRegisterScale { step: Some(_), .. }) => {
+            return Err("scale: `step` is for an `f32` only".into());
+        }
         Some(_) => return Err("scale: needs `raw` and `eng`, or `decimals` alone".into()),
+    };
+    let register = match (register, &scale) {
+        (Register::Input { read, index, .. }, Some(RegisterScale::Step { step, .. })) => {
+            let form = Form::F32 { step: *step };
+            Register::Input { read, index, form }
+        }
+        (register, _) => register,
     };
     Ok(RegisterDef {
         name,
@@ -433,6 +528,17 @@ fn decimal_scale(decimals: u8, unit: &str, ty: RawType, output: bool) -> Scale {
     Scale {
         raw: [lo, hi],
         eng: [eng(lo), eng(hi)],
+        unit: unit.to_owned(),
+    }
+}
+
+/// Whole steps of `step`. As in [`decimal_scale`], an output is clamped to
+/// the two points and an input is not.
+fn step_scale(step: f64, unit: &str, output: bool) -> Scale {
+    let raw = [if output { -MOST_STEPS } else { 0 }, MOST_STEPS];
+    Scale {
+        raw,
+        eng: raw.map(|raw| (f64::from(raw) * step) as f32),
         unit: unit.to_owned(),
     }
 }
@@ -524,24 +630,32 @@ impl ResolvedInstrument {
             register: o.register,
             refresh: BusDuration::from_millis(o.refresh_ms.into()),
         });
+        let floats = self.inputs.iter().filter_map(|i| match i.form {
+            Form::F32 { step } => Some(Float {
+                read: i.read,
+                index: i.index,
+                limit: (f64::from(i32::MAX) * step) as f32,
+            }),
+            _ => None,
+        });
         Instrument {
             address: self.address,
             setup: self.ty.setup.clone(),
             reads: self.ty.reads.clone(),
             outputs: outputs.collect(),
+            floats: floats.collect(),
             stale: BusDuration::from_millis(self.stale_ms.into()),
         }
     }
 }
 
 /// An input signal, and the part of a read it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InputLink {
     pub signal: usize,
     pub read: usize,
     pub index: usize,
-    pub bit: Option<u8>,
-    pub signed: bool,
+    pub form: Form,
 }
 
 impl InputLink {
@@ -549,20 +663,30 @@ impl InputLink {
     /// task.
     pub fn slot(&self, values: &[u16]) -> i32 {
         let word = values.get(self.index).copied().unwrap_or(0);
-        match self.bit {
-            Some(bit) => i32::from(word.checked_shr(bit.into()).unwrap_or(0) & 1),
-            None if self.signed => i32::from(word as i16),
-            None => i32::from(word),
+        match self.form {
+            Form::Bit(bit) => i32::from(word.checked_shr(bit.into()).unwrap_or(0) & 1),
+            Form::Equals(number) => i32::from(word == number),
+            Form::I16 => i32::from(word as i16),
+            Form::U16 | Form::Whole => i32::from(word),
+            // The port takes no answer with one that does not fit, and `as`
+            // saturates.
+            Form::F32 { step } => {
+                let value = Float::of(values, self.index).unwrap_or(0.0);
+                (f64::from(value) / step).round() as i32
+            }
         }
     }
 }
 
 /// An output signal, and the register it is written to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OutputLink {
     pub signal: usize,
     pub register: u16,
     pub words: Option<(u16, u16)>,
+    /// It is an `f32` over this register and the next, and its slot is in
+    /// steps of this.
+    pub step: Option<f64>,
     pub refresh_ms: u32,
     /// The input signal whose slot this one takes at the start, for
     /// `at_start = "adopt"`: the instrument goes on as it is.
@@ -570,8 +694,17 @@ pub struct OutputLink {
 }
 
 impl OutputLink {
-    /// The word to write for the signal's slot, which its scale keeps
-    /// inside its type. Run in the cyclic task.
+    /// What to write for the signal's slot. Run in the cyclic task.
+    pub fn value(&self, slot: i32) -> Value {
+        let Some(step) = self.step else {
+            return Value::Word(self.word(slot));
+        };
+        let bits = ((f64::from(slot) * step) as f32).to_bits();
+        Value::Pair([(bits >> 16) as u16, bits as u16])
+    }
+
+    /// The word to write for the slot of a signal of one register, which its
+    /// scale keeps inside its type.
     pub fn word(&self, slot: i32) -> u16 {
         match self.words {
             Some((on, off)) => {
@@ -810,18 +943,27 @@ pub(crate) fn resolve_instrument(
                 let places = params.get(param.as_str()).copied().unwrap_or(0);
                 decimal_scale(places, unit, def.raw_type, output)
             }
+            RegisterScale::Step { step, unit } => step_scale(*step, unit, output),
         });
         match def.register {
-            Register::Input { read, index, bit } => {
-                let own = def.fault.iter().map(|f| registers + f);
-                let fault = std::iter::once(stale[read]).chain(own).collect();
+            Register::Input { read, index, form } => {
+                let mut fault = vec![stale[read]];
+                for f in &def.fault {
+                    // A fault bit that is not recent says nothing: what it
+                    // speaks for is not valid either.
+                    if let Register::Input { read, .. } = ty.signals[*f].register
+                        && !fault.contains(&stale[read])
+                    {
+                        fault.push(stale[read]);
+                    }
+                }
+                fault.extend(def.fault.iter().map(|f| registers + f));
                 let signal = push(&def.name, Direction::Input, def.raw_type, scale, fault);
                 inputs.push(InputLink {
                     signal,
                     read,
                     index,
-                    bit,
-                    signed: def.raw_type == RawType::I16,
+                    form,
                 });
             }
             Register::Output {
@@ -841,6 +983,10 @@ pub(crate) fn resolve_instrument(
                     signal,
                     register,
                     words,
+                    step: match &def.scale {
+                        Some(RegisterScale::Step { step, .. }) => Some(*step),
+                        _ => None,
+                    },
                     refresh_ms,
                     readback: readback.map(|r| registers + r),
                 });

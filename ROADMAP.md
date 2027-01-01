@@ -321,6 +321,15 @@ behavior trees; devices run state machines.
   fails is a finding.
   Plan: [docs/goals/goal-23-trials.md](docs/goals/goal-23-trials.md)
 
+- **Goal 24 — An Omega CN16DPT on the serial line.** Done; steps
+  24.1 to 24.9 (D228 to D230), with one criterion not met as written and accepted
+  so. Left: the borrowed controller gets its own settings back before it is
+  returned (24.10).
+  A second make of temperature controller, on the EL6021 and the bench heater
+  of Goal 17, for the kind that is there. Its values are 32-bit floating point
+  numbers over two registers, which the port now reads and writes.
+  Plan: [docs/goals/goal-24-omega-platinum.md](docs/goals/goal-24-omega-platinum.md)
+
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
@@ -330,7 +339,7 @@ draft or a sketch, none has a number, and nothing in them is accepted
 but what its "To settle" table marks):
 
 Both follow Goal 23. The first was put before the other by the user on
-2026-12-29.
+2026-12-29. Goal 24 was put before both on 2026-12-31.
 
 - **The demo tool's behaviors, cleaned up** (the user, 2026-12-29). The RIE
   has more behaviors than it needs. Wanted: pump, vent, process, flow check,
@@ -562,7 +571,7 @@ Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
 
 Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
-between goals is `v0.N.1`. The current release is `v0.23.0`. The
+between goals is `v0.N.1`. The current release is `v0.24.0`. The
 code of Goals 17 to 23 was on `main` before `v0.17.0` was tagged, so the releases
 from `v0.17.0` to `v0.23.0` differ in little but their goals' last steps. Until 1.0, a
 new release may change the format of device, behavior, recipe, or access

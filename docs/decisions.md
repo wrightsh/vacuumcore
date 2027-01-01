@@ -3527,6 +3527,37 @@ still waits for it: the idle logout, the times in the Alarms tab, the live chart
 the log entries of what was done to the simulator. Not chosen: writing the log from the
 ring drain, since an entry needs the records and names that the gateway holds.
 
+**D228 (2026-12-31) — Goal 24 is an Omega CN16DPT on the serial line (Goal 24).**
+Accepted by the user, and put before the clean-up of the demo tool's behaviors. A
+second make of temperature controller, for the kind that is there, which is not
+changed. The one on the bench is borrowed from an evaporator that is being rebuilt
+and will come back under VacuumCore: its heater, output, and PID settings are
+recorded first and put back, and its serial settings may stay. It is a -305, whose
+relay is to switch the SSR. A model with a DC pulse output would suit an SSR
+better, and needs no other code; the user stays with the -305 for now.
+
+**D229 (2026-12-31) — Floating point registers and states in an instrument file
+(Goal 24).** Accepted by the user; widens D176, which has 16-bit registers only. An
+`f32` is a register and the next, the upper half first. The image keeps whole
+numbers: the slot holds steps of the size the file gives (`step`). It is written
+with one request for both registers (function 16), never in halves. An answer with a
+value that is no number, or does not fit, is not taken, and its read goes stale.
+`equals` makes a one-bit input that is on while a register is one number. An input
+whose fault signal is in another read is not valid while that read is stale: a
+temperature must not be believed after the answer that says whether it is good has
+stopped coming. Not chosen: an image slot that can hold a float, which touches
+everything that reads the image; and two single writes, of which the second can be
+lost.
+
+**D230 (2026-12-31) — How the Omega is run (Goal 24).** Accepted by the user. Off is
+its `stop` mode, which keeps its own alarms, and not `standby`. While it is in its own
+fault mode its temperature is not valid, so the device faults. On its panel it is set
+to wait for a person after a power cut, its sensor error latch is off, and the line
+stays at 9 600 baud, 8E1. Its catalogue name is `CNPT`, Omega's for the series, of
+which only the CN16DPT-305-C24 is tried. (Added the same day, from the bench: its set
+point is written to the register its PID uses, `0x0224`, since it does not follow set
+point 1, and its own limits do not hold there.)
+
 ## Open
 
 - **Q4 — API transport for the service split.** Unix socket with a compact binary

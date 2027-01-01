@@ -603,6 +603,10 @@ device ── signals ── image ── Ports ── Port ──── Master 
   of the image, `tc_chuck.pv`, and devices, interlocks, sheets, and the raw
   panel treat it as any other. Nothing after the port knows Modbus, and no
   code names an instrument type but the simulator's model of it.
+- **A value may take two registers** (D229). A 32-bit floating point one is held
+  in the image as whole steps, is written in one request, and is not taken when
+  it is no number. A register whose number stands for a state gives one-bit
+  signals (`equals`).
 - **A register is not an output** (D177). It is what the instrument was
   last told, and stands when the line is cut, the bus is lost, or the
   program ends. What must be off is switched by a real output, a device of
@@ -610,7 +614,7 @@ device ── signals ── image ── Ports ── Port ──── Master 
   interlocks.
 - **Late is not valid.** Each read has a `stale` signal, on when there has
   been no good answer for `stale_ms`, and every input of that read has it
-  among its faults. So a silent instrument is an invalid input, which
+  among its faults, as has one whose fault signal is in that read. So a silent instrument is an invalid input, which
   devices and interlocks already handle. It is also `lost`, tried once a
   second, and logged when it goes and when it is back.
 - **What is asked next** is decided in `vc-serial`'s `Master` (D185): the
