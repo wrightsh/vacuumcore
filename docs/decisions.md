@@ -3559,7 +3559,7 @@ point is written to the register its PID uses, `0x0224`, since it does not follo
 point 1, and its own limits do not hold there.)
 
 **D231 (2027-01-01) — Separate observation from actuation in the
-cyclic task.** Chosen by the user for the first production-hardening
+cyclic task.** *In force.* Chosen by the user for the first production-hardening
 goal. Each device kind has an observation phase and an actuation phase.
 A decision on a reading available this cycle must not depend on which
 device comes first in the file. Running the gauges first would settle
@@ -3597,8 +3597,8 @@ system to run an initialize behavior. How evidence is combined, what
 actions initialization may take and how it is authorized remain open
 in the [draft](goals/system-availability-initialization-and-recovery.md#to-settle).
 
-**D235 (2027-01-01) — One observation for each cycle.** The user
-accepted [decision 1 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#settled).
+**D235 (2027-01-01) — One observation for each cycle.** *In force, narrowed by D251.* The user
+accepted [decision 1 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md).
 Building on D231, establish current observations before ticking the
 tool or systems. Trees, interlocks and trips use the same fixed view
 of feedback, validity, filtered conditions, observable faults and
@@ -3614,8 +3614,8 @@ completion needs the appropriate evidence. This is the contract for
 Goal 25. D236 settles fault precedence.
 
 **D236 (2027-01-01) — Judge the previous operation before a new
-ordinary command.** The user accepted [decision 2 of cyclic control
-integrity](goals/goal-25-cyclic-control-integrity.md#settled). In the observation
+ordinary command.** *In force, narrowed by D251.* The user accepted [decision 2 of cyclic control
+integrity](goals/goal-25-cyclic-control-integrity.md). In the observation
 phase of D231 and D235, check communication and input validity, then
 confirmed equipment faults and contradictory feedback, then valid
 completion, then expiry of the existing operation's timeout. Evaluate
@@ -3633,8 +3633,8 @@ appropriate to the device. This ordering preserves the separate
 priority of All off and protective actions under their own rules.
 
 **D237 (2027-01-01) — Refuse conflicting ordinary commands before
-actuation.** The user accepted [decision 3 of cyclic control
-integrity](goals/goal-25-cyclic-control-integrity.md#settled). This revises
+actuation.** *Dropped by D251. D65 stands.* The user accepted [decision 3 of cyclic control
+integrity](goals/goal-25-cyclic-control-integrity.md). This revises
 D65's reliance on sequential device steps for the planned task.
 Evaluate otherwise eligible demands together against D235's fixed
 observations. A pending command cannot establish a prerequisite.
@@ -3649,8 +3649,8 @@ interventions retain their own precedence. A behavior that needs a
 sequence waits for confirmation between operations.
 
 **D238 (2027-01-01) — Withdraw invalid system states before the
-parent ticks.** The user accepted [decision 4 of cyclic control
-integrity](goals/goal-25-cyclic-control-integrity.md#settled). Apply D74 and
+parent ticks.** *In force, narrowed by D251.* The user accepted [decision 4 of cyclic control
+integrity](goals/goal-25-cyclic-control-integrity.md). Apply D74 and
 D94 system-wide for now. After observing devices and before ticking the
 tool, invalidate the owning system's declared state on a new device
 fault or a newly due trip, even if another interlock blocks the trip.
@@ -3664,8 +3664,8 @@ subject to intervening invalidation. Child completion follows D235.
 Do not tick a tree twice. Revisit narrower dependencies when continuous
 state definitions are available.
 
-**D239 (2027-01-01) — Require valid, fresh evidence for control.**
-The user accepted [decision 5 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#settled).
+**D239 (2027-01-01) — Require valid, fresh evidence for control.** *Put off by D251.*
+The user accepted [decision 5 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md).
 Retain existing source defaults. Allow a stricter maximum age on a
 signal or instrument read. Apply the shortest applicable limit,
 inclusive, to every consumer. Serial age runs from the last good
@@ -3680,9 +3680,9 @@ bus-loss threshold and existing device fault and trip policies.
 Re-evaluate faults, trips and state validity from current observations
 before resuming normal execution. Never automatically restart a lost run.
 
-**D240 (2027-01-01) — Reserve admission for six interventions.**
+**D240 (2027-01-01) — Reserve admission for six interventions.** *Narrowed by D251 to All off.*
 Amended by D248. Five interventions remain after removing release.
-The user accepted [decision 6 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#reserved-admission-d240).
+The user accepted [decision 6 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md).
 Ordinary queue saturation cannot prevent a timely controller decision.
 Give highest priority to All off, mandatory override revocation and
 explicit override release. Apply all three locally even without an
@@ -3695,8 +3695,8 @@ eligible run. Report a refusal without replay or substitution of Halt.
 Start, Retry, Reset, override grants and device commands remain ordinary.
 All off cancellation and re-enable rules are a separate decision.
 
-**D241 (2027-01-01) — Latch All off until explicit Enable Control.**
-The user accepted [decision 7 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#all-off-and-enable-control-d241).
+**D241 (2027-01-01) — Latch All off until explicit Enable Control.** *Narrowed by D251: no Enable Control.*
+The user accepted [decision 7 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md).
 All off takes precedence throughout its cycle regardless of request
 order. Retain D75, clear overrides, request configured rest outputs
 and latch a visible, controller-owned inhibit across the tool. Cancel
@@ -3711,8 +3711,8 @@ retained and overrides cleared. New commands undergo normal checks.
 Keep ordinary startup unchanged and system availability separate.
 The inhibit provides no physical isolation guarantee.
 
-**D242 (2027-01-01) — Session changes affect command authority only.**
-The user settled part of [decision 8 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#session-changes-and-command-authority-d242).
+**D242 (2027-01-01) — Session changes affect command authority only.** *In force, narrowed by D251.*
+The user settled part of [decision 8 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md).
 Login, logout, automatic logout and privilege changes must not cause
 equipment movement, including indirectly by restoring a suppressed
 trip. Revoke lost command permissions and reject pending requests that
@@ -3724,7 +3724,7 @@ release. Independent trips, faults, bus loss and All off retain their
 own rules. D248 subsequently removed persistent suppression.
 
 **D243 (2027-01-01) — Confirm immediate and pending trip actions.**
-Superseded by [D248](goals/goal-25-cyclic-control-integrity.md#one-time-manual-overrides-d248).
+Superseded by [D248](goals/goal-25-cyclic-control-integrity.md).
 The user chose Option A for deliberate restoration of trip protection
 in decision 8. An authorized operator may end maintenance suppression
 with the condition still violated. Explicitly confirm the resulting
@@ -3737,8 +3737,8 @@ unknown consequences and require fresh confirmation if they change
 materially. Respect D93 and keep pending trips visible. D242 stands.
 D250 covers interruptions and controller restart under the new policy.
 
-**D244 (2027-01-01) — Bound ordinary commands and configuration loads separately.**
-The user accepted [decision 9 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#ordinary-work-per-cycle-d244).
+**D244 (2027-01-01) — Bound ordinary commands and configuration loads separately.** *Narrowed by D251.*
+The user accepted [decision 9 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md).
 Give each queue its own internal per-cycle budget. Process in FIFO order
 within each queue, limited to work waiting at its cutoff. Count refusals
 and defer excess work. Reserve D240 interventions independently. Bound
@@ -3748,8 +3748,8 @@ Select numerical limits through performance tests on supported targets.
 Include concurrent queue refill, refusals, return handling and the rest
 of the control cycle. The example counts were not adopted.
 
-**D245 (2027-01-01) — Reserve ordinary command results and keep interventions independent.**
-The user accepted [decision 10 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#reporting-results-d245).
+**D245 (2027-01-01) — Reserve ordinary command results and keep interventions independent.** *Put off by D251.*
+The user accepted [decision 10 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md).
 Reserve acknowledgement capacity for each ordinary command before
 admission and hold it through gateway collection. Refuse new ordinary
 commands when full. Continue control and accepted work without waiting.
@@ -3762,14 +3762,14 @@ even if intervention history has gaps. Report those gaps explicitly.
 Controller acknowledgement, physical completion and durable logging
 are separate.
 
-**D246 (2027-01-01) — Limit maximum measured cyclic work to 50% of the period.**
-For [decision 11 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md#acceptance-criteria),
+**D246 (2027-01-01) — Limit maximum measured cyclic work to 50% of the period.** *In force.*
+For [decision 11 of cyclic control integrity](goals/goal-25-cyclic-control-integrity.md),
 keep D216 unchanged. In each target qualification run, the longest
 measured cycle work time (`work_max_ns`, including bus exchange) must
 not exceed half the configured period. At 10 ms the limit is 5 ms.
 
-**D247 (2027-01-01) — Allow alternative groups of interlock conditions.**
-The user accepted [grouped AND/OR conditions](goals/goal-25-cyclic-control-integrity.md#alternative-interlock-conditions-d247)
+**D247 (2027-01-01) — Allow alternative groups of interlock conditions.** *Put off by D251.*
+The user accepted [grouped AND/OR conditions](goals/goal-25-cyclic-control-integrity.md)
 as part of decision 8. Keep `require` unchanged. Alternatively,
 `require_any` passes when at least one nonempty group has all its
 conditions satisfied by valid, fresh evidence. Use that result for
@@ -3777,8 +3777,8 @@ command permissions and loss of the interlock, with one delay for the
 whole interlock. Other interlocks remain independent requirements.
 Override policy and any change to D95 are separate decisions.
 
-**D248 (2027-01-01) — One-time manual command overrides only.**
-The user accepted [the override policy in decision 8](goals/goal-25-cyclic-control-integrity.md#one-time-manual-overrides-d248).
+**D248 (2027-01-01) — One-time manual command overrides only.** *Replaced by D252.*
+The user accepted [the override policy in decision 8](goals/goal-25-cyclic-control-integrity.md).
 Default to `override = false`. Allow explicit opt-in only for command
 permissives. Reject `override = true` with any `on_lost`. Review existing
 tool files before migration. Do not preserve implicit grants.
@@ -3795,8 +3795,8 @@ D240 and D245 to remove explicit override release. Keep independent
 authority revocation for pending requests. See D249 for the narrow
 exception to D95.
 
-**D249 (2027-01-01) — Permit explicitly supported active protective trips.**
-The user accepted [active protective trip commands](goals/goal-25-cyclic-control-integrity.md#active-protective-trip-commands-d249)
+**D249 (2027-01-01) — Permit explicitly supported active protective trips.** *Put off by D251. D95 stands.*
+The user accepted [active protective trip commands](goals/goal-25-cyclic-control-integrity.md)
 as part of decision 8. Narrow D95 to allow an output to energize for
 a protective action only where the device implementation explicitly
 supports that trip. A manual command alone does not qualify. Keep all
@@ -3808,8 +3808,8 @@ D241 still applies. Enable Control alone must not initiate movement.
 D250 settles activation at startup, after All off and on recovery.
 No specific hardware is approved here.
 
-**D250 (2027-01-01) — Distinguish a new loss from a condition found on recovery.**
-The user settled [active trip timing](goals/goal-25-cyclic-control-integrity.md#when-active-protection-takes-effect-d250)
+**D250 (2027-01-01) — Distinguish a new loss from a condition found on recovery.** *Put off by D251.*
+The user settled [active trip timing](goals/goal-25-cyclic-control-integrity.md)
 in decision 8. Evaluate protection whenever evidence permits. Establish
 active protection from valid observations of a permissible condition,
 including on a warm start with no prior command from VacuumCore. A
@@ -3833,3 +3833,45 @@ retain context under D239. Passive protection is unchanged.
   machine is still open.
 - **Q6 — Distributed clocks.** Not needed for simple digital terminals.
   Revisit when a terminal that needs DC appears.
+
+**D251 (2027-01-01) — Goal 25 is cut down.** Asked for by the user after the plan
+and the production review were read again against the code, weighing what each part
+gives against what it adds. The user reads this form before step 25.1. The findings are real. Most of them need two things
+within one cycle of 10 ms, and the plan answered them with more states, queues,
+and rules than they need. What is built:
+
+- D231, D235, D236: every device is stepped once without a command before the
+  trees tick; then, device by device, its trips, its interlocks, and its command.
+  That last part stays in the order of the file, so D65 settles two commands that
+  exclude each other, and D237 is not needed.
+- D238: a new fault or trip withdraws the system's state before the tool ticks.
+  A trip is found after the trees, so the tool sees that one a cycle later. A
+  held trip changes nothing (D93).
+- D240, D241: All off alone has a place outside the queue. It goes first in its
+  cycle and refuses what was waiting. There is no inhibit to lift afterwards.
+- D244: a cycle takes the commands and loads that were waiting when it began.
+  The rings' sizes are the limits.
+- A start carries the version of the behavior it was checked against, and the
+  task refuses another (F033). The first plan had left this out.
+- The override: see D252. A command already in the queue at a logout is still
+  taken: it is there for one cycle.
+
+Put off until a tool needs them: age limits (D239), reserved results (D245),
+`require_any` (D247), and trips that switch an output on, with their recovery
+(D249, D250). D232 to D234 stay the direction of the
+[availability draft](goals/system-availability-initialization-and-recovery.md),
+which is put off as well; the Reset of an idle fault in D233 is a roadmap item of
+its own.
+
+**D252 (2027-01-01) — An override stays on until someone releases it, and a logout
+moves nothing (Goal 25).** Chosen by the user, over ending it by itself when the
+conditions are good again, a time limit, and a maintenance mode for a system.
+Maintenance has to be able to hold off a trip, or some tasks would have people
+jumper wires. An automatic logout must never cause motion; that it leaves an
+override on matters less. Replaces D248, and revises D67 and D93, where a drop in
+level released the latch and made the trip live. The latch, its level, and what it
+holds off are as they were. It ends by Release, which asks first and says what will
+move, by All off, a lost bus, or the end of the program. It is shown on every tab
+with who set it and since when; a logout by hand asks about it, and an automatic one
+logs what it leaves on. D242 stands. An override that ended by itself would move a
+device at a moment nobody chose, so none does.

@@ -329,23 +329,53 @@ behavior trees; devices run state machines.
   numbers over two registers, which the port now reads and writes.
   Plan: [docs/goals/goal-24-omega-platinum.md](docs/goals/goal-24-omega-platinum.md)
 
-- **Goal 25 — Cyclic control integrity.** Current, planning complete.
-  Implementation starts at 25.1. Observe devices before acting, resolve
-  conflicting commands, bound cycle work and reserve intervention
-  capacity. Limit manual overrides to one attempt. Distinguish a new
-  trip from an action already due at startup or recovery. Keep both
-  tools unchanged for comparison. See D231 and D235–D250.
+- **Goal 25 — Cyclic control integrity.** Current, nothing built. Every
+  device reads its inputs before anything is decided, so the order of the
+  device file no longer matters to an interlock. All off goes first and
+  cannot be refused, a cycle takes only what was waiting, a start runs the
+  version it names, and a logout no longer releases an override, so it moves
+  nothing (D252). Cut down from a
+  larger plan (D251).
   Plan: [docs/goals/goal-25-cyclic-control-integrity.md](docs/goals/goal-25-cyclic-control-integrity.md)
 
 ## Later (sketch, order negotiable)
 
 Future goals have no number until one becomes current (D130).
-The [production review](docs/review/summary/remediation-roadmap.md)
-proposes the remaining prerequisites for the RIE cleanup.
+The findings of the [production review](docs/review/findings.md) (F001 to
+F058) are placed below where something is to be done about them. Its own
+[order](docs/review/summary/remediation-roadmap.md) is a proposal.
 
-**Relative order of the next two tool and behavior goals** (chosen by
-the user 2026-12-29). Cleanup still precedes state definitions.
-The sketches below are proposals.
+**Next, in this order.** The user put the clean-up before the state definitions
+(2026-12-29). The first two, ahead of them, are proposed 2027-01-01.
+
+- **Old frames after the EtherCAT cable is put back** (the user, 2026-12-30; found
+  at the bench in Goal 19). The network card keeps the frames it is given as
+  the cable comes out, and sends them when it is put back. An output that was
+  on then pulses on, for about 30 ms by the user's video, which breaks the
+  rule that an output stays off after a lost bus until it is commanded. A
+  reset of the card while the cable is out threw the frames away, 4 times out
+  of 4. To build: a service on the target that resets the EtherCAT port once
+  each time its link drops. It needs root, so the user installs it. It cannot
+  help when the cable is out for only a moment. To check when it is built: the match's cable
+  test at 10 ms, `bench_cable`, and that a link that drops by itself comes
+  back. The measurements are in [target-setup.md](docs/target-setup.md),
+  "Open issue: an output pulses on when the cable is put back".
+  It is F007 of the review, and the only one of its critical findings that
+  was seen on hardware.
+
+- **Small fixes from the production review** (proposed 2027-01-01). Each is a
+  few lines and a test, in one patch release:
+  - the first input after the idle time keeps an expired login, which a locked
+    screen does (F038);
+  - a failed sync of the command log or a run file is not reported, and a write
+    that fails half way is written again from its start (F027, F037);
+  - rows dropped before a run's file is open are not counted (F055);
+  - the trials' run with no fault has no time limit (F045);
+  - "outputs are off" is said when the program only knows that it asked (F025);
+  - Regen can be opened on a cold cryo pump by hand (F049): an interlock in the
+    evaporator's device file, which the trials then show;
+  - the stated Rust version is too old, `cargo xtask` can change the lock file,
+    and a build does not say its commit (F001 to F003).
 
 - **The demo tool's behaviors, cleaned up** (the user, 2026-12-29). The RIE
   has more behaviors than it needs. Wanted: pump, vent, process, flow check,
@@ -375,6 +405,7 @@ The sketches below are proposals.
   files name the behaviors that would go. It comes before the state
   definitions, with which `gas_off` as it is would fail: it says
   `high_vacuum` at 1.7 mTorr.
+  It answers F046, F047, and for the gate F021 of the production review.
   When it is done, look again at which moments the trials set a fault at (the
   user, 2026-12-29). Today it is every point of a behavior; the other way is
   only a fault that is there when the behavior starts. By the results approved
@@ -407,17 +438,17 @@ The sketches below are proposals.
 
 **Not yet placed:**
 
+- **Reset of an idle fault without Manual** (the user, 2027-01-01, from D233).
+  After an abort a system stays in Behavior, and a device in Fault can be reset
+  only by switching to Manual (D75, D120). Wanted: Reset, and no other device
+  command, in Behavior while nothing runs there. To settle: whether it is at the
+  level of the device's Reset as now.
+
 - **[System availability, initialization and recovery](docs/goals/system-availability-initialization-and-recovery.md).**
-  Draft, 2027-01-01 (D232 to D234). Manual for device commands, Offline
-  for locally started system behaviors, Online for tool-started system
-  behaviors only. A chamber can run a local leak-up check and stay out
-  of production between checks. Determine whether a system is ready or
-  needs initialization. Keep Acknowledge, Reset, Retry and Abort
-  distinct. Propose this after Goal 25 and the work on
-  command identity and feedback, before the RIE recovery changes.
-  [To settle](docs/goals/system-availability-initialization-and-recovery.md#to-settle)
-  includes withdrawal during transfers, reset authority and the
-  conditions for repeating work.
+  Draft, 2027-01-01 (D232 to D234), put off (D251) until there is a tool with
+  more than one chamber. Manual for device commands, Offline for system
+  behaviors started at the station, Online for those the tool starts. 18
+  questions are open in it.
 
 - **The trials on macOS, against Linux** (the user, 2026-12-29). Step 23.3 was to find
   out whether the two give the same documents, and no result is written down. They
@@ -460,18 +491,6 @@ The sketches below are proposals.
   a bias of either sign, or a wire that is off and reads 0 V, means for it.
   It is equipment protection, not a safety function.
 
-- **Old frames after the EtherCAT cable is put back** (the user, 2026-12-30; found
-  at the bench in Goal 19). The network card keeps the frames it is given as
-  the cable comes out, and sends them when it is put back. An output that was
-  on then pulses on, for about 30 ms by the user's video, which breaks the
-  rule that an output stays off after a lost bus until it is commanded. A
-  reset of the card while the cable is out threw the frames away, 4 times out
-  of 4. To build: a service on the target that resets the EtherCAT port once
-  each time its link drops. It needs root, so the user installs it. It cannot
-  help when the cable is out for only a moment. To check when it is built: the match's cable
-  test at 10 ms, `bench_cable`, and that a link that drops by itself comes
-  back. The measurements are in [target-setup.md](docs/target-setup.md),
-  "Open issue: an output pulses on when the cable is put back".
 - **To place in a goal: timing with the screen black.** The station's screen
   can blank, and wake, with no effect on the cyclic thread; and a log of
   when latency peaks and bus losses happen, which the application does not

@@ -1,6 +1,9 @@
 # System availability, initialization and recovery
 
-Status: draft, 2027-01-01. No number until current (D130). Written
+Status: draft, 2027-01-01, put off by D251 until there is a tool with more
+than one chamber. It was written for the first plan of Goal 25, and what it
+says of Enable Control, active trips, and D250 is put off with it. No number
+until current (D130). Written
 against `54914ed`, after Goal 23 and D227. The user chose the ownership
 model and the direction for recovery (D232–D234). [Settled](#settled)
 records those choices. [To settle](#to-settle) lists what still needs
@@ -109,8 +112,8 @@ under their intervention rules.
 Proposed first version:
 
 1. Start in Manual as today. Entering Offline or Online never commands
-   a device. A pending one-time exception cannot follow a change of
-   ownership (D248). Do not transfer ownership of an active, Held,
+   a device. An override that is on stops a change of
+   ownership, as it stops a switch to Behavior today (D252). Do not transfer ownership of an active, Held,
    aborting or recovering run.
 2. Accept withdrawal only when the tool has released the system and
    there is no outstanding commitment. Otherwise refuse with the
@@ -152,7 +155,7 @@ active run and process state independently. A ready chamber can be
 Offline. A held chamber can remain Online while unavailable for new
 work. Being ready for pump-down does not imply readiness for processing.
 
-Respect [active trip reconciliation](goal-25-cyclic-control-integrity.md#when-active-protection-takes-effect-d250)
+Respect [active trip reconciliation](../decisions.md)
 at startup and after interruptions. While a required active action
 remains unresolved, keep the affected equipment out of ordinary use.
 Enable Control alone does not establish readiness.

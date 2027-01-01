@@ -76,13 +76,13 @@ Read this before changing anything. Then read the current goal,
   and the simulator's registers for it. No kind is added and
   `temperature_controller` does what it did; nothing non-volatile is
   written to the controller, and it is not set up from VacuumCore.
-  Goal 25 is cyclic control integrity (D231 and D235–D250). Observe
-  each device once before dependent decisions. Bound ordinary work,
-  reserve interventions and enforce one-time manual exceptions. Keep
-  active trip recovery distinct from automatic trips during operation.
-  Preserve Goal 24 serial validity. Keep the RIE and evaporator files
-  and trial approvals unchanged for comparison. New device kinds, RIE
-  cleanup and the availability model (D232–D234) are separate work.
+  Goal 25 is cyclic control integrity (D231, D235 to D252; D251 and
+  D252 say what of them is built): every device reads its inputs before
+  anything is decided, All off goes first, a cycle takes what was
+  waiting, a start names its version, and an override stays until
+  someone releases it, so that no logout moves a device. No kind, mode,
+  or file format is added, the files of `tools/rie` and
+  `tools/evaporator` are not changed, and what D251 puts off is not built.
   Whole-tool configuration (with the device and I/O editor),
   alarms, retention, and the service split are future goals with no
   number yet (D130, D151).
