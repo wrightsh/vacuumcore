@@ -1,6 +1,8 @@
 # Goal 24 — An Omega CN16DPT on the serial line
 
-Status: under way; steps 24.1 to 24.8 done (D228 to D230). Written 2026-12-31 from the user's
+Status: done; steps 24.1 to 24.9, version 0.24.0 (2027-01-01, D228 to D230), with one
+criterion not met as written and accepted so by the user. Step 24.10, giving the borrowed
+controller its settings back, waits until it is returned. Written 2026-12-31 from the user's
 description: add an Omega CN16DPT-305-C24 temperature controller, as the
 Omron E5CC was added in Goal 17. One is on the bench, on the RS-485 port, with
 the same heater and relay as the E5CC had. The user accepted every row of
@@ -8,9 +10,9 @@ the same heater and relay as the E5CC had. The user accepted every row of
 
 Written against the repository at 0.23.0 (`main` at PR #188), and from public
 documents only (the clean-room rule): Omega's user's guide M5451, Modbus guide
-M5458, and the CNPT data sheet. "Sources" lists them. Nothing here has been
-seen on the real controller but its settings ("As found"); what the manuals
-leave open has a line under "To find out on the bench".
+M5458, and the CNPT data sheet. "Sources" lists them. It was
+written before the real controller had been tried; what it showed is under the steps and
+"To find out on the bench".
 
 ## Where this stands (for whoever picks it up)
 
@@ -521,11 +523,16 @@ file as it is found.
   one, `0x02e2`. That is non-volatile, and M5458 wants such registers written only during
   configuration, so VacuumCore does not write it and the display stays as it is. Not tried:
   set point mode 3, "set externally" (`0x02e0`, non-volatile), which neither manual explains.
-- [ ] **24.9 On the target, and the version.** The controller gets back the
-  settings it came with, read back against the record of 24.2, before it is returned. A pair of 30-minute runs
-  the same day, 0.23.0 against this one with the controller on its line, judged
+- [x] **24.9 On the target, and the version.** A pair of 30-minute runs the same day, 0.23.0 against this one with the controller on its line, judged
   as D216 says; `cargo xtask ci` and
   `cargo xtask trials --check`; version 0.24.0.
+  *The timing pair is met* (2027-01-01, `docs/target-setup.md`, "The Omega on the target"):
+  maxima 80 and 75 µs, 99.9 % within 57 µs in both, 0 overruns, and no error in about
+  17 000 requests over 30 minutes. The version: 2027-01-01.
+- [ ] **24.10 The controller's own settings, before it is returned.** It gets back the
+  settings it came with, from the USB stick, the stored set point of 45.0 among them, and
+  they are read back against the record of 24.2. Its serial settings may stay. Part of 24.9
+  until 2027-01-01; no code waits for it.
 
 24.3 to 24.5 need no controller. 24.2 comes first because its answers can change
 the instrument file.
@@ -538,7 +545,7 @@ the instrument file.
 - `temp.set 30` with the contactor on: it runs, its display shows 30.0, and the
   device goes Settling, then At temperature. `temp.off`: stopped within a second.
   *Its display cannot show 30.0* (24.8): it shows the stored set point. The set point in
-  force is read back instead. To be accepted by the user.
+  force is read back instead. Accepted so by the user on 2027-01-01.
 - The output is never above 5 % on the bench.
 - Thermocouple pulled: the device faults and the contactor opens, within the
   stale limit. Put back: nothing heats until a Reset and a new set point.

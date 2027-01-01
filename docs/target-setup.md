@@ -2814,6 +2814,27 @@ operator application on the small bench set-up, with `recipe` on `flow_steps` ru
   one, but it was not tested by taking the module out, and the computer was also started
   again in between.
 
+### The Omega on the target (Goal 24 step 24.9)
+
+Run 2027-01-01. **Timing** (D216), both runs on the same morning, 30 minutes each, made as
+those of Goal 17 above: the operator application on the small bench set-up, `recipe` on
+`flow_steps`, `stress-ng --cpu 5 --io 1 --vm 1 --timeout 1800` beside it, the heater's switch
+off, and XFCE's presentation mode on.
+
+- Run A is version 0.23.0, on the same bus without the port, so the Omega is not polled.
+- Run B is this branch (commit `2064082`), with the EL6021's port and the CN16DPT in the bus
+  file, polled at 9600 baud all through.
+
+| Check | Result |
+|---|---|
+| Run A | 183 043 cycles, period 9928 / 10000 / 10066 µs, max latency 80 µs, 0 overruns. Mean 8.0, 99.9 % within 57 µs, none over 100 µs; work mean 24.8, max 196.4 µs |
+| Run B | 184 966 cycles, period 9929 / 10000 / 10069 µs, max latency 75 µs, 0 overruns. Mean 9.1, 99.9 % within 57 µs, none over 100 µs; work mean 33.5, max 267.8 µs |
+| The pair by D216 | **Met.** 0 overruns, both maxima under 200 µs, the 99.9 % level of B the same as A's, where 35 µs more is allowed |
+| The line in run B | No errors in about 17 000 requests over 30 minutes, read by the user on the Maintenance tab; no `lost` entry in the log |
+
+- **Work per cycle is 8.7 µs more in B**, 0.09 % of a cycle. That is the port, its
+  instrument, and whatever else differs between the two versions; they were not separated.
+
 ### Where the wake-up latency comes from (2026-12-21)
 
 *Later:* these are from before the second memory module of 2026-12-30, after which the
