@@ -1,0 +1,73 @@
+# The VacuumCore bench with the EL6021 and an Omega CN16DPT-305-C24 on it
+# (Goal 24, D228). The rest of the bench is that of tools/bench/heater.
+#
+# - The Omega is on the EL6021's line at address 1, 9600 baud, 8E1, Modbus RTU.
+#   As shipped it is none of these.
+# - Its relay, pins 5 and 6, switches 24 V to the input of the heater's SSR.
+# - The heater's contactor is a relay on EL2008 output 6, in series with the
+#   SSR's power side, and a person has a switch there too.
+# - What has to be set on its front panel before the heater has power, its
+#   highest output first of all: docs/target-setup.md section 14.
+
+cycle_ms = 10
+
+[[slave]]
+position = 0
+type = "EK1100"
+name = "coupler"
+
+[[slave]]
+position = 1
+type = "EL2008"
+name = "do"
+
+[[slave]]
+position = 2
+type = "EL1008"
+name = "di"
+
+[[slave]]
+position = 3
+type = "EL3062"
+name = "ai"
+
+[[slave]]
+position = 4
+type = "EL4002"
+name = "ao"
+
+[slave.param]
+# Outputs to 0 V if process data stops (Goal 2 step 2.7).
+"ch1.watchdog" = "default_output"
+"ch2.watchdog" = "default_output"
+"ch1.default_output" = 0
+"ch2.default_output" = 0
+
+[[slave]]
+position = 5
+type = "EL2624"
+name = "relay"
+
+[[slave]]
+position = 6
+type = "EL6021"
+name = "com"
+
+[slave.port]
+protocol = "modbus-rtu"
+baud = 9600
+frame = "8E1"
+
+[[instrument]]
+name = "cnpt"
+port = "com"
+address = 1
+type = "CNPT"
+
+# Simulator only.
+[[sim.heater]]
+instrument = "cnpt"
+enable = "do.ch6"
+ambient_c = 22.0
+max_c = 400.0
+time_constant_s = 120.0

@@ -37,7 +37,7 @@ pub use behaviors::{
     parse_behavior_file, resolve_behaviors,
 };
 pub use bus::{
-    InstrumentRef, ResolvedBus, ResolvedSignal, ResolvedSlave, SIM_CONTROLLER, Sdo, SimActuator,
+    InstrumentRef, ResolvedBus, ResolvedSignal, ResolvedSlave, SIM_CONTROLLERS, Sdo, SimActuator,
     SimChamber, SimCryo, SimCryoInside, SimDrive, SimFault, SimForeline, SimGas, SimGeneva,
     SimHeater, SimInput, SimLine, SimLinearGauge, SimLink, SimLogGauge, SimThrottle, SimTurbo,
     resolve,
@@ -56,7 +56,7 @@ pub use devices::{
 };
 pub use error::Error;
 pub use instruments::{
-    InputLink, InstrumentType, MODBUS_RTU, OutputLink, Register, RegisterDef, RegisterScale,
+    Form, InputLink, InstrumentType, MODBUS_RTU, OutputLink, Register, RegisterDef, RegisterScale,
     ResolvedInstrument, ResolvedPort, StoredSetting,
 };
 pub use interlocks::{Condition, ResolvedInterlock};
@@ -150,6 +150,18 @@ pub const BENCH_HEATER_DEVICES: &str = include_str!("../../../tools/bench/heater
 pub const BENCH_HEATER_BEHAVIORS: [(&str, &str); 1] = [(
     "heater",
     include_str!("../../../tools/bench/heater/behaviors/heater.json"),
+)];
+
+/// The bench with an Omega CN16DPT on the EL6021 (Goal 24).
+pub const BENCH_OMEGA_CONFIG: &str = include_str!("../../../tools/bench/heater-omega/bus.toml");
+/// The bench heater's two devices on [`BENCH_OMEGA_CONFIG`].
+pub const BENCH_OMEGA_DEVICES: &str =
+    include_str!("../../../tools/bench/heater-omega/devices.toml");
+
+/// The behaviors of the bench heater on the Omega, as `(owner, text)`.
+pub const BENCH_OMEGA_BEHAVIORS: [(&str, &str); 1] = [(
+    "heater",
+    include_str!("../../../tools/bench/heater-omega/behaviors/heater.json"),
 )];
 
 /// Software interlocks on the bench (Goal 6 step 6.8): two valves that

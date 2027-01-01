@@ -6,7 +6,7 @@
 | --- | --- |
 | In a device file | `type = "rf_match"` |
 | State machine | [crates/vc-device/src/rf_match.rs](../../crates/vc-device/src/rf_match.rs) |
-| VacuumCore | 0.23.0 |
+| VacuumCore | 0.24.0 |
 | [Assumptions](#assumptions) | approved 2026-12-25 |
 
 ## What it is

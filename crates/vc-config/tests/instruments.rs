@@ -6,7 +6,7 @@ use vc_config::{
     resolve_devices,
 };
 use vc_device::BusDuration;
-use vc_serial::rtu::Function;
+use vc_serial::rtu::{Function, Value};
 
 const E5CC: &str = include_str!("../../../catalog/omron/e5cc.toml");
 
@@ -441,7 +441,7 @@ fn a_bad_instrument_file_says_what_is_wrong() {
         (
             "bit = 2",
             "",
-            "signal `status.ad_error`: needs a `type` of `i16` or `u16`, or a `bit`",
+            "signal `status.ad_error`: needs a `type` of `i16`, `u16`, or `f32`, or a `bit`, or `equals`",
         ),
         (
             "[signal.pv]",
@@ -451,7 +451,7 @@ fn a_bad_instrument_file_says_what_is_wrong() {
         (
             pv,
             "[signal.pv]\nregister = 0x2000\ntype = \"i32\"",
-            "signal `pv`: needs a `type` of `i16` or `u16`, or a `bit`",
+            "signal `pv`: needs a `type` of `i16`, `u16`, or `f32`, or a `bit`, or `equals`",
         ),
         (
             pv,
@@ -486,7 +486,7 @@ fn a_bad_instrument_file_says_what_is_wrong() {
         (
             run,
             "",
-            "signal `run`: needs a `type` of `i16` or `u16`, or `on` and `off`",
+            "signal `run`: needs a `type` of `i16`, `u16`, or `f32`, or `on` and `off`",
         ),
         (
             run,
@@ -637,4 +637,227 @@ fn a_simulated_heater() {
         let err = heater(instrument, enable, max).expect_err(problem);
         assert!(err.to_string().contains(problem), "{err}");
     }
+}
+
+/// 32-bit floating point registers, and a register that is a number for a
+/// state, as an Omega CN16DPT has them (Goal 24 step 24.3). Made up.
+const FLOATS: &str = r#"
+name = "FLOATS"
+protocol = ["modbus-rtu"]
+
+[[read]]
+register = 0x0210
+count = 2
+every_ms = 200
+
+[[read]]
+register = 0x022c
+count = 21
+every_ms = 400
+
+[signal.pv]
+register = 0x0210
+type = "f32"
+scale = { step = 0.01, unit = "°C" }
+fault = ["invalid", "failed"]
+
+[signal.invalid]
+register = 0x022c
+equals = 0
+
+[signal.failed]
+register = 0x0240
+equals = 10
+
+[signal.sp]
+direction = "output"
+register = 0x0220
+type = "f32"
+scale = { step = 0.01, unit = "°C" }
+"#;
+
+fn floats_bus(file: &str) -> ResolvedBus {
+    let mut catalogue = catalogue();
+    catalogue.add_str("floats.toml", file).expect("it parses");
+    let (slaves, _) = BUS.split_once("[[instrument]]").expect("instruments");
+    let text = format!(
+        "{slaves}[[instrument]]\nname = \"x\"\nport = \"com\"\naddress = 1\ntype = \"FLOATS\"\n"
+    );
+    resolve("bus.toml", &text, &catalogue).expect("resolves")
+}
+
+#[test]
+fn a_float_is_held_in_steps() {
+    let bus = floats_bus(FLOATS);
+    let i = &bus.ports[0].instruments[0];
+    let (pv, sp) = (index(&bus, "x.pv"), index(&bus, "x.sp"));
+    let words = |v: f32| [(v.to_bits() >> 16) as u16, v.to_bits() as u16];
+    let link = i.inputs.iter().find(|l| l.signal == pv).expect("pv");
+    let scale = |n: usize| bus.signals[n].scale.clone().expect("scale");
+    for (value, slot) in [
+        (24.287766, 2429),
+        (-20.5, -2050),
+        (0.0, 0),
+        (1372.0, 137_200),
+    ] {
+        assert_eq!(link.slot(&words(value)), slot, "{value}");
+        assert!((scale(pv).to_eng(slot) - value).abs() < 0.006, "{value}");
+    }
+    assert_eq!(bus.signals[pv].kind(), SignalKind::Analog);
+    // Half an answer is not a value.
+    assert_eq!(link.slot(&words(24.0)[..1]), 0);
+
+    // Every tenth of a degree goes out as itself.
+    let out = i.outputs.iter().find(|l| l.signal == sp).expect("sp");
+    for tenth in -2000..=20_000 {
+        let value = tenth as f32 / 10.0;
+        let expected = Value::Pair(words(value));
+        assert_eq!(out.value(scale(sp).to_raw(value)), expected, "{value}");
+    }
+    assert_eq!(scale(sp).eng_range(), (-10_000.0, 10_000.0));
+    assert_eq!(
+        out.value(scale(sp).to_raw(f32::INFINITY)),
+        Value::Pair(words(10_000.0))
+    );
+    bus.ports[0].master().expect("it can be polled");
+}
+
+#[test]
+fn a_number_can_be_a_state() {
+    let bus = floats_bus(FLOATS);
+    let i = &bus.ports[0].instruments[0];
+    let slot = |name: &str, at: usize, word: u16| {
+        let signal = index(&bus, name);
+        let link = i.inputs.iter().find(|l| l.signal == signal).expect(name);
+        let mut values = [7; 21];
+        values[at] = word;
+        link.slot(&values)
+    };
+    assert_eq!((slot("x.invalid", 0, 0), slot("x.invalid", 0, 1)), (1, 0));
+    // The whole number, not a bit of it.
+    let failed = [2, 8, 10, 11].map(|n| slot("x.failed", 20, n));
+    assert_eq!(failed, [0, 0, 1, 0]);
+}
+
+/// A fault bit in another read counts only while that read is recent.
+#[test]
+fn a_stale_fault_bit_is_a_fault() {
+    let bus = floats_bus(FLOATS);
+    let faults = |bus: &ResolvedBus, name: &str| -> Vec<String> {
+        let faults = &bus.signals[index(bus, name)].fault;
+        faults
+            .iter()
+            .map(|n| bus.signals[*n].name.clone())
+            .collect()
+    };
+    assert_eq!(
+        faults(&bus, "x.pv"),
+        ["x.stale.1", "x.stale.2", "x.invalid", "x.failed"]
+    );
+    assert_eq!(faults(&bus, "x.invalid"), ["x.stale.2"]);
+    // The E5CC's are in the read they speak for.
+    assert_eq!(
+        faults(&self::bus(), "tc_lid.pv"),
+        [
+            "tc_lid.stale.1",
+            "tc_lid.status.input_error",
+            "tc_lid.status.ad_error"
+        ]
+    );
+}
+
+#[test]
+fn a_bad_float_or_state_says_what_is_wrong() {
+    let pv = "register = 0x0210\ntype = \"f32\"\nscale = { step = 0.01, unit = \"°C\" }";
+    let state = "register = 0x022c\nequals = 0";
+    let sp = "register = 0x0220\ntype = \"f32\"";
+    let scaled = |scale: &str| format!("register = 0x0210\ntype = \"f32\"\n{scale}");
+    let alone = "`equals` is for a whole register, with no `bit` or `type`";
+    let step = "scale: `step` must be 0.000001 to 1000000";
+    let needs = "an `f32` needs a `scale` with `step` and no other number";
+    for (from, to, expected) in [
+        (
+            pv,
+            pv.replace("0x0210", "0x0211"),
+            "signal `pv`: an `f32` needs the next register in the same [[read]]".to_owned(),
+        ),
+        (pv, scaled(""), format!("signal `pv`: {needs}")),
+        (
+            pv,
+            scaled("scale = { raw = [0, 1], eng = [0.0, 1.0] }"),
+            format!("signal `pv`: {needs}"),
+        ),
+        (
+            pv,
+            scaled("scale = { step = 0.0 }"),
+            format!("signal `pv`: {step}"),
+        ),
+        (
+            pv,
+            scaled("scale = { step = -1.0 }"),
+            format!("signal `pv`: {step}"),
+        ),
+        (
+            pv,
+            scaled("scale = { step = nan }"),
+            format!("signal `pv`: {step}"),
+        ),
+        (
+            pv,
+            pv.replace("f32", "i16"),
+            "signal `pv`: scale: `step` is for an `f32` only".to_owned(),
+        ),
+        (
+            state,
+            format!("{state}\nbit = 1"),
+            format!("signal `invalid`: {alone}"),
+        ),
+        (
+            state,
+            format!("{state}\ntype = \"u16\""),
+            format!("signal `invalid`: {alone}"),
+        ),
+        (
+            sp,
+            format!("{sp}\nequals = 1"),
+            "signal `sp`: `equals` applies to inputs only".to_owned(),
+        ),
+        (
+            sp,
+            sp.replace("0x0220", "0xffff"),
+            "signal `sp`: an `f32` goes past register 0xffff".to_owned(),
+        ),
+    ] {
+        assert!(FLOATS.contains(from), "{from}");
+        let text = FLOATS.replacen(from, &to, 1);
+        let e = InstrumentType::parse("x.toml", &text)
+            .expect_err(&to)
+            .to_string();
+        assert!(e.ends_with(&expected), "{to}\n{e}");
+    }
+}
+
+/// The Omega's file writes its set point and its run mode, and none of the
+/// registers its manual marks non-volatile (Goal 24).
+#[test]
+fn the_omega_is_told_its_set_point_and_to_run_and_nothing_else() {
+    let catalogue = catalogue();
+    let omega = catalogue.instrument("CNPT").expect("in the catalogue");
+    assert!(omega.setup.is_empty() && omega.params.is_empty());
+    let writes = omega.signals.iter().filter_map(|s| match s.register {
+        vc_config::Register::Output { register, .. } => Some((s.name.as_str(), register)),
+        vc_config::Register::Input { .. } => None,
+    });
+    assert_eq!(
+        writes.collect::<Vec<_>>(),
+        [("run", 0x0240), ("sp", 0x0224)]
+    );
+    // Its manual: 23 registers a read, 10 requests a second.
+    assert!(omega.reads.iter().all(|r| r.count <= 23));
+    let rate: f64 = omega
+        .reads
+        .iter()
+        .map(|r| 1e9 / r.every.as_nanos() as f64)
+        .sum();
+    assert!(rate < 9.5, "{rate}");
 }

@@ -84,7 +84,7 @@ Paths below are under `crates/` unless shown otherwise.
 | `vc-rt/src/task.rs`, `CyclicTask::step` | Receives, applies requests, reads the image and ports, ticks tool then systems, then checks trips and commands as it steps each device. Raw inputs can be newer than a machine's status. |
 | `vc-system/src/lib.rs` and `tool.rs` | A parent can start a child that ticks in this cycle. A child result reaches the parent later. A system invalidates its state in its own tick. |
 | `vc-gateway/src/gateway.rs`, `session_changed` | A snapshot and recent requests help decide what to release. The history can lose an outstanding request. Release can fail at admission or on a bad exchange (F013, F026). |
-| `vc-rt/src/task.rs`, `apply` and `commands_apply_in_order_within_a_cycle` | All off runs in ordinary request order. A later request in that batch can still take effect. D238 replaces that ordering. Update the test during implementation. |
+| `vc-rt/src/task.rs`, `apply` and `commands_apply_in_order_within_a_cycle` | All off runs in ordinary request order. A later request in that batch can still take effect. D241 replaces that ordering. Update the test during implementation. |
 
 ## Design for this goal
 
@@ -99,7 +99,7 @@ None of the three tells us the other two.
 |---|---|---|
 | Receive | Take the exchange result, input image and completed serial replies. Sample interventions independently of ordinary work. | Mark missing or old evidence. A serial value need not have been sampled in N. |
 | Observe | Interpret feedback, filters, measured conditions and observable faults once per device. | Finish all observations before dependent decisions. No output writes or command consumption. |
-| Intervene | Apply All off, retire revoked authority and determine whether control has been interrupted. Resolve targeted interventions under D237. | Inhibition takes precedence over active motion. Accepting Abort does not run its tree here. |
+| Intervene | Apply All off, retire revoked authority and determine whether control has been interrupted. Resolve targeted interventions under D240. | Inhibition takes precedence over active motion. Accepting Abort does not run its tree here. |
 | Evaluate protection | Determine loss, delay, newly due trips and recovery requirements from the fixed observation. Invalidate affected system claims before the parent reads them. | Advance trip timers once. A blocked due trip still invalidates the claim. Carry the result forward to final arbitration. |
 | Decide | Take bounded ordinary work. Tick the tool then eligible systems. Resolve protective actions, other interlocks and competing commands together. | An ordinary request cannot outrank protection. Neither a proposal nor an accepted demand establishes completion. |
 | Act | Commit the selected action per device and construct the output image. | Advance each command transition once. No later device reads an earlier device's newly commanded state as feedback. |
@@ -132,7 +132,7 @@ delays and counting waits. Apply the precedence below and make the timing of
 each trip explicit. If determining a result requires the action itself, publish
 the result afterward. Do not tick the parent twice to see it.
 
-### Events on the same cycle (D233)
+### Events on the same cycle (D236)
 
 Judge the operation already in force using the observation for N.
 
@@ -150,7 +150,7 @@ A reversal may supersede a movement before its deadline. It cannot
 erase a timeout due now. This is an order for judging device state.
 All off and permitted protective actions retain their own priority.
 
-### Commands on dependent devices (D234)
+### Commands on dependent devices (D237)
 
 Before committing outputs, check otherwise admissible proposals for
 conflicts. A proposed change can withdraw the basis for another action.
@@ -171,7 +171,7 @@ they share a batch. Keep protective intervention separate from ordinary
 arbitration. Document and test the bounded treatment of longer chains
 before implementation.
 
-### What the parent may rely on (D235)
+### What the parent may rely on (D238)
 
 Before the tool ticks, evaluate system-wide invalidation separately
 from running the system's tree. Clear the previous claim to `unknown`
@@ -182,19 +182,19 @@ and a behavior that ignores device faults both lose the old claim.
 Use the same event for subsequent handling without consuming it twice
 or losing it before the system ticks. Keep a blocked trip visible and
 retry it under the trip rules while control remains established.
-An interruption under D247 ends automatic retry of an active action.
+An interruption under D250 ends automatic retry of an active action.
 Do not repeatedly erase a later state declared by a recovery handler
 for the same latched event.
 New declarations and child results reach the parent on its next tick,
 subject to fresh invalidation. Selective invalidation by declared
 state dependencies belongs to the later state definitions goal.
 
-### Validity and freshness (D236)
+### Validity and freshness (D239)
 
 An observation must be valid and fresh to establish a prerequisite,
 confirm completion or earn process time that requires that condition.
 Missing, invalid or stale evidence cannot do any of these. Keep elapsed
-equipment deadlines running (D233). Apply existing device fault and
+equipment deadlines running (D236). Apply existing device fault and
 interlock trip policies when evidence is lost.
 
 On the first incomplete EtherCAT exchange, treat affected process data
@@ -217,17 +217,17 @@ Age equal to the limit passes the age check. A cap cannot make invalid
 data usable or extend the source lifetime. Keep the limit with the
 source so every consumer of that observation agrees.
 
-### Reserved admission (D237)
+### Reserved admission (D240)
 
 Ordinary traffic cannot fill the space or consume the work needed
-to decide these actions. D245 removes the separate release command.
+to decide these actions. D248 removes the separate release command.
 Keep authority invalidation independent of ordinary requests. Preserve
 authorization and target checks.
 
 | Action | Execution rule |
 |---|---|
 | All off | Highest priority. Apply locally even without an exchange. Keep physical confirmation separate. |
-| Mandatory authority revocation | Highest priority. Invalidate pending requests relying on lost authority even without an exchange (D239, D245). |
+| Mandatory authority revocation | Highest priority. Invalidate pending requests relying on lost authority even without an exchange (D242, D248). |
 | Halt | Halt the targeted active behavior even without an exchange. Skip cleanup. |
 | Switch to Manual | Halt the system's execution and switch ownership even without an exchange. |
 | Abort | Check the targeted run, communication and interruptibility. Start normal abort handling if eligible. Otherwise report the refusal immediately. |
@@ -237,7 +237,7 @@ Never defer a refused Abort for automatic execution or substitute Halt.
 Start, Retry, Reset and individual device commands (including one-time
 exceptions) retain ordinary admission.
 
-### All off and Enable Control (D238)
+### All off and Enable Control (D241)
 
 When the cyclic task observes All off, latch a tool-wide inhibit.
 Halt all behaviors without cleanup, put all systems in Manual,
@@ -257,12 +257,12 @@ Only a fresh, authorized **Enable Control** for the current inhibit
 can clear it, in a later cycle with healthy communication and current
 observations. This is an ordinary command. Reconnection, login,
 acknowledgement and Reset cannot clear the latch. Startup still enters
-Manual. Apply D247 when establishing control. Enable Control itself
+Manual. Apply D250 when establishing control. Enable Control itself
 issues no equipment commands, clears no faults and restores no modes,
 exceptions, demands or runs. Require fresh commands after enabling,
 subject to all normal checks.
 
-### Alternative interlock conditions (D244)
+### Alternative interlock conditions (D247)
 
 Keep `require` as one group whose conditions must all hold. Allow
 `require_any` instead, with OR between groups and AND within a group.
@@ -277,18 +277,18 @@ require_any = [
 
 Require exactly one form. Reject empty lists and empty groups. Bound
 the total condition count at load time. No arbitrary nesting or NOT.
-A group passes only with valid, fresh evidence for every member (D236).
+A group passes only with valid, fresh evidence for every member (D239).
 A failed group does not invalidate a separate passing group. Each
 applicable interlock still has to pass independently.
 
 Use the same grouped result for command permission and existing
 `on_lost` evaluation. The loss delay belongs to the whole interlock.
-Switching between passing groups does not start a trip. Under D234
+Switching between passing groups does not start a trip. Under D237
 a proposal can withdraw support for a group but cannot establish a
 new one. Grouping changes neither the device's supported trip actions
-(see D246) nor the available threshold comparisons.
+(see D249) nor the available threshold comparisons.
 
-### Session changes and command authority (D239)
+### Session changes and command authority (D242)
 
 Login, logout (including automatic logout) and privilege changes
 affect command authority only. Invalidate pending exceptions from a
@@ -296,11 +296,11 @@ session that has ended even if the next login has the same privileges.
 Losing authority cannot change existing demand or start a trip delay.
 Independent trips, faults, All off and bus loss follow their own rules.
 
-### One-time manual overrides (D245)
+### One-time manual overrides (D248)
 
 Interlocks default to `override = false`. Only an explicitly allowed
 command permissive can be bypassed. Reject `override = true` alongside
-`on_lost`, including delayed trips. Keep grouped alternatives (D244)
+`on_lost`, including delayed trips. Keep grouped alternatives (D247)
 for known operating conditions. Review existing configurations for
 implicit permissions. Never automatically add opt-ins during migration.
 
@@ -320,7 +320,7 @@ Behaviors and automatic trip actions never use an exception. No
 exception suspends a trip or resets its timer. A trip blocked by
 another interlock remains visible and follows D93.
 
-### Active protective trip commands (D246)
+### Active protective trip commands (D249)
 
 An active trip needs to energize an output to perform a protective
 action. Amend D95 only for an action explicitly supported as a trip
@@ -328,9 +328,9 @@ by the device implementation. Reject unsupported `on_lost` actions at
 configuration load. Support for a manual command alone is insufficient.
 Keep existing passive trips and the outputs-off requirements for All
 off, bus loss and shutdown. Enable Control alone cannot initiate motion
-(D238).
+(D241).
 
-Apply all other interlocks and D245. Report a blocked action and the
+Apply all other interlocks and D248. Report a blocked action and the
 reason. Distinguish a trip becoming due, issuing its command and
 confirming completion from current feedback where available. In
 particular, clearing a faulted device's outputs cannot be counted as
@@ -341,7 +341,7 @@ No particular valve or output is approved by this decision. Adding
 a VAT driver or changing the RIE device file remains outside this
 goal.
 
-### When active protection takes effect (D247)
+### When active protection takes effect (D250)
 
 Evaluate the condition whenever evidence permits. Determine automatic
 action separately for each active trip. The controller need not have
@@ -351,13 +351,13 @@ issued the command that put the equipment in its observed state.
 |---|---|
 | Startup or recovery with insufficient evidence | Show what is unknown. Do not establish permission or initiate an active movement from missing evidence. |
 | Valid permissible condition with control available | Establish protection automatically, even for equipment already operating. No operator arming step or first device command is required. |
-| Subsequent loss during established operation | Apply the configured delay, D235 invalidation and normal automatic trip rules in Manual or Behavior. Continue enforcing other interlocks. |
+| Subsequent loss during established operation | Apply the configured delay, D238 invalidation and normal automatic trip rules in Manual or Behavior. Continue enforcing other interlocks. |
 | All off inhibited | Keep evaluating and displaying conditions. No active trip output. Discard pending active actions, including delayed and blocked ones. |
 | Action already required when control is established or restored | Show **Recovery required** with the affected equipment, reason and outstanding action. Block ordinary use of that equipment. Require deliberate reconciliation. |
 
 Reconcile on startup, after declared bus loss, after a device fault
 interrupts its control and after All off. One or two missed exchanges
-retain the established context under D236. Do not turn an interruption
+retain the established context under D239. Do not turn an interruption
 into a new falling edge by starting a timer on the first good sample.
 
 Enable Control can clear the tool-wide inhibit while affected equipment
@@ -382,7 +382,7 @@ task. Measure separately the time from user action to publication, the
 time to an output exchange, and the equipment response. A stalled UI
 may never send a request.
 
-### Ordinary work per cycle (D241)
+### Ordinary work per cycle (D244)
 
 Use separate internal per-cycle limits for ordinary commands and
 configuration loads. For each queue, take the lesser of its limit
@@ -390,7 +390,7 @@ and the number waiting at its cutoff. Process that many at most,
 oldest first within each queue. Leave later arrivals and excess work
 for subsequent cycles. A rejection counts. Recheck eligibility at
 execution. Neither queue can consume the other's allowance or the
-reserved capacity for D237 interventions.
+reserved capacity for D240 interventions.
 
 Bound the work within one load as well as the number of loads. Check
 return capacity before taking a load. If full, defer the load and
@@ -399,7 +399,7 @@ in target measurements under simultaneous worst-case supported loads.
 Choose the numerical limits from those tests with timing margin.
 No counts have been approved.
 
-### Reporting results (D242)
+### Reporting results (D245)
 
 Before admitting an ordinary command, reserve capacity for its result
 through gateway collection. If either request or result space is
@@ -414,7 +414,7 @@ results independent of display history and disk logging. If a restart
 or loss of communication leaves an outcome unknown, show uncertainty
 and reconcile against controller state. Never resend on that basis.
 
-All remaining D237 interventions retain independent admission and status.
+All remaining D240 interventions retain independent admission and status.
 Publish the latest effective state, request identity, decision cycle
 and any refusal independently of ordinary result capacity. Make gaps
 in intervention history visible. Distinguish the controller decision
@@ -434,8 +434,8 @@ during a run halts it. That loses the retry context.
 
 The [system availability draft](system-availability-initialization-and-recovery.md)
 records the chosen direction for ownership, restricted idle Reset,
-confirmed Retry and system readiness (D229–231). This goal owns the
-D247 block on ordinary use and its visible reason.
+confirmed Retry and system readiness (D232–234). This goal owns the
+D250 block on ordinary use and its visible reason.
 System readiness, recovery behaviors and retry workflows belong to the
 follow-up. No implicit reset, retry or recovery movement here.
 
@@ -464,7 +464,7 @@ expectations. Preserve baseline traces for comparison.
   Carry age limits through `vc-io` and `vc-serial` into the shared
   observation.
 - Check `vc-sim`, `vc-trials`, device scenarios and both tools for
-  changed timelines. Review changed override defaults under D245. Do not edit
+  changed timelines. Review changed override defaults under D248. Do not edit
   generated documents or change approvals to make a check pass.
 
 ## Steps
@@ -499,7 +499,7 @@ expectations. Preserve baseline traces for comparison.
 
 ### 4. Exercise active protection and recovery
 
-- [ ] Use an explicitly supported simulated action to verify D246–247
+- [ ] Use an explicitly supported simulated action to verify D249–250
   against the completed inhibit and authority paths. Exercise cold and
   warm startup, an interruption during a pending trip, and deliberate
   recovery. Compare what both applications show with the controller
@@ -509,9 +509,9 @@ expectations. Preserve baseline traces for comparison.
 
 - [ ] Rerun both complete trial sets. Explain changed observations even
   when the verdict stays the same. Preserve approval records.
-- [ ] Select D241 limits from target measurements of the complete
+- [ ] Select D244 limits from target measurements of the complete
   path, including saturated requests and worst supported loads. Record
-  counts, margin, D216 comparisons and D243 maxima. Repeat after tuning.
+  counts, margin, D216 comparisons and D246 maxima. Repeat after tuning.
 - [ ] Record unresolved hardware questions and review the acceptance
   evidence with the user before changing the version or closing the goal.
 
@@ -587,7 +587,7 @@ disposition in the tests. Compare by name when file order changes.
   command, including refusals and supersessions. Check for leaked
   reservations on enqueue failure and no replay after an unknown result.
 - Saturate the 64-slot request ring and ordinary result capacity,
-  separately and together. Each D237 action meets its decision cutoff
+  separately and together. Each D240 action meets its decision cutoff
   and remains observable. Force an intervention history gap and verify
   it is reported alongside the latest state. Test valid and stale
   targets, access checks and missed exchanges. Check revocation without an operator request.
@@ -601,7 +601,7 @@ disposition in the tests. Compare by name when file order changes.
   Reconnect, login, acknowledgement and Reset leave the inhibit set.
   A fresh authorized enable clears only the inhibit. Verify Manual,
   stopped runs, retained faults, no reusable exceptions and no restored
-  demand. Check active recovery separately under D247.
+  demand. Check active recovery separately under D250.
 - Verify omitted and false override settings deny exceptions. Reject
   explicit opt-in with any `on_lost`. Exercise a permitted manual
   exception, a changed value, another blocking condition, refusal,
@@ -664,46 +664,46 @@ steps cover the remaining engineering work. Questions 12 and 13 on
 reset authority and local operation belong to the [system availability
 draft](system-availability-initialization-and-recovery.md#to-settle).
 
-- **D228.** Separate observation from actuation for every device kind.
+- **D231.** Separate observation from actuation for every device kind.
   A special rule to run gauges first would leave the same problem for
   the next kind.
-- **D232, row 1 (2027-01-01).** Trees, interlocks and trips use the
+- **D235, row 1 (2027-01-01).** Trees, interlocks and trips use the
   same fixed observations in N, within their existing scope. Device
   order cannot change what they see. A tree can advance through
   several satisfied nodes in one tick. A tool can start a child that
   ticks in N. Each tree ticks at most once in N. A pending command
   cannot establish success. The requester sees its result on a later
   tick, and the parent sees child completion on a later parent tick.
-- **D233, row 2 (2027-01-01).** Apply the [same-cycle precedence](#events-on-the-same-cycle-d233).
+- **D236, row 2 (2027-01-01).** Apply the [same-cycle precedence](#events-on-the-same-cycle-d236).
   A confirmed fault wins over completion. Latch a timeout even on a
   simultaneous reversal if completion is missing and no higher-priority
   fault applies. Reset cannot clear a new fault in its first cycle.
-- **D234, row 3 (2027-01-01).** [Conflicting ordinary commands](#commands-on-dependent-devices-d234)
+- **D237, row 3 (2027-01-01).** [Conflicting ordinary commands](#commands-on-dependent-devices-d237)
   are resolved before actuation. Mutual conflicts refuse both requests.
   One-way conflicts refuse only the dependent request.
-- **D235, row 4 (2027-01-01).** [System-wide invalidation](#what-the-parent-may-rely-on-d235)
+- **D238, row 4 (2027-01-01).** [System-wide invalidation](#what-the-parent-may-rely-on-d238)
   precedes the parent tick. A blocked trip also invalidates the state.
-- **D236, row 5 (2027-01-01).** [Validity and freshness](#validity-and-freshness-d236)
+- **D239, row 5 (2027-01-01).** [Validity and freshness](#validity-and-freshness-d239)
   retain source defaults and allow stricter signal or instrument-read limits.
-- **D237, row 6 (2027-01-01).** [Reserved admission](#reserved-admission-d237)
-  protects interventions from ordinary congestion, as amended by D245.
-- **D238, row 7 (2027-01-01).** [All off and Enable Control](#all-off-and-enable-control-d238)
+- **D240, row 6 (2027-01-01).** [Reserved admission](#reserved-admission-d240)
+  protects interventions from ordinary congestion, as amended by D248.
+- **D241, row 7 (2027-01-01).** [All off and Enable Control](#all-off-and-enable-control-d241)
   separate lifting the tool-wide inhibit from commanding equipment.
-- **D239, part of row 8 (2027-01-01).** [Session changes](#session-changes-and-command-authority-d239)
-  affect authority only. D245 supersedes D240 on suppression release.
-- **D241, row 9 (2027-01-01).** [Ordinary work per cycle](#ordinary-work-per-cycle-d241)
+- **D242, part of row 8 (2027-01-01).** [Session changes](#session-changes-and-command-authority-d242)
+  affect authority only. D248 supersedes D243 on suppression release.
+- **D244, row 9 (2027-01-01).** [Ordinary work per cycle](#ordinary-work-per-cycle-d244)
   has separate FIFO limits selected by performance testing.
-- **D242, row 10 (2027-01-01).** [Reporting results](#reporting-results-d242)
+- **D245, row 10 (2027-01-01).** [Reporting results](#reporting-results-d245)
   reserves ordinary acknowledgement capacity through gateway collection.
-- **D243, row 11 (2027-01-01).** Maximum measured cyclic work is
+- **D246, row 11 (2027-01-01).** Maximum measured cyclic work is
   limited to half the configured period.
-- **D244, part of row 8 (2027-01-01).** [Alternative conditions](#alternative-interlock-conditions-d244)
+- **D247, part of row 8 (2027-01-01).** [Alternative conditions](#alternative-interlock-conditions-d247)
   use `require_any` for OR across groups of AND conditions.
-- **D245, part of row 8 (2027-01-01).** [One-time manual overrides](#one-time-manual-overrides-d245)
+- **D248, part of row 8 (2027-01-01).** [One-time manual overrides](#one-time-manual-overrides-d248)
   require explicit eligibility and never apply to trip interlocks.
-- **D246, part of row 8 (2027-01-01).** [Active protective trips](#active-protective-trip-commands-d246)
+- **D249, part of row 8 (2027-01-01).** [Active protective trips](#active-protective-trip-commands-d249)
   require explicit device support. This narrows D95.
-- **D247, row 8 (2027-01-01).** [Active trip timing](#when-active-protection-takes-effect-d247)
+- **D250, row 8 (2027-01-01).** [Active trip timing](#when-active-protection-takes-effect-d250)
   distinguishes loss during operation from a condition found on recovery.
 
 ## Risks

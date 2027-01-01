@@ -21,6 +21,6 @@ pub mod rtu;
 
 pub use handshake::{CHUNK, Counters, Handshake, SendError};
 pub use master::{
-    Instrument, InstrumentStatus, Link, Master, Output, PollError, Read, Timing, Write,
+    Float, Instrument, InstrumentStatus, Link, Master, Output, PollError, Read, Timing, Write,
 };
 pub use port::Port;

@@ -1,0 +1,131 @@
+The Omega CN16DPT-305-C24 as it came from the evaporator, read over Modbus on
+2026-12-31 with apps/vc-bench/tests/bench_cnpt.rs, before anything but its
+serial settings (0x0640 to 0x0654) was changed. Addresses and names after
+Omega's manual M5458. A value over two registers has its bits in brackets.
+Not read: the menu passwords (both off) and the ramp and soak programs (off).
+
+  0200 device_id                2654 (0x00000a5e)
+  0202 version                  16973851 (0x0103001b)
+  0204 system_status            0 (0x00000000)
+  0208 hardware_version         4294967295 (0xffffffff)
+  0210 temperature              24.287766 (0x41c24d58)
+  021e digital_input            0
+  0220 set_point_1_now          45 (0x42340000)
+  0222 set_point_2_now          0 (0x00000000)
+  0224 control_set_point        45 (0x42340000)
+  0226 peak                     24.36241 (0x41c2e637)
+  0228 valley                   23.847876 (0x41bec873)
+  022a pid_output               0 (0x00000000)
+  022c input_valid              1
+  022d alarm_state              0
+  022e ramp_soak_state          0
+  0230 output_1_state           0
+  0231 output_2_state           0
+  0232 output_3_state           0
+  0240 run_mode                 1
+  0248 decimal_position         2
+  0249 units                    1
+  024a normal_color             1
+  024b brightness               2
+  024e display_rounding         0 (0x00000000)
+  0250 calibration_type         0
+  0258 ice_point_offset         0 (0x00000000)
+  025a cal_1_point_offset       0 (0x00000000)
+  025c cal_2_point_offset       0 (0x00000000)
+  025e cal_2_point_gain         1 (0x3f800000)
+  0260 ramp_soak_mode           0
+  0261 ramp_soak_profile        1
+  0282 input_sensor             0
+  0283 thermocouple_type        1
+  028d tare_mode                0
+  028f filter                   3
+  02a0 adaptive_tuning          1
+  02a1 pid_action               0
+  02a2 autotune_timeout_ms      300000 (0x000493e0)
+  02a4 pid_p                    397.5292 (0x43c6c3bd)
+  02a6 pid_i                    99.3823 (0x42c6c3bd)
+  02a8 pid_d                    397.5292 (0x43c6c3bd)
+  02aa output_low_limit         0 (0x00000000)
+  02ac output_high_limit        100 (0x42c80000)
+  02ae pid_max_rate             9.055939 (0x4110e520)
+  02c0 no_run_at_power_on       0
+  02c1 no_run_from_oper         1
+  02c2 set_point_low_limit      -1000 (0xc47a0000)
+  02c4 set_point_high_limit     2000 (0x44fa0000)
+  02c6 loop_break_enable        0
+  02c8 loop_break_time_ms       0 (0x00000000)
+  02ca open_circuit_enable      1
+  02d0 init_password_on         0
+  02d4 program_password_on      0
+  02e0 set_point_1_mode         0
+  02e2 set_point_1_stored       45 (0x42340000)
+  02e8 set_point_2_mode         0
+  02ea set_point_2_stored       0 (0x00000000)
+  02ec set_point_2_deviation    0 (0x00000000)
+  03d0 remote_sp_range          0
+  03d2 remote_sp_enable         0
+  0400 output_1_hardware        4100
+  0401 output_1_mode            1
+  0402 output_1_on_off_action   0
+  0403 output_1_set_point       0
+  0404 output_1_cycle           5 (0x40a00000)
+  0406 output_1_deadband        1 (0x3f800000)
+  0408 output_1_range           0
+  040a output_1_retran_read_1   0 (0x00000000)
+  040c output_1_retran_out_1    0 (0x00000000)
+  040e output_1_retran_read_2   100 (0x42c80000)
+  0410 output_1_retran_out_2    1 (0x3f800000)
+  0420 output_2_hardware        0
+  0421 output_2_mode            0
+  0422 output_2_on_off_action   0
+  0423 output_2_set_point       0
+  0424 output_2_cycle           1 (0x3f800000)
+  0426 output_2_deadband        5 (0x40a00000)
+  0428 output_2_range           0
+  042a output_2_retran_read_1   0 (0x00000000)
+  042c output_2_retran_out_1    0 (0x00000000)
+  042e output_2_retran_read_2   100 (0x42c80000)
+  0430 output_2_retran_out_2    1 (0x3f800000)
+  0440 output_3_hardware        4112
+  0441 output_3_mode            0
+  0500 alarm_1_state            0
+  0501 alarm_1_type             0
+  0502 alarm_1_mode             0
+  0503 alarm_1_color            2
+  0504 alarm_1_high_high        0
+  0505 alarm_1_latch            0
+  0506 alarm_1_contact          0
+  0507 alarm_1_at_power_on      0
+  0508 alarm_1_low              0 (0x00000000)
+  050a alarm_1_high             0 (0x00000000)
+  050c alarm_1_dev_low          0 (0x00000000)
+  050e alarm_1_dev_high         0 (0x00000000)
+  0510 alarm_1_hh_offset        0 (0x00000000)
+  0512 alarm_1_on_delay         1 (0x3f800000)
+  0514 alarm_1_off_delay        0 (0x00000000)
+  0520 alarm_2_state            0
+  0521 alarm_2_type             0
+  0522 alarm_2_mode             0
+  0523 alarm_2_color            3
+  0524 alarm_2_high_high        0
+  0525 alarm_2_latch            0
+  0526 alarm_2_contact          0
+  0527 alarm_2_at_power_on      0
+  0528 alarm_2_low              0 (0x00000000)
+  052a alarm_2_high             0 (0x00000000)
+  052c alarm_2_dev_low          0 (0x00000000)
+  052e alarm_2_dev_high         0 (0x00000000)
+  0530 alarm_2_hh_offset        0 (0x00000000)
+  0532 alarm_2_on_delay         1 (0x3f800000)
+  0534 alarm_2_off_delay        0 (0x00000000)
+  05c0 excitation               0
+  05e1 annunciator_1            1
+  05e5 annunciator_2            2
+  0640 serial_protocol          1
+  064d serial_address           1
+  064e serial_modbus_mode       0
+  0650 serial_232_485           1
+  0651 serial_baud              5
+  0652 serial_parity            2
+  0653 serial_data_bits         1
+  0654 serial_stop_bits         0

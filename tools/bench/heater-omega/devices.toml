@@ -1,0 +1,58 @@
+# A heater on the bench as two devices (Goal 17, D177), on an Omega CN16DPT
+# (Goal 24), for use with tools/bench/heater-omega/bus.toml: the contactor that gives it power, and the
+# temperature controller. What must be off is switched by the contactor;
+# the controller is an instrument on a serial line, which is told to stop
+# late or not at all.
+#
+# Its behavior, behaviors/heater.json, heats, soaks, and cools down.
+#
+# The interlocks and faults here are equipment protection, not a safety
+# function. Protection against over-temperature is hardware: a thermal
+# cut-out on the heater, outside VacuumCore.
+
+[[system]]
+name = "heater"
+title = "Heater"
+
+[[device]]
+name = "k_heater"
+system = "heater"
+type = "contactor"
+output = "do.ch6"
+# No auxiliary contact on the bench: it counts as switched after this time,
+# and one that is welded or does not close is not seen.
+switch_ms = 100
+
+# Heat only with a valid temperature below a limit, above the highest set
+# point. A controller that does not answer has no valid temperature, so a cut
+# line opens the contactor.
+[[device.interlock]]
+commands = ["contactor.on"]
+require = [{ device = "tc_heater", temperature_below = 70.0 }]
+reason = "heater temperature known and below 70 °C"
+on_lost = "contactor.off"
+override = false # nobody can bypass it, at any level (D183)
+
+[[device]]
+name = "tc_heater"
+system = "heater"
+type = "temperature_controller"
+setpoint = "cnpt.sp"
+temperature = "cnpt.pv"
+run_output = "cnpt.run"
+# Set to above 80 °C on its panel.
+alarm_input = "cnpt.status.alarm_1"
+power = "cnpt.mv"
+min = 20.0
+max = 60.0 # also the highest set point on the Omega itself
+tolerance = 2.0
+settle_ms = 10000
+settle_timeout_ms = 1800000
+deviation_ms = 30000
+
+# No set point without power: it would only time out.
+[[device.interlock]]
+commands = ["temp.set"]
+require = [{ device = "k_heater", state = "on" }]
+reason = "the heater's contactor must be on"
+on_lost = "temp.off"

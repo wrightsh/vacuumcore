@@ -2,7 +2,7 @@
 
 Status: draft, 2027-01-01. No number until current (D130). Written
 against `54914ed`, after Goal 23 and D227. The user chose the ownership
-model and the direction for recovery (D229–231). [Settled](#settled)
+model and the direction for recovery (D232–234). [Settled](#settled)
 records those choices. [To settle](#to-settle) lists what still needs
 an answer. No implementation or acceptance results yet.
 
@@ -110,7 +110,7 @@ Proposed first version:
 
 1. Start in Manual as today. Entering Offline or Online never commands
    a device. A pending one-time exception cannot follow a change of
-   ownership (D245). Do not transfer ownership of an active, Held,
+   ownership (D248). Do not transfer ownership of an active, Held,
    aborting or recovering run.
 2. Accept withdrawal only when the tool has released the system and
    there is no outstanding commitment. Otherwise refuse with the
@@ -152,7 +152,7 @@ active run and process state independently. A ready chamber can be
 Offline. A held chamber can remain Online while unavailable for new
 work. Being ready for pump-down does not imply readiness for processing.
 
-Respect [active trip reconciliation](cyclic-control-integrity.md#when-active-protection-takes-effect-d247)
+Respect [active trip reconciliation](cyclic-control-integrity.md#when-active-protection-takes-effect-d250)
 at startup and after interruptions. While a required active action
 remains unresolved, keep the affected equipment out of ordinary use.
 Enable Control alone does not establish readiness.
@@ -326,10 +326,10 @@ implements the earlier decisions.
 
 | # | Choice | Decision |
 |---|---|---|
-| 1 | Manual gives a person device control. Offline gives a person local system behaviors. Online admits only tool-initiated system behaviors. | D229 |
-| 2 | Acknowledge, Reset, Retry and Abort are distinct. Acknowledge alone never retries. Support restricted idle reset without a switch to Manual. | D230 |
-| 3 | Retry can perform recovery and verify it before repeating permitted work. Preserve the operator's ability to abort. | D230 |
-| 4 | Determine readiness for the system as a whole. A system may be ready without running an initialization behavior. | D231 |
+| 1 | Manual gives a person device control. Offline gives a person local system behaviors. Online admits only tool-initiated system behaviors. | D232 |
+| 2 | Acknowledge, Reset, Retry and Abort are distinct. Acknowledge alone never retries. Support restricted idle reset without a switch to Manual. | D233 |
+| 3 | Retry can perform recovery and verify it before repeating permitted work. Preserve the operator's ability to abort. | D233 |
+| 4 | Determine readiness for the system as a whole. A system may be ready without running an initialization behavior. | D234 |
 
 ## To settle
 
