@@ -1,0 +1,228 @@
+id,line,title,disposition,superseded_by,review,evidence
+D1,8,Workspace layout follows SolidCraft's shape.,Retained,,R01,R02 decision text at cited line
+D2,13,Goal 1 runs as one process with two sides.,Retained,,R03,R02 decision text at cited line
+D3,19,Link to `libethercat` through our own thin FFI crate.,Retained,,R05,R02 decision text at cited line
+D4,28,A simulated I/O backend exists from the first goal.,Retained,,R05,R02 decision text at cited line
+D5,34,Generic Ethernet driver first.,Challenged,,R05,"R02 I210 with generic driver, F007"
+D6,39,Licence intent: MIT OR Apache-2.0.,Superseded,D12,R01,R02 decision text at cited line
+D7,44,Cycle time 1 ms for Goal 1.,Superseded,D8,R04,R02 decision text at cited line
+D8,48,Cycle rate 100 Hz (10 ms). Supersedes D7.,Retained,,R04,R02 decision text at cited line
+D9,53,Bench coupler is an EK1100.,Retained,,R05,R02 decision text at cited line
+D10,55,"Target NIC is a Realtek RTL8168/8411 (kernel driver `r8169`), used through the IgH generic driver.",Challenged,,R05,"R02 Dated Realtek selection differs from later I210, T2916"
+D11,61,Stay on Debian 12 for now.,Superseded,D26,R05,R02 decision text at cited line
+D12,66,Licence is MIT. Supersedes D6.,Retained,,R01,R02 decision text at cited line
+D13,71,Wait-free channels from `rtrb` and `triple_buffer`.,Challenged,,R04,R04 F016 fixed storage permits refill within cycle
+D14,79,The per-cycle I/O logic lives in `vc-rt`.,Retained,,R04,R02 decision text at cited line
+D15,86,Bench panel details.,Challenged,,R17,R02 decision text at cited line / R17 authority and fixture matrix F040
+D16,93,D3 confirmed by the step 1.2 spike.,Retained,,R05,R02 decision text at cited line
+D17,103,IgH is pinned to tag 1.6.13 and built from source.,Retained,,R01,R02 decision text at cited line
+D18,110,IgH backend shape (Goal 1 step 1.6).,Retained,D19 and D25 (matching and discovery),R05,"R02 partial revision, read successor"
+D19,132,From Goal 2 the bus must match the configuration file. Supersedes the unknown-slave part of D18.,Retained,,R05,R02 decision text at cited line
+D20,142,"Catalogue and bus configuration live in `vc-config`, as TOML (Goal 2 step 2.2).",Retained,,R05,R02 decision text at cited line
+D21,161,"Process image, snapshot shape, and where scaling runs (Goal 2 step 2.3).",Retained,,R05,R02 decision text at cited line
+D22,185,Generated panel (Goal 2 step 2.4). Extends D15.,Retained,D25 (adapter),R05,"R02 partial revision, read successor"
+D23,201,Real-time setup (Goal 1 step 1.7).,Retained,,R04,R02 decision text at cited line
+D24,229,Fault and shutdown behaviour (Goal 1 step 1.8).,Challenged,,R08,"R02 F007, physical interval unresolved"
+D25,247,"IgH backend from the bus file (Goal 2 step 2.5). Supersedes the static layouts and discovery in D18, and the interim adapter in D22.",Retained,,R05,R02 decision text at cited line
+D26,271,The bench target runs Debian 13. Supersedes D11.,Retained,,R05,R02 decision text at cited line
+D27,286,"Tool → System → Device; systems run behavior trees, devices run state machines.",Retained,,R03,R02 decision text at cited line
+D28,297,"Goal order from Goal 3, and the operator application is in this repository, in Rust and egui.",Retained,D51 (order),R27,"R02 partial revision, read successor / R27 historical order, proposed prerequisites separate"
+D29,310,Devices and trees measure time in EtherCAT bus time.,Retained,,R04,R02 decision text at cited line
+D30,319,The operator application is themed through semantic design tokens.,Retained,,R16,R02 decision text at cited line
+D31,335,`vc-device` shape (Goal 3 steps 3.2 and 3.3).,Retained,,R06,R02 decision text at cited line
+D32,353,Device file resolution (Goal 3 step 3.4).,Retained,,R06,R02 decision text at cited line
+D33,368,Devices in the cyclic task (Goal 3 step 3.5).,Retained,,R06,R02 decision text at cited line
+D34,398,Goal 4 plan settled (step 4.1).,Retained,,R15,R02 decision text at cited line
+D35,411,`vc-theme` (Goal 4 step 4.2).,Retained,,R15,R02 decision text at cited line
+D36,432,Shared crates for the two applications (Goal 4 step 4.3).,Retained,,R15,R02 decision text at cited line
+D37,455,User themes (Goal 4 step 4.4).,Retained,,R15,R02 decision text at cited line / R16 editing and contrast
+D38,474,"Systems, layout, and the demo tool (Goal 4 step 4.5).",Retained,,R15,R02 decision text at cited line
+D39,492,"Manual tab, tray, and Alarms (Goal 4 step 4.6).",Retained,,R15,R02 decision text at cited line / R15 shift handover
+D40,511,Pressure gauge (Goal 4 step 4.7).,Challenged,D42 (unit default),R06,"R02 Goal 16 lines 529-541, zero volts"
+D41,532,Device readings on the canvas (Goal 4 step 4.7).,Retained,,R06,R02 decision text at cited line
+D42,542,Torr is the default pressure unit (Goal 4 step 4.7).,Retained,,R06,R02 decision text at cited line
+D43,564,Mass flow controller (Goal 4 step 4.8).,Retained,,R06,R02 decision text at cited line
+D44,595,Alarm times are times of day (Goal 4 step 4.8).,Retained,,R06,R02 decision text at cited line
+D45,605,"Tray timing as text, and an MFC's canvas reading (Goal 4 step 4.8).",Retained,,R06,R02 decision text at cited line
+D46,615,Turbo pump (Goal 4 step 4.9).,Retained,,R06,R02 decision text at cited line
+D47,652,RF generator (Goal 4 step 4.10).,Retained,,R06,R02 decision text at cited line
+D48,685,RF generator: 0 W and the regulation mode (Goal 4 step 4.10).,Retained,D175 (RF reset),R06,"R02 partial revision, read successor"
+D49,705,Goal 4 on the target (step 4.11).,Retained,,R25,R02 decision text at cited line
+D50,722,Step 4.11 accepted with timing work left.,Retained,,R25,R02 decision text at cited line
+D51,732,Access levels and the command log become Goal 5; later goals move up one.,Retained,,R27,"R02 decision text at cited line / R27 historical order, proposed prerequisites separate"
+D52,743,One command registry in `vc-api` (Goal 5).,Retained,,R09,R02 decision text at cited line
+D53,752,"The access check happens in a gateway, before the queue; the cyclic task reports outcomes (Goal 5).",Retained,,R09,R02 decision text at cited line
+D54,765,People log in with Linux accounts through PAM; their level comes from Linux groups (Goal 5).,Superseded,D60,R09,R02 decision text at cited line
+D55,780,Levels per command and per tab; All off always (Goal 5).,Challenged,D61 (tab and level policy),R09,R03 F014 access does not ensure admission
+D56,791,`access.toml` raises freely and lowers only with a reason (Goal 5).,Retained,,R09,"R02 decision text at cited line / R24 authority and revocation, F053 F054"
+D57,805,Every command is logged; a Datalog tab shows them (Goal 5).,Challenged,,R09,"R02 decision text at cited line / R09 F026, R10 F030 missing command results"
+D58,818,Agents are read-only unless a person at the station confirms (for Goal 8).,Unresolved,,R24,"R02 Future agent transport only / R24 authority and revocation, F053 F054"
+D59,828,"Logins are checked by `vc-authd`, a socket-activated root helper (Goal 5).",Superseded,D60,R09,R02 decision text at cited line
+D60,842,"Login is VacuumCore's own: six levels, one account per level, passwords in our own file (Goal 5).",Challenged,,R24,"R02 Shared role attribution to assess / R09 F028 shared account / R17 authority and fixture matrix / R24 authority and revocation, F053 F054"
+D61,857,Every tab is always visible; only actions are locked (Goal 5).,Challenged,,R09,R02 decision text at cited line / R15 shift handover F038 F039
+D62,872,Settings is a window with categories (Goal 5).,Retained,,R09,R02 decision text at cited line
+D63,878,Idle logout is set per level (Goal 5).,Retained,,R09,"R02 decision text at cited line / R24 authority and revocation, F053 F054"
+D64,887,Software interlocks become Goal 6; later goals move down one.,Retained,D71 (order),R27,"R02 partial revision, read successor / R27 historical order, proposed prerequisites separate"
+D65,898,"Interlocks are permissives in the device file, decided in the cyclic task (Goal 6).",Challenged,D92 (active trips added),R07,R07 F024 ordered actuator resolution uses previous gauge state
+D66,913,"Which commands can be interlocked, and which states a condition can name (Goal 6).",Retained,D175 (RF setpoint),R07,"R02 partial revision, read successor"
+D67,928,"Override is a latch in the cyclic task, at Service by default (Goal 6).",Challenged,,R07,R03 F013 latch outlives session / R09 F026 pending override eviction / R15 shift handover
+D68,941,All off and fault reactions are never interlocked (Goal 6).,Retained,,R07,R02 decision text at cited line
+D69,948,Step 6.8's timing accepted on a 15-minute run.,Retained,,R25,R02 decision text at cited line
+D70,965,"A lost bus faults every device, including one with no inputs.",Challenged,,R08,"R02 Goal 16 lines 542-556, idle device exceptions / R06 idle exceptions and R08 loss matrix"
+D71,976,"Goal order from Goal 7: behavior trees, the recipe editor, the run screen.",Retained,,R27,"R02 decision text at cited line / R27 historical order, proposed prerequisites separate"
+D72,992,"Behavior trees at two levels, system states, and a manual or behavior mode per system (Goal 7).",Retained,,R10,R02 decision text at cited line
+D73,1016,The nodes of a behavior tree (Goal 7).,Retained,D118 (retry),R10,"R02 partial revision, read successor"
+D74,1030,System states are claims made by behaviors (Goal 7).,Challenged,D120 (failure state),R10,"R02 Goal 23 cause C, state validity / R10 F029 late invalidation"
+D75,1045,Manual and Behavior (Goal 7).,Retained,,R10,R02 decision text at cited line
+D76,1054,"Stop, failure, and device faults (Goal 7).",Superseded,D116 and D117,R10,R02 decision text at cited line
+D77,1065,Levels for behaviors (Goal 7).,Retained,D123 (levels),R10,"R02 partial revision, read successor"
+D78,1074,Behavior files and the canvas (Goal 7).,Retained,,R10,R02 decision text at cited line
+D79,1083,"Our own engine, ticked every cycle (Goal 7).",Challenged,,R10,R02 decision text at cited line / R10 F030 and R12 F033 order-dependent command identity
+D80,1096,The simulator's vessel; a physical chamber model is an optional step of Goal 7.,Retained,D89 (model built),R18,"R02 partial revision, read successor"
+D81,1106,Goals 10 and 11 confirmed.,Retained,D91 (order),R27,"R02 partial revision, read successor / R27 historical order, proposed prerequisites separate"
+D82,1110,Goal 7's timing criterion compares two runs made on one day.,Challenged,D165 and D216 (comparison),R25,"R02 Original comparison, see R02 timing"
+D83,1122,The demo chamber starts at atmosphere.,Retained,,R10,R02 decision text at cited line
+D84,1134,How the Behaviors tab shows a tree.,Retained,,R10,R02 decision text at cited line
+D85,1157,How a behavior is edited on screen.,Retained,,R10,R02 decision text at cited line
+D86,1188,The bench's behaviors and its system rows.,Retained,,R10,R02 decision text at cited line
+D87,1221,How a new device kind reaches behaviors.,Retained,,R10,R02 decision text at cited line
+D88,1238,"Goal 7's target results, timing accepted 11 µs over.",Retained,,R25,R02 decision text at cited line
+D89,1253,"A physical chamber in the simulator, with a foreline.",Retained,,R18,R02 decision text at cited line
+D90,1274,Device names on the Manual canvas can be hidden.,Retained,,R15,R02 decision text at cited line
+D91,1282,Interlock trips become Goal 8; later goals move down one.,Retained,,R27,"R02 decision text at cited line / R27 historical order, proposed prerequisites separate"
+D92,1296,"`on_lost`: a trip is a command of the interlock's own device, sent while its conditions do not hold (Goal 8).",Retained,,R07,R02 decision text at cited line
+D93,1312,"The override suspends a trip, and a trip goes through the device's other interlocks (Goal 8).",Challenged,,R07,R03 F013 continued trip suspension / R07 F024 independent close interlock holds reversal
+D94,1325,A trip fails the system's running behavior and is reported like one (Goal 8).,Retained,D117 (failure response),R07,"R02 partial revision, read successor"
+D95,1338,A trip never switches an output on (Goal 8).,Retained,,R07,R02 decision text at cited line
+D96,1351,"A recipe names parameters, never devices; a device's limits reach it through the behavior (Goal 9).",Retained,,R12,R02 decision text at cited line / R12 value and version lineage
+D97,1369,A system behavior declares the shape of its recipe; the recipe is chosen at the start (Goal 9).,Retained,,R12,R02 decision text at cited line
+D98,1386,"Parameter types, how a tree reads them, and the `steps` node (Goal 9).",Retained,,R12,R02 decision text at cited line
+D99,1401,"One JSON file per recipe, checked whenever it is used; a changed shape blocks it until it is saved again (Goal 9).",Retained,,R12,R02 decision text at cited line / R12 value and version lineage
+D100,1417,"""Ask at run"" is in the file and the editor now; the prompt comes with the Run tab (Goal 9).",Retained,,R12,R02 decision text at cited line
+D101,1424,"Levels for recipes, and what the log keeps (Goal 9).",Retained,,R12,R02 decision text at cited line
+D102,1435,The demo tool becomes one system; Goal 9 adds no device kinds.,Retained,D104 (load lock),R12,"R02 partial revision, read successor"
+D103,1447,"The RF regulation is a run parameter in the demo, and asking for the mode a generator is already in is accepted (Goal 9).",Retained,,R12,R02 decision text at cited line
+D104,1460,"The demo tool gets a load lock, a second system with its own pump (Goal 9).",Retained,,R12,R02 decision text at cited line
+D105,1473,How the Recipe tab looks and is edited (Goal 9).,Retained,,R12,R02 decision text at cited line
+D106,1493,"How a run on a recipe is shown, and the demo's recipes (Goal 9).",Retained,,R12,R02 decision text at cited line
+D107,1515,"The Run tab is a canvas of objects, kept in `run.json` (Goal 10).",Retained,,R15,R02 decision text at cited line
+D108,1535,The run screen's five object types (Goal 10).,Retained,,R15,R02 decision text at cited line
+D109,1548,Operator starts only what is on the run screen (Goal 10).,Retained,D123 (levels),R15,"R02 partial revision, read successor"
+D110,1562,"On the Run tab a running behavior's button is Stop, for now (Goal 10).",Superseded,D116 and D129,R15,R02 decision text at cited line / R15 shift handover
+D111,1569,Asked values are given on the object or in a window (Goal 10).,Retained,,R15,R02 decision text at cited line
+D112,1598,"The variable table shows device readings, not signals (Goal 10).",Retained,,R15,R02 decision text at cited line
+D113,1608,How the run screen is edited (Goal 10).,Retained,,R15,R02 decision text at cited line / R16 editing and contrast
+D114,1627,The command log does not wait for the window.,Challenged,D227 (durable logging),R09,R02 D227 changes the persistence guarantee / R09 F027 sync acknowledgement
+D115,1663,"Abort, hold, and retry become Goal 11; later goals move down one.",Retained,D130 (order),R27,"R02 partial revision, read successor / R27 historical order, proposed prerequisites separate"
+D116,1679,Abort runs `on_abort`; the old Stop is Halt (Goal 11).,Retained,,R11,R02 decision text at cited line
+D117,1715,"A failure, a device fault, and a trip abort, or hold (Goal 11).",Retained,,R11,R02 decision text at cited line
+D118,1735,"The `hold` node, a retry limit, and the `all` node (Goal 11).",Challenged,,R11,R02 decision text at cited line / R11 F031 skipped recovery with active output
+D119,1778,A `wait` can count only while conditions hold (Goal 11).,Retained,,R11,R02 decision text at cited line
+D120,1798,"After an abort the system stays in Behavior, and a state set by `on_abort` stands (Goal 11).",Retained,,R11,R02 decision text at cited line
+D121,1808,Abort run and abort process (Goal 11).,Retained,,R11,R02 decision text at cited line
+D122,1833,"`""interruptible"": false` (Goal 11).",Retained,,R11,R02 decision text at cited line / R11 interruption table
+D123,1852,"Commands and levels for abort, retry, and halt (Goal 11).",Retained,D129 (target behaviour),R11,"R02 partial revision, read successor"
+D124,1874,"A basic throttle valve, on the MKS 153E's analog interface (Goal 11).",Challenged,,R06,R02 T2751 physical response owed
+D125,1918,The Manual canvas scales as a whole.,Retained,,R11,R02 decision text at cited line
+D126,1934,"Abort, hold, and retry on the screens (Goal 11, step 11.10).",Retained,,R11,R02 decision text at cited line
+D127,1980,"The demo tool's abort, hold, and retry (Goal 11, step 11.11).",Retained,,R11,R02 decision text at cited line
+D128,2003,"A tool's button answers the hold of the process it started (Goal 11, step 11.13).",Retained,,R11,R02 decision text at cited line
+D129,2020,"An Abort, a Retry, or a Halt names the behavior it acts on (Goal 11, step 11.13).",Retained,,R11,R02 decision text at cited line
+D130,2032,Process data is Goal 12; future goals have no number until one is current.,Retained,,R27,"R02 decision text at cited line / R27 historical order, proposed prerequisites separate / R27 conditional service decision"
+D131,2050,"A file per run, in VacuumCore's own format, a folder per system (Goal 12).",Challenged,,R14,R02 decision text at cited line / R14 acquisition and recovery F041
+D132,2068,Run files are not compressed (Goal 12).,Retained,,R14,R02 decision text at cited line
+D133,2083,"The log shape is a key of the behavior, and its entries are variables (Goal 12).",Retained,,R14,R02 decision text at cited line
+D134,2104,When a row is written: two periods and the edges (Goal 12).,Retained,,R14,R02 decision text at cited line / R14 acquisition and recovery / R25 measured envelope and evidence limits
+D135,2121,"Rows leave the cyclic task on a ring of their own, and a full disk never stops a run (Goal 12).",Challenged,,R14,R02 decision text at cited line / R14 acquisition and recovery F037 / R25 measured envelope and evidence limits
+D136,2152,"The run file: a line of JSON, fixed-width rows, a footer (Goal 12).",Challenged,,R14,R02 decision text at cited line / R14 acquisition and recovery F036 / R25 measured envelope and evidence limits
+D137,2170,Runs are found through an index per month that the files can rebuild (Goal 12).,Challenged,,R14,R02 decision text at cited line / R14 acquisition and recovery F036
+D138,2196,"The chart: a pane per unit, up to 12 runs, lined up by step (Goal 12).",Retained,,R14,R02 decision text at cited line / R25 measured envelope and evidence limits
+D139,2257,The chart is drawn with `egui_plot` (Goal 12).,Retained,,R14,R02 decision text at cited line
+D140,2271,"CSV export, and the recipe values that differ (Goal 12).",Retained,,R14,R02 decision text at cited line
+D141,2284,System settings and check results are Goal 13; settings are declared with a system's behaviors and valued apart (Goal 13).,Retained,,R12,R02 decision text at cited line
+D142,2312,A setting never changes under a run (Goal 13).,Challenged,,R12,R02 decision text at cited line / R12 F032 protected active values but inaccurate activation and record
+D143,2324,A window is a named `wait` (Goal 13).,Retained,,R14,R02 decision text at cited line
+D144,2340,"Results are a record, calculated by the recorder when a run ends (Goal 13).",Retained,,R14,R02 decision text at cited line / R14 acquisition and recovery
+D145,2355,"What the checks measure, and what fails one (Goal 13).",Retained,,R14,R02 decision text at cited line
+D146,2376,A result keeps its limit and its verdict (Goal 13).,Retained,,R14,R02 decision text at cited line
+D147,2384,When a result has no value (Goal 13).,Retained,,R14,R02 decision text at cited line / R14 acquisition and recovery
+D148,2404,Results in the run list and under the chart (Goal 13).,Retained,,R14,R02 decision text at cited line
+D149,2413,A Results subtab draws a result against the date (Goal 13).,Retained,,R14,R02 decision text at cited line
+D150,2424,The demo tool's checks (Goal 13).,Retained,,R14,R02 decision text at cited line
+D151,2450,"Editors are Goal 14, tool folders and files are Goal 15, and the device and I/O editor comes after (Goals 14 and 15).",Retained,,R27,"R02 decision text at cited line / R27 historical order, proposed prerequisites separate"
+D152,2469,One ribbon for every editor (Goal 14).,Retained,,R16,R02 decision text at cited line
+D153,2482,The Behaviors tab's ribbon and insert points (Goal 14).,Retained,,R16,R02 decision text at cited line
+D154,2507,A layout editor on the Manual tab (Goal 14).,Retained,,R16,R02 decision text at cited line
+D155,2531,"The layout file is JSON, with notes (Goal 14).",Challenged,,R16,R02 F005 valid header variation / R16 editing and contrast F039 / R26 staged release and historical guarantees
+D156,2554,The light theme's neutral colours are a warm grey (Goal 14).,Retained,,R16,R02 decision text at cited line
+D157,2569,A tool is a folder (Goal 15).,Retained,,R13,R02 decision text at cited line / R13 resolution and split save / R26 staged release and historical guarantees
+D158,2603,What ships is apart from what a station writes (Goal 15).,Challenged,,R13,R02 decision text at cited line / R13 resolution and split save F034 / R26 staged release and historical guarantees
+D159,2634,Every location is resolved once and shown (Goal 15).,Retained,,R13,R02 decision text at cited line / R13 resolution and split save / R26 staged release and historical guarantees
+D160,2653,The Run tab's buttons are in the accent colour (Goal 14).,Retained,,R16,R02 decision text at cited line
+D161,2665,A Behaviors ribbon too wide for its window (Goal 14).,Retained,,R16,R02 decision text at cited line
+D162,2678,How the layout editor finds and checks what it moves (Goal 14).,Retained,,R16,R02 decision text at cited line
+D163,2695,Shift draws a segment at an angle (Goal 14).,Retained,,R16,R02 decision text at cited line
+D164,2705,"The recipe folder is the station's, changed on its Files row (Goal 15).",Retained,,R13,R02 decision text at cited line / R13 resolution and split save
+D165,2732,The timing criterion allows the spread between two runs (Goal 15).,Challenged,D216 (third rule),R25,"R02 R02 timing, partial revision"
+D166,2765,Every device kind has a built document (Goal 16).,Retained,,R26,R02 decision text at cited line / R26 staged release and historical guarantees
+D167,2783,A kind's lists are data the code itself reads (Goal 16).,Retained,,R26,R02 decision text at cited line / R26 staged release and historical guarantees
+D168,2795,Behaviour is recorded from scenarios (Goal 16).,Retained,,R26,R02 decision text at cited line / R26 staged release and historical guarantees
+D169,2809,"Intent and assumptions are authored, checked, and approved (Goal 16).",Retained,,R26,R02 decision text at cited line / R26 staged release and historical guarantees
+D170,2823,A sheet per tool folder (Goal 16).,Retained,,R26,R02 decision text at cited line / R26 staged release and historical guarantees
+D171,2832,"CI keeps the documents true, and a skill writes the authored part (Goal 16).",Retained,,R01,R02 decision text at cited line / R26 staged release and historical guarantees
+D172,2842,"A fault never switches an output on, and a lost bus switches off one that was held.",Challenged,,R06,R02 Software change cannot close F007
+D173,2862,A trip switches off an output that a fault held on.,Retained,,R06,R02 decision text at cited line
+D174,2880,"A turbo pump begins with a rundown, and a command in the cycle of a fault switches nothing on.",Retained,,R06,R02 decision text at cited line
+D175,2899,"RF generator: regulation goes back to forward on All off and a lost bus, the time of reflected power is not put off, and why set power has no interlock.",Retained,,R06,R02 decision text at cited line
+D176,2922,"A serial line is a port on an EL6021, with Modbus in the cyclic task (Goal 17).",Retained,,R05,R02 decision text at cited line
+D177,2939,"A register is not an output, and a heater is two devices (Goal 17).",Retained,,R05,R02 decision text at cited line
+D178,2950,"A chiller is a kind of its own, in a later goal, and keeps running (Goal 17).",Unresolved,,R05,R02 Future chiller scope
+D179,2957,"A port's stored settings are checked at start, not written (Goal 17).",Retained,,R05,R02 decision text at cited line
+D180,2969,A temperature controller kind and a temperature condition (Goal 17).,Retained,,R05,R02 decision text at cited line
+D181,2978,How the temperature controller behaves (Goal 17).,Retained,,R05,R02 decision text at cited line
+D182,2997,A contactor is a kind of its own (Goal 17).,Retained,,R05,R02 decision text at cited line
+D183,3014,The heater's temperature limit cannot be overridden (Goal 17).,Retained,,R05,R02 decision text at cited line
+D184,3023,"What `at_start = ""adopt""` does (Goal 17).",Retained,,R05,R02 decision text at cited line
+D185,3036,The first read of an instrument goes first (Goal 17).,Retained,,R05,R02 decision text at cited line
+D186,3050,"Goal 18 is the simulated plant, in a crate of its own.",Retained,,R18,R02 decision text at cited line / R18 model and pacing boundaries
+D187,3057,The simulator has three layers (Goal 18).,Retained,,R18,R02 decision text at cited line / R18 model and pacing boundaries
+D188,3064,A simulator fault is data (Goal 18).,Retained,,R18,R02 decision text at cited line / R18 model and pacing boundaries
+D189,3072,A lost bus and lost air in the simulator (Goal 18).,Challenged,,R18,R02 Compare model with T2916 / R18 model and pacing boundaries
+D190,3079,An MFC's real flow and its reading are apart (Goal 18).,Retained,,R18,R02 decision text at cited line / R18 model and pacing boundaries
+D191,3089,The way into and out of a running simulator (Goal 18).,Retained,,R18,R02 decision text at cited line / R18 model and pacing boundaries
+D192,3098,"Goal 19 is the RF auto match, on analog and digital lines.",Retained,,R06,R02 decision text at cited line
+D193,3108,"A match is told to hold, not to tune (Goal 19).",Retained,,R06,R02 decision text at cited line
+D194,3116,A match's magnitude and phase errors are readings only (Goal 19).,Retained,,R06,R02 decision text at cited line
+D195,3122,What the match kind does (Goal 19).,Retained,,R06,R02 decision text at cited line
+D196,3133,A match's icon is green in auto and has a colour of its own while it holds (Goal 19).,Retained,,R06,R02 decision text at cited line
+D197,3140,"Goal 20 is a simulated plasma, lit or dark.",Retained,,R18,R02 decision text at cited line
+D198,3151,The demo strikes before it processes (Goal 20).,Retained,,R18,R02 decision text at cited line
+D199,3157,A dark plasma is two faults (Goal 20).,Retained,,R18,R02 decision text at cited line
+D200,3161,A step of the demo's process has a strike pressure (Goal 20).,Retained,,R18,R02 decision text at cited line
+D201,3173,"Goal 21 is a cryo pump, a Geneva indexer, and a dome drive (Goal 21).",Retained,,R21,R02 decision text at cited line
+D202,3183,What a cryo pump is (Goal 21).,Retained,,R21,R02 decision text at cited line
+D203,3197,A temperature in kelvin in a condition (Goal 21).,Retained,,R21,R02 decision text at cited line
+D204,3202,A sensor's curve is a file (Goal 21).,Retained,,R21,R02 decision text at cited line
+D205,3209,The Geneva indexer (Goal 21).,Retained,,R21,R02 decision text at cited line
+D206,3220,The dome drive (Goal 21).,Retained,,R21,R02 decision text at cited line
+D207,3226,The simulated cryo pump and its faults (Goal 21).,Retained,,R21,R02 decision text at cited line
+D208,3234,"What a cryo pump does not believe, and what it leaves to the builder (Goal 21).",Retained,,R21,R02 decision text at cited line / R21 evaporator assumptions
+D209,3249,How the Geneva indexer behaves (Goal 21).,Retained,,R21,R02 decision text at cited line / R21 evaporator assumptions
+D210,3268,How the rotation drive behaves (Goal 21).,Challenged,,R21,R02 decision text at cited line / R21 F050 false park
+D211,3288,An icon may have a size of its own (Goal 21).,Retained,,R21,R02 decision text at cited line
+D212,3299,The evaporator's interlocks and behaviors (Goal 21).,Challenged,,R21,R02 decision text at cited line / R21 F048–050 state and permissive gaps
+D213,3326,"The room inside a cryo pump, in the simulator (Goal 21).",Retained,,R21,R02 decision text at cited line / R21 evaporator assumptions
+D214,3341,A typed raw output is sent on Enter (Goal 21).,Retained,,R17,R02 decision text at cited line
+D215,3349,"A run also says how its delays spread, and how long its work takes (Goal 21).",Challenged,,R25,R04 F017 percentile clips overflow
+D216,3360,Two timing runs are compared by the 99.9 % level (Goal 21).,Challenged,,R25,"R02 R02 timing, F008 / R25 measured envelope and evidence limits"
+D217,3383,Goal 22 is the simulator window (Goal 22).,Retained,,R18,R02 decision text at cited line / R18 model and pacing boundaries
+D218,3394,How the plant is drawn (Goal 22).,Retained,,R18,R02 decision text at cited line / R18 model and pacing boundaries
+D219,3413,"Faults from the window, and their log (Goal 22).",Retained,,R18,R02 decision text at cited line / R18 model and pacing boundaries
+D220,3423,"Pause and step, on the simulator only (Goal 22).",Retained,,R18,R02 decision text at cited line / R18 model and pacing boundaries
+D221,3431,Goal 23 is the trials (Goal 23).,Retained,,R19,R02 decision text at cited line / R19 trial and replay scope
+D222,3440,"What we want, written down (Goal 23).",Retained,,R19,R02 decision text at cited line / R19 trial and replay scope
+D223,3453,How a run is judged (Goal 23).,Challenged,,R19,R02 decision text at cited line / R19 F042–044 observation and rest
+D224,3467,What is tried (Goal 23).,Challenged,,R19,R02 decision text at cited line / R19 F045 and R22 injection coverage
+D225,3479,"The trials' document, approval, and CI (Goal 23).",Challenged,,R01,R02 G23-11 and F006 / R22 F051 approval provenance / R26 staged release and historical guarantees
+D226,3493,"Which files, and replay (Goal 23).",Retained,,R19,R02 decision text at cited line / R19 trial and replay scope
+D227,3506,The command log is written while the window is not drawn.,Challenged,,R09,R03 F015 worker health and R02 F003 revision identity / R09 F027 sync failure and stalled seat / R26 staged release and historical guarantees

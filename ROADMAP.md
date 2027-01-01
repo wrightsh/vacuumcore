@@ -325,12 +325,20 @@ behavior trees; devices run state machines.
 
 Future goals have no number until one becomes current (D130).
 
-**Next, in this order** (chosen by the user 2026-12-24; each has a
-draft or a sketch, none has a number, and nothing in them is accepted
-but what its "To settle" table marks):
+**First production-hardening goal, in draft** (2027-01-01).
 
-Both follow Goal 23. The first was put before the other by the user on
-2026-12-29.
+- **[Cyclic control integrity](docs/goals/cyclic-control-integrity.md).**
+  Observe every device before acting on the observations (D228).
+  Bound work and reserve interventions. Limit manual overrides to one
+  attempt. Distinguish new losses from active trips already required
+  on recovery. The [design decisions](docs/goals/cyclic-control-integrity.md#settled)
+  are settled. Implementation and qualification remain. Keep the tool
+  files unchanged for the comparison. The [production review](docs/review/summary/remediation-roadmap.md)
+  proposes the remaining prerequisites for the RIE cleanup.
+
+**Relative order of the next two tool and behavior goals** (chosen by
+the user 2026-12-29). Cleanup still precedes state definitions.
+The sketches below are proposals.
 
 - **The demo tool's behaviors, cleaned up** (the user, 2026-12-29). The RIE
   has more behaviors than it needs. Wanted: pump, vent, process, flow check,
@@ -391,6 +399,18 @@ Both follow Goal 23. The first was put before the other by the user on
   that changes control.
 
 **Not yet placed:**
+
+- **[System availability, initialization and recovery](docs/goals/system-availability-initialization-and-recovery.md).**
+  Draft, 2027-01-01 (D229 to D231). Manual for device commands, Offline
+  for locally started system behaviors, Online for tool-started system
+  behaviors only. A chamber can run a local leak-up check and stay out
+  of production between checks. Determine whether a system is ready or
+  needs initialization. Keep Acknowledge, Reset, Retry and Abort
+  distinct. Propose this after cyclic control integrity and the work on
+  command identity and feedback, before the RIE recovery changes.
+  [To settle](docs/goals/system-availability-initialization-and-recovery.md#to-settle)
+  includes withdrawal during transfers, reset authority and the
+  conditions for repeating work.
 
 - **The trials on macOS, against Linux** (the user, 2026-12-29). Step 23.3 was to find
   out whether the two give the same documents, and no result is written down. They
