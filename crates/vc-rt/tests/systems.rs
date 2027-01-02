@@ -3387,3 +3387,43 @@ fn a_start_behind_all_off_in_one_cycle_is_refused() {
     assert_eq!(r.owner("chamber").run, RunStatus::Idle);
     assert_eq!(r.snap.rejected_commands, 2);
 }
+
+/// F033: a start that says which version of the behavior it is for runs that
+/// one or none, of a system and of the tool.
+#[test]
+fn a_start_runs_only_the_version_it_names() {
+    let mut r = tooled();
+    for (owner, name) in [("chamber", "claim"), ("tool", "check_vacuum")] {
+        let (id, slot) = (r.owner_id(owner), r.behavior_id(owner, name));
+        let start = |r: &mut Rig, version| {
+            let command = Command::Behavior {
+                owner: id,
+                behavior: slot,
+                action: BehaviorAction::Start,
+                recipe: None,
+            };
+            let request = Request {
+                behavior_version: version,
+                ..Request::new(77, command)
+            };
+            let mut outcomes = Vec::new();
+            let timing = CycleStats::default();
+            r.task.step([request], timing, &mut r.snap, &mut outcomes);
+            outcomes[0].result
+        };
+        let mut load = load_of(id, slot.0, sets(0), 7);
+        r.task.load(&mut load);
+        assert_eq!(load.result, Some(Ok(())));
+        let changed = Rejected(RejectReason::BehaviorChanged);
+        for version in [0, 6, 8] {
+            assert_eq!(start(&mut r, Some(version)), changed, "{owner}: {version}");
+        }
+        assert_eq!(r.owner(owner).run, RunStatus::Idle, "{owner}");
+        assert_eq!(start(&mut r, Some(7)), Applied, "{owner}");
+        assert_eq!(r.owner(owner).version, 7);
+        // Emptied.
+        let mut load = load_of(id, slot.0, None, 8);
+        r.task.load(&mut load);
+        assert_eq!(start(&mut r, Some(7)), changed, "{owner}");
+    }
+}

@@ -191,8 +191,8 @@ pub struct AskedRun {
 /// A start waiting for its recipe's table to reach the system's slot.
 #[derive(Clone, Copy, Debug)]
 struct PendingStart {
-    seq: u32,
-    command: Command,
+    /// Made when the start was checked, with the behavior's version then.
+    request: Request,
 }
 
 /// A change to the behavior library (D77). It never reaches the command
@@ -1670,6 +1670,7 @@ impl Gateway {
         let result = match decided {
             Err(denial) => Err(denial),
             Ok((system, table)) => {
+                let request = self.request(seq, command);
                 let version = self.library.as_ref().map_or(0, |l| l.version);
                 self.loads.push_back(Box::new(Load {
                     version,
@@ -1682,8 +1683,7 @@ impl Gateway {
                     settings: Vec::new(),
                     result: None,
                 }));
-                self.load_starts
-                    .push_back(Some(PendingStart { seq, command }));
+                self.load_starts.push_back(Some(PendingStart { request }));
                 self.note_sent(
                     seq,
                     &command,
@@ -1985,7 +1985,7 @@ impl Gateway {
                         Some(Err(reason)) => reason,
                         _ => RejectReason::BehaviorRunning,
                     };
-                    self.finish_start(start.seq, CommandResult::Rejected(reason));
+                    self.finish_start(start.request.seq, CommandResult::Rejected(reason));
                 }
                 (_, None) => {
                     if let Some(front) = self.loads.front_mut() {
@@ -2016,23 +2016,40 @@ impl Gateway {
         }
     }
 
+    /// `command` as request `seq`. A start has the version of its behavior as
+    /// saved now, which is what it has just been checked against: the task
+    /// refuses it if it finds another in the slot.
+    fn request(&self, seq: u32, command: Command) -> Request {
+        let behavior_version = match command {
+            Command::Behavior {
+                owner,
+                behavior,
+                action: BehaviorAction::Start,
+                ..
+            } => self
+                .description
+                .owner(owner)
+                .zip(self.library.as_ref())
+                .map(|((n, _), library)| library.slot_version(n, behavior)),
+            _ => None,
+        };
+        Request {
+            behavior_version,
+            ..Request::new(seq, command)
+        }
+    }
+
     /// Put a start whose recipe is in the slot on the queue. Only one whose
     /// record still waits: a start that has ended (at shutdown, say) is
     /// never sent after it, so the log never says a behavior did not start
     /// when it did.
     fn send_start(&mut self, start: PendingStart) {
-        let Some(n) = self
-            .records
-            .iter()
-            .rposition(|r| r.seq == start.seq && matches!(r.result, RecordResult::Sent { .. }))
-        else {
+        let Some(n) = self.records.iter().rposition(|r| {
+            r.seq == start.request.seq && matches!(r.result, RecordResult::Sent { .. })
+        }) else {
             return;
         };
-        if self
-            .client
-            .send(Request::new(start.seq, start.command))
-            .is_err()
-        {
+        if self.client.send(start.request).is_err() {
             self.records[n].result = RecordResult::Denied(Denial::QueueFull);
             self.waiting -= 1;
             self.write_record(n);
@@ -2051,7 +2068,7 @@ impl Gateway {
         let waiting: Vec<u32> = self
             .load_starts
             .iter_mut()
-            .filter_map(|s| s.take().map(|s| s.seq))
+            .filter_map(|s| s.take().map(|s| s.request.seq))
             .collect();
         for seq in waiting {
             let result = CommandResult::Rejected(RejectReason::OverriddenByAllOff);
@@ -2266,7 +2283,12 @@ impl Gateway {
             // A start still waiting for its recipe's table is not on the
             // queue yet, so the task cannot have answered it: its time
             // counts from when it is sent (Goal 9).
-            let loading: Vec<u32> = self.load_starts.iter().flatten().map(|s| s.seq).collect();
+            let loading: Vec<u32> = self
+                .load_starts
+                .iter()
+                .flatten()
+                .map(|s| s.request.seq)
+                .collect();
             for (n, record) in self.records.iter_mut().enumerate().rev() {
                 if let RecordResult::Sent { cycle } = record.result
                     && now > cycle.saturating_add(NO_OUTCOME_CYCLES)
@@ -2768,10 +2790,8 @@ impl Gateway {
             Ok(_) => {
                 // Before it is on the queue, so the drain has it first.
                 self.note_sent(seq, &command, session.user(), session.level(), None);
-                let sent = self
-                    .client
-                    .send(Request::new(seq, command))
-                    .map_err(|_| Denial::QueueFull);
+                let request = self.request(seq, command);
+                let sent = self.client.send(request).map_err(|_| Denial::QueueFull);
                 if command == Command::AllOff {
                     self.drop_waiting_starts();
                 }

@@ -121,6 +121,11 @@ impl Tool {
         self.status.is_active() && self.behavior == Some(behavior)
     }
 
+    /// See [`System::version`].
+    pub fn version(&self, behavior: BehaviorId) -> u32 {
+        self.behaviors.version(behavior)
+    }
+
     /// Start `behavior`. Refused while another is running, and for a
     /// behavior the tool does not have. Its first tick is the next
     /// [`tick`](Self::tick). The state is not changed (D74).

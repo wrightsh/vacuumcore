@@ -230,7 +230,9 @@ Where it lives:
 - **`vc-gateway`** keeps the library of saved behaviors. A save is
   checked, written to its file, compiled, and handed to the task whole as
   a load; the task applies it, or refuses all of it while one of the
-  behaviors it replaces is running. The gateway also turns behavior
+  behaviors it replaces is running. A start carries the version of its
+  behavior that the gateway checked, and the task refuses it if its slot holds
+  another by then (Goal 25). The gateway also turns behavior
   events into command-log entries with names.
 - Nothing in the behavior code names a device kind. A `command` node
   reaches a kind's commands by their registry ids and its settled states

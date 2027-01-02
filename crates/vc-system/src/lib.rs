@@ -325,6 +325,12 @@ impl System {
         self.status.is_active() && self.behavior == Some(behavior)
     }
 
+    /// The load that put in `behavior`'s slot what is there now; 0 since
+    /// startup.
+    pub fn version(&self, behavior: BehaviorId) -> u32 {
+        self.behaviors.version(behavior)
+    }
+
     /// Switch the mode (D75). To Manual is always accepted: it halts a
     /// running behavior and the state becomes `unknown`. To Behavior is
     /// refused while one of the system's devices has an interlock override

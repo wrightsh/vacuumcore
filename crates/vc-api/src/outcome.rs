@@ -11,11 +11,21 @@ pub struct Request {
     /// task does not check it for order or uniqueness.
     pub seq: u32,
     pub command: Command,
+    /// For a start, the version of the behavior it was checked against: the
+    /// [`Load::version`](crate::behavior::Load::version) that filled its slot,
+    /// 0 since startup. The task refuses the start when the slot holds another
+    /// by then (Goal 25). The gateway sets it on every start. `None` is not
+    /// checked: for a task with no gateway (tests, trials).
+    pub behavior_version: Option<u32>,
 }
 
 impl Request {
     pub fn new(seq: u32, command: Command) -> Self {
-        Self { seq, command }
+        Self {
+            seq,
+            command,
+            behavior_version: None,
+        }
     }
 }
 
@@ -23,7 +33,7 @@ impl Request {
 /// requests (tests, examples).
 impl From<Command> for Request {
     fn from(command: Command) -> Self {
-        Self { seq: 0, command }
+        Self::new(0, command)
     }
 }
 
@@ -94,6 +104,9 @@ pub enum RejectReason {
     /// The recipe a start names is not the table in the system's slot, or
     /// does not fit the behavior (Goal 9).
     RecipeNotLoaded,
+    /// The behavior a start names was saved again, deleted, or moved after the
+    /// gateway checked the start (Goal 25).
+    BehaviorChanged,
     /// An Abort of a behavior marked `"interruptible": false` while it
     /// runs (Goal 11, D122).
     NotInterruptible,
@@ -133,6 +146,7 @@ impl RejectReason {
             RejectReason::BehaviorRunning => "the behavior is running",
             RejectReason::NeedsRecipe => "needs a recipe",
             RejectReason::RecipeNotLoaded => "the recipe is not loaded",
+            RejectReason::BehaviorChanged => "the behavior has been changed",
             RejectReason::NotInterruptible => "cannot be interrupted",
             RejectReason::AlreadyAborting => "already aborting",
             RejectReason::NotHeld => "not held",

@@ -1522,7 +1522,7 @@ impl<B: IoBackend> CyclicTask<B> {
                 behavior,
                 recipe,
                 action: BehaviorAction::Start,
-            } => Some(self.start_behavior(owner, behavior, recipe, now)),
+            } => Some(self.start_behavior(owner, behavior, recipe, request.behavior_version, now)),
             Command::SetDigital { signal, mode } => Some(self.set_digital(signal, mode)),
             Command::SetAnalog { signal, value } => Some(self.set_analog(signal, value)),
             Command::Device { device, command } => self
@@ -1794,13 +1794,23 @@ impl<B: IoBackend> CyclicTask<B> {
             .set_mode(mode, overridden)
     }
 
+    /// `version`: what the gateway checked. A start names a slot, and a load
+    /// that came first may have put another behavior there (Goal 25).
     fn start_behavior(
         &mut self,
         owner: Owner,
         behavior: BehaviorId,
         recipe: Option<RecipeKey>,
+        version: Option<u32>,
         now: BusTime,
     ) -> Result<(), RejectReason> {
+        let there = match owner {
+            Owner::Tool => self.tool.as_ref().map(|t| t.version(behavior)),
+            Owner::System(system) => Some(self.system_mut(system)?.version(behavior)),
+        };
+        if version.is_some() && there.is_some() && version != there {
+            return Err(RejectReason::BehaviorChanged);
+        }
         match owner {
             Owner::Tool => self
                 .tool

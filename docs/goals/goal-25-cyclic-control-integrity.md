@@ -1,8 +1,9 @@
 # Goal 25 — Cyclic control integrity
 
 Status: current, planned 2027-01-01, cut down the same day (D251). Steps 25.1
-to 25.4 are done: the cycle has its new order, the trials of both tools have
-been run on it, and All off has its own place. Next is 25.5. The user approves both tools' documents in 25.7;
+to 25.5 are done: the cycle has its new order, the trials of both tools have
+been run on it, All off has its own place, and a start names its version. Next
+is 25.6. The user approves both tools' documents in 25.7;
 until then `cargo xtask trials --check`, and with it CI, fails on the approvals.
 
 Six small changes to how the cyclic task decides, each for a finding of the
@@ -186,9 +187,9 @@ and after compare the code alone.
 - [x] **25.4 All off and the count.** Parts 3 and 4. *Check:* All off with the
   queue full; a command on either side of it in one cycle; a start that waits
   for its table. Done, see [below](#what-254-settled).
-- [ ] **25.5 The start's version.** Part 5. *Check:* delete, and save again,
+- [x] **25.5 The start's version.** Part 5. *Check:* delete, and save again,
   between a start and its cycle: refused, and the log says why. A start after
-  an edit of another behavior works.
+  an edit of another behavior works. Done, see [below](#what-255-settled).
 - [ ] **25.6 The override.** Part 6. *Check:* with a trip held off, a logout, an
   automatic logout, and a login at another level send no command and move
   nothing; Release says what will move and that is what moves; All off and a
@@ -299,6 +300,20 @@ is still 25.7's.
   behind All off in one cycle is turned.
 - A start dropped while it waits for its table is refused at once, and its table is
   loaded all the same.
+
+## What 25.5 settled
+
+- The version is in the `Request`, not in the command. The gateway sets it on every
+  start, at the moment it checks it, also on one that then waits for its recipe's
+  table. A screen cannot leave it out or name another.
+- A deleted behavior's start is refused with the same reason, also when its slot is
+  left empty.
+- It is the version of the behavior that was started. A tool's start does not name the
+  versions of the system behaviors its `run` nodes start: one of them saved again
+  before its node runs is run as saved, as before.
+- Two behaviors of one file with the very same tree are one to the task. If the first is
+  deleted while its start waits, the second runs: the same commands, under the other
+  name in the log.
 
 ## Acceptance criteria
 
