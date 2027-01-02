@@ -1099,3 +1099,69 @@ fn a_save_keeps_the_definitions_and_the_rests() {
     let refused = r.gateway.edit_behavior(&admin(), None, "gasbox", fewer);
     assert!(matches!(refused, Err(EditError::Problem(_))), "{refused:?}");
 }
+
+// Goal 25: which behavior a start runs. Each of these shows what finding F033
+// of the production review does today; step 25.5 refuses both starts.
+
+/// A gas box behavior that commands nothing.
+const OBSERVE: &str = r#"{ "behaviors": [ {
+  "name": "observe", "title": "Observe",
+  "root": { "kind": "set_state", "state": "closed" } } ] }"#;
+
+/// `observe`, and after it `argon_only`, in the gas box, and everything in
+/// Behavior.
+fn observing(name: &str) -> Rig {
+    let mut r = rig(name, "");
+    for def in [OBSERVE, ARGON_ONLY] {
+        let saved = r.gateway.edit_behavior(&admin(), None, "gasbox", save(def));
+        assert_eq!(saved, Ok(()));
+        r.cycles(2);
+    }
+    r.behavior_mode();
+    r
+}
+
+/// The start of `observe` waits for its cycle while `observe` is deleted. The
+/// load goes first and moves `argon_only` into its slot: that runs, opens the
+/// argon valve, and the log has the start of a behavior that never ran.
+#[test]
+fn a_start_runs_the_behavior_that_a_delete_moved_into_its_slot() {
+    let mut r = observing("start-delete");
+    let start = r.start("gasbox", "observe");
+    let sent = r.gateway.submit(&service(), Some(Tab::Manual), start);
+    assert!(sent.is_ok(), "{sent:?}");
+    let delete = Edit::Delete {
+        name: "observe".to_owned(),
+    };
+    let deleted = r.gateway.edit_behavior(&admin(), None, "gasbox", delete);
+    assert_eq!(deleted, Ok(()));
+    r.cycles(1);
+    assert_eq!(r.finish("gasbox"), RunStatus::Succeeded);
+    assert_eq!(r.state("gasbox").as_deref(), Some("flowing"));
+
+    let log = r.log();
+    let asked = log.iter().find(|l| l["command"] == "behavior.start");
+    let asked = asked.unwrap();
+    assert_eq!(asked["target"], "gasbox.observe");
+    assert_eq!(asked["result"], "applied");
+    assert_eq!(r.events("started")[0]["behavior"], "gasbox.argon_only");
+    assert_eq!(r.events("command")[0]["target"], "gasbox.v_ar");
+}
+
+/// The same with `observe` saved again, now opening the argon valve: the new
+/// one runs, which is not the one that was there at the start.
+#[test]
+fn a_start_runs_what_was_saved_over_its_behavior() {
+    let mut r = observing("start-save");
+    let start = r.start("gasbox", "observe");
+    let sent = r.gateway.submit(&service(), Some(Tab::Manual), start);
+    assert!(sent.is_ok(), "{sent:?}");
+    let other = ARGON_ONLY.replace("argon_only", "observe");
+    let saved = r
+        .gateway
+        .edit_behavior(&admin(), None, "gasbox", save(&other));
+    assert_eq!(saved, Ok(()));
+    r.cycles(1);
+    assert_eq!(r.finish("gasbox"), RunStatus::Succeeded);
+    assert_eq!(r.events("command")[0]["target"], "gasbox.v_ar");
+}

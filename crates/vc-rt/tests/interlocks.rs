@@ -1268,3 +1268,143 @@ fn no_trip_switches_an_output_on() {
         stays(&mut r, &off, "after Reset");
     }
 }
+
+// Goal 25: what one cycle decides. Each of these shows what a finding of the
+// production review does today; the step that changes it is named.
+
+/// The demo tool with the chamber's gauge before its gate valve in the file,
+/// or after it, as it ships.
+fn gauge_first(first: bool) -> String {
+    let block = |name: &str| {
+        let at = DEMO_DEVICES.find(&format!("name = \"{name}\"")).unwrap();
+        let start = DEMO_DEVICES[..at].rfind("[[device]]").unwrap();
+        let end = at + DEMO_DEVICES[at..].find("[[device]]").unwrap();
+        start..end
+    };
+    let (gate, gauge) = (block("v_gate"), block("g_chamber"));
+    assert!(gate.end < gauge.start, "the demo has the gate first");
+    if !first {
+        return DEMO_DEVICES.to_owned();
+    }
+    [
+        &DEMO_DEVICES[..gate.start],
+        &DEMO_DEVICES[gauge.clone()],
+        &DEMO_DEVICES[gate.start..gauge.start],
+        &DEMO_DEVICES[gauge.end..],
+    ]
+    .concat()
+}
+
+/// F024: the gate's Open in the cycle its pressure is lost, too high or the
+/// gauge invalid. With the gauge after the gate in the file, the gate asks the
+/// gauge's last reading and opens. Step 25.2 refuses it in both orders.
+#[test]
+fn an_open_in_the_cycle_its_pressure_is_lost_depends_on_the_files_order() {
+    // 7 V is 10 Torr; 10.24 V is over the input's range.
+    for lost in [gauge_raw(7.0), i32::from(i16::MAX)] {
+        for (first, wanted) in [(true, INTERLOCKED), (false, Applied)] {
+            let mut r = rig_with(&gauge_first(first));
+            assert_eq!(r.unmet(GATE), 0);
+            r.force(GAUGE, Some(lost));
+            let got = r.one(GATE, DeviceCommand::Open);
+            assert_eq!(got, wanted, "gauge first: {first}, raw {lost}");
+            // By the end of that cycle the interlock is known to be lost.
+            assert_eq!(r.unmet(GATE), 0b01);
+            let moved = match first {
+                true => ValveState::Closed,
+                false => ValveState::Opening,
+            };
+            assert_eq!(r.valve(GATE), moved);
+        }
+    }
+}
+
+/// The gate told to open with its open switch held off, up to the cycle
+/// before its time to open runs out.
+fn gate_about_to_time_out() -> Rig {
+    let opening = || {
+        let mut r = rig();
+        r.force("di.ch3", Some(0));
+        assert_eq!(r.one(GATE, DeviceCommand::Open), Applied);
+        r
+    };
+    let mut r = opening();
+    let mut cycles = 0;
+    while r.valve(GATE) != ValveState::Fault {
+        assert_eq!(r.valve(GATE), ValveState::Opening);
+        r.steps(1);
+        cycles += 1;
+        assert!(cycles < 1000, "no timeout");
+    }
+    let mut r = opening();
+    r.steps(cycles - 1);
+    assert_eq!(r.valve(GATE), ValveState::Opening);
+    r
+}
+
+/// D236: a Close in the cycle the time to open runs out hides the timeout:
+/// the gate closes with no fault. Step 25.2 makes it a fault, and the Close
+/// is refused.
+#[test]
+fn a_close_in_the_cycle_of_the_timeout_hides_it() {
+    let mut r = gate_about_to_time_out();
+    assert_eq!(r.one(GATE, DeviceCommand::Close), Applied);
+    assert_eq!(r.valve(GATE), ValveState::Closing);
+    r.settle(GATE, ValveState::Closed);
+}
+
+/// D236: a Reset in the same cycle is refused, and the fault stands. Step
+/// 25.2 keeps it so.
+#[test]
+fn a_reset_in_the_cycle_of_the_timeout_is_refused() {
+    let mut r = gate_about_to_time_out();
+    assert_eq!(
+        r.one(GATE, DeviceCommand::Reset),
+        Rejected(RejectReason::RefusedByDevice)
+    );
+    assert_eq!(r.valve(GATE), ValveState::Fault);
+    r.steps(5);
+    assert_eq!(r.valve(GATE), ValveState::Fault);
+}
+
+/// F014: commands behind All off in one cycle. An Open is refused, since the
+/// device has All off pending, but an override is set after All off cleared
+/// them. A bare output is the same (`commands_apply_in_order_within_a_cycle`
+/// in `task.rs`), and a behavior's start (in `systems.rs`). Step 25.4 refuses
+/// them all.
+#[test]
+fn an_override_behind_all_off_in_one_cycle_is_set() {
+    let mut r = rig();
+    let device = r.id(GATE);
+    let open = Command::Device {
+        device,
+        command: DeviceCommand::Open,
+    };
+    let latch = Command::Interlock {
+        device,
+        action: InterlockAction::Override,
+    };
+    let mut outcomes = Vec::new();
+    r.task.step(
+        [
+            Request::new(901, Command::AllOff),
+            Request::new(902, open),
+            Request::new(903, latch),
+        ],
+        CycleStats::default(),
+        &mut r.snap,
+        &mut outcomes,
+    );
+    let mut results: Vec<_> = outcomes.iter().map(|o| (o.seq, o.result)).collect();
+    results.sort_by_key(|(seq, _)| *seq);
+    assert_eq!(
+        results,
+        [
+            (901, Applied),
+            (902, Rejected(RejectReason::AlreadyPending)),
+            (903, Applied),
+        ]
+    );
+    assert_eq!(r.valve(GATE), ValveState::Closed);
+    assert!(r.overridden(GATE));
+}

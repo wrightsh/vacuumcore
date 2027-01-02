@@ -3284,3 +3284,86 @@ fn settings_never_change_under_a_run() {
     r.task.load(&mut load);
     assert_eq!(load.result, Some(Err(RejectReason::UnknownTarget)));
 }
+
+// Goal 25: what one cycle decides. Each of these shows what a finding of the
+// production review does today; the step that changes it is named.
+
+/// F029: the tool's check passes on a state whose system has a device in
+/// Fault: in the cycle the fault's input arrives, and in the next, where the
+/// fault is already shown. The tool ticks before the system withdraws its
+/// state. Step 25.2 fails both.
+#[test]
+fn a_tools_check_passes_on_the_state_of_a_system_with_a_new_fault() {
+    let claimed = || {
+        let mut r = tooled();
+        assert_eq!(r.start("chamber", "claim"), Applied);
+        r.steps(50);
+        assert_eq!(r.state("chamber"), Some("high_vacuum"));
+        r.force("di.ch2", Some(0));
+        r
+    };
+    let rough = "chamber.v_rough";
+    let mut r = claimed();
+    let mut cycles = 0;
+    while !r.is_fault(rough) {
+        r.step(&[]);
+        cycles += 1;
+        assert!(cycles < 500, "no fault");
+    }
+    for (before, known) in [(cycles - 1, false), (cycles, true)] {
+        let mut r = claimed();
+        r.steps(before);
+        assert_eq!(r.is_fault(rough), known);
+        assert_eq!(r.start("tool", "check_vacuum"), Applied);
+        assert!(r.is_fault(rough));
+        assert_eq!(r.owner("tool").run, RunStatus::Succeeded, "known: {known}");
+        assert_eq!(r.state("tool"), Some("done"));
+    }
+    // A cycle later it fails.
+    let mut r = claimed();
+    r.steps(cycles + 1);
+    assert_eq!(r.start("tool", "check_vacuum"), Applied);
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+}
+
+/// F024 from a tree: the demo's gate, opened by a behavior in the cycle the
+/// pressure rises. The gauge is after the gate in the file. Step 25.2 refuses
+/// it, as it does a person's.
+#[test]
+fn a_trees_open_in_the_cycle_the_pressure_rises_passes() {
+    let chamber = r#"{ "states": ["any"], "behaviors": [
+      { "name": "open_gate", "root": { "kind": "command", "title": "Open gate",
+        "commands": [ { "device": "v_gate", "command": "valve.open" } ] } } ] }"#;
+    let mut r = rig_devices(DEMO_DEVICES, chamber, &[], None);
+    r.force(GAUGE, Some(gauge_raw(3.0)));
+    r.steps(3);
+    assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    assert_eq!(r.start("chamber", "open_gate"), Applied);
+    assert!(r.pressure() > 1.0, "{} Torr", r.pressure());
+    assert_eq!(r.valve(GATE), ValveState::Opening);
+}
+
+/// F014: a system's switch to Behavior and a start, behind All off in one
+/// cycle, leave the behavior running after it. Step 25.4 refuses both.
+#[test]
+fn a_start_behind_all_off_in_one_cycle_runs() {
+    let mut r = rig();
+    let system = r.system("chamber");
+    r.step(&[
+        Command::AllOff,
+        Command::System {
+            system,
+            mode: Mode::Behavior,
+        },
+        Command::Behavior {
+            owner: Owner::System(system),
+            behavior: r.behavior_id("chamber", "hold"),
+            action: BehaviorAction::Start,
+            recipe: None,
+        },
+    ]);
+    assert_eq!(r.owner("chamber").mode, Mode::Behavior);
+    assert_eq!(r.owner("chamber").run, RunStatus::Running);
+    assert_eq!(r.snap.rejected_commands, 0);
+}

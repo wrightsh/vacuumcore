@@ -1,7 +1,8 @@
 # Goal 25 — Cyclic control integrity
 
-Status: current, planned 2027-01-01, cut down the same day (D251). Nothing
-is built. Start with step 25.1.
+Status: current, planned 2027-01-01, cut down the same day (D251). Step 25.1
+is done: what each finding does today is in tests. Nothing is changed yet.
+Next is 25.2.
 
 Six small changes to how the cyclic task decides, each for a finding of the
 [production review](../review/README.md). No device kind, no mode, no file
@@ -21,7 +22,8 @@ is listed under [Left out](#left-out); its text is in git at `bf9e483`.
   tool can pass a check on a chamber whose valve is already in Fault.
 - **All off can be refused, and undone (F014).** It waits in the same queue as
   every other command, so a full queue refuses it, and a command after it in
-  the same cycle still takes effect.
+  the same cycle can still take effect: a bare output, an override, or a start.
+  One to a device is refused already.
 - **The work of a cycle has no fixed end (F016).** The task takes commands
   until the queue is empty, also those that arrive while it does.
 - **A start can run another behavior than it names (F033).** It names a slot.
@@ -164,10 +166,10 @@ and after compare the code alone.
 
 ## Steps
 
-- [ ] **25.1 Before.** Tests that show what each finding does today: F024 in
+- [x] **25.1 Before.** Tests that show what each finding does today: F024 in
   both file orders, the timeout against a Close and against a Reset, F029, a command after All off
   in one cycle, a queue refilled while it is read, and F033. *Check:* each shows
-  the finding.
+  the finding. Done, see [below](#what-the-tests-of-251-show).
 - [ ] **25.2 The cycle's order.** Parts 1 and 2. For every kind, a test that a
   step without a command and then one with it, at one time, does what one step
   did, but for the timeout above. *Check:* 25.1's tests for F024, the timeout,
@@ -190,6 +192,22 @@ and after compare the code alone.
 - [ ] **25.7 Documents, target, and close.** The trials again; the user reads
   the changed trial documents and approves them. Timing on the target. Version
   0.25.0, and its notes say that a logout no longer releases an override.
+
+## What the tests of 25.1 show
+
+Each test says in its comment which step changes it.
+
+| Finding | Test | Today | Changed in |
+|---|---|---|---|
+| F024 | `vc-rt/tests/interlocks.rs`, `an_open_in_the_cycle_its_pressure_is_lost_depends_on_the_files_order` | The gate opens with the gauge after it in the file, and is refused with the gauge before it. The same for a pressure too high and a gauge invalid | 25.2 |
+| F024, from a tree | `systems.rs`, `a_trees_open_in_the_cycle_the_pressure_rises_passes` | The gate opens | 25.2 |
+| Timeout and Close | `interlocks.rs`, `a_close_in_the_cycle_of_the_timeout_hides_it` | The gate closes, with no fault | 25.2 |
+| Timeout and Reset | `interlocks.rs`, `a_reset_in_the_cycle_of_the_timeout_is_refused` | Refused, and the fault stands | Stays |
+| F029 | `systems.rs`, `a_tools_check_passes_on_the_state_of_a_system_with_a_new_fault` | The check passes in the cycle of the fault and in the next | 25.2 |
+| F014, in one cycle | `interlocks.rs`, `an_override_behind_all_off_in_one_cycle_is_set`; `systems.rs`, `a_start_behind_all_off_in_one_cycle_runs`; `task.rs`, `commands_apply_in_order_within_a_cycle` (from Goal 1) | A bare output, an override, and a start get past All off. An Open of a device does not | 25.4 |
+| F014, full queue | `vc-api/src/local.rs`, `commands_are_bounded_and_ordered` (from before) | All off is refused | 25.4 |
+| F016 | `local.rs`, `a_queue_refilled_while_it_is_read_is_read_on` and `loads_sent_while_they_are_taken_are_taken_too` | One cycle takes 20 commands through a queue of 2, and 20 loads through a ring of 8 | 25.4 |
+| F033 | `vc-gateway/tests/behaviors.rs`, `a_start_runs_the_behavior_that_a_delete_moved_into_its_slot` and `a_start_runs_what_was_saved_over_its_behavior` | The other behavior runs and opens the argon valve. The log has the start of the one asked for as applied | 25.5 |
 
 ## Acceptance criteria
 

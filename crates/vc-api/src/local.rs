@@ -448,4 +448,53 @@ mod tests {
         assert_eq!(got, (0..capacity as u32).collect::<Vec<_>>());
         assert_eq!(client.outcomes().next(), None);
     }
+
+    /// F016: a queue refilled while the task empties it. One cycle takes what
+    /// arrives meanwhile too, here ten times what the queue holds: its work
+    /// has no fixed end. Step 25.4 ends it at what was waiting.
+    #[test]
+    fn a_queue_refilled_while_it_is_read_is_read_on() {
+        let (mut client, mut core) = link(description(1), 2);
+        client.send(Request::new(0, Command::AllOff)).unwrap();
+        client.send(Request::new(1, Command::AllOff)).unwrap();
+        let mut taken = Vec::new();
+        core.exchange(|requests, _, _| {
+            for request in requests {
+                taken.push(request.seq);
+                let next = taken.len() as u32 + 1;
+                if next < 20 {
+                    client.send(Request::new(next, Command::AllOff)).unwrap();
+                }
+            }
+        });
+        assert_eq!(taken, (0..20).collect::<Vec<_>>());
+    }
+
+    /// The same for loads, as long as the client takes them back.
+    #[test]
+    fn loads_sent_while_they_are_taken_are_taken_too() {
+        let (mut client, mut core) = link(description(1), 1);
+        let load = |version| {
+            Box::new(Load {
+                version,
+                entries: Vec::new(),
+                states: Vec::new(),
+                result: None,
+                recipes: Vec::new(),
+                settings: Vec::new(),
+            })
+        };
+        assert!(client.send_load(load(0)).is_ok());
+        let mut taken = Vec::new();
+        core.loads(|l| {
+            taken.push(l.version);
+            client.loaded().for_each(drop);
+            let next = taken.len() as u32;
+            if next < 20 {
+                assert!(client.send_load(load(next)).is_ok());
+            }
+        });
+        assert_eq!(taken, (0..20).collect::<Vec<_>>());
+        assert!(taken.len() > LOAD_CAPACITY);
+    }
 }
