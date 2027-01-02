@@ -160,7 +160,9 @@ devices, gauges, or digital inputs do not hold (Goal 6, D65 to D68). It is
 written under the device in the device file, and decided by the cyclic
 task just before the device takes the command; the gateway checks it first
 so the screens can show why. An override is a latch in the cyclic task,
-shown on screen and cleared at logout. All off and fault reactions are
+shown on every tab with who set it and since when. It stays on until someone
+releases it, or All off, a lost bus, or the end of the program; no login or
+logout touches it (D252). All off and fault reactions are
 never interlocked. Interlocks are equipment protection, not a safety
 function.
 
@@ -172,7 +174,9 @@ above, and goes through the device's other interlocks: one that blocks it
 holds it, and it is tried again every cycle. While the conditions are
 lost, the command it undoes is blocked. Nothing moves back when they
 return. The override suspends a trip, and releasing it can therefore move
-a device. A trip never switches an output on, so it cannot undo All off
+a device: both applications ask first and say what will move
+(`DeviceDescription::release_effects`), and a logout by hand asks about each that
+is on. A trip never switches an output on, so it cannot undo All off
 (D95). A trip is reported on the event ring, logged, and shown on the
 device and in Alarms. A trip of a device whose system runs a behavior
 runs that behavior's `on_abort`, or is caught by its `hold` (Goal 11,

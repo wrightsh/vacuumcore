@@ -17,6 +17,7 @@ use vc_api::{
     toggle,
 };
 
+use crate::overrides::{overrides_line, release_dialog};
 use vc_gateway::{Denial, Gateway, Session, Tab};
 
 use crate::{devices, ports};
@@ -48,6 +49,10 @@ pub struct Panel {
     access: Access,
     /// The device whose interlock override waits for a second click.
     confirm_override: Option<usize>,
+    /// The device whose Release waits for its answer (D252).
+    confirm_release: Option<usize>,
+    /// The overrides that are on, with who set them, as a line and a list.
+    overrides: Option<(String, String)>,
     /// The behavior picked in each owner's row, indexed like
     /// [`IoDescription::owners`].
     picked: Vec<usize>,
@@ -88,6 +93,9 @@ struct OwnerAccess {
     /// (Goal 11).
     act: [Option<String>; 3],
 }
+
+/// How wide the questions about an override are.
+pub const DIALOG_WIDTH: f32 = 420.0;
 
 /// The three buttons that act on a running behavior, in the order
 /// [`OwnerAccess::act`] keeps their reasons.
@@ -138,6 +146,8 @@ impl Panel {
             outbox: Vec::new(),
             access: Access::default(),
             confirm_override: None,
+            confirm_release: None,
+            overrides: None,
             picked: vec![0; owners],
             recipes: Vec::new(),
         }
@@ -262,6 +272,7 @@ impl Panel {
     pub fn refresh(&mut self, gateway: &Gateway) {
         let losses = self.snapshot.bus_losses;
         self.snapshot = gateway.snapshot().clone();
+        self.overrides = overrides_line(gateway);
         self.recipes = (0..self.description.owners.len())
             .map(|n| {
                 gateway
@@ -335,9 +346,16 @@ impl Panel {
     /// when `systems` is set: `vc-bench` shows it, the operator
     /// application has its Behaviors tab instead.
     fn body_with(&mut self, ui: &mut Ui, systems: bool) {
-        if ui.button("All off").clicked() {
-            self.all_off();
-        }
+        ui.horizontal(|ui| {
+            if ui.button("All off").clicked() {
+                self.all_off();
+            }
+            // The operator application has its own, on every tab.
+            if systems && let Some((line, list)) = &self.overrides {
+                ui.colored_label(ui.visuals().warn_fg_color, RichText::new(line).strong())
+                    .on_hover_text(list);
+            }
+        });
         ui.add_space(4.0);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             if systems {
@@ -513,8 +531,12 @@ impl Panel {
             self.device_command(device, command);
         }
         for (device, action) in latches {
-            self.send(Command::Interlock { device, action });
+            match action {
+                InterlockAction::Override => self.send(Command::Interlock { device, action }),
+                InterlockAction::Release => self.confirm_release = Some(device.index()),
+            }
         }
+        self.ask_release(ui.ctx());
     }
 }
 
@@ -745,9 +767,44 @@ fn run_text(description: &IoDescription, n: usize, status: &OwnerStatus) -> Stri
     }
 }
 
+impl Panel {
+    /// The question before a Release, until it is answered or the override has
+    /// ended.
+    fn ask_release(&mut self, ctx: &egui::Context) {
+        let Some(n) = self.confirm_release else {
+            return;
+        };
+        let interlocks = self.snapshot.interlocks.get(n).copied().unwrap_or_default();
+        let (Some(info), Some(status), true) = (
+            self.description.devices.get(n),
+            self.snapshot.devices.get(n),
+            interlocks.overridden,
+        ) else {
+            self.confirm_release = None;
+            return;
+        };
+        let Some(release) = release_dialog(ctx, info, interlocks, status, DIALOG_WIDTH) else {
+            return;
+        };
+        self.confirm_release = None;
+        if release && let Ok(id) = u16::try_from(n) {
+            self.send(Command::Interlock {
+                device: DeviceId(id),
+                action: InterlockAction::Release,
+            });
+        }
+    }
+
+    /// Nobody answers a question of the person who has logged out.
+    pub fn forget_questions(&mut self) {
+        self.confirm_override = None;
+        self.confirm_release = None;
+    }
+}
+
 /// The Interlocks cell of device `n`: what does not hold, whether it is
 /// overridden, and Override (with a second click to confirm) or Release.
-/// Returns a latch command to send.
+/// Returns what was asked for; a Release is asked about first.
 fn interlock_cell(
     ui: &mut Ui,
     n: usize,
@@ -2495,7 +2552,14 @@ mod tests {
         h.get_by_label("Confirm override").click();
         settle(&mut h, |s| s.interlocks[o2].overridden);
         h.get_by_label("overridden");
+        // Beside All off, with who set it.
+        h.get_by_label_contains("Interlock overridden: chamber.v_o2, by admin since ");
         h.get_by_label("Release").click();
+        h.step();
+        h.step();
+        h.get_by_label("Nothing will move.");
+        assert!(h.state().panel.snapshot.interlocks[o2].overridden);
+        h.get_by_label("Release override").click();
         settle(&mut h, |s| !s.interlocks[o2].overridden);
     }
 

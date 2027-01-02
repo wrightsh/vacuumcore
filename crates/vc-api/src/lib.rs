@@ -22,7 +22,7 @@ pub mod toggle;
 
 pub use device::{
     DeviceCommand, DeviceDescription, DeviceId, DeviceKind, DeviceStatus, InterlockDescription,
-    SystemDescription, trip_label,
+    ReleaseEffect, SystemDescription, trip_label,
 };
 pub use interlock::{ConditionState, InterlockStatus, Trip, ValuePlace};
 pub use io::{

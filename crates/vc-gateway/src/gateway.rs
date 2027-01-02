@@ -12,8 +12,8 @@ use vc_api::registry::{
     RUN_SCREEN_SAVE, RUN_START, SETTINGS_SAVE,
 };
 use vc_api::{
-    Command, CommandId, CommandResult, DeviceCommand, DeviceId, InterlockAction, IoDescription,
-    Level, Outcome, OutputMode, RejectReason, Request, Snapshot, id_of, toggle,
+    Command, CommandId, CommandResult, DeviceCommand, DeviceId, IoDescription, Level, Outcome,
+    OutputMode, RejectReason, Request, Snapshot, id_of, toggle,
 };
 use vc_config::{
     Asked, BehaviorDef, ObjectKind, ObjectProblem, RecipeCell, RecipeDef, RunContext, RunProblem,
@@ -188,6 +188,33 @@ pub struct AskedRun {
     pub typed: bool,
 }
 
+/// Who set an override, and when.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OverrideBy {
+    pub user: String,
+    pub since: chrono::DateTime<chrono::Local>,
+    /// The cycle that took it.
+    cycle: u64,
+}
+
+/// An override that is on ([`Gateway::overrides`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OverrideOn {
+    pub device: DeviceId,
+    /// `None` if this gateway did not see it set.
+    pub by: Option<OverrideBy>,
+}
+
+impl OverrideOn {
+    /// "by service since 14:05", with the day if it was not today.
+    pub fn by_text(&self) -> Option<String> {
+        let by = self.by.as_ref()?;
+        let today = chrono::Local::now().date_naive() == by.since.date_naive();
+        let format = if today { "%H:%M" } else { "%Y-%m-%d %H:%M" };
+        Some(format!("by {} since {}", by.user, by.since.format(format)))
+    }
+}
+
 /// A start waiting for its recipe's table to reach the system's slot.
 #[derive(Clone, Copy, Debug)]
 struct PendingStart {
@@ -263,9 +290,6 @@ pub struct Record {
     /// the frequency in Hz for a toggle.
     pub value: Option<f32>,
     pub result: RecordResult,
-    /// Why the gateway sent it itself, such as `logout` for an override
-    /// released when the level dropped; `None` for a client's request.
-    pub cause: Option<&'static str>,
     /// For a recipe's save or a start with one (Goal 9).
     pub recipe: Option<RecipeRun>,
     /// What a denial does not say on its own, such as what is wrong with
@@ -339,6 +363,9 @@ pub struct Gateway {
     /// is running or ran last, and whether it is still running, as the
     /// events say. For the `user` of a behavior's log entries.
     started_by: Vec<(Option<String>, bool)>,
+    /// Per device: who set the override that is on, or is on its way out of the
+    /// snapshot.
+    overridden_by: Vec<Option<OverrideBy>>,
     /// What the recorder needs to know of starts and log shapes, shared
     /// with the ring drain (Goal 12).
     book: SharedBook,
@@ -392,6 +419,7 @@ impl Gateway {
                 .map(|text| &*Box::leak(text.into_boxed_str()))
             })
             .collect();
+        let description_devices = client.description().devices.len();
         Self {
             description: client.description().clone(),
             library: None,
@@ -417,6 +445,7 @@ impl Gateway {
             log: None,
             entries: VecDeque::new(),
             written: 0,
+            overridden_by: vec![None; description_devices],
             reasons,
             modes,
             started_by: Vec::new(),
@@ -522,7 +551,6 @@ impl Gateway {
                     RecordResult::Denied(Denial::Refused("the files could not be written"))
                 }
             },
-            cause: None,
             recipe: None,
             changes: Vec::new(),
             detail: match &result {
@@ -578,7 +606,6 @@ impl Gateway {
                 Err(EditError::Denied(denial)) => RecordResult::Denied(*denial),
                 Err(_) => RecordResult::Denied(Denial::Refused("the file could not be written")),
             },
-            cause: None,
             recipe: None,
             changes: Vec::new(),
             detail: match &result {
@@ -871,7 +898,6 @@ impl Gateway {
                     RecordResult::Denied(Denial::Refused("the file could not be written"))
                 }
             },
-            cause: None,
             recipe: None,
             changes: Vec::new(),
             detail: match result {
@@ -1015,7 +1041,6 @@ impl Gateway {
                     RecordResult::Denied(Denial::Refused("the file could not be written"))
                 }
             },
-            cause: None,
             recipe: None,
             detail: match &result {
                 Ok(changes) if changes.is_empty() => Some("nothing changed".to_owned()),
@@ -1167,7 +1192,7 @@ impl Gateway {
             action: BehaviorAction::Start,
             recipe: recipe.map(|_| RecipeKey(0)),
         };
-        self.decide_as(session, &command, true, Some(recipe))?;
+        self.decide_as(session, &command, Some(recipe))?;
         if let Some(recipe) = recipe {
             let file = self
                 .recipes
@@ -1203,7 +1228,7 @@ impl Gateway {
                     action: BehaviorAction::Start,
                     recipe: None,
                 };
-                self.send_as(session, tab, command, None, Some(None))
+                self.send_as(session, tab, command, Some(None))
             }
         }
     }
@@ -1222,8 +1247,7 @@ impl Gateway {
             action,
             recipe: None,
         };
-        self.decide_as(session, &command, true, Some(None))
-            .map(|_| ())
+        self.decide_as(session, &command, Some(None)).map(|_| ())
     }
 
     /// The Abort or Retry of a behavior's button on the Run tab (D110,
@@ -1245,7 +1269,7 @@ impl Gateway {
             action,
             recipe: None,
         };
-        self.send_as(session, tab, command, None, Some(None))
+        self.send_as(session, tab, command, Some(None))
     }
 
     /// What a start of `recipe` with `given` would find wrong with the
@@ -1435,7 +1459,6 @@ impl Gateway {
                     RecordResult::Denied(Denial::Refused("the file could not be written"))
                 }
             },
-            cause: None,
             recipe,
             changes: Vec::new(),
             detail,
@@ -1515,7 +1538,7 @@ impl Gateway {
             action: BehaviorAction::Start,
             recipe: Some(RecipeKey(0)),
         };
-        self.decide(session, &command, true).map(|_| ())
+        self.decide(session, &command).map(|_| ())
     }
 
     /// Whether [`Gateway::start_recipe`] would start `behavior` of `owner`
@@ -1616,57 +1639,54 @@ impl Gateway {
         let mut logged = None;
         let mut detail = None;
         let screen = run.then_some(Some(recipe));
-        let decided = self
-            .decide_as(session, &command, true, screen)
-            .and_then(|_| {
-                let library = self.library.as_ref().ok_or(Denial::Unknown)?;
-                let recipes = self.recipes.as_mut().ok_or(Denial::Unknown)?;
-                let Some(file) = recipes.reread(recipe, library.behaviors()).cloned() else {
-                    detail = Some(format!("there is no recipe `{recipe}`"));
-                    return Err(Denial::RecipeInvalid);
-                };
-                detail = (!file.is_valid()).then(|| file.problem());
-                let checked = self.recipe_for(&file, owner, behavior).inspect_err(|_| {
-                    if detail.is_none() {
-                        let target = file.behavior().unwrap_or("?");
-                        detail = Some(format!("`{recipe}` is for {target}"));
-                    }
+        let decided = self.decide_as(session, &command, screen).and_then(|_| {
+            let library = self.library.as_ref().ok_or(Denial::Unknown)?;
+            let recipes = self.recipes.as_mut().ok_or(Denial::Unknown)?;
+            let Some(file) = recipes.reread(recipe, library.behaviors()).cloned() else {
+                detail = Some(format!("there is no recipe `{recipe}`"));
+                return Err(Denial::RecipeInvalid);
+            };
+            detail = (!file.is_valid()).then(|| file.problem());
+            let checked = self.recipe_for(&file, owner, behavior).inspect_err(|_| {
+                if detail.is_none() {
+                    let target = file.behavior().unwrap_or("?");
+                    detail = Some(format!("`{recipe}` is for {target}"));
+                }
+            })?;
+            let def = file.def.as_ref().ok_or(Denial::RecipeInvalid)?;
+            // The values given take the place of the defaults, and are
+            // checked against the range as a save checks them (D111).
+            let (def, checked) = if given.is_empty() {
+                (def.clone(), checked.clone())
+            } else {
+                let def = vc_config::with_asked(def, given).map_err(|p| {
+                    detail = Some(p.to_string());
+                    Denial::AskedInvalid
                 })?;
-                let def = file.def.as_ref().ok_or(Denial::RecipeInvalid)?;
-                // The values given take the place of the defaults, and are
-                // checked against the range as a save checks them (D111).
-                let (def, checked) = if given.is_empty() {
-                    (def.clone(), checked.clone())
-                } else {
-                    let def = vc_config::with_asked(def, given).map_err(|p| {
-                        detail = Some(p.to_string());
-                        Denial::AskedInvalid
-                    })?;
-                    let checked =
-                        vc_config::check_recipe(&def, library.behaviors()).map_err(|p| {
-                            detail = Some(vc_config::problems_text(&p));
-                            Denial::AskedInvalid
-                        })?;
-                    (def, checked)
-                };
-                let mut table = checked.table(key).ok_or(Denial::RecipeInvalid)?;
-                // Compiled against the behavior as saved now; the task refuses
-                // it once that behavior is saved again (D99).
-                let slot = library
-                    .behaviors()
-                    .owners
-                    .iter()
-                    .position(|o| o.owner == Owner::System(checked.system));
-                table.version = slot.map_or(0, |o| library.slot_version(o, checked.behavior));
-                logged = Some(RecipeRun::of_start(
-                    recipe,
-                    &file.hash,
-                    &def,
-                    &checked.asked,
-                    given,
-                ));
-                Ok((checked.system, table))
-            });
+                let checked = vc_config::check_recipe(&def, library.behaviors()).map_err(|p| {
+                    detail = Some(vc_config::problems_text(&p));
+                    Denial::AskedInvalid
+                })?;
+                (def, checked)
+            };
+            let mut table = checked.table(key).ok_or(Denial::RecipeInvalid)?;
+            // Compiled against the behavior as saved now; the task refuses
+            // it once that behavior is saved again (D99).
+            let slot = library
+                .behaviors()
+                .owners
+                .iter()
+                .position(|o| o.owner == Owner::System(checked.system));
+            table.version = slot.map_or(0, |o| library.slot_version(o, checked.behavior));
+            logged = Some(RecipeRun::of_start(
+                recipe,
+                &file.hash,
+                &def,
+                &checked.asked,
+                given,
+            ));
+            Ok((checked.system, table))
+        });
         let result = match decided {
             Err(denial) => Err(denial),
             Ok((system, table)) => {
@@ -1713,7 +1733,6 @@ impl Gateway {
                 }
                 Err(denial) => RecordResult::Denied(denial),
             },
-            cause: None,
             recipe: logged,
             changes: Vec::new(),
             detail: detail.filter(|_| result.is_err()),
@@ -1828,7 +1847,6 @@ impl Gateway {
                     RecordResult::Denied(Denial::Refused("the file could not be written"))
                 }
             },
-            cause: None,
             recipe: None,
             changes: Vec::new(),
             detail: None,
@@ -2118,7 +2136,9 @@ impl Gateway {
     }
 
     /// Record something that happened to a session: `user` and `level` are
-    /// whose it was (for a failed login, the name tried, at Viewer).
+    /// whose it was (for a failed login, the name tried, at Viewer). A logout
+    /// ends no override, so its entry names those it leaves on, also one on its
+    /// way to the task (D252).
     pub fn session_event(
         &mut self,
         user: &str,
@@ -2126,6 +2146,10 @@ impl Gateway {
         event: SessionEvent,
         detail: Option<String>,
     ) {
+        let detail = match event {
+            SessionEvent::Logout | SessionEvent::AutoLogout => detail.or(self.left_on()),
+            _ => detail,
+        };
         let body = Body::Session {
             user: user.to_owned(),
             level,
@@ -2133,6 +2157,26 @@ impl Gateway {
             detail,
         };
         self.write(body, chrono::Local::now());
+    }
+
+    /// "overrides left on: chamber.v_o2, chamber.v_gate".
+    fn left_on(&self) -> Option<String> {
+        let latches = self
+            .description
+            .devices
+            .iter()
+            .zip(&self.snapshot.interlocks);
+        let on = latches.filter(|(d, status)| {
+            // What is on its way counts, and the last of it.
+            let on_its_way = self.records.iter().rev().find(|r| {
+                matches!(r.command, Some(INTERLOCK_OVERRIDE | INTERLOCK_RELEASE))
+                    && matches!(r.result, RecordResult::Sent { .. })
+                    && r.target == d.name
+            });
+            on_its_way.map_or(status.overridden, |r| r.command == Some(INTERLOCK_OVERRIDE))
+        });
+        let on: Vec<&str> = on.map(|(d, _)| d.name.as_str()).collect();
+        (!on.is_empty()).then(|| format!("overrides left on: {}", on.join(", ")))
     }
 
     /// Record something done to the simulator (D219), with who was logged in,
@@ -2196,7 +2240,6 @@ impl Gateway {
             command: r.command,
             value: r.value,
             result: r.result,
-            cause: r.cause,
             recipe: r.recipe.clone(),
             detail: r.detail.clone(),
             settings: r.changes.clone(),
@@ -2272,11 +2315,21 @@ impl Gateway {
                 }
                 if outcome.result == CommandResult::Applied {
                     applied.push(n);
+                    self.note_override(n, outcome.cycle);
                 }
             }
         }
         for n in applied {
             self.started(n);
+        }
+        // One that ended with no command of its own, by a lost bus. The
+        // snapshot may be older than the outcome that set it.
+        let latches = self.snapshot.interlocks.iter();
+        for (slot, status) in self.overridden_by.iter_mut().zip(latches) {
+            let seen = |by: &OverrideBy| self.snapshot.cycle >= by.cycle;
+            if !status.overridden && slot.as_ref().is_some_and(seen) {
+                *slot = None;
+            }
         }
         if self.waiting > 0 {
             let now = self.snapshot.cycle;
@@ -2694,7 +2747,7 @@ impl Gateway {
         command: &Command,
     ) -> Result<(), Denial> {
         Self::no_recipe_key(command)?;
-        self.decide(session, command, true).map(|_| ())
+        self.decide(session, command).map(|_| ())
     }
 
     /// A start a client sends names no recipe table: only
@@ -2721,70 +2774,73 @@ impl Gateway {
         tab: Option<Tab>,
         command: Command,
     ) -> Result<u32, Denial> {
-        self.send(session, tab, command, None)
+        self.send_as(session, tab, command, None)
     }
 
-    /// The session is now `session`, after `cause` (`login`, `logout`,
-    /// `auto-logout`). Release every override the new level could not have
-    /// set (D67): an override lasts at most as long as a session at its
-    /// level. The releases are the gateway's own, sent whatever the level
-    /// and logged with `cause`.
-    pub fn session_changed(&mut self, session: &Session, cause: &'static str) {
-        let description = self.description();
-        let devices: Vec<DeviceId> = (0..description.devices.len())
-            .filter_map(|n| u16::try_from(n).ok().map(DeviceId))
-            .filter(|d| {
-                let overridden = self
-                    .snapshot
-                    .interlocks
-                    .get(d.index())
-                    .is_some_and(|s| s.overridden);
-                // An override sent but not yet in the snapshot counts too.
-                let on_its_way = self.records.iter().any(|r| {
-                    r.command == Some(INTERLOCK_OVERRIDE)
-                        && matches!(r.result, RecordResult::Sent { .. })
-                        && r.target == description.devices[d.index()].name
-                });
-                (overridden || on_its_way)
-                    && session.level() < self.policy.required(INTERLOCK_OVERRIDE, Some(*d))
+    /// The overrides that are on, in the order of the device file, with who set
+    /// each and since when (D252).
+    pub fn overrides(&self) -> Vec<OverrideOn> {
+        let latches = self.snapshot.interlocks.iter().enumerate();
+        latches
+            .filter(|(_, status)| status.overridden)
+            .filter_map(|(n, _)| {
+                Some(OverrideOn {
+                    device: DeviceId(u16::try_from(n).ok()?),
+                    by: self.overridden_by.get(n).cloned().flatten(),
+                })
             })
-            .collect();
-        for device in devices {
-            let release = Command::Interlock {
-                device,
-                action: InterlockAction::Release,
-            };
-            // Only a full queue can stop it; the log says so.
-            let _ = self.send(session, None, release, Some(cause));
+            .collect()
+    }
+
+    /// The task applied record `n` in `cycle`: remember who set an override, and
+    /// forget those that ended.
+    fn note_override(&mut self, n: usize, cycle: u64) {
+        let Some(record) = self.records.get(n) else {
+            return;
+        };
+        let device = |target: &str| {
+            let mut devices = self.description.devices.iter();
+            devices.position(|d| d.name == target)
+        };
+        match record.command {
+            Some(INTERLOCK_OVERRIDE) => {
+                let by = OverrideBy {
+                    user: record.user.clone(),
+                    since: record.time.into(),
+                    cycle,
+                };
+                if let Some(slot) =
+                    device(&record.target).and_then(|d| self.overridden_by.get_mut(d))
+                {
+                    // Set again while it is on: still the first one's.
+                    slot.get_or_insert(by);
+                }
+            }
+            Some(INTERLOCK_RELEASE) => {
+                if let Some(slot) =
+                    device(&record.target).and_then(|d| self.overridden_by.get_mut(d))
+                {
+                    *slot = None;
+                }
+            }
+            Some(CommandId::ALL_OFF) => self.overridden_by.fill(None),
+            _ => {}
         }
     }
 
-    /// Check, record, and send. A request of the gateway's own (`cause`)
-    /// skips the level check.
-    fn send(
-        &mut self,
-        session: &Session,
-        tab: Option<Tab>,
-        command: Command,
-        cause: Option<&'static str>,
-    ) -> Result<u32, Denial> {
-        self.send_as(session, tab, command, cause, None)
-    }
-
-    /// [`Gateway::send`]; with `screen`, as `run.start`, `run.abort`, or
+    /// Check, record, and send; with `screen`, as `run.start`, `run.abort`, or
     /// `run.retry` (see [`Gateway::decide_as`]).
     fn send_as(
         &mut self,
         session: &Session,
         tab: Option<Tab>,
         command: Command,
-        cause: Option<&'static str>,
         screen: Option<Option<&str>>,
     ) -> Result<u32, Denial> {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
-        let decided = Self::no_recipe_key(&command)
-            .and_then(|()| self.decide_as(session, &command, cause.is_none(), screen));
+        let decided =
+            Self::no_recipe_key(&command).and_then(|()| self.decide_as(session, &command, screen));
         let result = match decided {
             Err(denial) => Err(denial),
             Ok(_) => {
@@ -2820,7 +2876,6 @@ impl Gateway {
                 }
                 Err(denial) => RecordResult::Denied(denial),
             },
-            cause,
             recipe: None,
             changes: Vec::new(),
             detail: None,
@@ -2848,13 +2903,8 @@ impl Gateway {
     /// level (`level` false). The tab is recorded, never checked (D61).
     /// Each check after the level is what the cyclic task would decide,
     /// as of the latest snapshot.
-    fn decide(
-        &self,
-        session: &Session,
-        command: &Command,
-        level: bool,
-    ) -> Result<CommandId, Denial> {
-        self.decide_as(session, command, level, None)
+    fn decide(&self, session: &Session, command: &Command) -> Result<CommandId, Denial> {
+        self.decide_as(session, command, None)
     }
 
     /// The Run tab's id of a behavior command; none for a Halt.
@@ -2879,7 +2929,6 @@ impl Gateway {
         &self,
         session: &Session,
         command: &Command,
-        level: bool,
         screen: Option<Option<&str>>,
     ) -> Result<CommandId, Denial> {
         let id = id_of(command, self.description()).ok_or(Denial::Unknown)?;
@@ -2909,7 +2958,7 @@ impl Gateway {
             _ => Place::None,
         };
         let needs = self.policy.required_at(id, place);
-        if level && session.level() < needs {
+        if session.level() < needs {
             return Err(Denial::Level(needs));
         }
         if let (

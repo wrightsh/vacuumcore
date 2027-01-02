@@ -5,8 +5,11 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use eframe::egui::{self, Button, Ui};
+use vc_api::{Command, InterlockAction};
 use vc_gateway::{Authenticator, Gateway, Seat, Session, SessionEvent, Users};
-use vc_panel::{LoginDialog, LoginEvent, Panel, PressureDisplay};
+use vc_panel::{
+    DIALOG_WIDTH, LoginDialog, LoginEvent, LogoutAnswer, Panel, PressureDisplay, logout_dialog,
+};
 use vc_rt::RunnerHandle;
 
 pub struct BenchApp {
@@ -16,6 +19,8 @@ pub struct BenchApp {
     session: Session,
     users: Arc<Users>,
     login: LoginDialog,
+    /// Log out was clicked with an override on: what becomes of it is asked.
+    logging_out: bool,
     /// Dropped with the app; dropping it runs the shutdown cycles.
     runner: Option<RunnerHandle>,
     backend_label: String,
@@ -38,6 +43,7 @@ impl BenchApp {
             session: Session::nobody(),
             users,
             login: LoginDialog::default(),
+            logging_out: false,
             runner,
             backend_label,
             sim: None,
@@ -124,7 +130,6 @@ impl BenchApp {
                 self.gateway
                     .session_event(&user, level, SessionEvent::Login, None);
                 self.session = session;
-                self.gateway.session_changed(&self.session, "login");
             }
             Some(LoginEvent::Failed { user, reason }) => {
                 self.gateway.session_event(
@@ -180,12 +185,29 @@ impl BenchApp {
                 }
             });
         });
+        // An override stays on through a logout, so it is asked about (D252).
+        if log_out && !self.gateway.overrides().is_empty() {
+            self.logging_out = true;
+            log_out = false;
+        }
+        if self.logging_out {
+            match logout_dialog(ui.ctx(), &self.gateway, &self.session, None, DIALOG_WIDTH) {
+                Some(LogoutAnswer::Release(device)) => self.panel.send(Command::Interlock {
+                    device,
+                    action: InterlockAction::Release,
+                }),
+                Some(LogoutAnswer::LogOut) => log_out = true,
+                Some(LogoutAnswer::Cancel) => self.logging_out = false,
+                None => {}
+            }
+        }
         if log_out {
+            self.logging_out = false;
+            self.panel.forget_questions();
             let (user, level) = (self.session.user().to_owned(), self.session.level());
             self.gateway
                 .session_event(&user, level, SessionEvent::Logout, None);
             self.session = Session::nobody();
-            self.gateway.session_changed(&self.session, "logout");
         }
         self.panel.show(
             ui,

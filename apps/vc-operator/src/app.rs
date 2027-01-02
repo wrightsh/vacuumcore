@@ -7,7 +7,10 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use eframe::egui::{self, Align, Button, DragValue, Layout, RadioButton, RichText, TextEdit, Ui};
 use vc_api::{Command, DeviceCommand, DeviceId, InterlockAction, IoDescription, Snapshot};
 use vc_gateway::{Authenticator, Denial, Gateway, IdleLogout, Seat, Session, SessionEvent, Users};
-use vc_panel::{LoginDialog, LoginEvent, Panel, PressureDisplay};
+use vc_panel::{
+    LoginDialog, LoginEvent, LogoutAnswer, Panel, PressureDisplay, logout_dialog, overrides_line,
+    release_dialog,
+};
 use vc_rt::RunnerHandle;
 use vc_theme::{ExportForm, Origin};
 
@@ -214,6 +217,10 @@ pub struct OperatorApp {
     login: LoginDialog,
     /// The device whose interlock override waits for confirmation.
     confirm_override: Option<DeviceId>,
+    /// The device whose Release waits for its answer (D252).
+    confirm_release: Option<DeviceId>,
+    /// Log out was clicked with an override on: what becomes of it is asked.
+    logging_out: bool,
     settings_open: bool,
     pub(crate) settings_category: SettingsCategory,
     /// The "System settings" category (Goal 13).
@@ -294,6 +301,8 @@ impl OperatorApp {
             users,
             login: LoginDialog::default(),
             confirm_override: None,
+            confirm_release: None,
+            logging_out: false,
             settings_open: false,
             settings_category: SettingsCategory::Login,
             system_settings: crate::system_settings::SystemSettings::default(),
@@ -344,12 +353,20 @@ impl OperatorApp {
         self.system_settings.forget();
         self.gateway
             .session_event(&user, level, SessionEvent::Login, None);
-        // A lower login than before ends the overrides it could not set.
-        self.gateway.session_changed(&self.session, "login");
+    }
+
+    /// Log out was clicked. An override stays on through a logout, so with one
+    /// on it is asked about first (D252).
+    fn ask_log_out(&mut self) {
+        if self.gateway.overrides().is_empty() {
+            self.log_out();
+        } else {
+            self.logging_out = true;
+        }
     }
 
     /// Back to nobody, at Viewer. Every tab stays open to look at; only
-    /// actions need a level (D61).
+    /// actions need a level (D61). It asks nothing and ends no override.
     pub fn log_out(&mut self) {
         self.end_session(SessionEvent::Logout);
     }
@@ -363,8 +380,11 @@ impl OperatorApp {
         self.session = Session::nobody();
         self.passwords.clear();
         self.system_settings.forget();
-        // Overrides last at most as long as a session at their level (D67).
-        self.gateway.session_changed(&self.session, event.text());
+        // No question is left for whoever comes next to answer.
+        self.confirm_override = None;
+        self.confirm_release = None;
+        self.logging_out = false;
+        self.maintenance.forget_questions();
     }
 
     /// All off, from the header. Allowed at every level.
@@ -714,6 +734,7 @@ impl OperatorApp {
         // A start or a stop from the Run tab (Goal 10).
         let mut run_ask: Option<crate::run::RunAsk> = None;
         let mut confirm = None;
+        let mut release = None;
         let tab = Some(self.tab.access());
         let (gateway, session) = (&self.gateway, &self.session);
         let check = |device: DeviceId, command: DeviceCommand| {
@@ -754,8 +775,9 @@ impl OperatorApp {
                         Some(tray::Action::Latch(InterlockAction::Override)) => {
                             confirm = Some(device);
                         }
-                        Some(tray::Action::Latch(action)) => {
-                            command = Some(Command::Interlock { device, action });
+                        // So is Release, which can move the device (D252).
+                        Some(tray::Action::Latch(InterlockAction::Release)) => {
+                            release = Some(device);
                         }
                         None => {}
                     }
@@ -970,6 +992,34 @@ impl OperatorApp {
                 });
             }
         }
+        if release.is_some() {
+            self.confirm_release = release;
+        }
+        if let Some(device) = self.confirm_release
+            && let Some(confirmed) = self.release_question(ui.ctx(), device, &theme)
+        {
+            self.confirm_release = None;
+            if confirmed {
+                command = Some(Command::Interlock {
+                    device,
+                    action: InterlockAction::Release,
+                });
+            }
+        }
+        if self.logging_out {
+            let width = theme.size.dialog_width;
+            match logout_dialog(ui.ctx(), &self.gateway, &self.session, tab, width) {
+                Some(LogoutAnswer::Release(device)) => {
+                    command = Some(Command::Interlock {
+                        device,
+                        action: InterlockAction::Release,
+                    });
+                }
+                Some(LogoutAnswer::LogOut) => self.log_out(),
+                Some(LogoutAnswer::Cancel) => self.logging_out = false,
+                None => {}
+            }
+        }
         if let Some((owner, e)) = edit {
             let what = match &e {
                 vc_gateway::Edit::Save { behavior, .. } => {
@@ -1145,33 +1195,44 @@ impl OperatorApp {
         });
     }
 
-    /// "Interlock overridden: chamber.v_o2" beside All off, on every tab,
-    /// while any override is on (D67). Clicking it shows the device.
+    /// The question before `device`'s override is released: `Some(false)` too
+    /// when it has ended by itself meanwhile, by All off or a lost bus.
+    fn release_question(
+        &self,
+        ctx: &egui::Context,
+        device: DeviceId,
+        theme: &vc_theme::Theme,
+    ) -> Option<bool> {
+        let n = device.index();
+        let interlocks = self.snapshot.interlocks.get(n).copied().unwrap_or_default();
+        match (
+            self.description.devices.get(n),
+            self.snapshot.devices.get(n),
+        ) {
+            (Some(info), Some(status)) if interlocks.overridden => {
+                release_dialog(ctx, info, interlocks, status, theme.size.dialog_width)
+            }
+            _ => Some(false),
+        }
+    }
+
+    /// "Interlock overridden: chamber.v_o2, by service since 14:05" beside All
+    /// off, on every tab and for everyone, while any override is on (D67,
+    /// D252). Clicking it shows the device.
     fn override_indicator(&mut self, ui: &mut Ui) {
-        let overridden: Vec<usize> = (0..self.snapshot.interlocks.len())
-            .filter(|n| self.snapshot.interlocks[*n].overridden)
-            .collect();
-        let Some(first) = overridden.first().copied() else {
+        let Some((text, list)) = overrides_line(&self.gateway) else {
             return;
         };
-        let text = match overridden.len() {
-            1 => format!(
-                "Interlock overridden: {}",
-                self.description
-                    .devices
-                    .get(first)
-                    .map_or("?", |d| d.name.as_str())
-            ),
-            n => format!("{n} interlocks overridden"),
-        };
+        let first = self.gateway.overrides().first().map(|o| o.device);
         ui.separator();
         let color = self.themes.theme().color.interlock.overridden;
-        let button = Button::new(RichText::new(text).color(color).strong());
-        if ui.add(button).clicked()
-            && let Ok(id) = u16::try_from(first)
+        // Shortened, and whole on hover, where the window is narrow.
+        let button = Button::new(RichText::new(text).color(color).strong()).truncate();
+        if ui.add(button).on_hover_text(list).clicked()
+            && let Some(device) = first
         {
             self.tab = Tab::Manual;
-            self.manual.select(&self.description, DeviceId(id));
+            self.manual.select(&self.description, device);
         }
     }
 
@@ -1194,7 +1255,7 @@ impl OperatorApp {
         let mut answer = None;
         let mut suspends = false;
         let modal = egui::Modal::new(egui::Id::unique("override interlocks")).show(ctx, |ui| {
-            ui.set_max_width(theme.size.tray_width);
+            ui.set_max_width(theme.size.dialog_width);
             ui.heading("Override interlocks?");
             ui.label(format!(
                 "{} will accept the commands these interlocks block, whether they hold or not:",
@@ -1217,9 +1278,12 @@ impl OperatorApp {
                 }
             }
             ui.add_space(theme.space.s);
-            ui.weak("It lasts until Release, All off, a lost bus, or logging out.");
+            ui.weak(
+                "It stays on until Release, All off, a lost bus, or the end of the program. \
+                 Logging out does not end it.",
+            );
             if suspends {
-                ui.label("If the condition is still lost when it ends, the device moves.");
+                ui.label("If the condition is still lost at Release, the device moves.");
             }
             ui.add_space(theme.space.m);
             ui.horizontal(|ui| {
@@ -1243,7 +1307,7 @@ impl OperatorApp {
         let busy = self.login.is_open() || self.login.is_checking();
         if self.session.is_logged_in() {
             if ui.button("Log out").clicked() {
-                self.log_out();
+                self.ask_log_out();
             }
             ui.label(format!("Logged in: {}", self.session.level()));
         } else {
@@ -4958,7 +5022,7 @@ mod tests {
     }
 
     #[test]
-    fn override_needs_service_asks_first_and_shows_until_logout() {
+    fn override_needs_service_asks_first_and_shows_through_a_logout() {
         for theme in ["dark", "light"] {
             let mut h = hydrogen_open(Session::nobody(), theme);
             assert!(is_disabled(&button(&h, "Override")));
@@ -4984,7 +5048,8 @@ mod tests {
             settle(&mut h, |a| {
                 a.snapshot.interlocks.iter().any(|s| s.overridden)
             });
-            h.get_by_label("Interlock overridden: chamber.v_o2");
+            let line = "Interlock overridden: chamber.v_o2, by service since ";
+            h.get_by_label_contains(line);
             h.get_by_label("Interlocks overridden");
             h.get_by_label("chamber.v_o2 Closed (interlock overridden)");
             assert!(!is_disabled(&button(&h, "Open")));
@@ -4993,7 +5058,7 @@ mod tests {
             // The indicator is on every tab, and leads back to the device.
             button(&h, "Alarms").click();
             steps(&mut h, 2);
-            button(&h, "Interlock overridden: chamber.v_o2").click();
+            h.get_by_label_contains(line).click();
             steps(&mut h, 3);
             assert_eq!(h.state().tab, Tab::Manual);
             let selected = h.state().manual.selected().unwrap();
@@ -5003,33 +5068,188 @@ mod tests {
             );
             h.get_by_label("Not met: H2 valve must be closed");
 
-            // Logging out releases it.
+            // Logged out it stays on, on every tab, with nobody there.
             h.state_mut().log_out();
-            settle(&mut h, |a| {
-                a.snapshot.interlocks.iter().all(|s| !s.overridden)
-            });
-            assert!(
-                h.query_by_label("Interlock overridden: chamber.v_o2")
-                    .is_none()
-            );
-            h.get_by_label("chamber.v_o2 Closed (interlocked)");
+            steps(&mut h, 30);
+            h.get_by_label("chamber.v_o2 Closed (interlock overridden)");
+            for tab in ["Alarms", "Run", "Manual"] {
+                button(&h, tab).click();
+                steps(&mut h, 2);
+                h.get_by_label_contains(line);
+            }
+            assert!(h.state().snapshot.interlocks.iter().any(|s| s.overridden));
         }
     }
 
-    #[test]
-    fn release_ends_the_override_without_asking() {
-        let mut h = hydrogen_open(Session::login(vc_api::Level::Service), "dark");
+    /// `hydrogen_open` at Service with the override of `chamber.v_o2` on.
+    fn overridden(theme: &str) -> Harness<'static, OperatorApp> {
+        let mut h = hydrogen_open(Session::login(vc_api::Level::Service), theme);
         button(&h, "Override").click();
         steps(&mut h, 3);
         button(&h, "Override interlocks").click();
         settle(&mut h, |a| {
             a.snapshot.interlocks.iter().any(|s| s.overridden)
         });
+        h
+    }
+
+    #[test]
+    fn release_asks_first_and_says_what_moves() {
+        let mut h = overridden("dark");
         button(&h, "Release").click();
+        steps(&mut h, 3);
+        h.get_by_label("Release the override of chamber.v_o2?");
+        h.get_by_label("Nothing will move.");
+        button(&h, "Cancel").click();
+        steps(&mut h, 20);
+        assert!(h.state().snapshot.interlocks.iter().any(|s| s.overridden));
+        button(&h, "Release").click();
+        steps(&mut h, 3);
+        button(&h, "Release override").click();
         settle(&mut h, |a| {
             a.snapshot.interlocks.iter().all(|s| !s.overridden)
         });
+        steps(&mut h, 2);
+        assert!(h.query_by_label_contains("Release the override").is_none());
+        assert!(
+            h.query_by_label_contains("Interlock overridden: ")
+                .is_none()
+        );
         assert!(is_disabled(&button(&h, "Open")));
+    }
+
+    /// The question before a Release goes when All off has answered it.
+    #[test]
+    fn the_question_goes_when_the_override_ends_meanwhile() {
+        let mut h = overridden("dark");
+        button(&h, "Release").click();
+        steps(&mut h, 3);
+        h.get_by_label("Release the override of chamber.v_o2?");
+        h.state_mut().all_off();
+        settle(&mut h, |a| {
+            a.snapshot.interlocks.iter().all(|s| !s.overridden)
+        });
+        steps(&mut h, 2);
+        assert!(h.query_by_label_contains("Release the override").is_none());
+    }
+
+    #[test]
+    fn logging_out_by_hand_asks_about_an_override() {
+        for theme in ["dark", "light"] {
+            // Cancel, then leave it on.
+            let mut h = overridden(theme);
+            button(&h, "Log out").click();
+            steps(&mut h, 3);
+            h.get_by_label("Log out?");
+            h.get_by_label_contains("Overridden by service since ");
+            button(&h, "Cancel").click();
+            steps(&mut h, 3);
+            assert!(h.state().session.is_logged_in());
+            assert!(h.query_by_label("Log out?").is_none());
+            button(&h, "Log out").click();
+            steps(&mut h, 3);
+            let sent = h.state().gateway.records().len();
+            button(&h, "Leave on and log out").click();
+            steps(&mut h, 20);
+            assert!(!h.state().session.is_logged_in());
+            assert!(h.query_by_label("Log out?").is_none());
+            assert!(h.state().snapshot.interlocks.iter().any(|s| s.overridden));
+            assert_eq!(h.state().gateway.records().len(), sent, "no command");
+
+            // Release it there, then log out.
+            let mut h = overridden(theme);
+            button(&h, "Log out").click();
+            steps(&mut h, 3);
+            button(&h, "Release chamber.v_o2").click();
+            settle(&mut h, |a| {
+                a.snapshot.interlocks.iter().all(|s| !s.overridden)
+            });
+            steps(&mut h, 2);
+            h.get_by_label("No override is on.");
+            assert!(h.state().session.is_logged_in());
+            button(&h, "Log out now").click();
+            steps(&mut h, 3);
+            assert!(!h.state().session.is_logged_in());
+
+            // With none on it asks nothing.
+            h.state_mut().log_in(Session::login(vc_api::Level::Service));
+            steps(&mut h, 2);
+            button(&h, "Log out").click();
+            steps(&mut h, 2);
+            assert!(!h.state().session.is_logged_in());
+        }
+    }
+
+    /// Overrides on each of `names`, or on all that can have one, set through the
+    /// gateway.
+    fn override_all(h: &mut Harness<'static, OperatorApp>, names: &[&str]) -> usize {
+        let devices = h.state().description.devices.clone();
+        let wanted = |d: &vc_api::DeviceDescription| {
+            d.can_override() && (names.is_empty() || names.contains(&d.name.as_str()))
+        };
+        let on: Vec<usize> = (0..devices.len())
+            .filter(|n| wanted(&devices[*n]))
+            .collect();
+        let a = h.state_mut();
+        for n in &on {
+            let latch = Command::Interlock {
+                device: DeviceId(u16::try_from(*n).unwrap()),
+                action: InterlockAction::Override,
+            };
+            a.gateway.submit(&a.session, None, latch).unwrap();
+        }
+        let count = on.len();
+        settle(h, |a| {
+            let latches = a.snapshot.interlocks.iter();
+            latches.filter(|s| s.overridden).count() == count
+        });
+        count
+    }
+
+    /// With every override on and a small screen, the list scrolls and both
+    /// answers stay on the screen.
+    #[test]
+    fn the_answers_at_a_logout_stay_on_a_small_screen() {
+        let mut h = demo_as(Session::login(vc_api::Level::Service), "dark");
+        assert_eq!(override_all(&mut h, &[]), 11);
+        h.get_by_label_contains("11 interlocks overridden, first by service since ");
+        let size = egui::Vec2::new(1024.0, 600.0);
+        h.set_size(size);
+        steps(&mut h, 2);
+        button(&h, "Log out").click();
+        steps(&mut h, 4);
+        for answer in ["Leave on and log out", "Cancel"] {
+            let rect = button(&h, answer).rect();
+            assert!(
+                rect.min.y > 0.0 && rect.max.y < size.y,
+                "{answer}: {rect:?}"
+            );
+        }
+        button(&h, "Leave on and log out").click();
+        steps(&mut h, 3);
+        assert!(!h.state().session.is_logged_in());
+    }
+
+    /// An idle station asks nothing and leaves the override on, and no question
+    /// stays open for whoever comes next.
+    #[test]
+    fn an_automatic_logout_leaves_the_override_on_and_closes_the_question() {
+        let mut h = overridden("dark");
+        button(&h, "Release").click();
+        steps(&mut h, 3);
+        h.get_by_label("Release the override of chamber.v_o2?");
+        let sent = h.state().gateway.records().len();
+        h.state_mut().end_session(SessionEvent::AutoLogout);
+        steps(&mut h, 20);
+        assert!(h.query_by_label_contains("Release the override").is_none());
+        assert!(h.query_by_label("Log out?").is_none());
+        assert!(h.state().snapshot.interlocks.iter().any(|s| s.overridden));
+        assert_eq!(h.state().gateway.records().len(), sent, "no command");
+        let last = h.state().gateway.entries().back().unwrap().to_json();
+        assert!(
+            last.contains("auto-logout") && last.contains("overrides left on: chamber.v_o2"),
+            "{last}"
+        );
     }
 
     #[test]
@@ -5080,7 +5300,7 @@ mod tests {
         button(&h, "Override").click();
         steps(&mut h, 3);
         h.get_by_label("Close by itself is suspended");
-        h.get_by_label("If the condition is still lost when it ends, the device moves.");
+        h.get_by_label("If the condition is still lost at Release, the device moves.");
         button(&h, "Override interlocks").click();
         settle(&mut h, |a| {
             a.snapshot.interlocks.iter().any(|s| s.overridden)
@@ -5091,6 +5311,14 @@ mod tests {
         });
         assert_eq!(h.state().alarms(), 0);
         button(&h, "Release").click();
+        steps(&mut h, 3);
+        h.get_by_label(match arm_home {
+            true => "Release will send Close at once",
+            false => "Close will wait for: robot arm must be home",
+        });
+        h.get_by_label("Not met:");
+        h.get_by_label("• chamber below 0.1 Torr");
+        button(&h, "Release override").click();
         settle(&mut h, |a| {
             a.snapshot
                 .interlocks

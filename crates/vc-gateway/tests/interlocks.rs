@@ -10,12 +10,12 @@ use serde_json::Value;
 use vc_api::local::{self, CoreEnd};
 use vc_api::{
     Command, CommandResult, CycleStats, DeviceCommand, DeviceId, InterlockAction, Level,
-    RejectReason,
+    RejectReason, ReleaseEffect,
 };
 use vc_config::{Catalogue, DEMO_BUS, DEMO_DEVICES, resolve, resolve_devices};
 use vc_device::ValveState;
 use vc_gateway::log::{Body, result_text};
-use vc_gateway::{CommandLog, Denial, Gateway, Policy, RecordResult, Session, Tab};
+use vc_gateway::{CommandLog, Denial, Gateway, Policy, RecordResult, Session, SessionEvent, Tab};
 use vc_io::describe_with_devices;
 use vc_rt::CyclicTask;
 use vc_sim::SimBackend;
@@ -232,63 +232,117 @@ fn with_the_override_on_the_command_is_allowed_but_not_one_that_cannot_be_overri
     );
 }
 
-#[test]
-fn logging_out_releases_the_overrides_and_logs_why() {
-    let mut r = rig("");
-    let on = r.latch("chamber.v_o2", InterlockAction::Override);
-    assert!(applied(r.run(&service(), on)));
-    // An override still on its way counts too.
-    let gate = r.latch("chamber.v_gate", InterlockAction::Override);
-    r.gateway.submit(&service(), None, gate).unwrap();
-    assert!(!r.overridden("chamber.v_gate"));
-
-    r.gateway.session_changed(&Session::nobody(), "logout");
-    r.cycles(3);
-    assert!(!r.overridden("chamber.v_o2"));
-    assert!(!r.overridden("chamber.v_gate"));
-    let releases: Vec<_> = r
-        .gateway
-        .records()
-        .iter()
-        .filter(|rec| rec.cause.is_some())
-        .collect();
-    assert_eq!(releases.len(), 2, "{releases:?}");
-    for rec in &releases {
-        assert_eq!(rec.cause, Some("logout"));
-        assert_eq!(rec.command.map(|c| c.as_str()), Some("interlock.release"));
-        assert_eq!(rec.level, Level::Viewer, "sent whatever the level");
-        assert!(applied(rec.result));
-    }
-    // Nothing more to release.
-    r.gateway.session_changed(&Session::nobody(), "logout");
-    r.cycles(3);
-    assert_eq!(
-        r.gateway
-            .records()
-            .iter()
-            .filter(|rec| rec.cause.is_some())
-            .count(),
-        2
-    );
+/// The session entries of the log: what happened, and its detail.
+fn sessions(r: &Rig) -> Vec<(String, Option<String>)> {
+    let entries = r.gateway.entries().iter();
+    entries
+        .filter(|e| matches!(e.body, Body::Session { .. }))
+        .map(|e| serde_json::from_str::<Value>(&e.to_json()).unwrap())
+        .map(|l| {
+            let detail = l["detail"].as_str().map(str::to_owned);
+            (l["event"].as_str().unwrap().to_owned(), detail)
+        })
+        .collect()
 }
 
+/// D252: no change of login touches an override. A logout's entry names what it
+/// leaves on, also one on its way to the task.
 #[test]
-fn a_login_that_could_still_override_keeps_the_override() {
-    let mut r = rig("[device.\"chamber.v_o2\"]\n\"interlock.override\" = \"engineer\"\n");
+fn a_logout_leaves_the_overrides_on_and_logs_which() {
+    for event in [SessionEvent::Logout, SessionEvent::AutoLogout] {
+        let mut r = rig("");
+        let on = r.latch("chamber.v_o2", InterlockAction::Override);
+        assert!(applied(r.run(&service(), on)));
+        let gate = r.latch("chamber.v_gate", InterlockAction::Override);
+        r.gateway.submit(&service(), None, gate).unwrap();
+        assert!(!r.overridden("chamber.v_gate"), "on its way");
+
+        let sent = r.gateway.records().len();
+        let text = event.text();
+        r.gateway
+            .session_event("service", Level::Service, event, None);
+        // Someone else, at a level that could not have set it.
+        r.gateway
+            .session_event("operator", Level::Operator, SessionEvent::Login, None);
+        r.cycles(20);
+        assert_eq!(r.gateway.records().len(), sent, "nothing was sent");
+        assert!(r.overridden("chamber.v_o2") && r.overridden("chamber.v_gate"));
+        let left = "overrides left on: chamber.v_gate, chamber.v_o2";
+        assert_eq!(
+            sessions(&r),
+            [
+                (text.to_owned(), Some(left.to_owned())),
+                ("login".to_owned(), None)
+            ]
+        );
+
+        // With none on, or the last one's release on its way, it names none.
+        for name in ["chamber.v_o2", "chamber.v_gate"] {
+            let off = r.latch(name, InterlockAction::Release);
+            r.gateway.submit(&service(), None, off).unwrap();
+        }
+        r.gateway
+            .session_event("service", Level::Service, event, None);
+        r.cycles(3);
+        assert!(!r.overridden("chamber.v_o2") && !r.overridden("chamber.v_gate"));
+        r.gateway
+            .session_event("service", Level::Service, event, None);
+        assert_eq!(
+            sessions(&r)[2..],
+            [(text.to_owned(), None), (text.to_owned(), None)]
+        );
+    }
+}
+
+/// Who set each override, and when, until it ends, however it ends.
+#[test]
+fn the_gateway_knows_who_set_an_override() {
+    let mut r = rig("");
+    let who = |r: &Rig| -> Vec<(String, Option<String>)> {
+        let devices = &r.gateway.description().devices;
+        let on = r.gateway.overrides().into_iter();
+        on.map(|o| {
+            (
+                devices[o.device.index()].name.clone(),
+                o.by.map(|by| by.user),
+            )
+        })
+        .collect()
+    };
     let engineer = Session::login(Level::Engineer);
+    assert_eq!(who(&r), []);
+    let before = chrono::Local::now();
     let o2 = r.latch("chamber.v_o2", InterlockAction::Override);
-    let h2 = r.latch("chamber.v_h2", InterlockAction::Override);
+    assert!(applied(r.run(&service(), o2)));
+    // Set again by another: it has been on since the first.
     assert!(applied(r.run(&engineer, o2)));
-    assert!(applied(r.run(&engineer, h2)));
+    let gate = r.latch("chamber.v_gate", InterlockAction::Override);
+    assert!(applied(r.run(&engineer, gate)));
+    let named = |device: &str, user: &str| (device.to_owned(), Some(user.to_owned()));
+    let both = [
+        named("chamber.v_gate", "engineer"),
+        named("chamber.v_o2", "service"),
+    ];
+    assert_eq!(who(&r), both);
+    let o2s = r.gateway.overrides().remove(1);
+    let since = o2s.by.as_ref().unwrap().since;
+    assert!(since >= before && since <= chrono::Local::now());
+    let text = o2s.by_text().unwrap();
+    assert!(text.starts_with("by service since "), "{text}");
+
+    let release = r.latch("chamber.v_gate", InterlockAction::Release);
+    assert!(applied(r.run(&service(), release)));
+    assert_eq!(who(&r), both[1..]);
+    // Set again after a release it is the new one's.
+    assert!(applied(r.run(&service(), gate)));
+    assert_eq!(who(&r)[0], named("chamber.v_gate", "service"));
     r.gateway
-        .session_changed(&Session::login(Level::Admin), "login");
+        .submit(&Session::nobody(), None, Command::AllOff)
+        .unwrap();
     r.cycles(3);
-    assert!(r.overridden("chamber.v_o2") && r.overridden("chamber.v_h2"));
-    // Service could override hydrogen but not oxygen.
-    r.gateway.session_changed(&service(), "login");
-    r.cycles(3);
-    assert!(!r.overridden("chamber.v_o2"));
-    assert!(r.overridden("chamber.v_h2"));
+    assert_eq!(who(&r), []);
+    assert!(applied(r.run(&engineer, o2)));
+    assert_eq!(who(&r), [named("chamber.v_o2", "engineer")]);
 }
 
 #[test]
@@ -323,7 +377,7 @@ fn temp(name: &str) -> PathBuf {
 }
 
 #[test]
-fn the_log_has_the_cause_and_what_cannot_be_overridden() {
+fn the_startup_log_has_what_cannot_be_overridden() {
     let mut r = rig("[device.\"chamber.v_o2\"]\n\"interlock.override\" = \"engineer\"\n");
     let dir = temp("policy");
     r.gateway.set_log(CommandLog::start(&dir).unwrap());
@@ -386,25 +440,6 @@ fn the_log_has_the_cause_and_what_cannot_be_overridden() {
     );
     assert!(notes.iter().all(|n| n["kind"] == "policy"));
 
-    let engineer = Session::login(Level::Engineer);
-    let on = r.latch("chamber.v_o2", InterlockAction::Override);
-    assert!(applied(r.run(&engineer, on)));
-    r.gateway.session_changed(&Session::nobody(), "auto-logout");
-    r.cycles(3);
-    let last: Value = serde_json::from_str(&r.gateway.entries().back().unwrap().to_json()).unwrap();
-    assert_eq!(last["command"], "interlock.release");
-    assert_eq!(last["cause"], "auto-logout");
-    assert_eq!(last["result"], "applied");
-    assert_eq!(last["target"], "chamber.v_o2");
-    // A client's own request has no cause.
-    let first_override = r
-        .gateway
-        .entries()
-        .iter()
-        .map(|e| serde_json::from_str::<Value>(&e.to_json()).unwrap())
-        .find(|v| v["command"] == "interlock.override")
-        .unwrap();
-    assert!(first_override.get("cause").is_none());
     r.gateway.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -505,21 +540,53 @@ fn what_a_trip_undoes_is_denied_while_lost() {
     assert_eq!(r.gateway.check(&service(), None, &open), Ok(()));
 }
 
-/// Logging out releases the override, and the valve it held open closes:
-/// both are in the log, the release first.
+/// D252: with a trip held off, a logout moves nothing. What Release says is what
+/// then moves, and the log has it after the release.
 #[test]
-fn logging_out_with_the_pressure_lost_trips() {
+fn a_logout_with_a_trip_held_off_moves_nothing_and_a_release_does_what_it_says() {
     let mut r = tripping("");
     r.open_and_wait(GATE);
     let on = r.latch(GATE, InterlockAction::Override);
     assert!(applied(r.run(&service(), on)));
+    let says = |r: &Rig| {
+        let n = r.gateway.description().devices.iter();
+        let n = n.clone().position(|d| d.name == GATE).unwrap();
+        let snapshot = r.gateway.snapshot();
+        let info = &r.gateway.description().devices[n];
+        info.release_effects(snapshot.interlocks[n], &snapshot.devices[n])
+    };
+    assert!(says(&r).is_empty(), "the pressure is good");
     r.chamber(HIGH);
     r.cycles(20);
-    assert_eq!(r.valve(GATE), ValveState::Open);
-    assert!(r.trips().is_empty());
-    r.gateway.session_changed(&Session::nobody(), "logout");
+    for event in [SessionEvent::Logout, SessionEvent::AutoLogout] {
+        r.gateway
+            .session_event("service", Level::Service, event, None);
+        r.cycles(200);
+        assert_eq!(r.valve(GATE), ValveState::Open);
+        assert!(r.overridden(GATE));
+        assert!(r.trips().is_empty());
+    }
+    // With the arm away, Close would wait for it.
+    let sends = |text: &str| {
+        vec![ReleaseEffect {
+            text: text.to_owned(),
+            not_met: vec!["chamber below 0.1 Torr".to_owned()],
+        }]
+    };
+    r.arm_home(false);
+    r.cycles(3);
+    assert_eq!(
+        says(&r),
+        sends("Close will wait for: robot arm must be home")
+    );
+    r.arm_home(true);
+    r.cycles(3);
+    assert_eq!(says(&r), sends("Release will send Close at once"));
+    let off = r.latch(GATE, InterlockAction::Release);
+    assert!(applied(r.run(&service(), off)));
     r.cycles(200);
     assert_eq!(r.valve(GATE), ValveState::Closed);
+    assert!(says(&r).is_empty(), "it is closed");
     let lines: Vec<Value> = r
         .gateway
         .entries()
@@ -528,9 +595,26 @@ fn logging_out_with_the_pressure_lost_trips() {
         .collect();
     let release = lines
         .iter()
-        .position(|l| l["command"] == "interlock.release" && l["cause"] == "logout");
+        .position(|l| l["command"] == "interlock.release" && l["user"] == "service");
     let trip = lines.iter().position(|l| l["kind"] == "trip");
     assert!(release.unwrap() < trip.unwrap());
+}
+
+/// Release says that a trip with a delay comes after it.
+#[test]
+fn release_says_the_delay_of_a_trip() {
+    let mut r = tripping("on_lost_delay_ms = 50\n");
+    r.open_and_wait(GATE);
+    let on = r.latch(GATE, InterlockAction::Override);
+    assert!(applied(r.run(&service(), on)));
+    r.chamber(HIGH);
+    r.cycles(20);
+    let devices = &r.gateway.description().devices;
+    let n = devices.iter().position(|d| d.name == GATE).unwrap();
+    let snapshot = r.gateway.snapshot();
+    let effects = devices[n].release_effects(snapshot.interlocks[n], &snapshot.devices[n]);
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0].text, "Release will send Close after 50 ms");
 }
 
 #[test]
@@ -577,4 +661,35 @@ fn a_behavior_failed_by_a_trip_names_the_device_and_the_reason() {
     };
     assert_eq!(text(0), "tripped: chamber.v_gate: chamber below 0.1 Torr");
     assert_eq!(text(9), "tripped: chamber.v_gate", "no such interlock");
+}
+
+/// Two interlocks that send the same command are one line, with both under it,
+/// and one that is met is not there.
+#[test]
+fn release_lists_each_condition_that_is_not_met_once() {
+    let r = rig("");
+    let devices = &r.gateway.description().devices;
+    let n = devices.iter().position(|d| d.name == "chamber.rf").unwrap();
+    let vc_api::DeviceStatus::RfGenerator(mut on) = r.gateway.snapshot().devices[n] else {
+        panic!("an RF generator");
+    };
+    (on.state, on.rf_on) = (vc_device::RfState::On, true);
+    let effects = |unmet| {
+        let latch = vc_api::InterlockStatus {
+            unmet,
+            overridden: true,
+            ..Default::default()
+        };
+        devices[n].release_effects(latch, &vc_api::DeviceStatus::RfGenerator(on))
+    };
+    let both = effects(0b11);
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].text, "Release will send RF off at once");
+    let reasons = [
+        "turbo at speed and gate valve open",
+        "match in auto or holding",
+    ];
+    assert_eq!(both[0].not_met, reasons);
+    assert_eq!(effects(0b10)[0].not_met, reasons[1..]);
+    assert!(effects(0).is_empty());
 }

@@ -2,8 +2,8 @@
 
 Status: current, planned 2027-01-01, cut down the same day (D251). Steps 25.1
 to 25.5 are done: the cycle has its new order, the trials of both tools have
-been run on it, All off has its own place, and a start names its version. Next
-is 25.6. The user approves both tools' documents in 25.7;
+been run on it, All off has its own place, and a start names its version. 25.6
+is built and tested, and the user has looked at the screens. Next is 25.7. The user approves both tools' documents in 25.7;
 until then `cargo xtask trials --check`, and with it CI, fails on the approvals.
 
 Six small changes to how the cyclic task decides, each for a finding of the
@@ -190,7 +190,7 @@ and after compare the code alone.
 - [x] **25.5 The start's version.** Part 5. *Check:* delete, and save again,
   between a start and its cycle: refused, and the log says why. A start after
   an edit of another behavior works. Done, see [below](#what-255-settled).
-- [ ] **25.6 The override.** Part 6. *Check:* with a trip held off, a logout, an
+- [x] **25.6 The override.** Part 6. *Check:* with a trip held off, a logout, an
   automatic logout, and a login at another level send no command and move
   nothing; Release says what will move and that is what moves; All off and a
   lost bus clear it; the log names what was left on; the user looks at both
@@ -314,6 +314,26 @@ is still 25.7's.
 - Two behaviors of one file with the very same tree are one to the task. If the first is
   deleted while its start waits, the second runs: the same commands, under the other
   name in the log.
+
+## What 25.6 settled
+
+- The release of overrides at a login or a logout is gone from the gateway, and with
+  it the only command the gateway ever sent by itself. A command's log entry has no
+  `cause` any more; older entries keep theirs.
+- **Who and since when** is kept by the gateway from the outcome of the Override. One
+  set again while it is on stays the first one's. For several the line says how many
+  and the oldest one's; each is listed on hover. Where the window is narrow the line is
+  shortened, and whole on hover.
+- **Release's question** says "Release will send Close at once", or after its delay, or
+  what it will wait for, with what is not met as a list under it, and otherwise
+  "Nothing will move." It follows the tool while it is open and
+  goes when the override ends another way. It is the same in both applications and on
+  the Maintenance tab.
+- **At a logout by hand** each override is listed with who set it and what its release
+  will do, and has its own Release there, which asks no second time. The list
+  scrolls, and the two answers stay on the screen.
+- An automatic logout closes any question that is open. `vc-bench` has no automatic
+  logout, as before; it has the line, the question, and the list.
 
 ## Acceptance criteria
 

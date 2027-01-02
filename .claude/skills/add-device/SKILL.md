@@ -589,8 +589,8 @@ assumptions, with their own hands: never run `--approve`.
 - Ask for what only they can see: meter readings, LEDs, the screen. For a
   device with outputs, a `kill -9` with the outputs on.
 - With the bench file's interlock: the blocked command is disabled with
-  its reason, the override (as Service) lets it through, and logging out
-  releases it.
+  its reason, the override (as Service) lets it through, and Release,
+  which asks first, ends it. Logging out does not.
 - With `on_lost` added to it: with the device away from rest, taking the
   input away moves it, and the log has one `trip` entry.
 - The bench behavior test with the device in it (step 7):
