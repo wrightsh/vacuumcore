@@ -1,8 +1,8 @@
 # Goal 25 — Cyclic control integrity
 
-Status: current, planned 2027-01-01, cut down the same day (D251). Step 25.1
-is done: what each finding does today is in tests. Nothing is changed yet.
-Next is 25.2.
+Status: current, planned 2027-01-01, cut down the same day (D251). Steps 25.1
+and 25.2 are done: the cycle has its new order. Next are the trials, 25.3: the
+approved documents of both tools no longer match until they are run and read.
 
 Six small changes to how the cyclic task decides, each for a finding of the
 [production review](../review/README.md). No device kind, no mode, no file
@@ -57,6 +57,8 @@ after the other. In its place, in each cycle:
 
 - Step 5 stays in turn. Of two commands that exclude each other, the first in
   the file passes and the second sees it is no longer so, as now (D65).
+- All off is taken in step 2, not in step 5. Otherwise a fault in that cycle with
+  `on_fault = "hold"` would keep an output on that All off had switched off.
 - A device with a command is stepped twice at the same bus time, first without
   it. No time passes between the two, so no filter or timer runs twice. Each
   kind is checked for it: 25.2.
@@ -170,10 +172,11 @@ and after compare the code alone.
   both file orders, the timeout against a Close and against a Reset, F029, a command after All off
   in one cycle, a queue refilled while it is read, and F033. *Check:* each shows
   the finding. Done, see [below](#what-the-tests-of-251-show).
-- [ ] **25.2 The cycle's order.** Parts 1 and 2. For every kind, a test that a
+- [x] **25.2 The cycle's order.** Parts 1 and 2. For every kind, a test that a
   step without a command and then one with it, at one time, does what one step
   did, but for the timeout above. *Check:* 25.1's tests for F024, the timeout,
   and F029 turn; two opens in one cycle still cannot both pass; nothing allocates.
+  Done, see [below](#what-252-found).
 - [ ] **25.3 The trials.** Both tools, all of them, before anything else is
   built on it. *Check:* every cell whose class moved is named with its cause.
   One that got worse is settled with the user before 25.4. The two
@@ -195,7 +198,8 @@ and after compare the code alone.
 
 ## What the tests of 25.1 show
 
-Each test says in its comment which step changes it.
+"Today" is the code before 25.2. A test that a step has turned has a new name that
+says what happens now; one that still shows its finding names the step to come.
 
 | Finding | Test | Today | Changed in |
 |---|---|---|---|
@@ -208,6 +212,28 @@ Each test says in its comment which step changes it.
 | F014, full queue | `vc-api/src/local.rs`, `commands_are_bounded_and_ordered` (from before) | All off is refused | 25.4 |
 | F016 | `local.rs`, `a_queue_refilled_while_it_is_read_is_read_on` and `loads_sent_while_they_are_taken_are_taken_too` | One cycle takes 20 commands through a queue of 2, and 20 loads through a ring of 8 | 25.4 |
 | F033 | `vc-gateway/tests/behaviors.rs`, `a_start_runs_the_behavior_that_a_delete_moved_into_its_slot` and `a_start_runs_what_was_saved_over_its_behavior` | The other behavior runs and opens the argon valve. The log has the start of the one asked for as applied | 25.5 |
+
+## What 25.2 found
+
+- The tests for F024, the timeout, and F029 turned. Two others counted on the
+  cycle that is gone and were changed, the two the sketch had named.
+- **Found while building it:** All off, or a trip, in the cycle of a fault that holds
+  its output. Both leave it off, with a test
+  (`all_off_or_a_trip_in_the_cycle_of_a_fault_that_holds_leaves_the_output_off`).
+- The bench's `byhand.flow` gets to its fourth node two cycles sooner, since trees see
+  the devices a cycle sooner. The three cells compared with the real bus in step
+  23.10 keep their class and the time from fault to detection; the times in their
+  test in `xtask` moved by 20 ms. The bench was not run again.
+- **Every kind** (`vc-device/tests/two_steps.rs`): 40,000 cycles of inputs and
+  commands drawn at random, per kind and setting. Stepped twice or once, a device
+  shows the same in that cycle and in the second after it. What differs, besides
+  what ended in that cycle, is two things, and both are harmless:
+  - Rotation drive: a pulse in the cycle of a command counts for the speed before the
+    command, not for the new one.
+  - Geneva indexer: a Stop in the cycle the motor or the direction relay was due.
+    The output is never written on. The wait for the relay starts again.
+- **A finding, not fixed here:** the Geneva indexer's filter for "the index is off"
+  is not cleared when an index is counted. See [ROADMAP.md](../../ROADMAP.md).
 
 ## Acceptance criteria
 

@@ -329,7 +329,7 @@ behavior trees; devices run state machines.
   numbers over two registers, which the port now reads and writes.
   Plan: [docs/goals/goal-24-omega-platinum.md](docs/goals/goal-24-omega-platinum.md)
 
-- **Goal 25 — Cyclic control integrity.** Current, nothing built. Every
+- **Goal 25 — Cyclic control integrity.** Current; steps 25.1 and 25.2 done. Every
   device reads its inputs before anything is decided, so the order of the
   device file no longer matters to an interlock. All off goes first and
   cannot be refused, a cycle takes only what was waiting, a start runs the
@@ -374,6 +374,10 @@ F058) are placed below where something is to be done about them. Its own
   - "outputs are off" is said when the program only knows that it asked (F025);
   - Regen can be opened on a cold cryo pump by hand (F049): an interlock in the
     evaporator's device file, which the trials then show;
+  - an index that the Geneva indexer sees for a single cycle leaves the filter of
+    the next "off" already run out (found in step 25.2): it can count an index
+    twice, which ends in a wrong position fault. `at_index` has to clear
+    `off_since`;
   - the stated Rust version is too old, `cargo xtask` can change the lock file,
     and a build does not say its commit (F001 to F003).
 

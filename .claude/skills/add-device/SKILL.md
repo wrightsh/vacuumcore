@@ -145,6 +145,10 @@ the same. What differs:
   - Faults that only make sense while running should not fire at rest
     (an idle MFC with no readback is not a fault).
   - Not a finite number in a value command is rejected, never clamped.
+- The task steps a device with a command twice in one cycle, first with the
+  inputs alone and then with the command, at the same time (Goal 25, D236). Count
+  an edge or a pulse once, and time a filter from bus time, never by steps. Add the
+  kind to `crates/vc-device/tests/two_steps.rs`, which checks it.
 - Unit tests in the same file: every state, every fault, each `on_fault`
   setting, refusals, Reset, bus loss, invalid inputs, filters riding out a
   short glitch and firing on a long one. Export the types in `lib.rs`.

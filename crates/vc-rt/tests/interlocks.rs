@@ -1269,8 +1269,9 @@ fn no_trip_switches_an_output_on() {
     }
 }
 
-// Goal 25: what one cycle decides. Each of these shows what a finding of the
-// production review does today; the step that changes it is named.
+// Goal 25: what one cycle decides. Written in step 25.1 to show what the
+// findings of the production review did, and turned by the step that changed it.
+// One that still shows a finding names the step to come.
 
 /// The demo tool with the chamber's gauge before its gate valve in the file,
 /// or after it, as it ships.
@@ -1296,25 +1297,20 @@ fn gauge_first(first: bool) -> String {
 }
 
 /// F024: the gate's Open in the cycle its pressure is lost, too high or the
-/// gauge invalid. With the gauge after the gate in the file, the gate asks the
-/// gauge's last reading and opens. Step 25.2 refuses it in both orders.
+/// gauge invalid, is refused in every order of the file: every device has
+/// taken its inputs before (D235).
 #[test]
-fn an_open_in_the_cycle_its_pressure_is_lost_depends_on_the_files_order() {
+fn an_open_in_the_cycle_its_pressure_is_lost_is_refused_in_every_order() {
     // 7 V is 10 Torr; 10.24 V is over the input's range.
     for lost in [gauge_raw(7.0), i32::from(i16::MAX)] {
-        for (first, wanted) in [(true, INTERLOCKED), (false, Applied)] {
+        for first in [true, false] {
             let mut r = rig_with(&gauge_first(first));
             assert_eq!(r.unmet(GATE), 0);
             r.force(GAUGE, Some(lost));
             let got = r.one(GATE, DeviceCommand::Open);
-            assert_eq!(got, wanted, "gauge first: {first}, raw {lost}");
-            // By the end of that cycle the interlock is known to be lost.
+            assert_eq!(got, INTERLOCKED, "gauge first: {first}, raw {lost}");
             assert_eq!(r.unmet(GATE), 0b01);
-            let moved = match first {
-                true => ValveState::Closed,
-                false => ValveState::Opening,
-            };
-            assert_eq!(r.valve(GATE), moved);
+            assert_eq!(r.valve(GATE), ValveState::Closed);
         }
     }
 }
@@ -1322,8 +1318,12 @@ fn an_open_in_the_cycle_its_pressure_is_lost_depends_on_the_files_order() {
 /// The gate told to open with its open switch held off, up to the cycle
 /// before its time to open runs out.
 fn gate_about_to_time_out() -> Rig {
+    about_to_time_out(DEMO_DEVICES)
+}
+
+fn about_to_time_out(devices: &str) -> Rig {
     let opening = || {
-        let mut r = rig();
+        let mut r = rig_with(devices);
         r.force("di.ch3", Some(0));
         assert_eq!(r.one(GATE, DeviceCommand::Open), Applied);
         r
@@ -1342,19 +1342,20 @@ fn gate_about_to_time_out() -> Rig {
     r
 }
 
-/// D236: a Close in the cycle the time to open runs out hides the timeout:
-/// the gate closes with no fault. Step 25.2 makes it a fault, and the Close
-/// is refused.
+/// D236: a Close in the cycle the time to open runs out does not hide the
+/// timeout: the gate faults, and the Close is refused.
 #[test]
-fn a_close_in_the_cycle_of_the_timeout_hides_it() {
+fn a_close_in_the_cycle_of_the_timeout_does_not_hide_it() {
     let mut r = gate_about_to_time_out();
-    assert_eq!(r.one(GATE, DeviceCommand::Close), Applied);
-    assert_eq!(r.valve(GATE), ValveState::Closing);
-    r.settle(GATE, ValveState::Closed);
+    assert_eq!(
+        r.one(GATE, DeviceCommand::Close),
+        Rejected(RejectReason::RefusedByDevice)
+    );
+    assert_eq!(r.valve(GATE), ValveState::Fault);
 }
 
-/// D236: a Reset in the same cycle is refused, and the fault stands. Step
-/// 25.2 keeps it so.
+/// D236: a Reset in the same cycle was not sent for that fault. It is
+/// refused, and the fault stands. The next one is taken.
 #[test]
 fn a_reset_in_the_cycle_of_the_timeout_is_refused() {
     let mut r = gate_about_to_time_out();
@@ -1363,8 +1364,40 @@ fn a_reset_in_the_cycle_of_the_timeout_is_refused() {
         Rejected(RejectReason::RefusedByDevice)
     );
     assert_eq!(r.valve(GATE), ValveState::Fault);
-    r.steps(5);
+    assert_eq!(r.one(GATE, DeviceCommand::Reset), Applied);
+    assert_eq!(r.valve(GATE), ValveState::Closing);
+}
+
+/// The same gate with `on_fault = "hold"`: what goes off in the cycle of the
+/// fault stays off, though the fault holds the output as it was.
+#[test]
+fn all_off_or_a_trip_in_the_cycle_of_a_fault_that_holds_leaves_the_output_off() {
+    let hold = |devices: &str| {
+        let at = devices.find("name = \"v_gate\"").unwrap();
+        let (before, gate) = devices.split_at(at);
+        let gate = gate.replacen("on_fault = \"off\"", "on_fault = \"hold\"", 1);
+        format!("{before}{gate}")
+    };
+    // Held, with nothing else in that cycle.
+    let mut r = about_to_time_out(&hold(DEMO_DEVICES));
+    r.steps(1);
     assert_eq!(r.valve(GATE), ValveState::Fault);
+    assert_eq!(r.gate_output(), 1, "held");
+
+    let mut r = about_to_time_out(&hold(DEMO_DEVICES));
+    r.step(&[Command::AllOff]);
+    assert_eq!(r.gate_output(), 0, "All off");
+    r.steps(5);
+    assert_eq!(r.gate_output(), 0);
+
+    let mut r = about_to_time_out(&hold(DEMO_DEVICES));
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.steps(1);
+    assert_eq!(r.valve(GATE), ValveState::Fault);
+    assert_eq!(r.tripped(GATE), 0b1);
+    assert_eq!(r.gate_output(), 0, "the trip");
+    r.steps(5);
+    assert_eq!(r.gate_output(), 0);
 }
 
 /// F014: commands behind All off in one cycle. An Open is refused, since the

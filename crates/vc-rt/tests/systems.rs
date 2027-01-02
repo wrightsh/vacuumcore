@@ -1392,10 +1392,9 @@ fn a_system_behavior_that_fails_fails_the_run_node() {
 fn a_device_fault_in_a_system_fails_the_tools_behavior() {
     let mut r = tooled();
     assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    // The chamber sees the fault in the cycle it happens. The tool ticks
+    // before the systems, so it sees the chamber's failure the cycle after.
     r.fault_rough();
-    // The chamber sees the fault on its next tick. The tool ticks before
-    // the systems, so it sees the chamber's failure the cycle after.
-    r.step(&[]);
     assert_eq!(r.owner("chamber").run, RunStatus::Failed);
     assert_eq!(r.owner("tool").run, RunStatus::Running);
     r.step(&[]);
@@ -2124,9 +2123,7 @@ fn a_held_trip_does_not_fail_the_behavior() {
 fn a_trees_command_displaced_by_a_trip() {
     let mut r = tripping();
     r.force(GAUGE, Some(gauge_raw(7.0)));
-    // The gauge is after the valve in the file: the valve sees the
-    // pressure, and trips, in the second cycle from here.
-    r.step(&[]);
+    // The valve sees the pressure, and trips, in this cycle.
     assert_eq!(r.tripped(GATE), 0);
     assert_eq!(r.start("chamber", "reset_gate"), Applied);
     assert_eq!(r.tripped(GATE), 0b1, "the trip went first");
@@ -3285,15 +3282,15 @@ fn settings_never_change_under_a_run() {
     assert_eq!(load.result, Some(Err(RejectReason::UnknownTarget)));
 }
 
-// Goal 25: what one cycle decides. Each of these shows what a finding of the
-// production review does today; the step that changes it is named.
+// Goal 25: what one cycle decides. Written in step 25.1 to show what the
+// findings of the production review did, and turned by the step that changed it.
+// One that still shows a finding names the step to come.
 
-/// F029: the tool's check passes on a state whose system has a device in
-/// Fault: in the cycle the fault's input arrives, and in the next, where the
-/// fault is already shown. The tool ticks before the system withdraws its
-/// state. Step 25.2 fails both.
+/// F029: the tool's check does not pass on a state whose system has a device
+/// that went to Fault by this cycle's inputs, nor in the next cycle: the state
+/// is withdrawn before the tool ticks (D238).
 #[test]
-fn a_tools_check_passes_on_the_state_of_a_system_with_a_new_fault() {
+fn a_tools_check_fails_on_the_state_of_a_system_with_a_new_fault() {
     let claimed = || {
         let mut r = tooled();
         assert_eq!(r.start("chamber", "claim"), Applied);
@@ -3316,21 +3313,36 @@ fn a_tools_check_passes_on_the_state_of_a_system_with_a_new_fault() {
         assert_eq!(r.is_fault(rough), known);
         assert_eq!(r.start("tool", "check_vacuum"), Applied);
         assert!(r.is_fault(rough));
-        assert_eq!(r.owner("tool").run, RunStatus::Succeeded, "known: {known}");
-        assert_eq!(r.state("tool"), Some("done"));
+        assert_eq!(r.owner("tool").run, RunStatus::Failed, "known: {known}");
+        assert_eq!(r.state("tool"), None);
+        assert_eq!(r.state("chamber"), None);
     }
-    // A cycle later it fails.
+    // With no fault it passes.
     let mut r = claimed();
-    r.steps(cycles + 1);
+    r.force("di.ch2", None);
+    assert_eq!(r.start("tool", "check_vacuum"), Applied);
+    assert_eq!(r.owner("tool").run, RunStatus::Succeeded);
+}
+
+/// The same for a trip (D94), which is found after the trees have ticked: the
+/// tool sees its effect in the cycle after, and no later.
+#[test]
+fn a_tools_check_fails_in_the_cycle_after_a_trip() {
+    let mut r = tripping();
+    assert_eq!(r.start("chamber", "claim"), Applied);
+    assert_eq!(r.state("chamber"), Some("high_vacuum"));
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.step(&[]);
+    assert_eq!(r.tripped(GATE), 0b1);
     assert_eq!(r.start("tool", "check_vacuum"), Applied);
     assert_eq!(r.owner("tool").run, RunStatus::Failed);
 }
 
 /// F024 from a tree: the demo's gate, opened by a behavior in the cycle the
-/// pressure rises. The gauge is after the gate in the file. Step 25.2 refuses
-/// it, as it does a person's.
+/// pressure rises, is refused as a person's Open is. The gauge is after the
+/// gate in the file.
 #[test]
-fn a_trees_open_in_the_cycle_the_pressure_rises_passes() {
+fn a_trees_open_in_the_cycle_the_pressure_rises_is_refused() {
     let chamber = r#"{ "states": ["any"], "behaviors": [
       { "name": "open_gate", "root": { "kind": "command", "title": "Open gate",
         "commands": [ { "device": "v_gate", "command": "valve.open" } ] } } ] }"#;
@@ -3341,7 +3353,16 @@ fn a_trees_open_in_the_cycle_the_pressure_rises_passes() {
     r.force(GAUGE, Some(gauge_raw(7.0)));
     assert_eq!(r.start("chamber", "open_gate"), Applied);
     assert!(r.pressure() > 1.0, "{} Torr", r.pressure());
-    assert_eq!(r.valve(GATE), ValveState::Opening);
+    assert_eq!(r.valve(GATE), ValveState::Closed);
+    assert_eq!(r.finish("chamber", 5), RunStatus::Failed);
+    assert_eq!(
+        r.failure("chamber").reason,
+        FailReason::Rejected {
+            device: r.id(GATE),
+            reason: RejectReason::Interlocked,
+            interlock: Some(0),
+        }
+    );
 }
 
 /// F014: a system's switch to Behavior and a start, behind All off in one

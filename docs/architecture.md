@@ -132,6 +132,23 @@ Opening, Closing, or Fault, and accepts Open, Close, and Reset.
 - State machines are stepped from the cyclic task and obey the real-time
   rules.
 
+### The order of a cycle (Goal 25, D235, D236, D238)
+
+1. Take the exchange and the waiting commands.
+2. Read the inputs, and step every device once with no command. What each was
+   doing is judged here: a move that runs out of time faults, whatever command
+   came with it. All off is taken in this step.
+3. Withdraw the state of a system that has a new device fault or trip.
+4. Tick the tool, then the systems.
+5. For each device in turn: its trips, its interlocks, and its command, if it
+   has one. That is a second step at the same bus time.
+6. Write the outputs and publish the snapshot.
+
+So no decision asks a device for its last cycle's reading, and where a device is
+in the file decides only which of two commands that exclude each other passes
+(D65). A Reset in the cycle a fault appears is refused. The tool sees a trip one
+cycle after it, as trips are found after the trees have ticked.
+
 ## Software interlocks
 
 An interlock lets a device refuse a command while conditions on other
