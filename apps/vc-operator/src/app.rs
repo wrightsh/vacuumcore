@@ -5191,10 +5191,10 @@ mod tests {
             h.get_by_label("vent tree");
             h.get_by_label("Open vent valve command idle");
             // Clicking a node shows what it is.
-            h.get_by_label("Wait for 700 Torr wait_until idle").click();
+            h.get_by_label("Wait for 705 Torr wait_until idle").click();
             steps(&mut h, 3);
             h.get_by_label("Node");
-            h.get_by_label("g_chamber above 700 Torr: not met");
+            h.get_by_label("g_chamber above 705 Torr: not met");
         }
     }
 

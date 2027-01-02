@@ -8,7 +8,7 @@
 #   D  Detected, at rest
 #   M  Masked
 format = 1
-approved = "2026-12-29"
+approved = "2027-01-01"
 digest = "fb61861264744b59b7c36f6baf0682455e69e343a7c9601ef298a18053ccab73"
 
 [[behavior]]
@@ -678,7 +678,7 @@ points = ["before", "n2", "n3", "n3+10%", "n3+50%", "n3+90%", "n4", "n5", "n6", 
 "chamber.v_vent:stuck" = "D DDDDDDDDMMMMMM"
 "di_rf.arm_home:force=0" = "R RRMMMMMMMMMMMM"
 "di_rf.arm_home:force=1" = "M MMMMMMMMMMMMMM"
-"plant:air_lost" = "S DDDDDDDDDDDDSM"
+"plant:air_lost" = "D DDDDDDDDDDDDMM"
 
 [[behavior]]
 name = "chamber.argon_oxygen"

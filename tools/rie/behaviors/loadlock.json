@@ -53,8 +53,8 @@
             "commands": [
               { "device": "v_vent", "command": "valve.open", "until": "open" }
             ] },
-          { "kind": "wait_until", "title": "Wait for 700 Torr",
-            "conditions": [ { "device": "g_lock", "above": 700.0 } ],
+          { "kind": "wait_until", "title": "Wait for 705 Torr",
+            "conditions": [ { "device": "g_lock", "above": 705.0 } ],
             "timeout_ms": 60000 },
           { "kind": "set_state", "state": "vented" }
         ]

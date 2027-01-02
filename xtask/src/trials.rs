@@ -1010,7 +1010,7 @@ mod tests {
             }
         }
 
-        const FULL: &str = r#"[ { "device": "g_chamber", "above": 700.0 } ]"#;
+        const FULL: &str = r#"[ { "device": "g_chamber", "above": 705.0 } ]"#;
 
         /// The close of the vent valve when `vent` fails, and one of the roughing
         /// valve, which is shut already.
@@ -1156,7 +1156,7 @@ mod tests {
                 assert!(text.contains(&format!("--tool {tool} --cell '{id} @ ")));
             });
             // It says `vented` too soon, with nothing broken: that is said first.
-            let soon = |text: String| edited(&text, FULL, &FULL.replace("700", "600"));
+            let soon = |text: String| edited(&text, FULL, &FULL.replace("705", "600"));
             copy_of_the_demo(Path::new(tool), soon);
             run(&of(tool).unwrap(), &|ran, whole| {
                 let (text, moved) = changed(&repo, ran, whole, "chamber.vent").unwrap();
