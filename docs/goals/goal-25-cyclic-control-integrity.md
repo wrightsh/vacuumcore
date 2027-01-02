@@ -1,8 +1,9 @@
 # Goal 25 — Cyclic control integrity
 
 Status: current, planned 2027-01-01, cut down the same day (D251). Steps 25.1
-and 25.2 are done: the cycle has its new order. Next are the trials, 25.3: the
-approved documents of both tools no longer match until they are run and read.
+to 25.3 are done: the cycle has its new order, and the trials of both tools have
+been run on it. Next is 25.4. The user approves both tools' documents in 25.7;
+until then `cargo xtask trials --check`, and with it CI, fails on the approvals.
 
 Six small changes to how the cyclic task decides, each for a finding of the
 [production review](../review/README.md). No device kind, no mode, no file
@@ -177,10 +178,11 @@ and after compare the code alone.
   did, but for the timeout above. *Check:* 25.1's tests for F024, the timeout,
   and F029 turn; two opens in one cycle still cannot both pass; nothing allocates.
   Done, see [below](#what-252-found).
-- [ ] **25.3 The trials.** Both tools, all of them, before anything else is
+- [x] **25.3 The trials.** Both tools, all of them, before anything else is
   built on it. *Check:* every cell whose class moved is named with its cause.
   One that got worse is settled with the user before 25.4. The two
   causes known from the sketch (below) were fixed in the demo's behaviors first.
+  Done, see [below](#what-the-trials-of-253-show).
 - [ ] **25.4 All off and the count.** Parts 3 and 4. *Check:* All off with the
   queue full; a command on either side of it in one cycle; a start that waits
   for its table.
@@ -234,6 +236,54 @@ says what happens now; one that still shows its finding names the step to come.
     The output is never written on. The wait for the relay starts again.
 - **A finding, not fixed here:** the Geneva indexer's filter for "the index is off"
   is not cleared when an index is counted. See [ROADMAP.md](../../ROADMAP.md).
+
+## What the trials of 25.3 show
+
+All 8,249 trials of the evaporator and all 38,269 of the RIE, 2027-01-01, against
+what the user approved. **No cell got worse.** Five changed class:
+
+| Cell | Was | Is | Cause |
+|---|---|---|---|
+| RIE `chamber.pump_down` / `tmp:stalled`, `tmp[di.ch7]:force=0`, `tmp[di.ch8]:force=1` | Detected, not at rest | Detected, at rest | 1 |
+| RIE `loadlock.pump_down` / `g_lock:offset_v=0.5` | Silent | Masked | 1 |
+| Evaporator `chamber.regenerate` / `g_chamber[ai_101.ch1.error]:force=1` | Masked | Detected, at rest | 2 |
+
+Inside the cells 149 points of a run have another class, 37 and 112. There are two causes:
+
+1. **A node no longer ends on the last cycle's reading** (141 points). A fault set in
+   the cycle a wait or a command would end used to come too late for it: the tree
+   read the devices as the last cycle had left them. Now that node sees the fault.
+   Checked on the code of before, with the fault set one cycle sooner: all 141 then
+   have today's class. 130 have the same events as well. In the other 11 the end is
+   the same: the reason given is the device's fault and not the timeout of the same
+   cycle (4), RF is switched off by the behavior and not by its trip (6), and one
+   line on a reading is not there (1). RF still goes off in the cycle of the fault:
+   `rf_goes_off_in_the_cycle_the_turbo_faults` in `vc-gateway/tests/demo_abort.rs`.
+2. **A fault or a trip is seen in the cycle a behavior starts** (8 points, all at
+   `before` or the first node), and not in the cycle after. The behavior then fails
+   before its first command and not after it.
+
+65 points got worse, from a pass to a fail or from Silent to not at rest, each in a
+cell that had failed already. **Each of them now has the class that the point before
+it had in the approved document.** So no failure is new; its window is one cycle
+longer at that end:
+
+| Behavior, at | Points | What is left |
+|---|---|---|
+| `chamber.pump_down` n5, both flow checks s1.n20 and s4.n20 | 35 | The wait for the crossover pressure fails and the roughing valve stays open |
+| `loadlock.pump_down` n5, `loadlock.vent` n5 | 10 | The load lock's own valve stays open |
+| `chamber.argon_oxygen` n4 | 7 | The gas valves stay open |
+| `chamber.gas_off` n2, `tool.shut_down` n2 | 6 | It fails on the fault before it has shut the gas valves |
+| `chamber.pump_down` n9, both flow checks s4.n23 | 4 | `high_vacuum` is said on a pressure that is not |
+| `chamber.process[descum]` n3 | 2 | An MFC that passes gas when shut |
+| `tool.prepare` n3+10% | 1 | The argon valve is stuck, and the oxygen valve stays open |
+
+These are the demo's known gaps: a behavior that fails and has nothing to put its
+valves back. The clean-up of its behaviors in [ROADMAP.md](../../ROADMAP.md) has
+them, and `argon_oxygen` and `gas_off` go there.
+
+The user accepted the 65 points as they are, 2027-01-01. The approval of the documents
+is still 25.7's.
 
 ## Acceptance criteria
 

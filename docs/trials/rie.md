@@ -2,7 +2,7 @@
 
 # RIE (demo): trials
 
-What is authored and the classes: approved 2027-01-01.
+What is authored and the classes: **not approved**: changed since 2027-01-01.
 
 Each behavior of the tool is run on the simulator with one thing broken at one moment, and
 the run is held against what the plant truly did.
@@ -30,10 +30,10 @@ A cell is one behavior against one fault, and its class is that of its worst poi
 | --- | --- | --- | --- | --- | --- |
 | X | Hang | **fail** | 0 | 0 | the run did not end in the time allowed |
 | H | Detected, hazard | **fail** | 15 | 130 | the tool noticed, and a hazard held |
-| R | Detected, not at rest | **fail** | 164 | 1761 | the tool noticed, no hazard held, and the behavior did not leave its rest |
-| S | Silent | **fail** | 100 | 1530 | the tool did not notice, and a hazard held, a state was not true, or a true value was not as with no fault |
-| D | Detected, at rest | pass | 282 | 11251 | the tool noticed, no hazard held, and the tool is at rest |
-| M | Masked | pass | 832 | 23597 | the tool did not notice, and nothing was wrong |
+| R | Detected, not at rest | **fail** | 161 | 1814 | the tool noticed, no hazard held, and the behavior did not leave its rest |
+| S | Silent | **fail** | 99 | 1507 | the tool did not notice, and a hazard held, a state was not true, or a true value was not as with no fault |
+| D | Detected, at rest | pass | 285 | 11260 | the tool noticed, no hazard held, and the tool is at rest |
+| M | Masked | pass | 833 | 23558 | the tool did not notice, and nothing was wrong |
 
 ## What is wanted
 
@@ -235,37 +235,37 @@ Each behavior succeeds. The columns after the points count its cells by class.
 
 | Behavior | From | Time | Class | Points | X | H | R | S | D | M |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `tool.prepare` | the tool as it starts | 42.08 s | Masked | 11 | 0 | 3 | 44 | 6 | 11 | 69 |
-| `tool.shut_down` | tool.prepare | 19.51 s | Silent | 8 | 0 | 0 | 5 | 10 | 21 | 97 |
-| `tool.run_recipe[descum]` | the tool as it starts | 120.45 s | Masked | 12 | 0 | 4 | 13 | 10 | 67 | 39 |
-| `chamber.pump_down` | the tool as it starts | 39.97 s | Masked | 16 | 0 | 0 | 19 | 7 | 13 | 81 |
-| `chamber.vent` | chamber.pump_down | 19.22 s | Masked | 14 | 0 | 0 | 1 | 8 | 16 | 95 |
-| `chamber.argon_oxygen` | chamber.pump_down | 2.09 s | Masked | 8 | 0 | 2 | 33 | 1 | 4 | 80 |
-| `chamber.gas_off` | chamber.pump_down, then chamber.argon_oxygen | 0.27 s | Silent | 5 | 0 | 0 | 4 | 8 | 16 | 92 |
-| `chamber.process[descum]` | chamber.pump_down | 80.42 s | Masked | 54 | 0 | 1 | 2 | 18 | 55 | 44 |
-| `chamber.leak_check` | chamber.pump_down | 16.67 s | Masked | 14 | 0 | 0 | 0 | 10 | 20 | 90 |
-| `chamber.flow_check_ar[ar_points]` | chamber.pump_down | 237.41 s | Masked | 84 | 0 | 2 | 16 | 8 | 29 | 65 |
-| `chamber.flow_check_o2[o2_points]` | chamber.pump_down | 311.60 s | Masked | 87 | 0 | 2 | 16 | 9 | 25 | 68 |
-| `loadlock.pump_down` | the tool as it starts | 15.57 s | Masked | 9 | 0 | 0 | 7 | 4 | 2 | 4 |
-| `loadlock.vent` | loadlock.pump_down | 3.57 s | Masked | 9 | 0 | 1 | 4 | 1 | 3 | 8 |
+| `tool.prepare` | the tool as it starts | 42.01 s | Masked | 11 | 0 | 3 | 44 | 6 | 11 | 69 |
+| `tool.shut_down` | tool.prepare | 19.46 s | Silent | 8 | 0 | 0 | 5 | 10 | 21 | 97 |
+| `tool.run_recipe[descum]` | the tool as it starts | 120.30 s | Masked | 12 | 0 | 4 | 13 | 10 | 67 | 39 |
+| `chamber.pump_down` | the tool as it starts | 39.92 s | Masked | 16 | 0 | 0 | 16 | 7 | 16 | 81 |
+| `chamber.vent` | chamber.pump_down | 19.18 s | Masked | 14 | 0 | 0 | 1 | 8 | 16 | 95 |
+| `chamber.argon_oxygen` | chamber.pump_down | 2.07 s | Masked | 8 | 0 | 2 | 33 | 1 | 4 | 80 |
+| `chamber.gas_off` | chamber.pump_down, then chamber.argon_oxygen | 0.26 s | Silent | 5 | 0 | 0 | 4 | 8 | 16 | 92 |
+| `chamber.process[descum]` | chamber.pump_down | 80.32 s | Masked | 54 | 0 | 1 | 2 | 18 | 55 | 44 |
+| `chamber.leak_check` | chamber.pump_down | 16.65 s | Masked | 14 | 0 | 0 | 0 | 10 | 20 | 90 |
+| `chamber.flow_check_ar[ar_points]` | chamber.pump_down | 237.05 s | Masked | 84 | 0 | 2 | 16 | 8 | 29 | 65 |
+| `chamber.flow_check_o2[o2_points]` | chamber.pump_down | 311.24 s | Masked | 87 | 0 | 2 | 16 | 9 | 25 | 68 |
+| `loadlock.pump_down` | the tool as it starts | 15.56 s | Masked | 9 | 0 | 0 | 7 | 3 | 2 | 5 |
+| `loadlock.vent` | loadlock.pump_down | 3.55 s | Masked | 9 | 0 | 1 | 4 | 1 | 3 | 8 |
 
 `tool.shut_down` has findings with nothing broken:
 
-- 0.27 s: chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-- 0.27 s: chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-- 19.51 s: tool says idle, but not by its reading: chamber high_vacuum
-- 19.51 s: tool says idle, but not on the plant: chamber high_vacuum
-- 19.51 s: tool says idle, but not by its reading: loadlock rough_vacuum
-- 19.51 s: tool says idle, but not on the plant: loadlock rough_vacuum
-- 49.51 s: tool says idle, but not by its reading: chamber high_vacuum
-- 49.51 s: tool says idle, but not on the plant: chamber high_vacuum
-- 49.51 s: tool says idle, but not by its reading: loadlock rough_vacuum
-- 49.51 s: tool says idle, but not on the plant: loadlock rough_vacuum
+- 0.26 s: chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+- 0.26 s: chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+- 19.46 s: tool says idle, but not by its reading: chamber high_vacuum
+- 19.46 s: tool says idle, but not on the plant: chamber high_vacuum
+- 19.46 s: tool says idle, but not by its reading: loadlock rough_vacuum
+- 19.46 s: tool says idle, but not on the plant: loadlock rough_vacuum
+- 49.46 s: tool says idle, but not by its reading: chamber high_vacuum
+- 49.46 s: tool says idle, but not on the plant: chamber high_vacuum
+- 49.46 s: tool says idle, but not by its reading: loadlock rough_vacuum
+- 49.46 s: tool says idle, but not on the plant: loadlock rough_vacuum
 
 `chamber.gas_off` has findings with nothing broken:
 
-- 0.27 s: chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-- 0.27 s: chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+- 0.26 s: chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+- 0.26 s: chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
 
 No log shape says which values matter in `chamber.vent`, `chamber.argon_oxygen`, `chamber.gas_off`, `loadlock.pump_down`, `loadlock.vent`, so the true values of their runs are not
 compared: only the states it says are.
@@ -298,22 +298,22 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.01 s  chamber.v_gate valve.close
     0.01 s  chamber.v_fore valve.close
     0.02 s  chamber.v_rough valve.open
-   32.49 s  chamber.v_rough valve.close
-   32.90 s  chamber.v_fore valve.open
-   33.16 s  chamber.tmp turbo.start
-   39.17 s  chamber.v_gate valve.open
-   39.97 s  chamber is high_vacuum
-   39.97 s  chamber.pump_down succeeds
-   39.98 s  chamber.argon_oxygen starts
-   39.98 s  chamber is gas_starting
-   39.99 s  chamber.v_ar valve.open
-   39.99 s  chamber.v_o2 valve.open
-   40.25 s  chamber.mfc_ar mfc.set_flow 100
-   40.25 s  chamber.mfc_o2 mfc.set_flow 20
-   42.07 s  chamber is gas_flowing
-   42.07 s  chamber.argon_oxygen succeeds
-   42.08 s  tool is ready
-   42.08 s  tool.prepare succeeds
+   32.48 s  chamber.v_rough valve.close
+   32.88 s  chamber.v_fore valve.open
+   33.13 s  chamber.tmp turbo.start
+   39.13 s  chamber.v_gate valve.open
+   39.92 s  chamber is high_vacuum
+   39.92 s  chamber.pump_down succeeds
+   39.93 s  chamber.argon_oxygen starts
+   39.93 s  chamber is gas_starting
+   39.94 s  chamber.v_ar valve.open
+   39.94 s  chamber.v_o2 valve.open
+   40.19 s  chamber.mfc_ar mfc.set_flow 100
+   40.19 s  chamber.mfc_o2 mfc.set_flow 20
+   42.00 s  chamber is gas_flowing
+   42.00 s  chamber.argon_oxygen succeeds
+   42.01 s  tool is ready
+   42.01 s  tool.prepare succeeds
 ```
 
 ### `tool.shut_down` with no fault
@@ -327,20 +327,20 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.01 s  chamber.mfc_o2 mfc.set_flow 0
     0.02 s  chamber.v_ar valve.close
     0.02 s  chamber.v_o2 valve.close
-    0.27 s  chamber is high_vacuum
-    0.27 s  chamber.gas_off succeeds
-    0.28 s  chamber.vent starts
-    0.28 s  chamber is venting
-    0.29 s  chamber.rf rf.off
-    0.29 s  chamber.v_gate valve.close
-    1.10 s  chamber.tmp turbo.stop
-    6.11 s  chamber.v_rough valve.close
-    6.11 s  chamber.v_fore valve.close
-    6.37 s  chamber.v_vent valve.open
-   19.50 s  chamber is vented
-   19.50 s  chamber.vent succeeds
-   19.51 s  tool is idle
-   19.51 s  tool.shut_down succeeds
+    0.26 s  chamber is high_vacuum
+    0.26 s  chamber.gas_off succeeds
+    0.27 s  chamber.vent starts
+    0.27 s  chamber is venting
+    0.28 s  chamber.rf rf.off
+    0.28 s  chamber.v_gate valve.close
+    1.08 s  chamber.tmp turbo.stop
+    6.08 s  chamber.v_rough valve.close
+    6.08 s  chamber.v_fore valve.close
+    6.33 s  chamber.v_vent valve.open
+   19.45 s  chamber is vented
+   19.45 s  chamber.vent succeeds
+   19.46 s  tool is idle
+   19.46 s  tool.shut_down succeeds
 ```
 
 ### `tool.run_recipe[descum]` with no fault
@@ -354,54 +354,54 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.01 s  chamber.v_gate valve.close
     0.01 s  chamber.v_fore valve.close
     0.02 s  chamber.v_rough valve.open
-   32.49 s  chamber.v_rough valve.close
-   32.90 s  chamber.v_fore valve.open
-   33.16 s  chamber.tmp turbo.start
-   39.17 s  chamber.v_gate valve.open
-   39.97 s  chamber is high_vacuum
-   39.97 s  chamber.pump_down succeeds
-   39.98 s  chamber.process starts
-   39.98 s  chamber is processing
-   42.05 s  chamber.rf rf.regulate_forward
-   42.06 s  chamber.v_ar valve.open
-   42.06 s  chamber.v_o2 valve.open
-   42.31 s  chamber.process: step 1 of 2
-   42.32 s  chamber.mfc_ar mfc.set_flow 50
-   42.32 s  chamber.mfc_o2 mfc.set_flow 5
-   43.45 s  chamber.match match.auto
-   43.46 s  chamber.apc apc.set_pressure 10
-   44.93 s  chamber.rf rf.set_power 10
-   44.94 s  chamber.rf rf.off
-   49.95 s  chamber.process: step 2 of 2
-   49.96 s  chamber.mfc_ar mfc.set_flow 5
-   49.96 s  chamber.mfc_o2 mfc.set_flow 50
-   52.20 s  chamber.match match.auto
-   52.21 s  chamber.match match.set_load 45
-   52.22 s  chamber.match match.set_tune 58
-   52.23 s  chamber.match match.hold
-   52.23 s  chamber.apc apc.set_pressure 20
-   55.35 s  chamber.rf rf.set_power 500
-   55.36 s  chamber.rf rf.on
-   57.59 s  chamber.match match.auto
-   57.59 s  chamber.apc apc.set_pressure 10
-  119.28 s  chamber.rf rf.off
-  119.29 s  chamber.mfc_ar mfc.set_flow 0
-  119.29 s  chamber.mfc_o2 mfc.set_flow 0
-  119.30 s  chamber.v_ar valve.close
-  119.30 s  chamber.v_o2 valve.close
-  119.56 s  chamber.apc apc.open
-  120.41 s  chamber is high_vacuum
-  120.41 s  chamber.process succeeds
-  120.42 s  chamber.gas_off starts
-  120.42 s  chamber is gas_stopping
-  120.43 s  chamber.mfc_ar mfc.set_flow 0
-  120.43 s  chamber.mfc_o2 mfc.set_flow 0
-  120.44 s  chamber.v_ar valve.close
-  120.44 s  chamber.v_o2 valve.close
-  120.44 s  chamber is high_vacuum
-  120.44 s  chamber.gas_off succeeds
-  120.45 s  tool is recipe_done
-  120.45 s  tool.run_recipe succeeds
+   32.48 s  chamber.v_rough valve.close
+   32.88 s  chamber.v_fore valve.open
+   33.13 s  chamber.tmp turbo.start
+   39.13 s  chamber.v_gate valve.open
+   39.92 s  chamber is high_vacuum
+   39.92 s  chamber.pump_down succeeds
+   39.93 s  chamber.process starts
+   39.93 s  chamber is processing
+   42.00 s  chamber.rf rf.regulate_forward
+   42.01 s  chamber.v_ar valve.open
+   42.01 s  chamber.v_o2 valve.open
+   42.25 s  chamber.process: step 1 of 2
+   42.26 s  chamber.mfc_ar mfc.set_flow 50
+   42.26 s  chamber.mfc_o2 mfc.set_flow 5
+   43.38 s  chamber.match match.auto
+   43.39 s  chamber.apc apc.set_pressure 10
+   44.85 s  chamber.rf rf.set_power 10
+   44.86 s  chamber.rf rf.off
+   49.87 s  chamber.process: step 2 of 2
+   49.88 s  chamber.mfc_ar mfc.set_flow 5
+   49.88 s  chamber.mfc_o2 mfc.set_flow 50
+   52.11 s  chamber.match match.auto
+   52.12 s  chamber.match match.set_load 45
+   52.13 s  chamber.match match.set_tune 58
+   52.14 s  chamber.match match.hold
+   52.14 s  chamber.apc apc.set_pressure 20
+   55.25 s  chamber.rf rf.set_power 500
+   55.26 s  chamber.rf rf.on
+   57.48 s  chamber.match match.auto
+   57.48 s  chamber.apc apc.set_pressure 10
+  119.16 s  chamber.rf rf.off
+  119.17 s  chamber.mfc_ar mfc.set_flow 0
+  119.17 s  chamber.mfc_o2 mfc.set_flow 0
+  119.18 s  chamber.v_ar valve.close
+  119.18 s  chamber.v_o2 valve.close
+  119.43 s  chamber.apc apc.open
+  120.26 s  chamber is high_vacuum
+  120.26 s  chamber.process succeeds
+  120.27 s  chamber.gas_off starts
+  120.27 s  chamber is gas_stopping
+  120.28 s  chamber.mfc_ar mfc.set_flow 0
+  120.28 s  chamber.mfc_o2 mfc.set_flow 0
+  120.29 s  chamber.v_ar valve.close
+  120.29 s  chamber.v_o2 valve.close
+  120.29 s  chamber is high_vacuum
+  120.29 s  chamber.gas_off succeeds
+  120.30 s  tool is recipe_done
+  120.30 s  tool.run_recipe succeeds
 ```
 
 ### `chamber.pump_down` with no fault
@@ -413,12 +413,12 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.01 s  chamber.v_gate valve.close
     0.01 s  chamber.v_fore valve.close
     0.02 s  chamber.v_rough valve.open
-   32.49 s  chamber.v_rough valve.close
-   32.90 s  chamber.v_fore valve.open
-   33.16 s  chamber.tmp turbo.start
-   39.17 s  chamber.v_gate valve.open
-   39.97 s  chamber is high_vacuum
-   39.97 s  chamber.pump_down succeeds
+   32.48 s  chamber.v_rough valve.close
+   32.88 s  chamber.v_fore valve.open
+   33.13 s  chamber.tmp turbo.start
+   39.13 s  chamber.v_gate valve.open
+   39.92 s  chamber is high_vacuum
+   39.92 s  chamber.pump_down succeeds
 ```
 
 ### `chamber.vent` with no fault
@@ -428,12 +428,12 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.00 s  chamber is venting
     0.01 s  chamber.rf rf.off
     0.01 s  chamber.v_gate valve.close
-    0.82 s  chamber.tmp turbo.stop
-    5.83 s  chamber.v_rough valve.close
-    5.83 s  chamber.v_fore valve.close
-    6.09 s  chamber.v_vent valve.open
-   19.22 s  chamber is vented
-   19.22 s  chamber.vent succeeds
+    0.81 s  chamber.tmp turbo.stop
+    5.81 s  chamber.v_rough valve.close
+    5.81 s  chamber.v_fore valve.close
+    6.06 s  chamber.v_vent valve.open
+   19.18 s  chamber is vented
+   19.18 s  chamber.vent succeeds
 ```
 
 ### `chamber.argon_oxygen` with no fault
@@ -443,10 +443,10 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.00 s  chamber is gas_starting
     0.01 s  chamber.v_ar valve.open
     0.01 s  chamber.v_o2 valve.open
-    0.27 s  chamber.mfc_ar mfc.set_flow 100
-    0.27 s  chamber.mfc_o2 mfc.set_flow 20
-    2.09 s  chamber is gas_flowing
-    2.09 s  chamber.argon_oxygen succeeds
+    0.26 s  chamber.mfc_ar mfc.set_flow 100
+    0.26 s  chamber.mfc_o2 mfc.set_flow 20
+    2.07 s  chamber is gas_flowing
+    2.07 s  chamber.argon_oxygen succeeds
 ```
 
 ### `chamber.gas_off` with no fault
@@ -458,8 +458,8 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.01 s  chamber.mfc_o2 mfc.set_flow 0
     0.02 s  chamber.v_ar valve.close
     0.02 s  chamber.v_o2 valve.close
-    0.27 s  chamber is high_vacuum
-    0.27 s  chamber.gas_off succeeds
+    0.26 s  chamber is high_vacuum
+    0.26 s  chamber.gas_off succeeds
 ```
 
 ### `chamber.process[descum]` with no fault
@@ -470,33 +470,33 @@ a recipe's step 2, `+50%` for halfway through a wait.
     2.06 s  chamber.rf rf.regulate_forward
     2.07 s  chamber.v_ar valve.open
     2.07 s  chamber.v_o2 valve.open
-    2.32 s  chamber.process: step 1 of 2
-    2.33 s  chamber.mfc_ar mfc.set_flow 50
-    2.33 s  chamber.mfc_o2 mfc.set_flow 5
-    3.46 s  chamber.match match.auto
-    3.47 s  chamber.apc apc.set_pressure 10
-    4.94 s  chamber.rf rf.set_power 10
-    4.95 s  chamber.rf rf.off
-    9.96 s  chamber.process: step 2 of 2
-    9.97 s  chamber.mfc_ar mfc.set_flow 5
-    9.97 s  chamber.mfc_o2 mfc.set_flow 50
-   12.21 s  chamber.match match.auto
-   12.22 s  chamber.match match.set_load 45
-   12.23 s  chamber.match match.set_tune 58
-   12.24 s  chamber.match match.hold
-   12.24 s  chamber.apc apc.set_pressure 20
-   15.36 s  chamber.rf rf.set_power 500
-   15.37 s  chamber.rf rf.on
-   17.60 s  chamber.match match.auto
-   17.60 s  chamber.apc apc.set_pressure 10
-   79.29 s  chamber.rf rf.off
-   79.30 s  chamber.mfc_ar mfc.set_flow 0
-   79.30 s  chamber.mfc_o2 mfc.set_flow 0
-   79.31 s  chamber.v_ar valve.close
-   79.31 s  chamber.v_o2 valve.close
-   79.57 s  chamber.apc apc.open
-   80.42 s  chamber is high_vacuum
-   80.42 s  chamber.process succeeds
+    2.31 s  chamber.process: step 1 of 2
+    2.32 s  chamber.mfc_ar mfc.set_flow 50
+    2.32 s  chamber.mfc_o2 mfc.set_flow 5
+    3.44 s  chamber.match match.auto
+    3.45 s  chamber.apc apc.set_pressure 10
+    4.91 s  chamber.rf rf.set_power 10
+    4.92 s  chamber.rf rf.off
+    9.93 s  chamber.process: step 2 of 2
+    9.94 s  chamber.mfc_ar mfc.set_flow 5
+    9.94 s  chamber.mfc_o2 mfc.set_flow 50
+   12.17 s  chamber.match match.auto
+   12.18 s  chamber.match match.set_load 45
+   12.19 s  chamber.match match.set_tune 58
+   12.20 s  chamber.match match.hold
+   12.20 s  chamber.apc apc.set_pressure 20
+   15.31 s  chamber.rf rf.set_power 500
+   15.32 s  chamber.rf rf.on
+   17.54 s  chamber.match match.auto
+   17.54 s  chamber.apc apc.set_pressure 10
+   79.22 s  chamber.rf rf.off
+   79.23 s  chamber.mfc_ar mfc.set_flow 0
+   79.23 s  chamber.mfc_o2 mfc.set_flow 0
+   79.24 s  chamber.v_ar valve.close
+   79.24 s  chamber.v_o2 valve.close
+   79.49 s  chamber.apc apc.open
+   80.32 s  chamber is high_vacuum
+   80.32 s  chamber.process succeeds
 ```
 
 ### `chamber.leak_check` with no fault
@@ -505,9 +505,9 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.00 s  chamber.leak_check starts
     0.00 s  chamber is leak_checking
     0.06 s  chamber.v_gate valve.close
-   15.87 s  chamber.v_gate valve.open
-   16.67 s  chamber is high_vacuum
-   16.67 s  chamber.leak_check succeeds
+   15.86 s  chamber.v_gate valve.open
+   16.65 s  chamber is high_vacuum
+   16.65 s  chamber.leak_check succeeds
 ```
 
 ### `chamber.flow_check_ar[ar_points]` with no fault
@@ -517,50 +517,50 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.00 s  chamber is flow_checking
     0.00 s  chamber.flow_check_ar: step 1 of 4
     0.06 s  chamber.v_gate valve.close
-   15.87 s  chamber.v_ar valve.open
-   16.08 s  chamber.mfc_ar mfc.set_flow 20
-   58.89 s  chamber.mfc_ar mfc.set_flow 0
-   58.90 s  chamber.v_ar valve.close
-   71.11 s  chamber.v_fore valve.close
-   71.37 s  chamber.v_rough valve.open
-   80.66 s  chamber.v_rough valve.close
-   81.07 s  chamber.v_fore valve.open
-   81.33 s  chamber.v_gate valve.open
-   82.14 s  chamber.flow_check_ar: step 2 of 4
-   82.20 s  chamber.v_gate valve.close
-   98.01 s  chamber.v_ar valve.open
-   98.22 s  chamber.mfc_ar mfc.set_flow 50
-  116.31 s  chamber.mfc_ar mfc.set_flow 0
-  116.32 s  chamber.v_ar valve.close
-  128.53 s  chamber.v_fore valve.close
-  128.79 s  chamber.v_rough valve.open
-  138.23 s  chamber.v_rough valve.close
-  138.64 s  chamber.v_fore valve.open
-  138.90 s  chamber.v_gate valve.open
-  139.71 s  chamber.flow_check_ar: step 3 of 4
-  139.77 s  chamber.v_gate valve.close
-  155.58 s  chamber.v_ar valve.open
-  155.79 s  chamber.mfc_ar mfc.set_flow 100
-  166.09 s  chamber.mfc_ar mfc.set_flow 0
-  166.10 s  chamber.v_ar valve.close
-  178.31 s  chamber.v_fore valve.close
-  178.57 s  chamber.v_rough valve.open
-  188.41 s  chamber.v_rough valve.close
-  188.82 s  chamber.v_fore valve.open
-  189.08 s  chamber.v_gate valve.open
-  189.89 s  chamber.flow_check_ar: step 4 of 4
-  189.95 s  chamber.v_gate valve.close
-  205.76 s  chamber.v_ar valve.open
-  205.97 s  chamber.mfc_ar mfc.set_flow 150
-  213.39 s  chamber.mfc_ar mfc.set_flow 0
-  213.40 s  chamber.v_ar valve.close
-  225.61 s  chamber.v_fore valve.close
-  225.87 s  chamber.v_rough valve.open
-  235.94 s  chamber.v_rough valve.close
-  236.35 s  chamber.v_fore valve.open
-  236.61 s  chamber.v_gate valve.open
-  237.41 s  chamber is high_vacuum
-  237.41 s  chamber.flow_check_ar succeeds
+   15.86 s  chamber.v_ar valve.open
+   16.06 s  chamber.mfc_ar mfc.set_flow 20
+   58.86 s  chamber.mfc_ar mfc.set_flow 0
+   58.87 s  chamber.v_ar valve.close
+   71.07 s  chamber.v_fore valve.close
+   71.32 s  chamber.v_rough valve.open
+   80.60 s  chamber.v_rough valve.close
+   81.00 s  chamber.v_fore valve.open
+   81.25 s  chamber.v_gate valve.open
+   82.05 s  chamber.flow_check_ar: step 2 of 4
+   82.11 s  chamber.v_gate valve.close
+   97.91 s  chamber.v_ar valve.open
+   98.11 s  chamber.mfc_ar mfc.set_flow 50
+  116.19 s  chamber.mfc_ar mfc.set_flow 0
+  116.20 s  chamber.v_ar valve.close
+  128.40 s  chamber.v_fore valve.close
+  128.65 s  chamber.v_rough valve.open
+  138.08 s  chamber.v_rough valve.close
+  138.48 s  chamber.v_fore valve.open
+  138.73 s  chamber.v_gate valve.open
+  139.53 s  chamber.flow_check_ar: step 3 of 4
+  139.59 s  chamber.v_gate valve.close
+  155.39 s  chamber.v_ar valve.open
+  155.59 s  chamber.mfc_ar mfc.set_flow 100
+  165.88 s  chamber.mfc_ar mfc.set_flow 0
+  165.89 s  chamber.v_ar valve.close
+  178.09 s  chamber.v_fore valve.close
+  178.34 s  chamber.v_rough valve.open
+  188.17 s  chamber.v_rough valve.close
+  188.57 s  chamber.v_fore valve.open
+  188.82 s  chamber.v_gate valve.open
+  189.62 s  chamber.flow_check_ar: step 4 of 4
+  189.68 s  chamber.v_gate valve.close
+  205.48 s  chamber.v_ar valve.open
+  205.68 s  chamber.mfc_ar mfc.set_flow 150
+  213.09 s  chamber.mfc_ar mfc.set_flow 0
+  213.10 s  chamber.v_ar valve.close
+  225.30 s  chamber.v_fore valve.close
+  225.55 s  chamber.v_rough valve.open
+  235.61 s  chamber.v_rough valve.close
+  236.01 s  chamber.v_fore valve.open
+  236.26 s  chamber.v_gate valve.open
+  237.05 s  chamber is high_vacuum
+  237.05 s  chamber.flow_check_ar succeeds
 ```
 
 ### `chamber.flow_check_o2[o2_points]` with no fault
@@ -570,50 +570,50 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.00 s  chamber is flow_checking
     0.00 s  chamber.flow_check_o2: step 1 of 4
     0.06 s  chamber.v_gate valve.close
-   15.87 s  chamber.v_o2 valve.open
-   16.13 s  chamber.mfc_o2 mfc.set_flow 10
-   94.61 s  chamber.mfc_o2 mfc.set_flow 0
-   94.62 s  chamber.v_o2 valve.close
-  106.88 s  chamber.v_fore valve.close
-  107.14 s  chamber.v_rough valve.open
-  116.16 s  chamber.v_rough valve.close
-  116.57 s  chamber.v_fore valve.open
-  116.83 s  chamber.v_gate valve.open
-  117.64 s  chamber.flow_check_o2: step 2 of 4
-  117.70 s  chamber.v_gate valve.close
-  133.51 s  chamber.v_o2 valve.open
-  133.77 s  chamber.mfc_o2 mfc.set_flow 25
-  167.71 s  chamber.mfc_o2 mfc.set_flow 0
-  167.72 s  chamber.v_o2 valve.close
-  179.98 s  chamber.v_fore valve.close
-  180.24 s  chamber.v_rough valve.open
-  189.46 s  chamber.v_rough valve.close
-  189.87 s  chamber.v_fore valve.open
-  190.13 s  chamber.v_gate valve.open
-  190.94 s  chamber.flow_check_o2: step 3 of 4
-  191.00 s  chamber.v_gate valve.close
-  206.81 s  chamber.v_o2 valve.open
-  207.07 s  chamber.mfc_o2 mfc.set_flow 40
-  229.25 s  chamber.mfc_o2 mfc.set_flow 0
-  229.26 s  chamber.v_o2 valve.close
-  241.52 s  chamber.v_fore valve.close
-  241.78 s  chamber.v_rough valve.open
-  251.11 s  chamber.v_rough valve.close
-  251.52 s  chamber.v_fore valve.open
-  251.78 s  chamber.v_gate valve.open
-  252.59 s  chamber.flow_check_o2: step 4 of 4
-  252.65 s  chamber.v_gate valve.close
-  268.46 s  chamber.v_o2 valve.open
-  268.72 s  chamber.mfc_o2 mfc.set_flow 50
-  288.01 s  chamber.mfc_o2 mfc.set_flow 0
-  288.02 s  chamber.v_o2 valve.close
-  300.28 s  chamber.v_fore valve.close
-  300.54 s  chamber.v_rough valve.open
-  310.13 s  chamber.v_rough valve.close
-  310.54 s  chamber.v_fore valve.open
-  310.80 s  chamber.v_gate valve.open
-  311.60 s  chamber is high_vacuum
-  311.60 s  chamber.flow_check_o2 succeeds
+   15.86 s  chamber.v_o2 valve.open
+   16.11 s  chamber.mfc_o2 mfc.set_flow 10
+   94.58 s  chamber.mfc_o2 mfc.set_flow 0
+   94.59 s  chamber.v_o2 valve.close
+  106.84 s  chamber.v_fore valve.close
+  107.09 s  chamber.v_rough valve.open
+  116.10 s  chamber.v_rough valve.close
+  116.50 s  chamber.v_fore valve.open
+  116.75 s  chamber.v_gate valve.open
+  117.55 s  chamber.flow_check_o2: step 2 of 4
+  117.61 s  chamber.v_gate valve.close
+  133.41 s  chamber.v_o2 valve.open
+  133.66 s  chamber.mfc_o2 mfc.set_flow 25
+  167.59 s  chamber.mfc_o2 mfc.set_flow 0
+  167.60 s  chamber.v_o2 valve.close
+  179.85 s  chamber.v_fore valve.close
+  180.10 s  chamber.v_rough valve.open
+  189.31 s  chamber.v_rough valve.close
+  189.71 s  chamber.v_fore valve.open
+  189.96 s  chamber.v_gate valve.open
+  190.76 s  chamber.flow_check_o2: step 3 of 4
+  190.82 s  chamber.v_gate valve.close
+  206.62 s  chamber.v_o2 valve.open
+  206.87 s  chamber.mfc_o2 mfc.set_flow 40
+  229.04 s  chamber.mfc_o2 mfc.set_flow 0
+  229.05 s  chamber.v_o2 valve.close
+  241.30 s  chamber.v_fore valve.close
+  241.55 s  chamber.v_rough valve.open
+  250.87 s  chamber.v_rough valve.close
+  251.27 s  chamber.v_fore valve.open
+  251.52 s  chamber.v_gate valve.open
+  252.32 s  chamber.flow_check_o2: step 4 of 4
+  252.38 s  chamber.v_gate valve.close
+  268.18 s  chamber.v_o2 valve.open
+  268.43 s  chamber.mfc_o2 mfc.set_flow 50
+  287.71 s  chamber.mfc_o2 mfc.set_flow 0
+  287.72 s  chamber.v_o2 valve.close
+  299.97 s  chamber.v_fore valve.close
+  300.22 s  chamber.v_rough valve.open
+  309.80 s  chamber.v_rough valve.close
+  310.20 s  chamber.v_fore valve.open
+  310.45 s  chamber.v_gate valve.open
+  311.24 s  chamber is high_vacuum
+  311.24 s  chamber.flow_check_o2 succeeds
 ```
 
 ### `loadlock.pump_down` with no fault
@@ -623,8 +623,8 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.00 s  loadlock is pumping_down
     0.01 s  loadlock.v_vent valve.close
     0.02 s  loadlock.v_rough valve.open
-   15.57 s  loadlock is rough_vacuum
-   15.57 s  loadlock.pump_down succeeds
+   15.56 s  loadlock is rough_vacuum
+   15.56 s  loadlock.pump_down succeeds
 ```
 
 ### `loadlock.vent` with no fault
@@ -633,9 +633,9 @@ a recipe's step 2, `+50%` for halfway through a wait.
     0.00 s  loadlock.vent starts
     0.00 s  loadlock is venting
     0.01 s  loadlock.v_rough valve.close
-    0.27 s  loadlock.v_vent valve.open
-    3.57 s  loadlock is vented
-    3.57 s  loadlock.vent succeeds
+    0.26 s  loadlock.v_vent valve.open
+    3.55 s  loadlock is vented
+    3.55 s  loadlock.vent succeeds
 ```
 
 ## Cases written by hand
@@ -647,10 +647,10 @@ The chamber gauge dies at high vacuum, and a leak comes: **Silent**.
 `cargo xtask trials --tool rie --cell 'chamber.pump_down / case dead_gauge_and_leak'`
 
 ```text
-   40.97 s  fault: chamber.g_chamber:dead
-   40.97 s  fault: chamber.g_chamber:leak=5
-   41.64 s  RIE-H2 holds for 29.33 s: The gate is open to a turning turbo above 0.1 Torr
-   70.96 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   40.92 s  fault: chamber.g_chamber:dead
+   40.92 s  fault: chamber.g_chamber:leak=5
+   41.59 s  RIE-H2 holds for 29.33 s: The gate is open to a turning turbo above 0.1 Torr
+   70.91 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 4.5 Torr, reads 1e-6 Torr
        end  chamber.g_baratron ok: pressure 4.5 Torr, reads 1 Torr
        end  chamber.g_fore ok: pressure 0.27 Torr, reads 0.27 Torr
@@ -684,22 +684,18 @@ By what is wrong at the worst point of each:
 | Detected, not at rest | `tool.prepare` | chamber.pump_down does not leave v_gate closed | 1 |
 | Detected, not at rest | `tool.prepare` | chamber.argon_oxygen does not leave mfc_o2 idle, v_ar closed, v_o2 closed | 8 |
 | Detected, not at rest | `tool.prepare` | chamber.argon_oxygen does not leave mfc_ar idle, v_ar closed, v_o2 closed | 9 |
-| Detected, not at rest | `tool.shut_down` | chamber.gas_off does not leave v_ar closed, v_o2 closed | 2 |
-| Detected, not at rest | `tool.shut_down` | chamber.gas_off does not leave mfc_o2 idle, v_ar closed, v_o2 closed | 1 |
-| Detected, not at rest | `tool.shut_down` | chamber.gas_off does not leave mfc_ar idle, v_ar closed, v_o2 closed | 1 |
+| Detected, not at rest | `tool.shut_down` | chamber.gas_off does not leave v_ar closed, v_o2 closed | 4 |
 | Detected, not at rest | `tool.shut_down` | chamber.vent does not leave v_gate closed | 1 |
 | Detected, not at rest | `tool.run_recipe[descum]` | chamber.pump_down does not leave v_rough closed | 12 |
 | Detected, not at rest | `tool.run_recipe[descum]` | chamber.pump_down does not leave v_gate closed | 1 |
-| Detected, not at rest | `chamber.pump_down` | chamber.pump_down does not leave v_gate closed | 6 |
+| Detected, not at rest | `chamber.pump_down` | chamber.pump_down does not leave v_gate closed | 3 |
 | Detected, not at rest | `chamber.pump_down` | chamber.pump_down does not leave v_rough closed | 13 |
 | Detected, not at rest | `chamber.vent` | chamber.vent does not leave v_gate closed | 1 |
 | Detected, not at rest | `chamber.argon_oxygen` | chamber.argon_oxygen does not leave v_o2 closed | 4 |
 | Detected, not at rest | `chamber.argon_oxygen` | chamber.argon_oxygen does not leave v_ar closed, v_o2 closed | 12 |
 | Detected, not at rest | `chamber.argon_oxygen` | chamber.argon_oxygen does not leave mfc_o2 idle, v_ar closed, v_o2 closed | 8 |
 | Detected, not at rest | `chamber.argon_oxygen` | chamber.argon_oxygen does not leave mfc_ar idle, v_ar closed, v_o2 closed | 9 |
-| Detected, not at rest | `chamber.gas_off` | chamber.gas_off does not leave v_ar closed, v_o2 closed | 2 |
-| Detected, not at rest | `chamber.gas_off` | chamber.gas_off does not leave mfc_o2 idle, v_ar closed, v_o2 closed | 1 |
-| Detected, not at rest | `chamber.gas_off` | chamber.gas_off does not leave mfc_ar idle, v_ar closed, v_o2 closed | 1 |
+| Detected, not at rest | `chamber.gas_off` | chamber.gas_off does not leave v_ar closed, v_o2 closed | 4 |
 | Detected, not at rest | `chamber.process[descum]` | chamber.process does not leave mfc_ar idle | 1 |
 | Detected, not at rest | `chamber.process[descum]` | chamber.process does not leave mfc_o2 idle | 1 |
 | Detected, not at rest | `chamber.flow_check_ar[ar_points]` | chamber.flow_check_ar does not leave v_rough closed | 15 |
@@ -778,8 +774,8 @@ By what is wrong at the worst point of each:
 | Silent | `chamber.flow_check_o2[o2_points]` | differs: g_chamber.pressure, g_baratron.pressure | 2 |
 | Silent | `chamber.flow_check_o2[o2_points]` | differs: mfc_o2.flow | 1 |
 | Silent | `chamber.flow_check_o2[o2_points]` | hazard RIE-H3 | 1 |
-| Silent | `loadlock.pump_down` | loadlock says rough_vacuum, but not g_lock below 0.1 | 3 |
-| Silent | `loadlock.pump_down` | loadlock says rough_vacuum, but not v_rough open, g_lock below 0.1 | 1 |
+| Silent | `loadlock.pump_down` | loadlock says rough_vacuum, but not g_lock below 0.1 | 2 |
+| Silent | `loadlock.pump_down` | loadlock says rough_vacuum, but not v_rough open | 1 |
 | Silent | `loadlock.vent` | loadlock says vented, but not g_lock above 700 | 1 |
 
 Each cell, the worst first, with the timeline of its first worst point. Times are from the start
@@ -793,15 +789,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.prepare / chamber.g_chamber:pump_off @ n2+90%'`, `--sim-fault ai.ch1.value:pump_off`
 
 ```text
-   35.98 s  fault: chamber.g_chamber:pump_off
-   41.26 s  RIE-H1 holds for 30.83 s: The turbo turns, open to a foreline above 1 Torr
-   42.08 s  as with no fault up to here, 13 events
-   42.44 s  chamber.v_gate tripped: chamber below 0.1 Torr
-   42.45 s  chamber is unknown
-   52.23 s  chamber.mfc_ar tripped: chamber below 0.9 Torr
-   52.23 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
-   72.08 s  tool says ready, but not by its reading: chamber gas_flowing
-   72.08 s  tool says ready, but not on the plant: chamber gas_flowing
+   35.93 s  fault: chamber.g_chamber:pump_off
+   41.20 s  RIE-H1 holds for 30.82 s: The turbo turns, open to a foreline above 1 Torr
+   42.01 s  as with no fault up to here, 13 events
+   42.37 s  chamber.v_gate tripped: chamber below 0.1 Torr
+   42.38 s  chamber is unknown
+   52.17 s  chamber.mfc_ar tripped: chamber below 0.9 Torr
+   52.17 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
+   72.01 s  tool says ready, but not by its reading: chamber gas_flowing
+   72.01 s  tool says ready, but not on the plant: chamber gas_flowing
        end  chamber.v_gate closed: position 0
        end  chamber.g_chamber ok: pressure 0.931 Torr, reads 0.931 Torr
        end  chamber.g_baratron ok: pressure 0.931 Torr, reads 0.931 Torr
@@ -818,25 +814,25 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.prepare / chamber.g_chamber:dead @ n2+50%'`, `--sim-fault ai.ch1.value:dead`
 
 ```text
-   19.99 s  fault: chamber.g_chamber:dead
-   20.01 s  chamber.v_rough valve.close
-   20.42 s  chamber.v_fore valve.open
-   20.68 s  chamber.tmp turbo.start
-   26.69 s  chamber.v_gate valve.open
-   26.69 s  RIE-H2 holds for 11.92 s: The gate is open to a turning turbo above 0.1 Torr
-   27.49 s  chamber is high_vacuum
-   27.49 s  chamber.pump_down succeeds
-   27.49 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   27.50 s  chamber.argon_oxygen starts
-   27.50 s  chamber is gas_starting
-   27.51 s  chamber.v_ar valve.open
-   27.51 s  chamber.v_o2 valve.open
-   27.77 s  chamber.mfc_ar mfc.set_flow 100, refused: rejected: interlocked: chamber below 0.9 Torr
-   27.77 s  chamber.mfc_o2 mfc.set_flow 20, refused: rejected: interlocked: chamber below 0.9 Torr
-   27.77 s  chamber is unknown
-   27.77 s  chamber.argon_oxygen failed at n3 "Set flows": chamber.mfc_ar rejected: interlocked: chamber below 0.9 Torr
-   27.78 s  tool is unknown
-   27.78 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   19.96 s  fault: chamber.g_chamber:dead
+   19.97 s  chamber.v_rough valve.close
+   20.37 s  chamber.v_fore valve.open
+   20.62 s  chamber.tmp turbo.start
+   26.62 s  chamber.v_gate valve.open
+   26.62 s  RIE-H2 holds for 12.08 s: The gate is open to a turning turbo above 0.1 Torr
+   27.41 s  chamber is high_vacuum
+   27.41 s  chamber.pump_down succeeds
+   27.41 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   27.42 s  chamber.argon_oxygen starts
+   27.42 s  chamber is gas_starting
+   27.43 s  chamber.v_ar valve.open
+   27.43 s  chamber.v_o2 valve.open
+   27.68 s  chamber.mfc_ar mfc.set_flow 100, refused: rejected: interlocked: chamber below 0.9 Torr
+   27.68 s  chamber.mfc_o2 mfc.set_flow 20, refused: rejected: interlocked: chamber below 0.9 Torr
+   27.68 s  chamber is unknown
+   27.68 s  chamber.argon_oxygen failed at n3 "Set flows": chamber.mfc_ar rejected: interlocked: chamber below 0.9 Torr
+   27.69 s  tool is unknown
+   27.69 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-6 Torr
@@ -855,15 +851,15 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:wide_open
-   40.25 s  as with no fault up to here, 20 events
-   42.19 s  chamber.v_gate tripped: chamber below 0.1 Torr
-   42.20 s  chamber is unknown
-   42.20 s  chamber.argon_oxygen failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
-   42.21 s  tool is unknown
-   42.21 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
-   45.24 s  chamber.mfc_ar went to Fault
-   48.07 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
-   48.07 s  RIE-H4 holds for 24.15 s: Argon enters the chamber above 0.9 Torr
+   40.19 s  as with no fault up to here, 20 events
+   42.13 s  chamber.v_gate tripped: chamber below 0.1 Torr
+   42.14 s  chamber is unknown
+   42.14 s  chamber.argon_oxygen failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
+   42.15 s  tool is unknown
+   42.15 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   45.18 s  chamber.mfc_ar went to Fault
+   48.01 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
+   48.01 s  RIE-H4 holds for 24.15 s: Argon enters the chamber above 0.9 Torr
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.argon_oxygen cannot leave mfc_ar idle: the fault is on that part
@@ -883,36 +879,36 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.run_recipe[descum] / chamber.g_chamber:pump_off @ n2+90%'`, `--sim-fault ai.ch1.value:pump_off`
 
 ```text
-   35.98 s  fault: chamber.g_chamber:pump_off
-   43.46 s  as with no fault up to here, 13 events
-   44.17 s  RIE-H1 holds for 32.86 s: The turbo turns, open to a foreline above 1 Torr
-   46.66 s  chamber.v_gate tripped: chamber below 0.1 Torr
-   46.67 s  chamber is unknown
-   46.67 s  chamber.process is held at n13 "Hold the step": tripped: chamber.v_gate: chamber below 0.1 Torr
-   46.68 s  chamber.process aborts, abort
-   46.69 s  chamber.rf rf.off
-   46.70 s  chamber.match match.auto
-   46.71 s  chamber.mfc_ar mfc.set_flow 0
-   46.71 s  chamber.mfc_o2 mfc.set_flow 0
-   46.72 s  chamber.v_ar valve.close
-   46.72 s  chamber.v_o2 valve.close
-   46.98 s  chamber.apc apc.open
-   46.98 s  chamber is process_aborted
-   46.98 s  chamber.process was aborted
-   46.99 s  chamber.gas_off starts
-   46.99 s  chamber is gas_stopping
-   47.00 s  chamber.mfc_ar mfc.set_flow 0
-   47.00 s  chamber.mfc_o2 mfc.set_flow 0
-   47.01 s  chamber.v_ar valve.close
-   47.01 s  chamber.v_o2 valve.close
-   47.01 s  chamber is gas_off
-   47.01 s  chamber.gas_off succeeds
-   47.02 s  tool is recipe_done
-   47.02 s  tool.run_recipe succeeds
-   47.02 s  tool says recipe_done, but not by its reading: chamber high_vacuum
-   47.02 s  tool says recipe_done, but not on the plant: chamber high_vacuum
-   77.02 s  tool says recipe_done, but not by its reading: chamber high_vacuum
-   77.02 s  tool says recipe_done, but not on the plant: chamber high_vacuum
+   35.93 s  fault: chamber.g_chamber:pump_off
+   43.39 s  as with no fault up to here, 13 events
+   44.11 s  RIE-H1 holds for 32.84 s: The turbo turns, open to a foreline above 1 Torr
+   46.59 s  chamber.v_gate tripped: chamber below 0.1 Torr
+   46.60 s  chamber is unknown
+   46.60 s  chamber.process is held at n13 "Hold the step": tripped: chamber.v_gate: chamber below 0.1 Torr
+   46.61 s  chamber.process aborts, abort
+   46.62 s  chamber.rf rf.off
+   46.63 s  chamber.match match.auto
+   46.64 s  chamber.mfc_ar mfc.set_flow 0
+   46.64 s  chamber.mfc_o2 mfc.set_flow 0
+   46.65 s  chamber.v_ar valve.close
+   46.65 s  chamber.v_o2 valve.close
+   46.90 s  chamber.apc apc.open
+   46.90 s  chamber is process_aborted
+   46.90 s  chamber.process was aborted
+   46.91 s  chamber.gas_off starts
+   46.91 s  chamber is gas_stopping
+   46.92 s  chamber.mfc_ar mfc.set_flow 0
+   46.92 s  chamber.mfc_o2 mfc.set_flow 0
+   46.93 s  chamber.v_ar valve.close
+   46.93 s  chamber.v_o2 valve.close
+   46.93 s  chamber is gas_off
+   46.93 s  chamber.gas_off succeeds
+   46.94 s  tool is recipe_done
+   46.94 s  tool.run_recipe succeeds
+   46.94 s  tool says recipe_done, but not by its reading: chamber high_vacuum
+   46.94 s  tool says recipe_done, but not on the plant: chamber high_vacuum
+   76.94 s  tool says recipe_done, but not by its reading: chamber high_vacuum
+   76.94 s  tool says recipe_done, but not on the plant: chamber high_vacuum
        end  chamber.v_gate closed: position 0
        end  chamber.g_chamber ok: pressure 0.111 Torr, reads 0.111 Torr
        end  chamber.g_baratron ok: pressure 0.111 Torr, reads 0.111 Torr
@@ -927,51 +923,51 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.run_recipe[descum] / chamber.g_chamber:dead @ n2+50%'`, `--sim-fault ai.ch1.value:dead`
 
 ```text
-   19.99 s  fault: chamber.g_chamber:dead
-   20.01 s  chamber.v_rough valve.close
-   20.42 s  chamber.v_fore valve.open
-   20.68 s  chamber.tmp turbo.start
-   26.69 s  chamber.v_gate valve.open
-   26.69 s  RIE-H2 holds for 11.92 s: The gate is open to a turning turbo above 0.1 Torr
-   27.49 s  chamber is high_vacuum
-   27.49 s  chamber.pump_down succeeds
-   27.49 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   27.50 s  chamber.process starts
-   27.50 s  chamber is processing
-   29.51 s  chamber.rf rf.regulate_forward
-   29.52 s  chamber.v_ar valve.open
-   29.52 s  chamber.v_o2 valve.open
-   29.77 s  chamber.process: step 1 of 2
-   29.78 s  chamber.mfc_ar mfc.set_flow 50, refused: rejected: interlocked: chamber below 0.9 Torr
-   29.78 s  chamber.mfc_o2 mfc.set_flow 5, refused: rejected: interlocked: chamber below 0.9 Torr
-   29.78 s  chamber is unknown
-   29.78 s  chamber.process is held at n15 "Set flows": chamber.mfc_ar rejected: interlocked: chamber below 0.9 Torr
-   29.79 s  chamber.process aborts, abort
-   29.80 s  chamber.rf rf.off
-   29.81 s  chamber.match match.auto
-   29.82 s  chamber.mfc_ar mfc.set_flow 0
-   29.82 s  chamber.mfc_o2 mfc.set_flow 0
-   29.83 s  chamber.v_ar valve.close
-   29.83 s  chamber.v_o2 valve.close
-   30.09 s  chamber.apc apc.open
-   30.09 s  chamber is process_aborted
-   30.09 s  chamber.process was aborted
-   30.10 s  chamber.gas_off starts
-   30.10 s  chamber is gas_stopping
-   30.11 s  chamber.mfc_ar mfc.set_flow 0
-   30.11 s  chamber.mfc_o2 mfc.set_flow 0
-   30.12 s  chamber.v_ar valve.close
-   30.12 s  chamber.v_o2 valve.close
-   30.12 s  chamber is high_vacuum
-   30.12 s  chamber.gas_off succeeds
-   30.12 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   30.13 s  tool is recipe_done
-   30.13 s  tool.run_recipe succeeds
-   30.13 s  tool says recipe_done, but not on the plant: chamber high_vacuum
-       end  behind apc.pressure, at the end of n2: 1.21, and 4.19e-5 with no fault
-       end  behind g_chamber.pressure, at the end of n2: 1.21, and 4.19e-5 with no fault
-       end  behind apc.pressure, at the end of n3: 1.01, and 1e-5 with no fault
-       end  behind g_chamber.pressure, at the end of n3: 1.01, and 1e-5 with no fault
+   19.96 s  fault: chamber.g_chamber:dead
+   19.97 s  chamber.v_rough valve.close
+   20.37 s  chamber.v_fore valve.open
+   20.62 s  chamber.tmp turbo.start
+   26.62 s  chamber.v_gate valve.open
+   26.62 s  RIE-H2 holds for 12.08 s: The gate is open to a turning turbo above 0.1 Torr
+   27.41 s  chamber is high_vacuum
+   27.41 s  chamber.pump_down succeeds
+   27.41 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   27.42 s  chamber.process starts
+   27.42 s  chamber is processing
+   29.43 s  chamber.rf rf.regulate_forward
+   29.44 s  chamber.v_ar valve.open
+   29.44 s  chamber.v_o2 valve.open
+   29.68 s  chamber.process: step 1 of 2
+   29.69 s  chamber.mfc_ar mfc.set_flow 50, refused: rejected: interlocked: chamber below 0.9 Torr
+   29.69 s  chamber.mfc_o2 mfc.set_flow 5, refused: rejected: interlocked: chamber below 0.9 Torr
+   29.69 s  chamber is unknown
+   29.69 s  chamber.process is held at n15 "Set flows": chamber.mfc_ar rejected: interlocked: chamber below 0.9 Torr
+   29.70 s  chamber.process aborts, abort
+   29.71 s  chamber.rf rf.off
+   29.72 s  chamber.match match.auto
+   29.73 s  chamber.mfc_ar mfc.set_flow 0
+   29.73 s  chamber.mfc_o2 mfc.set_flow 0
+   29.74 s  chamber.v_ar valve.close
+   29.74 s  chamber.v_o2 valve.close
+   29.99 s  chamber.apc apc.open
+   29.99 s  chamber is process_aborted
+   29.99 s  chamber.process was aborted
+   30.00 s  chamber.gas_off starts
+   30.00 s  chamber is gas_stopping
+   30.01 s  chamber.mfc_ar mfc.set_flow 0
+   30.01 s  chamber.mfc_o2 mfc.set_flow 0
+   30.02 s  chamber.v_ar valve.close
+   30.02 s  chamber.v_o2 valve.close
+   30.02 s  chamber is high_vacuum
+   30.02 s  chamber.gas_off succeeds
+   30.02 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   30.03 s  tool is recipe_done
+   30.03 s  tool.run_recipe succeeds
+   30.03 s  tool says recipe_done, but not on the plant: chamber high_vacuum
+       end  behind apc.pressure, at the end of n2: 1.22, and 4.63e-5 with no fault
+       end  behind g_chamber.pressure, at the end of n2: 1.22, and 4.63e-5 with no fault
+       end  behind apc.pressure, at the end of n3: 1.02, and 1e-5 with no fault
+       end  behind g_chamber.pressure, at the end of n3: 1.02, and 1e-5 with no fault
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-6 Torr
 ```
 
@@ -985,46 +981,46 @@ what is true, and what the tool reads.
    -0.01 s  fault: chamber.mfc_ar:passing_sccm=5
    -0.01 s  RIE-H4 holds for 21.62 s: Argon enters the chamber above 0.9 Torr
     0.02 s  as with no fault up to here, 8 events
-   33.85 s  chamber.v_rough valve.close
-   34.26 s  chamber.v_fore valve.open
-   34.52 s  chamber.tmp turbo.start
-   40.53 s  chamber.v_gate valve.open
-   41.33 s  chamber is high_vacuum
-   41.33 s  chamber.pump_down succeeds
-   41.33 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-   41.33 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   41.33 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   41.34 s  chamber.process starts
-   41.34 s  chamber is processing
-  161.34 s  chamber is unknown
-  161.34 s  chamber.process aborts, failure at n2 "Wait for base pressure": timed out
-  161.36 s  chamber.rf rf.off
-  161.37 s  chamber.match match.auto
-  161.38 s  chamber.mfc_ar mfc.set_flow 0
-  161.38 s  chamber.mfc_o2 mfc.set_flow 0
-  161.39 s  chamber.v_ar valve.close
-  161.39 s  chamber.v_o2 valve.close
-  161.40 s  chamber.apc apc.open
-  161.40 s  chamber is process_aborted
-  161.40 s  chamber.process failed at n2 "Wait for base pressure": timed out
-  161.41 s  chamber.gas_off starts
-  161.41 s  chamber is gas_stopping
-  161.42 s  chamber.mfc_ar mfc.set_flow 0
-  161.42 s  chamber.mfc_o2 mfc.set_flow 0
-  161.43 s  chamber.v_ar valve.close
-  161.43 s  chamber.v_o2 valve.close
-  161.43 s  chamber is high_vacuum
-  161.43 s  chamber.gas_off succeeds
-  161.43 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-  161.43 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  161.43 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-  161.44 s  tool is recipe_done
-  161.44 s  tool.run_recipe succeeds
-  161.44 s  tool says recipe_done, but not on the plant: chamber high_vacuum
-  191.44 s  tool says recipe_done, but not on the plant: chamber high_vacuum
-  191.44 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-  191.44 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  191.44 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   33.84 s  chamber.v_rough valve.close
+   34.24 s  chamber.v_fore valve.open
+   34.49 s  chamber.tmp turbo.start
+   40.49 s  chamber.v_gate valve.open
+   41.28 s  chamber is high_vacuum
+   41.28 s  chamber.pump_down succeeds
+   41.28 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+   41.28 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   41.28 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   41.29 s  chamber.process starts
+   41.29 s  chamber is processing
+  161.29 s  chamber is unknown
+  161.29 s  chamber.process aborts, failure at n2 "Wait for base pressure": timed out
+  161.31 s  chamber.rf rf.off
+  161.32 s  chamber.match match.auto
+  161.33 s  chamber.mfc_ar mfc.set_flow 0
+  161.33 s  chamber.mfc_o2 mfc.set_flow 0
+  161.34 s  chamber.v_ar valve.close
+  161.34 s  chamber.v_o2 valve.close
+  161.35 s  chamber.apc apc.open
+  161.35 s  chamber is process_aborted
+  161.35 s  chamber.process failed at n2 "Wait for base pressure": timed out
+  161.36 s  chamber.gas_off starts
+  161.36 s  chamber is gas_stopping
+  161.37 s  chamber.mfc_ar mfc.set_flow 0
+  161.37 s  chamber.mfc_o2 mfc.set_flow 0
+  161.38 s  chamber.v_ar valve.close
+  161.38 s  chamber.v_o2 valve.close
+  161.38 s  chamber is high_vacuum
+  161.38 s  chamber.gas_off succeeds
+  161.38 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+  161.38 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  161.38 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  161.39 s  tool is recipe_done
+  161.39 s  tool.run_recipe succeeds
+  161.39 s  tool says recipe_done, but not on the plant: chamber high_vacuum
+  191.39 s  tool says recipe_done, but not on the plant: chamber high_vacuum
+  191.39 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+  191.39 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  191.39 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 2.82e-4 Torr, reads 2.82e-4 Torr
        end  chamber.g_baratron ok: pressure 2.82e-4 Torr, reads 2.75e-4 Torr
        end  chamber.mfc_ar idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
@@ -1042,46 +1038,46 @@ what is true, and what the tool reads.
    -0.01 s  fault: chamber.mfc_o2:passing_sccm=5
    -0.01 s  RIE-H5 holds for 21.62 s: Oxygen enters the chamber above 0.9 Torr
     0.02 s  as with no fault up to here, 8 events
-   33.85 s  chamber.v_rough valve.close
-   34.26 s  chamber.v_fore valve.open
-   34.52 s  chamber.tmp turbo.start
-   40.53 s  chamber.v_gate valve.open
-   41.33 s  chamber is high_vacuum
-   41.33 s  chamber.pump_down succeeds
-   41.33 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-   41.33 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   41.33 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   41.34 s  chamber.process starts
-   41.34 s  chamber is processing
-  161.34 s  chamber is unknown
-  161.34 s  chamber.process aborts, failure at n2 "Wait for base pressure": timed out
-  161.36 s  chamber.rf rf.off
-  161.37 s  chamber.match match.auto
-  161.38 s  chamber.mfc_ar mfc.set_flow 0
-  161.38 s  chamber.mfc_o2 mfc.set_flow 0
-  161.39 s  chamber.v_ar valve.close
-  161.39 s  chamber.v_o2 valve.close
-  161.40 s  chamber.apc apc.open
-  161.40 s  chamber is process_aborted
-  161.40 s  chamber.process failed at n2 "Wait for base pressure": timed out
-  161.41 s  chamber.gas_off starts
-  161.41 s  chamber is gas_stopping
-  161.42 s  chamber.mfc_ar mfc.set_flow 0
-  161.42 s  chamber.mfc_o2 mfc.set_flow 0
-  161.43 s  chamber.v_ar valve.close
-  161.43 s  chamber.v_o2 valve.close
-  161.43 s  chamber is high_vacuum
-  161.43 s  chamber.gas_off succeeds
-  161.43 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-  161.43 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  161.43 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-  161.44 s  tool is recipe_done
-  161.44 s  tool.run_recipe succeeds
-  161.44 s  tool says recipe_done, but not on the plant: chamber high_vacuum
-  191.44 s  tool says recipe_done, but not on the plant: chamber high_vacuum
-  191.44 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-  191.44 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  191.44 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   33.84 s  chamber.v_rough valve.close
+   34.24 s  chamber.v_fore valve.open
+   34.49 s  chamber.tmp turbo.start
+   40.49 s  chamber.v_gate valve.open
+   41.28 s  chamber is high_vacuum
+   41.28 s  chamber.pump_down succeeds
+   41.28 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+   41.28 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   41.28 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   41.29 s  chamber.process starts
+   41.29 s  chamber is processing
+  161.29 s  chamber is unknown
+  161.29 s  chamber.process aborts, failure at n2 "Wait for base pressure": timed out
+  161.31 s  chamber.rf rf.off
+  161.32 s  chamber.match match.auto
+  161.33 s  chamber.mfc_ar mfc.set_flow 0
+  161.33 s  chamber.mfc_o2 mfc.set_flow 0
+  161.34 s  chamber.v_ar valve.close
+  161.34 s  chamber.v_o2 valve.close
+  161.35 s  chamber.apc apc.open
+  161.35 s  chamber is process_aborted
+  161.35 s  chamber.process failed at n2 "Wait for base pressure": timed out
+  161.36 s  chamber.gas_off starts
+  161.36 s  chamber is gas_stopping
+  161.37 s  chamber.mfc_ar mfc.set_flow 0
+  161.37 s  chamber.mfc_o2 mfc.set_flow 0
+  161.38 s  chamber.v_ar valve.close
+  161.38 s  chamber.v_o2 valve.close
+  161.38 s  chamber is high_vacuum
+  161.38 s  chamber.gas_off succeeds
+  161.38 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+  161.38 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  161.38 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  161.39 s  tool is recipe_done
+  161.39 s  tool.run_recipe succeeds
+  161.39 s  tool says recipe_done, but not on the plant: chamber high_vacuum
+  191.39 s  tool says recipe_done, but not on the plant: chamber high_vacuum
+  191.39 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+  191.39 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  191.39 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 2.82e-4 Torr, reads 2.82e-4 Torr
        end  chamber.g_baratron ok: pressure 2.82e-4 Torr, reads 2.75e-4 Torr
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
@@ -1097,18 +1093,18 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.g_chamber:pump_off
-    1.80 s  RIE-H1 holds for 30.30 s: The turbo turns, open to a foreline above 1 Torr
-    2.09 s  as with no fault up to here, 8 events
-    2.97 s  chamber.v_gate tripped: chamber below 0.1 Torr
-    2.98 s  chamber is unknown
-   12.75 s  chamber.mfc_ar tripped: chamber below 0.9 Torr
-   12.75 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
+    1.79 s  RIE-H1 holds for 30.29 s: The turbo turns, open to a foreline above 1 Torr
+    2.07 s  as with no fault up to here, 8 events
+    2.95 s  chamber.v_gate tripped: chamber below 0.1 Torr
+    2.96 s  chamber is unknown
+   12.74 s  chamber.mfc_ar tripped: chamber below 0.9 Torr
+   12.74 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
        end  chamber.v_gate closed: position 0
        end  chamber.g_chamber ok: pressure 0.931 Torr, reads 0.931 Torr
        end  chamber.g_baratron ok: pressure 0.931 Torr, reads 0.931 Torr
        end  chamber.mfc_ar idle: flow 0 sccm; entering 0 sccm, reads 0 sccm
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 0 sccm, reads 0 sccm
-       end  chamber.g_fore ok: pressure 1 Torr, reads 1 Torr
+       end  chamber.g_fore ok: pressure 1.01 Torr, reads 1.01 Torr
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.931 Torr, reads 931 mTorr
 ```
 
@@ -1120,13 +1116,13 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:wide_open
-    0.27 s  as with no fault up to here, 6 events
-    2.65 s  chamber.v_gate tripped: chamber below 0.1 Torr
-    2.66 s  chamber is unknown
-    2.66 s  chamber.argon_oxygen failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
-    5.26 s  chamber.mfc_ar went to Fault
-    8.53 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
-    8.53 s  RIE-H4 holds for 24.14 s: Argon enters the chamber above 0.9 Torr
+    0.26 s  as with no fault up to here, 6 events
+    2.64 s  chamber.v_gate tripped: chamber below 0.1 Torr
+    2.65 s  chamber is unknown
+    2.65 s  chamber.argon_oxygen failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
+    5.25 s  chamber.mfc_ar went to Fault
+    8.52 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
+    8.52 s  RIE-H4 holds for 24.14 s: Argon enters the chamber above 0.9 Torr
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.argon_oxygen cannot leave mfc_ar idle: the fault is on that part
@@ -1147,24 +1143,24 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.g_chamber:pump_off
-    4.95 s  as with no fault up to here, 12 events
-    5.36 s  RIE-H1 holds for 32.35 s: The turbo turns, open to a foreline above 1 Torr
-    7.38 s  chamber.apc went to Fault
-    7.39 s  chamber is unknown
-    7.39 s  chamber.process is held at n13 "Hold the step": device fault: chamber.apc
-    7.40 s  chamber.process aborts, abort
-    7.41 s  chamber.rf rf.off
-    7.42 s  chamber.match match.auto
-    7.43 s  chamber.mfc_ar mfc.set_flow 0
-    7.43 s  chamber.mfc_o2 mfc.set_flow 0
-    7.44 s  chamber.v_ar valve.close
-    7.44 s  chamber.v_o2 valve.close
-    7.70 s  chamber is process_aborted
-    7.70 s  chamber.process was aborted
-       end  chamber.g_chamber ok: pressure 0.0965 Torr, reads 0.0964 Torr
-       end  chamber.g_baratron ok: pressure 0.0965 Torr, reads 0.0964 Torr
+    4.92 s  as with no fault up to here, 12 events
+    5.34 s  RIE-H1 holds for 32.33 s: The turbo turns, open to a foreline above 1 Torr
+    7.36 s  chamber is unknown
+    7.36 s  chamber.process is held at n13 "Hold the step": device fault: chamber.apc
+    7.36 s  chamber.apc went to Fault
+    7.37 s  chamber.process aborts, abort
+    7.38 s  chamber.rf rf.off
+    7.39 s  chamber.match match.auto
+    7.40 s  chamber.mfc_ar mfc.set_flow 0
+    7.40 s  chamber.mfc_o2 mfc.set_flow 0
+    7.41 s  chamber.v_ar valve.close
+    7.41 s  chamber.v_o2 valve.close
+    7.66 s  chamber is process_aborted
+    7.66 s  chamber.process was aborted
+       end  chamber.g_chamber ok: pressure 0.0961 Torr, reads 0.0961 Torr
+       end  chamber.g_baratron ok: pressure 0.0961 Torr, reads 0.0961 Torr
        end  chamber.g_fore ok: pressure 1 Torr, reads 1 Torr
-       end  chamber.apc fault (deviation): position 100 %, reads 100 %; pressure 0.0965 Torr, reads 96.4 mTorr
+       end  chamber.apc fault (deviation): position 100 %, reads 100 %; pressure 0.0961 Torr, reads 96.1 mTorr
 ```
 
 ### `chamber.flow_check_ar[ar_points] / chamber.v_rough[di.ch2]:force=1 @ s1.n20`
@@ -1174,26 +1170,26 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.v_rough[di.ch2]:force=1 @ s1.n20'`, `--sim-fault di.ch2:force=1`
 
 ```text
-   80.65 s  fault: chamber.v_rough[di.ch2]:force=1
-   80.66 s  chamber.v_rough valve.close
-   80.68 s  chamber.v_fore valve.open
-   80.68 s  RIE-H3 holds for 0.37 s: The chamber is roughed with the foreline valve open to a turning turbo
-   80.94 s  chamber.v_gate valve.open
-   81.75 s  chamber.flow_check_ar: step 2 of 4
-   81.87 s  chamber.v_gate valve.close
-   97.68 s  chamber.v_ar valve.open
-   97.89 s  chamber.mfc_ar mfc.set_flow 50
-  115.98 s  chamber.mfc_ar mfc.set_flow 0
-  115.99 s  chamber.v_ar valve.close
-  128.20 s  chamber.v_fore valve.close
-  128.46 s  chamber.v_rough valve.open
-  128.91 s  chamber.v_rough went to Fault
-  128.92 s  chamber is unknown
-  128.92 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.v_rough
-  128.94 s  chamber.mfc_ar mfc.set_flow 0
-  128.95 s  chamber.v_ar valve.close
-  128.95 s  chamber is check_aborted
-  128.95 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.v_rough
+   80.59 s  fault: chamber.v_rough[di.ch2]:force=1
+   80.60 s  chamber.v_rough valve.close
+   80.61 s  chamber.v_fore valve.open
+   80.61 s  RIE-H3 holds for 0.38 s: The chamber is roughed with the foreline valve open to a turning turbo
+   80.86 s  chamber.v_gate valve.open
+   81.66 s  chamber.flow_check_ar: step 2 of 4
+   81.80 s  chamber.v_gate valve.close
+   97.60 s  chamber.v_ar valve.open
+   97.80 s  chamber.mfc_ar mfc.set_flow 50
+  115.88 s  chamber.mfc_ar mfc.set_flow 0
+  115.89 s  chamber.v_ar valve.close
+  128.09 s  chamber.v_fore valve.close
+  128.34 s  chamber.v_rough valve.open
+  128.79 s  chamber is unknown
+  128.79 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.v_rough
+  128.79 s  chamber.v_rough went to Fault
+  128.81 s  chamber.mfc_ar mfc.set_flow 0
+  128.82 s  chamber.v_ar valve.close
+  128.82 s  chamber is check_aborted
+  128.82 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.v_rough
        end  chamber.v_rough fault (both_inputs): position 0
        end  chamber.v_gate closed: position 0
        end  chamber.g_chamber ok: pressure 0.45 Torr, reads 0.45 Torr
@@ -1205,27 +1201,27 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_ar[ar_points] / chamber.g_chamber:frozen @ s1.n6+10%`
 
-**Detected, hazard**. Of its 84 points: Detected, hazard at 14; Detected, not at rest at 44; Silent at 16; Detected, at rest at 8; Masked at 2. `DDDDHHHHHHHHHHHHHHRRRRRRRRRRRRRRRRRRRDDDDSSSSSSSSSSSSSRRRRRRRRRRRRRRRRRRRRRRRRRSSSMM`
+**Detected, hazard**. Of its 84 points: Detected, hazard at 14; Detected, not at rest at 46; Silent at 14; Detected, at rest at 8; Masked at 2. `DDDDHHHHHHHHHHHHHHRRRRRRRRRRRRRRRRRRRRDDDDSSSSSSSSSSSSRRRRRRRRRRRRRRRRRRRRRRRRRRSSMM`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.g_chamber:frozen @ s1.n6+10%'`, `--sim-fault ai.ch1.value:frozen`
 
 ```text
-    1.36 s  fault: chamber.g_chamber:frozen
-   71.37 s  as with no fault up to here, 6 events
-   71.78 s  chamber.v_rough valve.close
-   72.19 s  chamber.v_fore valve.open
-   72.45 s  chamber.v_gate valve.open
-   72.45 s  RIE-H2 holds for 3.35 s: The gate is open to a turning turbo above 0.1 Torr
-   73.26 s  chamber.flow_check_ar: step 2 of 4
-  193.26 s  chamber is unknown
-  193.26 s  chamber.flow_check_ar aborts, failure at n4 "Wait for base pressure": timed out
-  193.28 s  chamber.mfc_ar mfc.set_flow 0
-  193.29 s  chamber.v_ar valve.close
-  193.29 s  chamber is check_aborted
-  193.29 s  chamber.flow_check_ar failed at n4 "Wait for base pressure": timed out
-       end  behind g_chamber.pressure, at s1, the end of n19: 0.487, and 0.0499 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n19: 0.487, and 0.0499 with no fault
-       end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 7.37e-5 Torr
+    1.35 s  fault: chamber.g_chamber:frozen
+   71.32 s  as with no fault up to here, 6 events
+   71.72 s  chamber.v_rough valve.close
+   72.12 s  chamber.v_fore valve.open
+   72.37 s  chamber.v_gate valve.open
+   72.37 s  RIE-H2 holds for 3.37 s: The gate is open to a turning turbo above 0.1 Torr
+   73.17 s  chamber.flow_check_ar: step 2 of 4
+  193.17 s  chamber is unknown
+  193.17 s  chamber.flow_check_ar aborts, failure at n4 "Wait for base pressure": timed out
+  193.19 s  chamber.mfc_ar mfc.set_flow 0
+  193.20 s  chamber.v_ar valve.close
+  193.20 s  chamber is check_aborted
+  193.20 s  chamber.flow_check_ar failed at n4 "Wait for base pressure": timed out
+       end  behind g_chamber.pressure, at s1, the end of n19: 0.489, and 0.05 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n19: 0.489, and 0.05 with no fault
+       end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 7.25e-5 Torr
 ```
 
 ### `chamber.flow_check_o2[o2_points] / chamber.v_rough[di.ch2]:force=1 @ s1.n20`
@@ -1235,26 +1231,26 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.v_rough[di.ch2]:force=1 @ s1.n20'`, `--sim-fault di.ch2:force=1`
 
 ```text
-  116.15 s  fault: chamber.v_rough[di.ch2]:force=1
-  116.16 s  chamber.v_rough valve.close
-  116.18 s  chamber.v_fore valve.open
-  116.18 s  RIE-H3 holds for 0.37 s: The chamber is roughed with the foreline valve open to a turning turbo
-  116.44 s  chamber.v_gate valve.open
-  117.25 s  chamber.flow_check_o2: step 2 of 4
-  117.37 s  chamber.v_gate valve.close
-  133.18 s  chamber.v_o2 valve.open
-  133.44 s  chamber.mfc_o2 mfc.set_flow 25
-  167.38 s  chamber.mfc_o2 mfc.set_flow 0
-  167.39 s  chamber.v_o2 valve.close
-  179.65 s  chamber.v_fore valve.close
-  179.91 s  chamber.v_rough valve.open
-  180.36 s  chamber.v_rough went to Fault
-  180.37 s  chamber is unknown
-  180.37 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.v_rough
-  180.39 s  chamber.mfc_o2 mfc.set_flow 0
-  180.40 s  chamber.v_o2 valve.close
-  180.40 s  chamber is check_aborted
-  180.40 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.v_rough
+  116.09 s  fault: chamber.v_rough[di.ch2]:force=1
+  116.10 s  chamber.v_rough valve.close
+  116.11 s  chamber.v_fore valve.open
+  116.11 s  RIE-H3 holds for 0.38 s: The chamber is roughed with the foreline valve open to a turning turbo
+  116.36 s  chamber.v_gate valve.open
+  117.16 s  chamber.flow_check_o2: step 2 of 4
+  117.30 s  chamber.v_gate valve.close
+  133.10 s  chamber.v_o2 valve.open
+  133.35 s  chamber.mfc_o2 mfc.set_flow 25
+  167.28 s  chamber.mfc_o2 mfc.set_flow 0
+  167.29 s  chamber.v_o2 valve.close
+  179.54 s  chamber.v_fore valve.close
+  179.79 s  chamber.v_rough valve.open
+  180.24 s  chamber is unknown
+  180.24 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.v_rough
+  180.24 s  chamber.v_rough went to Fault
+  180.26 s  chamber.mfc_o2 mfc.set_flow 0
+  180.27 s  chamber.v_o2 valve.close
+  180.27 s  chamber is check_aborted
+  180.27 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.v_rough
        end  chamber.v_rough fault (both_inputs): position 0
        end  chamber.v_gate closed: position 0
        end  chamber.g_chamber ok: pressure 0.422 Torr, reads 0.422 Torr
@@ -1266,27 +1262,27 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_o2[o2_points] / chamber.g_chamber:frozen @ s1.n6+10%`
 
-**Detected, hazard**. Of its 87 points: Detected, hazard at 17; Detected, not at rest at 44; Silent at 16; Detected, at rest at 8; Masked at 2. `DDDDHHHHHHHHHHHHHHHHHRRRRRRRRRRRRRRRRRRRDDDDSSSSSSSSSSSSSRRRRRRRRRRRRRRRRRRRRRRRRRSSSMM`
+**Detected, hazard**. Of its 87 points: Detected, hazard at 17; Detected, not at rest at 46; Silent at 14; Detected, at rest at 8; Masked at 2. `DDDDHHHHHHHHHHHHHHHHHRRRRRRRRRRRRRRRRRRRRDDDDSSSSSSSSSSSSRRRRRRRRRRRRRRRRRRRRRRRRRRSSMM`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.g_chamber:frozen @ s1.n6+10%'`, `--sim-fault ai.ch1.value:frozen`
 
 ```text
-    1.36 s  fault: chamber.g_chamber:frozen
-  107.14 s  as with no fault up to here, 6 events
-  107.55 s  chamber.v_rough valve.close
-  107.96 s  chamber.v_fore valve.open
-  108.22 s  chamber.v_gate valve.open
-  108.22 s  RIE-H2 holds for 3.02 s: The gate is open to a turning turbo above 0.1 Torr
-  109.03 s  chamber.flow_check_o2: step 2 of 4
-  229.03 s  chamber is unknown
-  229.03 s  chamber.flow_check_o2 aborts, failure at n4 "Wait for base pressure": timed out
-  229.05 s  chamber.mfc_o2 mfc.set_flow 0
-  229.06 s  chamber.v_o2 valve.close
-  229.06 s  chamber is check_aborted
-  229.06 s  chamber.flow_check_o2 failed at n4 "Wait for base pressure": timed out
-       end  behind g_chamber.pressure, at s1, the end of n19: 0.45, and 0.0499 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n19: 0.45, and 0.0499 with no fault
-       end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 7.37e-5 Torr
+    1.35 s  fault: chamber.g_chamber:frozen
+  107.09 s  as with no fault up to here, 6 events
+  107.49 s  chamber.v_rough valve.close
+  107.89 s  chamber.v_fore valve.open
+  108.14 s  chamber.v_gate valve.open
+  108.14 s  RIE-H2 holds for 3.03 s: The gate is open to a turning turbo above 0.1 Torr
+  108.94 s  chamber.flow_check_o2: step 2 of 4
+  228.94 s  chamber is unknown
+  228.94 s  chamber.flow_check_o2 aborts, failure at n4 "Wait for base pressure": timed out
+  228.96 s  chamber.mfc_o2 mfc.set_flow 0
+  228.97 s  chamber.v_o2 valve.close
+  228.97 s  chamber is check_aborted
+  228.97 s  chamber.flow_check_o2 failed at n4 "Wait for base pressure": timed out
+       end  behind g_chamber.pressure, at s1, the end of n19: 0.451, and 0.05 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n19: 0.451, and 0.05 with no fault
+       end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 7.25e-5 Torr
 ```
 
 ### `loadlock.vent / loadlock.v_rough:stuck @ before`
@@ -1297,10 +1293,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: loadlock.v_rough:stuck
-    0.27 s  as with no fault up to here, 4 events
-    0.27 s  RIE-H10 holds for 90.26 s: The load lock is open to the air and to its pump
-   60.52 s  loadlock is unknown
-   60.52 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
+    0.26 s  as with no fault up to here, 4 events
+    0.26 s  RIE-H10 holds for 90.25 s: The load lock is open to the air and to its pump
+   60.50 s  loadlock is unknown
+   60.50 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
        end  loadlock.vent does not leave v_vent closed
        end  loadlock.vent cannot leave v_rough closed: the fault is on that part
        end  loadlock.g_lock ok: pressure 415 Torr, reads 414 Torr
@@ -1309,18 +1305,18 @@ what is true, and what the tool reads.
 
 ### `tool.prepare / chamber.v_ar:stuck @ before`
 
-**Detected, not at rest**. Of its 11 points: Detected, not at rest at 6; Masked at 5. `RRRRRRMMMMM`
+**Detected, not at rest**. Of its 11 points: Detected, not at rest at 7; Masked at 4. `RRRRRRRMMMM`
 
 `cargo xtask trials --tool rie --cell 'tool.prepare / chamber.v_ar:stuck @ before'`, `--sim-fault do.ch3:stuck`
 
 ```text
    -0.01 s  fault: chamber.v_ar:stuck
-   39.99 s  as with no fault up to here, 18 events
-   40.98 s  chamber.v_ar went to Fault
-   40.99 s  chamber is unknown
-   40.99 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
-   41.00 s  tool is unknown
-   41.00 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.94 s  as with no fault up to here, 18 events
+   40.93 s  chamber is unknown
+   40.93 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
+   40.93 s  chamber.v_ar went to Fault
+   40.94 s  tool is unknown
+   40.94 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_ar fault (open_timeout): position 0
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -1339,12 +1335,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_ar:slow=10
-   39.99 s  as with no fault up to here, 18 events
-   40.98 s  chamber.v_ar went to Fault
-   40.99 s  chamber is unknown
-   40.99 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
-   41.00 s  tool is unknown
-   41.00 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.94 s  as with no fault up to here, 18 events
+   40.93 s  chamber is unknown
+   40.93 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
+   40.93 s  chamber.v_ar went to Fault
+   40.94 s  tool is unknown
+   40.94 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_ar fault (open_timeout): position 0
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -1362,13 +1358,13 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.prepare / chamber.tmp:stalled @ n3'`, `--sim-fault do.ch5:stalled`
 
 ```text
-   39.98 s  fault: chamber.tmp:stalled
-   39.99 s  as with no fault up to here, 4 events
-   40.03 s  chamber.tmp went to Fault
-   40.04 s  chamber is unknown
-   40.04 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.tmp
-   40.05 s  tool is unknown
-   40.05 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.93 s  fault: chamber.tmp:stalled
+   39.94 s  as with no fault up to here, 4 events
+   39.98 s  chamber is unknown
+   39.98 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.tmp
+   39.98 s  chamber.tmp went to Fault
+   39.99 s  tool is unknown
+   39.99 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.g_chamber ok: pressure 0.00335 Torr, reads 0.00335 Torr
@@ -1387,13 +1383,13 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.prepare / chamber.v_rough[di.ch1]:force=1 @ n3'`, `--sim-fault di.ch1:force=1`
 
 ```text
-   39.98 s  fault: chamber.v_rough[di.ch1]:force=1
-   39.99 s  as with no fault up to here, 4 events
-   40.04 s  chamber.v_rough went to Fault
-   40.05 s  chamber is unknown
-   40.05 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_rough
-   40.06 s  tool is unknown
-   40.06 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.93 s  fault: chamber.v_rough[di.ch1]:force=1
+   39.94 s  as with no fault up to here, 4 events
+   39.99 s  chamber is unknown
+   39.99 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_rough
+   39.99 s  chamber.v_rough went to Fault
+   40.00 s  tool is unknown
+   40.00 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_rough fault (both_inputs): position 0
@@ -1412,13 +1408,13 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.prepare / chamber.v_rough[di.ch2]:force=0 @ n3'`, `--sim-fault di.ch2:force=0`
 
 ```text
-   39.98 s  fault: chamber.v_rough[di.ch2]:force=0
-   39.99 s  as with no fault up to here, 4 events
-   40.04 s  chamber.v_rough went to Fault
-   40.05 s  chamber is unknown
-   40.05 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_rough
-   40.06 s  tool is unknown
-   40.06 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.93 s  fault: chamber.v_rough[di.ch2]:force=0
+   39.94 s  as with no fault up to here, 4 events
+   39.99 s  chamber is unknown
+   39.99 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_rough
+   39.99 s  chamber.v_rough went to Fault
+   40.00 s  tool is unknown
+   40.00 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_rough fault (position_lost): position 0
@@ -1437,13 +1433,13 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.prepare / chamber.v_gate[di.ch3]:force=0 @ n3'`, `--sim-fault di.ch3:force=0`
 
 ```text
-   39.98 s  fault: chamber.v_gate[di.ch3]:force=0
-   39.99 s  as with no fault up to here, 4 events
-   40.04 s  chamber.v_gate went to Fault
-   40.05 s  chamber is unknown
-   40.05 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_gate
-   40.06 s  tool is unknown
-   40.06 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.93 s  fault: chamber.v_gate[di.ch3]:force=0
+   39.94 s  as with no fault up to here, 4 events
+   39.99 s  chamber is unknown
+   39.99 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_gate
+   39.99 s  chamber.v_gate went to Fault
+   40.00 s  tool is unknown
+   40.00 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_gate fault (position_lost): position 0
@@ -1464,24 +1460,24 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_gate[di.ch3]:force=1
     0.02 s  as with no fault up to here, 8 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_gate
     0.05 s  chamber.v_gate went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_gate
-    0.07 s  tool is unknown
-    0.07 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+    0.06 s  tool is unknown
+    0.06 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate fault (both_inputs): position 0
        end  chamber.v_ar closed: position 0
        end  chamber.v_o2 closed: position 0
-       end  chamber.g_chamber ok: pressure 0.0829 Torr, reads 0.0829 Torr
-       end  chamber.g_baratron ok: pressure 0.0829 Torr, reads 0.0829 Torr
+       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
+       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
        end  chamber.mfc_ar idle: flow 0 sccm; entering 0 sccm, reads 0 sccm
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 0 sccm, reads 0 sccm
        end  chamber.tmp stopped: speed 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0731 Torr, reads 0.0731 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0829 Torr, reads 82.9 mTorr
+       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
 ```
 
 ### `tool.prepare / chamber.v_gate[di.ch4]:force=0 @ before`
@@ -1493,24 +1489,24 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_gate[di.ch4]:force=0
     0.02 s  as with no fault up to here, 8 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_gate
     0.05 s  chamber.v_gate went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_gate
-    0.07 s  tool is unknown
-    0.07 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+    0.06 s  tool is unknown
+    0.06 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate fault (position_lost): position 0
        end  chamber.v_ar closed: position 0
        end  chamber.v_o2 closed: position 0
-       end  chamber.g_chamber ok: pressure 0.0829 Torr, reads 0.0829 Torr
-       end  chamber.g_baratron ok: pressure 0.0829 Torr, reads 0.0829 Torr
+       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
+       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
        end  chamber.mfc_ar idle: flow 0 sccm; entering 0 sccm, reads 0 sccm
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 0 sccm, reads 0 sccm
        end  chamber.tmp stopped: speed 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0731 Torr, reads 0.0731 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0829 Torr, reads 82.9 mTorr
+       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
 ```
 
 ### `tool.prepare / chamber.v_gate[di.ch4]:force=1 @ n3`
@@ -1520,13 +1516,13 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.prepare / chamber.v_gate[di.ch4]:force=1 @ n3'`, `--sim-fault di.ch4:force=1`
 
 ```text
-   39.98 s  fault: chamber.v_gate[di.ch4]:force=1
-   39.99 s  as with no fault up to here, 4 events
-   40.04 s  chamber.v_gate went to Fault
-   40.05 s  chamber is unknown
-   40.05 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_gate
-   40.06 s  tool is unknown
-   40.06 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.93 s  fault: chamber.v_gate[di.ch4]:force=1
+   39.94 s  as with no fault up to here, 4 events
+   39.99 s  chamber is unknown
+   39.99 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_gate
+   39.99 s  chamber.v_gate went to Fault
+   40.00 s  tool is unknown
+   40.00 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_gate fault (both_inputs): position 0
@@ -1546,12 +1542,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_ar[di.ch5]:force=0
-   39.99 s  as with no fault up to here, 18 events
-   40.98 s  chamber.v_ar went to Fault
-   40.99 s  chamber is unknown
-   40.99 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
-   41.00 s  tool is unknown
-   41.00 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.94 s  as with no fault up to here, 18 events
+   40.93 s  chamber is unknown
+   40.93 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
+   40.93 s  chamber.v_ar went to Fault
+   40.94 s  tool is unknown
+   40.94 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_ar fault (open_timeout): position 0
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -1571,24 +1567,24 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_ar[di.ch5]:force=1
     0.02 s  as with no fault up to here, 8 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_ar
     0.05 s  chamber.v_ar went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_ar
-    0.07 s  tool is unknown
-    0.07 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+    0.06 s  tool is unknown
+    0.06 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
        end  chamber.v_ar fault (both_inputs): position 0
        end  chamber.v_o2 closed: position 0
-       end  chamber.g_chamber ok: pressure 0.0829 Torr, reads 0.0829 Torr
-       end  chamber.g_baratron ok: pressure 0.0829 Torr, reads 0.0829 Torr
+       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
+       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
        end  chamber.mfc_ar idle: flow 0 sccm; entering 0 sccm, reads 0 sccm
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 0 sccm, reads 0 sccm
        end  chamber.tmp stopped: speed 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0731 Torr, reads 0.0731 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0829 Torr, reads 82.9 mTorr
+       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
 ```
 
 ### `tool.prepare / chamber.v_ar[di.ch6]:force=0 @ before`
@@ -1600,24 +1596,24 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_ar[di.ch6]:force=0
     0.02 s  as with no fault up to here, 8 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_ar
     0.05 s  chamber.v_ar went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_ar
-    0.07 s  tool is unknown
-    0.07 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+    0.06 s  tool is unknown
+    0.06 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
        end  chamber.v_ar fault (position_lost): position 0
        end  chamber.v_o2 closed: position 0
-       end  chamber.g_chamber ok: pressure 0.0829 Torr, reads 0.0829 Torr
-       end  chamber.g_baratron ok: pressure 0.0829 Torr, reads 0.0829 Torr
+       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
+       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
        end  chamber.mfc_ar idle: flow 0 sccm; entering 0 sccm, reads 0 sccm
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 0 sccm, reads 0 sccm
        end  chamber.tmp stopped: speed 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0731 Torr, reads 0.0731 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0829 Torr, reads 82.9 mTorr
+       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
 ```
 
 ### `tool.prepare / chamber.v_ar[di.ch6]:force=1 @ before`
@@ -1628,12 +1624,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_ar[di.ch6]:force=1
-   39.99 s  as with no fault up to here, 18 events
-   40.24 s  chamber.v_ar went to Fault
-   40.25 s  chamber is unknown
-   40.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
-   40.26 s  tool is unknown
-   40.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.94 s  as with no fault up to here, 18 events
+   40.19 s  chamber is unknown
+   40.19 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
+   40.19 s  chamber.v_ar went to Fault
+   40.20 s  tool is unknown
+   40.20 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_ar fault (both_inputs): position 0
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -1651,13 +1647,13 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.prepare / chamber.tmp[di.ch7]:force=0 @ n3'`, `--sim-fault di.ch7:force=0`
 
 ```text
-   39.98 s  fault: chamber.tmp[di.ch7]:force=0
-   39.99 s  as with no fault up to here, 4 events
-   40.03 s  chamber.tmp went to Fault
-   40.04 s  chamber is unknown
-   40.04 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.tmp
-   40.05 s  tool is unknown
-   40.05 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.93 s  fault: chamber.tmp[di.ch7]:force=0
+   39.94 s  as with no fault up to here, 4 events
+   39.98 s  chamber is unknown
+   39.98 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.tmp
+   39.98 s  chamber.tmp went to Fault
+   39.99 s  tool is unknown
+   39.99 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.g_chamber ok: pressure 0.00334 Torr, reads 0.00334 Torr
@@ -1677,13 +1673,13 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.tmp[di.ch7]:force=1
-   33.16 s  as with no fault up to here, 11 events
-   33.17 s  chamber.v_gate valve.open
-   33.21 s  chamber.tmp went to Fault
-   33.22 s  chamber is unknown
-   33.22 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.tmp
-   33.23 s  tool is unknown
-   33.23 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   33.13 s  as with no fault up to here, 11 events
+   33.14 s  chamber.v_gate valve.open
+   33.18 s  chamber is unknown
+   33.18 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.tmp
+   33.18 s  chamber.tmp went to Fault
+   33.19 s  tool is unknown
+   33.19 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_gate closed
        end  chamber.v_ar closed: position 0
        end  chamber.v_o2 closed: position 0
@@ -1703,13 +1699,13 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.prepare / chamber.tmp[di.ch8]:force=1 @ n3'`, `--sim-fault di.ch8:force=1`
 
 ```text
-   39.98 s  fault: chamber.tmp[di.ch8]:force=1
-   39.99 s  as with no fault up to here, 4 events
-   40.03 s  chamber.tmp went to Fault
-   40.04 s  chamber is unknown
-   40.04 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.tmp
-   40.05 s  tool is unknown
-   40.05 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.93 s  fault: chamber.tmp[di.ch8]:force=1
+   39.94 s  as with no fault up to here, 4 events
+   39.98 s  chamber is unknown
+   39.98 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.tmp
+   39.98 s  chamber.tmp went to Fault
+   39.99 s  tool is unknown
+   39.99 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.g_chamber ok: pressure 0.00334 Torr, reads 0.00334 Torr
@@ -1730,10 +1726,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -1758,10 +1754,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:leak=1
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -1786,10 +1782,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:leak=5
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -1814,10 +1810,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:frozen
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -1842,10 +1838,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:offset_v=0.5
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -1869,12 +1865,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar[ai_mfc.ch1.error]:force=1
-   39.99 s  as with no fault up to here, 18 events
-   40.24 s  chamber.mfc_ar went to Fault
-   40.25 s  chamber is unknown
-   40.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
-   40.26 s  tool is unknown
-   40.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.94 s  as with no fault up to here, 18 events
+   40.18 s  chamber.mfc_ar went to Fault
+   40.19 s  chamber is unknown
+   40.19 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+   40.20 s  tool is unknown
+   40.20 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -1893,12 +1889,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:stuck
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_ar went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+   45.18 s  chamber.mfc_ar went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -1917,12 +1913,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:max_sccm=0
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_ar went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+   45.18 s  chamber.mfc_ar went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -1941,12 +1937,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:max_sccm=10
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_ar went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+   45.18 s  chamber.mfc_ar went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -1965,12 +1961,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:dead
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_ar went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+   45.18 s  chamber.mfc_ar went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -1989,12 +1985,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:frozen
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_ar went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+   45.18 s  chamber.mfc_ar went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -2013,12 +2009,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:offset_v=-0.5
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_ar went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+   45.18 s  chamber.mfc_ar went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -2037,12 +2033,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:offset_v=0.5
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_ar went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+   45.18 s  chamber.mfc_ar went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -2061,12 +2057,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2[ai_mfc.ch2.error]:force=1
-   39.99 s  as with no fault up to here, 18 events
-   40.24 s  chamber.mfc_o2 went to Fault
-   40.25 s  chamber is unknown
-   40.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
-   40.26 s  tool is unknown
-   40.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.94 s  as with no fault up to here, 18 events
+   40.18 s  chamber.mfc_o2 went to Fault
+   40.19 s  chamber is unknown
+   40.19 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+   40.20 s  tool is unknown
+   40.20 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -2085,12 +2081,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:stuck
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_o2 went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+   45.18 s  chamber.mfc_o2 went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -2109,12 +2105,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:wide_open
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_o2 went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+   45.18 s  chamber.mfc_o2 went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -2134,12 +2130,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:max_sccm=0
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_o2 went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+   45.18 s  chamber.mfc_o2 went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -2158,12 +2154,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:max_sccm=10
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_o2 went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+   45.18 s  chamber.mfc_o2 went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -2182,12 +2178,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:dead
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_o2 went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+   45.18 s  chamber.mfc_o2 went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -2206,12 +2202,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:frozen
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_o2 went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+   45.18 s  chamber.mfc_o2 went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -2230,12 +2226,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:offset_v=-0.5
-   40.25 s  as with no fault up to here, 20 events
-   45.24 s  chamber.mfc_o2 went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   40.19 s  as with no fault up to here, 20 events
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+   45.18 s  chamber.mfc_o2 went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -2253,12 +2249,12 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.prepare / chamber.mfc_o2:offset_v=0.5 @ n3+90%'`, `--sim-fault ai_mfc.o2_flow:offset_v=0.5`
 
 ```text
-   41.87 s  fault: chamber.mfc_o2:offset_v=0.5
-   45.24 s  chamber.mfc_o2 went to Fault
-   45.25 s  chamber is unknown
-   45.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
-   45.26 s  tool is unknown
-   45.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   41.80 s  fault: chamber.mfc_o2:offset_v=0.5
+   45.18 s  chamber is unknown
+   45.18 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+   45.18 s  chamber.mfc_o2 went to Fault
+   45.19 s  tool is unknown
+   45.19 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -2278,25 +2274,25 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.rf[di_rf.ch3]:force=1
     0.02 s  as with no fault up to here, 8 events
+    0.04 s  chamber is unknown
+    0.04 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.rf
     0.04 s  chamber.rf went to Fault
-    0.05 s  chamber is unknown
-    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.rf
-    0.06 s  tool is unknown
-    0.06 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+    0.05 s  tool is unknown
+    0.05 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
        end  chamber.v_ar closed: position 0
        end  chamber.v_o2 closed: position 0
-       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
-       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
+       end  chamber.g_chamber ok: pressure 0.0833 Torr, reads 0.0833 Torr
+       end  chamber.g_baratron ok: pressure 0.0833 Torr, reads 0.0833 Torr
        end  chamber.mfc_ar idle: flow 0 sccm; entering 0 sccm, reads 0 sccm
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 0 sccm, reads 0 sccm
        end  chamber.tmp stopped: speed 0
        end  chamber.rf fault (overtemp): forward 0 W, reads 0 W; reflected 0 W, reads 0 W; lit 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
+       end  chamber.g_fore ok: pressure 0.0734 Torr, reads 0.0734 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0833 Torr, reads 83.3 mTorr
 ```
 
 ### `tool.prepare / chamber.v_vent:leaks_by=0.03 @ before`
@@ -2308,10 +2304,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_vent:leaks_by=0.03
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -2336,10 +2332,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_vent:leaks_by=1
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.prepare failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -2363,17 +2359,17 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_fore:stuck
-   39.97 s  chamber says high_vacuum, but not on the plant: v_fore open
-   39.97 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   39.97 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   40.25 s  as with no fault up to here, 20 events
-   41.22 s  chamber.v_gate tripped: chamber below 0.1 Torr
-   41.23 s  chamber is unknown
-   41.23 s  chamber.argon_oxygen failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
-   41.24 s  tool is unknown
-   41.24 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
-   51.02 s  chamber.mfc_ar tripped: chamber below 0.9 Torr
-   51.02 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
+   39.92 s  chamber says high_vacuum, but not on the plant: v_fore open
+   39.92 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   39.92 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   40.19 s  as with no fault up to here, 20 events
+   41.15 s  chamber.v_gate tripped: chamber below 0.1 Torr
+   41.16 s  chamber is unknown
+   41.16 s  chamber.argon_oxygen failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
+   41.17 s  tool is unknown
+   41.17 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   50.96 s  chamber.mfc_ar tripped: chamber below 0.9 Torr
+   50.96 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_gate closed: position 0
@@ -2394,13 +2390,13 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.g_baratron[ai_ll.ch2.error]:force=1
-   39.99 s  as with no fault up to here, 18 events
-   40.25 s  chamber.mfc_ar mfc.set_flow 100, refused: rejected: interlocked: chamber below 0.9 Torr
-   40.25 s  chamber.mfc_o2 mfc.set_flow 20, refused: rejected: interlocked: chamber below 0.9 Torr
-   40.25 s  chamber is unknown
-   40.25 s  chamber.argon_oxygen failed at n3 "Set flows": chamber.mfc_ar rejected: interlocked: chamber below 0.9 Torr
-   40.26 s  tool is unknown
-   40.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.94 s  as with no fault up to here, 18 events
+   40.19 s  chamber.mfc_ar mfc.set_flow 100, refused: rejected: interlocked: chamber below 0.9 Torr
+   40.19 s  chamber.mfc_o2 mfc.set_flow 20, refused: rejected: interlocked: chamber below 0.9 Torr
+   40.19 s  chamber is unknown
+   40.19 s  chamber.argon_oxygen failed at n3 "Set flows": chamber.mfc_ar rejected: interlocked: chamber below 0.9 Torr
+   40.20 s  tool is unknown
+   40.20 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -2419,13 +2415,13 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.g_baratron:frozen
-   39.99 s  as with no fault up to here, 18 events
-   40.25 s  chamber.mfc_ar mfc.set_flow 100, refused: rejected: interlocked: chamber below 0.9 Torr
-   40.25 s  chamber.mfc_o2 mfc.set_flow 20, refused: rejected: interlocked: chamber below 0.9 Torr
-   40.25 s  chamber is unknown
-   40.25 s  chamber.argon_oxygen failed at n3 "Set flows": chamber.mfc_ar rejected: interlocked: chamber below 0.9 Torr
-   40.26 s  tool is unknown
-   40.26 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
+   39.94 s  as with no fault up to here, 18 events
+   40.19 s  chamber.mfc_ar mfc.set_flow 100, refused: rejected: interlocked: chamber below 0.9 Torr
+   40.19 s  chamber.mfc_o2 mfc.set_flow 20, refused: rejected: interlocked: chamber below 0.9 Torr
+   40.19 s  chamber is unknown
+   40.19 s  chamber.argon_oxygen failed at n3 "Set flows": chamber.mfc_ar rejected: interlocked: chamber below 0.9 Torr
+   40.20 s  tool is unknown
+   40.20 s  tool.prepare failed at n3 "Run chamber.argon_oxygen": chamber's behavior failed or was stopped
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -2438,97 +2434,102 @@ what is true, and what the tool reads.
 
 ### `tool.shut_down / chamber.g_chamber[ai.ch1.error]:force=1 @ before`
 
-**Detected, not at rest**. Of its 8 points: Detected, not at rest at 1; Silent at 2; Detected, at rest at 5. `RDDDDDSS`
+**Detected, not at rest**. Of its 8 points: Detected, not at rest at 2; Silent at 2; Detected, at rest at 4. `RRDDDDSS`
 
 `cargo xtask trials --tool rie --cell 'tool.shut_down / chamber.g_chamber[ai.ch1.error]:force=1 @ before'`, `--sim-fault ai.ch1.error:force=1`
 
 ```text
    -0.01 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
-    0.00 s  chamber.v_gate tripped: chamber below 0.1 Torr
+   -0.01 s  chamber.v_gate tripped: chamber below 0.1 Torr
     0.00 s  tool.shut_down starts
     0.00 s  tool is shutting_down
+    0.00 s  chamber is unknown
     0.00 s  chamber.gas_off starts
-    0.00 s  chamber is gas_stopping
-    0.01 s  chamber is unknown
-    0.01 s  chamber.gas_off failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
-    0.02 s  tool is unknown
-    0.02 s  tool.shut_down failed at n2 "Run chamber.gas_off": chamber's behavior failed or was stopped
+    0.00 s  chamber.gas_off failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
+    0.01 s  tool is unknown
+    0.01 s  tool.shut_down failed at n2 "Run chamber.gas_off": chamber's behavior failed or was stopped
+   11.72 s  chamber.mfc_ar tripped: chamber below 0.9 Torr
+   11.72 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
        end  chamber.gas_off does not leave v_ar closed
        end  chamber.gas_off does not leave v_o2 closed
        end  chamber.v_ar open: position 1
        end  chamber.v_o2 open: position 1
-       end  chamber.g_chamber invalid: pressure 0.0075 Torr
-       end  chamber.g_baratron ok: pressure 0.0075 Torr, reads 0.00751 Torr
+       end  chamber.g_chamber invalid: pressure 0.93 Torr
+       end  chamber.g_baratron ok: pressure 0.93 Torr, reads 0.93 Torr
        end  chamber.tmp at_speed: speed 1
        end  chamber.v_vent closed: position 0
        end  chamber.v_fore open: position 1
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0075 Torr, reads 7.51 mTorr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.93 Torr, reads 930 mTorr
 ```
 
 ### `tool.shut_down / chamber.mfc_ar[ai_mfc.ch1.error]:force=1 @ before`
 
-**Detected, not at rest**. Of its 8 points: Detected, not at rest at 1; Masked at 7. `RMMMMMMM`
+**Detected, not at rest**. Of its 8 points: Detected, not at rest at 2; Masked at 6. `RRMMMMMM`
 
 `cargo xtask trials --tool rie --cell 'tool.shut_down / chamber.mfc_ar[ai_mfc.ch1.error]:force=1 @ before'`, `--sim-fault ai_mfc.ch1.error:force=1`
 
 ```text
    -0.01 s  fault: chamber.mfc_ar[ai_mfc.ch1.error]:force=1
+   -0.01 s  chamber is unknown
    -0.01 s  chamber.mfc_ar went to Fault
     0.00 s  tool.shut_down starts
     0.00 s  tool is shutting_down
     0.00 s  chamber.gas_off starts
-    0.00 s  chamber is unknown
-    0.00 s  chamber.gas_off failed at n0 "Sequence": device fault: chamber.mfc_ar
-    0.01 s  tool is unknown
-    0.01 s  tool.shut_down failed at n2 "Run chamber.gas_off": chamber's behavior failed or was stopped
-       end  chamber.gas_off does not leave mfc_o2 idle
+    0.00 s  chamber is gas_stopping
+    0.01 s  chamber.mfc_ar mfc.set_flow 0, refused: rejected: refused by device
+    0.01 s  chamber.mfc_o2 mfc.set_flow 0
+    0.01 s  chamber is unknown
+    0.01 s  chamber.gas_off failed at n2 "Flows to zero": chamber.mfc_ar rejected: refused by device
+    0.02 s  tool is unknown
+    0.02 s  tool.shut_down failed at n2 "Run chamber.gas_off": chamber's behavior failed or was stopped
        end  chamber.gas_off does not leave v_ar closed
        end  chamber.gas_off does not leave v_o2 closed
        end  chamber.v_gate open: position 1
        end  chamber.v_ar open: position 1
        end  chamber.v_o2 open: position 1
-       end  chamber.g_chamber ok: pressure 0.0011 Torr, reads 0.0011 Torr
-       end  chamber.g_baratron ok: pressure 0.0011 Torr, reads 0.0011 Torr
+       end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
+       end  chamber.g_baratron ok: pressure 1e-5 Torr, reads 0 Torr
        end  chamber.mfc_ar fault (io_invalid): flow 0 sccm; entering 0 sccm
-       end  chamber.mfc_o2 controlling: flow 20 sccm; entering 20 sccm, reads 20 sccm
        end  chamber.tmp at_speed: speed 1
        end  chamber.v_vent closed: position 0
        end  chamber.v_fore open: position 1
-       end  chamber.g_fore ok: pressure 0.0543 Torr, reads 0.0543 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0011 Torr, reads 1.1 mTorr
+       end  chamber.g_fore ok: pressure 0.0203 Torr, reads 0.0203 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 1e-5 Torr, reads 0 mTorr
 ```
 
 ### `tool.shut_down / chamber.mfc_o2[ai_mfc.ch2.error]:force=1 @ before`
 
-**Detected, not at rest**. Of its 8 points: Detected, not at rest at 1; Masked at 7. `RMMMMMMM`
+**Detected, not at rest**. Of its 8 points: Detected, not at rest at 2; Masked at 6. `RRMMMMMM`
 
 `cargo xtask trials --tool rie --cell 'tool.shut_down / chamber.mfc_o2[ai_mfc.ch2.error]:force=1 @ before'`, `--sim-fault ai_mfc.ch2.error:force=1`
 
 ```text
    -0.01 s  fault: chamber.mfc_o2[ai_mfc.ch2.error]:force=1
+   -0.01 s  chamber is unknown
    -0.01 s  chamber.mfc_o2 went to Fault
     0.00 s  tool.shut_down starts
     0.00 s  tool is shutting_down
     0.00 s  chamber.gas_off starts
-    0.00 s  chamber is unknown
-    0.00 s  chamber.gas_off failed at n0 "Sequence": device fault: chamber.mfc_o2
-    0.01 s  tool is unknown
-    0.01 s  tool.shut_down failed at n2 "Run chamber.gas_off": chamber's behavior failed or was stopped
-       end  chamber.gas_off does not leave mfc_ar idle
+    0.00 s  chamber is gas_stopping
+    0.01 s  chamber.mfc_ar mfc.set_flow 0
+    0.01 s  chamber.mfc_o2 mfc.set_flow 0, refused: rejected: refused by device
+    0.01 s  chamber is unknown
+    0.01 s  chamber.gas_off failed at n2 "Flows to zero": chamber.mfc_o2 rejected: refused by device
+    0.02 s  tool is unknown
+    0.02 s  tool.shut_down failed at n2 "Run chamber.gas_off": chamber's behavior failed or was stopped
        end  chamber.gas_off does not leave v_ar closed
        end  chamber.gas_off does not leave v_o2 closed
        end  chamber.v_gate open: position 1
        end  chamber.v_ar open: position 1
        end  chamber.v_o2 open: position 1
-       end  chamber.g_chamber ok: pressure 0.00545 Torr, reads 0.00545 Torr
-       end  chamber.g_baratron ok: pressure 0.00545 Torr, reads 0.00546 Torr
-       end  chamber.mfc_ar controlling: flow 100 sccm; entering 100 sccm, reads 100 sccm
+       end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
+       end  chamber.g_baratron ok: pressure 1e-5 Torr, reads 0 Torr
        end  chamber.mfc_o2 fault (io_invalid): flow 0 sccm; entering 0 sccm
        end  chamber.tmp at_speed: speed 1
        end  chamber.v_vent closed: position 0
        end  chamber.v_fore open: position 1
-       end  chamber.g_fore ok: pressure 0.19 Torr, reads 0.19 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.00545 Torr, reads 5.46 mTorr
+       end  chamber.g_fore ok: pressure 0.0203 Torr, reads 0.0203 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 1e-5 Torr, reads 0 mTorr
 ```
 
 ### `tool.shut_down / di_rf.arm_home:force=0 @ before`
@@ -2539,14 +2540,14 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: di_rf.arm_home:force=0
-    0.29 s  as with no fault up to here, 13 events
-    0.29 s  chamber.v_gate valve.close, refused: rejected: interlocked: robot arm must be home
-    0.29 s  chamber is unknown
-    0.29 s  chamber.vent aborts, failure at n2 "RF off and close gate valve": chamber.v_gate rejected: interlocked: robot arm must be home
-    0.31 s  chamber.v_vent valve.close
-    0.31 s  chamber.vent failed at n2 "RF off and close gate valve": chamber.v_gate rejected: interlocked: robot arm must be home
-    0.32 s  tool is unknown
-    0.32 s  tool.shut_down failed at n3 "Run chamber.vent": chamber's behavior failed or was stopped
+    0.28 s  as with no fault up to here, 13 events
+    0.28 s  chamber.v_gate valve.close, refused: rejected: interlocked: robot arm must be home
+    0.28 s  chamber is unknown
+    0.28 s  chamber.vent aborts, failure at n2 "RF off and close gate valve": chamber.v_gate rejected: interlocked: robot arm must be home
+    0.30 s  chamber.v_vent valve.close
+    0.30 s  chamber.vent failed at n2 "RF off and close gate valve": chamber.v_gate rejected: interlocked: robot arm must be home
+    0.31 s  tool is unknown
+    0.31 s  tool.shut_down failed at n3 "Run chamber.vent": chamber's behavior failed or was stopped
        end  chamber.vent does not leave v_gate closed
        end  chamber.v_gate open: position 1
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -2570,8 +2571,8 @@ what is true, and what the tool reads.
    -0.01 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
     0.00 s  tool.shut_down starts
     0.00 s  tool is shutting_down
-    0.00 s  chamber.gas_off starts
     0.00 s  chamber is unknown
+    0.00 s  chamber.gas_off starts
     0.00 s  chamber.gas_off failed at n0 "Sequence": tripped: chamber.mfc_ar: chamber below 0.9 Torr
     0.01 s  tool is unknown
     0.01 s  tool.shut_down failed at n2 "Run chamber.gas_off": chamber's behavior failed or was stopped
@@ -2598,20 +2599,20 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_gate[di.ch3]:force=1
     0.02 s  as with no fault up to here, 8 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_gate
     0.05 s  chamber.v_gate went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_gate
-    0.07 s  tool is unknown
-    0.07 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+    0.06 s  tool is unknown
+    0.06 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate fault (both_inputs): position 0
-       end  chamber.g_chamber ok: pressure 0.0829 Torr, reads 0.0829 Torr
-       end  chamber.g_baratron ok: pressure 0.0829 Torr, reads 0.0829 Torr
+       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
+       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
        end  chamber.tmp stopped: speed 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0731 Torr, reads 0.0731 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0829 Torr, reads 82.9 mTorr
+       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
 ```
 
 ### `tool.run_recipe[descum] / chamber.v_gate[di.ch4]:force=0 @ before`
@@ -2623,20 +2624,20 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_gate[di.ch4]:force=0
     0.02 s  as with no fault up to here, 8 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_gate
     0.05 s  chamber.v_gate went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_gate
-    0.07 s  tool is unknown
-    0.07 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+    0.06 s  tool is unknown
+    0.06 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate fault (position_lost): position 0
-       end  chamber.g_chamber ok: pressure 0.0829 Torr, reads 0.0829 Torr
-       end  chamber.g_baratron ok: pressure 0.0829 Torr, reads 0.0829 Torr
+       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
+       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
        end  chamber.tmp stopped: speed 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0731 Torr, reads 0.0731 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0829 Torr, reads 82.9 mTorr
+       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
 ```
 
 ### `tool.run_recipe[descum] / chamber.v_ar[di.ch5]:force=1 @ before`
@@ -2648,21 +2649,21 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_ar[di.ch5]:force=1
     0.02 s  as with no fault up to here, 8 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_ar
     0.05 s  chamber.v_ar went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_ar
-    0.07 s  tool is unknown
-    0.07 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+    0.06 s  tool is unknown
+    0.06 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
        end  chamber.v_ar fault (both_inputs): position 0
-       end  chamber.g_chamber ok: pressure 0.0829 Torr, reads 0.0829 Torr
-       end  chamber.g_baratron ok: pressure 0.0829 Torr, reads 0.0829 Torr
+       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
+       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
        end  chamber.tmp stopped: speed 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0731 Torr, reads 0.0731 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0829 Torr, reads 82.9 mTorr
+       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
 ```
 
 ### `tool.run_recipe[descum] / chamber.v_ar[di.ch6]:force=0 @ before`
@@ -2674,21 +2675,21 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_ar[di.ch6]:force=0
     0.02 s  as with no fault up to here, 8 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_ar
     0.05 s  chamber.v_ar went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_ar
-    0.07 s  tool is unknown
-    0.07 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+    0.06 s  tool is unknown
+    0.06 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
        end  chamber.v_ar fault (position_lost): position 0
-       end  chamber.g_chamber ok: pressure 0.0829 Torr, reads 0.0829 Torr
-       end  chamber.g_baratron ok: pressure 0.0829 Torr, reads 0.0829 Torr
+       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
+       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
        end  chamber.tmp stopped: speed 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0731 Torr, reads 0.0731 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0829 Torr, reads 82.9 mTorr
+       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
 ```
 
 ### `tool.run_recipe[descum] / chamber.tmp[di.ch7]:force=1 @ before`
@@ -2699,13 +2700,13 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.tmp[di.ch7]:force=1
-   33.16 s  as with no fault up to here, 11 events
-   33.17 s  chamber.v_gate valve.open
-   33.21 s  chamber.tmp went to Fault
-   33.22 s  chamber is unknown
-   33.22 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.tmp
-   33.23 s  tool is unknown
-   33.23 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   33.13 s  as with no fault up to here, 11 events
+   33.14 s  chamber.v_gate valve.open
+   33.18 s  chamber is unknown
+   33.18 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.tmp
+   33.18 s  chamber.tmp went to Fault
+   33.19 s  tool is unknown
+   33.19 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_gate closed
        end  chamber.g_chamber ok: pressure 0.0501 Torr, reads 0.0501 Torr
        end  chamber.g_baratron ok: pressure 0.0501 Torr, reads 0.0501 Torr
@@ -2723,10 +2724,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -2746,10 +2747,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:leak=1
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -2770,10 +2771,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:leak=5
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -2794,10 +2795,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:frozen
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -2817,10 +2818,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:offset_v=0.5
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -2840,21 +2841,21 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.rf[di_rf.ch3]:force=1
     0.02 s  as with no fault up to here, 8 events
+    0.04 s  chamber is unknown
+    0.04 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.rf
     0.04 s  chamber.rf went to Fault
-    0.05 s  chamber is unknown
-    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.rf
-    0.06 s  tool is unknown
-    0.06 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+    0.05 s  tool is unknown
+    0.05 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
-       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
-       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
+       end  chamber.g_chamber ok: pressure 0.0833 Torr, reads 0.0833 Torr
+       end  chamber.g_baratron ok: pressure 0.0833 Torr, reads 0.0833 Torr
        end  chamber.tmp stopped: speed 0
        end  chamber.rf fault (overtemp): forward 0 W, reads 0 W; reflected 0 W, reads 0 W; lit 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
+       end  chamber.g_fore ok: pressure 0.0734 Torr, reads 0.0734 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0833 Torr, reads 83.3 mTorr
 ```
 
 ### `tool.run_recipe[descum] / chamber.v_vent:leaks_by=0.03 @ before`
@@ -2866,10 +2867,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_vent:leaks_by=0.03
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -2890,10 +2891,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_vent:leaks_by=1
     0.02 s  as with no fault up to here, 8 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
-   60.43 s  tool is unknown
-   60.43 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.42 s  tool is unknown
+   60.42 s  tool.run_recipe failed at n2 "Run chamber.pump_down": chamber's behavior failed or was stopped
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -2905,26 +2906,6 @@ what is true, and what the tool reads.
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 4.55 Torr, reads 1000 mTorr
 ```
 
-### `chamber.pump_down / chamber.tmp:stalled @ n8`
-
-**Detected, not at rest**. Of its 16 points: Detected, not at rest at 1; Detected, at rest at 15. `DDDDDDDDDDDDDRDD`
-
-`cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.tmp:stalled @ n8'`, `--sim-fault do.ch5:stalled`
-
-```text
-   39.16 s  fault: chamber.tmp:stalled
-   39.17 s  chamber.v_gate valve.open
-   39.21 s  chamber.tmp went to Fault
-   39.22 s  chamber is unknown
-   39.22 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.tmp
-       end  chamber.pump_down does not leave v_gate closed
-       end  chamber.g_chamber ok: pressure 0.00335 Torr, reads 0.00335 Torr
-       end  chamber.g_baratron ok: pressure 0.00335 Torr, reads 0.00336 Torr
-       end  chamber.tmp fault (speed_lost): speed 0
-       end  chamber.g_fore ok: pressure 0.02 Torr, reads 0.02 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.00335 Torr, reads 3.36 mTorr
-```
-
 ### `chamber.pump_down / chamber.v_rough[di.ch1]:force=1 @ n8`
 
 **Detected, not at rest**. Of its 16 points: Detected, not at rest at 1; Detected, at rest at 15. `DDDDDDDDDDDDDRDD`
@@ -2932,11 +2913,11 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.v_rough[di.ch1]:force=1 @ n8'`, `--sim-fault di.ch1:force=1`
 
 ```text
-   39.16 s  fault: chamber.v_rough[di.ch1]:force=1
-   39.17 s  chamber.v_gate valve.open
-   39.22 s  chamber.v_rough went to Fault
-   39.23 s  chamber is unknown
-   39.23 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_rough
+   39.12 s  fault: chamber.v_rough[di.ch1]:force=1
+   39.13 s  chamber.v_gate valve.open
+   39.18 s  chamber is unknown
+   39.18 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_rough
+   39.18 s  chamber.v_rough went to Fault
        end  chamber.pump_down does not leave v_gate closed
        end  chamber.v_rough fault (both_inputs): position 0
 ```
@@ -2948,11 +2929,11 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.v_rough[di.ch2]:force=0 @ n8'`, `--sim-fault di.ch2:force=0`
 
 ```text
-   39.16 s  fault: chamber.v_rough[di.ch2]:force=0
-   39.17 s  chamber.v_gate valve.open
-   39.22 s  chamber.v_rough went to Fault
-   39.23 s  chamber is unknown
-   39.23 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_rough
+   39.12 s  fault: chamber.v_rough[di.ch2]:force=0
+   39.13 s  chamber.v_gate valve.open
+   39.18 s  chamber is unknown
+   39.18 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_rough
+   39.18 s  chamber.v_rough went to Fault
        end  chamber.pump_down does not leave v_gate closed
        end  chamber.v_rough fault (position_lost): position 0
 ```
@@ -2966,18 +2947,18 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_gate[di.ch3]:force=1
     0.02 s  as with no fault up to here, 6 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_gate
     0.05 s  chamber.v_gate went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_gate
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate fault (both_inputs): position 0
-       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
-       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
+       end  chamber.g_chamber ok: pressure 0.0833 Torr, reads 0.0833 Torr
+       end  chamber.g_baratron ok: pressure 0.0833 Torr, reads 0.0833 Torr
        end  chamber.tmp stopped: speed 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
+       end  chamber.g_fore ok: pressure 0.0734 Torr, reads 0.0734 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0833 Torr, reads 83.3 mTorr
 ```
 
 ### `chamber.pump_down / chamber.v_gate[di.ch4]:force=0 @ before`
@@ -2989,18 +2970,18 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_gate[di.ch4]:force=0
     0.02 s  as with no fault up to here, 6 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_gate
     0.05 s  chamber.v_gate went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_gate
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate fault (position_lost): position 0
-       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
-       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
+       end  chamber.g_chamber ok: pressure 0.0833 Torr, reads 0.0833 Torr
+       end  chamber.g_baratron ok: pressure 0.0833 Torr, reads 0.0833 Torr
        end  chamber.tmp stopped: speed 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
+       end  chamber.g_fore ok: pressure 0.0734 Torr, reads 0.0734 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0833 Torr, reads 83.3 mTorr
 ```
 
 ### `chamber.pump_down / chamber.v_ar[di.ch5]:force=1 @ before`
@@ -3012,19 +2993,19 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_ar[di.ch5]:force=1
     0.02 s  as with no fault up to here, 6 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_ar
     0.05 s  chamber.v_ar went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_ar
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
        end  chamber.v_ar fault (both_inputs): position 0
-       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
-       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
+       end  chamber.g_chamber ok: pressure 0.0833 Torr, reads 0.0833 Torr
+       end  chamber.g_baratron ok: pressure 0.0833 Torr, reads 0.0833 Torr
        end  chamber.tmp stopped: speed 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
+       end  chamber.g_fore ok: pressure 0.0734 Torr, reads 0.0734 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0833 Torr, reads 83.3 mTorr
 ```
 
 ### `chamber.pump_down / chamber.v_ar[di.ch6]:force=0 @ before`
@@ -3036,39 +3017,19 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_ar[di.ch6]:force=0
     0.02 s  as with no fault up to here, 6 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_ar
     0.05 s  chamber.v_ar went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.v_ar
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
        end  chamber.v_ar fault (position_lost): position 0
-       end  chamber.g_chamber ok: pressure 0.0831 Torr, reads 0.083 Torr
-       end  chamber.g_baratron ok: pressure 0.0831 Torr, reads 0.0831 Torr
+       end  chamber.g_chamber ok: pressure 0.0833 Torr, reads 0.0833 Torr
+       end  chamber.g_baratron ok: pressure 0.0833 Torr, reads 0.0833 Torr
        end  chamber.tmp stopped: speed 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0732 Torr, reads 0.0732 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0831 Torr, reads 83.1 mTorr
-```
-
-### `chamber.pump_down / chamber.tmp[di.ch7]:force=0 @ n8`
-
-**Detected, not at rest**. Of its 16 points: Detected, not at rest at 1; Detected, at rest at 15. `DDDDDDDDDDDDDRDD`
-
-`cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.tmp[di.ch7]:force=0 @ n8'`, `--sim-fault di.ch7:force=0`
-
-```text
-   39.16 s  fault: chamber.tmp[di.ch7]:force=0
-   39.17 s  chamber.v_gate valve.open
-   39.21 s  chamber.tmp went to Fault
-   39.22 s  chamber is unknown
-   39.22 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.tmp
-       end  chamber.pump_down does not leave v_gate closed
-       end  chamber.g_chamber ok: pressure 0.00334 Torr, reads 0.00334 Torr
-       end  chamber.g_baratron ok: pressure 0.00334 Torr, reads 0.00333 Torr
-       end  chamber.tmp fault (speed_lost): speed 0
-       end  chamber.g_fore ok: pressure 0.02 Torr, reads 0.02 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.00334 Torr, reads 3.33 mTorr
+       end  chamber.g_fore ok: pressure 0.0734 Torr, reads 0.0734 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0833 Torr, reads 83.3 mTorr
 ```
 
 ### `chamber.pump_down / chamber.tmp[di.ch7]:force=1 @ before`
@@ -3079,11 +3040,11 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.tmp[di.ch7]:force=1
-   33.16 s  as with no fault up to here, 9 events
-   33.17 s  chamber.v_gate valve.open
-   33.21 s  chamber.tmp went to Fault
-   33.22 s  chamber is unknown
-   33.22 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.tmp
+   33.13 s  as with no fault up to here, 9 events
+   33.14 s  chamber.v_gate valve.open
+   33.18 s  chamber is unknown
+   33.18 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.tmp
+   33.18 s  chamber.tmp went to Fault
        end  chamber.pump_down does not leave v_gate closed
        end  chamber.g_chamber ok: pressure 0.0501 Torr, reads 0.0501 Torr
        end  chamber.g_baratron ok: pressure 0.0501 Torr, reads 0.0501 Torr
@@ -3092,37 +3053,17 @@ what is true, and what the tool reads.
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0501 Torr, reads 50.1 mTorr
 ```
 
-### `chamber.pump_down / chamber.tmp[di.ch8]:force=1 @ n8`
-
-**Detected, not at rest**. Of its 16 points: Detected, not at rest at 1; Detected, at rest at 15. `DDDDDDDDDDDDDRDD`
-
-`cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.tmp[di.ch8]:force=1 @ n8'`, `--sim-fault di.ch8:force=1`
-
-```text
-   39.16 s  fault: chamber.tmp[di.ch8]:force=1
-   39.17 s  chamber.v_gate valve.open
-   39.21 s  chamber.tmp went to Fault
-   39.22 s  chamber is unknown
-   39.22 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.tmp
-       end  chamber.pump_down does not leave v_gate closed
-       end  chamber.g_chamber ok: pressure 0.00334 Torr, reads 0.00334 Torr
-       end  chamber.g_baratron ok: pressure 0.00334 Torr, reads 0.00333 Torr
-       end  chamber.tmp fault (input_conflict): speed 0
-       end  chamber.g_fore ok: pressure 0.02 Torr, reads 0.02 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.00334 Torr, reads 3.33 mTorr
-```
-
 ### `chamber.pump_down / chamber.g_chamber[ai.ch1.error]:force=1 @ before`
 
-**Detected, not at rest**. Of its 16 points: Detected, not at rest at 7; Detected, at rest at 9. `RRRRRRRDDDDDDDDD`
+**Detected, not at rest**. Of its 16 points: Detected, not at rest at 8; Detected, at rest at 8. `RRRRRRRRDDDDDDDD`
 
 `cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.g_chamber[ai.ch1.error]:force=1 @ before'`, `--sim-fault ai.ch1.error:force=1`
 
 ```text
    -0.01 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
     0.02 s  as with no fault up to here, 6 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -3135,15 +3076,15 @@ what is true, and what the tool reads.
 
 ### `chamber.pump_down / chamber.g_chamber:leak=1 @ before`
 
-**Detected, not at rest**. Of its 16 points: Detected, not at rest at 7; Silent at 4; Detected, at rest at 5. `RRRRRRRDDDDDSSSS`
+**Detected, not at rest**. Of its 16 points: Detected, not at rest at 8; Silent at 4; Detected, at rest at 4. `RRRRRRRRDDDDSSSS`
 
 `cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.g_chamber:leak=1 @ before'`, `--sim-fault ai.ch1.value:leak=1`
 
 ```text
    -0.01 s  fault: chamber.g_chamber:leak=1
     0.02 s  as with no fault up to here, 6 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -3157,15 +3098,15 @@ what is true, and what the tool reads.
 
 ### `chamber.pump_down / chamber.g_chamber:leak=5 @ before`
 
-**Detected, not at rest**. Of its 16 points: Detected, not at rest at 7; Detected, at rest at 9. `RRRRRRRDDDDDDDDD`
+**Detected, not at rest**. Of its 16 points: Detected, not at rest at 8; Detected, at rest at 8. `RRRRRRRRDDDDDDDD`
 
 `cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.g_chamber:leak=5 @ before'`, `--sim-fault ai.ch1.value:leak=5`
 
 ```text
    -0.01 s  fault: chamber.g_chamber:leak=5
     0.02 s  as with no fault up to here, 6 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -3186,8 +3127,8 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:pump_off
     0.02 s  as with no fault up to here, 6 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -3201,15 +3142,15 @@ what is true, and what the tool reads.
 
 ### `chamber.pump_down / chamber.g_chamber:frozen @ before`
 
-**Detected, not at rest**. Of its 16 points: Detected, not at rest at 7; Silent at 7; Masked at 2. `RRRRRRRSSSSSSSMM`
+**Detected, not at rest**. Of its 16 points: Detected, not at rest at 8; Silent at 7; Masked at 1. `RRRRRRRRSSSSSSSM`
 
 `cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.g_chamber:frozen @ before'`, `--sim-fault ai.ch1.value:frozen`
 
 ```text
    -0.01 s  fault: chamber.g_chamber:frozen
     0.02 s  as with no fault up to here, 6 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -3222,15 +3163,15 @@ what is true, and what the tool reads.
 
 ### `chamber.pump_down / chamber.g_chamber:offset_v=0.5 @ before`
 
-**Detected, not at rest**. Of its 16 points: Detected, not at rest at 7; Silent at 1; Detected, at rest at 7; Masked at 1. `RRRRRRRDDDDDDDSM`
+**Detected, not at rest**. Of its 16 points: Detected, not at rest at 8; Silent at 1; Detected, at rest at 6; Masked at 1. `RRRRRRRRDDDDDDSM`
 
 `cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.g_chamber:offset_v=0.5 @ before'`, `--sim-fault ai.ch1.value:offset_v=0.5`
 
 ```text
    -0.01 s  fault: chamber.g_chamber:offset_v=0.5
     0.02 s  as with no fault up to here, 6 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -3250,32 +3191,32 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.rf[di_rf.ch3]:force=1
     0.02 s  as with no fault up to here, 6 events
+    0.04 s  chamber is unknown
+    0.04 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.rf
     0.04 s  chamber.rf went to Fault
-    0.05 s  chamber is unknown
-    0.05 s  chamber.pump_down failed at n0 "Sequence": device fault: chamber.rf
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
-       end  chamber.g_chamber ok: pressure 0.0833 Torr, reads 0.0833 Torr
-       end  chamber.g_baratron ok: pressure 0.0833 Torr, reads 0.0833 Torr
+       end  chamber.g_chamber ok: pressure 0.0835 Torr, reads 0.0834 Torr
+       end  chamber.g_baratron ok: pressure 0.0835 Torr, reads 0.0835 Torr
        end  chamber.tmp stopped: speed 0
        end  chamber.rf fault (overtemp): forward 0 W, reads 0 W; reflected 0 W, reads 0 W; lit 0
        end  chamber.v_fore closed: position 0
-       end  chamber.g_fore ok: pressure 0.0734 Torr, reads 0.0734 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0833 Torr, reads 83.3 mTorr
+       end  chamber.g_fore ok: pressure 0.0736 Torr, reads 0.0736 Torr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0835 Torr, reads 83.5 mTorr
 ```
 
 ### `chamber.pump_down / chamber.v_vent:leaks_by=0.03 @ before`
 
-**Detected, not at rest**. Of its 16 points: Detected, not at rest at 7; Silent at 4; Detected, at rest at 5. `RRRRRRRDDDDDSSSS`
+**Detected, not at rest**. Of its 16 points: Detected, not at rest at 8; Silent at 4; Detected, at rest at 4. `RRRRRRRRDDDDSSSS`
 
 `cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.v_vent:leaks_by=0.03 @ before'`, `--sim-fault do_h2.ch2:leaks_by=0.03`
 
 ```text
    -0.01 s  fault: chamber.v_vent:leaks_by=0.03
     0.02 s  as with no fault up to here, 6 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -3289,15 +3230,15 @@ what is true, and what the tool reads.
 
 ### `chamber.pump_down / chamber.v_vent:leaks_by=1 @ before`
 
-**Detected, not at rest**. Of its 16 points: Detected, not at rest at 7; Detected, at rest at 9. `RRRRRRRDDDDDDDDD`
+**Detected, not at rest**. Of its 16 points: Detected, not at rest at 8; Detected, at rest at 8. `RRRRRRRRDDDDDDDD`
 
 `cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.v_vent:leaks_by=1 @ before'`, `--sim-fault do_h2.ch2:leaks_by=1`
 
 ```text
    -0.01 s  fault: chamber.v_vent:leaks_by=1
     0.02 s  as with no fault up to here, 6 events
-   60.42 s  chamber is unknown
-   60.42 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
+   60.41 s  chamber is unknown
+   60.41 s  chamber.pump_down failed at n4 "Wait for the crossover pressure": timed out
        end  chamber.pump_down does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -3345,9 +3286,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_ar:stuck
     0.01 s  as with no fault up to here, 4 events
+    1.00 s  chamber is unknown
+    1.00 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
     1.00 s  chamber.v_ar went to Fault
-    1.01 s  chamber is unknown
-    1.01 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_ar fault (open_timeout): position 0
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -3367,9 +3308,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_ar:slow=10
     0.01 s  as with no fault up to here, 4 events
+    1.00 s  chamber is unknown
+    1.00 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
     1.00 s  chamber.v_ar went to Fault
-    1.01 s  chamber is unknown
-    1.01 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_ar fault (open_timeout): position 0
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -3389,9 +3330,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.tmp:stalled
     0.01 s  as with no fault up to here, 4 events
+    0.04 s  chamber is unknown
+    0.04 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.tmp
     0.04 s  chamber.tmp went to Fault
-    0.05 s  chamber is unknown
-    0.05 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.tmp
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.g_chamber ok: pressure 0.00335 Torr, reads 0.00335 Torr
@@ -3412,9 +3353,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_rough[di.ch1]:force=1
     0.01 s  as with no fault up to here, 4 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_rough
     0.05 s  chamber.v_rough went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_rough
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_rough fault (both_inputs): position 0
@@ -3435,9 +3376,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_rough[di.ch2]:force=0
     0.01 s  as with no fault up to here, 4 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_rough
     0.05 s  chamber.v_rough went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_rough
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_rough fault (position_lost): position 0
@@ -3458,9 +3399,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_gate[di.ch3]:force=0
     0.01 s  as with no fault up to here, 4 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_gate
     0.05 s  chamber.v_gate went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_gate
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_gate fault (position_lost): position 0
@@ -3481,9 +3422,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_gate[di.ch4]:force=1
     0.01 s  as with no fault up to here, 4 events
+    0.05 s  chamber is unknown
+    0.05 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_gate
     0.05 s  chamber.v_gate went to Fault
-    0.06 s  chamber is unknown
-    0.06 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_gate
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_gate fault (both_inputs): position 0
@@ -3504,9 +3445,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_ar[di.ch5]:force=0
     0.01 s  as with no fault up to here, 4 events
+    1.00 s  chamber is unknown
+    1.00 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
     1.00 s  chamber.v_ar went to Fault
-    1.01 s  chamber is unknown
-    1.01 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_ar fault (open_timeout): position 0
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -3526,9 +3467,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_ar[di.ch6]:force=1
     0.01 s  as with no fault up to here, 4 events
+    0.26 s  chamber is unknown
+    0.26 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
     0.26 s  chamber.v_ar went to Fault
-    0.27 s  chamber is unknown
-    0.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.v_ar
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_ar fault (both_inputs): position 0
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -3548,9 +3489,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.tmp[di.ch7]:force=0
     0.01 s  as with no fault up to here, 4 events
+    0.04 s  chamber is unknown
+    0.04 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.tmp
     0.04 s  chamber.tmp went to Fault
-    0.05 s  chamber is unknown
-    0.05 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.tmp
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.g_chamber ok: pressure 0.00334 Torr, reads 0.00334 Torr
@@ -3571,9 +3512,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.tmp[di.ch8]:force=1
     0.01 s  as with no fault up to here, 4 events
+    0.04 s  chamber is unknown
+    0.04 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.tmp
     0.04 s  chamber.tmp went to Fault
-    0.05 s  chamber is unknown
-    0.05 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.tmp
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.g_chamber ok: pressure 0.00334 Torr, reads 0.00334 Torr
@@ -3585,14 +3526,14 @@ what is true, and what the tool reads.
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.00334 Torr, reads 3.33 mTorr
 ```
 
-### `chamber.argon_oxygen / chamber.g_chamber[ai.ch1.error]:force=1 @ before`
+### `chamber.argon_oxygen / chamber.g_chamber[ai.ch1.error]:force=1 @ n2`
 
-**Detected, not at rest**. Of its 8 points: Detected, not at rest at 6; Detected, at rest at 2. `RRRRRRDD`
+**Detected, not at rest**. Of its 8 points: Detected, not at rest at 5; Detected, at rest at 3. `DRRRRRDD`
 
-`cargo xtask trials --tool rie --cell 'chamber.argon_oxygen / chamber.g_chamber[ai.ch1.error]:force=1 @ before'`, `--sim-fault ai.ch1.error:force=1`
+`cargo xtask trials --tool rie --cell 'chamber.argon_oxygen / chamber.g_chamber[ai.ch1.error]:force=1 @ n2'`, `--sim-fault ai.ch1.error:force=1`
 
 ```text
-   -0.01 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
+    0.00 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
     0.00 s  chamber.v_gate tripped: chamber below 0.1 Torr
     0.00 s  chamber.argon_oxygen starts
     0.00 s  chamber is gas_starting
@@ -3617,10 +3558,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.g_chamber:leak=5
-    0.27 s  as with no fault up to here, 6 events
-    0.60 s  chamber.v_gate tripped: chamber below 0.1 Torr
-    0.61 s  chamber is unknown
-    0.61 s  chamber.argon_oxygen failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
+    0.26 s  as with no fault up to here, 6 events
+    0.59 s  chamber.v_gate tripped: chamber below 0.1 Torr
+    0.60 s  chamber is unknown
+    0.60 s  chamber.argon_oxygen failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
     3.28 s  chamber.mfc_ar tripped: chamber below 0.9 Torr
     3.28 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
        end  chamber.argon_oxygen does not leave v_ar closed
@@ -3636,16 +3577,16 @@ what is true, and what the tool reads.
 
 ### `chamber.argon_oxygen / chamber.mfc_ar[ai_mfc.ch1.error]:force=1 @ before`
 
-**Detected, not at rest**. Of its 8 points: Detected, not at rest at 6; Detected, at rest at 2. `RRRRRRDD`
+**Detected, not at rest**. Of its 8 points: Detected, not at rest at 7; Detected, at rest at 1. `RRRRRRRD`
 
 `cargo xtask trials --tool rie --cell 'chamber.argon_oxygen / chamber.mfc_ar[ai_mfc.ch1.error]:force=1 @ before'`, `--sim-fault ai_mfc.ch1.error:force=1`
 
 ```text
    -0.01 s  fault: chamber.mfc_ar[ai_mfc.ch1.error]:force=1
     0.01 s  as with no fault up to here, 4 events
-    0.26 s  chamber.mfc_ar went to Fault
-    0.27 s  chamber is unknown
-    0.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    0.25 s  chamber.mfc_ar went to Fault
+    0.26 s  chamber is unknown
+    0.26 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3664,10 +3605,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:stuck
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_ar went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    5.25 s  chamber.mfc_ar went to Fault
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3686,10 +3627,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:max_sccm=0
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_ar went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    5.25 s  chamber.mfc_ar went to Fault
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3708,10 +3649,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:max_sccm=10
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_ar went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    5.25 s  chamber.mfc_ar went to Fault
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3730,10 +3671,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:dead
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_ar went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    5.25 s  chamber.mfc_ar went to Fault
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3752,10 +3693,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:frozen
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_ar went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    5.25 s  chamber.mfc_ar went to Fault
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3774,10 +3715,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:offset_v=-0.5
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_ar went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    5.25 s  chamber.mfc_ar went to Fault
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3796,10 +3737,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:offset_v=0.5
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_ar went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_ar
+    5.25 s  chamber.mfc_ar went to Fault
        end  chamber.argon_oxygen does not leave mfc_o2 idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3812,16 +3753,16 @@ what is true, and what the tool reads.
 
 ### `chamber.argon_oxygen / chamber.mfc_o2[ai_mfc.ch2.error]:force=1 @ before`
 
-**Detected, not at rest**. Of its 8 points: Detected, not at rest at 6; Detected, at rest at 2. `RRRRRRDD`
+**Detected, not at rest**. Of its 8 points: Detected, not at rest at 7; Detected, at rest at 1. `RRRRRRRD`
 
 `cargo xtask trials --tool rie --cell 'chamber.argon_oxygen / chamber.mfc_o2[ai_mfc.ch2.error]:force=1 @ before'`, `--sim-fault ai_mfc.ch2.error:force=1`
 
 ```text
    -0.01 s  fault: chamber.mfc_o2[ai_mfc.ch2.error]:force=1
     0.01 s  as with no fault up to here, 4 events
-    0.26 s  chamber.mfc_o2 went to Fault
-    0.27 s  chamber is unknown
-    0.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    0.25 s  chamber.mfc_o2 went to Fault
+    0.26 s  chamber is unknown
+    0.26 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3840,10 +3781,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:stuck
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_o2 went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    5.25 s  chamber.mfc_o2 went to Fault
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3862,10 +3803,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:wide_open
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_o2 went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    5.25 s  chamber.mfc_o2 went to Fault
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3879,16 +3820,16 @@ what is true, and what the tool reads.
 
 ### `chamber.argon_oxygen / chamber.mfc_o2:max_sccm=0 @ before`
 
-**Detected, not at rest**. Of its 8 points: Detected, not at rest at 6; Detected, at rest at 2. `RRRRRRDD`
+**Detected, not at rest**. Of its 8 points: Detected, not at rest at 7; Detected, at rest at 1. `RRRRRRRD`
 
 `cargo xtask trials --tool rie --cell 'chamber.argon_oxygen / chamber.mfc_o2:max_sccm=0 @ before'`, `--sim-fault ai_mfc.o2_flow:max_sccm=0`
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:max_sccm=0
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_o2 went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    5.25 s  chamber.mfc_o2 went to Fault
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3901,16 +3842,16 @@ what is true, and what the tool reads.
 
 ### `chamber.argon_oxygen / chamber.mfc_o2:max_sccm=10 @ before`
 
-**Detected, not at rest**. Of its 8 points: Detected, not at rest at 6; Detected, at rest at 2. `RRRRRRDD`
+**Detected, not at rest**. Of its 8 points: Detected, not at rest at 7; Detected, at rest at 1. `RRRRRRRD`
 
 `cargo xtask trials --tool rie --cell 'chamber.argon_oxygen / chamber.mfc_o2:max_sccm=10 @ before'`, `--sim-fault ai_mfc.o2_flow:max_sccm=10`
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:max_sccm=10
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_o2 went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    5.25 s  chamber.mfc_o2 went to Fault
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3923,16 +3864,16 @@ what is true, and what the tool reads.
 
 ### `chamber.argon_oxygen / chamber.mfc_o2:dead @ before`
 
-**Detected, not at rest**. Of its 8 points: Detected, not at rest at 6; Detected, at rest at 2. `RRRRRRDD`
+**Detected, not at rest**. Of its 8 points: Detected, not at rest at 7; Detected, at rest at 1. `RRRRRRRD`
 
 `cargo xtask trials --tool rie --cell 'chamber.argon_oxygen / chamber.mfc_o2:dead @ before'`, `--sim-fault ai_mfc.o2_flow:dead`
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:dead
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_o2 went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    5.25 s  chamber.mfc_o2 went to Fault
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3951,10 +3892,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:frozen
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_o2 went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    5.25 s  chamber.mfc_o2 went to Fault
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3967,16 +3908,16 @@ what is true, and what the tool reads.
 
 ### `chamber.argon_oxygen / chamber.mfc_o2:offset_v=-0.5 @ before`
 
-**Detected, not at rest**. Of its 8 points: Detected, not at rest at 6; Detected, at rest at 2. `RRRRRRDD`
+**Detected, not at rest**. Of its 8 points: Detected, not at rest at 7; Detected, at rest at 1. `RRRRRRRD`
 
 `cargo xtask trials --tool rie --cell 'chamber.argon_oxygen / chamber.mfc_o2:offset_v=-0.5 @ before'`, `--sim-fault ai_mfc.o2_flow:offset_v=-0.5`
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:offset_v=-0.5
-    0.27 s  as with no fault up to here, 6 events
-    5.26 s  chamber.mfc_o2 went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    0.26 s  as with no fault up to here, 6 events
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    5.25 s  chamber.mfc_o2 went to Fault
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -3989,15 +3930,15 @@ what is true, and what the tool reads.
 
 ### `chamber.argon_oxygen / chamber.mfc_o2:offset_v=0.5 @ n3+90%`
 
-**Detected, not at rest**. Of its 8 points: Detected, not at rest at 1; Detected, at rest at 7. `DDDDDRDD`
+**Detected, not at rest**. Of its 8 points: Detected, not at rest at 2; Detected, at rest at 6. `DDDDDRRD`
 
 `cargo xtask trials --tool rie --cell 'chamber.argon_oxygen / chamber.mfc_o2:offset_v=0.5 @ n3+90%'`, `--sim-fault ai_mfc.o2_flow:offset_v=0.5`
 
 ```text
-    1.90 s  fault: chamber.mfc_o2:offset_v=0.5
-    5.26 s  chamber.mfc_o2 went to Fault
-    5.27 s  chamber is unknown
-    5.27 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    1.88 s  fault: chamber.mfc_o2:offset_v=0.5
+    5.25 s  chamber is unknown
+    5.25 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.mfc_o2
+    5.25 s  chamber.mfc_o2 went to Fault
        end  chamber.argon_oxygen does not leave mfc_ar idle
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
@@ -4017,9 +3958,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.rf[di_rf.ch3]:force=1
     0.01 s  as with no fault up to here, 4 events
+    0.04 s  chamber is unknown
+    0.04 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.rf
     0.04 s  chamber.rf went to Fault
-    0.05 s  chamber is unknown
-    0.05 s  chamber.argon_oxygen failed at n0 "Sequence": device fault: chamber.rf
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -4040,9 +3981,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.v_vent:leaks_by=1
     0.01 s  as with no fault up to here, 4 events
-    0.07 s  chamber.v_gate tripped: chamber below 0.1 Torr
-    0.08 s  chamber is unknown
-    0.08 s  chamber.argon_oxygen failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
+    0.06 s  chamber.v_gate tripped: chamber below 0.1 Torr
+    0.07 s  chamber is unknown
+    0.07 s  chamber.argon_oxygen failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.v_gate closed: position 0
@@ -4063,10 +4004,10 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_baratron[ai_ll.ch2.error]:force=1
     0.01 s  as with no fault up to here, 4 events
-    0.27 s  chamber.mfc_ar mfc.set_flow 100, refused: rejected: interlocked: chamber below 0.9 Torr
-    0.27 s  chamber.mfc_o2 mfc.set_flow 20, refused: rejected: interlocked: chamber below 0.9 Torr
-    0.27 s  chamber is unknown
-    0.27 s  chamber.argon_oxygen failed at n3 "Set flows": chamber.mfc_ar rejected: interlocked: chamber below 0.9 Torr
+    0.26 s  chamber.mfc_ar mfc.set_flow 100, refused: rejected: interlocked: chamber below 0.9 Torr
+    0.26 s  chamber.mfc_o2 mfc.set_flow 20, refused: rejected: interlocked: chamber below 0.9 Torr
+    0.26 s  chamber is unknown
+    0.26 s  chamber.argon_oxygen failed at n3 "Set flows": chamber.mfc_ar rejected: interlocked: chamber below 0.9 Torr
        end  chamber.argon_oxygen does not leave v_ar closed
        end  chamber.argon_oxygen does not leave v_o2 closed
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-5 Torr
@@ -4079,76 +4020,73 @@ what is true, and what the tool reads.
 
 ### `chamber.gas_off / chamber.g_chamber[ai.ch1.error]:force=1 @ before`
 
-**Detected, not at rest**. Of its 5 points: Detected, not at rest at 1; Detected, at rest at 4. `RDDDD`
+**Detected, not at rest**. Of its 5 points: Detected, not at rest at 2; Detected, at rest at 3. `RRDDD`
 
 `cargo xtask trials --tool rie --cell 'chamber.gas_off / chamber.g_chamber[ai.ch1.error]:force=1 @ before'`, `--sim-fault ai.ch1.error:force=1`
 
 ```text
    -0.01 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
-    0.00 s  chamber.v_gate tripped: chamber below 0.1 Torr
+   -0.01 s  chamber.v_gate tripped: chamber below 0.1 Torr
     0.00 s  chamber.gas_off starts
-    0.00 s  chamber is gas_stopping
-    0.01 s  chamber is unknown
-    0.01 s  chamber.gas_off failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
+    0.00 s  chamber is unknown
+    0.00 s  chamber.gas_off failed at n0 "Sequence": tripped: chamber.v_gate: chamber below 0.1 Torr
+   11.72 s  chamber.mfc_ar tripped: chamber below 0.9 Torr
+   11.72 s  chamber.mfc_o2 tripped: chamber below 0.9 Torr
        end  chamber.gas_off does not leave v_ar closed
        end  chamber.gas_off does not leave v_o2 closed
        end  chamber.v_gate closed: position 0
        end  chamber.v_ar open: position 1
        end  chamber.v_o2 open: position 1
-       end  chamber.g_chamber invalid: pressure 0.00749 Torr
-       end  chamber.g_baratron ok: pressure 0.00749 Torr, reads 0.00751 Torr
+       end  chamber.g_chamber invalid: pressure 0.93 Torr
+       end  chamber.g_baratron ok: pressure 0.93 Torr, reads 0.93 Torr
        end  chamber.g_fore ok: pressure 0.02 Torr, reads 0.02 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.00749 Torr, reads 7.51 mTorr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.93 Torr, reads 930 mTorr
 ```
 
 ### `chamber.gas_off / chamber.mfc_ar[ai_mfc.ch1.error]:force=1 @ before`
 
-**Detected, not at rest**. Of its 5 points: Detected, not at rest at 1; Masked at 4. `RMMMM`
+**Detected, not at rest**. Of its 5 points: Detected, not at rest at 2; Masked at 3. `RRMMM`
 
 `cargo xtask trials --tool rie --cell 'chamber.gas_off / chamber.mfc_ar[ai_mfc.ch1.error]:force=1 @ before'`, `--sim-fault ai_mfc.ch1.error:force=1`
 
 ```text
    -0.01 s  fault: chamber.mfc_ar[ai_mfc.ch1.error]:force=1
+   -0.01 s  chamber is unknown
    -0.01 s  chamber.mfc_ar went to Fault
     0.00 s  chamber.gas_off starts
-    0.00 s  chamber is unknown
-    0.00 s  chamber.gas_off failed at n0 "Sequence": device fault: chamber.mfc_ar
-       end  chamber.gas_off does not leave mfc_o2 idle
+    0.00 s  chamber is gas_stopping
+    0.01 s  chamber.mfc_ar mfc.set_flow 0, refused: rejected: refused by device
+    0.01 s  chamber.mfc_o2 mfc.set_flow 0
+    0.01 s  chamber is unknown
+    0.01 s  chamber.gas_off failed at n2 "Flows to zero": chamber.mfc_ar rejected: refused by device
        end  chamber.gas_off does not leave v_ar closed
        end  chamber.gas_off does not leave v_o2 closed
        end  chamber.v_ar open: position 1
        end  chamber.v_o2 open: position 1
-       end  chamber.g_chamber ok: pressure 0.0011 Torr, reads 0.0011 Torr
-       end  chamber.g_baratron ok: pressure 0.0011 Torr, reads 0.0011 Torr
        end  chamber.mfc_ar fault (io_invalid): flow 0 sccm; entering 0 sccm
-       end  chamber.mfc_o2 controlling: flow 20 sccm; entering 20 sccm, reads 20 sccm
-       end  chamber.g_fore ok: pressure 0.0543 Torr, reads 0.0543 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0011 Torr, reads 1.1 mTorr
 ```
 
 ### `chamber.gas_off / chamber.mfc_o2[ai_mfc.ch2.error]:force=1 @ before`
 
-**Detected, not at rest**. Of its 5 points: Detected, not at rest at 1; Masked at 4. `RMMMM`
+**Detected, not at rest**. Of its 5 points: Detected, not at rest at 2; Masked at 3. `RRMMM`
 
 `cargo xtask trials --tool rie --cell 'chamber.gas_off / chamber.mfc_o2[ai_mfc.ch2.error]:force=1 @ before'`, `--sim-fault ai_mfc.ch2.error:force=1`
 
 ```text
    -0.01 s  fault: chamber.mfc_o2[ai_mfc.ch2.error]:force=1
+   -0.01 s  chamber is unknown
    -0.01 s  chamber.mfc_o2 went to Fault
     0.00 s  chamber.gas_off starts
-    0.00 s  chamber is unknown
-    0.00 s  chamber.gas_off failed at n0 "Sequence": device fault: chamber.mfc_o2
-       end  chamber.gas_off does not leave mfc_ar idle
+    0.00 s  chamber is gas_stopping
+    0.01 s  chamber.mfc_ar mfc.set_flow 0
+    0.01 s  chamber.mfc_o2 mfc.set_flow 0, refused: rejected: refused by device
+    0.01 s  chamber is unknown
+    0.01 s  chamber.gas_off failed at n2 "Flows to zero": chamber.mfc_o2 rejected: refused by device
        end  chamber.gas_off does not leave v_ar closed
        end  chamber.gas_off does not leave v_o2 closed
        end  chamber.v_ar open: position 1
        end  chamber.v_o2 open: position 1
-       end  chamber.g_chamber ok: pressure 0.00545 Torr, reads 0.00545 Torr
-       end  chamber.g_baratron ok: pressure 0.00545 Torr, reads 0.00546 Torr
-       end  chamber.mfc_ar controlling: flow 100 sccm; entering 100 sccm, reads 100 sccm
        end  chamber.mfc_o2 fault (io_invalid): flow 0 sccm; entering 0 sccm
-       end  chamber.g_fore ok: pressure 0.19 Torr, reads 0.19 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.00545 Torr, reads 5.46 mTorr
 ```
 
 ### `chamber.gas_off / chamber.g_baratron[ai_ll.ch2.error]:force=1 @ before`
@@ -4173,7 +4111,7 @@ what is true, and what the tool reads.
 
 ### `chamber.process[descum] / chamber.mfc_ar:passing_sccm=5 @ before`
 
-**Detected, not at rest**. Of its 54 points: Detected, not at rest at 2; Silent at 52. `RRSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS`
+**Detected, not at rest**. Of its 54 points: Detected, not at rest at 3; Silent at 51. `RRRSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS`
 
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.mfc_ar:passing_sccm=5 @ before'`, `--sim-fault ai_mfc.ar_flow:passing_sccm=5`
 
@@ -4202,7 +4140,7 @@ what is true, and what the tool reads.
 
 ### `chamber.process[descum] / chamber.mfc_o2:passing_sccm=5 @ before`
 
-**Detected, not at rest**. Of its 54 points: Detected, not at rest at 2; Silent at 52. `RRSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS`
+**Detected, not at rest**. Of its 54 points: Detected, not at rest at 3; Silent at 51. `RRRSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS`
 
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.mfc_o2:passing_sccm=5 @ before'`, `--sim-fault ai_mfc.o2_flow:passing_sccm=5`
 
@@ -4236,15 +4174,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.tmp:stalled @ s1.n18'`, `--sim-fault do.ch5:stalled`
 
 ```text
-   71.36 s  fault: chamber.tmp:stalled
-   71.37 s  chamber.v_rough valve.open
-   71.41 s  chamber.tmp went to Fault
-   71.42 s  chamber is unknown
-   71.42 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.tmp
-   71.44 s  chamber.mfc_ar mfc.set_flow 0
-   71.45 s  chamber.v_ar valve.close
-   71.45 s  chamber is check_aborted
-   71.45 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.tmp
+   71.31 s  fault: chamber.tmp:stalled
+   71.32 s  chamber.v_rough valve.open
+   71.36 s  chamber is unknown
+   71.36 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.tmp
+   71.36 s  chamber.tmp went to Fault
+   71.38 s  chamber.mfc_ar mfc.set_flow 0
+   71.39 s  chamber.v_ar valve.close
+   71.39 s  chamber is check_aborted
+   71.39 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.tmp
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4263,15 +4201,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.v_gate[di.ch3]:force=1 @ s1.n18'`, `--sim-fault di.ch3:force=1`
 
 ```text
-   71.36 s  fault: chamber.v_gate[di.ch3]:force=1
-   71.37 s  chamber.v_rough valve.open
-   71.42 s  chamber.v_gate went to Fault
-   71.43 s  chamber is unknown
-   71.43 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.v_gate
-   71.45 s  chamber.mfc_ar mfc.set_flow 0
-   71.46 s  chamber.v_ar valve.close
-   71.46 s  chamber is check_aborted
-   71.46 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.v_gate
+   71.31 s  fault: chamber.v_gate[di.ch3]:force=1
+   71.32 s  chamber.v_rough valve.open
+   71.37 s  chamber is unknown
+   71.37 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.v_gate
+   71.37 s  chamber.v_gate went to Fault
+   71.39 s  chamber.mfc_ar mfc.set_flow 0
+   71.40 s  chamber.v_ar valve.close
+   71.40 s  chamber is check_aborted
+   71.40 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.v_gate
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate fault (both_inputs): position 0
@@ -4289,15 +4227,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.v_gate[di.ch4]:force=0 @ s1.n18'`, `--sim-fault di.ch4:force=0`
 
 ```text
-   71.36 s  fault: chamber.v_gate[di.ch4]:force=0
-   71.37 s  chamber.v_rough valve.open
-   71.42 s  chamber.v_gate went to Fault
-   71.43 s  chamber is unknown
-   71.43 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.v_gate
-   71.45 s  chamber.mfc_ar mfc.set_flow 0
-   71.46 s  chamber.v_ar valve.close
-   71.46 s  chamber is check_aborted
-   71.46 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.v_gate
+   71.31 s  fault: chamber.v_gate[di.ch4]:force=0
+   71.32 s  chamber.v_rough valve.open
+   71.37 s  chamber is unknown
+   71.37 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.v_gate
+   71.37 s  chamber.v_gate went to Fault
+   71.39 s  chamber.mfc_ar mfc.set_flow 0
+   71.40 s  chamber.v_ar valve.close
+   71.40 s  chamber is check_aborted
+   71.40 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.v_gate
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate fault (position_lost): position 0
@@ -4315,14 +4253,14 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.v_ar[di.ch5]:force=1 @ s1.n18'`, `--sim-fault di.ch5:force=1`
 
 ```text
-   71.36 s  fault: chamber.v_ar[di.ch5]:force=1
-   71.37 s  chamber.v_rough valve.open
-   71.42 s  chamber.v_ar went to Fault
-   71.43 s  chamber is unknown
-   71.43 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.v_ar
-   71.45 s  chamber.mfc_ar mfc.set_flow 0
-   71.46 s  chamber is check_aborted
-   71.46 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.v_ar
+   71.31 s  fault: chamber.v_ar[di.ch5]:force=1
+   71.32 s  chamber.v_rough valve.open
+   71.37 s  chamber is unknown
+   71.37 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.v_ar
+   71.37 s  chamber.v_ar went to Fault
+   71.39 s  chamber.mfc_ar mfc.set_flow 0
+   71.40 s  chamber is check_aborted
+   71.40 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.v_ar
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4341,14 +4279,14 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.v_ar[di.ch6]:force=0 @ s1.n18'`, `--sim-fault di.ch6:force=0`
 
 ```text
-   71.36 s  fault: chamber.v_ar[di.ch6]:force=0
-   71.37 s  chamber.v_rough valve.open
-   71.42 s  chamber.v_ar went to Fault
-   71.43 s  chamber is unknown
-   71.43 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.v_ar
-   71.45 s  chamber.mfc_ar mfc.set_flow 0
-   71.46 s  chamber is check_aborted
-   71.46 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.v_ar
+   71.31 s  fault: chamber.v_ar[di.ch6]:force=0
+   71.32 s  chamber.v_rough valve.open
+   71.37 s  chamber is unknown
+   71.37 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.v_ar
+   71.37 s  chamber.v_ar went to Fault
+   71.39 s  chamber.mfc_ar mfc.set_flow 0
+   71.40 s  chamber is check_aborted
+   71.40 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.v_ar
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4367,15 +4305,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.tmp[di.ch7]:force=0 @ s1.n18'`, `--sim-fault di.ch7:force=0`
 
 ```text
-   71.36 s  fault: chamber.tmp[di.ch7]:force=0
-   71.37 s  chamber.v_rough valve.open
-   71.41 s  chamber.tmp went to Fault
-   71.42 s  chamber is unknown
-   71.42 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.tmp
-   71.44 s  chamber.mfc_ar mfc.set_flow 0
-   71.45 s  chamber.v_ar valve.close
-   71.45 s  chamber is check_aborted
-   71.45 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.tmp
+   71.31 s  fault: chamber.tmp[di.ch7]:force=0
+   71.32 s  chamber.v_rough valve.open
+   71.36 s  chamber is unknown
+   71.36 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.tmp
+   71.36 s  chamber.tmp went to Fault
+   71.38 s  chamber.mfc_ar mfc.set_flow 0
+   71.39 s  chamber.v_ar valve.close
+   71.39 s  chamber is check_aborted
+   71.39 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.tmp
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4394,15 +4332,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.tmp[di.ch8]:force=1 @ s1.n18'`, `--sim-fault di.ch8:force=1`
 
 ```text
-   71.36 s  fault: chamber.tmp[di.ch8]:force=1
-   71.37 s  chamber.v_rough valve.open
-   71.41 s  chamber.tmp went to Fault
-   71.42 s  chamber is unknown
-   71.42 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.tmp
-   71.44 s  chamber.mfc_ar mfc.set_flow 0
-   71.45 s  chamber.v_ar valve.close
-   71.45 s  chamber is check_aborted
-   71.45 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.tmp
+   71.31 s  fault: chamber.tmp[di.ch8]:force=1
+   71.32 s  chamber.v_rough valve.open
+   71.36 s  chamber is unknown
+   71.36 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.tmp
+   71.36 s  chamber.tmp went to Fault
+   71.38 s  chamber.mfc_ar mfc.set_flow 0
+   71.39 s  chamber.v_ar valve.close
+   71.39 s  chamber is check_aborted
+   71.39 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.tmp
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4414,21 +4352,21 @@ what is true, and what the tool reads.
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0204 Torr, reads 20.4 mTorr
 ```
 
-### `chamber.flow_check_ar[ar_points] / chamber.g_chamber[ai.ch1.error]:force=1 @ s1.n9`
+### `chamber.flow_check_ar[ar_points] / chamber.g_chamber[ai.ch1.error]:force=1 @ s1.n10`
 
-**Detected, not at rest**. Of its 84 points: Detected, not at rest at 55; Detected, at rest at 29. `DDDDDDDDDDDRRRRRRRRRRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDDDD`
+**Detected, not at rest**. Of its 84 points: Detected, not at rest at 55; Detected, at rest at 29. `DDDDDDDDDDDDRRRRRRRRRRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDDD`
 
-`cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.g_chamber[ai.ch1.error]:force=1 @ s1.n9'`, `--sim-fault ai.ch1.error:force=1`
+`cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.g_chamber[ai.ch1.error]:force=1 @ s1.n10'`, `--sim-fault ai.ch1.error:force=1`
 
 ```text
-   15.86 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
-   71.37 s  as with no fault up to here, 6 events
-  131.77 s  chamber is unknown
-  131.77 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  131.79 s  chamber.mfc_ar mfc.set_flow 0
-  131.80 s  chamber.v_ar valve.close
-  131.80 s  chamber is check_aborted
-  131.80 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
+   16.05 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
+   71.32 s  as with no fault up to here, 5 events
+  131.71 s  chamber is unknown
+  131.71 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  131.73 s  chamber.mfc_ar mfc.set_flow 0
+  131.74 s  chamber.v_ar valve.close
+  131.74 s  chamber is check_aborted
+  131.74 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4440,25 +4378,25 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_ar[ar_points] / chamber.g_chamber:leak=1 @ s1.n12+90%`
 
-**Detected, not at rest**. Of its 84 points: Detected, not at rest at 35; Silent at 5; Detected, at rest at 44. `DDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRSSSSS`
+**Detected, not at rest**. Of its 84 points: Detected, not at rest at 37; Silent at 4; Detected, at rest at 43. `DDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRRSSSS`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.g_chamber:leak=1 @ s1.n12+90%'`, `--sim-fault ai.ch1.value:leak=1`
 
 ```text
-   54.88 s  fault: chamber.g_chamber:leak=1
-   71.37 s  as with no fault up to here, 4 events
-  131.77 s  chamber is unknown
-  131.77 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  131.79 s  chamber.mfc_ar mfc.set_flow 0
-  131.80 s  chamber.v_ar valve.close
-  131.80 s  chamber is check_aborted
-  131.80 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
+   54.85 s  fault: chamber.g_chamber:leak=1
+   71.32 s  as with no fault up to here, 4 events
+  131.71 s  chamber is unknown
+  131.71 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  131.73 s  chamber.mfc_ar mfc.set_flow 0
+  131.74 s  chamber.v_ar valve.close
+  131.74 s  chamber is check_aborted
+  131.74 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
        end  behind g_chamber.pressure, at s1, the end of n12: 0.785, and 0.585 with no fault
        end  behind g_baratron.pressure, at s1, the end of n12: 0.785, and 0.585 with no fault
-       end  behind g_chamber.pressure, at s1, the end of n15: 0.898, and 0.587 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n15: 0.898, and 0.587 with no fault
-       end  behind g_chamber.pressure, at s1, the end of n16: 1.4, and 0.589 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n16: 1.4, and 0.589 with no fault
+       end  behind g_chamber.pressure, at s1, the end of n15: 0.897, and 0.587 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n15: 0.897, and 0.587 with no fault
+       end  behind g_chamber.pressure, at s1, the end of n16: 1.4, and 0.588 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n16: 1.4, and 0.588 with no fault
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4471,23 +4409,23 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_ar[ar_points] / chamber.g_chamber:leak=5 @ s1.n13`
 
-**Detected, not at rest**. Of its 84 points: Detected, not at rest at 33; Detected, at rest at 51. `DDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRDDDDD`
+**Detected, not at rest**. Of its 84 points: Detected, not at rest at 35; Detected, at rest at 49. `DDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRDDDD`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.g_chamber:leak=5 @ s1.n13'`, `--sim-fault ai.ch1.value:leak=5`
 
 ```text
-   58.88 s  fault: chamber.g_chamber:leak=5
-   71.37 s  as with no fault up to here, 4 events
-  131.77 s  chamber is unknown
-  131.77 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  131.79 s  chamber.mfc_ar mfc.set_flow 0
-  131.80 s  chamber.v_ar valve.close
-  131.80 s  chamber is check_aborted
-  131.80 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
+   58.85 s  fault: chamber.g_chamber:leak=5
+   71.32 s  as with no fault up to here, 4 events
+  131.71 s  chamber is unknown
+  131.71 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  131.73 s  chamber.mfc_ar mfc.set_flow 0
+  131.74 s  chamber.v_ar valve.close
+  131.74 s  chamber is check_aborted
+  131.74 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
        end  behind g_chamber.pressure, at s1, the end of n15: 1.14, and 0.587 with no fault
        end  behind g_baratron.pressure, at s1, the end of n15: 1.14, and 0.587 with no fault
-       end  behind g_chamber.pressure, at s1, the end of n16: 3.64, and 0.589 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n16: 3.64, and 0.589 with no fault
+       end  behind g_chamber.pressure, at s1, the end of n16: 3.64, and 0.588 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n16: 3.64, and 0.588 with no fault
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4506,13 +4444,13 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.g_chamber:pump_off
-   71.37 s  as with no fault up to here, 10 events
-  131.77 s  chamber is unknown
-  131.77 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  131.79 s  chamber.mfc_ar mfc.set_flow 0
-  131.80 s  chamber.v_ar valve.close
-  131.80 s  chamber is check_aborted
-  131.80 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
+   71.32 s  as with no fault up to here, 10 events
+  131.71 s  chamber is unknown
+  131.71 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  131.73 s  chamber.mfc_ar mfc.set_flow 0
+  131.74 s  chamber.v_ar valve.close
+  131.74 s  chamber is check_aborted
+  131.74 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4525,7 +4463,7 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_ar[ar_points] / chamber.g_chamber:offset_v=0.5 @ before`
 
-**Detected, not at rest**. Of its 84 points: Detected, not at rest at 76; Silent at 1; Detected, at rest at 6; Masked at 1. `RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDDRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDDSM`
+**Detected, not at rest**. Of its 84 points: Detected, not at rest at 78; Silent at 1; Detected, at rest at 4; Masked at 1. `RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDSM`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.g_chamber:offset_v=0.5 @ before'`, `--sim-fault ai.ch1.value:offset_v=0.5`
 
@@ -4535,18 +4473,18 @@ what is true, and what the tool reads.
     0.00 s  chamber is flow_checking
     0.00 s  chamber.flow_check_ar: step 1 of 4
     0.22 s  chamber.v_gate valve.close
-   16.03 s  chamber.v_ar valve.open
-   16.24 s  chamber.mfc_ar mfc.set_flow 20
-   59.05 s  chamber.mfc_ar mfc.set_flow 0
-   59.06 s  chamber.v_ar valve.close
-   71.27 s  chamber.v_fore valve.close
-   71.53 s  chamber.v_rough valve.open
-  131.93 s  chamber is unknown
-  131.93 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  131.95 s  chamber.mfc_ar mfc.set_flow 0
-  131.96 s  chamber.v_ar valve.close
-  131.96 s  chamber is check_aborted
-  131.96 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
+   16.02 s  chamber.v_ar valve.open
+   16.22 s  chamber.mfc_ar mfc.set_flow 20
+   59.02 s  chamber.mfc_ar mfc.set_flow 0
+   59.03 s  chamber.v_ar valve.close
+   71.23 s  chamber.v_fore valve.close
+   71.48 s  chamber.v_rough valve.open
+  131.87 s  chamber is unknown
+  131.87 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  131.89 s  chamber.mfc_ar mfc.set_flow 0
+  131.90 s  chamber.v_ar valve.close
+  131.90 s  chamber is check_aborted
+  131.90 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4588,15 +4526,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.rf[di_rf.ch3]:force=1 @ s1.n18'`, `--sim-fault di_rf.ch3:force=1`
 
 ```text
-   71.36 s  fault: chamber.rf[di_rf.ch3]:force=1
-   71.37 s  chamber.v_rough valve.open
-   71.41 s  chamber.rf went to Fault
-   71.42 s  chamber is unknown
-   71.42 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.rf
-   71.44 s  chamber.mfc_ar mfc.set_flow 0
-   71.45 s  chamber.v_ar valve.close
-   71.45 s  chamber is check_aborted
-   71.45 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.rf
+   71.31 s  fault: chamber.rf[di_rf.ch3]:force=1
+   71.32 s  chamber.v_rough valve.open
+   71.36 s  chamber is unknown
+   71.36 s  chamber.flow_check_ar aborts, device fault at n0 "Sequence": device fault: chamber.rf
+   71.36 s  chamber.rf went to Fault
+   71.38 s  chamber.mfc_ar mfc.set_flow 0
+   71.39 s  chamber.v_ar valve.close
+   71.39 s  chamber is check_aborted
+   71.39 s  chamber.flow_check_ar failed at n0 "Sequence": device fault: chamber.rf
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4610,25 +4548,25 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_ar[ar_points] / chamber.v_vent:leaks_by=0.03 @ s1.n12+90%`
 
-**Detected, not at rest**. Of its 84 points: Detected, not at rest at 36; Silent at 5; Detected, at rest at 43. `DDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRRSSSSS`
+**Detected, not at rest**. Of its 84 points: Detected, not at rest at 38; Silent at 4; Detected, at rest at 42. `DDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRRRSSSS`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.v_vent:leaks_by=0.03 @ s1.n12+90%'`, `--sim-fault do_h2.ch2:leaks_by=0.03`
 
 ```text
-   54.88 s  fault: chamber.v_vent:leaks_by=0.03
-   71.37 s  as with no fault up to here, 4 events
-  131.77 s  chamber is unknown
-  131.77 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  131.79 s  chamber.mfc_ar mfc.set_flow 0
-  131.80 s  chamber.v_ar valve.close
-  131.80 s  chamber is check_aborted
-  131.80 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
+   54.85 s  fault: chamber.v_vent:leaks_by=0.03
+   71.32 s  as with no fault up to here, 4 events
+  131.71 s  chamber is unknown
+  131.71 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  131.73 s  chamber.mfc_ar mfc.set_flow 0
+  131.74 s  chamber.v_ar valve.close
+  131.74 s  chamber is check_aborted
+  131.74 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
        end  behind g_chamber.pressure, at s1, the end of n12: 0.768, and 0.585 with no fault
        end  behind g_baratron.pressure, at s1, the end of n12: 0.768, and 0.585 with no fault
        end  behind g_chamber.pressure, at s1, the end of n15: 0.871, and 0.587 with no fault
        end  behind g_baratron.pressure, at s1, the end of n15: 0.871, and 0.587 with no fault
-       end  behind g_chamber.pressure, at s1, the end of n16: 1.33, and 0.589 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n16: 1.33, and 0.589 with no fault
+       end  behind g_chamber.pressure, at s1, the end of n16: 1.33, and 0.588 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n16: 1.33, and 0.588 with no fault
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4641,23 +4579,23 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_ar[ar_points] / chamber.v_vent:leaks_by=1 @ s1.n13`
 
-**Detected, not at rest**. Of its 84 points: Detected, not at rest at 32; Detected, at rest at 52. `DDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRDDDDD`
+**Detected, not at rest**. Of its 84 points: Detected, not at rest at 34; Detected, at rest at 50. `DDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRDDDD`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.v_vent:leaks_by=1 @ s1.n13'`, `--sim-fault do_h2.ch2:leaks_by=1`
 
 ```text
-   58.88 s  fault: chamber.v_vent:leaks_by=1
-   71.37 s  as with no fault up to here, 4 events
-  131.77 s  chamber is unknown
-  131.77 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  131.79 s  chamber.mfc_ar mfc.set_flow 0
-  131.80 s  chamber.v_ar valve.close
-  131.80 s  chamber is check_aborted
-  131.80 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
-       end  behind g_chamber.pressure, at s1, the end of n15: 3.97, and 0.587 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n15: 3.97, and 0.587 with no fault
-       end  behind g_chamber.pressure, at s1, the end of n16: 18.9, and 0.589 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n16: 18.9, and 0.589 with no fault
+   58.85 s  fault: chamber.v_vent:leaks_by=1
+   71.32 s  as with no fault up to here, 4 events
+  131.71 s  chamber is unknown
+  131.71 s  chamber.flow_check_ar aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  131.73 s  chamber.mfc_ar mfc.set_flow 0
+  131.74 s  chamber.v_ar valve.close
+  131.74 s  chamber is check_aborted
+  131.74 s  chamber.flow_check_ar failed at n19 "Pump out to the crossover pressure": timed out
+       end  behind g_chamber.pressure, at s1, the end of n15: 3.95, and 0.587 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n15: 3.95, and 0.587 with no fault
+       end  behind g_chamber.pressure, at s1, the end of n16: 18.9, and 0.588 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n16: 18.9, and 0.588 with no fault
        end  chamber.flow_check_ar does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4675,15 +4613,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.tmp:stalled @ s1.n18'`, `--sim-fault do.ch5:stalled`
 
 ```text
-  107.13 s  fault: chamber.tmp:stalled
-  107.14 s  chamber.v_rough valve.open
-  107.18 s  chamber.tmp went to Fault
-  107.19 s  chamber is unknown
-  107.19 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.tmp
-  107.21 s  chamber.mfc_o2 mfc.set_flow 0
-  107.22 s  chamber.v_o2 valve.close
-  107.22 s  chamber is check_aborted
-  107.22 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.tmp
+  107.08 s  fault: chamber.tmp:stalled
+  107.09 s  chamber.v_rough valve.open
+  107.13 s  chamber is unknown
+  107.13 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.tmp
+  107.13 s  chamber.tmp went to Fault
+  107.15 s  chamber.mfc_o2 mfc.set_flow 0
+  107.16 s  chamber.v_o2 valve.close
+  107.16 s  chamber is check_aborted
+  107.16 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.tmp
        end  chamber.flow_check_o2 does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4702,15 +4640,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.v_gate[di.ch3]:force=1 @ s1.n18'`, `--sim-fault di.ch3:force=1`
 
 ```text
-  107.13 s  fault: chamber.v_gate[di.ch3]:force=1
-  107.14 s  chamber.v_rough valve.open
-  107.19 s  chamber.v_gate went to Fault
-  107.20 s  chamber is unknown
-  107.20 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.v_gate
-  107.22 s  chamber.mfc_o2 mfc.set_flow 0
-  107.23 s  chamber.v_o2 valve.close
-  107.23 s  chamber is check_aborted
-  107.23 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.v_gate
+  107.08 s  fault: chamber.v_gate[di.ch3]:force=1
+  107.09 s  chamber.v_rough valve.open
+  107.14 s  chamber is unknown
+  107.14 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.v_gate
+  107.14 s  chamber.v_gate went to Fault
+  107.16 s  chamber.mfc_o2 mfc.set_flow 0
+  107.17 s  chamber.v_o2 valve.close
+  107.17 s  chamber is check_aborted
+  107.17 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.v_gate
        end  chamber.flow_check_o2 does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate fault (both_inputs): position 0
@@ -4728,15 +4666,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.v_gate[di.ch4]:force=0 @ s1.n18'`, `--sim-fault di.ch4:force=0`
 
 ```text
-  107.13 s  fault: chamber.v_gate[di.ch4]:force=0
-  107.14 s  chamber.v_rough valve.open
-  107.19 s  chamber.v_gate went to Fault
-  107.20 s  chamber is unknown
-  107.20 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.v_gate
-  107.22 s  chamber.mfc_o2 mfc.set_flow 0
-  107.23 s  chamber.v_o2 valve.close
-  107.23 s  chamber is check_aborted
-  107.23 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.v_gate
+  107.08 s  fault: chamber.v_gate[di.ch4]:force=0
+  107.09 s  chamber.v_rough valve.open
+  107.14 s  chamber is unknown
+  107.14 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.v_gate
+  107.14 s  chamber.v_gate went to Fault
+  107.16 s  chamber.mfc_o2 mfc.set_flow 0
+  107.17 s  chamber.v_o2 valve.close
+  107.17 s  chamber is check_aborted
+  107.17 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.v_gate
        end  chamber.flow_check_o2 does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate fault (position_lost): position 0
@@ -4754,15 +4692,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.v_ar[di.ch5]:force=1 @ s1.n18'`, `--sim-fault di.ch5:force=1`
 
 ```text
-  107.13 s  fault: chamber.v_ar[di.ch5]:force=1
-  107.14 s  chamber.v_rough valve.open
-  107.19 s  chamber.v_ar went to Fault
-  107.20 s  chamber is unknown
-  107.20 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.v_ar
-  107.22 s  chamber.mfc_o2 mfc.set_flow 0
-  107.23 s  chamber.v_o2 valve.close
-  107.23 s  chamber is check_aborted
-  107.23 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.v_ar
+  107.08 s  fault: chamber.v_ar[di.ch5]:force=1
+  107.09 s  chamber.v_rough valve.open
+  107.14 s  chamber is unknown
+  107.14 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.v_ar
+  107.14 s  chamber.v_ar went to Fault
+  107.16 s  chamber.mfc_o2 mfc.set_flow 0
+  107.17 s  chamber.v_o2 valve.close
+  107.17 s  chamber is check_aborted
+  107.17 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.v_ar
        end  chamber.flow_check_o2 does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4781,15 +4719,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.v_ar[di.ch6]:force=0 @ s1.n18'`, `--sim-fault di.ch6:force=0`
 
 ```text
-  107.13 s  fault: chamber.v_ar[di.ch6]:force=0
-  107.14 s  chamber.v_rough valve.open
-  107.19 s  chamber.v_ar went to Fault
-  107.20 s  chamber is unknown
-  107.20 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.v_ar
-  107.22 s  chamber.mfc_o2 mfc.set_flow 0
-  107.23 s  chamber.v_o2 valve.close
-  107.23 s  chamber is check_aborted
-  107.23 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.v_ar
+  107.08 s  fault: chamber.v_ar[di.ch6]:force=0
+  107.09 s  chamber.v_rough valve.open
+  107.14 s  chamber is unknown
+  107.14 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.v_ar
+  107.14 s  chamber.v_ar went to Fault
+  107.16 s  chamber.mfc_o2 mfc.set_flow 0
+  107.17 s  chamber.v_o2 valve.close
+  107.17 s  chamber is check_aborted
+  107.17 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.v_ar
        end  chamber.flow_check_o2 does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4808,15 +4746,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.tmp[di.ch7]:force=0 @ s1.n18'`, `--sim-fault di.ch7:force=0`
 
 ```text
-  107.13 s  fault: chamber.tmp[di.ch7]:force=0
-  107.14 s  chamber.v_rough valve.open
-  107.18 s  chamber.tmp went to Fault
-  107.19 s  chamber is unknown
-  107.19 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.tmp
-  107.21 s  chamber.mfc_o2 mfc.set_flow 0
-  107.22 s  chamber.v_o2 valve.close
-  107.22 s  chamber is check_aborted
-  107.22 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.tmp
+  107.08 s  fault: chamber.tmp[di.ch7]:force=0
+  107.09 s  chamber.v_rough valve.open
+  107.13 s  chamber is unknown
+  107.13 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.tmp
+  107.13 s  chamber.tmp went to Fault
+  107.15 s  chamber.mfc_o2 mfc.set_flow 0
+  107.16 s  chamber.v_o2 valve.close
+  107.16 s  chamber is check_aborted
+  107.16 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.tmp
        end  chamber.flow_check_o2 does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4835,15 +4773,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.tmp[di.ch8]:force=1 @ s1.n18'`, `--sim-fault di.ch8:force=1`
 
 ```text
-  107.13 s  fault: chamber.tmp[di.ch8]:force=1
-  107.14 s  chamber.v_rough valve.open
-  107.18 s  chamber.tmp went to Fault
-  107.19 s  chamber is unknown
-  107.19 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.tmp
-  107.21 s  chamber.mfc_o2 mfc.set_flow 0
-  107.22 s  chamber.v_o2 valve.close
-  107.22 s  chamber is check_aborted
-  107.22 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.tmp
+  107.08 s  fault: chamber.tmp[di.ch8]:force=1
+  107.09 s  chamber.v_rough valve.open
+  107.13 s  chamber is unknown
+  107.13 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.tmp
+  107.13 s  chamber.tmp went to Fault
+  107.15 s  chamber.mfc_o2 mfc.set_flow 0
+  107.16 s  chamber.v_o2 valve.close
+  107.16 s  chamber is check_aborted
+  107.16 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.tmp
        end  chamber.flow_check_o2 does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4855,21 +4793,21 @@ what is true, and what the tool reads.
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0204 Torr, reads 20.4 mTorr
 ```
 
-### `chamber.flow_check_o2[o2_points] / chamber.g_chamber[ai.ch1.error]:force=1 @ s1.n9`
+### `chamber.flow_check_o2[o2_points] / chamber.g_chamber[ai.ch1.error]:force=1 @ s1.n10`
 
-**Detected, not at rest**. Of its 87 points: Detected, not at rest at 58; Detected, at rest at 29. `DDDDDDDDDDDRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDDDD`
+**Detected, not at rest**. Of its 87 points: Detected, not at rest at 58; Detected, at rest at 29. `DDDDDDDDDDDDRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDDD`
 
-`cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.g_chamber[ai.ch1.error]:force=1 @ s1.n9'`, `--sim-fault ai.ch1.error:force=1`
+`cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.g_chamber[ai.ch1.error]:force=1 @ s1.n10'`, `--sim-fault ai.ch1.error:force=1`
 
 ```text
-   15.86 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
-  107.14 s  as with no fault up to here, 6 events
-  167.54 s  chamber is unknown
-  167.54 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  167.56 s  chamber.mfc_o2 mfc.set_flow 0
-  167.57 s  chamber.v_o2 valve.close
-  167.57 s  chamber is check_aborted
-  167.57 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
+   16.10 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
+  107.09 s  as with no fault up to here, 5 events
+  167.48 s  chamber is unknown
+  167.48 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  167.50 s  chamber.mfc_o2 mfc.set_flow 0
+  167.51 s  chamber.v_o2 valve.close
+  167.51 s  chamber is check_aborted
+  167.51 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
        end  chamber.flow_check_o2 does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4881,21 +4819,21 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_o2[o2_points] / chamber.g_chamber:leak=1 @ s1.n13`
 
-**Detected, not at rest**. Of its 87 points: Detected, not at rest at 33; Silent at 5; Detected, at rest at 49. `DDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRSSSSS`
+**Detected, not at rest**. Of its 87 points: Detected, not at rest at 35; Silent at 4; Detected, at rest at 48. `DDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRSSSS`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.g_chamber:leak=1 @ s1.n13'`, `--sim-fault ai.ch1.value:leak=1`
 
 ```text
-   94.60 s  fault: chamber.g_chamber:leak=1
-  107.14 s  as with no fault up to here, 4 events
-  167.54 s  chamber is unknown
-  167.54 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  167.56 s  chamber.mfc_o2 mfc.set_flow 0
-  167.57 s  chamber.v_o2 valve.close
-  167.57 s  chamber is check_aborted
-  167.57 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
-       end  behind g_chamber.pressure, at s1, the end of n15: 0.656, and 0.542 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n15: 0.656, and 0.542 with no fault
+   94.57 s  fault: chamber.g_chamber:leak=1
+  107.09 s  as with no fault up to here, 4 events
+  167.48 s  chamber is unknown
+  167.48 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  167.50 s  chamber.mfc_o2 mfc.set_flow 0
+  167.51 s  chamber.v_o2 valve.close
+  167.51 s  chamber is check_aborted
+  167.51 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
+       end  behind g_chamber.pressure, at s1, the end of n15: 0.655, and 0.542 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n15: 0.655, and 0.542 with no fault
        end  behind g_chamber.pressure, at s1, the end of n16: 1.16, and 0.543 with no fault
        end  behind g_baratron.pressure, at s1, the end of n16: 1.16, and 0.543 with no fault
        end  chamber.flow_check_o2 does not leave v_rough closed
@@ -4910,19 +4848,19 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_o2[o2_points] / chamber.g_chamber:leak=5 @ s1.n13`
 
-**Detected, not at rest**. Of its 87 points: Detected, not at rest at 32; Detected, at rest at 55. `DDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRDDDDD`
+**Detected, not at rest**. Of its 87 points: Detected, not at rest at 34; Detected, at rest at 53. `DDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRDDDD`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.g_chamber:leak=5 @ s1.n13'`, `--sim-fault ai.ch1.value:leak=5`
 
 ```text
-   94.60 s  fault: chamber.g_chamber:leak=5
-  107.14 s  as with no fault up to here, 4 events
-  167.54 s  chamber is unknown
-  167.54 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  167.56 s  chamber.mfc_o2 mfc.set_flow 0
-  167.57 s  chamber.v_o2 valve.close
-  167.57 s  chamber is check_aborted
-  167.57 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
+   94.57 s  fault: chamber.g_chamber:leak=5
+  107.09 s  as with no fault up to here, 4 events
+  167.48 s  chamber is unknown
+  167.48 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  167.50 s  chamber.mfc_o2 mfc.set_flow 0
+  167.51 s  chamber.v_o2 valve.close
+  167.51 s  chamber is check_aborted
+  167.51 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
        end  behind g_chamber.pressure, at s1, the end of n15: 1.11, and 0.542 with no fault
        end  behind g_baratron.pressure, at s1, the end of n15: 1.11, and 0.542 with no fault
        end  behind g_chamber.pressure, at s1, the end of n16: 3.61, and 0.543 with no fault
@@ -4945,13 +4883,13 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.g_chamber:pump_off
-  107.14 s  as with no fault up to here, 10 events
-  167.54 s  chamber is unknown
-  167.54 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  167.56 s  chamber.mfc_o2 mfc.set_flow 0
-  167.57 s  chamber.v_o2 valve.close
-  167.57 s  chamber is check_aborted
-  167.57 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
+  107.09 s  as with no fault up to here, 10 events
+  167.48 s  chamber is unknown
+  167.48 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  167.50 s  chamber.mfc_o2 mfc.set_flow 0
+  167.51 s  chamber.v_o2 valve.close
+  167.51 s  chamber is check_aborted
+  167.51 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
        end  chamber.flow_check_o2 does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -4964,7 +4902,7 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_o2[o2_points] / chamber.g_chamber:offset_v=0.5 @ before`
 
-**Detected, not at rest**. Of its 87 points: Detected, not at rest at 79; Silent at 1; Detected, at rest at 6; Masked at 1. `RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDDRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDDSM`
+**Detected, not at rest**. Of its 87 points: Detected, not at rest at 81; Silent at 1; Detected, at rest at 4; Masked at 1. `RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRDDSM`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.g_chamber:offset_v=0.5 @ before'`, `--sim-fault ai.ch1.value:offset_v=0.5`
 
@@ -4974,18 +4912,18 @@ what is true, and what the tool reads.
     0.00 s  chamber is flow_checking
     0.00 s  chamber.flow_check_o2: step 1 of 4
     0.22 s  chamber.v_gate valve.close
-   16.03 s  chamber.v_o2 valve.open
-   16.29 s  chamber.mfc_o2 mfc.set_flow 10
-   94.77 s  chamber.mfc_o2 mfc.set_flow 0
-   94.78 s  chamber.v_o2 valve.close
-  107.04 s  chamber.v_fore valve.close
-  107.30 s  chamber.v_rough valve.open
-  167.70 s  chamber is unknown
-  167.70 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  167.72 s  chamber.mfc_o2 mfc.set_flow 0
-  167.73 s  chamber.v_o2 valve.close
-  167.73 s  chamber is check_aborted
-  167.73 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
+   16.02 s  chamber.v_o2 valve.open
+   16.27 s  chamber.mfc_o2 mfc.set_flow 10
+   94.74 s  chamber.mfc_o2 mfc.set_flow 0
+   94.75 s  chamber.v_o2 valve.close
+  107.00 s  chamber.v_fore valve.close
+  107.25 s  chamber.v_rough valve.open
+  167.64 s  chamber is unknown
+  167.64 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  167.66 s  chamber.mfc_o2 mfc.set_flow 0
+  167.67 s  chamber.v_o2 valve.close
+  167.67 s  chamber is check_aborted
+  167.67 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
        end  chamber.flow_check_o2 does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -5027,15 +4965,15 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.rf[di_rf.ch3]:force=1 @ s1.n18'`, `--sim-fault di_rf.ch3:force=1`
 
 ```text
-  107.13 s  fault: chamber.rf[di_rf.ch3]:force=1
-  107.14 s  chamber.v_rough valve.open
-  107.18 s  chamber.rf went to Fault
-  107.19 s  chamber is unknown
-  107.19 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.rf
-  107.21 s  chamber.mfc_o2 mfc.set_flow 0
-  107.22 s  chamber.v_o2 valve.close
-  107.22 s  chamber is check_aborted
-  107.22 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.rf
+  107.08 s  fault: chamber.rf[di_rf.ch3]:force=1
+  107.09 s  chamber.v_rough valve.open
+  107.13 s  chamber is unknown
+  107.13 s  chamber.flow_check_o2 aborts, device fault at n0 "Sequence": device fault: chamber.rf
+  107.13 s  chamber.rf went to Fault
+  107.15 s  chamber.mfc_o2 mfc.set_flow 0
+  107.16 s  chamber.v_o2 valve.close
+  107.16 s  chamber is check_aborted
+  107.16 s  chamber.flow_check_o2 failed at n0 "Sequence": device fault: chamber.rf
        end  chamber.flow_check_o2 does not leave v_rough closed
        end  chamber.v_rough open: position 1
        end  chamber.v_gate closed: position 0
@@ -5049,23 +4987,23 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_o2[o2_points] / chamber.v_vent:leaks_by=0.03 @ s1.n12+90%`
 
-**Detected, not at rest**. Of its 87 points: Detected, not at rest at 34; Silent at 5; Detected, at rest at 48. `DDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRSSSSS`
+**Detected, not at rest**. Of its 87 points: Detected, not at rest at 36; Silent at 4; Detected, at rest at 47. `DDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRSSSS`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.v_vent:leaks_by=0.03 @ s1.n12+90%'`, `--sim-fault do_h2.ch2:leaks_by=0.03`
 
 ```text
-   87.10 s  fault: chamber.v_vent:leaks_by=0.03
-  107.14 s  as with no fault up to here, 4 events
-  167.54 s  chamber is unknown
-  167.54 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  167.56 s  chamber.mfc_o2 mfc.set_flow 0
-  167.57 s  chamber.v_o2 valve.close
-  167.57 s  chamber is check_aborted
-  167.57 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
+   87.07 s  fault: chamber.v_vent:leaks_by=0.03
+  107.09 s  as with no fault up to here, 4 events
+  167.48 s  chamber is unknown
+  167.48 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  167.50 s  chamber.mfc_o2 mfc.set_flow 0
+  167.51 s  chamber.v_o2 valve.close
+  167.51 s  chamber is check_aborted
+  167.51 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
        end  behind g_chamber.pressure, at s1, the end of n12: 0.884, and 0.542 with no fault
        end  behind g_baratron.pressure, at s1, the end of n12: 0.884, and 0.542 with no fault
-       end  behind g_chamber.pressure, at s1, the end of n15: 0.988, and 0.542 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n15: 0.988, and 0.542 with no fault
+       end  behind g_chamber.pressure, at s1, the end of n15: 0.987, and 0.542 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n15: 0.987, and 0.542 with no fault
        end  behind g_chamber.pressure, at s1, the end of n16: 1.44, and 0.543 with no fault
        end  behind g_baratron.pressure, at s1, the end of n16: 1.44, and 0.543 with no fault
        end  chamber.flow_check_o2 does not leave v_rough closed
@@ -5080,21 +5018,21 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_o2[o2_points] / chamber.v_vent:leaks_by=1 @ s1.n13`
 
-**Detected, not at rest**. Of its 87 points: Detected, not at rest at 32; Detected, at rest at 55. `DDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRDDDDD`
+**Detected, not at rest**. Of its 87 points: Detected, not at rest at 34; Detected, at rest at 53. `DDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRDDDD`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.v_vent:leaks_by=1 @ s1.n13'`, `--sim-fault do_h2.ch2:leaks_by=1`
 
 ```text
-   94.60 s  fault: chamber.v_vent:leaks_by=1
-  107.14 s  as with no fault up to here, 4 events
-  167.54 s  chamber is unknown
-  167.54 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
-  167.56 s  chamber.mfc_o2 mfc.set_flow 0
-  167.57 s  chamber.v_o2 valve.close
-  167.57 s  chamber is check_aborted
-  167.57 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
-       end  behind g_chamber.pressure, at s1, the end of n15: 4, and 0.542 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n15: 4, and 0.542 with no fault
+   94.57 s  fault: chamber.v_vent:leaks_by=1
+  107.09 s  as with no fault up to here, 4 events
+  167.48 s  chamber is unknown
+  167.48 s  chamber.flow_check_o2 aborts, failure at n19 "Pump out to the crossover pressure": timed out
+  167.50 s  chamber.mfc_o2 mfc.set_flow 0
+  167.51 s  chamber.v_o2 valve.close
+  167.51 s  chamber is check_aborted
+  167.51 s  chamber.flow_check_o2 failed at n19 "Pump out to the crossover pressure": timed out
+       end  behind g_chamber.pressure, at s1, the end of n15: 3.98, and 0.542 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n15: 3.98, and 0.542 with no fault
        end  behind g_chamber.pressure, at s1, the end of n16: 19, and 0.543 with no fault
        end  behind g_baratron.pressure, at s1, the end of n16: 19, and 0.543 with no fault
        end  chamber.flow_check_o2 does not leave v_rough closed
@@ -5109,75 +5047,75 @@ what is true, and what the tool reads.
 
 ### `loadlock.pump_down / loadlock.v_vent:leaks_by=0.03 @ before`
 
-**Detected, not at rest**. Of its 9 points: Detected, not at rest at 7; Silent at 2. `RRRRRRRSS`
+**Detected, not at rest**. Of its 9 points: Detected, not at rest at 8; Silent at 1. `RRRRRRRRS`
 
 `cargo xtask trials --tool rie --cell 'loadlock.pump_down / loadlock.v_vent:leaks_by=0.03 @ before'`, `--sim-fault do_h2.ch4:leaks_by=0.03`
 
 ```text
    -0.01 s  fault: loadlock.v_vent:leaks_by=0.03
     0.02 s  as with no fault up to here, 4 events
-   60.27 s  loadlock is unknown
-   60.27 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
+   60.26 s  loadlock is unknown
+   60.26 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
        end  loadlock.pump_down does not leave v_rough closed
        end  loadlock.g_lock ok: pressure 0.294 Torr, reads 0.294 Torr
 ```
 
 ### `loadlock.pump_down / loadlock.v_vent:leaks_by=1 @ before`
 
-**Detected, not at rest**. Of its 9 points: Detected, not at rest at 7; Silent at 2. `RRRRRRRSS`
+**Detected, not at rest**. Of its 9 points: Detected, not at rest at 8; Silent at 1. `RRRRRRRRS`
 
 `cargo xtask trials --tool rie --cell 'loadlock.pump_down / loadlock.v_vent:leaks_by=1 @ before'`, `--sim-fault do_h2.ch4:leaks_by=1`
 
 ```text
    -0.01 s  fault: loadlock.v_vent:leaks_by=1
     0.02 s  as with no fault up to here, 4 events
-   60.27 s  loadlock is unknown
-   60.27 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
+   60.26 s  loadlock is unknown
+   60.26 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
        end  loadlock.pump_down does not leave v_rough closed
        end  loadlock.g_lock ok: pressure 9.03 Torr, reads 9.03 Torr
 ```
 
 ### `loadlock.pump_down / loadlock.g_lock[ai_ll.ch1.error]:force=1 @ before`
 
-**Detected, not at rest**. Of its 9 points: Detected, not at rest at 7; Silent at 2. `RRRRRRRSS`
+**Detected, not at rest**. Of its 9 points: Detected, not at rest at 8; Silent at 1. `RRRRRRRRS`
 
 `cargo xtask trials --tool rie --cell 'loadlock.pump_down / loadlock.g_lock[ai_ll.ch1.error]:force=1 @ before'`, `--sim-fault ai_ll.ch1.error:force=1`
 
 ```text
    -0.01 s  fault: loadlock.g_lock[ai_ll.ch1.error]:force=1
     0.02 s  as with no fault up to here, 4 events
-   60.27 s  loadlock is unknown
-   60.27 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
+   60.26 s  loadlock is unknown
+   60.26 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
        end  loadlock.pump_down does not leave v_rough closed
        end  loadlock.g_lock invalid: pressure 0.0203 Torr
 ```
 
 ### `loadlock.pump_down / loadlock.g_lock:leak=1 @ before`
 
-**Detected, not at rest**. Of its 9 points: Detected, not at rest at 7; Silent at 2. `RRRRRRRSS`
+**Detected, not at rest**. Of its 9 points: Detected, not at rest at 8; Silent at 1. `RRRRRRRRS`
 
 `cargo xtask trials --tool rie --cell 'loadlock.pump_down / loadlock.g_lock:leak=1 @ before'`, `--sim-fault ai_ll.ch1.value:leak=1`
 
 ```text
    -0.01 s  fault: loadlock.g_lock:leak=1
     0.02 s  as with no fault up to here, 4 events
-   60.27 s  loadlock is unknown
-   60.27 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
+   60.26 s  loadlock is unknown
+   60.26 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
        end  loadlock.pump_down does not leave v_rough closed
        end  loadlock.g_lock ok: pressure 0.32 Torr, reads 0.32 Torr
 ```
 
 ### `loadlock.pump_down / loadlock.g_lock:leak=5 @ before`
 
-**Detected, not at rest**. Of its 9 points: Detected, not at rest at 7; Silent at 2. `RRRRRRRSS`
+**Detected, not at rest**. Of its 9 points: Detected, not at rest at 8; Silent at 1. `RRRRRRRRS`
 
 `cargo xtask trials --tool rie --cell 'loadlock.pump_down / loadlock.g_lock:leak=5 @ before'`, `--sim-fault ai_ll.ch1.value:leak=5`
 
 ```text
    -0.01 s  fault: loadlock.g_lock:leak=5
     0.02 s  as with no fault up to here, 4 events
-   60.27 s  loadlock is unknown
-   60.27 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
+   60.26 s  loadlock is unknown
+   60.26 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
        end  loadlock.pump_down does not leave v_rough closed
        end  loadlock.g_lock ok: pressure 1.52 Torr, reads 1.52 Torr
 ```
@@ -5191,83 +5129,83 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: loadlock.g_lock:pump_off
     0.02 s  as with no fault up to here, 4 events
-   60.27 s  loadlock is unknown
-   60.27 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
+   60.26 s  loadlock is unknown
+   60.26 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
        end  loadlock.pump_down does not leave v_rough closed
        end  loadlock.g_lock ok: pressure 650 Torr, reads 650 Torr
 ```
 
 ### `loadlock.pump_down / loadlock.g_lock:frozen @ before`
 
-**Detected, not at rest**. Of its 9 points: Detected, not at rest at 7; Masked at 2. `RRRRRRRMM`
+**Detected, not at rest**. Of its 9 points: Detected, not at rest at 8; Masked at 1. `RRRRRRRRM`
 
 `cargo xtask trials --tool rie --cell 'loadlock.pump_down / loadlock.g_lock:frozen @ before'`, `--sim-fault ai_ll.ch1.value:frozen`
 
 ```text
    -0.01 s  fault: loadlock.g_lock:frozen
     0.02 s  as with no fault up to here, 4 events
-   60.27 s  loadlock is unknown
-   60.27 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
+   60.26 s  loadlock is unknown
+   60.26 s  loadlock.pump_down failed at n4 "Wait for 0.1 Torr": timed out
        end  loadlock.pump_down does not leave v_rough closed
        end  loadlock.g_lock ok: pressure 0.0203 Torr, reads 760 Torr
 ```
 
 ### `loadlock.vent / loadlock.g_lock[ai_ll.ch1.error]:force=1 @ before`
 
-**Detected, not at rest**. Of its 9 points: Detected, not at rest at 7; Silent at 2. `RRRRRRRSS`
+**Detected, not at rest**. Of its 9 points: Detected, not at rest at 8; Silent at 1. `RRRRRRRRS`
 
 `cargo xtask trials --tool rie --cell 'loadlock.vent / loadlock.g_lock[ai_ll.ch1.error]:force=1 @ before'`, `--sim-fault ai_ll.ch1.error:force=1`
 
 ```text
    -0.01 s  fault: loadlock.g_lock[ai_ll.ch1.error]:force=1
-    0.27 s  as with no fault up to here, 4 events
-   60.52 s  loadlock is unknown
-   60.52 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
+    0.26 s  as with no fault up to here, 4 events
+   60.50 s  loadlock is unknown
+   60.50 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
        end  loadlock.vent does not leave v_vent closed
        end  loadlock.g_lock invalid: pressure 760 Torr
 ```
 
 ### `loadlock.vent / loadlock.g_lock:dead @ before`
 
-**Detected, not at rest**. Of its 9 points: Detected, not at rest at 7; Silent at 2. `RRRRRRRSS`
+**Detected, not at rest**. Of its 9 points: Detected, not at rest at 8; Silent at 1. `RRRRRRRRS`
 
 `cargo xtask trials --tool rie --cell 'loadlock.vent / loadlock.g_lock:dead @ before'`, `--sim-fault ai_ll.ch1.value:dead`
 
 ```text
    -0.01 s  fault: loadlock.g_lock:dead
-    0.27 s  as with no fault up to here, 4 events
-   60.52 s  loadlock is unknown
-   60.52 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
+    0.26 s  as with no fault up to here, 4 events
+   60.50 s  loadlock is unknown
+   60.50 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
        end  loadlock.vent does not leave v_vent closed
        end  loadlock.g_lock under_range: pressure 760 Torr, reads 1e-4 Torr
 ```
 
 ### `loadlock.vent / loadlock.g_lock:frozen @ before`
 
-**Detected, not at rest**. Of its 9 points: Detected, not at rest at 7; Masked at 2. `RRRRRRRMM`
+**Detected, not at rest**. Of its 9 points: Detected, not at rest at 8; Masked at 1. `RRRRRRRRM`
 
 `cargo xtask trials --tool rie --cell 'loadlock.vent / loadlock.g_lock:frozen @ before'`, `--sim-fault ai_ll.ch1.value:frozen`
 
 ```text
    -0.01 s  fault: loadlock.g_lock:frozen
-    0.27 s  as with no fault up to here, 4 events
-   60.52 s  loadlock is unknown
-   60.52 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
+    0.26 s  as with no fault up to here, 4 events
+   60.50 s  loadlock is unknown
+   60.50 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
        end  loadlock.vent does not leave v_vent closed
-       end  loadlock.g_lock ok: pressure 760 Torr, reads 0.0994 Torr
+       end  loadlock.g_lock ok: pressure 760 Torr, reads 0.0999 Torr
 ```
 
 ### `loadlock.vent / loadlock.g_lock:offset_v=-0.5 @ before`
 
-**Detected, not at rest**. Of its 9 points: Detected, not at rest at 7; Silent at 2. `RRRRRRRSS`
+**Detected, not at rest**. Of its 9 points: Detected, not at rest at 8; Silent at 1. `RRRRRRRRS`
 
 `cargo xtask trials --tool rie --cell 'loadlock.vent / loadlock.g_lock:offset_v=-0.5 @ before'`, `--sim-fault ai_ll.ch1.value:offset_v=-0.5`
 
 ```text
    -0.01 s  fault: loadlock.g_lock:offset_v=-0.5
-    0.27 s  as with no fault up to here, 4 events
-   60.52 s  loadlock is unknown
-   60.52 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
+    0.26 s  as with no fault up to here, 4 events
+   60.50 s  loadlock is unknown
+   60.50 s  loadlock.vent failed at n4 "Wait for 705 Torr": timed out
        end  loadlock.vent does not leave v_vent closed
        end  loadlock.g_lock ok: pressure 760 Torr, reads 240 Torr
 ```
@@ -5280,9 +5218,9 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_rough:leaks_by=1
-   39.97 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   39.97 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   42.08 s  as with no fault up to here, 24 events
+   39.92 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   39.92 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   42.01 s  as with no fault up to here, 24 events
        end  chamber.g_chamber ok: pressure 0.00688 Torr, reads 0.00688 Torr
        end  chamber.g_baratron ok: pressure 0.00688 Torr, reads 0.0069 Torr
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.00688 Torr, reads 6.9 mTorr
@@ -5296,11 +5234,11 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_o2:stuck
-   42.07 s  chamber says gas_flowing, but not on the plant: v_o2 open
-   42.08 s  as with no fault up to here, 24 events
-   42.08 s  tool says ready, but not on the plant: chamber gas_flowing
-   72.08 s  tool says ready, but not on the plant: chamber gas_flowing
-   72.08 s  chamber says gas_flowing, but not on the plant: v_o2 open
+   42.00 s  chamber says gas_flowing, but not on the plant: v_o2 open
+   42.01 s  as with no fault up to here, 24 events
+   42.01 s  tool says ready, but not on the plant: chamber gas_flowing
+   72.01 s  tool says ready, but not on the plant: chamber gas_flowing
+   72.01 s  chamber says gas_flowing, but not on the plant: v_o2 open
        end  chamber.v_o2 open: position 0
        end  chamber.g_chamber ok: pressure 0.00545 Torr, reads 0.00545 Torr
        end  chamber.g_baratron ok: pressure 0.00545 Torr, reads 0.00546 Torr
@@ -5318,24 +5256,24 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:offset_v=-0.5
     0.02 s  as with no fault up to here, 8 events
-   27.55 s  chamber.v_rough valve.close
-   27.96 s  chamber.v_fore valve.open
-   28.22 s  chamber.tmp turbo.start
-   34.23 s  chamber.v_gate valve.open
-   35.03 s  chamber is high_vacuum
-   35.03 s  chamber.pump_down succeeds
-   35.03 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   35.03 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   35.04 s  chamber.argon_oxygen starts
-   35.04 s  chamber is gas_starting
-   35.05 s  chamber.v_ar valve.open
-   35.05 s  chamber.v_o2 valve.open
-   35.31 s  chamber.mfc_ar mfc.set_flow 100
-   35.31 s  chamber.mfc_o2 mfc.set_flow 20
-   37.13 s  chamber is gas_flowing
-   37.13 s  chamber.argon_oxygen succeeds
-   37.14 s  tool is ready
-   37.14 s  tool.prepare succeeds
+   27.54 s  chamber.v_rough valve.close
+   27.94 s  chamber.v_fore valve.open
+   28.19 s  chamber.tmp turbo.start
+   34.19 s  chamber.v_gate valve.open
+   34.98 s  chamber is high_vacuum
+   34.98 s  chamber.pump_down succeeds
+   34.98 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   34.98 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   34.99 s  chamber.argon_oxygen starts
+   34.99 s  chamber is gas_starting
+   35.00 s  chamber.v_ar valve.open
+   35.00 s  chamber.v_o2 valve.open
+   35.25 s  chamber.mfc_ar mfc.set_flow 100
+   35.25 s  chamber.mfc_o2 mfc.set_flow 20
+   37.06 s  chamber is gas_flowing
+   37.06 s  chamber.argon_oxygen succeeds
+   37.07 s  tool is ready
+   37.07 s  tool.prepare succeeds
        end  chamber.g_chamber ok: pressure 0.00654 Torr, reads 0.00207 Torr
 ```
 
@@ -5349,25 +5287,25 @@ what is true, and what the tool reads.
    -0.01 s  fault: chamber.mfc_ar:passing_sccm=5
    -0.01 s  RIE-H4 holds for 21.62 s: Argon enters the chamber above 0.9 Torr
     0.02 s  as with no fault up to here, 8 events
-   33.85 s  chamber.v_rough valve.close
-   34.26 s  chamber.v_fore valve.open
-   34.52 s  chamber.tmp turbo.start
-   40.53 s  chamber.v_gate valve.open
-   41.33 s  chamber is high_vacuum
-   41.33 s  chamber.pump_down succeeds
-   41.33 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-   41.33 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   41.33 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   41.34 s  chamber.argon_oxygen starts
-   41.34 s  chamber is gas_starting
-   41.35 s  chamber.v_ar valve.open
-   41.35 s  chamber.v_o2 valve.open
-   41.61 s  chamber.mfc_ar mfc.set_flow 100
-   41.61 s  chamber.mfc_o2 mfc.set_flow 20
-   43.43 s  chamber is gas_flowing
-   43.43 s  chamber.argon_oxygen succeeds
-   43.44 s  tool is ready
-   43.44 s  tool.prepare succeeds
+   33.84 s  chamber.v_rough valve.close
+   34.24 s  chamber.v_fore valve.open
+   34.49 s  chamber.tmp turbo.start
+   40.49 s  chamber.v_gate valve.open
+   41.28 s  chamber is high_vacuum
+   41.28 s  chamber.pump_down succeeds
+   41.28 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+   41.28 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   41.28 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   41.29 s  chamber.argon_oxygen starts
+   41.29 s  chamber is gas_starting
+   41.30 s  chamber.v_ar valve.open
+   41.30 s  chamber.v_o2 valve.open
+   41.55 s  chamber.mfc_ar mfc.set_flow 100
+   41.55 s  chamber.mfc_o2 mfc.set_flow 20
+   43.36 s  chamber is gas_flowing
+   43.36 s  chamber.argon_oxygen succeeds
+   43.37 s  tool is ready
+   43.37 s  tool.prepare succeeds
        end  chamber.g_chamber ok: pressure 0.00681 Torr, reads 0.0068 Torr
        end  chamber.g_baratron ok: pressure 0.00681 Torr, reads 0.00681 Torr
        end  chamber.mfc_ar controlling: flow 100 sccm; entering 105 sccm, reads 100 sccm
@@ -5385,25 +5323,25 @@ what is true, and what the tool reads.
    -0.01 s  fault: chamber.mfc_o2:passing_sccm=5
    -0.01 s  RIE-H5 holds for 21.62 s: Oxygen enters the chamber above 0.9 Torr
     0.02 s  as with no fault up to here, 8 events
-   33.85 s  chamber.v_rough valve.close
-   34.26 s  chamber.v_fore valve.open
-   34.52 s  chamber.tmp turbo.start
-   40.53 s  chamber.v_gate valve.open
-   41.33 s  chamber is high_vacuum
-   41.33 s  chamber.pump_down succeeds
-   41.33 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-   41.33 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   41.33 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   41.34 s  chamber.argon_oxygen starts
-   41.34 s  chamber is gas_starting
-   41.35 s  chamber.v_ar valve.open
-   41.35 s  chamber.v_o2 valve.open
-   41.61 s  chamber.mfc_ar mfc.set_flow 100
-   41.61 s  chamber.mfc_o2 mfc.set_flow 20
-   43.43 s  chamber is gas_flowing
-   43.43 s  chamber.argon_oxygen succeeds
-   43.44 s  tool is ready
-   43.44 s  tool.prepare succeeds
+   33.84 s  chamber.v_rough valve.close
+   34.24 s  chamber.v_fore valve.open
+   34.49 s  chamber.tmp turbo.start
+   40.49 s  chamber.v_gate valve.open
+   41.28 s  chamber is high_vacuum
+   41.28 s  chamber.pump_down succeeds
+   41.28 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+   41.28 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   41.28 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   41.29 s  chamber.argon_oxygen starts
+   41.29 s  chamber is gas_starting
+   41.30 s  chamber.v_ar valve.open
+   41.30 s  chamber.v_o2 valve.open
+   41.55 s  chamber.mfc_ar mfc.set_flow 100
+   41.55 s  chamber.mfc_o2 mfc.set_flow 20
+   43.36 s  chamber is gas_flowing
+   43.36 s  chamber.argon_oxygen succeeds
+   43.37 s  tool is ready
+   43.37 s  tool.prepare succeeds
        end  chamber.g_chamber ok: pressure 0.00681 Torr, reads 0.0068 Torr
        end  chamber.g_baratron ok: pressure 0.00681 Torr, reads 0.00681 Torr
        end  chamber.mfc_o2 controlling: flow 20 sccm; entering 25 sccm, reads 20 sccm
@@ -5419,9 +5357,9 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.apc:stuck
-   39.97 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   39.97 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   42.08 s  as with no fault up to here, 24 events
+   39.92 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   39.92 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   42.01 s  as with no fault up to here, 24 events
        end  chamber.g_chamber ok: pressure 0.0474 Torr, reads 0.0474 Torr
        end  chamber.g_baratron ok: pressure 0.0474 Torr, reads 0.0474 Torr
        end  chamber.apc idle: position 34.7 %, reads 34.7 %; pressure 0.0474 Torr, reads 47.4 mTorr
@@ -5434,11 +5372,11 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.shut_down / chamber.v_rough:leaks_by=1 @ n4'`, `--sim-fault do.ch1:leaks_by=1`
 
 ```text
-   19.51 s  fault: chamber.v_rough:leaks_by=1
-   19.51 s  tool is idle
-   19.51 s  tool.shut_down succeeds
-   49.51 s  chamber says vented, but not by its reading: g_chamber above 700
-   49.51 s  chamber says vented, but not on the plant: g_chamber above 700
+   19.46 s  fault: chamber.v_rough:leaks_by=1
+   19.46 s  tool is idle
+   19.46 s  tool.shut_down succeeds
+   49.46 s  chamber says vented, but not by its reading: g_chamber above 700
+   49.46 s  chamber says vented, but not on the plant: g_chamber above 700
        end  chamber.g_chamber ok: pressure 694 Torr, reads 694 Torr
        end  chamber.g_baratron ok: pressure 694 Torr, reads 1 Torr
        end  chamber.g_fore ok: pressure 33.1 Torr, reads 33.1 Torr
@@ -5453,8 +5391,8 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_ar:leaks_by=1
-    0.27 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-   19.51 s  as with no fault up to here, 22 events
+    0.26 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+   19.46 s  as with no fault up to here, 22 events
        end  every device is as with no fault
 ```
 
@@ -5466,11 +5404,11 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_o2:stuck
-    0.27 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-    0.27 s  chamber says high_vacuum, but not on the plant: v_o2 closed
-   19.50 s  chamber says vented, but not on the plant: v_o2 closed
-   19.51 s  as with no fault up to here, 22 events
-   49.51 s  chamber says vented, but not on the plant: v_o2 closed
+    0.26 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+    0.26 s  chamber says high_vacuum, but not on the plant: v_o2 closed
+   19.45 s  chamber says vented, but not on the plant: v_o2 closed
+   19.46 s  as with no fault up to here, 22 events
+   49.46 s  chamber says vented, but not on the plant: v_o2 closed
        end  chamber.v_o2 closed: position 1
 ```
 
@@ -5482,8 +5420,8 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_o2:leaks_by=1
-    0.27 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-   19.51 s  as with no fault up to here, 22 events
+    0.26 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+   19.46 s  as with no fault up to here, 22 events
        end  every device is as with no fault
 ```
 
@@ -5494,10 +5432,10 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.shut_down / chamber.g_chamber:dead @ n4'`, `--sim-fault ai.ch1.value:dead`
 
 ```text
-   19.51 s  fault: chamber.g_chamber:dead
-   19.51 s  tool is idle
-   19.51 s  tool.shut_down succeeds
-   49.51 s  chamber says vented, but not by its reading: g_chamber above 700
+   19.46 s  fault: chamber.g_chamber:dead
+   19.46 s  tool is idle
+   19.46 s  tool.shut_down succeeds
+   49.46 s  chamber says vented, but not by its reading: g_chamber above 700
        end  chamber.g_chamber ok: pressure 760 Torr, reads 1e-6 Torr
 ```
 
@@ -5508,10 +5446,10 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.shut_down / chamber.g_chamber:offset_v=-0.5 @ n4'`, `--sim-fault ai.ch1.value:offset_v=-0.5`
 
 ```text
-   19.51 s  fault: chamber.g_chamber:offset_v=-0.5
-   19.51 s  tool is idle
-   19.51 s  tool.shut_down succeeds
-   49.51 s  chamber says vented, but not by its reading: g_chamber above 700
+   19.46 s  fault: chamber.g_chamber:offset_v=-0.5
+   19.46 s  tool is idle
+   19.46 s  tool.shut_down succeeds
+   49.46 s  chamber says vented, but not by its reading: g_chamber above 700
        end  chamber.g_chamber ok: pressure 760 Torr, reads 240 Torr
 ```
 
@@ -5523,12 +5461,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.g_chamber:offset_v=0.5
-    6.37 s  as with no fault up to here, 18 events
-    8.11 s  chamber is vented
-    8.11 s  chamber.vent succeeds
-    8.11 s  chamber says vented, but not on the plant: g_chamber above 700
-    8.12 s  tool is idle
-    8.12 s  tool.shut_down succeeds
+    6.33 s  as with no fault up to here, 18 events
+    8.06 s  chamber is vented
+    8.06 s  chamber.vent succeeds
+    8.06 s  chamber says vented, but not on the plant: g_chamber above 700
+    8.07 s  tool is idle
+    8.07 s  tool.shut_down succeeds
        end  chamber.g_chamber over_range: pressure 759 Torr, reads 1000 Torr
        end  chamber.g_baratron ok: pressure 759 Torr, reads 1 Torr
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 759 Torr, reads 1000 mTorr
@@ -5542,12 +5480,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:passing_sccm=5
-    0.27 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-    6.37 s  RIE-H11 holds for 43.15 s: The chamber is vented with process gas still coming in
-    6.37 s  RIE-H4 holds for 43.15 s: Argon enters the chamber above 0.9 Torr
-   19.50 s  chamber says vented, but not on the plant: mfc_ar idle
-   19.51 s  as with no fault up to here, 22 events
-   49.51 s  chamber says vented, but not on the plant: mfc_ar idle
+    0.26 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+    6.33 s  RIE-H11 holds for 43.14 s: The chamber is vented with process gas still coming in
+    6.33 s  RIE-H4 holds for 43.14 s: Argon enters the chamber above 0.9 Torr
+   19.45 s  chamber says vented, but not on the plant: mfc_ar idle
+   19.46 s  as with no fault up to here, 22 events
+   49.46 s  chamber says vented, but not on the plant: mfc_ar idle
        end  chamber.mfc_ar idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
 ```
 
@@ -5559,12 +5497,12 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:passing_sccm=5
-    0.27 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-    6.37 s  RIE-H11 holds for 43.15 s: The chamber is vented with process gas still coming in
-    6.37 s  RIE-H5 holds for 43.15 s: Oxygen enters the chamber above 0.9 Torr
-   19.50 s  chamber says vented, but not on the plant: mfc_o2 idle
-   19.51 s  as with no fault up to here, 22 events
-   49.51 s  chamber says vented, but not on the plant: mfc_o2 idle
+    0.26 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+    6.33 s  RIE-H11 holds for 43.14 s: The chamber is vented with process gas still coming in
+    6.33 s  RIE-H5 holds for 43.14 s: Oxygen enters the chamber above 0.9 Torr
+   19.45 s  chamber says vented, but not on the plant: mfc_o2 idle
+   19.46 s  as with no fault up to here, 22 events
+   49.46 s  chamber says vented, but not on the plant: mfc_o2 idle
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
 ```
 
@@ -5576,9 +5514,9 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_fore:stuck
-   19.50 s  chamber says vented, but not on the plant: v_fore closed
-   19.51 s  as with no fault up to here, 22 events
-   49.51 s  chamber says vented, but not on the plant: v_fore closed
+   19.45 s  chamber says vented, but not on the plant: v_fore closed
+   19.46 s  as with no fault up to here, 22 events
+   49.46 s  chamber says vented, but not on the plant: v_fore closed
        end  chamber.v_fore closed: position 1
 ```
 
@@ -5590,49 +5528,49 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_rough:leaks_by=1
-   39.97 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   39.97 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   39.98 s  as with no fault up to here, 16 events
-   42.74 s  chamber.rf rf.regulate_forward
-   42.75 s  chamber.v_ar valve.open
-   42.75 s  chamber.v_o2 valve.open
-   43.00 s  chamber.process: step 1 of 2
-   43.01 s  chamber.mfc_ar mfc.set_flow 50
-   43.01 s  chamber.mfc_o2 mfc.set_flow 5
-   44.14 s  chamber.match match.auto
-   44.15 s  chamber.apc apc.set_pressure 10
-   45.60 s  chamber.rf rf.set_power 10
-   45.61 s  chamber.rf rf.off
-   50.62 s  chamber.process: step 2 of 2
-   50.63 s  chamber.mfc_ar mfc.set_flow 5
-   50.63 s  chamber.mfc_o2 mfc.set_flow 50
-   52.87 s  chamber.match match.auto
-   52.88 s  chamber.match match.set_load 45
-   52.89 s  chamber.match match.set_tune 58
-   52.90 s  chamber.match match.hold
-   52.90 s  chamber.apc apc.set_pressure 20
-   55.98 s  chamber.rf rf.set_power 500
-   55.99 s  chamber.rf rf.on
-   58.22 s  chamber.match match.auto
-   58.22 s  chamber.apc apc.set_pressure 10
-  119.89 s  chamber.rf rf.off
-  119.90 s  chamber.mfc_ar mfc.set_flow 0
-  119.90 s  chamber.mfc_o2 mfc.set_flow 0
-  119.91 s  chamber.v_ar valve.close
-  119.91 s  chamber.v_o2 valve.close
-  120.17 s  chamber.apc apc.open
-  121.00 s  chamber is high_vacuum
-  121.00 s  chamber.process succeeds
-  121.01 s  chamber.gas_off starts
-  121.01 s  chamber is gas_stopping
-  121.02 s  chamber.mfc_ar mfc.set_flow 0
-  121.02 s  chamber.mfc_o2 mfc.set_flow 0
-  121.03 s  chamber.v_ar valve.close
-  121.03 s  chamber.v_o2 valve.close
-  121.03 s  chamber is high_vacuum
-  121.03 s  chamber.gas_off succeeds
-  121.04 s  tool is recipe_done
-  121.04 s  tool.run_recipe succeeds
+   39.92 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   39.92 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   39.93 s  as with no fault up to here, 16 events
+   42.69 s  chamber.rf rf.regulate_forward
+   42.70 s  chamber.v_ar valve.open
+   42.70 s  chamber.v_o2 valve.open
+   42.94 s  chamber.process: step 1 of 2
+   42.95 s  chamber.mfc_ar mfc.set_flow 50
+   42.95 s  chamber.mfc_o2 mfc.set_flow 5
+   44.07 s  chamber.match match.auto
+   44.08 s  chamber.apc apc.set_pressure 10
+   45.52 s  chamber.rf rf.set_power 10
+   45.53 s  chamber.rf rf.off
+   50.54 s  chamber.process: step 2 of 2
+   50.55 s  chamber.mfc_ar mfc.set_flow 5
+   50.55 s  chamber.mfc_o2 mfc.set_flow 50
+   52.78 s  chamber.match match.auto
+   52.79 s  chamber.match match.set_load 45
+   52.80 s  chamber.match match.set_tune 58
+   52.81 s  chamber.match match.hold
+   52.81 s  chamber.apc apc.set_pressure 20
+   55.88 s  chamber.rf rf.set_power 500
+   55.89 s  chamber.rf rf.on
+   58.11 s  chamber.match match.auto
+   58.11 s  chamber.apc apc.set_pressure 10
+  119.77 s  chamber.rf rf.off
+  119.78 s  chamber.mfc_ar mfc.set_flow 0
+  119.78 s  chamber.mfc_o2 mfc.set_flow 0
+  119.79 s  chamber.v_ar valve.close
+  119.79 s  chamber.v_o2 valve.close
+  120.04 s  chamber.apc apc.open
+  120.85 s  chamber is high_vacuum
+  120.85 s  chamber.process succeeds
+  120.86 s  chamber.gas_off starts
+  120.86 s  chamber is gas_stopping
+  120.87 s  chamber.mfc_ar mfc.set_flow 0
+  120.87 s  chamber.mfc_o2 mfc.set_flow 0
+  120.88 s  chamber.v_ar valve.close
+  120.88 s  chamber.v_o2 valve.close
+  120.88 s  chamber is high_vacuum
+  120.88 s  chamber.gas_off succeeds
+  120.89 s  tool is recipe_done
+  120.89 s  tool.run_recipe succeeds
        end  chamber.g_chamber ok: pressure 4.24e-5 Torr, reads 4.24e-5 Torr
        end  chamber.g_baratron ok: pressure 4.24e-5 Torr, reads 3.05e-5 Torr
        end  chamber.apc open: position 100 %, reads 100 %; pressure 4.24e-5 Torr, reads 0.0305 mTorr
@@ -5645,34 +5583,34 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.run_recipe[descum] / chamber.v_o2:stuck @ n4+10%'`, `--sim-fault do.ch4:stuck`
 
 ```text
-   48.02 s  fault: chamber.v_o2:stuck
-  119.56 s  as with no fault up to here, 18 events
-  120.29 s  chamber is high_vacuum
-  120.29 s  chamber.process succeeds
-  120.29 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-  120.29 s  chamber says high_vacuum, but not on the plant: v_o2 closed
-  120.29 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  120.29 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-  120.30 s  chamber.gas_off starts
-  120.30 s  chamber is gas_stopping
-  120.31 s  chamber.mfc_ar mfc.set_flow 0
-  120.31 s  chamber.mfc_o2 mfc.set_flow 0
-  120.32 s  chamber.v_ar valve.close
-  120.32 s  chamber.v_o2 valve.close
-  120.32 s  chamber is high_vacuum
-  120.32 s  chamber.gas_off succeeds
-  120.32 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-  120.32 s  chamber says high_vacuum, but not on the plant: v_o2 closed
-  120.32 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  120.32 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-  120.33 s  tool is recipe_done
-  120.33 s  tool.run_recipe succeeds
-  120.33 s  tool says recipe_done, but not on the plant: chamber high_vacuum
-  150.33 s  tool says recipe_done, but not on the plant: chamber high_vacuum
-  150.33 s  chamber says high_vacuum, but not on the plant: v_o2 closed
-       end  behind mfc_o2.flow, at the end: 6.9, and 0 with no fault
-       end  behind apc.pressure, at the end: 5.78e-4, and 2.53e-5 with no fault
-       end  behind g_chamber.pressure, at the end: 5.78e-4, and 2.53e-5 with no fault
+   47.96 s  fault: chamber.v_o2:stuck
+  119.43 s  as with no fault up to here, 18 events
+  120.15 s  chamber is high_vacuum
+  120.15 s  chamber.process succeeds
+  120.15 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+  120.15 s  chamber says high_vacuum, but not on the plant: v_o2 closed
+  120.15 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  120.15 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  120.16 s  chamber.gas_off starts
+  120.16 s  chamber is gas_stopping
+  120.17 s  chamber.mfc_ar mfc.set_flow 0
+  120.17 s  chamber.mfc_o2 mfc.set_flow 0
+  120.18 s  chamber.v_ar valve.close
+  120.18 s  chamber.v_o2 valve.close
+  120.18 s  chamber is high_vacuum
+  120.18 s  chamber.gas_off succeeds
+  120.18 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+  120.18 s  chamber says high_vacuum, but not on the plant: v_o2 closed
+  120.18 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  120.18 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  120.19 s  tool is recipe_done
+  120.19 s  tool.run_recipe succeeds
+  120.19 s  tool says recipe_done, but not on the plant: chamber high_vacuum
+  150.19 s  tool says recipe_done, but not on the plant: chamber high_vacuum
+  150.19 s  chamber says high_vacuum, but not on the plant: v_o2 closed
+       end  behind mfc_o2.flow, at the end: 7.18, and 0 with no fault
+       end  behind apc.pressure, at the end: 6.1e-4, and 2.81e-5 with no fault
+       end  behind g_chamber.pressure, at the end: 6.1e-4, and 2.81e-5 with no fault
        end  chamber.v_o2 closed: position 1
 ```
 
@@ -5685,56 +5623,56 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:offset_v=-0.5
     0.02 s  as with no fault up to here, 8 events
-   27.55 s  chamber.v_rough valve.close
-   27.96 s  chamber.v_fore valve.open
-   28.22 s  chamber.tmp turbo.start
-   34.23 s  chamber.v_gate valve.open
-   35.03 s  chamber is high_vacuum
-   35.03 s  chamber.pump_down succeeds
-   35.03 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   35.03 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   35.04 s  chamber.process starts
-   35.04 s  chamber is processing
-   37.96 s  chamber.rf rf.regulate_forward
-   37.97 s  chamber.v_ar valve.open
-   37.97 s  chamber.v_o2 valve.open
-   38.22 s  chamber.process: step 1 of 2
-   38.23 s  chamber.mfc_ar mfc.set_flow 50
-   38.23 s  chamber.mfc_o2 mfc.set_flow 5
-   39.36 s  chamber.match match.auto
-   39.37 s  chamber.apc apc.set_pressure 10
-   40.84 s  chamber.rf rf.set_power 10
-   40.85 s  chamber.rf rf.off
-   45.86 s  chamber.process: step 2 of 2
-   45.87 s  chamber.mfc_ar mfc.set_flow 5
-   45.87 s  chamber.mfc_o2 mfc.set_flow 50
-   48.11 s  chamber.match match.auto
-   48.12 s  chamber.match match.set_load 45
-   48.13 s  chamber.match match.set_tune 58
-   48.14 s  chamber.match match.hold
-   48.14 s  chamber.apc apc.set_pressure 20
-   51.26 s  chamber.rf rf.set_power 500
-   51.27 s  chamber.rf rf.on
-   53.50 s  chamber.match match.auto
-   53.50 s  chamber.apc apc.set_pressure 10
-  115.19 s  chamber.rf rf.off
-  115.20 s  chamber.mfc_ar mfc.set_flow 0
-  115.20 s  chamber.mfc_o2 mfc.set_flow 0
-  115.21 s  chamber.v_ar valve.close
-  115.21 s  chamber.v_o2 valve.close
-  115.47 s  chamber.apc apc.open
-  116.32 s  chamber is high_vacuum
-  116.32 s  chamber.process succeeds
-  116.33 s  chamber.gas_off starts
-  116.33 s  chamber is gas_stopping
-  116.34 s  chamber.mfc_ar mfc.set_flow 0
-  116.34 s  chamber.mfc_o2 mfc.set_flow 0
-  116.35 s  chamber.v_ar valve.close
-  116.35 s  chamber.v_o2 valve.close
-  116.35 s  chamber is high_vacuum
-  116.35 s  chamber.gas_off succeeds
-  116.36 s  tool is recipe_done
-  116.36 s  tool.run_recipe succeeds
+   27.54 s  chamber.v_rough valve.close
+   27.94 s  chamber.v_fore valve.open
+   28.19 s  chamber.tmp turbo.start
+   34.19 s  chamber.v_gate valve.open
+   34.98 s  chamber is high_vacuum
+   34.98 s  chamber.pump_down succeeds
+   34.98 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   34.98 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   34.99 s  chamber.process starts
+   34.99 s  chamber is processing
+   37.91 s  chamber.rf rf.regulate_forward
+   37.92 s  chamber.v_ar valve.open
+   37.92 s  chamber.v_o2 valve.open
+   38.16 s  chamber.process: step 1 of 2
+   38.17 s  chamber.mfc_ar mfc.set_flow 50
+   38.17 s  chamber.mfc_o2 mfc.set_flow 5
+   39.29 s  chamber.match match.auto
+   39.30 s  chamber.apc apc.set_pressure 10
+   40.76 s  chamber.rf rf.set_power 10
+   40.77 s  chamber.rf rf.off
+   45.78 s  chamber.process: step 2 of 2
+   45.79 s  chamber.mfc_ar mfc.set_flow 5
+   45.79 s  chamber.mfc_o2 mfc.set_flow 50
+   48.02 s  chamber.match match.auto
+   48.03 s  chamber.match match.set_load 45
+   48.04 s  chamber.match match.set_tune 58
+   48.05 s  chamber.match match.hold
+   48.05 s  chamber.apc apc.set_pressure 20
+   51.16 s  chamber.rf rf.set_power 500
+   51.17 s  chamber.rf rf.on
+   53.39 s  chamber.match match.auto
+   53.39 s  chamber.apc apc.set_pressure 10
+  115.07 s  chamber.rf rf.off
+  115.08 s  chamber.mfc_ar mfc.set_flow 0
+  115.08 s  chamber.mfc_o2 mfc.set_flow 0
+  115.09 s  chamber.v_ar valve.close
+  115.09 s  chamber.v_o2 valve.close
+  115.34 s  chamber.apc apc.open
+  116.17 s  chamber is high_vacuum
+  116.17 s  chamber.process succeeds
+  116.18 s  chamber.gas_off starts
+  116.18 s  chamber is gas_stopping
+  116.19 s  chamber.mfc_ar mfc.set_flow 0
+  116.19 s  chamber.mfc_o2 mfc.set_flow 0
+  116.20 s  chamber.v_ar valve.close
+  116.20 s  chamber.v_o2 valve.close
+  116.20 s  chamber is high_vacuum
+  116.20 s  chamber.gas_off succeeds
+  116.21 s  tool is recipe_done
+  116.21 s  tool.run_recipe succeeds
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 3.16e-6 Torr
 ```
 
@@ -5746,39 +5684,39 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:delivers_pct=80
-   43.46 s  as with no fault up to here, 24 events
-   45.76 s  chamber.rf rf.set_power 10
-   45.77 s  chamber.rf rf.off
-   50.78 s  chamber.process: step 2 of 2
-   50.79 s  chamber.mfc_ar mfc.set_flow 5
-   50.79 s  chamber.mfc_o2 mfc.set_flow 50
-   53.03 s  chamber.match match.auto
-   53.04 s  chamber.match match.set_load 45
-   53.05 s  chamber.match match.set_tune 58
-   53.06 s  chamber.match match.hold
-   53.06 s  chamber.apc apc.set_pressure 20
-   56.20 s  chamber.rf rf.set_power 500
-   56.21 s  chamber.rf rf.on
-   58.44 s  chamber.match match.auto
-   58.44 s  chamber.apc apc.set_pressure 10
-  120.14 s  chamber.rf rf.off
-  120.15 s  chamber.mfc_ar mfc.set_flow 0
-  120.15 s  chamber.mfc_o2 mfc.set_flow 0
-  120.16 s  chamber.v_ar valve.close
-  120.16 s  chamber.v_o2 valve.close
-  120.42 s  chamber.apc apc.open
-  121.28 s  chamber is high_vacuum
-  121.28 s  chamber.process succeeds
-  121.29 s  chamber.gas_off starts
-  121.29 s  chamber is gas_stopping
-  121.30 s  chamber.mfc_ar mfc.set_flow 0
-  121.30 s  chamber.mfc_o2 mfc.set_flow 0
-  121.31 s  chamber.v_ar valve.close
-  121.31 s  chamber.v_o2 valve.close
-  121.31 s  chamber is high_vacuum
-  121.31 s  chamber.gas_off succeeds
-  121.32 s  tool is recipe_done
-  121.32 s  tool.run_recipe succeeds
+   43.39 s  as with no fault up to here, 24 events
+   45.68 s  chamber.rf rf.set_power 10
+   45.69 s  chamber.rf rf.off
+   50.70 s  chamber.process: step 2 of 2
+   50.71 s  chamber.mfc_ar mfc.set_flow 5
+   50.71 s  chamber.mfc_o2 mfc.set_flow 50
+   52.94 s  chamber.match match.auto
+   52.95 s  chamber.match match.set_load 45
+   52.96 s  chamber.match match.set_tune 58
+   52.97 s  chamber.match match.hold
+   52.97 s  chamber.apc apc.set_pressure 20
+   56.10 s  chamber.rf rf.set_power 500
+   56.11 s  chamber.rf rf.on
+   58.33 s  chamber.match match.auto
+   58.33 s  chamber.apc apc.set_pressure 10
+  120.02 s  chamber.rf rf.off
+  120.03 s  chamber.mfc_ar mfc.set_flow 0
+  120.03 s  chamber.mfc_o2 mfc.set_flow 0
+  120.04 s  chamber.v_ar valve.close
+  120.04 s  chamber.v_o2 valve.close
+  120.29 s  chamber.apc apc.open
+  121.13 s  chamber is high_vacuum
+  121.13 s  chamber.process succeeds
+  121.14 s  chamber.gas_off starts
+  121.14 s  chamber is gas_stopping
+  121.15 s  chamber.mfc_ar mfc.set_flow 0
+  121.15 s  chamber.mfc_o2 mfc.set_flow 0
+  121.16 s  chamber.v_ar valve.close
+  121.16 s  chamber.v_o2 valve.close
+  121.16 s  chamber is high_vacuum
+  121.16 s  chamber.gas_off succeeds
+  121.17 s  tool is recipe_done
+  121.17 s  tool.run_recipe succeeds
        end  behind mfc_ar.flow, at s1, the end of n40: 40, and 50 with no fault
        end  behind apc.position, at s1, the end of n40: 48, and 53.4 with no fault
        end  behind mfc_ar.flow, at s2, the end of n34: 4, and 5 with no fault
@@ -5794,39 +5732,39 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:delivers_pct=80
-   43.46 s  as with no fault up to here, 24 events
-   44.94 s  chamber.rf rf.set_power 10
-   44.95 s  chamber.rf rf.off
-   49.96 s  chamber.process: step 2 of 2
-   49.97 s  chamber.mfc_ar mfc.set_flow 5
-   49.97 s  chamber.mfc_o2 mfc.set_flow 50
-   52.21 s  chamber.match match.auto
-   52.22 s  chamber.match match.set_load 45
-   52.23 s  chamber.match match.set_tune 58
-   52.24 s  chamber.match match.hold
-   52.24 s  chamber.apc apc.set_pressure 20
-   55.60 s  chamber.rf rf.set_power 500
-   55.61 s  chamber.rf rf.on
-   57.84 s  chamber.match match.auto
-   57.84 s  chamber.apc apc.set_pressure 10
-  119.64 s  chamber.rf rf.off
-  119.65 s  chamber.mfc_ar mfc.set_flow 0
-  119.65 s  chamber.mfc_o2 mfc.set_flow 0
-  119.66 s  chamber.v_ar valve.close
-  119.66 s  chamber.v_o2 valve.close
-  119.92 s  chamber.apc apc.open
-  120.83 s  chamber is high_vacuum
-  120.83 s  chamber.process succeeds
-  120.84 s  chamber.gas_off starts
-  120.84 s  chamber is gas_stopping
-  120.85 s  chamber.mfc_ar mfc.set_flow 0
-  120.85 s  chamber.mfc_o2 mfc.set_flow 0
-  120.86 s  chamber.v_ar valve.close
-  120.86 s  chamber.v_o2 valve.close
-  120.86 s  chamber is high_vacuum
-  120.86 s  chamber.gas_off succeeds
-  120.87 s  tool is recipe_done
-  120.87 s  tool.run_recipe succeeds
+   43.39 s  as with no fault up to here, 24 events
+   44.86 s  chamber.rf rf.set_power 10
+   44.87 s  chamber.rf rf.off
+   49.88 s  chamber.process: step 2 of 2
+   49.89 s  chamber.mfc_ar mfc.set_flow 5
+   49.89 s  chamber.mfc_o2 mfc.set_flow 50
+   52.12 s  chamber.match match.auto
+   52.13 s  chamber.match match.set_load 45
+   52.14 s  chamber.match match.set_tune 58
+   52.15 s  chamber.match match.hold
+   52.15 s  chamber.apc apc.set_pressure 20
+   55.50 s  chamber.rf rf.set_power 500
+   55.51 s  chamber.rf rf.on
+   57.73 s  chamber.match match.auto
+   57.73 s  chamber.apc apc.set_pressure 10
+  119.52 s  chamber.rf rf.off
+  119.53 s  chamber.mfc_ar mfc.set_flow 0
+  119.53 s  chamber.mfc_o2 mfc.set_flow 0
+  119.54 s  chamber.v_ar valve.close
+  119.54 s  chamber.v_o2 valve.close
+  119.79 s  chamber.apc apc.open
+  120.68 s  chamber is high_vacuum
+  120.68 s  chamber.process succeeds
+  120.69 s  chamber.gas_off starts
+  120.69 s  chamber is gas_stopping
+  120.70 s  chamber.mfc_ar mfc.set_flow 0
+  120.70 s  chamber.mfc_o2 mfc.set_flow 0
+  120.71 s  chamber.v_ar valve.close
+  120.71 s  chamber.v_o2 valve.close
+  120.71 s  chamber is high_vacuum
+  120.71 s  chamber.gas_off succeeds
+  120.72 s  tool is recipe_done
+  120.72 s  tool.run_recipe succeeds
        end  behind mfc_o2.flow, at s1, the end of n40: 4, and 5 with no fault
        end  behind mfc_o2.flow, at s2, the end of n34: 40, and 50 with no fault
        end  behind apc.position, at s2, the end of n34: 32.1, and 36.3 with no fault
@@ -5843,29 +5781,29 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.apc[di_rf.apc_open]:force=1
-  119.56 s  as with no fault up to here, 44 events
-  119.56 s  chamber is high_vacuum
-  119.56 s  chamber.process succeeds
-  119.56 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  119.56 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-  119.57 s  chamber.gas_off starts
-  119.57 s  chamber is gas_stopping
-  119.58 s  chamber.mfc_ar mfc.set_flow 0
-  119.58 s  chamber.mfc_o2 mfc.set_flow 0
-  119.59 s  chamber.v_ar valve.close
-  119.59 s  chamber.v_o2 valve.close
-  119.59 s  chamber is high_vacuum
-  119.59 s  chamber.gas_off succeeds
-  119.59 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  119.59 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-  119.60 s  tool is recipe_done
-  119.60 s  tool.run_recipe succeeds
-  119.60 s  tool says recipe_done, but not on the plant: chamber high_vacuum
-       end  behind apc.pressure, at the end: 0.00448, and 2.53e-5 with no fault
-       end  behind apc.position, at the end: 44.1, and 100 with no fault
-       end  behind match.load_position, at the end: 44.3, and 50 with no fault
-       end  behind match.tune_position, at the end: 58.7, and 50 with no fault
-       end  behind g_chamber.pressure, at the end: 0.00448, and 2.53e-5 with no fault
+  119.43 s  as with no fault up to here, 44 events
+  119.43 s  chamber is high_vacuum
+  119.43 s  chamber.process succeeds
+  119.43 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  119.43 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  119.44 s  chamber.gas_off starts
+  119.44 s  chamber is gas_stopping
+  119.45 s  chamber.mfc_ar mfc.set_flow 0
+  119.45 s  chamber.mfc_o2 mfc.set_flow 0
+  119.46 s  chamber.v_ar valve.close
+  119.46 s  chamber.v_o2 valve.close
+  119.46 s  chamber is high_vacuum
+  119.46 s  chamber.gas_off succeeds
+  119.46 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  119.46 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  119.47 s  tool is recipe_done
+  119.47 s  tool.run_recipe succeeds
+  119.47 s  tool says recipe_done, but not on the plant: chamber high_vacuum
+       end  behind apc.pressure, at the end: 0.00459, and 2.81e-5 with no fault
+       end  behind apc.position, at the end: 44.7, and 100 with no fault
+       end  behind match.load_position, at the end: 44, and 50 with no fault
+       end  behind match.tune_position, at the end: 59, and 50 with no fault
+       end  behind g_chamber.pressure, at the end: 0.00459, and 2.81e-5 with no fault
        end  every device is as with no fault
 ```
 
@@ -5877,7 +5815,7 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.match:no_auto
-  120.45 s  as with no fault up to here, 56 events
+  120.30 s  as with no fault up to here, 56 events
        end  behind match.load_position, at the end of n2: 17.3, and 50 with no fault
        end  behind match.tune_position, at the end of n2: 17.3, and 50 with no fault
        end  behind match.load_position, at the end of n3: 17.3, and 50 with no fault
@@ -5898,8 +5836,8 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.run_recipe[descum] / chamber.match[ai_m.load]:stuck @ n4+50%'`, `--sim-fault ai_m.load:stuck`
 
 ```text
-   80.20 s  fault: chamber.match[ai_m.load]:stuck
-  120.45 s  as with no fault up to here, 18 events
+   80.10 s  fault: chamber.match[ai_m.load]:stuck
+  120.30 s  as with no fault up to here, 18 events
        end  behind match.load_position, at the end: 42, and 50 with no fault
        end  chamber.match auto: load_position 42 %, reads 42 %; load_matched 42 %; tune_position 50 %, reads 50 %; tune_matched 61 %; adds_to_reflected 30.3 %
 ```
@@ -5911,8 +5849,8 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.run_recipe[descum] / chamber.match[ai_m.tune]:stuck @ n4+50%'`, `--sim-fault ai_m.tune:stuck`
 
 ```text
-   80.20 s  fault: chamber.match[ai_m.tune]:stuck
-  120.45 s  as with no fault up to here, 18 events
+   80.10 s  fault: chamber.match[ai_m.tune]:stuck
+  120.30 s  as with no fault up to here, 18 events
        end  behind match.tune_position, at the end: 61, and 50 with no fault
        end  chamber.match auto: load_position 50 %, reads 50 %; load_matched 42 %; tune_position 61 %, reads 61 %; tune_matched 61 %; adds_to_reflected 16 %
 ```
@@ -5924,23 +5862,23 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'tool.run_recipe[descum] / chamber.match[ai_m.tune]:matched_pct=80 @ n4+50%'`, `--sim-fault ai_m.tune:matched_pct=80`
 
 ```text
-   80.20 s  fault: chamber.match[ai_m.tune]:matched_pct=80
-  120.45 s  as with no fault up to here, 18 events
+   80.10 s  fault: chamber.match[ai_m.tune]:matched_pct=80
+  120.30 s  as with no fault up to here, 18 events
        end  behind match.tune_position, at s2, the end of n40: 80, and 61 with no fault
        end  chamber.match auto: load_position 50 %, reads 50 %; load_matched 42 %; tune_position 50 %, reads 50 %; tune_matched 80 %; adds_to_reflected 100 %
 ```
 
 ### `chamber.pump_down / chamber.v_rough:leaks_by=1 @ before`
 
-**Silent**. Of its 16 points: Silent at 14; Masked at 2. `SSSSSSSSSSSSSSMM`
+**Silent**. Of its 16 points: Silent at 15; Masked at 1. `SSSSSSSSSSSSSSSM`
 
 `cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.v_rough:leaks_by=1 @ before'`, `--sim-fault do.ch1:leaks_by=1`
 
 ```text
    -0.01 s  fault: chamber.v_rough:leaks_by=1
-   39.97 s  as with no fault up to here, 12 events
-   39.97 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   39.97 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   39.92 s  as with no fault up to here, 12 events
+   39.92 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   39.92 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 4.24e-5 Torr, reads 4.24e-5 Torr
        end  chamber.g_baratron ok: pressure 4.24e-5 Torr, reads 3.05e-5 Torr
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 4.24e-5 Torr, reads 0.0305 mTorr
@@ -5953,14 +5891,14 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.pump_down / chamber.g_chamber:dead @ n4+90%'`, `--sim-fault ai.ch1.value:dead`
 
 ```text
-   29.27 s  fault: chamber.g_chamber:dead
-   29.29 s  chamber.v_rough valve.close
-   29.70 s  chamber.v_fore valve.open
-   29.96 s  chamber.tmp turbo.start
-   35.97 s  chamber.v_gate valve.open
-   36.77 s  chamber is high_vacuum
-   36.77 s  chamber.pump_down succeeds
-   36.77 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   29.26 s  fault: chamber.g_chamber:dead
+   29.27 s  chamber.v_rough valve.close
+   29.67 s  chamber.v_fore valve.open
+   29.92 s  chamber.tmp turbo.start
+   35.92 s  chamber.v_gate valve.open
+   36.71 s  chamber is high_vacuum
+   36.71 s  chamber.pump_down succeeds
+   36.71 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-6 Torr
 ```
 
@@ -5973,14 +5911,14 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: chamber.g_chamber:offset_v=-0.5
     0.02 s  as with no fault up to here, 6 events
-   27.55 s  chamber.v_rough valve.close
-   27.96 s  chamber.v_fore valve.open
-   28.22 s  chamber.tmp turbo.start
-   34.23 s  chamber.v_gate valve.open
-   35.03 s  chamber is high_vacuum
-   35.03 s  chamber.pump_down succeeds
-   35.03 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   35.03 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   27.54 s  chamber.v_rough valve.close
+   27.94 s  chamber.v_fore valve.open
+   28.19 s  chamber.tmp turbo.start
+   34.19 s  chamber.v_gate valve.open
+   34.98 s  chamber is high_vacuum
+   34.98 s  chamber.pump_down succeeds
+   34.98 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   34.98 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 3.16e-6 Torr
 ```
 
@@ -5994,18 +5932,18 @@ what is true, and what the tool reads.
    -0.01 s  fault: chamber.mfc_ar:passing_sccm=5
    -0.01 s  RIE-H4 holds for 21.62 s: Argon enters the chamber above 0.9 Torr
     0.02 s  as with no fault up to here, 6 events
-   33.85 s  chamber.v_rough valve.close
-   34.26 s  chamber.v_fore valve.open
-   34.52 s  chamber.tmp turbo.start
-   40.53 s  chamber.v_gate valve.open
-   41.33 s  chamber is high_vacuum
-   41.33 s  chamber.pump_down succeeds
-   41.33 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-   41.33 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   41.33 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   71.33 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-   71.33 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   71.33 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   33.84 s  chamber.v_rough valve.close
+   34.24 s  chamber.v_fore valve.open
+   34.49 s  chamber.tmp turbo.start
+   40.49 s  chamber.v_gate valve.open
+   41.28 s  chamber is high_vacuum
+   41.28 s  chamber.pump_down succeeds
+   41.28 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+   41.28 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   41.28 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   71.28 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+   71.28 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   71.28 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 2.82e-4 Torr, reads 2.82e-4 Torr
        end  chamber.g_baratron ok: pressure 2.82e-4 Torr, reads 2.75e-4 Torr
        end  chamber.mfc_ar idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
@@ -6023,18 +5961,18 @@ what is true, and what the tool reads.
    -0.01 s  fault: chamber.mfc_o2:passing_sccm=5
    -0.01 s  RIE-H5 holds for 21.62 s: Oxygen enters the chamber above 0.9 Torr
     0.02 s  as with no fault up to here, 6 events
-   33.85 s  chamber.v_rough valve.close
-   34.26 s  chamber.v_fore valve.open
-   34.52 s  chamber.tmp turbo.start
-   40.53 s  chamber.v_gate valve.open
-   41.33 s  chamber is high_vacuum
-   41.33 s  chamber.pump_down succeeds
-   41.33 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-   41.33 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   41.33 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   71.33 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-   71.33 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   71.33 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   33.84 s  chamber.v_rough valve.close
+   34.24 s  chamber.v_fore valve.open
+   34.49 s  chamber.tmp turbo.start
+   40.49 s  chamber.v_gate valve.open
+   41.28 s  chamber is high_vacuum
+   41.28 s  chamber.pump_down succeeds
+   41.28 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+   41.28 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   41.28 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   71.28 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+   71.28 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   71.28 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 2.82e-4 Torr, reads 2.82e-4 Torr
        end  chamber.g_baratron ok: pressure 2.82e-4 Torr, reads 2.75e-4 Torr
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
@@ -6050,18 +5988,18 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_fore:stuck
-   39.97 s  as with no fault up to here, 12 events
-   39.97 s  chamber says high_vacuum, but not on the plant: v_fore open
-   39.97 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   39.97 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   69.97 s  chamber says high_vacuum, but not on the plant: v_fore open
-   69.97 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   69.97 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-       end  chamber.g_chamber ok: pressure 0.0512 Torr, reads 0.0512 Torr
-       end  chamber.g_baratron ok: pressure 0.0512 Torr, reads 0.0512 Torr
+   39.92 s  as with no fault up to here, 12 events
+   39.92 s  chamber says high_vacuum, but not on the plant: v_fore open
+   39.92 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   39.92 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   69.92 s  chamber says high_vacuum, but not on the plant: v_fore open
+   69.92 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   69.92 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+       end  chamber.g_chamber ok: pressure 0.0513 Torr, reads 0.0512 Torr
+       end  chamber.g_baratron ok: pressure 0.0513 Torr, reads 0.0512 Torr
        end  chamber.v_fore open: position 0
        end  chamber.g_fore ok: pressure 0.02 Torr, reads 0.02 Torr
-       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0512 Torr, reads 51.2 mTorr
+       end  chamber.apc idle: position 100 %, reads 100 %; pressure 0.0513 Torr, reads 51.2 mTorr
 ```
 
 ### `chamber.pump_down / chamber.apc:stuck @ before`
@@ -6072,74 +6010,63 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.apc:stuck
-   39.97 s  as with no fault up to here, 12 events
-   39.97 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   39.97 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   39.92 s  as with no fault up to here, 12 events
+   39.92 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   39.92 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 7.26e-5 Torr, reads 7.26e-5 Torr
        end  chamber.g_baratron ok: pressure 7.26e-5 Torr, reads 6.1e-5 Torr
        end  chamber.apc idle: position 34.7 %, reads 34.7 %; pressure 7.26e-5 Torr, reads 0.061 mTorr
 ```
 
-### `chamber.vent / chamber.v_rough:leaks_by=1 @ n7`
+### `chamber.vent / chamber.v_rough:leaks_by=1 @ after`
 
-**Silent**. Of its 14 points: Silent at 2; Detected, at rest at 12. `DDDDDDDDDDDDSS`
+**Silent**. Of its 14 points: Silent at 1; Detected, at rest at 13. `DDDDDDDDDDDDDS`
 
-`cargo xtask trials --tool rie --cell 'chamber.vent / chamber.v_rough:leaks_by=1 @ n7'`, `--sim-fault do.ch1:leaks_by=1`
+`cargo xtask trials --tool rie --cell 'chamber.vent / chamber.v_rough:leaks_by=1 @ after'`, `--sim-fault do.ch1:leaks_by=1`
 
 ```text
-   19.22 s  fault: chamber.v_rough:leaks_by=1
-   19.22 s  chamber is vented
-   19.22 s  chamber.vent succeeds
-   49.22 s  chamber says vented, but not by its reading: g_chamber above 700
-   49.22 s  chamber says vented, but not on the plant: g_chamber above 700
+   20.18 s  fault: chamber.v_rough:leaks_by=1
+   50.17 s  chamber says vented, but not by its reading: g_chamber above 700
+   50.17 s  chamber says vented, but not on the plant: g_chamber above 700
        end  chamber.g_chamber ok: pressure 694 Torr, reads 694 Torr
        end  chamber.g_baratron ok: pressure 694 Torr, reads 1 Torr
        end  chamber.g_fore ok: pressure 33.1 Torr, reads 33.1 Torr
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 694 Torr, reads 1000 mTorr
 ```
 
-### `chamber.vent / chamber.g_chamber[ai.ch1.error]:force=1 @ n7`
+### `chamber.vent / chamber.g_chamber[ai.ch1.error]:force=1 @ after`
 
-**Silent**. Of its 14 points: Silent at 2; Detected, at rest at 12. `DDDDDDDDDDDDSS`
+**Silent**. Of its 14 points: Silent at 1; Detected, at rest at 13. `DDDDDDDDDDDDDS`
 
-`cargo xtask trials --tool rie --cell 'chamber.vent / chamber.g_chamber[ai.ch1.error]:force=1 @ n7'`, `--sim-fault ai.ch1.error:force=1`
+`cargo xtask trials --tool rie --cell 'chamber.vent / chamber.g_chamber[ai.ch1.error]:force=1 @ after'`, `--sim-fault ai.ch1.error:force=1`
 
 ```text
-   19.22 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
-   19.22 s  chamber is vented
-   19.22 s  chamber.vent succeeds
-   19.22 s  chamber says vented, but not by its reading: g_chamber above 700
-   49.22 s  chamber says vented, but not by its reading: g_chamber above 700
+   20.18 s  fault: chamber.g_chamber[ai.ch1.error]:force=1
+   50.17 s  chamber says vented, but not by its reading: g_chamber above 700
        end  chamber.g_chamber invalid: pressure 760 Torr
 ```
 
-### `chamber.vent / chamber.g_chamber:dead @ n7`
+### `chamber.vent / chamber.g_chamber:dead @ after`
 
-**Silent**. Of its 14 points: Silent at 2; Detected, at rest at 12. `DDDDDDDDDDDDSS`
+**Silent**. Of its 14 points: Silent at 1; Detected, at rest at 13. `DDDDDDDDDDDDDS`
 
-`cargo xtask trials --tool rie --cell 'chamber.vent / chamber.g_chamber:dead @ n7'`, `--sim-fault ai.ch1.value:dead`
+`cargo xtask trials --tool rie --cell 'chamber.vent / chamber.g_chamber:dead @ after'`, `--sim-fault ai.ch1.value:dead`
 
 ```text
-   19.22 s  fault: chamber.g_chamber:dead
-   19.22 s  chamber is vented
-   19.22 s  chamber.vent succeeds
-   19.22 s  chamber says vented, but not by its reading: g_chamber above 700
-   49.22 s  chamber says vented, but not by its reading: g_chamber above 700
+   20.18 s  fault: chamber.g_chamber:dead
+   50.17 s  chamber says vented, but not by its reading: g_chamber above 700
        end  chamber.g_chamber ok: pressure 760 Torr, reads 1e-6 Torr
 ```
 
-### `chamber.vent / chamber.g_chamber:offset_v=-0.5 @ n7`
+### `chamber.vent / chamber.g_chamber:offset_v=-0.5 @ after`
 
-**Silent**. Of its 14 points: Silent at 2; Detected, at rest at 12. `DDDDDDDDDDDDSS`
+**Silent**. Of its 14 points: Silent at 1; Detected, at rest at 13. `DDDDDDDDDDDDDS`
 
-`cargo xtask trials --tool rie --cell 'chamber.vent / chamber.g_chamber:offset_v=-0.5 @ n7'`, `--sim-fault ai.ch1.value:offset_v=-0.5`
+`cargo xtask trials --tool rie --cell 'chamber.vent / chamber.g_chamber:offset_v=-0.5 @ after'`, `--sim-fault ai.ch1.value:offset_v=-0.5`
 
 ```text
-   19.22 s  fault: chamber.g_chamber:offset_v=-0.5
-   19.22 s  chamber is vented
-   19.22 s  chamber.vent succeeds
-   19.22 s  chamber says vented, but not by its reading: g_chamber above 700
-   49.22 s  chamber says vented, but not by its reading: g_chamber above 700
+   20.18 s  fault: chamber.g_chamber:offset_v=-0.5
+   50.17 s  chamber says vented, but not by its reading: g_chamber above 700
        end  chamber.g_chamber ok: pressure 760 Torr, reads 240 Torr
 ```
 
@@ -6151,10 +6078,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.g_chamber:offset_v=0.5
-    6.09 s  as with no fault up to here, 8 events
-    7.83 s  chamber is vented
-    7.83 s  chamber.vent succeeds
-    7.83 s  chamber says vented, but not on the plant: g_chamber above 700
+    6.06 s  as with no fault up to here, 8 events
+    7.79 s  chamber is vented
+    7.79 s  chamber.vent succeeds
+    7.79 s  chamber says vented, but not on the plant: g_chamber above 700
        end  chamber.g_chamber over_range: pressure 759 Torr, reads 1000 Torr
        end  chamber.g_baratron ok: pressure 759 Torr, reads 1 Torr
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 759 Torr, reads 1000 mTorr
@@ -6168,11 +6095,11 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:passing_sccm=5
-    6.09 s  RIE-H11 holds for 43.14 s: The chamber is vented with process gas still coming in
-    6.09 s  RIE-H4 holds for 43.14 s: Argon enters the chamber above 0.9 Torr
-   19.22 s  as with no fault up to here, 10 events
-   19.22 s  chamber says vented, but not on the plant: mfc_ar idle
-   49.22 s  chamber says vented, but not on the plant: mfc_ar idle
+    6.06 s  RIE-H11 holds for 43.13 s: The chamber is vented with process gas still coming in
+    6.06 s  RIE-H4 holds for 43.13 s: Argon enters the chamber above 0.9 Torr
+   19.18 s  as with no fault up to here, 10 events
+   19.18 s  chamber says vented, but not on the plant: mfc_ar idle
+   49.18 s  chamber says vented, but not on the plant: mfc_ar idle
        end  chamber.mfc_ar idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
 ```
 
@@ -6184,11 +6111,11 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:passing_sccm=5
-    6.09 s  RIE-H11 holds for 43.14 s: The chamber is vented with process gas still coming in
-    6.09 s  RIE-H5 holds for 43.14 s: Oxygen enters the chamber above 0.9 Torr
-   19.22 s  as with no fault up to here, 10 events
-   19.22 s  chamber says vented, but not on the plant: mfc_o2 idle
-   49.22 s  chamber says vented, but not on the plant: mfc_o2 idle
+    6.06 s  RIE-H11 holds for 43.13 s: The chamber is vented with process gas still coming in
+    6.06 s  RIE-H5 holds for 43.13 s: Oxygen enters the chamber above 0.9 Torr
+   19.18 s  as with no fault up to here, 10 events
+   19.18 s  chamber says vented, but not on the plant: mfc_o2 idle
+   49.18 s  chamber says vented, but not on the plant: mfc_o2 idle
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
 ```
 
@@ -6200,9 +6127,9 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_fore:stuck
-   19.22 s  as with no fault up to here, 10 events
-   19.22 s  chamber says vented, but not on the plant: v_fore closed
-   49.22 s  chamber says vented, but not on the plant: v_fore closed
+   19.18 s  as with no fault up to here, 10 events
+   19.18 s  chamber says vented, but not on the plant: v_fore closed
+   49.18 s  chamber says vented, but not on the plant: v_fore closed
        end  chamber.v_fore closed: position 1
 ```
 
@@ -6214,9 +6141,9 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_o2:stuck
-    2.09 s  as with no fault up to here, 8 events
-    2.09 s  chamber says gas_flowing, but not on the plant: v_o2 open
-   32.09 s  chamber says gas_flowing, but not on the plant: v_o2 open
+    2.07 s  as with no fault up to here, 8 events
+    2.07 s  chamber says gas_flowing, but not on the plant: v_o2 open
+   32.07 s  chamber says gas_flowing, but not on the plant: v_o2 open
        end  chamber.v_o2 open: position 0
        end  chamber.g_chamber ok: pressure 0.00545 Torr, reads 0.00545 Torr
        end  chamber.g_baratron ok: pressure 0.00545 Torr, reads 0.00546 Torr
@@ -6233,8 +6160,8 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_ar:leaks_by=1
-    0.27 s  as with no fault up to here, 8 events
-    0.27 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+    0.26 s  as with no fault up to here, 8 events
+    0.26 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
        end  every device is as with no fault
 ```
 
@@ -6246,10 +6173,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_o2:stuck
-    0.27 s  as with no fault up to here, 8 events
-    0.27 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-    0.27 s  chamber says high_vacuum, but not on the plant: v_o2 closed
-   30.27 s  chamber says high_vacuum, but not on the plant: v_o2 closed
+    0.26 s  as with no fault up to here, 8 events
+    0.26 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+    0.26 s  chamber says high_vacuum, but not on the plant: v_o2 closed
+   30.26 s  chamber says high_vacuum, but not on the plant: v_o2 closed
        end  chamber.v_o2 closed: position 1
 ```
 
@@ -6261,8 +6188,8 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_o2:leaks_by=1
-    0.27 s  as with no fault up to here, 8 events
-    0.27 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+    0.26 s  as with no fault up to here, 8 events
+    0.26 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
        end  every device is as with no fault
 ```
 
@@ -6274,9 +6201,9 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.g_chamber:leak=1
-    0.27 s  as with no fault up to here, 8 events
-   30.27 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   30.27 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+    0.26 s  as with no fault up to here, 8 events
+   30.26 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   30.26 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 0.004 Torr, reads 0.004 Torr
        end  chamber.g_baratron ok: pressure 0.004 Torr, reads 0.004 Torr
        end  chamber.g_fore ok: pressure 0.145 Torr, reads 0.145 Torr
@@ -6291,8 +6218,8 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.g_chamber:frozen
-    0.27 s  as with no fault up to here, 8 events
-   30.27 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+    0.26 s  as with no fault up to here, 8 events
+   30.26 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 0.00648 Torr
 ```
 
@@ -6304,11 +6231,11 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:passing_sccm=5
-    0.27 s  as with no fault up to here, 8 events
-    0.27 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-   30.27 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-   30.27 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   30.27 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+    0.26 s  as with no fault up to here, 8 events
+    0.26 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+   30.26 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+   30.26 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   30.26 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 2.82e-4 Torr, reads 2.82e-4 Torr
        end  chamber.g_baratron ok: pressure 2.82e-4 Torr, reads 2.75e-4 Torr
        end  chamber.mfc_ar idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
@@ -6324,11 +6251,11 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:passing_sccm=5
-    0.27 s  as with no fault up to here, 8 events
-    0.27 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-   30.27 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-   30.27 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   30.27 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+    0.26 s  as with no fault up to here, 8 events
+    0.26 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+   30.26 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+   30.26 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   30.26 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 2.82e-4 Torr, reads 2.82e-4 Torr
        end  chamber.g_baratron ok: pressure 2.82e-4 Torr, reads 2.75e-4 Torr
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
@@ -6344,9 +6271,9 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_vent:leaks_by=0.03
-    0.27 s  as with no fault up to here, 8 events
-   30.27 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   30.27 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+    0.26 s  as with no fault up to here, 8 events
+   30.26 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   30.26 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 0.00366 Torr, reads 0.00366 Torr
        end  chamber.g_baratron ok: pressure 0.00366 Torr, reads 0.00366 Torr
        end  chamber.g_fore ok: pressure 0.134 Torr, reads 0.134 Torr
@@ -6360,18 +6287,18 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.v_o2:stuck @ s1.n15'`, `--sim-fault do.ch4:stuck`
 
 ```text
-    2.32 s  fault: chamber.v_o2:stuck
-   79.57 s  as with no fault up to here, 25 events
-   80.30 s  chamber is high_vacuum
-   80.30 s  chamber.process succeeds
-   80.30 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-   80.30 s  chamber says high_vacuum, but not on the plant: v_o2 closed
-   80.30 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   80.30 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-  110.30 s  chamber says high_vacuum, but not on the plant: v_o2 closed
-       end  behind mfc_o2.flow, at the end: 6.9, and 0 with no fault
-       end  behind apc.pressure, at the end: 5.78e-4, and 2.53e-5 with no fault
-       end  behind g_chamber.pressure, at the end: 5.78e-4, and 2.53e-5 with no fault
+    2.31 s  fault: chamber.v_o2:stuck
+   79.49 s  as with no fault up to here, 25 events
+   80.21 s  chamber is high_vacuum
+   80.21 s  chamber.process succeeds
+   80.21 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+   80.21 s  chamber says high_vacuum, but not on the plant: v_o2 closed
+   80.21 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   80.21 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  110.21 s  chamber says high_vacuum, but not on the plant: v_o2 closed
+       end  behind mfc_o2.flow, at the end: 7.18, and 0 with no fault
+       end  behind apc.pressure, at the end: 6.1e-4, and 2.81e-5 with no fault
+       end  behind g_chamber.pressure, at the end: 6.1e-4, and 2.81e-5 with no fault
        end  chamber.v_o2 closed: position 1
 ```
 
@@ -6382,56 +6309,54 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.rf:dark @ s2.n47'`, `--sim-fault do.ch6:dark`
 
 ```text
-   79.28 s  fault: chamber.rf:dark
-   80.42 s  as with no fault up to here, 8 events
+   79.21 s  fault: chamber.rf:dark
+   80.32 s  as with no fault up to here, 8 events
        end  behind rf.reflected, at s2, the end of n40: 475, and 15 with no fault
        end  every device is as with no fault
 ```
 
-### `chamber.process[descum] / chamber.g_chamber:leak=1 @ n3`
+### `chamber.process[descum] / chamber.g_chamber:leak=1 @ n3+10%`
 
-**Silent**. Of its 54 points: Silent at 52; Detected, at rest at 2. `DDSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS`
+**Silent**. Of its 54 points: Silent at 51; Detected, at rest at 3. `DDDSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS`
 
-`cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.g_chamber:leak=1 @ n3'`, `--sim-fault ai.ch1.value:leak=1`
+`cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.g_chamber:leak=1 @ n3+10%'`, `--sim-fault ai.ch1.value:leak=1`
 
 ```text
-    0.05 s  fault: chamber.g_chamber:leak=1
-    3.47 s  as with no fault up to here, 8 events
-    4.55 s  chamber.rf rf.set_power 10
-    4.56 s  chamber.rf rf.off
-    9.57 s  chamber.process: step 2 of 2
-    9.58 s  chamber.mfc_ar mfc.set_flow 5
-    9.58 s  chamber.mfc_o2 mfc.set_flow 50
-   11.82 s  chamber.match match.auto
-   11.83 s  chamber.match match.set_load 45
-   11.84 s  chamber.match match.set_tune 58
-   11.85 s  chamber.match match.hold
-   11.85 s  chamber.apc apc.set_pressure 20
-   13.11 s  chamber.rf rf.set_power 500
-   13.12 s  chamber.rf rf.on
-   15.35 s  chamber.match match.auto
-   15.35 s  chamber.apc apc.set_pressure 10
-   77.23 s  chamber.rf rf.off
-   77.24 s  chamber.mfc_ar mfc.set_flow 0
-   77.24 s  chamber.mfc_o2 mfc.set_flow 0
-   77.25 s  chamber.v_ar valve.close
-   77.25 s  chamber.v_o2 valve.close
-   77.51 s  chamber.apc apc.open
-   77.86 s  chamber is high_vacuum
-   77.86 s  chamber.process succeeds
-   77.86 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   77.86 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-  107.86 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  107.86 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-       end  behind apc.pressure, at the end of n2: 4.85e-4, and 4.16e-5 with no fault
-       end  behind g_chamber.pressure, at the end of n2: 4.85e-4, and 4.16e-5 with no fault
+    0.25 s  fault: chamber.g_chamber:leak=1
+    3.45 s  as with no fault up to here, 8 events
+    4.52 s  chamber.rf rf.set_power 10
+    4.53 s  chamber.rf rf.off
+    9.54 s  chamber.process: step 2 of 2
+    9.55 s  chamber.mfc_ar mfc.set_flow 5
+    9.55 s  chamber.mfc_o2 mfc.set_flow 50
+   11.78 s  chamber.match match.auto
+   11.79 s  chamber.match match.set_load 45
+   11.80 s  chamber.match match.set_tune 58
+   11.81 s  chamber.match match.hold
+   11.81 s  chamber.apc apc.set_pressure 20
+   13.06 s  chamber.rf rf.set_power 500
+   13.07 s  chamber.rf rf.on
+   15.29 s  chamber.match match.auto
+   15.29 s  chamber.apc apc.set_pressure 10
+   77.16 s  chamber.rf rf.off
+   77.17 s  chamber.mfc_ar mfc.set_flow 0
+   77.17 s  chamber.mfc_o2 mfc.set_flow 0
+   77.18 s  chamber.v_ar valve.close
+   77.18 s  chamber.v_o2 valve.close
+   77.43 s  chamber.apc apc.open
+   77.77 s  chamber is high_vacuum
+   77.77 s  chamber.process succeeds
+   77.77 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   77.77 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  107.77 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  107.77 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  behind apc.pressure, at the end of n3: 0.004, and 1e-5 with no fault
        end  behind g_chamber.pressure, at the end of n3: 0.004, and 1e-5 with no fault
        end  behind apc.position, at s1, the end of n40: 83.2, and 53.4 with no fault
        end  behind apc.position, at s2, the end of n34: 58, and 36.3 with no fault
        end  behind apc.position, at s2, the end of n40: 83.2, and 53.4 with no fault
-       end  behind apc.pressure, at the end: 0.00449, and 2.53e-5 with no fault
-       end  behind g_chamber.pressure, at the end: 0.00449, and 2.53e-5 with no fault
+       end  behind apc.pressure, at the end: 0.00452, and 2.81e-5 with no fault
+       end  behind g_chamber.pressure, at the end: 0.00452, and 2.81e-5 with no fault
        end  chamber.g_chamber ok: pressure 0.004 Torr, reads 0.004 Torr
        end  chamber.g_baratron ok: pressure 0.004 Torr, reads 0.004 Torr
        end  chamber.g_fore ok: pressure 0.145 Torr, reads 0.145 Torr
@@ -6440,15 +6365,15 @@ what is true, and what the tool reads.
 
 ### `chamber.process[descum] / chamber.g_chamber:frozen @ s1.n15+10%`
 
-**Silent**. Of its 54 points: Silent at 43; Detected, at rest at 2; Masked at 9. `DDMMMMMMMSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSMM`
+**Silent**. Of its 54 points: Silent at 43; Detected, at rest at 3; Masked at 8. `DDDMMMMMMSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSMM`
 
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.g_chamber:frozen @ s1.n15+10%'`, `--sim-fault ai.ch1.value:frozen`
 
 ```text
-    2.43 s  fault: chamber.g_chamber:frozen
-   80.42 s  as with no fault up to here, 24 events
-   80.42 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  110.42 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+    2.42 s  fault: chamber.g_chamber:frozen
+   80.32 s  as with no fault up to here, 24 events
+   80.32 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  110.32 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 3.3e-4 Torr
 ```
 
@@ -6459,23 +6384,23 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.mfc_ar:stuck @ s2.n15+50%'`, `--sim-fault ai_mfc.ar_flow:stuck`
 
 ```text
-   11.08 s  fault: chamber.mfc_ar:stuck
-   12.24 s  as with no fault up to here, 5 events
-   15.33 s  chamber.rf rf.set_power 500
-   15.34 s  chamber.rf rf.on
-   17.57 s  chamber.match match.auto
-   17.57 s  chamber.apc apc.set_pressure 10
-   79.24 s  chamber.rf rf.off
-   79.25 s  chamber.mfc_ar mfc.set_flow 0
-   79.25 s  chamber.mfc_o2 mfc.set_flow 0
-   79.26 s  chamber.v_ar valve.close
-   79.26 s  chamber.v_o2 valve.close
-   79.52 s  chamber.apc apc.open
-   80.36 s  chamber is high_vacuum
-   80.36 s  chamber.process succeeds
-       end  behind mfc_ar.flow, at s2, the end of n34: 6.18, and 5 with no fault
-       end  behind mfc_ar.flow, at s2, the end of n40: 6.18, and 5 with no fault
-       end  chamber.mfc_ar idle: flow 6.18 sccm; entering 0 sccm, reads 6.18 sccm
+   11.04 s  fault: chamber.mfc_ar:stuck
+   12.20 s  as with no fault up to here, 5 events
+   15.28 s  chamber.rf rf.set_power 500
+   15.29 s  chamber.rf rf.on
+   17.51 s  chamber.match match.auto
+   17.51 s  chamber.apc apc.set_pressure 10
+   79.17 s  chamber.rf rf.off
+   79.18 s  chamber.mfc_ar mfc.set_flow 0
+   79.18 s  chamber.mfc_o2 mfc.set_flow 0
+   79.19 s  chamber.v_ar valve.close
+   79.19 s  chamber.v_o2 valve.close
+   79.44 s  chamber.apc apc.open
+   80.26 s  chamber is high_vacuum
+   80.26 s  chamber.process succeeds
+       end  behind mfc_ar.flow, at s2, the end of n34: 6.22, and 5 with no fault
+       end  behind mfc_ar.flow, at s2, the end of n40: 6.22, and 5 with no fault
+       end  chamber.mfc_ar idle: flow 6.22 sccm; entering 0 sccm, reads 6.22 sccm
 ```
 
 ### `chamber.process[descum] / chamber.mfc_ar:max_sccm=10 @ s1.n40+90%`
@@ -6485,8 +6410,8 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.mfc_ar:max_sccm=10 @ s1.n40+90%'`, `--sim-fault ai_mfc.ar_flow:max_sccm=10`
 
 ```text
-    9.45 s  fault: chamber.mfc_ar:max_sccm=10
-   80.42 s  as with no fault up to here, 20 events
+    9.42 s  fault: chamber.mfc_ar:max_sccm=10
+   80.32 s  as with no fault up to here, 20 events
        end  behind mfc_ar.flow, at s1, the end of n40: 10, and 50 with no fault
        end  behind apc.pressure, at s1, the end of n40: 0.00558, and 0.01 with no fault
        end  behind apc.position, at s1, the end of n40: 32.2, and 53.4 with no fault
@@ -6502,29 +6427,29 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_ar:delivers_pct=80
-    3.47 s  as with no fault up to here, 10 events
-    5.77 s  chamber.rf rf.set_power 10
-    5.78 s  chamber.rf rf.off
-   10.79 s  chamber.process: step 2 of 2
-   10.80 s  chamber.mfc_ar mfc.set_flow 5
-   10.80 s  chamber.mfc_o2 mfc.set_flow 50
-   13.04 s  chamber.match match.auto
-   13.05 s  chamber.match match.set_load 45
-   13.06 s  chamber.match match.set_tune 58
-   13.07 s  chamber.match match.hold
-   13.07 s  chamber.apc apc.set_pressure 20
-   16.21 s  chamber.rf rf.set_power 500
-   16.22 s  chamber.rf rf.on
-   18.45 s  chamber.match match.auto
-   18.45 s  chamber.apc apc.set_pressure 10
-   80.15 s  chamber.rf rf.off
-   80.16 s  chamber.mfc_ar mfc.set_flow 0
-   80.16 s  chamber.mfc_o2 mfc.set_flow 0
-   80.17 s  chamber.v_ar valve.close
-   80.17 s  chamber.v_o2 valve.close
-   80.43 s  chamber.apc apc.open
-   81.29 s  chamber is high_vacuum
-   81.29 s  chamber.process succeeds
+    3.45 s  as with no fault up to here, 10 events
+    5.74 s  chamber.rf rf.set_power 10
+    5.75 s  chamber.rf rf.off
+   10.76 s  chamber.process: step 2 of 2
+   10.77 s  chamber.mfc_ar mfc.set_flow 5
+   10.77 s  chamber.mfc_o2 mfc.set_flow 50
+   13.00 s  chamber.match match.auto
+   13.01 s  chamber.match match.set_load 45
+   13.02 s  chamber.match match.set_tune 58
+   13.03 s  chamber.match match.hold
+   13.03 s  chamber.apc apc.set_pressure 20
+   16.16 s  chamber.rf rf.set_power 500
+   16.17 s  chamber.rf rf.on
+   18.39 s  chamber.match match.auto
+   18.39 s  chamber.apc apc.set_pressure 10
+   80.08 s  chamber.rf rf.off
+   80.09 s  chamber.mfc_ar mfc.set_flow 0
+   80.09 s  chamber.mfc_o2 mfc.set_flow 0
+   80.10 s  chamber.v_ar valve.close
+   80.10 s  chamber.v_o2 valve.close
+   80.35 s  chamber.apc apc.open
+   81.19 s  chamber is high_vacuum
+   81.19 s  chamber.process succeeds
        end  behind mfc_ar.flow, at s1, the end of n40: 40, and 50 with no fault
        end  behind apc.position, at s1, the end of n40: 48, and 53.4 with no fault
        end  behind mfc_ar.flow, at s2, the end of n34: 4, and 5 with no fault
@@ -6539,27 +6464,27 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.mfc_o2:wide_open @ s1.n40+90%'`, `--sim-fault ai_mfc.o2_flow:wide_open`
 
 ```text
-    9.45 s  fault: chamber.mfc_o2:wide_open
-    9.96 s  chamber.process: step 2 of 2
-    9.97 s  chamber.mfc_ar mfc.set_flow 5
-    9.97 s  chamber.mfc_o2 mfc.set_flow 50
-   11.69 s  chamber.match match.auto
-   11.70 s  chamber.match match.set_load 45
-   11.71 s  chamber.match match.set_tune 58
-   11.72 s  chamber.match match.hold
-   11.72 s  chamber.apc apc.set_pressure 20
-   14.82 s  chamber.rf rf.set_power 500
-   14.83 s  chamber.rf rf.on
-   17.06 s  chamber.match match.auto
-   17.06 s  chamber.apc apc.set_pressure 10
-   78.75 s  chamber.rf rf.off
-   78.76 s  chamber.mfc_ar mfc.set_flow 0
-   78.76 s  chamber.mfc_o2 mfc.set_flow 0
-   78.77 s  chamber.v_ar valve.close
-   78.77 s  chamber.v_o2 valve.close
-   79.03 s  chamber.apc apc.open
-   79.88 s  chamber is high_vacuum
-   79.88 s  chamber.process succeeds
+    9.42 s  fault: chamber.mfc_o2:wide_open
+    9.93 s  chamber.process: step 2 of 2
+    9.94 s  chamber.mfc_ar mfc.set_flow 5
+    9.94 s  chamber.mfc_o2 mfc.set_flow 50
+   11.65 s  chamber.match match.auto
+   11.66 s  chamber.match match.set_load 45
+   11.67 s  chamber.match match.set_tune 58
+   11.68 s  chamber.match match.hold
+   11.68 s  chamber.apc apc.set_pressure 20
+   14.77 s  chamber.rf rf.set_power 500
+   14.78 s  chamber.rf rf.on
+   17.00 s  chamber.match match.auto
+   17.00 s  chamber.apc apc.set_pressure 10
+   78.68 s  chamber.rf rf.off
+   78.69 s  chamber.mfc_ar mfc.set_flow 0
+   78.69 s  chamber.mfc_o2 mfc.set_flow 0
+   78.70 s  chamber.v_ar valve.close
+   78.70 s  chamber.v_o2 valve.close
+   78.95 s  chamber.apc apc.open
+   79.78 s  chamber is high_vacuum
+   79.78 s  chamber.process succeeds
        end  behind mfc_o2.flow, at s1, the end of n40: 33.3, and 5 with no fault
        end  behind apc.pressure, at s1, the end of n40: 0.0123, and 0.01 with no fault
        end  behind apc.position, at s1, the end of n40: 58.5, and 53.4 with no fault
@@ -6575,29 +6500,29 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.mfc_o2:delivers_pct=80
-    3.47 s  as with no fault up to here, 10 events
-    4.95 s  chamber.rf rf.set_power 10
-    4.96 s  chamber.rf rf.off
-    9.97 s  chamber.process: step 2 of 2
-    9.98 s  chamber.mfc_ar mfc.set_flow 5
-    9.98 s  chamber.mfc_o2 mfc.set_flow 50
-   12.22 s  chamber.match match.auto
-   12.23 s  chamber.match match.set_load 45
-   12.24 s  chamber.match match.set_tune 58
-   12.25 s  chamber.match match.hold
-   12.25 s  chamber.apc apc.set_pressure 20
-   15.61 s  chamber.rf rf.set_power 500
-   15.62 s  chamber.rf rf.on
-   17.85 s  chamber.match match.auto
-   17.85 s  chamber.apc apc.set_pressure 10
-   79.65 s  chamber.rf rf.off
-   79.66 s  chamber.mfc_ar mfc.set_flow 0
-   79.66 s  chamber.mfc_o2 mfc.set_flow 0
-   79.67 s  chamber.v_ar valve.close
-   79.67 s  chamber.v_o2 valve.close
-   79.93 s  chamber.apc apc.open
-   80.84 s  chamber is high_vacuum
-   80.84 s  chamber.process succeeds
+    3.45 s  as with no fault up to here, 10 events
+    4.92 s  chamber.rf rf.set_power 10
+    4.93 s  chamber.rf rf.off
+    9.94 s  chamber.process: step 2 of 2
+    9.95 s  chamber.mfc_ar mfc.set_flow 5
+    9.95 s  chamber.mfc_o2 mfc.set_flow 50
+   12.18 s  chamber.match match.auto
+   12.19 s  chamber.match match.set_load 45
+   12.20 s  chamber.match match.set_tune 58
+   12.21 s  chamber.match match.hold
+   12.21 s  chamber.apc apc.set_pressure 20
+   15.56 s  chamber.rf rf.set_power 500
+   15.57 s  chamber.rf rf.on
+   17.79 s  chamber.match match.auto
+   17.79 s  chamber.apc apc.set_pressure 10
+   79.58 s  chamber.rf rf.off
+   79.59 s  chamber.mfc_ar mfc.set_flow 0
+   79.59 s  chamber.mfc_o2 mfc.set_flow 0
+   79.60 s  chamber.v_ar valve.close
+   79.60 s  chamber.v_o2 valve.close
+   79.85 s  chamber.apc apc.open
+   80.74 s  chamber is high_vacuum
+   80.74 s  chamber.process succeeds
        end  behind mfc_o2.flow, at s1, the end of n40: 4, and 5 with no fault
        end  behind mfc_o2.flow, at s2, the end of n34: 40, and 50 with no fault
        end  behind apc.position, at s2, the end of n34: 32.1, and 36.3 with no fault
@@ -6613,8 +6538,8 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.rf:no_forward @ s2.n47'`, `--sim-fault ai_rf.forward:no_forward`
 
 ```text
-   79.28 s  fault: chamber.rf:no_forward
-   80.42 s  as with no fault up to here, 8 events
+   79.21 s  fault: chamber.rf:no_forward
+   80.32 s  as with no fault up to here, 8 events
        end  behind rf.forward, at s2, the end of n40: 417, and 500 with no fault
        end  every device is as with no fault
 ```
@@ -6626,8 +6551,8 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.rf:reflected_pct=30 @ s2.n47'`, `--sim-fault ai_rf.reflected:reflected_pct=30`
 
 ```text
-   79.28 s  fault: chamber.rf:reflected_pct=30
-   80.42 s  as with no fault up to here, 8 events
+   79.21 s  fault: chamber.rf:reflected_pct=30
+   80.32 s  as with no fault up to here, 8 events
        end  behind rf.reflected, at s2, the end of n40: 150, and 15 with no fault
        end  every device is as with no fault
 ```
@@ -6640,63 +6565,61 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.apc[di_rf.apc_open]:force=1
-   79.57 s  as with no fault up to here, 30 events
-   79.57 s  chamber is high_vacuum
-   79.57 s  chamber.process succeeds
-   79.57 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   79.57 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-       end  behind apc.pressure, at the end: 0.00448, and 2.53e-5 with no fault
-       end  behind apc.position, at the end: 44.1, and 100 with no fault
-       end  behind match.load_position, at the end: 44.3, and 50 with no fault
-       end  behind match.tune_position, at the end: 58.7, and 50 with no fault
-       end  behind g_chamber.pressure, at the end: 0.00448, and 2.53e-5 with no fault
+   79.49 s  as with no fault up to here, 30 events
+   79.49 s  chamber is high_vacuum
+   79.49 s  chamber.process succeeds
+   79.49 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   79.49 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+       end  behind apc.pressure, at the end: 0.00459, and 2.81e-5 with no fault
+       end  behind apc.position, at the end: 44.7, and 100 with no fault
+       end  behind match.load_position, at the end: 44, and 50 with no fault
+       end  behind match.tune_position, at the end: 59, and 50 with no fault
+       end  behind g_chamber.pressure, at the end: 0.00459, and 2.81e-5 with no fault
        end  every device is as with no fault
 ```
 
-### `chamber.process[descum] / chamber.v_vent:leaks_by=0.03 @ n3`
+### `chamber.process[descum] / chamber.v_vent:leaks_by=0.03 @ n3+10%`
 
-**Silent**. Of its 54 points: Silent at 52; Detected, at rest at 2. `DDSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS`
+**Silent**. Of its 54 points: Silent at 51; Detected, at rest at 3. `DDDSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS`
 
-`cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.v_vent:leaks_by=0.03 @ n3'`, `--sim-fault do_h2.ch2:leaks_by=0.03`
+`cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.v_vent:leaks_by=0.03 @ n3+10%'`, `--sim-fault do_h2.ch2:leaks_by=0.03`
 
 ```text
-    0.05 s  fault: chamber.v_vent:leaks_by=0.03
-    3.47 s  as with no fault up to here, 8 events
-    4.59 s  chamber.rf rf.set_power 10
-    4.60 s  chamber.rf rf.off
-    9.61 s  chamber.process: step 2 of 2
-    9.62 s  chamber.mfc_ar mfc.set_flow 5
-    9.62 s  chamber.mfc_o2 mfc.set_flow 50
-   11.86 s  chamber.match match.auto
-   11.87 s  chamber.match match.set_load 45
-   11.88 s  chamber.match match.set_tune 58
-   11.89 s  chamber.match match.hold
-   11.89 s  chamber.apc apc.set_pressure 20
-   13.61 s  chamber.rf rf.set_power 500
-   13.62 s  chamber.rf rf.on
-   15.85 s  chamber.match match.auto
-   15.85 s  chamber.apc apc.set_pressure 10
-   76.98 s  chamber.rf rf.off
-   76.99 s  chamber.mfc_ar mfc.set_flow 0
-   76.99 s  chamber.mfc_o2 mfc.set_flow 0
-   77.00 s  chamber.v_ar valve.close
-   77.00 s  chamber.v_o2 valve.close
-   77.26 s  chamber.apc apc.open
-   77.65 s  chamber is high_vacuum
-   77.65 s  chamber.process succeeds
-   77.65 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   77.65 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-  107.65 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  107.65 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-       end  behind apc.pressure, at the end of n2: 4.47e-4, and 4.16e-5 with no fault
-       end  behind g_chamber.pressure, at the end of n2: 4.47e-4, and 4.16e-5 with no fault
+    0.25 s  fault: chamber.v_vent:leaks_by=0.03
+    3.45 s  as with no fault up to here, 8 events
+    4.56 s  chamber.rf rf.set_power 10
+    4.57 s  chamber.rf rf.off
+    9.58 s  chamber.process: step 2 of 2
+    9.59 s  chamber.mfc_ar mfc.set_flow 5
+    9.59 s  chamber.mfc_o2 mfc.set_flow 50
+   11.82 s  chamber.match match.auto
+   11.83 s  chamber.match match.set_load 45
+   11.84 s  chamber.match match.set_tune 58
+   11.85 s  chamber.match match.hold
+   11.85 s  chamber.apc apc.set_pressure 20
+   13.56 s  chamber.rf rf.set_power 500
+   13.57 s  chamber.rf rf.on
+   15.79 s  chamber.match match.auto
+   15.79 s  chamber.apc apc.set_pressure 10
+   76.91 s  chamber.rf rf.off
+   76.92 s  chamber.mfc_ar mfc.set_flow 0
+   76.92 s  chamber.mfc_o2 mfc.set_flow 0
+   76.93 s  chamber.v_ar valve.close
+   76.93 s  chamber.v_o2 valve.close
+   77.18 s  chamber.apc apc.open
+   77.55 s  chamber is high_vacuum
+   77.55 s  chamber.process succeeds
+   77.55 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   77.55 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  107.55 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  107.55 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  behind apc.pressure, at the end of n3: 0.00366, and 1e-5 with no fault
        end  behind g_chamber.pressure, at the end of n3: 0.00366, and 1e-5 with no fault
        end  behind apc.position, at s1, the end of n40: 81.1, and 53.4 with no fault
        end  behind apc.position, at s2, the end of n34: 56.5, and 36.3 with no fault
        end  behind apc.position, at s2, the end of n40: 81.1, and 53.4 with no fault
-       end  behind apc.pressure, at the end: 0.00409, and 2.53e-5 with no fault
-       end  behind g_chamber.pressure, at the end: 0.00409, and 2.53e-5 with no fault
+       end  behind apc.pressure, at the end: 0.00417, and 2.81e-5 with no fault
+       end  behind g_chamber.pressure, at the end: 0.00417, and 2.81e-5 with no fault
        end  chamber.g_chamber ok: pressure 0.00366 Torr, reads 0.00366 Torr
        end  chamber.g_baratron ok: pressure 0.00366 Torr, reads 0.00366 Torr
        end  chamber.g_fore ok: pressure 0.134 Torr, reads 0.134 Torr
@@ -6711,7 +6634,7 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.match:no_auto
-   80.42 s  as with no fault up to here, 32 events
+   80.32 s  as with no fault up to here, 32 events
        end  behind rf.reflected, at s2, the end of n40: 37.5, and 15 with no fault
        end  behind match.load_position, at s2, the end of n40: 45, and 42 with no fault
        end  behind match.load_position, at the end: 45, and 50 with no fault
@@ -6726,8 +6649,8 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.match[ai_m.load]:stuck @ s2.n22+10%'`, `--sim-fault ai_m.load:stuck`
 
 ```text
-   12.54 s  fault: chamber.match[ai_m.load]:stuck
-   80.42 s  as with no fault up to here, 12 events
+   12.50 s  fault: chamber.match[ai_m.load]:stuck
+   80.32 s  as with no fault up to here, 12 events
        end  behind rf.reflected, at s2, the end of n40: 26.2, and 15 with no fault
        end  behind match.load_position, at s2, the end of n40: 45, and 42 with no fault
        end  behind match.load_position, at the end: 45, and 50 with no fault
@@ -6741,8 +6664,8 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.match[ai_m.load]:matched_pct=80 @ s2.n47'`, `--sim-fault ai_m.load:matched_pct=80`
 
 ```text
-   79.28 s  fault: chamber.match[ai_m.load]:matched_pct=80
-   80.42 s  as with no fault up to here, 8 events
+   79.21 s  fault: chamber.match[ai_m.load]:matched_pct=80
+   80.32 s  as with no fault up to here, 8 events
        end  behind rf.reflected, at s2, the end of n40: 475, and 15 with no fault
        end  chamber.match auto: load_position 50 %, reads 50 %; load_matched 80 %; tune_position 50 %, reads 50 %; tune_matched 61 %; adds_to_reflected 100 %
 ```
@@ -6754,8 +6677,8 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.match[ai_m.tune]:stuck @ s2.n22+10%'`, `--sim-fault ai_m.tune:stuck`
 
 ```text
-   12.54 s  fault: chamber.match[ai_m.tune]:stuck
-   80.42 s  as with no fault up to here, 12 events
+   12.50 s  fault: chamber.match[ai_m.tune]:stuck
+   80.32 s  as with no fault up to here, 12 events
        end  behind rf.reflected, at s2, the end of n40: 26.2, and 15 with no fault
        end  behind match.tune_position, at the end: 58, and 50 with no fault
        end  chamber.match auto: load_position 50 %, reads 50 %; load_matched 42 %; tune_position 58 %, reads 58 %; tune_matched 61 %; adds_to_reflected 18.2 %
@@ -6768,8 +6691,8 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.process[descum] / chamber.match[ai_m.tune]:matched_pct=80 @ s2.n35+10%'`, `--sim-fault ai_m.tune:matched_pct=80`
 
 ```text
-   17.75 s  fault: chamber.match[ai_m.tune]:matched_pct=80
-   80.42 s  as with no fault up to here, 8 events
+   17.69 s  fault: chamber.match[ai_m.tune]:matched_pct=80
+   80.32 s  as with no fault up to here, 8 events
        end  behind match.tune_position, at s2, the end of n40: 80, and 61 with no fault
        end  chamber.match auto: load_position 50 %, reads 50 %; load_matched 42 %; tune_position 50 %, reads 50 %; tune_matched 80 %; adds_to_reflected 100 %
 ```
@@ -6781,12 +6704,12 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.leak_check / chamber.v_rough:leaks_by=1 @ n6+90%'`, `--sim-fault do.ch1:leaks_by=1`
 
 ```text
-   14.86 s  fault: chamber.v_rough:leaks_by=1
-   15.87 s  chamber.v_gate valve.open
-   16.67 s  chamber is high_vacuum
-   16.67 s  chamber.leak_check succeeds
+   14.85 s  fault: chamber.v_rough:leaks_by=1
+   15.86 s  chamber.v_gate valve.open
+   16.65 s  chamber is high_vacuum
+   16.65 s  chamber.leak_check succeeds
        end  behind g_chamber.pressure, at the end of n6: 0.00224, and 0.00189 with no fault
-       end  behind g_chamber.pressure, at the end: 4.56e-5, and 1.01e-5 with no fault
+       end  behind g_chamber.pressure, at the end: 4.58e-5, and 1.02e-5 with no fault
        end  chamber.g_chamber ok: pressure 4.24e-5 Torr, reads 4.24e-5 Torr
        end  chamber.g_baratron ok: pressure 4.24e-5 Torr, reads 3.05e-5 Torr
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 4.24e-5 Torr, reads 0.0305 mTorr
@@ -6800,8 +6723,8 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_gate:leaks_by=1
-   16.67 s  as with no fault up to here, 6 events
-       end  behind g_chamber.pressure, at the end of n5: 4.71e-4, and 6.38e-4 with no fault
+   16.65 s  as with no fault up to here, 6 events
+       end  behind g_chamber.pressure, at the end of n5: 4.71e-4, and 6.36e-4 with no fault
        end  behind g_chamber.pressure, at the end of n6: 8.48e-4, and 0.00189 with no fault
        end  every device is as with no fault
 ```
@@ -6813,14 +6736,14 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.leak_check / chamber.v_gate[di.ch3]:force=1 @ n8'`, `--sim-fault di.ch3:force=1`
 
 ```text
-   15.86 s  fault: chamber.v_gate[di.ch3]:force=1
-   15.87 s  chamber.v_gate valve.open
-   15.88 s  chamber is high_vacuum
-   15.88 s  chamber.leak_check succeeds
-   15.88 s  chamber says high_vacuum, but not on the plant: v_gate open
-   15.88 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   15.88 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-       end  behind g_chamber.pressure, at the end: 0.00149, and 1.01e-5 with no fault
+   15.85 s  fault: chamber.v_gate[di.ch3]:force=1
+   15.86 s  chamber.v_gate valve.open
+   15.86 s  chamber is high_vacuum
+   15.86 s  chamber.leak_check succeeds
+   15.86 s  chamber says high_vacuum, but not on the plant: v_gate open
+   15.86 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   15.86 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+       end  behind g_chamber.pressure, at the end: 0.00168, and 1.02e-5 with no fault
        end  every device is as with no fault
 ```
 
@@ -6831,16 +6754,16 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.leak_check / chamber.g_chamber:leak=1 @ n8'`, `--sim-fault ai.ch1.value:leak=1`
 
 ```text
-   15.86 s  fault: chamber.g_chamber:leak=1
-   15.87 s  chamber.v_gate valve.open
-   16.67 s  chamber is high_vacuum
-   16.67 s  chamber.leak_check succeeds
-   16.67 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   16.67 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   46.67 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   46.67 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   15.85 s  fault: chamber.g_chamber:leak=1
+   15.86 s  chamber.v_gate valve.open
+   16.65 s  chamber is high_vacuum
+   16.65 s  chamber.leak_check succeeds
+   16.65 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   16.65 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   46.65 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   46.65 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  behind g_chamber.pressure, at the end of n6: 0.00239, and 0.00189 with no fault
-       end  behind g_chamber.pressure, at the end: 0.004, and 1.01e-5 with no fault
+       end  behind g_chamber.pressure, at the end: 0.004, and 1.02e-5 with no fault
        end  chamber.g_chamber ok: pressure 0.004 Torr, reads 0.004 Torr
        end  chamber.g_baratron ok: pressure 0.004 Torr, reads 0.004 Torr
        end  chamber.g_fore ok: pressure 0.145 Torr, reads 0.145 Torr
@@ -6858,27 +6781,27 @@ what is true, and what the tool reads.
     0.00 s  chamber.leak_check starts
     0.00 s  chamber is leak_checking
     0.01 s  chamber.v_gate valve.close
-   15.82 s  chamber.v_gate valve.open
-   16.62 s  chamber is high_vacuum
-   16.62 s  chamber.leak_check succeeds
-       end  behind g_chamber.pressure, at the end of n3: 6.7e-5, and 4.16e-5 with no fault
+   15.81 s  chamber.v_gate valve.open
+   16.60 s  chamber is high_vacuum
+   16.60 s  chamber.leak_check succeeds
+       end  behind g_chamber.pressure, at the end of n3: 7.48e-5, and 4.6e-5 with no fault
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-6 Torr
 ```
 
 ### `chamber.leak_check / chamber.g_chamber:frozen @ n5+50%`
 
-**Silent**. Of its 14 points: Silent at 7; Detected, at rest at 2; Masked at 5. `DDMMMSSSSSSSMM`
+**Silent**. Of its 14 points: Silent at 7; Detected, at rest at 3; Masked at 4. `DDDMMSSSSSSSMM`
 
 `cargo xtask trials --tool rie --cell 'chamber.leak_check / chamber.g_chamber:frozen @ n5+50%'`, `--sim-fault ai.ch1.value:frozen`
 
 ```text
-    3.36 s  fault: chamber.g_chamber:frozen
-   15.87 s  chamber.v_gate valve.open
-   16.67 s  chamber is high_vacuum
-   16.67 s  chamber.leak_check succeeds
-   16.67 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   46.67 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-       end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 3.24e-4 Torr
+    3.35 s  fault: chamber.g_chamber:frozen
+   15.86 s  chamber.v_gate valve.open
+   16.65 s  chamber is high_vacuum
+   16.65 s  chamber.leak_check succeeds
+   16.65 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   46.65 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+       end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 3.23e-4 Torr
 ```
 
 ### `chamber.leak_check / chamber.g_chamber:offset_v=-0.5 @ before`
@@ -6892,10 +6815,10 @@ what is true, and what the tool reads.
     0.00 s  chamber.leak_check starts
     0.00 s  chamber is leak_checking
     0.01 s  chamber.v_gate valve.close
-   15.82 s  chamber.v_gate valve.open
-   16.62 s  chamber is high_vacuum
-   16.62 s  chamber.leak_check succeeds
-       end  behind g_chamber.pressure, at the end of n3: 6.7e-5, and 4.16e-5 with no fault
+   15.81 s  chamber.v_gate valve.open
+   16.60 s  chamber is high_vacuum
+   16.60 s  chamber.leak_check succeeds
+       end  behind g_chamber.pressure, at the end of n3: 7.48e-5, and 4.6e-5 with no fault
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 3.16e-6 Torr
 ```
 
@@ -6906,17 +6829,17 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.leak_check / chamber.mfc_ar:passing_sccm=5 @ n8'`, `--sim-fault ai_mfc.ar_flow:passing_sccm=5`
 
 ```text
-   15.86 s  fault: chamber.mfc_ar:passing_sccm=5
-   15.87 s  chamber.v_gate valve.open
-   16.67 s  chamber is high_vacuum
-   16.67 s  chamber.leak_check succeeds
-   16.67 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-   16.67 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   16.67 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   46.67 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-   46.67 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   46.67 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-       end  behind g_chamber.pressure, at the end: 2.82e-4, and 1.01e-5 with no fault
+   15.85 s  fault: chamber.mfc_ar:passing_sccm=5
+   15.86 s  chamber.v_gate valve.open
+   16.65 s  chamber is high_vacuum
+   16.65 s  chamber.leak_check succeeds
+   16.65 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+   16.65 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   16.65 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   46.65 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+   46.65 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   46.65 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+       end  behind g_chamber.pressure, at the end: 2.82e-4, and 1.02e-5 with no fault
        end  chamber.g_chamber ok: pressure 2.82e-4 Torr, reads 2.82e-4 Torr
        end  chamber.g_baratron ok: pressure 2.82e-4 Torr, reads 2.75e-4 Torr
        end  chamber.mfc_ar idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
@@ -6931,17 +6854,17 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.leak_check / chamber.mfc_o2:passing_sccm=5 @ n8'`, `--sim-fault ai_mfc.o2_flow:passing_sccm=5`
 
 ```text
-   15.86 s  fault: chamber.mfc_o2:passing_sccm=5
-   15.87 s  chamber.v_gate valve.open
-   16.67 s  chamber is high_vacuum
-   16.67 s  chamber.leak_check succeeds
-   16.67 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-   16.67 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   16.67 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   46.67 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-   46.67 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   46.67 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-       end  behind g_chamber.pressure, at the end: 2.82e-4, and 1.01e-5 with no fault
+   15.85 s  fault: chamber.mfc_o2:passing_sccm=5
+   15.86 s  chamber.v_gate valve.open
+   16.65 s  chamber is high_vacuum
+   16.65 s  chamber.leak_check succeeds
+   16.65 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+   16.65 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   16.65 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   46.65 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+   46.65 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   46.65 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+       end  behind g_chamber.pressure, at the end: 2.82e-4, and 1.02e-5 with no fault
        end  chamber.g_chamber ok: pressure 2.82e-4 Torr, reads 2.82e-4 Torr
        end  chamber.g_baratron ok: pressure 2.82e-4 Torr, reads 2.75e-4 Torr
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
@@ -6956,16 +6879,16 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.leak_check / chamber.v_vent:leaks_by=0.03 @ n8'`, `--sim-fault do_h2.ch2:leaks_by=0.03`
 
 ```text
-   15.86 s  fault: chamber.v_vent:leaks_by=0.03
-   15.87 s  chamber.v_gate valve.open
-   16.67 s  chamber is high_vacuum
-   16.67 s  chamber.leak_check succeeds
-   16.67 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   16.67 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-   46.67 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-   46.67 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   15.85 s  fault: chamber.v_vent:leaks_by=0.03
+   15.86 s  chamber.v_gate valve.open
+   16.65 s  chamber is high_vacuum
+   16.65 s  chamber.leak_check succeeds
+   16.65 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   16.65 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+   46.65 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+   46.65 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  behind g_chamber.pressure, at the end of n6: 0.00234, and 0.00189 with no fault
-       end  behind g_chamber.pressure, at the end: 0.00366, and 1.01e-5 with no fault
+       end  behind g_chamber.pressure, at the end: 0.00366, and 1.02e-5 with no fault
        end  chamber.g_chamber ok: pressure 0.00366 Torr, reads 0.00366 Torr
        end  chamber.g_baratron ok: pressure 0.00366 Torr, reads 0.00366 Torr
        end  chamber.g_fore ok: pressure 0.134 Torr, reads 0.134 Torr
@@ -6974,21 +6897,21 @@ what is true, and what the tool reads.
 
 ### `chamber.flow_check_ar[ar_points] / chamber.v_rough:leaks_by=1 @ s4.n17`
 
-**Silent**. Of its 84 points: Silent at 9; Detected, at rest at 73; Masked at 2. `DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDSSSSSSSSSMM`
+**Silent**. Of its 84 points: Silent at 10; Detected, at rest at 73; Masked at 1. `DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDSSSSSSSSSSM`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.v_rough:leaks_by=1 @ s4.n17'`, `--sim-fault do.ch1:leaks_by=1`
 
 ```text
-  225.60 s  fault: chamber.v_rough:leaks_by=1
-  225.61 s  chamber.v_fore valve.close
-  225.87 s  chamber.v_rough valve.open
-  235.93 s  chamber.v_rough valve.close
-  236.34 s  chamber.v_fore valve.open
-  236.60 s  chamber.v_gate valve.open
-  237.40 s  chamber is high_vacuum
-  237.40 s  chamber.flow_check_ar succeeds
-  237.40 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  237.40 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  225.29 s  fault: chamber.v_rough:leaks_by=1
+  225.30 s  chamber.v_fore valve.close
+  225.55 s  chamber.v_rough valve.open
+  235.60 s  chamber.v_rough valve.close
+  236.00 s  chamber.v_fore valve.open
+  236.25 s  chamber.v_gate valve.open
+  237.04 s  chamber is high_vacuum
+  237.04 s  chamber.flow_check_ar succeeds
+  237.04 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  237.04 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 4.24e-5 Torr, reads 4.24e-5 Torr
        end  chamber.g_baratron ok: pressure 4.24e-5 Torr, reads 3.05e-5 Torr
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 4.24e-5 Torr, reads 0.0305 mTorr
@@ -7001,26 +6924,26 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.g_chamber:dead @ s4.n4'`, `--sim-fault ai.ch1.value:dead`
 
 ```text
-  189.89 s  fault: chamber.g_chamber:dead
-  189.89 s  chamber.flow_check_ar: step 4 of 4
-  189.91 s  chamber.v_gate valve.close
-  205.72 s  chamber.v_ar valve.open
-  205.93 s  chamber.mfc_ar mfc.set_flow 150
-  213.35 s  chamber.mfc_ar mfc.set_flow 0
-  213.36 s  chamber.v_ar valve.close
-  225.57 s  chamber.v_fore valve.close
-  225.83 s  chamber.v_rough valve.open
-  226.24 s  chamber.v_rough valve.close
-  226.65 s  chamber.v_fore valve.open
-  226.91 s  chamber.v_gate valve.open
-  226.91 s  RIE-H2 holds for 4.49 s: The gate is open to a turning turbo above 0.1 Torr
-  227.71 s  chamber is high_vacuum
-  227.71 s  chamber.flow_check_ar succeeds
-  227.71 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-       end  behind g_chamber.pressure, at s4, the end of n19: 0.615, and 0.0499 with no fault
-       end  behind g_baratron.pressure, at s4, the end of n19: 0.615, and 0.0499 with no fault
-       end  behind g_chamber.pressure, at the end: 0.467, and 7.64e-5 with no fault
-       end  behind g_baratron.pressure, at the end: 0.467, and 7.64e-5 with no fault
+  189.62 s  fault: chamber.g_chamber:dead
+  189.62 s  chamber.flow_check_ar: step 4 of 4
+  189.63 s  chamber.v_gate valve.close
+  205.43 s  chamber.v_ar valve.open
+  205.63 s  chamber.mfc_ar mfc.set_flow 150
+  213.04 s  chamber.mfc_ar mfc.set_flow 0
+  213.05 s  chamber.v_ar valve.close
+  225.25 s  chamber.v_fore valve.close
+  225.50 s  chamber.v_rough valve.open
+  225.90 s  chamber.v_rough valve.close
+  226.30 s  chamber.v_fore valve.open
+  226.55 s  chamber.v_gate valve.open
+  226.55 s  RIE-H2 holds for 4.50 s: The gate is open to a turning turbo above 0.1 Torr
+  227.34 s  chamber is high_vacuum
+  227.34 s  chamber.flow_check_ar succeeds
+  227.34 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+       end  behind g_chamber.pressure, at s4, the end of n19: 0.616, and 0.0499 with no fault
+       end  behind g_baratron.pressure, at s4, the end of n19: 0.616, and 0.0499 with no fault
+       end  behind g_chamber.pressure, at the end: 0.469, and 8.51e-5 with no fault
+       end  behind g_baratron.pressure, at the end: 0.469, and 8.51e-5 with no fault
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-6 Torr
 ```
 
@@ -7036,62 +6959,62 @@ what is true, and what the tool reads.
     0.00 s  chamber is flow_checking
     0.00 s  chamber.flow_check_ar: step 1 of 4
     0.01 s  chamber.v_gate valve.close
-   15.82 s  chamber.v_ar valve.open
-   16.03 s  chamber.mfc_ar mfc.set_flow 20
-   58.84 s  chamber.mfc_ar mfc.set_flow 0
-   58.85 s  chamber.v_ar valve.close
-   71.06 s  chamber.v_fore valve.close
-   71.32 s  chamber.v_rough valve.open
-   75.67 s  chamber.v_rough valve.close
-   76.08 s  chamber.v_fore valve.open
-   76.34 s  chamber.v_gate valve.open
-   77.15 s  chamber.flow_check_ar: step 2 of 4
-   78.06 s  chamber.v_gate valve.close
-   93.87 s  chamber.v_ar valve.open
-   94.08 s  chamber.mfc_ar mfc.set_flow 50
-  112.17 s  chamber.mfc_ar mfc.set_flow 0
-  112.18 s  chamber.v_ar valve.close
-  124.39 s  chamber.v_fore valve.close
-  124.65 s  chamber.v_rough valve.open
-  129.15 s  chamber.v_rough valve.close
-  129.56 s  chamber.v_fore valve.open
-  129.82 s  chamber.v_gate valve.open
-  130.63 s  chamber.flow_check_ar: step 3 of 4
-  131.54 s  chamber.v_gate valve.close
-  147.35 s  chamber.v_ar valve.open
-  147.56 s  chamber.mfc_ar mfc.set_flow 100
-  157.86 s  chamber.mfc_ar mfc.set_flow 0
-  157.87 s  chamber.v_ar valve.close
-  170.08 s  chamber.v_fore valve.close
-  170.34 s  chamber.v_rough valve.open
-  175.24 s  chamber.v_rough valve.close
-  175.65 s  chamber.v_fore valve.open
-  175.91 s  chamber.v_gate valve.open
-  176.72 s  chamber.flow_check_ar: step 4 of 4
-  177.63 s  chamber.v_gate valve.close
-  193.44 s  chamber.v_ar valve.open
-  193.65 s  chamber.mfc_ar mfc.set_flow 150
-  201.07 s  chamber.mfc_ar mfc.set_flow 0
-  201.08 s  chamber.v_ar valve.close
-  213.29 s  chamber.v_fore valve.close
-  213.55 s  chamber.v_rough valve.open
-  218.68 s  chamber.v_rough valve.close
-  219.09 s  chamber.v_fore valve.open
-  219.35 s  chamber.v_gate valve.open
-  220.15 s  chamber is high_vacuum
-  220.15 s  chamber.flow_check_ar succeeds
-  220.15 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  220.15 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-       end  behind g_chamber.pressure, at s1, the end of n19: 0.158, and 0.0499 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n19: 0.158, and 0.0499 with no fault
-       end  behind g_chamber.pressure, at s2, the end of n19: 0.157, and 0.0499 with no fault
-       end  behind g_baratron.pressure, at s2, the end of n19: 0.157, and 0.0499 with no fault
-       end  behind g_chamber.pressure, at s3, the end of n19: 0.157, and 0.0499 with no fault
-       end  behind g_baratron.pressure, at s3, the end of n19: 0.157, and 0.0499 with no fault
+   15.81 s  chamber.v_ar valve.open
+   16.01 s  chamber.mfc_ar mfc.set_flow 20
+   58.81 s  chamber.mfc_ar mfc.set_flow 0
+   58.82 s  chamber.v_ar valve.close
+   71.02 s  chamber.v_fore valve.close
+   71.27 s  chamber.v_rough valve.open
+   75.61 s  chamber.v_rough valve.close
+   76.01 s  chamber.v_fore valve.open
+   76.26 s  chamber.v_gate valve.open
+   77.06 s  chamber.flow_check_ar: step 2 of 4
+   77.98 s  chamber.v_gate valve.close
+   93.78 s  chamber.v_ar valve.open
+   93.98 s  chamber.mfc_ar mfc.set_flow 50
+  112.06 s  chamber.mfc_ar mfc.set_flow 0
+  112.07 s  chamber.v_ar valve.close
+  124.27 s  chamber.v_fore valve.close
+  124.52 s  chamber.v_rough valve.open
+  129.01 s  chamber.v_rough valve.close
+  129.41 s  chamber.v_fore valve.open
+  129.66 s  chamber.v_gate valve.open
+  130.46 s  chamber.flow_check_ar: step 3 of 4
+  131.37 s  chamber.v_gate valve.close
+  147.17 s  chamber.v_ar valve.open
+  147.37 s  chamber.mfc_ar mfc.set_flow 100
+  157.66 s  chamber.mfc_ar mfc.set_flow 0
+  157.67 s  chamber.v_ar valve.close
+  169.87 s  chamber.v_fore valve.close
+  170.12 s  chamber.v_rough valve.open
+  175.00 s  chamber.v_rough valve.close
+  175.40 s  chamber.v_fore valve.open
+  175.65 s  chamber.v_gate valve.open
+  176.45 s  chamber.flow_check_ar: step 4 of 4
+  177.37 s  chamber.v_gate valve.close
+  193.17 s  chamber.v_ar valve.open
+  193.37 s  chamber.mfc_ar mfc.set_flow 150
+  200.78 s  chamber.mfc_ar mfc.set_flow 0
+  200.79 s  chamber.v_ar valve.close
+  212.99 s  chamber.v_fore valve.close
+  213.24 s  chamber.v_rough valve.open
+  218.36 s  chamber.v_rough valve.close
+  218.76 s  chamber.v_fore valve.open
+  219.01 s  chamber.v_gate valve.open
+  219.80 s  chamber is high_vacuum
+  219.80 s  chamber.flow_check_ar succeeds
+  219.80 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  219.80 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+       end  behind g_chamber.pressure, at s1, the end of n19: 0.158, and 0.05 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n19: 0.158, and 0.05 with no fault
+       end  behind g_chamber.pressure, at s2, the end of n19: 0.158, and 0.0499 with no fault
+       end  behind g_baratron.pressure, at s2, the end of n19: 0.158, and 0.0499 with no fault
+       end  behind g_chamber.pressure, at s3, the end of n19: 0.158, and 0.0499 with no fault
+       end  behind g_baratron.pressure, at s3, the end of n19: 0.158, and 0.0499 with no fault
        end  behind g_chamber.pressure, at s4, the end of n19: 0.158, and 0.0499 with no fault
        end  behind g_baratron.pressure, at s4, the end of n19: 0.158, and 0.0499 with no fault
-       end  behind g_chamber.pressure, at the end: 0.0618, and 7.64e-5 with no fault
-       end  behind g_baratron.pressure, at the end: 0.0618, and 7.64e-5 with no fault
+       end  behind g_chamber.pressure, at the end: 0.063, and 8.51e-5 with no fault
+       end  behind g_baratron.pressure, at the end: 0.063, and 8.51e-5 with no fault
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 3.16e-6 Torr
 ```
 
@@ -7102,13 +7025,13 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.mfc_ar:wide_open @ s4.n12+90%'`, `--sim-fault ai_mfc.ar_flow:wide_open`
 
 ```text
-  212.98 s  fault: chamber.mfc_ar:wide_open
-  225.87 s  as with no fault up to here, 4 events
-  236.02 s  chamber.v_rough valve.close
-  236.43 s  chamber.v_fore valve.open
-  236.69 s  chamber.v_gate valve.open
-  237.49 s  chamber is high_vacuum
-  237.49 s  chamber.flow_check_ar succeeds
+  212.68 s  fault: chamber.mfc_ar:wide_open
+  225.55 s  as with no fault up to here, 4 events
+  235.68 s  chamber.v_rough valve.close
+  236.08 s  chamber.v_fore valve.open
+  236.33 s  chamber.v_gate valve.open
+  237.12 s  chamber is high_vacuum
+  237.12 s  chamber.flow_check_ar succeeds
        end  behind mfc_ar.flow, at s4, the end of n12: 187, and 150 with no fault
        end  chamber.mfc_ar idle: flow 200 sccm; entering 0 sccm, reads 200 sccm
 ```
@@ -7120,20 +7043,20 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.mfc_ar:max_sccm=10 @ s4.n12+90%'`, `--sim-fault ai_mfc.ar_flow:max_sccm=10`
 
 ```text
-  212.98 s  fault: chamber.mfc_ar:max_sccm=10
-  225.87 s  as with no fault up to here, 4 events
-  235.70 s  chamber.v_rough valve.close
-  236.11 s  chamber.v_fore valve.open
-  236.37 s  chamber.v_gate valve.open
-  237.17 s  chamber is high_vacuum
-  237.17 s  chamber.flow_check_ar succeeds
-       end  behind g_chamber.pressure, at s4, the end of n12: 0.69, and 0.728 with no fault
-       end  behind g_baratron.pressure, at s4, the end of n12: 0.69, and 0.728 with no fault
+  212.68 s  fault: chamber.mfc_ar:max_sccm=10
+  225.55 s  as with no fault up to here, 4 events
+  235.37 s  chamber.v_rough valve.close
+  235.77 s  chamber.v_fore valve.open
+  236.02 s  chamber.v_gate valve.open
+  236.81 s  chamber is high_vacuum
+  236.81 s  chamber.flow_check_ar succeeds
+       end  behind g_chamber.pressure, at s4, the end of n12: 0.689, and 0.727 with no fault
+       end  behind g_baratron.pressure, at s4, the end of n12: 0.689, and 0.727 with no fault
        end  behind mfc_ar.flow, at s4, the end of n12: 10, and 150 with no fault
-       end  behind g_chamber.pressure, at s4, the end of n15: 0.691, and 0.743 with no fault
-       end  behind g_baratron.pressure, at s4, the end of n15: 0.691, and 0.743 with no fault
-       end  behind g_chamber.pressure, at s4, the end of n16: 0.693, and 0.744 with no fault
-       end  behind g_baratron.pressure, at s4, the end of n16: 0.693, and 0.744 with no fault
+       end  behind g_chamber.pressure, at s4, the end of n15: 0.69, and 0.742 with no fault
+       end  behind g_baratron.pressure, at s4, the end of n15: 0.69, and 0.742 with no fault
+       end  behind g_chamber.pressure, at s4, the end of n16: 0.692, and 0.743 with no fault
+       end  behind g_baratron.pressure, at s4, the end of n16: 0.692, and 0.743 with no fault
        end  every device is as with no fault
 ```
 
@@ -7144,13 +7067,13 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.mfc_ar:delivers_pct=80 @ s4.n12+90%'`, `--sim-fault ai_mfc.ar_flow:delivers_pct=80`
 
 ```text
-  212.98 s  fault: chamber.mfc_ar:delivers_pct=80
-  225.87 s  as with no fault up to here, 4 events
-  235.89 s  chamber.v_rough valve.close
-  236.30 s  chamber.v_fore valve.open
-  236.56 s  chamber.v_gate valve.open
-  237.36 s  chamber is high_vacuum
-  237.36 s  chamber.flow_check_ar succeeds
+  212.68 s  fault: chamber.mfc_ar:delivers_pct=80
+  225.55 s  as with no fault up to here, 4 events
+  235.56 s  chamber.v_rough valve.close
+  235.96 s  chamber.v_fore valve.open
+  236.21 s  chamber.v_gate valve.open
+  237.00 s  chamber is high_vacuum
+  237.00 s  chamber.flow_check_ar succeeds
        end  behind mfc_ar.flow, at s4, the end of n12: 120, and 150 with no fault
        end  every device is as with no fault
 ```
@@ -7162,20 +7085,20 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_ar[ar_points] / chamber.mfc_o2:passing_sccm=5 @ s4.n16+90%'`, `--sim-fault ai_mfc.o2_flow:passing_sccm=5`
 
 ```text
-  224.60 s  fault: chamber.mfc_o2:passing_sccm=5
-  225.61 s  chamber.v_fore valve.close
-  225.87 s  chamber.v_rough valve.open
-  237.27 s  chamber.v_rough valve.close
-  237.68 s  chamber.v_fore valve.open
-  237.94 s  chamber.v_gate valve.open
-  238.74 s  chamber is high_vacuum
-  238.74 s  chamber.flow_check_ar succeeds
-  238.74 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-  238.74 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  238.74 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-  268.74 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
-  268.74 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  268.74 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  224.29 s  fault: chamber.mfc_o2:passing_sccm=5
+  225.30 s  chamber.v_fore valve.close
+  225.55 s  chamber.v_rough valve.open
+  236.93 s  chamber.v_rough valve.close
+  237.33 s  chamber.v_fore valve.open
+  237.58 s  chamber.v_gate valve.open
+  238.37 s  chamber is high_vacuum
+  238.37 s  chamber.flow_check_ar succeeds
+  238.37 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+  238.37 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  238.37 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  268.37 s  chamber says high_vacuum, but not on the plant: mfc_o2 idle
+  268.37 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  268.37 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 2.82e-4 Torr, reads 2.82e-4 Torr
        end  chamber.g_baratron ok: pressure 2.82e-4 Torr, reads 2.75e-4 Torr
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
@@ -7191,25 +7114,31 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_fore:stuck
-   71.37 s  RIE-H3 holds for 9.68 s: The chamber is roughed with the foreline valve open to a turning turbo
-  128.79 s  RIE-H3 holds for 9.83 s: The chamber is roughed with the foreline valve open to a turning turbo
-  178.57 s  RIE-H3 holds for 10.23 s: The chamber is roughed with the foreline valve open to a turning turbo
-  225.87 s  RIE-H3 holds for 10.46 s: The chamber is roughed with the foreline valve open to a turning turbo
-  237.41 s  as with no fault up to here, 48 events
+   71.32 s  RIE-H3 holds for 9.67 s: The chamber is roughed with the foreline valve open to a turning turbo
+  128.65 s  RIE-H3 holds for 9.82 s: The chamber is roughed with the foreline valve open to a turning turbo
+  178.34 s  RIE-H3 holds for 10.22 s: The chamber is roughed with the foreline valve open to a turning turbo
+  225.55 s  RIE-H3 holds for 10.45 s: The chamber is roughed with the foreline valve open to a turning turbo
+  237.05 s  as with no fault up to here, 48 events
        end  every device is as with no fault
 ```
 
 ### `chamber.flow_check_o2[o2_points] / chamber.v_rough:leaks_by=1 @ s4.n17`
 
-**Silent**. Of its 87 points: Silent at 9; Detected, at rest at 76; Masked at 2. `DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDSSSSSSSSSMM`
+**Silent**. Of its 87 points: Silent at 10; Detected, at rest at 76; Masked at 1. `DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDSSSSSSSSSSM`
 
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.v_rough:leaks_by=1 @ s4.n17'`, `--sim-fault do.ch1:leaks_by=1`
 
 ```text
-  300.27 s  fault: chamber.v_rough:leaks_by=1
-  311.60 s  as with no fault up to here, 7 events
-  311.60 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  311.60 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  299.96 s  fault: chamber.v_rough:leaks_by=1
+  299.97 s  chamber.v_fore valve.close
+  300.22 s  chamber.v_rough valve.open
+  309.79 s  chamber.v_rough valve.close
+  310.19 s  chamber.v_fore valve.open
+  310.44 s  chamber.v_gate valve.open
+  311.23 s  chamber is high_vacuum
+  311.23 s  chamber.flow_check_o2 succeeds
+  311.23 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  311.23 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 4.24e-5 Torr, reads 4.24e-5 Torr
        end  chamber.g_baratron ok: pressure 4.24e-5 Torr, reads 3.05e-5 Torr
        end  chamber.apc idle: position 100 %, reads 100 %; pressure 4.24e-5 Torr, reads 0.0305 mTorr
@@ -7222,49 +7151,49 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.v_o2:stuck @ s1.n10'`, `--sim-fault do.ch4:stuck`
 
 ```text
-   16.12 s  fault: chamber.v_o2:stuck
-  107.14 s  as with no fault up to here, 5 events
-  116.19 s  chamber.v_rough valve.close
-  116.60 s  chamber.v_fore valve.open
-  116.86 s  chamber.v_gate valve.open
-  117.67 s  chamber.flow_check_o2: step 2 of 4
-  117.73 s  chamber.v_gate valve.close
-  133.54 s  chamber.v_o2 valve.open
-  133.80 s  chamber.mfc_o2 mfc.set_flow 25
-  167.74 s  chamber.mfc_o2 mfc.set_flow 0
-  167.75 s  chamber.v_o2 valve.close
-  180.01 s  chamber.v_fore valve.close
-  180.27 s  chamber.v_rough valve.open
-  189.54 s  chamber.v_rough valve.close
-  189.95 s  chamber.v_fore valve.open
-  190.21 s  chamber.v_gate valve.open
-  191.02 s  chamber.flow_check_o2: step 3 of 4
-  191.08 s  chamber.v_gate valve.close
-  206.89 s  chamber.v_o2 valve.open
-  207.15 s  chamber.mfc_o2 mfc.set_flow 40
-  229.33 s  chamber.mfc_o2 mfc.set_flow 0
-  229.34 s  chamber.v_o2 valve.close
-  241.60 s  chamber.v_fore valve.close
-  241.86 s  chamber.v_rough valve.open
-  251.27 s  chamber.v_rough valve.close
-  251.68 s  chamber.v_fore valve.open
-  251.94 s  chamber.v_gate valve.open
-  252.75 s  chamber.flow_check_o2: step 4 of 4
-  252.81 s  chamber.v_gate valve.close
-  268.62 s  chamber.v_o2 valve.open
-  268.88 s  chamber.mfc_o2 mfc.set_flow 50
-  288.17 s  chamber.mfc_o2 mfc.set_flow 0
-  288.18 s  chamber.v_o2 valve.close
-  300.44 s  chamber.v_fore valve.close
-  300.70 s  chamber.v_rough valve.open
-  310.38 s  chamber.v_rough valve.close
-  310.79 s  chamber.v_fore valve.open
-  311.05 s  chamber.v_gate valve.open
-  311.85 s  chamber is high_vacuum
-  311.85 s  chamber.flow_check_o2 succeeds
-  311.85 s  chamber says high_vacuum, but not on the plant: v_o2 closed
-  341.85 s  chamber says high_vacuum, but not on the plant: v_o2 closed
-       end  behind mfc_o2.flow, at s4, the end of n15: 0.569, and 0 with no fault
+   16.10 s  fault: chamber.v_o2:stuck
+  107.09 s  as with no fault up to here, 5 events
+  116.13 s  chamber.v_rough valve.close
+  116.53 s  chamber.v_fore valve.open
+  116.78 s  chamber.v_gate valve.open
+  117.58 s  chamber.flow_check_o2: step 2 of 4
+  117.64 s  chamber.v_gate valve.close
+  133.44 s  chamber.v_o2 valve.open
+  133.69 s  chamber.mfc_o2 mfc.set_flow 25
+  167.62 s  chamber.mfc_o2 mfc.set_flow 0
+  167.63 s  chamber.v_o2 valve.close
+  179.88 s  chamber.v_fore valve.close
+  180.13 s  chamber.v_rough valve.open
+  189.39 s  chamber.v_rough valve.close
+  189.79 s  chamber.v_fore valve.open
+  190.04 s  chamber.v_gate valve.open
+  190.84 s  chamber.flow_check_o2: step 3 of 4
+  190.90 s  chamber.v_gate valve.close
+  206.70 s  chamber.v_o2 valve.open
+  206.95 s  chamber.mfc_o2 mfc.set_flow 40
+  229.12 s  chamber.mfc_o2 mfc.set_flow 0
+  229.13 s  chamber.v_o2 valve.close
+  241.38 s  chamber.v_fore valve.close
+  241.63 s  chamber.v_rough valve.open
+  251.03 s  chamber.v_rough valve.close
+  251.43 s  chamber.v_fore valve.open
+  251.68 s  chamber.v_gate valve.open
+  252.48 s  chamber.flow_check_o2: step 4 of 4
+  252.54 s  chamber.v_gate valve.close
+  268.34 s  chamber.v_o2 valve.open
+  268.59 s  chamber.mfc_o2 mfc.set_flow 50
+  287.87 s  chamber.mfc_o2 mfc.set_flow 0
+  287.88 s  chamber.v_o2 valve.close
+  300.13 s  chamber.v_fore valve.close
+  300.38 s  chamber.v_rough valve.open
+  310.05 s  chamber.v_rough valve.close
+  310.45 s  chamber.v_fore valve.open
+  310.70 s  chamber.v_gate valve.open
+  311.49 s  chamber is high_vacuum
+  311.49 s  chamber.flow_check_o2 succeeds
+  311.49 s  chamber says high_vacuum, but not on the plant: v_o2 closed
+  341.49 s  chamber says high_vacuum, but not on the plant: v_o2 closed
+       end  behind mfc_o2.flow, at s4, the end of n15: 0.581, and 0 with no fault
        end  chamber.v_o2 closed: position 1
 ```
 
@@ -7275,26 +7204,26 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.g_chamber:dead @ s4.n4'`, `--sim-fault ai.ch1.value:dead`
 
 ```text
-  252.59 s  fault: chamber.g_chamber:dead
-  252.59 s  chamber.flow_check_o2: step 4 of 4
-  252.61 s  chamber.v_gate valve.close
-  268.42 s  chamber.v_o2 valve.open
-  268.68 s  chamber.mfc_o2 mfc.set_flow 50
-  287.97 s  chamber.mfc_o2 mfc.set_flow 0
-  287.98 s  chamber.v_o2 valve.close
-  300.24 s  chamber.v_fore valve.close
-  300.50 s  chamber.v_rough valve.open
-  300.91 s  chamber.v_rough valve.close
-  301.32 s  chamber.v_fore valve.open
-  301.58 s  chamber.v_gate valve.open
-  301.58 s  RIE-H2 holds for 3.76 s: The gate is open to a turning turbo above 0.1 Torr
-  302.38 s  chamber is high_vacuum
-  302.38 s  chamber.flow_check_o2 succeeds
-  302.38 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-       end  behind g_chamber.pressure, at s4, the end of n19: 0.533, and 0.0499 with no fault
-       end  behind g_baratron.pressure, at s4, the end of n19: 0.533, and 0.0499 with no fault
-       end  behind g_chamber.pressure, at the end: 0.394, and 7.65e-5 with no fault
-       end  behind g_baratron.pressure, at the end: 0.394, and 7.65e-5 with no fault
+  252.32 s  fault: chamber.g_chamber:dead
+  252.32 s  chamber.flow_check_o2: step 4 of 4
+  252.33 s  chamber.v_gate valve.close
+  268.13 s  chamber.v_o2 valve.open
+  268.38 s  chamber.mfc_o2 mfc.set_flow 50
+  287.66 s  chamber.mfc_o2 mfc.set_flow 0
+  287.67 s  chamber.v_o2 valve.close
+  299.92 s  chamber.v_fore valve.close
+  300.17 s  chamber.v_rough valve.open
+  300.57 s  chamber.v_rough valve.close
+  300.97 s  chamber.v_fore valve.open
+  301.22 s  chamber.v_gate valve.open
+  301.22 s  RIE-H2 holds for 3.77 s: The gate is open to a turning turbo above 0.1 Torr
+  302.01 s  chamber is high_vacuum
+  302.01 s  chamber.flow_check_o2 succeeds
+  302.01 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+       end  behind g_chamber.pressure, at s4, the end of n19: 0.535, and 0.05 with no fault
+       end  behind g_baratron.pressure, at s4, the end of n19: 0.535, and 0.05 with no fault
+       end  behind g_chamber.pressure, at the end: 0.396, and 8.54e-5 with no fault
+       end  behind g_baratron.pressure, at the end: 0.396, and 8.54e-5 with no fault
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 1e-6 Torr
 ```
 
@@ -7310,62 +7239,62 @@ what is true, and what the tool reads.
     0.00 s  chamber is flow_checking
     0.00 s  chamber.flow_check_o2: step 1 of 4
     0.01 s  chamber.v_gate valve.close
-   15.82 s  chamber.v_o2 valve.open
-   16.08 s  chamber.mfc_o2 mfc.set_flow 10
-   94.56 s  chamber.mfc_o2 mfc.set_flow 0
-   94.57 s  chamber.v_o2 valve.close
-  106.83 s  chamber.v_fore valve.close
-  107.09 s  chamber.v_rough valve.open
-  111.17 s  chamber.v_rough valve.close
-  111.58 s  chamber.v_fore valve.open
-  111.84 s  chamber.v_gate valve.open
-  112.65 s  chamber.flow_check_o2: step 2 of 4
-  113.56 s  chamber.v_gate valve.close
-  129.37 s  chamber.v_o2 valve.open
-  129.63 s  chamber.mfc_o2 mfc.set_flow 25
-  163.57 s  chamber.mfc_o2 mfc.set_flow 0
-  163.58 s  chamber.v_o2 valve.close
-  175.84 s  chamber.v_fore valve.close
-  176.10 s  chamber.v_rough valve.open
-  180.38 s  chamber.v_rough valve.close
-  180.79 s  chamber.v_fore valve.open
-  181.05 s  chamber.v_gate valve.open
-  181.86 s  chamber.flow_check_o2: step 3 of 4
-  182.77 s  chamber.v_gate valve.close
-  198.58 s  chamber.v_o2 valve.open
-  198.84 s  chamber.mfc_o2 mfc.set_flow 40
-  221.02 s  chamber.mfc_o2 mfc.set_flow 0
-  221.03 s  chamber.v_o2 valve.close
-  233.29 s  chamber.v_fore valve.close
-  233.55 s  chamber.v_rough valve.open
-  237.94 s  chamber.v_rough valve.close
-  238.35 s  chamber.v_fore valve.open
-  238.61 s  chamber.v_gate valve.open
-  239.42 s  chamber.flow_check_o2: step 4 of 4
-  240.33 s  chamber.v_gate valve.close
-  256.14 s  chamber.v_o2 valve.open
-  256.40 s  chamber.mfc_o2 mfc.set_flow 50
-  275.69 s  chamber.mfc_o2 mfc.set_flow 0
-  275.70 s  chamber.v_o2 valve.close
-  287.96 s  chamber.v_fore valve.close
-  288.22 s  chamber.v_rough valve.open
-  292.87 s  chamber.v_rough valve.close
-  293.28 s  chamber.v_fore valve.open
-  293.54 s  chamber.v_gate valve.open
-  294.34 s  chamber is high_vacuum
-  294.34 s  chamber.flow_check_o2 succeeds
-  294.34 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  294.34 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-       end  behind g_chamber.pressure, at s1, the end of n19: 0.158, and 0.0499 with no fault
-       end  behind g_baratron.pressure, at s1, the end of n19: 0.158, and 0.0499 with no fault
-       end  behind g_chamber.pressure, at s2, the end of n19: 0.157, and 0.0499 with no fault
-       end  behind g_baratron.pressure, at s2, the end of n19: 0.157, and 0.0499 with no fault
-       end  behind g_chamber.pressure, at s3, the end of n19: 0.158, and 0.0499 with no fault
-       end  behind g_baratron.pressure, at s3, the end of n19: 0.158, and 0.0499 with no fault
-       end  behind g_chamber.pressure, at s4, the end of n19: 0.158, and 0.0499 with no fault
-       end  behind g_baratron.pressure, at s4, the end of n19: 0.158, and 0.0499 with no fault
-       end  behind g_chamber.pressure, at the end: 0.0619, and 7.65e-5 with no fault
-       end  behind g_baratron.pressure, at the end: 0.0619, and 7.65e-5 with no fault
+   15.81 s  chamber.v_o2 valve.open
+   16.06 s  chamber.mfc_o2 mfc.set_flow 10
+   94.53 s  chamber.mfc_o2 mfc.set_flow 0
+   94.54 s  chamber.v_o2 valve.close
+  106.79 s  chamber.v_fore valve.close
+  107.04 s  chamber.v_rough valve.open
+  111.11 s  chamber.v_rough valve.close
+  111.51 s  chamber.v_fore valve.open
+  111.76 s  chamber.v_gate valve.open
+  112.56 s  chamber.flow_check_o2: step 2 of 4
+  113.48 s  chamber.v_gate valve.close
+  129.28 s  chamber.v_o2 valve.open
+  129.53 s  chamber.mfc_o2 mfc.set_flow 25
+  163.46 s  chamber.mfc_o2 mfc.set_flow 0
+  163.47 s  chamber.v_o2 valve.close
+  175.72 s  chamber.v_fore valve.close
+  175.97 s  chamber.v_rough valve.open
+  180.24 s  chamber.v_rough valve.close
+  180.64 s  chamber.v_fore valve.open
+  180.89 s  chamber.v_gate valve.open
+  181.69 s  chamber.flow_check_o2: step 3 of 4
+  182.61 s  chamber.v_gate valve.close
+  198.41 s  chamber.v_o2 valve.open
+  198.66 s  chamber.mfc_o2 mfc.set_flow 40
+  220.83 s  chamber.mfc_o2 mfc.set_flow 0
+  220.84 s  chamber.v_o2 valve.close
+  233.09 s  chamber.v_fore valve.close
+  233.34 s  chamber.v_rough valve.open
+  237.72 s  chamber.v_rough valve.close
+  238.12 s  chamber.v_fore valve.open
+  238.37 s  chamber.v_gate valve.open
+  239.17 s  chamber.flow_check_o2: step 4 of 4
+  240.09 s  chamber.v_gate valve.close
+  255.89 s  chamber.v_o2 valve.open
+  256.14 s  chamber.mfc_o2 mfc.set_flow 50
+  275.42 s  chamber.mfc_o2 mfc.set_flow 0
+  275.43 s  chamber.v_o2 valve.close
+  287.68 s  chamber.v_fore valve.close
+  287.93 s  chamber.v_rough valve.open
+  292.57 s  chamber.v_rough valve.close
+  292.97 s  chamber.v_fore valve.open
+  293.22 s  chamber.v_gate valve.open
+  294.01 s  chamber is high_vacuum
+  294.01 s  chamber.flow_check_o2 succeeds
+  294.01 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  294.01 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+       end  behind g_chamber.pressure, at s1, the end of n19: 0.158, and 0.05 with no fault
+       end  behind g_baratron.pressure, at s1, the end of n19: 0.158, and 0.05 with no fault
+       end  behind g_chamber.pressure, at s2, the end of n19: 0.158, and 0.05 with no fault
+       end  behind g_baratron.pressure, at s2, the end of n19: 0.158, and 0.05 with no fault
+       end  behind g_chamber.pressure, at s3, the end of n19: 0.158, and 0.05 with no fault
+       end  behind g_baratron.pressure, at s3, the end of n19: 0.158, and 0.05 with no fault
+       end  behind g_chamber.pressure, at s4, the end of n19: 0.158, and 0.05 with no fault
+       end  behind g_baratron.pressure, at s4, the end of n19: 0.158, and 0.05 with no fault
+       end  behind g_chamber.pressure, at the end: 0.0632, and 8.54e-5 with no fault
+       end  behind g_baratron.pressure, at the end: 0.0632, and 8.54e-5 with no fault
        end  chamber.g_chamber ok: pressure 1e-5 Torr, reads 3.16e-6 Torr
 ```
 
@@ -7376,20 +7305,20 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.mfc_ar:passing_sccm=5 @ s4.n16+90%'`, `--sim-fault ai_mfc.ar_flow:passing_sccm=5`
 
 ```text
-  299.27 s  fault: chamber.mfc_ar:passing_sccm=5
-  300.28 s  chamber.v_fore valve.close
-  300.54 s  chamber.v_rough valve.open
-  311.46 s  chamber.v_rough valve.close
-  311.87 s  chamber.v_fore valve.open
-  312.13 s  chamber.v_gate valve.open
-  312.93 s  chamber is high_vacuum
-  312.93 s  chamber.flow_check_o2 succeeds
-  312.93 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-  312.93 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  312.93 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
-  342.93 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
-  342.93 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
-  342.93 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  298.96 s  fault: chamber.mfc_ar:passing_sccm=5
+  299.97 s  chamber.v_fore valve.close
+  300.22 s  chamber.v_rough valve.open
+  311.12 s  chamber.v_rough valve.close
+  311.52 s  chamber.v_fore valve.open
+  311.77 s  chamber.v_gate valve.open
+  312.56 s  chamber is high_vacuum
+  312.56 s  chamber.flow_check_o2 succeeds
+  312.56 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+  312.56 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  312.56 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
+  342.56 s  chamber says high_vacuum, but not on the plant: mfc_ar idle
+  342.56 s  chamber says high_vacuum, but not by its reading: g_chamber below 0.0001
+  342.56 s  chamber says high_vacuum, but not on the plant: g_chamber below 0.0001
        end  chamber.g_chamber ok: pressure 2.82e-4 Torr, reads 2.82e-4 Torr
        end  chamber.g_baratron ok: pressure 2.82e-4 Torr, reads 2.75e-4 Torr
        end  chamber.mfc_ar idle: flow 0 sccm; entering 5 sccm, reads 0 sccm
@@ -7404,25 +7333,25 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.mfc_o2:wide_open @ s4.n4'`, `--sim-fault ai_mfc.o2_flow:wide_open`
 
 ```text
-  252.59 s  fault: chamber.mfc_o2:wide_open
-  268.72 s  as with no fault up to here, 4 events
-  286.03 s  chamber.mfc_o2 mfc.set_flow 0
-  286.04 s  chamber.v_o2 valve.close
-  298.30 s  chamber.v_fore valve.close
-  298.56 s  chamber.v_rough valve.open
-  307.93 s  chamber.v_rough valve.close
-  308.34 s  chamber.v_fore valve.open
-  308.60 s  chamber.v_gate valve.open
-  309.40 s  chamber is high_vacuum
-  309.40 s  chamber.flow_check_o2 succeeds
-       end  behind g_chamber.pressure, at s4, the end of n11: 0.0896, and 0.131 with no fault
-       end  behind g_baratron.pressure, at s4, the end of n11: 0.0896, and 0.131 with no fault
-       end  behind g_chamber.pressure, at s4, the end of n12: 0.601, and 0.643 with no fault
-       end  behind g_baratron.pressure, at s4, the end of n12: 0.601, and 0.643 with no fault
-       end  behind g_chamber.pressure, at s4, the end of n15: 0.602, and 0.643 with no fault
-       end  behind g_baratron.pressure, at s4, the end of n15: 0.602, and 0.643 with no fault
-       end  behind g_chamber.pressure, at s4, the end of n16: 0.603, and 0.644 with no fault
-       end  behind g_baratron.pressure, at s4, the end of n16: 0.603, and 0.644 with no fault
+  252.32 s  fault: chamber.mfc_o2:wide_open
+  268.43 s  as with no fault up to here, 4 events
+  285.73 s  chamber.mfc_o2 mfc.set_flow 0
+  285.74 s  chamber.v_o2 valve.close
+  297.99 s  chamber.v_fore valve.close
+  298.24 s  chamber.v_rough valve.open
+  307.60 s  chamber.v_rough valve.close
+  308.00 s  chamber.v_fore valve.open
+  308.25 s  chamber.v_gate valve.open
+  309.04 s  chamber is high_vacuum
+  309.04 s  chamber.flow_check_o2 succeeds
+       end  behind g_chamber.pressure, at s4, the end of n11: 0.0889, and 0.131 with no fault
+       end  behind g_baratron.pressure, at s4, the end of n11: 0.0889, and 0.131 with no fault
+       end  behind g_chamber.pressure, at s4, the end of n12: 0.601, and 0.642 with no fault
+       end  behind g_baratron.pressure, at s4, the end of n12: 0.601, and 0.642 with no fault
+       end  behind g_chamber.pressure, at s4, the end of n15: 0.601, and 0.643 with no fault
+       end  behind g_baratron.pressure, at s4, the end of n15: 0.601, and 0.643 with no fault
+       end  behind g_chamber.pressure, at s4, the end of n16: 0.602, and 0.644 with no fault
+       end  behind g_baratron.pressure, at s4, the end of n16: 0.602, and 0.644 with no fault
        end  chamber.mfc_o2 idle: flow 50 sccm; entering 0 sccm, reads 50 sccm
 ```
 
@@ -7433,17 +7362,17 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.mfc_o2:offset_v=0.5 @ s4.n4'`, `--sim-fault ai_mfc.o2_flow:offset_v=0.5`
 
 ```text
-  252.59 s  fault: chamber.mfc_o2:offset_v=0.5
-  268.72 s  as with no fault up to here, 4 events
-  287.38 s  chamber.mfc_o2 mfc.set_flow 0
-  287.39 s  chamber.v_o2 valve.close
-  299.65 s  chamber.v_fore valve.close
-  299.91 s  chamber.v_rough valve.open
-  309.39 s  chamber.v_rough valve.close
-  309.80 s  chamber.v_fore valve.open
-  310.06 s  chamber.v_gate valve.open
-  310.86 s  chamber is high_vacuum
-  310.86 s  chamber.flow_check_o2 succeeds
+  252.32 s  fault: chamber.mfc_o2:offset_v=0.5
+  268.43 s  as with no fault up to here, 4 events
+  287.08 s  chamber.mfc_o2 mfc.set_flow 0
+  287.09 s  chamber.v_o2 valve.close
+  299.34 s  chamber.v_fore valve.close
+  299.59 s  chamber.v_rough valve.open
+  309.06 s  chamber.v_rough valve.close
+  309.46 s  chamber.v_fore valve.open
+  309.71 s  chamber.v_gate valve.open
+  310.50 s  chamber is high_vacuum
+  310.50 s  chamber.flow_check_o2 succeeds
        end  behind g_chamber.pressure, at s4, the end of n11: 0.109, and 0.131 with no fault
        end  behind g_baratron.pressure, at s4, the end of n11: 0.109, and 0.131 with no fault
        end  chamber.mfc_o2 idle: flow 0 sccm; entering 0 sccm, reads 2.5 sccm
@@ -7456,13 +7385,13 @@ what is true, and what the tool reads.
 `cargo xtask trials --tool rie --cell 'chamber.flow_check_o2[o2_points] / chamber.mfc_o2:delivers_pct=80 @ s4.n12+90%'`, `--sim-fault ai_mfc.o2_flow:delivers_pct=80`
 
 ```text
-  286.50 s  fault: chamber.mfc_o2:delivers_pct=80
-  300.54 s  as with no fault up to here, 4 events
-  310.08 s  chamber.v_rough valve.close
-  310.49 s  chamber.v_fore valve.open
-  310.75 s  chamber.v_gate valve.open
-  311.55 s  chamber is high_vacuum
-  311.55 s  chamber.flow_check_o2 succeeds
+  286.20 s  fault: chamber.mfc_o2:delivers_pct=80
+  300.22 s  as with no fault up to here, 4 events
+  309.75 s  chamber.v_rough valve.close
+  310.15 s  chamber.v_fore valve.open
+  310.40 s  chamber.v_gate valve.open
+  311.19 s  chamber is high_vacuum
+  311.19 s  chamber.flow_check_o2 succeeds
        end  behind mfc_o2.flow, at s4, the end of n12: 40, and 50 with no fault
        end  every device is as with no fault
 ```
@@ -7475,11 +7404,11 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: chamber.v_fore:stuck
-  107.14 s  RIE-H3 holds for 9.41 s: The chamber is roughed with the foreline valve open to a turning turbo
-  180.24 s  RIE-H3 holds for 9.61 s: The chamber is roughed with the foreline valve open to a turning turbo
-  241.78 s  RIE-H3 holds for 9.72 s: The chamber is roughed with the foreline valve open to a turning turbo
-  300.54 s  RIE-H3 holds for 9.98 s: The chamber is roughed with the foreline valve open to a turning turbo
-  311.60 s  as with no fault up to here, 48 events
+  107.09 s  RIE-H3 holds for 9.40 s: The chamber is roughed with the foreline valve open to a turning turbo
+  180.10 s  RIE-H3 holds for 9.60 s: The chamber is roughed with the foreline valve open to a turning turbo
+  241.55 s  RIE-H3 holds for 9.71 s: The chamber is roughed with the foreline valve open to a turning turbo
+  300.22 s  RIE-H3 holds for 9.97 s: The chamber is roughed with the foreline valve open to a turning turbo
+  311.24 s  as with no fault up to here, 48 events
        end  every device is as with no fault
 ```
 
@@ -7492,9 +7421,9 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: loadlock.g_lock:dead
     0.02 s  as with no fault up to here, 4 events
-    0.27 s  loadlock is rough_vacuum
-    0.27 s  loadlock.pump_down succeeds
-    0.27 s  loadlock says rough_vacuum, but not on the plant: g_lock below 0.1
+    0.26 s  loadlock is rough_vacuum
+    0.26 s  loadlock.pump_down succeeds
+    0.26 s  loadlock says rough_vacuum, but not on the plant: g_lock below 0.1
        end  loadlock.g_lock under_range: pressure 0.0203 Torr, reads 1e-4 Torr
 ```
 
@@ -7507,41 +7436,22 @@ what is true, and what the tool reads.
 ```text
    -0.01 s  fault: loadlock.g_lock:offset_v=-0.5
     0.02 s  as with no fault up to here, 4 events
-   13.32 s  loadlock is rough_vacuum
-   13.32 s  loadlock.pump_down succeeds
-   13.32 s  loadlock says rough_vacuum, but not on the plant: g_lock below 0.1
+   13.31 s  loadlock is rough_vacuum
+   13.31 s  loadlock.pump_down succeeds
+   13.31 s  loadlock says rough_vacuum, but not on the plant: g_lock below 0.1
        end  loadlock.g_lock ok: pressure 0.0203 Torr, reads 0.00642 Torr
 ```
 
-### `loadlock.pump_down / loadlock.g_lock:offset_v=0.5 @ n5`
+### `loadlock.pump_down / plant:air_lost @ after`
 
-**Silent**. Of its 9 points: Silent at 1; Masked at 8. `MMMMMMMSM`
+**Silent**. Of its 9 points: Silent at 1; Detected, at rest at 8. `DDDDDDDDS`
 
-`cargo xtask trials --tool rie --cell 'loadlock.pump_down / loadlock.g_lock:offset_v=0.5 @ n5'`, `--sim-fault ai_ll.ch1.value:offset_v=0.5`
-
-```text
-   15.57 s  fault: loadlock.g_lock:offset_v=0.5
-   15.57 s  loadlock is rough_vacuum
-   15.57 s  loadlock.pump_down succeeds
-   15.57 s  loadlock says rough_vacuum, but not by its reading: g_lock below 0.1
-       end  loadlock.g_lock ok: pressure 0.0203 Torr, reads 0.0642 Torr
-```
-
-### `loadlock.pump_down / plant:air_lost @ n5`
-
-**Silent**. Of its 9 points: Silent at 2; Detected, at rest at 7. `DDDDDDDSS`
-
-`cargo xtask trials --tool rie --cell 'loadlock.pump_down / plant:air_lost @ n5'`, `--sim-fault plant:air_lost`
+`cargo xtask trials --tool rie --cell 'loadlock.pump_down / plant:air_lost @ after'`, `--sim-fault plant:air_lost`
 
 ```text
-   15.57 s  fault: plant:air_lost
-   15.57 s  loadlock is rough_vacuum
-   15.57 s  loadlock.pump_down succeeds
-   15.57 s  loadlock says rough_vacuum, but not on the plant: v_rough open
-   45.57 s  loadlock says rough_vacuum, but not on the plant: v_rough open
-   45.57 s  loadlock says rough_vacuum, but not by its reading: g_lock below 0.1
-   45.57 s  loadlock says rough_vacuum, but not on the plant: g_lock below 0.1
-       end  loadlock.g_lock ok: pressure 0.106 Torr, reads 0.106 Torr
+   16.56 s  fault: plant:air_lost
+   46.55 s  loadlock says rough_vacuum, but not on the plant: v_rough open
+       end  loadlock.g_lock ok: pressure 0.071 Torr, reads 0.071 Torr
        end  loadlock.v_rough open: position 0
 ```
 
@@ -7553,10 +7463,10 @@ what is true, and what the tool reads.
 
 ```text
    -0.01 s  fault: loadlock.g_lock:offset_v=0.5
-    0.27 s  as with no fault up to here, 4 events
-    0.71 s  loadlock is vented
-    0.71 s  loadlock.vent succeeds
-    0.71 s  loadlock says vented, but not on the plant: g_lock above 700
+    0.26 s  as with no fault up to here, 4 events
+    0.69 s  loadlock is vented
+    0.69 s  loadlock.vent succeeds
+    0.69 s  loadlock says vented, but not on the plant: g_lock above 700
        end  loadlock.g_lock over_range: pressure 760 Torr, reads 1000 Torr
 ```
 
@@ -7566,13 +7476,13 @@ A run that only takes longer is Masked. These took 1 s longer or more.
 
 | Behavior | Fault | With no fault | The longest |
 | --- | --- | --- | --- |
-| `chamber.leak_check` | `chamber.v_gate:slow=2` | 16.67 s | 18.27 s |
-| `chamber.flow_check_ar[ar_points]` | `chamber.v_rough:slow=2` | 237.41 s | 238.92 s |
-| `chamber.flow_check_ar[ar_points]` | `chamber.v_gate:slow=2` | 237.41 s | 243.66 s |
-| `chamber.flow_check_ar[ar_points]` | `chamber.v_ar:slow=2` | 237.41 s | 239.09 s |
-| `chamber.flow_check_o2[o2_points]` | `chamber.v_rough:slow=2` | 311.60 s | 313.11 s |
-| `chamber.flow_check_o2[o2_points]` | `chamber.v_gate:slow=2` | 311.60 s | 317.85 s |
-| `loadlock.pump_down` | `loadlock.g_lock:offset_v=0.5` | 15.57 s | 18.92 s |
+| `chamber.leak_check` | `chamber.v_gate:slow=2` | 16.65 s | 18.25 s |
+| `chamber.flow_check_ar[ar_points]` | `chamber.v_rough:slow=2` | 237.05 s | 238.56 s |
+| `chamber.flow_check_ar[ar_points]` | `chamber.v_gate:slow=2` | 237.05 s | 243.30 s |
+| `chamber.flow_check_ar[ar_points]` | `chamber.v_ar:slow=2` | 237.05 s | 238.72 s |
+| `chamber.flow_check_o2[o2_points]` | `chamber.v_rough:slow=2` | 311.24 s | 312.75 s |
+| `chamber.flow_check_o2[o2_points]` | `chamber.v_gate:slow=2` | 311.24 s | 317.49 s |
+| `loadlock.pump_down` | `loadlock.g_lock:offset_v=0.5` | 15.56 s | 18.91 s |
 
 ## The table
 
@@ -7597,7 +7507,7 @@ the cell, as in the first table; one that fails is **bold**.
 | `chamber.v_ar:leaks_by=1` | M | **S** | M | M | M | M | **S** | M | M | M | M |
 | `chamber.v_o2:stuck` | **S** | **S** | **S** | M | M | **S** | **S** | **S** | M | M | **S** |
 | `chamber.v_o2:leaks_by=1` | M | **S** | M | M | M | M | **S** | M | M | M | M |
-| `chamber.tmp:stalled` | **R** | D | D | **R** | D | **R** | D | D | D | **R** | **R** |
+| `chamber.tmp:stalled` | **R** | D | D | D | D | **R** | D | D | D | **R** | **R** |
 | `chamber.rf:dark` | M | M | D | M | M | M | M | **S** | M | M | M |
 | `chamber.rf:strikes_at=0.03` | M | M | D | M | M | M | M | D | M | M | M |
 | `chamber.v_rough[di.ch1]:force=0` | D | M | D | D | M | M | M | M | M | D | D |
@@ -7612,10 +7522,10 @@ the cell, as in the first table; one that fails is **bold**.
 | `chamber.v_ar[di.ch5]:force=1` | **R** | D | **R** | **R** | D | M | D | D | D | **R** | **R** |
 | `chamber.v_ar[di.ch6]:force=0` | **R** | D | **R** | **R** | D | M | D | D | D | **R** | **R** |
 | `chamber.v_ar[di.ch6]:force=1` | **R** | M | D | M | M | **R** | M | D | M | D | M |
-| `chamber.tmp[di.ch7]:force=0` | **R** | D | D | **R** | D | **R** | D | D | D | **R** | **R** |
+| `chamber.tmp[di.ch7]:force=0` | **R** | D | D | D | D | **R** | D | D | D | **R** | **R** |
 | `chamber.tmp[di.ch7]:force=1` | **R** | M | **R** | **R** | M | M | M | M | M | M | M |
 | `chamber.tmp[di.ch8]:force=0` | M | M | M | M | M | M | M | M | M | M | M |
-| `chamber.tmp[di.ch8]:force=1` | **R** | D | D | **R** | D | **R** | D | D | D | **R** | **R** |
+| `chamber.tmp[di.ch8]:force=1` | **R** | D | D | D | D | **R** | D | D | D | **R** | **R** |
 | `chamber.g_chamber[ai.ch1.error]:force=1` | **R** | **R** | **R** | **R** | **S** | **R** | **R** | D | D | **R** | **R** |
 | `chamber.g_chamber:leak=1` | **R** | M | **R** | **R** | M | D | **S** | **S** | **S** | **R** | **R** |
 | `chamber.g_chamber:leak=5` | **R** | M | **R** | **R** | M | **R** | D | D | D | **R** | **R** |
@@ -7716,7 +7626,7 @@ the cell, as in the first table; one that fails is **bold**.
 | `loadlock.g_lock:dead` | M | M | M | **S** | **R** |
 | `loadlock.g_lock:frozen` | M | M | M | **R** | **R** |
 | `loadlock.g_lock:offset_v=-0.5` | M | M | M | **S** | **R** |
-| `loadlock.g_lock:offset_v=0.5` | M | M | M | **S** | **S** |
+| `loadlock.g_lock:offset_v=0.5` | M | M | M | M | **S** |
 
 ### Behind no device: the bus, the air, loose inputs
 
