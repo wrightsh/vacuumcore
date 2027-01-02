@@ -6,7 +6,7 @@
 | --- | --- |
 | In a device file | `type = "cryo_pump"` |
 | State machine | [crates/vc-device/src/cryo.rs](../../crates/vc-device/src/cryo.rs) |
-| VacuumCore | 0.24.0 |
+| VacuumCore | 0.25.0 |
 | [Assumptions](#assumptions) | approved 2026-12-27 |
 
 ## What it is

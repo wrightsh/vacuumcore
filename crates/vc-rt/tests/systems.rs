@@ -3338,30 +3338,32 @@ fn a_tools_check_fails_in_the_cycle_after_a_trip() {
 }
 
 /// F024 from a tree: the demo's gate, opened by a behavior in the cycle the
-/// pressure rises, is refused as a person's Open is. The gauge is after the
+/// pressure rises or the gauge goes invalid, is refused as a person's Open is. The gauge is after the
 /// gate in the file.
 #[test]
 fn a_trees_open_in_the_cycle_the_pressure_rises_is_refused() {
     let chamber = r#"{ "states": ["any"], "behaviors": [
       { "name": "open_gate", "root": { "kind": "command", "title": "Open gate",
         "commands": [ { "device": "v_gate", "command": "valve.open" } ] } } ] }"#;
-    let mut r = rig_devices(DEMO_DEVICES, chamber, &[], None);
-    r.force(GAUGE, Some(gauge_raw(3.0)));
-    r.steps(3);
-    assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
-    r.force(GAUGE, Some(gauge_raw(7.0)));
-    assert_eq!(r.start("chamber", "open_gate"), Applied);
-    assert!(r.pressure() > 1.0, "{} Torr", r.pressure());
-    assert_eq!(r.valve(GATE), ValveState::Closed);
-    assert_eq!(r.finish("chamber", 5), RunStatus::Failed);
-    assert_eq!(
-        r.failure("chamber").reason,
-        FailReason::Rejected {
-            device: r.id(GATE),
-            reason: RejectReason::Interlocked,
-            interlock: Some(0),
-        }
-    );
+    // 10 Torr, and over the input's range.
+    for lost in [gauge_raw(7.0), i32::from(i16::MAX)] {
+        let mut r = rig_devices(DEMO_DEVICES, chamber, &[], None);
+        r.force(GAUGE, Some(gauge_raw(3.0)));
+        r.steps(3);
+        assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
+        r.force(GAUGE, Some(lost));
+        assert_eq!(r.start("chamber", "open_gate"), Applied);
+        assert_eq!(r.valve(GATE), ValveState::Closed);
+        assert_eq!(r.finish("chamber", 5), RunStatus::Failed);
+        assert_eq!(
+            r.failure("chamber").reason,
+            FailReason::Rejected {
+                device: r.id(GATE),
+                reason: RejectReason::Interlocked,
+                interlock: Some(0),
+            }
+        );
+    }
 }
 
 /// F014, D241: a system's switch to Behavior and a start, taken with All off and

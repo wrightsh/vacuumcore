@@ -1,10 +1,9 @@
 # Goal 25 — Cyclic control integrity
 
-Status: current, planned 2027-01-01, cut down the same day (D251). Steps 25.1
-to 25.5 are done: the cycle has its new order, the trials of both tools have
-been run on it, All off has its own place, and a start names its version. 25.6
-is built and tested, and the user has looked at the screens. Next is 25.7. The user approves both tools' documents in 25.7;
-until then `cargo xtask trials --check`, and with it CI, fails on the approvals.
+Status: done; steps 25.1 to 25.7, version 0.25.0 (2027-01-02). Planned 2027-01-01 and
+cut down the same day (D251). The cycle has its new order, All off has its own place, a
+start names its version, and a logout releases no override (D252). The user has approved
+the trial documents of both tools, and the checks on the target are met.
 
 Six small changes to how the cyclic task decides, each for a finding of the
 [production review](../review/README.md). No device kind, no mode, no file
@@ -195,9 +194,10 @@ and after compare the code alone.
   nothing; Release says what will move and that is what moves; All off and a
   lost bus clear it; the log names what was left on; the user looks at both
   applications.
-- [ ] **25.7 Documents, target, and close.** The trials again; the user reads
+- [x] **25.7 Documents, target, and close.** The trials again; the user reads
   the changed trial documents and approves them. Timing on the target. Version
-  0.25.0, and its notes say that a logout no longer releases an override.
+  0.25.0, and its notes say that a logout no longer releases an override. Done
+  2027-01-02; the runs are in [target-setup.md](../target-setup.md).
 
 ## What the tests of 25.1 show
 
@@ -335,6 +335,24 @@ is still 25.7's.
 - An automatic logout closes any question that is open. `vc-bench` has no automatic
   logout, as before; it has the line, the question, and the list.
 
+## Notes for 0.25.0
+
+What someone who ran 0.24 should know. No device, behavior, recipe, or access file
+changes its format.
+
+- **A logout no longer releases an override.** It stays on until Release, All off, a lost
+  bus, or the end of the program, and is shown on every tab. Release asks first.
+- **A command in the cycle a device faults** is refused, where it could hide the fault.
+  Send it again after the Reset.
+- **Behaviors run a cycle sooner at each node** that waits for a device, as the trees see
+  the devices of the same cycle.
+- **All off is never refused,** and what is sent with it in one cycle is.
+- **A start can be refused with "the behavior has been changed"**, when it was saved
+  again or deleted in between. Start it again.
+- **The command log:** a command has no `cause` key any more, which only the release at a
+  logout had. `logout` and `auto-logout` have a `detail` when overrides were left on.
+- **Themes** have a new size, `dialog_width`. A theme of one's own takes it from its base.
+
 ## Acceptance criteria
 
 - **G25-01** The gate's Open in the cycle the pressure passes 0.1 Torr, or the
@@ -357,6 +375,20 @@ is still 25.7's.
   longest work of a cycle is at most half the period, 5 ms at 10 ms (D246).
 - **G25-09** Every trial cell whose class moved is explained, and the user has
   approved both tools' documents.
+
+Where each is met:
+
+| | Met by |
+|---|---|
+| G25-01 | `interlocks.rs`, `an_open_in_the_cycle_its_pressure_is_lost_is_refused_in_every_order`; `systems.rs`, `a_trees_open_in_the_cycle_the_pressure_rises_is_refused` |
+| G25-02 | `interlocks.rs`, `two_opens_in_one_cycle_cannot_both_pass` |
+| G25-03 | `systems.rs`, `a_tools_check_fails_on_the_state_of_a_system_with_a_new_fault` |
+| G25-04 | `local.rs`, `no_command_sent_before_an_all_off_comes_after_it`; `gateway.rs`, `all_off_is_accepted_with_the_queue_full`; `recipes.rs`, `all_off_drops_a_start_that_waits_for_its_table` |
+| G25-05 | `local.rs`, the two tests of a ring refilled while it is read |
+| G25-06 | `behaviors.rs`, the `a_start_…` tests; `systems.rs`, `a_start_runs_only_the_version_it_names`. For two behaviors with the very same tree, and for what a tool's `run` nodes start, see 25.5 |
+| G25-07 | `vc-gateway/tests/interlocks.rs`, the two `a_logout_…` tests; the operator application's tests |
+| G25-08 | `no_alloc.rs`; on the target the timing pair, 0.22 ms the longest work of a cycle |
+| G25-09 | 25.3 above, and the user's approval of both tools, 2027-01-02 |
 
 ## Risks
 

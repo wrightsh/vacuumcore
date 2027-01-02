@@ -2835,6 +2835,38 @@ off, and XFCE's presentation mode on.
 - **Work per cycle is 8.7 µs more in B**, 0.09 % of a cycle. That is the port, its
   instrument, and whatever else differs between the two versions; they were not separated.
 
+### Cyclic control integrity on the target (Goal 25 step 25.7)
+
+Run 2027-01-02. All of it passed.
+**1. Timing** (D216, D246), both runs on the same morning, 30 minutes each, made as
+those of Goal 24 above with `target/bench-25/run.sh a` and then `b`: the operator
+application on the small bench set-up, `recipe` on `flow_steps`, `stress-ng --cpu 5 --io 1
+--vm 1 --timeout 1800` beside it, the heater's switch off, and XFCE's presentation mode on.
+Run A is version 0.24.0 with its own tool files, run B is 0.25.0. Both are on the same bus
+file, without the serial port's instrument.
+
+It passes with 0 overruns in both, both maximum latencies under 200 µs, the 99.9 % level of
+run B at most 35 µs above run A's, and in each the longest work of a cycle at most 5 ms.
+
+**2. Outputs off,** with 0.25.0 and `recipe` running, so that the LED on EL2008 output 5
+blinks and the meter on EL4002 channel 1 steps. Both go off each time: All off; the window
+closed (the end of run B will do); from a new start, `pkill -9 -x vc-operator-b`.
+
+| Check | Result |
+|---|---|
+| Run A | 184 947 cycles, period 9921 / 9999 / 10078 µs, max latency 91 µs, 0 overruns. Mean 10.3, 99.9 % within 60 µs, none over 100 µs; work mean 32.3, max 217.9 µs |
+| Run B | 182 424 cycles, period 9924 / 10000 / 10074 µs, max latency 81 µs, 0 overruns. Mean 10.3, 99.9 % within 60 µs, none over 100 µs; work mean 34.1, max 198.8 µs |
+| The pair by D216, and the work by D246 | **Met.** 0 overruns, both maxima under 200 µs, the 99.9 % level of B the same as A's, where 35 µs more is allowed; the longest work 0.22 ms, where 5 is allowed |
+| Off when the program is closed | **Yes.** LED and meter seen to go off by the user at the end of run B, which SIGTERM closed with `recipe` running |
+| Off after All off | **Yes,** seen by the user |
+| Off after `kill -9` | **Yes,** seen by the user |
+
+- **Work per cycle is 1.8 µs more in B**, 0.02 % of a cycle.
+- **At the end of run A the window did not close within 3 s of SIGTERM.** That is version
+  0.24.0. The outputs were off by then, and the log has its `shutdown` and the timing its
+  lines, as D227 has it. Why the window did not answer was not looked for; run B's closed
+  in time.
+
 ### Where the wake-up latency comes from (2026-12-21)
 
 *Later:* these are from before the second memory module of 2026-12-30, after which the

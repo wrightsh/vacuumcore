@@ -298,7 +298,7 @@ Do the development steps first, then:
 | [docs/goals/goal-22-simulator-window.md](docs/goals/goal-22-simulator-window.md) | Goal 22: a window on the simulated plant, with faults by a click, pause, and step |
 | [docs/goals/goal-23-trials.md](docs/goals/goal-23-trials.md) | Goal 23: trials, which judge every behavior under every simulated fault |
 | [docs/goals/goal-24-omega-platinum.md](docs/goals/goal-24-omega-platinum.md) | Goal 24: Omega CN16DPT temperature controller over Modbus RTU |
-| [docs/goals/goal-25-cyclic-control-integrity.md](docs/goals/goal-25-cyclic-control-integrity.md) | Goal 25: cyclic control integrity (current) |
+| [docs/goals/goal-25-cyclic-control-integrity.md](docs/goals/goal-25-cyclic-control-integrity.md) | Goal 25: cyclic control integrity |
 | [docs/review/README.md](docs/review/README.md) | Production review, findings and remediation roadmap |
 | [docs/trials/rie.md](docs/trials/rie.md) | The trials of the demo tool: what each behavior does under each simulated fault. Built, not edited |
 | [docs/trials/evaporator.md](docs/trials/evaporator.md) | The same for the simulated evaporator |
