@@ -3284,7 +3284,6 @@ fn settings_never_change_under_a_run() {
 
 // Goal 25: what one cycle decides. Written in step 25.1 to show what the
 // findings of the production review did, and turned by the step that changed it.
-// One that still shows a finding names the step to come.
 
 /// F029: the tool's check does not pass on a state whose system has a device
 /// that went to Fault by this cycle's inputs, nor in the next cycle: the state
@@ -3365,10 +3364,10 @@ fn a_trees_open_in_the_cycle_the_pressure_rises_is_refused() {
     );
 }
 
-/// F014: a system's switch to Behavior and a start, behind All off in one
-/// cycle, leave the behavior running after it. Step 25.4 refuses both.
+/// F014, D241: a system's switch to Behavior and a start, taken with All off and
+/// behind it, are refused.
 #[test]
-fn a_start_behind_all_off_in_one_cycle_runs() {
+fn a_start_behind_all_off_in_one_cycle_is_refused() {
     let mut r = rig();
     let system = r.system("chamber");
     r.step(&[
@@ -3384,7 +3383,7 @@ fn a_start_behind_all_off_in_one_cycle_runs() {
             recipe: None,
         },
     ]);
-    assert_eq!(r.owner("chamber").mode, Mode::Behavior);
-    assert_eq!(r.owner("chamber").run, RunStatus::Running);
-    assert_eq!(r.snap.rejected_commands, 0);
+    assert_eq!(r.owner("chamber").mode, Mode::Manual);
+    assert_eq!(r.owner("chamber").run, RunStatus::Idle);
+    assert_eq!(r.snap.rejected_commands, 2);
 }

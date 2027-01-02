@@ -329,7 +329,7 @@ behavior trees; devices run state machines.
   numbers over two registers, which the port now reads and writes.
   Plan: [docs/goals/goal-24-omega-platinum.md](docs/goals/goal-24-omega-platinum.md)
 
-- **Goal 25 — Cyclic control integrity.** Current; steps 25.1 to 25.3 done. Every
+- **Goal 25 — Cyclic control integrity.** Current; steps 25.1 to 25.4 done. Every
   device reads its inputs before anything is decided, so the order of the
   device file no longer matters to an interlock. All off goes first and
   cannot be refused, a cycle takes only what was waiting, a start runs the

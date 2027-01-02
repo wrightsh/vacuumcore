@@ -2044,6 +2044,21 @@ impl Gateway {
         }
     }
 
+    /// All off: a start that waits here for its recipe's table is not on the
+    /// queue, where the task would refuse it, so it is refused here (D241).
+    /// The table is loaded all the same.
+    fn drop_waiting_starts(&mut self) {
+        let waiting: Vec<u32> = self
+            .load_starts
+            .iter_mut()
+            .filter_map(|s| s.take().map(|s| s.seq))
+            .collect();
+        for seq in waiting {
+            let result = CommandResult::Rejected(RejectReason::OverriddenByAllOff);
+            self.finish_start(seq, result);
+        }
+    }
+
     /// A start that never reached the queue ends with `result`.
     fn finish_start(&mut self, seq: u32, result: CommandResult) {
         let sent = self
@@ -2224,6 +2239,20 @@ impl Gateway {
                 self.records[n].result = RecordResult::Done(outcome);
                 self.waiting -= 1;
                 done.push(n);
+                if self.records[n].command == Some(CommandId::ALL_OFF) {
+                    // One sent before it that the task had not taken was
+                    // done with it, and has no outcome of its own.
+                    for (n, earlier) in self.records.iter_mut().take(n).enumerate() {
+                        if earlier.command == Some(CommandId::ALL_OFF)
+                            && matches!(earlier.result, RecordResult::Sent { .. })
+                        {
+                            let seq = earlier.seq;
+                            earlier.result = RecordResult::Done(Outcome { seq, ..outcome });
+                            self.waiting -= 1;
+                            done.push(n);
+                        }
+                    }
+                }
                 if outcome.result == CommandResult::Applied {
                     applied.push(n);
                 }
@@ -2739,9 +2768,14 @@ impl Gateway {
             Ok(_) => {
                 // Before it is on the queue, so the drain has it first.
                 self.note_sent(seq, &command, session.user(), session.level(), None);
-                self.client
+                let sent = self
+                    .client
                     .send(Request::new(seq, command))
-                    .map_err(|_| Denial::QueueFull)
+                    .map_err(|_| Denial::QueueFull);
+                if command == Command::AllOff {
+                    self.drop_waiting_starts();
+                }
+                sent
             }
         };
         let record = Record {

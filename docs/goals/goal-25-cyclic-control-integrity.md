@@ -1,8 +1,8 @@
 # Goal 25 — Cyclic control integrity
 
 Status: current, planned 2027-01-01, cut down the same day (D251). Steps 25.1
-to 25.3 are done: the cycle has its new order, and the trials of both tools have
-been run on it. Next is 25.4. The user approves both tools' documents in 25.7;
+to 25.4 are done: the cycle has its new order, the trials of both tools have
+been run on it, and All off has its own place. Next is 25.5. The user approves both tools' documents in 25.7;
 until then `cargo xtask trials --check`, and with it CI, fails on the approvals.
 
 Six small changes to how the cyclic task decides, each for a finding of the
@@ -183,9 +183,9 @@ and after compare the code alone.
   One that got worse is settled with the user before 25.4. The two
   causes known from the sketch (below) were fixed in the demo's behaviors first.
   Done, see [below](#what-the-trials-of-253-show).
-- [ ] **25.4 All off and the count.** Parts 3 and 4. *Check:* All off with the
+- [x] **25.4 All off and the count.** Parts 3 and 4. *Check:* All off with the
   queue full; a command on either side of it in one cycle; a start that waits
-  for its table.
+  for its table. Done, see [below](#what-254-settled).
 - [ ] **25.5 The start's version.** Part 5. *Check:* delete, and save again,
   between a start and its cycle: refused, and the log says why. A start after
   an edit of another behavior works.
@@ -284,6 +284,21 @@ them, and `argon_oxygen` and `gas_off` go there.
 
 The user accepted the 65 points as they are, 2027-01-01. The approval of the documents
 is still 25.7's.
+
+## What 25.4 settled
+
+- The place is one number beside the ring in `vc-api/src/local.rs`. The task looks at
+  it when it asks for the cycle's first command, then counts what waits. A test with
+  two threads sends 200,000 requests, every seventh an All off: no command sent before
+  one comes in a later cycle than it.
+- **Two All offs before the task looks** share the place, and the task answers the
+  later. The gateway writes the same outcome for the earlier, so each has its entry in
+  the log.
+- The rule that refuses what is taken with All off is in the task, so it holds for
+  the simulator's own commands too. The test of Goal 1 that had a bare output act
+  behind All off in one cycle is turned.
+- A start dropped while it waits for its table is refused at once, and its table is
+  loaded all the same.
 
 ## Acceptance criteria
 

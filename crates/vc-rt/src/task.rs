@@ -1181,7 +1181,22 @@ impl<B: IoBackend> CyclicTask<B> {
                 self.bus_losses += 1;
             }
         }
+        // Everything that is taken with an All off, and comes after it, is
+        // refused (D241): the link gives All off first.
+        let mut all_off = false;
         for request in requests {
+            if request.command == Command::AllOff {
+                all_off = true;
+            } else if all_off {
+                self.rejected += 1;
+                let outcome = Outcome {
+                    seq: request.seq,
+                    cycle: self.cycle,
+                    result: CommandResult::Rejected(RejectReason::OverriddenByAllOff),
+                };
+                report(outcomes, &mut self.outcomes_lost, outcome);
+                continue;
+            }
             self.apply(request, bus.wkc_ok, now, outcomes);
         }
         self.backend.read_inputs(&mut self.image);
@@ -2767,7 +2782,7 @@ mod tests {
     }
 
     #[test]
-    fn commands_apply_in_order_within_a_cycle() {
+    fn a_command_behind_all_off_in_one_cycle_is_refused() {
         let mut r = rig(false);
         let commands = [
             r.digital("do.ch1", manual(true)),
@@ -2775,6 +2790,10 @@ mod tests {
             r.digital("do.ch2", manual(true)),
         ];
         r.step(&commands);
+        assert!(r.outputs_on().is_empty());
+        // The next cycle's is a new one: someone sent it with the tool off.
+        let on = r.digital("do.ch2", manual(true));
+        r.step(&[on]);
         assert_eq!(r.outputs_on(), ["do.ch2"]);
     }
 

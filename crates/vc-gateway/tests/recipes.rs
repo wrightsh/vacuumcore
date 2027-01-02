@@ -979,6 +979,40 @@ fn a_start_waiting_for_its_table_is_answered_however_late_the_poll() {
     assert_eq!(steps[0]["name"], "Strike");
 }
 
+/// D241: All off while a start waits in the gateway for its recipe's table. The
+/// start is not on the queue, so the gateway refuses it, and nothing starts when
+/// the table is in.
+#[test]
+fn all_off_drops_a_start_that_waits_for_its_table() {
+    let mut r = rig("all-off-waiting", &[("etch", ETCH)]);
+    let seq = r.start_recipe(Level::Service, "etch").unwrap();
+    r.gateway
+        .submit(&Session::nobody(), None, Command::AllOff)
+        .unwrap();
+    for _ in 0..20 {
+        r.cycles(1);
+        assert_eq!(r.run(), RunStatus::Idle);
+    }
+    let record = r.gateway.records().iter().find(|r| r.seq == seq).unwrap();
+    let RecordResult::Done(outcome) = record.result else {
+        panic!("{:?}", record.result);
+    };
+    assert_eq!(
+        outcome.result,
+        CommandResult::Rejected(RejectReason::OverriddenByAllOff)
+    );
+    // The system is in Manual after it; back in Behavior, a new start runs.
+    let command = Command::System {
+        system: r.system(),
+        mode: Mode::Behavior,
+    };
+    r.gateway
+        .submit(&as_level(Level::Service), None, command)
+        .unwrap();
+    r.cycles(1);
+    r.go("etch");
+}
+
 #[test]
 fn a_rename_refused_for_the_delete_level_is_recorded_as_a_delete() {
     let access = "[commands]\n\"recipe.delete\" = \"admin\"\n";

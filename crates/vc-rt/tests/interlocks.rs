@@ -1271,7 +1271,6 @@ fn no_trip_switches_an_output_on() {
 
 // Goal 25: what one cycle decides. Written in step 25.1 to show what the
 // findings of the production review did, and turned by the step that changed it.
-// One that still shows a finding names the step to come.
 
 /// The demo tool with the chamber's gauge before its gate valve in the file,
 /// or after it, as it ships.
@@ -1400,13 +1399,12 @@ fn all_off_or_a_trip_in_the_cycle_of_a_fault_that_holds_leaves_the_output_off() 
     assert_eq!(r.gate_output(), 0);
 }
 
-/// F014: commands behind All off in one cycle. An Open is refused, since the
-/// device has All off pending, but an override is set after All off cleared
-/// them. A bare output is the same (`commands_apply_in_order_within_a_cycle`
-/// in `task.rs`), and a behavior's start (in `systems.rs`). Step 25.4 refuses
-/// them all.
+/// F014, D241: what is taken with All off, and comes after it, is refused: a
+/// device's command and an override here, a bare output in `task.rs`
+/// (`a_command_behind_all_off_in_one_cycle_is_refused`), and a start in
+/// `systems.rs`. The next cycle's are taken.
 #[test]
-fn an_override_behind_all_off_in_one_cycle_is_set() {
+fn commands_behind_all_off_in_one_cycle_are_refused() {
     let mut r = rig();
     let device = r.id(GATE);
     let open = Command::Device {
@@ -1430,14 +1428,12 @@ fn an_override_behind_all_off_in_one_cycle_is_set() {
     );
     let mut results: Vec<_> = outcomes.iter().map(|o| (o.seq, o.result)).collect();
     results.sort_by_key(|(seq, _)| *seq);
-    assert_eq!(
-        results,
-        [
-            (901, Applied),
-            (902, Rejected(RejectReason::AlreadyPending)),
-            (903, Applied),
-        ]
-    );
+    let refused = Rejected(RejectReason::OverriddenByAllOff);
+    assert_eq!(results, [(901, Applied), (902, refused), (903, refused)]);
     assert_eq!(r.valve(GATE), ValveState::Closed);
-    assert!(r.overridden(GATE));
+    assert!(!r.overridden(GATE));
+    assert_eq!(r.snap.rejected_commands, 2);
+
+    assert_eq!(r.one(GATE, DeviceCommand::Open), Applied);
+    r.settle(GATE, ValveState::Open);
 }

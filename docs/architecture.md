@@ -63,7 +63,7 @@ ring of their own, made after step 11.
   [Serial instruments](#serial-instruments-goal-17).
 - **Command queue / snapshot (Goal 1).** The main crossing between the
   two sides; the behavior rings below are the only others. Commands are small `Copy` values, each numbered as a `Request`, in
-  a bounded SPSC queue; a second SPSC ring returns one `Outcome` per
+  a bounded SPSC queue, with a place for All off beside it (Goal 25); a second SPSC ring returns one `Outcome` per
   request (Goal 5). Snapshots are the latest image plus cycle statistics,
   published wait-free.
 - **Command gateway (Goal 5).** Every client reaches the command queue
@@ -134,7 +134,11 @@ Opening, Closing, or Fault, and accepts Open, Close, and Reset.
 
 ### The order of a cycle (Goal 25, D235, D236, D238)
 
-1. Take the exchange and the waiting commands.
+1. Take the exchange, then All off if it was sent, and the commands that wait
+   now. What arrives meanwhile is for the next cycle (D244). All off has a place
+   beside the queue, so a full queue does not refuse it (D240). Every command
+   taken with it is refused with `OverriddenByAllOff`, and so is a start that waits
+   in the gateway for its recipe's table (D241).
 2. Read the inputs, and step every device once with no command. What each was
    doing is judged here: a move that runs out of time faults, whatever command
    came with it. All off is taken in this step.
@@ -744,8 +748,9 @@ simulator only, for a person who does not know the project (D217 to D220).
   atomics. `open_backend` gives one with the simulator only, and `spawn_paced`
   then runs a loop of its own, `run_paced`: at a deadline it either runs a cycle
   or lets it go by. The task does not know of it, so a run with pauses is the
-  run without, cycle for cycle. Commands wait in their queue meanwhile, All off
-  too, and both applications say so. The loop of the real bus, `run`, has no
+  run without, cycle for cycle. Commands wait meanwhile, All off
+  too, and both applications say so. The next cycle takes them all at once, so
+  an All off in a pause refuses the commands sent after it in the same pause too. The loop of the real bus, `run`, has no
   pace. What still goes by the wall clock is listed in the goal's document.
 
 A run on it shows the logic against the model and not the hardware. What the

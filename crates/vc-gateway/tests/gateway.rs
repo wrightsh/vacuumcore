@@ -300,6 +300,53 @@ fn a_full_queue_is_a_denial() {
     assert_eq!(r.last_result(), RecordResult::Denied(Denial::QueueFull));
 }
 
+/// D240: All off is accepted with the queue full, from anyone, and what waits
+/// in the queue is refused with it. Two in one cycle are both answered.
+#[test]
+fn all_off_is_accepted_with_the_queue_full() {
+    let mut r = rig(2);
+    let admin = Session::login(Level::Admin);
+    let free = r.signal("do.ch2");
+    let on = digital(free, true);
+    let waits: Vec<u32> = (0..2)
+        .map(|_| r.gateway.submit(&admin, None, on).unwrap())
+        .collect();
+    assert_eq!(
+        r.gateway.submit(&admin, None, on),
+        Err(Denial::QueueFull),
+        "it is full"
+    );
+    let off: Vec<u32> = (0..2)
+        .map(|_| {
+            let nobody = Session::nobody();
+            r.gateway.submit(&nobody, None, Command::AllOff).unwrap()
+        })
+        .collect();
+    r.cycles(1);
+    let result = |seq: u32| {
+        let mut records = r.gateway.records().iter();
+        match records.find(|r| r.seq == seq).unwrap().result {
+            RecordResult::Done(outcome) => outcome.result,
+            other => panic!("{seq}: {other:?}"),
+        }
+    };
+    for seq in waits {
+        assert_eq!(
+            result(seq),
+            CommandResult::Rejected(RejectReason::OverriddenByAllOff)
+        );
+    }
+    for seq in off {
+        assert_eq!(result(seq), CommandResult::Applied);
+    }
+    assert!(!r.gateway.snapshot().is_on(free));
+    // Each has its one entry in the log: the refused one, and the four.
+    assert_eq!(r.gateway.entries().len(), 5);
+    r.cycles(3);
+    assert!(!r.gateway.snapshot().is_on(free));
+    assert_eq!(r.gateway.entries().len(), 5);
+}
+
 #[test]
 fn a_lost_outcome_becomes_no_outcome() {
     let mut r = rig(16);
