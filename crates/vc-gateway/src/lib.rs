@@ -40,8 +40,8 @@ mod users;
 pub use access::{AccessError, ownership_problem};
 pub use gateway::{
     AskedRun, Denial, Edit, EditError, Gateway, MAX_RECORDS, NO_OUTCOME_CYCLES, NOT_HELD,
-    NOT_INTERRUPTIBLE, NOT_ON_RUN_SCREEN, NOT_RUNNING, RECIPE_BY_NAME, RecipeEdit, RecipeRun,
-    Record, RecordResult,
+    NOT_INTERRUPTIBLE, NOT_ON_RUN_SCREEN, NOT_RUNNING, OverrideBy, OverrideOn, RECIPE_BY_NAME,
+    RecipeEdit, RecipeRun, Record, RecordResult,
 };
 pub use layout::LayoutFile;
 pub use library::{DraftProblem, Library};

@@ -1,7 +1,8 @@
 //! In-process link between a client and the cyclic task.
 //!
-//! Requests travel to the task through a bounded SPSC ring buffer, and
-//! their outcomes back through another; snapshots through a triple buffer
+//! Requests travel to the task through a bounded SPSC ring buffer, All off
+//! through a place of its own beside it, which cannot be full (D240), and
+//! their outcomes back through another ring; snapshots through a triple buffer
 //! that always holds the latest one; behavior events through a ring of
 //! their own, and process data rows through another (Goal 12). All are
 //! wait-free on both sides and allocate only in [`link`].
@@ -16,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::behavior::{BehaviorEvent, Load};
 use crate::process_data::{ROW_CAPACITY, Row};
-use crate::{IoDescription, Outcome, OutcomeSink, Request, Snapshot};
+use crate::{Command, IoDescription, Outcome, OutcomeSink, Request, Snapshot};
 
 /// The command queue was full; the request was not sent.
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
@@ -50,10 +51,12 @@ pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, 
     let (load_tx, load_rx) = rtrb::RingBuffer::new(LOAD_CAPACITY);
     let (back_tx, back_rx) = rtrb::RingBuffer::new(LOAD_CAPACITY);
     let counts = Arc::new(Counts::default());
+    let all_off = Arc::new(AllOffPlace::default());
     (
         ClientEnd {
             description,
             commands: cmd_tx,
+            all_off: Arc::clone(&all_off),
             snapshots: snap_rx,
             feed: Some(Feed {
                 outcomes: out_rx,
@@ -66,6 +69,7 @@ pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, 
         },
         CoreEnd {
             commands: cmd_rx,
+            all_off,
             outcomes: out_tx,
             snapshots: snap_tx,
             events: Some(EventSender(event_tx)),
@@ -77,10 +81,32 @@ pub fn link(description: IoDescription, command_capacity: usize) -> (ClientEnd, 
     )
 }
 
+/// The place of an All off that the task has not taken yet: 0, or its
+/// request's number with [`AllOffPlace::SET`]. A second one before the task
+/// looks takes the place of the first: one All off is done for both.
+#[derive(Default)]
+struct AllOffPlace(AtomicU64);
+
+impl AllOffPlace {
+    const SET: u64 = 1 << 32;
+
+    /// After every request sent before it: who sees this sees those.
+    fn set(&self, seq: u32) {
+        self.0.store(Self::SET | u64::from(seq), Ordering::Release);
+    }
+
+    fn take(&self) -> Option<Request> {
+        let place = self.0.swap(0, Ordering::Acquire);
+        // The low half is the number.
+        (place != 0).then(|| Request::new(place as u32, Command::AllOff))
+    }
+}
+
 /// The client (UI) side.
 pub struct ClientEnd {
     description: IoDescription,
     commands: rtrb::Producer<Request>,
+    all_off: Arc<AllOffPlace>,
     snapshots: triple_buffer::Output<Snapshot>,
     /// Until [`ClientEnd::take_feed`].
     feed: Option<Feed>,
@@ -158,9 +184,18 @@ impl ClientEnd {
 
     /// Queue a request for the cyclic task. A bare [`Command`](crate::Command)
     /// is sent as request 0. Never blocks.
+    ///
+    /// All off is never refused: it has a place beside the queue, and the
+    /// task takes it before anything that waits (D240). Of two that it has
+    /// not taken yet, only the later has an outcome.
     pub fn send(&mut self, request: impl Into<Request>) -> Result<(), QueueFull> {
+        let request = request.into();
+        if request.command == Command::AllOff {
+            self.all_off.set(request.seq);
+            return Ok(());
+        }
         self.commands
-            .push(request.into())
+            .push(request)
             .map_err(|rtrb::PushError::Full(r)| QueueFull(r))
     }
 
@@ -209,14 +244,34 @@ impl ClientEnd {
     }
 }
 
-/// The pending requests, oldest first.
-pub struct Requests<'a>(&'a mut rtrb::Consumer<Request>);
+/// The requests of one cycle: All off if it was sent, then those that
+/// waited when the first was asked for, oldest first. What arrives later is
+/// for the next cycle, so a cycle's work has an end (D244).
+///
+/// All off is looked for before the waiting requests are counted. Everything
+/// sent before it is then among the counted ones, so that none of it can
+/// come in a later cycle and act after it.
+pub struct Requests<'a> {
+    commands: &'a mut rtrb::Consumer<Request>,
+    all_off: &'a AllOffPlace,
+    /// How many are still to come; `None` before the first is asked for.
+    left: Option<usize>,
+}
 
 impl Iterator for Requests<'_> {
     type Item = Request;
 
     fn next(&mut self) -> Option<Request> {
-        self.0.pop().ok()
+        if self.left.is_none() {
+            let all_off = self.all_off.take();
+            self.left = Some(self.commands.slots());
+            if all_off.is_some() {
+                return all_off;
+            }
+        }
+        let left = self.left.as_mut()?;
+        *left = left.checked_sub(1)?;
+        self.commands.pop().ok()
     }
 }
 
@@ -256,6 +311,7 @@ impl RowSender {
 /// The cyclic-task side.
 pub struct CoreEnd {
     commands: rtrb::Consumer<Request>,
+    all_off: Arc<AllOffPlace>,
     outcomes: rtrb::Producer<Outcome>,
     snapshots: triple_buffer::Input<Snapshot>,
     events: Option<EventSender>,
@@ -267,11 +323,14 @@ pub struct CoreEnd {
 }
 
 impl CoreEnd {
-    /// Let `apply` deal with each waiting load, between two cycles, and
-    /// send it back. A load is taken only when there is room to send it
+    /// Let `apply` deal with each load that waits now, between two cycles,
+    /// and send it back; one that arrives meanwhile is for the next time. A load is taken only when there is room to send it
     /// back, so nothing is ever freed here. Never blocks or allocates.
     pub fn loads(&mut self, mut apply: impl FnMut(&mut Load)) {
-        while self.loaded.slots() > 0 {
+        for _ in 0..self.loads.slots() {
+            if self.loaded.slots() == 0 {
+                return;
+            }
             let Ok(mut load) = self.loads.pop() else {
                 return;
             };
@@ -295,7 +354,7 @@ impl CoreEnd {
         self.rows.take()
     }
 
-    /// One cycle's exchange: `cycle` drains the pending requests, reports
+    /// One cycle's exchange: `cycle` takes the waiting requests, reports
     /// their outcomes, and fills the snapshot in place, and the snapshot is
     /// then published, replacing any the client has not read. Never blocks
     /// or allocates. The snapshot's cycle number and loss counts are then
@@ -306,7 +365,11 @@ impl CoreEnd {
     pub fn exchange(&mut self, cycle: impl FnOnce(Requests<'_>, &mut Snapshot, Outcomes<'_>)) {
         let snapshot = self.snapshots.input_buffer_mut();
         cycle(
-            Requests(&mut self.commands),
+            Requests {
+                commands: &mut self.commands,
+                all_off: &self.all_off,
+                left: None,
+            },
             snapshot,
             Outcomes(&mut self.outcomes),
         );
@@ -356,23 +419,78 @@ mod tests {
         }
     }
 
-    #[test]
-    fn commands_are_bounded_and_ordered() {
-        let (mut client, mut core) = link(description(4), 2);
-        client.send(Command::AllOff).unwrap();
+    fn on(seq: u32) -> Request {
         let set = Command::SetDigital {
             signal: SignalId(3),
             mode: OutputMode::Manual { on: true },
         };
-        client.send(set).unwrap();
-        assert_eq!(
-            client.send(Request::new(7, Command::AllOff)),
-            Err(QueueFull(Request::new(7, Command::AllOff)))
-        );
+        Request::new(seq, set)
+    }
+
+    #[test]
+    fn commands_are_bounded_and_ordered() {
+        let (mut client, mut core) = link(description(4), 2);
+        client.send(on(1)).unwrap();
+        client.send(on(2)).unwrap();
+        assert_eq!(client.send(on(3)), Err(QueueFull(on(3))));
         let mut seen = Vec::new();
         core.exchange(|requests, _, _| seen.extend(requests));
-        assert_eq!(seen, [Command::AllOff.into(), set.into()]);
+        assert_eq!(seen, [on(1), on(2)]);
         core.exchange(|mut requests, _, _| assert_eq!(requests.next(), None));
+    }
+
+    /// D240: All off is accepted with the queue full and comes before all
+    /// that waits. Of two that wait, the later stands for both.
+    #[test]
+    fn all_off_is_never_refused_and_comes_first() {
+        let (mut client, mut core) = link(description(4), 2);
+        client.send(on(1)).unwrap();
+        client.send(on(2)).unwrap();
+        let all_off = |seq| Request::new(seq, Command::AllOff);
+        client.send(all_off(3)).unwrap();
+        client.send(all_off(u32::MAX)).unwrap();
+        // An exchange that takes no requests loses none.
+        core.exchange(|_, _, _| {});
+        let mut seen = Vec::new();
+        core.exchange(|requests, _, _| seen.extend(requests));
+        assert_eq!(seen, [all_off(u32::MAX), on(1), on(2)]);
+        core.exchange(|mut requests, _, _| assert_eq!(requests.next(), None));
+    }
+
+    /// Whatever the two threads do, no command sent before an All off comes
+    /// in a later cycle than it.
+    #[test]
+    fn no_command_sent_before_an_all_off_comes_after_it() {
+        const LAST: u32 = 200_000;
+        let (mut client, mut core) = link(description(4), 8);
+        let sender = std::thread::spawn(move || {
+            for seq in 1..=LAST {
+                let request = match seq % 7 == 0 || seq == LAST {
+                    true => Request::new(seq, Command::AllOff),
+                    false => on(seq),
+                };
+                while client.send(request).is_err() {
+                    std::thread::yield_now();
+                }
+            }
+        });
+        let (mut off, mut with) = (0, 0);
+        while off < LAST {
+            core.exchange(|requests, _, _| {
+                let before = off;
+                for (n, request) in requests.enumerate() {
+                    if request.command == Command::AllOff {
+                        assert_eq!(n, 0, "it comes first");
+                        off = request.seq;
+                    } else {
+                        assert!(request.seq > before, "{} after {before}", request.seq);
+                        with += u32::from(off > before);
+                    }
+                }
+            });
+        }
+        sender.join().unwrap();
+        assert!(with > 0, "no command was ever taken with an All off");
     }
 
     #[test]
@@ -447,5 +565,52 @@ mod tests {
         let got: Vec<_> = client.outcomes().map(|o| o.seq).collect();
         assert_eq!(got, (0..capacity as u32).collect::<Vec<_>>());
         assert_eq!(client.outcomes().next(), None);
+    }
+
+    /// F016, D244: a cycle takes what waited when it began, and what arrives
+    /// while it does waits for the next.
+    #[test]
+    fn a_queue_refilled_while_it_is_read_ends_at_what_waited() {
+        let (mut client, mut core) = link(description(4), 2);
+        client.send(on(0)).unwrap();
+        client.send(on(1)).unwrap();
+        let mut next = 2;
+        for cycle in 0..5 {
+            let mut taken = Vec::new();
+            core.exchange(|requests, _, _| {
+                for request in requests {
+                    taken.push(request.seq);
+                    client.send(on(next)).unwrap();
+                    next += 1;
+                }
+            });
+            assert_eq!(taken, [cycle * 2, cycle * 2 + 1]);
+        }
+    }
+
+    /// The same for loads, though the client takes them back at once.
+    #[test]
+    fn loads_sent_while_they_are_taken_wait_for_the_next_cycle() {
+        let (mut client, mut core) = link(description(1), 1);
+        let load = |version| {
+            Box::new(Load {
+                version,
+                entries: Vec::new(),
+                states: Vec::new(),
+                result: None,
+                recipes: Vec::new(),
+                settings: Vec::new(),
+            })
+        };
+        assert!(client.send_load(load(0)).is_ok());
+        for cycle in 0..5 {
+            let mut taken = Vec::new();
+            core.loads(|l| {
+                taken.push(l.version);
+                client.loaded().for_each(drop);
+                assert!(client.send_load(load(cycle + 1)).is_ok());
+            });
+            assert_eq!(taken, [cycle]);
+        }
     }
 }

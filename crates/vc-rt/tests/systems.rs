@@ -1392,10 +1392,9 @@ fn a_system_behavior_that_fails_fails_the_run_node() {
 fn a_device_fault_in_a_system_fails_the_tools_behavior() {
     let mut r = tooled();
     assert_eq!(r.start("tool", "hold_chamber"), Applied);
+    // The chamber sees the fault in the cycle it happens. The tool ticks
+    // before the systems, so it sees the chamber's failure the cycle after.
     r.fault_rough();
-    // The chamber sees the fault on its next tick. The tool ticks before
-    // the systems, so it sees the chamber's failure the cycle after.
-    r.step(&[]);
     assert_eq!(r.owner("chamber").run, RunStatus::Failed);
     assert_eq!(r.owner("tool").run, RunStatus::Running);
     r.step(&[]);
@@ -2124,9 +2123,7 @@ fn a_held_trip_does_not_fail_the_behavior() {
 fn a_trees_command_displaced_by_a_trip() {
     let mut r = tripping();
     r.force(GAUGE, Some(gauge_raw(7.0)));
-    // The gauge is after the valve in the file: the valve sees the
-    // pressure, and trips, in the second cycle from here.
-    r.step(&[]);
+    // The valve sees the pressure, and trips, in this cycle.
     assert_eq!(r.tripped(GATE), 0);
     assert_eq!(r.start("chamber", "reset_gate"), Applied);
     assert_eq!(r.tripped(GATE), 0b1, "the trip went first");
@@ -3283,4 +3280,152 @@ fn settings_never_change_under_a_run() {
     let mut load = settings_load(99);
     r.task.load(&mut load);
     assert_eq!(load.result, Some(Err(RejectReason::UnknownTarget)));
+}
+
+// Goal 25: what one cycle decides. Written in step 25.1 to show what the
+// findings of the production review did, and turned by the step that changed it.
+
+/// F029: the tool's check does not pass on a state whose system has a device
+/// that went to Fault by this cycle's inputs, nor in the next cycle: the state
+/// is withdrawn before the tool ticks (D238).
+#[test]
+fn a_tools_check_fails_on_the_state_of_a_system_with_a_new_fault() {
+    let claimed = || {
+        let mut r = tooled();
+        assert_eq!(r.start("chamber", "claim"), Applied);
+        r.steps(50);
+        assert_eq!(r.state("chamber"), Some("high_vacuum"));
+        r.force("di.ch2", Some(0));
+        r
+    };
+    let rough = "chamber.v_rough";
+    let mut r = claimed();
+    let mut cycles = 0;
+    while !r.is_fault(rough) {
+        r.step(&[]);
+        cycles += 1;
+        assert!(cycles < 500, "no fault");
+    }
+    for (before, known) in [(cycles - 1, false), (cycles, true)] {
+        let mut r = claimed();
+        r.steps(before);
+        assert_eq!(r.is_fault(rough), known);
+        assert_eq!(r.start("tool", "check_vacuum"), Applied);
+        assert!(r.is_fault(rough));
+        assert_eq!(r.owner("tool").run, RunStatus::Failed, "known: {known}");
+        assert_eq!(r.state("tool"), None);
+        assert_eq!(r.state("chamber"), None);
+    }
+    // With no fault it passes.
+    let mut r = claimed();
+    r.force("di.ch2", None);
+    assert_eq!(r.start("tool", "check_vacuum"), Applied);
+    assert_eq!(r.owner("tool").run, RunStatus::Succeeded);
+}
+
+/// The same for a trip (D94), which is found after the trees have ticked: the
+/// tool sees its effect in the cycle after, and no later.
+#[test]
+fn a_tools_check_fails_in_the_cycle_after_a_trip() {
+    let mut r = tripping();
+    assert_eq!(r.start("chamber", "claim"), Applied);
+    assert_eq!(r.state("chamber"), Some("high_vacuum"));
+    r.force(GAUGE, Some(gauge_raw(7.0)));
+    r.step(&[]);
+    assert_eq!(r.tripped(GATE), 0b1);
+    assert_eq!(r.start("tool", "check_vacuum"), Applied);
+    assert_eq!(r.owner("tool").run, RunStatus::Failed);
+}
+
+/// F024 from a tree: the demo's gate, opened by a behavior in the cycle the
+/// pressure rises or the gauge goes invalid, is refused as a person's Open is. The gauge is after the
+/// gate in the file.
+#[test]
+fn a_trees_open_in_the_cycle_the_pressure_rises_is_refused() {
+    let chamber = r#"{ "states": ["any"], "behaviors": [
+      { "name": "open_gate", "root": { "kind": "command", "title": "Open gate",
+        "commands": [ { "device": "v_gate", "command": "valve.open" } ] } } ] }"#;
+    // 10 Torr, and over the input's range.
+    for lost in [gauge_raw(7.0), i32::from(i16::MAX)] {
+        let mut r = rig_devices(DEMO_DEVICES, chamber, &[], None);
+        r.force(GAUGE, Some(gauge_raw(3.0)));
+        r.steps(3);
+        assert_eq!(r.mode("chamber", Mode::Behavior), Applied);
+        r.force(GAUGE, Some(lost));
+        assert_eq!(r.start("chamber", "open_gate"), Applied);
+        assert_eq!(r.valve(GATE), ValveState::Closed);
+        assert_eq!(r.finish("chamber", 5), RunStatus::Failed);
+        assert_eq!(
+            r.failure("chamber").reason,
+            FailReason::Rejected {
+                device: r.id(GATE),
+                reason: RejectReason::Interlocked,
+                interlock: Some(0),
+            }
+        );
+    }
+}
+
+/// F014, D241: a system's switch to Behavior and a start, taken with All off and
+/// behind it, are refused.
+#[test]
+fn a_start_behind_all_off_in_one_cycle_is_refused() {
+    let mut r = rig();
+    let system = r.system("chamber");
+    r.step(&[
+        Command::AllOff,
+        Command::System {
+            system,
+            mode: Mode::Behavior,
+        },
+        Command::Behavior {
+            owner: Owner::System(system),
+            behavior: r.behavior_id("chamber", "hold"),
+            action: BehaviorAction::Start,
+            recipe: None,
+        },
+    ]);
+    assert_eq!(r.owner("chamber").mode, Mode::Manual);
+    assert_eq!(r.owner("chamber").run, RunStatus::Idle);
+    assert_eq!(r.snap.rejected_commands, 2);
+}
+
+/// F033: a start that says which version of the behavior it is for runs that
+/// one or none, of a system and of the tool.
+#[test]
+fn a_start_runs_only_the_version_it_names() {
+    let mut r = tooled();
+    for (owner, name) in [("chamber", "claim"), ("tool", "check_vacuum")] {
+        let (id, slot) = (r.owner_id(owner), r.behavior_id(owner, name));
+        let start = |r: &mut Rig, version| {
+            let command = Command::Behavior {
+                owner: id,
+                behavior: slot,
+                action: BehaviorAction::Start,
+                recipe: None,
+            };
+            let request = Request {
+                behavior_version: version,
+                ..Request::new(77, command)
+            };
+            let mut outcomes = Vec::new();
+            let timing = CycleStats::default();
+            r.task.step([request], timing, &mut r.snap, &mut outcomes);
+            outcomes[0].result
+        };
+        let mut load = load_of(id, slot.0, sets(0), 7);
+        r.task.load(&mut load);
+        assert_eq!(load.result, Some(Ok(())));
+        let changed = Rejected(RejectReason::BehaviorChanged);
+        for version in [0, 6, 8] {
+            assert_eq!(start(&mut r, Some(version)), changed, "{owner}: {version}");
+        }
+        assert_eq!(r.owner(owner).run, RunStatus::Idle, "{owner}");
+        assert_eq!(start(&mut r, Some(7)), Applied, "{owner}");
+        assert_eq!(r.owner(owner).version, 7);
+        // Emptied.
+        let mut load = load_of(id, slot.0, None, 8);
+        r.task.load(&mut load);
+        assert_eq!(start(&mut r, Some(7)), changed, "{owner}");
+    }
 }

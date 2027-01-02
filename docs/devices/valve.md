@@ -6,7 +6,7 @@
 | --- | --- |
 | In a device file | `type = "valve"` |
 | State machine | [crates/vc-device/src/valve.rs](../../crates/vc-device/src/valve.rs) |
-| VacuumCore | 0.24.0 |
+| VacuumCore | 0.25.0 |
 | [Assumptions](#assumptions) | approved 2026-12-22 |
 
 ## What it is

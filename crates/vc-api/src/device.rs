@@ -253,6 +253,49 @@ impl DeviceDescription {
         out
     }
 
+    /// What moves if the device's override is released now (D252), as the
+    /// cyclic task decides it. Empty if nothing does.
+    pub fn release_effects(
+        &self,
+        interlocks: crate::InterlockStatus,
+        status: &DeviceStatus,
+    ) -> Vec<ReleaseEffect> {
+        let released = crate::InterlockStatus {
+            overridden: false,
+            ..interlocks
+        };
+        let mut out: Vec<ReleaseEffect> = Vec::new();
+        for (k, i) in self.interlocks.iter().enumerate() {
+            let Some(command) = i.on_lost else { continue };
+            // One that cannot be overridden trips with the override on too.
+            if !i.overridable || !released.is_unmet(k) {
+                continue;
+            }
+            // In fault there is only an output to switch off.
+            let nothing_to_do = match status.is_fault() {
+                true => !status.is_driving(),
+                false => self.kind.trip(command).is_none_or(|t| t.done(status)),
+            };
+            if nothing_to_do {
+                continue;
+            }
+            let what = trip_label(self.kind, command);
+            let text = match (self.held_by(k, released), i.on_lost_delay_ms) {
+                (Some(by), _) => format!("{what} will wait for: {}", by.reason),
+                (None, 0) => format!("Release will send {what} at once"),
+                (None, ms) => format!("Release will send {what} after {ms} ms"),
+            };
+            match out.iter_mut().find(|e| e.text == text) {
+                Some(same) => same.not_met.push(i.reason.clone()),
+                None => out.push(ReleaseEffect {
+                    text,
+                    not_met: vec![i.reason.clone()],
+                }),
+            }
+        }
+        out
+    }
+
     /// The interlock that blocks what interlock `n` would send, as the
     /// cyclic task decides it.
     fn held_by(&self, n: usize, status: crate::InterlockStatus) -> Option<&InterlockDescription> {
@@ -266,6 +309,16 @@ impl DeviceDescription {
             })
             .map(|(_, i)| i)
     }
+}
+
+/// One thing that a Release does ([`DeviceDescription::release_effects`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseEffect {
+    /// "Release will send Close at once", or after a delay, or what the
+    /// command will wait for.
+    pub text: String,
+    /// The reasons of the interlocks that send it: what is not met.
+    pub not_met: Vec<String>,
 }
 
 /// The name of a trip's command on screen. A flow is sent as zero.

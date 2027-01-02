@@ -64,8 +64,9 @@ Later goals are sketches and will be rewritten when they become current.
   sides and closes only with the robot arm home. Interlocks are written in
   the device file and decided in the cyclic task; conditions are device
   states, gauge thresholds, and digital inputs. An override, at Service by
-  default, is a latch shown on the device and in the header, cleared at
-  logout and by All off. Equipment protection, not a safety function.
+  default, is a latch shown on the device and in the header. It stays on until
+  Release, All off, a lost bus, or the end of the program; until 0.25 a logout
+  cleared it too. Equipment protection, not a safety function.
   On the target: 0 overruns, but the timing criterion is not met: 271 µs
   maximum latency over the full 30 minutes under load with an override
   on, against 200 µs (D69). The target run also found and
@@ -329,13 +330,12 @@ behavior trees; devices run state machines.
   numbers over two registers, which the port now reads and writes.
   Plan: [docs/goals/goal-24-omega-platinum.md](docs/goals/goal-24-omega-platinum.md)
 
-- **Goal 25 — Cyclic control integrity.** Current, nothing built. Every
+- **Goal 25 — Cyclic control integrity.** Done; steps 25.1 to 25.7. Every
   device reads its inputs before anything is decided, so the order of the
   device file no longer matters to an interlock. All off goes first and
   cannot be refused, a cycle takes only what was waiting, a start runs the
   version it names, and a logout no longer releases an override, so it moves
-  nothing (D252). Cut down from a
-  larger plan (D251).
+  nothing (D252). Cut down from a larger plan (D251).
   Plan: [docs/goals/goal-25-cyclic-control-integrity.md](docs/goals/goal-25-cyclic-control-integrity.md)
 
 ## Later (sketch, order negotiable)
@@ -374,6 +374,10 @@ F058) are placed below where something is to be done about them. Its own
   - "outputs are off" is said when the program only knows that it asked (F025);
   - Regen can be opened on a cold cryo pump by hand (F049): an interlock in the
     evaporator's device file, which the trials then show;
+  - an index that the Geneva indexer sees for a single cycle leaves the filter of
+    the next "off" already run out (found in step 25.2): it can count an index
+    twice, which ends in a wrong position fault. `at_index` has to clear
+    `off_since`;
   - the stated Rust version is too old, `cargo xtask` can change the lock file,
     and a build does not say its commit (F001 to F003).
 
@@ -608,7 +612,7 @@ Each goal document has a step checklist. A step is done when its code is
 merged and its check passes on the bench hardware.
 
 Releases follow the goals: a finished Goal N is tagged `v0.N.0`, and a fix
-between goals is `v0.N.1`. The current release is `v0.24.0`. The
+between goals is `v0.N.1`. The current release is `v0.25.0`. The
 code of Goals 17 to 23 was on `main` before `v0.17.0` was tagged, so the releases
 from `v0.17.0` to `v0.23.0` differ in little but their goals' last steps. Until 1.0, a
 new release may change the format of device, behavior, recipe, or access

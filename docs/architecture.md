@@ -63,7 +63,7 @@ ring of their own, made after step 11.
   [Serial instruments](#serial-instruments-goal-17).
 - **Command queue / snapshot (Goal 1).** The main crossing between the
   two sides; the behavior rings below are the only others. Commands are small `Copy` values, each numbered as a `Request`, in
-  a bounded SPSC queue; a second SPSC ring returns one `Outcome` per
+  a bounded SPSC queue, with a place for All off beside it (Goal 25); a second SPSC ring returns one `Outcome` per
   request (Goal 5). Snapshots are the latest image plus cycle statistics,
   published wait-free.
 - **Command gateway (Goal 5).** Every client reaches the command queue
@@ -132,6 +132,27 @@ Opening, Closing, or Fault, and accepts Open, Close, and Reset.
 - State machines are stepped from the cyclic task and obey the real-time
   rules.
 
+### The order of a cycle (Goal 25, D235, D236, D238)
+
+1. Take the exchange, then All off if it was sent, and the commands that wait
+   now. What arrives meanwhile is for the next cycle (D244). All off has a place
+   beside the queue, so a full queue does not refuse it (D240). Every command
+   taken with it is refused with `OverriddenByAllOff`, and so is a start that waits
+   in the gateway for its recipe's table (D241).
+2. Read the inputs, and step every device once with no command. What each was
+   doing is judged here: a move that runs out of time faults, whatever command
+   came with it. All off is taken in this step.
+3. Withdraw the state of a system that has a new device fault or trip.
+4. Tick the tool, then the systems.
+5. For each device in turn: its trips, its interlocks, and its command, if it
+   has one. That is a second step at the same bus time.
+6. Write the outputs and publish the snapshot.
+
+So no decision asks a device for its last cycle's reading, and where a device is
+in the file decides only which of two commands that exclude each other passes
+(D65). A Reset in the cycle a fault appears is refused. The tool sees a trip one
+cycle after it, as trips are found after the trees have ticked.
+
 ## Software interlocks
 
 An interlock lets a device refuse a command while conditions on other
@@ -139,7 +160,9 @@ devices, gauges, or digital inputs do not hold (Goal 6, D65 to D68). It is
 written under the device in the device file, and decided by the cyclic
 task just before the device takes the command; the gateway checks it first
 so the screens can show why. An override is a latch in the cyclic task,
-shown on screen and cleared at logout. All off and fault reactions are
+shown on every tab with who set it and since when. It stays on until someone
+releases it, or All off, a lost bus, or the end of the program; no login or
+logout touches it (D252). All off and fault reactions are
 never interlocked. Interlocks are equipment protection, not a safety
 function.
 
@@ -151,7 +174,9 @@ above, and goes through the device's other interlocks: one that blocks it
 holds it, and it is tried again every cycle. While the conditions are
 lost, the command it undoes is blocked. Nothing moves back when they
 return. The override suspends a trip, and releasing it can therefore move
-a device. A trip never switches an output on, so it cannot undo All off
+a device: both applications ask first and say what will move
+(`DeviceDescription::release_effects`), and a logout by hand asks about each that
+is on. A trip never switches an output on, so it cannot undo All off
 (D95). A trip is reported on the event ring, logged, and shown on the
 device and in Alarms. A trip of a device whose system runs a behavior
 runs that behavior's `on_abort`, or is caught by its `hold` (Goal 11,
@@ -209,7 +234,9 @@ Where it lives:
 - **`vc-gateway`** keeps the library of saved behaviors. A save is
   checked, written to its file, compiled, and handed to the task whole as
   a load; the task applies it, or refuses all of it while one of the
-  behaviors it replaces is running. The gateway also turns behavior
+  behaviors it replaces is running. A start carries the version of its
+  behavior that the gateway checked, and the task refuses it if its slot holds
+  another by then (Goal 25). The gateway also turns behavior
   events into command-log entries with names.
 - Nothing in the behavior code names a device kind. A `command` node
   reaches a kind's commands by their registry ids and its settled states
@@ -727,8 +754,9 @@ simulator only, for a person who does not know the project (D217 to D220).
   atomics. `open_backend` gives one with the simulator only, and `spawn_paced`
   then runs a loop of its own, `run_paced`: at a deadline it either runs a cycle
   or lets it go by. The task does not know of it, so a run with pauses is the
-  run without, cycle for cycle. Commands wait in their queue meanwhile, All off
-  too, and both applications say so. The loop of the real bus, `run`, has no
+  run without, cycle for cycle. Commands wait meanwhile, All off
+  too, and both applications say so. The next cycle takes them all at once, so
+  an All off in a pause refuses the commands sent after it in the same pause too. The loop of the real bus, `run`, has no
   pace. What still goes by the wall clock is listed in the goal's document.
 
 A run on it shows the logic against the model and not the hardware. What the

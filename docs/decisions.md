@@ -926,7 +926,7 @@ until there is a robot device. Both lists are data in `vc-api`, and the
 add-device skill says how a new kind fills them in.
 
 **D67 (2026-11-27) — Override is a latch in the cyclic task, at Service by
-default (Goal 6).** `interlock.override` and `interlock.release` are
+default (Goal 6).** *A logout no longer releases it: D252.* `interlock.override` and `interlock.release` are
 registry commands with a device as their target and Service as their
 default level, so `access.toml` sets them like any other command and
 levels stay in one file. The device file marks an interlock
@@ -1310,7 +1310,7 @@ only, and all of a device's trips send the same command. A second
 threshold is a second interlock.
 
 **D93 (2026-11-30) — The override suspends a trip, and a trip goes
-through the device's other interlocks (Goal 8).** Chosen by the user.
+through the device's other interlocks (Goal 8).** *A logout no longer releases it: D252.* Chosen by the user.
 While a device's override latch is on,
 its overridable interlocks neither block nor trip; otherwise an
 overridden valve would open and close again a cycle later. When the

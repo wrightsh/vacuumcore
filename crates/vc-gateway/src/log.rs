@@ -98,8 +98,6 @@ pub enum Body {
         command: Option<CommandId>,
         value: Option<f32>,
         result: RecordResult,
-        /// Why the gateway sent it itself (`logout`), for its own requests.
-        cause: Option<&'static str>,
         /// A recipe's save, or a start with one (Goal 9, D101).
         recipe: Option<RecipeRun>,
         /// What a denial does not say on its own.
@@ -376,15 +374,11 @@ impl Entry {
                 command,
                 value,
                 result,
-                cause,
                 recipe,
                 detail,
                 settings,
             } => {
                 put("kind", json!("command"));
-                if let Some(cause) = cause {
-                    put("cause", json!(cause));
-                }
                 put("seq", json!(seq));
                 put("user", json!(user));
                 put("level", json!(level.name()));

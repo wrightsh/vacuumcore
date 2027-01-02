@@ -325,6 +325,12 @@ impl System {
         self.status.is_active() && self.behavior == Some(behavior)
     }
 
+    /// The load that put in `behavior`'s slot what is there now; 0 since
+    /// startup.
+    pub fn version(&self, behavior: BehaviorId) -> u32 {
+        self.behaviors.version(behavior)
+    }
+
     /// Switch the mode (D75). To Manual is always accepted: it halts a
     /// running behavior and the state becomes `unknown`. To Behavior is
     /// refused while one of the system's devices has an interlock override
@@ -720,9 +726,24 @@ impl System {
         self.behaviors.get(self.behavior?)
     }
 
+    /// Forget the state if one of the devices has newly gone to Fault or been
+    /// moved by an interlock: the tool, which ticks first, must not read it
+    /// (D238). [`tick`](Self::tick) sees the same event and reacts to it.
+    /// Call it every cycle before the tool ticks.
+    pub fn withdraw(&mut self, devices: &impl Devices) {
+        let events = self.devices.iter().zip(&self.faulted).zip(&self.tripped);
+        let mut new = events.map(|((device, faulted), tripped)| {
+            let fault = devices.status(*device).is_some_and(|s| s.is_fault());
+            (fault && !faulted) || devices.tripped(*device) & !tripped != 0
+        });
+        if new.any(|new| new) {
+            set_state(&mut self.state, None, &mut self.events);
+        }
+    }
+
     /// One cycle: see which devices have gone to Fault or been moved by
-    /// an interlock, then tick the running behavior. Call it every cycle, running or not, before the
-    /// devices step.
+    /// an interlock, then tick the running behavior. Call it every cycle, running or not, after the
+    /// devices have taken their inputs and before they take commands.
     pub fn tick(&mut self, now: BusTime, devices: &mut impl Devices) {
         // A device going to Fault makes the state `unknown`, whether or
         // not a behavior is running (D74), and fails the behavior unless

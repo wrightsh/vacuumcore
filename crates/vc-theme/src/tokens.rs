@@ -276,6 +276,8 @@ pub struct Size {
     pub gauge_icon: f32,
     pub tab_height: f32,
     pub tray_width: f32,
+    /// The widest a question in a window of its own gets (Goal 25).
+    pub dialog_width: f32,
     /// The interlock badge on a device icon (Goal 6).
     pub interlock_badge: f32,
     /// A node's width on the Behaviors canvas, at a zoom of 1 (Goal 7).
@@ -509,6 +511,7 @@ metrics! {
     "size.gauge_icon" => size.gauge_icon,
     "size.tab_height" => size.tab_height,
     "size.tray_width" => size.tray_width,
+    "size.dialog_width" => size.dialog_width,
     "size.interlock_badge" => size.interlock_badge,
     "size.behavior_node" => size.behavior_node,
     "size.behavior_gap" => size.behavior_gap,

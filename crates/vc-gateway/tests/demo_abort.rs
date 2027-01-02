@@ -608,3 +608,27 @@ fn the_tool_goes_on_to_unload_when_its_process_is_aborted() {
     assert_eq!(r.rf(), RfState::Off);
     assert_eq!(r.valve("chamber.v_o2"), ValveState::Closed);
 }
+
+/// A device that RF is interlocked on faults with RF on, in a step: RF is off
+/// in that same cycle. Since step 25.2 the behavior sees the fault in that cycle
+/// and its `on_hold` may send RF off first; the generator's trip then has
+/// nothing left to do.
+#[test]
+fn rf_goes_off_in_the_cycle_the_turbo_faults() {
+    let mut r = demo("turbo-fault");
+    r.start_recipe("chamber", "process", "descum");
+    r.in_descum();
+    // No longer at speed.
+    r.force("di.ch7", Some(0));
+    let mut cycles = 0;
+    while !r.device_status("chamber.tmp").is_fault() {
+        assert_eq!(r.rf(), RfState::On);
+        r.cycles(1);
+        cycles += 1;
+        assert!(cycles < HZ, "no fault");
+    }
+    let DeviceStatus::RfGenerator(rf) = r.device_status("chamber.rf") else {
+        panic!("an RF generator");
+    };
+    assert_eq!((rf.state, rf.rf_on), (RfState::Off, false));
+}

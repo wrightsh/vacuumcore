@@ -830,7 +830,9 @@ mod tests {
     }
 
     /// What was compared with the real bus by hand (step 23.10) is still what
-    /// the trials say.
+    /// the trials say. Since step 25.2 the behavior gets to `n4` two cycles
+    /// sooner, and the faults set there with it; each is found as long after
+    /// its fault as before.
     #[test]
     fn the_benchs_faults_by_hand_have_their_cells() {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/bench/trials");
@@ -841,7 +843,7 @@ mod tests {
         for (cell, wanted) in [
             (
                 "bus:lost @ n4+50%",
-                "10.26 s  byhand.flow was halted: bus lost",
+                "10.24 s  byhand.flow was halted: bus lost",
             ),
             (
                 "byhand.v1[di.ch1]:force=0 @ before",
@@ -849,11 +851,11 @@ mod tests {
             ),
             (
                 "byhand.v1[di.ch1]:force=0 @ n4+50%",
-                "10.30 s  byhand.v1 went to Fault",
+                "10.28 s  byhand.v1 went to Fault",
             ),
             (
                 "byhand.mfc1[ai.flow]:force=0 @ n4+50%",
-                "11.24 s  byhand.mfc1 went to Fault",
+                "11.22 s  byhand.mfc1 went to Fault",
             ),
         ] {
             let text = judge.by_id(&plan, &format!("byhand.flow / {cell}"), "x", 1);

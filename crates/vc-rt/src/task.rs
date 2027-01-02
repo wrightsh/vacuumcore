@@ -46,7 +46,7 @@ enum Machine {
     Drive(Drive),
 }
 
-/// What a device does at its next step.
+/// What a device does in this cycle, or in the next one that exchanges.
 #[derive(Clone, Copy, PartialEq)]
 enum Pending {
     Nothing,
@@ -104,6 +104,9 @@ struct Device {
     /// What became of the last command a tree handed over, for its
     /// `command` node to read on its next tick.
     taken: Option<Taken>,
+    /// It went to Fault by this cycle's inputs: a Reset in the same cycle
+    /// was not sent for that fault and is refused (D236).
+    new_fault: bool,
     /// The device's system, as an index into the task's systems, when the
     /// system can run behaviors.
     system: Option<usize>,
@@ -152,6 +155,7 @@ impl Device {
             pending_seq: None,
             from_tree: false,
             taken: None,
+            new_fault: false,
             system: None,
             raw: [0; OUTPUTS],
             interlocks: Box::default(),
@@ -468,14 +472,52 @@ impl Device {
         }
     }
 
-    /// One step. `input_ok` says whether a slot can be believed. Returns
-    /// whether a command was rejected.
+    /// The first step of a cycle: take the inputs, with no command, so that
+    /// what the device was doing is judged, and everyone sees it, before
+    /// anything is decided (D235, D236). All off is the exception. It is
+    /// taken here, or an output held on by a fault in this cycle would stay
+    /// on.
+    fn observe(
+        &mut self,
+        now: BusTime,
+        image: &[i32],
+        input_ok: impl Fn(usize) -> bool,
+        bus_lost: bool,
+    ) {
+        let was_fault = self.status(now).is_fault();
+        let pending = match self.pending {
+            Pending::AllOff => Pending::AllOff,
+            Pending::Nothing | Pending::Command(_) => Pending::Nothing,
+        };
+        self.step(now, image, input_ok, bus_lost, pending);
+        self.new_fault = !was_fault && self.status(now).is_fault();
+    }
+
+    /// The pending command, if there is one: a second step at the same time,
+    /// so no filter or timer runs on between the two. Returns whether it was
+    /// rejected.
+    fn take_command(
+        &mut self,
+        now: BusTime,
+        image: &[i32],
+        input_ok: impl Fn(usize) -> bool,
+    ) -> bool {
+        match std::mem::replace(&mut self.pending, Pending::Nothing) {
+            Pending::Nothing | Pending::AllOff => false,
+            Pending::Command(DeviceCommand::Reset) if self.new_fault => true,
+            command => self.step(now, image, input_ok, false, command),
+        }
+    }
+
+    /// One step with `pending`. `input_ok` says whether a slot can be
+    /// believed. Returns whether a command was rejected.
     fn step(
         &mut self,
         now: BusTime,
         image: &[i32],
         input_ok: impl Fn(usize) -> bool,
         bus_lost: bool,
+        pending: Pending,
     ) -> bool {
         let ok = |n: usize| self.inputs[n].is_none_or(&input_ok);
         // Without process data nothing a device reads is valid, including a
@@ -493,7 +535,6 @@ impl Device {
                 None => raw as f32,
             })
         };
-        let pending = std::mem::replace(&mut self.pending, Pending::Nothing);
         let (raw, rejected) = match &mut self.machine {
             Machine::TwoPosition(m) => {
                 let command = match pending {
@@ -1097,8 +1138,10 @@ impl<B: IoBackend> CyclicTask<B> {
         &mut self.backend
     }
 
-    /// Run one cycle: receive, apply `requests`, read inputs, compute and
-    /// write outputs, send. Overwrites every field of `snapshot`, carrying
+    /// Run one cycle: receive, apply `requests`, read inputs and let every
+    /// device take them, withdraw the states they end, tick the trees, then
+    /// each device's trips, interlocks, and command in turn, write outputs,
+    /// send. Overwrites every field of `snapshot`, carrying
     /// `timing` through unchanged. `snapshot` should have been made with
     /// [`Snapshot::new`] for this bus; slots it lacks are skipped.
     ///
@@ -1138,35 +1181,67 @@ impl<B: IoBackend> CyclicTask<B> {
                 self.bus_losses += 1;
             }
         }
+        // Everything that is taken with an All off, and comes after it, is
+        // refused (D241): the link gives All off first.
+        let mut all_off = false;
         for request in requests {
+            if request.command == Command::AllOff {
+                all_off = true;
+            } else if all_off {
+                self.rejected += 1;
+                let outcome = Outcome {
+                    seq: request.seq,
+                    cycle: self.cycle,
+                    result: CommandResult::Rejected(RejectReason::OverriddenByAllOff),
+                };
+                report(outcomes, &mut self.outcomes_lost, outcome);
+                continue;
+            }
             self.apply(request, bus.wkc_ok, now, outcomes);
         }
         self.backend.read_inputs(&mut self.image);
         self.receive_ports(now, bus.wkc_ok);
 
+        // Every device takes its inputs before anything is decided, so no
+        // decision depends on its place in the file (D231, D235). Not while
+        // process data is briefly missing or the bus is still starting up;
+        // their outputs then stay as they were. A lost bus faults them.
+        if bus.wkc_ok || self.bus_lost {
+            let (signals, image) = (&self.signals, &self.image);
+            let input_ok = |slot: usize| input_valid(signals, image, slot, bus.wkc_ok);
+            for device in self.devices.iter_mut() {
+                device.observe(now, image, input_ok, !bus.wkc_ok);
+            }
+        }
+
         // The tool, then the systems: each ticks its running behavior. The
         // tool's reads system states and starts system behaviors, which
-        // have their first tick below. A system's reads the device states
-        // the last cycle left and this cycle's inputs, and hands its
-        // commands to the devices for the loop below (D79).
+        // have their first tick below. A system's reads the devices and the
+        // inputs as they are in this cycle, and hands its commands to the
+        // devices for the loop below (D79).
         if bus.wkc_ok {
-            if let Some(tool) = self.tool.as_mut() {
-                tool.tick(now, &mut self.systems);
-            }
             let mut devices = TaskDevices {
                 devices: &mut self.devices,
                 signals: &self.signals,
                 image: &self.image,
                 now,
             };
+            // A state that a new fault or trip ends is gone before the tool
+            // reads it (D238).
+            for system in self.systems.iter_mut() {
+                system.withdraw(&devices);
+            }
+            if let Some(tool) = self.tool.as_mut() {
+                tool.tick(now, &mut self.systems);
+            }
             for system in self.systems.iter_mut() {
                 system.tick(now, &mut devices);
             }
         }
 
-        // Devices: inputs from the image, outputs back into it. Not while
-        // process data is briefly missing or the bus is still starting up;
-        // their outputs then stay as they were. A lost bus faults them.
+        // Then each device in turn: its trips, its interlocks, its command.
+        // All off has been taken above, and without process data there is
+        // neither a trip nor a command.
         if bus.wkc_ok || self.bus_lost {
             let (signals, image) = (&self.signals, &self.image);
             let input_ok = |slot: usize| input_valid(signals, image, slot, bus.wkc_ok);
@@ -1201,8 +1276,8 @@ impl<B: IoBackend> CyclicTask<B> {
                 }
                 // Interlocks are checked just before the device takes its
                 // command, against the others as they are now: those
-                // earlier in the loop have already stepped this cycle, so
-                // two commands in one cycle cannot both pass (D65).
+                // earlier in the loop have already taken theirs, so two
+                // commands in one cycle cannot both pass (D65).
                 if let Pending::Command(command) = self.devices[n].pending
                     && let Some(interlock) =
                         blocked(&self.devices, n, command, now, &input_ok, image)
@@ -1228,7 +1303,7 @@ impl<B: IoBackend> CyclicTask<B> {
                 }
                 let device = &mut self.devices[n];
                 let from_tree = std::mem::take(&mut device.from_tree);
-                let rejected = device.step(now, image, input_ok, !bus.wkc_ok);
+                let rejected = device.take_command(now, image, input_ok);
                 if rejected {
                     self.rejected += 1;
                 }
@@ -1447,7 +1522,7 @@ impl<B: IoBackend> CyclicTask<B> {
                 behavior,
                 recipe,
                 action: BehaviorAction::Start,
-            } => Some(self.start_behavior(owner, behavior, recipe, now)),
+            } => Some(self.start_behavior(owner, behavior, recipe, request.behavior_version, now)),
             Command::SetDigital { signal, mode } => Some(self.set_digital(signal, mode)),
             Command::SetAnalog { signal, value } => Some(self.set_analog(signal, value)),
             Command::Device { device, command } => self
@@ -1719,13 +1794,23 @@ impl<B: IoBackend> CyclicTask<B> {
             .set_mode(mode, overridden)
     }
 
+    /// `version`: what the gateway checked. A start names a slot, and a load
+    /// that came first may have put another behavior there (Goal 25).
     fn start_behavior(
         &mut self,
         owner: Owner,
         behavior: BehaviorId,
         recipe: Option<RecipeKey>,
+        version: Option<u32>,
         now: BusTime,
     ) -> Result<(), RejectReason> {
+        let there = match owner {
+            Owner::Tool => self.tool.as_ref().map(|t| t.version(behavior)),
+            Owner::System(system) => Some(self.system_mut(system)?.version(behavior)),
+        };
+        if version.is_some() && there.is_some() && version != there {
+            return Err(RejectReason::BehaviorChanged);
+        }
         match owner {
             Owner::Tool => self
                 .tool
@@ -2120,8 +2205,9 @@ fn trip(
         };
         if fault {
             // A trip's command never drives an output on (D95), so off is
-            // where it leads. The step in this cycle writes it.
+            // where it leads. One more step at this time writes it.
             device.clear_output();
+            device.step(now, image, input_ok, false, Pending::Nothing);
         } else {
             device.pending = Pending::Command(command);
             device.pending_seq = None;
@@ -2706,7 +2792,7 @@ mod tests {
     }
 
     #[test]
-    fn commands_apply_in_order_within_a_cycle() {
+    fn a_command_behind_all_off_in_one_cycle_is_refused() {
         let mut r = rig(false);
         let commands = [
             r.digital("do.ch1", manual(true)),
@@ -2714,6 +2800,10 @@ mod tests {
             r.digital("do.ch2", manual(true)),
         ];
         r.step(&commands);
+        assert!(r.outputs_on().is_empty());
+        // The next cycle's is a new one: someone sent it with the tool off.
+        let on = r.digital("do.ch2", manual(true));
+        r.step(&[on]);
         assert_eq!(r.outputs_on(), ["do.ch2"]);
     }
 

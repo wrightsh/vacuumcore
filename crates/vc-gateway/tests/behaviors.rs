@@ -1099,3 +1099,119 @@ fn a_save_keeps_the_definitions_and_the_rests() {
     let refused = r.gateway.edit_behavior(&admin(), None, "gasbox", fewer);
     assert!(matches!(refused, Err(EditError::Problem(_))), "{refused:?}");
 }
+
+// Goal 25: a start runs the behavior, and the version of it, that the gateway
+// checked, or nothing (F033).
+
+/// A gas box behavior that commands nothing.
+const OBSERVE: &str = r#"{ "behaviors": [ {
+  "name": "observe", "title": "Observe",
+  "root": { "kind": "set_state", "state": "closed" } } ] }"#;
+
+/// `observe`, and after it `argon_only`, in the gas box, and everything in
+/// Behavior.
+fn observing(name: &str) -> Rig {
+    let mut r = rig(name, "");
+    for def in [OBSERVE, ARGON_ONLY] {
+        let saved = r.gateway.edit_behavior(&admin(), None, "gasbox", save(def));
+        assert_eq!(saved, Ok(()));
+        r.cycles(2);
+    }
+    r.behavior_mode();
+    r
+}
+
+impl Rig {
+    /// The start of `gasbox.observe` sent, and `edit` made before the cycle that
+    /// takes both: the load goes first.
+    fn start_then(&mut self, edit: Edit) {
+        let start = self.start("gasbox", "observe");
+        let sent = self.gateway.submit(&service(), Some(Tab::Manual), start);
+        assert!(sent.is_ok(), "{sent:?}");
+        let edited = self.gateway.edit_behavior(&admin(), None, "gasbox", edit);
+        assert_eq!(edited, Ok(()));
+        self.cycles(1);
+    }
+
+    /// Nothing ran, and the log says that the start of `observe` was refused and
+    /// why.
+    fn refused_as_changed(&mut self) {
+        self.cycles(20);
+        assert_eq!(self.run("gasbox"), RunStatus::Idle);
+        assert!(self.events("started").is_empty());
+        assert!(self.events("command").is_empty());
+        let log = self.log();
+        let asked = log.iter().find(|l| l["command"] == "behavior.start");
+        let asked = asked.unwrap();
+        assert_eq!(asked["target"], "gasbox.observe");
+        assert_eq!(asked["result"], "rejected: the behavior has been changed");
+    }
+}
+
+fn delete(name: &str) -> Edit {
+    Edit::Delete {
+        name: name.to_owned(),
+    }
+}
+
+/// `observe` is deleted while its start waits, which moves `argon_only` into its
+/// slot. It does not run in its place.
+#[test]
+fn a_start_is_refused_when_a_delete_moved_another_behavior_into_its_slot() {
+    let mut r = observing("start-delete");
+    r.start_then(delete("observe"));
+    r.refused_as_changed();
+    // Started by its own name it runs.
+    let start = r.start("gasbox", "argon_only");
+    r.send(start);
+    assert_eq!(r.finish("gasbox"), RunStatus::Succeeded);
+    assert_eq!(r.events("started")[0]["behavior"], "gasbox.argon_only");
+}
+
+/// The last behavior of the file leaves its slot empty: the same reason.
+#[test]
+fn a_start_is_refused_when_its_behavior_is_gone() {
+    let mut r = observing("start-gone");
+    let gone = r
+        .gateway
+        .edit_behavior(&admin(), None, "gasbox", delete("argon_only"));
+    assert_eq!(gone, Ok(()));
+    r.cycles(2);
+    r.start_then(delete("observe"));
+    r.refused_as_changed();
+}
+
+/// `observe` is saved again while its start waits, now opening the argon valve:
+/// that is not what was started. A start after the save is of the new one, also
+/// before the task has it.
+#[test]
+fn a_start_is_refused_when_its_behavior_was_saved_again() {
+    let mut r = observing("start-save");
+    let other = ARGON_ONLY.replace("argon_only", "observe");
+    r.start_then(save(&other));
+    r.refused_as_changed();
+
+    let saved = r
+        .gateway
+        .edit_behavior(&admin(), None, "gasbox", save(OBSERVE));
+    assert_eq!(saved, Ok(()));
+    let start = r.start("gasbox", "observe");
+    r.send(start);
+    assert_eq!(r.events("started").len(), 1);
+    assert_eq!(r.finish("gasbox"), RunStatus::Succeeded);
+    assert!(r.events("command").is_empty(), "it commands nothing");
+}
+
+/// A change to another behavior, in the same file or another, refuses nothing.
+#[test]
+fn a_start_runs_after_a_change_to_another_behavior() {
+    // Saved again.
+    let mut r = observing("start-other");
+    let other = ARGON_ONLY.replace("\"flowing\"", "\"closed\"");
+    r.start_then(save(&other));
+    assert_eq!(r.events("started")[0]["behavior"], "gasbox.observe");
+    // Deleted, from behind it.
+    let mut r = observing("start-behind");
+    r.start_then(delete("argon_only"));
+    assert_eq!(r.events("started")[0]["behavior"], "gasbox.observe");
+}

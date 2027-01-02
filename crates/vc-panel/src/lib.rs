@@ -9,6 +9,7 @@
 
 mod devices;
 mod login;
+mod overrides;
 mod panel;
 mod ports;
 
@@ -17,4 +18,5 @@ pub use devices::{
     value_text,
 };
 pub use login::{LoginDialog, LoginEvent};
-pub use panel::{Panel, bus_text, slave_text};
+pub use overrides::{LogoutAnswer, logout_dialog, overrides_line, release_dialog};
+pub use panel::{DIALOG_WIDTH, Panel, bus_text, slave_text};
